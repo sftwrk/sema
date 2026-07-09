@@ -83,4 +83,20 @@ def rewrite(text: str, cits: list[Cit], ids: dict) -> str !{}
 
 **Effects** `!{}`
 
+# `dense_renumber`
+
+```sema
+def dense_renumber(used_ids: list[int]) -> dict !{}
+```
+
+**Parameters**
+
+| name | type |
+|---|---|
+| `used_ids` | `list[int]` |
+
+**Returns** `dict`
+
+**Effects** `!{}`
+
 

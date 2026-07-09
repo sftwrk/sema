@@ -1,0 +1,59 @@
+<svg width="1200" height="630" viewBox="0 0 1200 630" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0b0820"/>
+      <stop offset="1" stop-color="#171048"/>
+    </linearGradient>
+    <linearGradient id="mark" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#6d5efc"/>
+      <stop offset="1" stop-color="#21c7b8"/>
+    </linearGradient>
+    <linearGradient id="word" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#d7d1ff"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#6d5efc"/>
+      <stop offset="0.5" stop-color="#21c7b8"/>
+      <stop offset="1" stop-color="#6d5efc"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.22" cy="0.18" r="0.85">
+      <stop offset="0" stop-color="#6d5efc" stop-opacity="0.38"/>
+      <stop offset="1" stop-color="#6d5efc" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glow2" cx="0.9" cy="0.95" r="0.7">
+      <stop offset="0" stop-color="#21c7b8" stop-opacity="0.22"/>
+      <stop offset="1" stop-color="#21c7b8" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <rect width="1200" height="630" fill="url(#bg)"/>
+  <rect width="1200" height="630" fill="url(#glow)"/>
+  <rect width="1200" height="630" fill="url(#glow2)"/>
+
+  <!-- logo mark + wordmark -->
+  <g transform="translate(96,104)">
+    <g transform="scale(2.35)">
+      <rect x="3" y="3" width="58" height="58" rx="16" fill="url(#mark)"/>
+      <g fill="none" stroke="#ffffff" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M15 25 C 20 16, 27 16, 32 25 S 44 34, 49 25"/>
+        <path d="M18 40 H46"/>
+        <path d="M18 49 H41"/>
+      </g>
+    </g>
+    <text x="186" y="112" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="128" font-weight="800" letter-spacing="-5" fill="url(#word)">Sema</text>
+  </g>
+
+  <!-- tagline -->
+  <text x="98" y="356" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="52" font-weight="700" fill="#ffffff">The AI-native, neurosymbolic</text>
+  <text x="98" y="420" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="52" font-weight="700" fill="#ffffff">programming language.</text>
+
+  <!-- subline -->
+  <text x="100" y="480" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="27" font-weight="500" fill="#a89fe6">Models · contracts · effects · semantics — language constructs, not library calls.</text>
+
+  <!-- accent bar -->
+  <rect x="98" y="524" width="1004" height="9" rx="4.5" fill="url(#accent)"/>
+
+  <!-- footer url -->
+  <text x="98" y="584" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="26" font-weight="600" fill="#7d76b8">sema.49.12.246.95.sslip.io</text>
+</svg>

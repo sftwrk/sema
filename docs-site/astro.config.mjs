@@ -32,6 +32,18 @@ export default defineConfig({
       ],
       logo: { src: './src/assets/sema-logo.svg', alt: 'Sema' },
       favicon: '/favicon.svg',
+      // Rich link previews (Slack / WhatsApp / iMessage / X, …). Starlight already emits
+      // og:title/description/url/type/site_name + twitter:card=summary_large_image; the missing
+      // piece is the preview image. og:image must be an ABSOLUTE url, hence ${SITE}. The card
+      // itself is src/assets/og.svg rasterized to public/og.png (see scripts/gen-og.sh).
+      head: [
+        { tag: 'meta', attrs: { property: 'og:image', content: `${SITE}/og.png` } },
+        { tag: 'meta', attrs: { property: 'og:image:type', content: 'image/png' } },
+        { tag: 'meta', attrs: { property: 'og:image:width', content: '1200' } },
+        { tag: 'meta', attrs: { property: 'og:image:height', content: '630' } },
+        { tag: 'meta', attrs: { property: 'og:image:alt', content: 'Sema — the AI-native, neurosymbolic programming language' } },
+        { tag: 'meta', attrs: { name: 'twitter:image', content: `${SITE}/og.png` } },
+      ],
       components: {
         // Per-page LLM actions (copy / markdown / ChatGPT / Claude).
         PageTitle: './src/components/PageTitle.astro',
