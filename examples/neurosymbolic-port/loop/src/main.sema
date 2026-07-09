@@ -1,0 +1,33 @@
+"""Neurosymbolic port ④ — the agent loop, driving the stdlib.
+
+Imports `loop_until` (`std.agent_loop`) and the belief type (`std.belief`), then
+composes them: `step`/`done` are pure lambdas over an immutable `LoopState`. Proves
+the stdlib combinator + belief match the reference `_run_deep` termination
+(including the IEEE-754 threshold edge — both stop at iteration 4).
+"""
+
+from std.agent_loop import loop_until
+from std.belief import Belief
+from std.collections import r6
+
+struct LoopState:
+    i: int
+    facts: int
+    belief: Belief
+
+def main() -> str !{}:
+    decisions = [0.7, 0.8, 0.9, 0.95]
+    facts_per = [3, 2, 4, 1]
+    threshold = 0.68
+
+    step = lambda s: LoopState(
+        i=s.i + 1,
+        facts=s.facts + facts_per[s.i],
+        belief=s.belief.bumped(decisions[s.i]),
+    )
+    done = lambda s: s.belief.confidence() >= threshold
+
+    start = LoopState(i=0, facts=0, belief=Belief(alpha=1.0, beta=1.0, history=[0.5]))
+    r = loop_until(start, len(decisions), step, done)
+
+    return "stopped=" + str(r.i) + "\nfacts=" + str(r.facts) + "\nconfidence=" + str(r6(r.belief.confidence()))

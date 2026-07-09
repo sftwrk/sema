@@ -1,0 +1,35 @@
+# Ergonomics (§5.29): lambda keyword, *args/**kwargs, spread, generics.
+
+inc = lambda x: x + 1
+scaled = lambda x, k: x * k
+noop = lambda: 0
+
+def total(*nums) -> int !{}:
+    mut acc = 0
+    for n in nums:
+        acc = acc + n
+    return acc
+
+def configured(**opts) -> Config !{}:
+    return Config.from_options(opts)
+
+def apply_twice[T](f: T, x: T) -> T !{}:
+    return f(f(x))
+
+def pair[T, U](a: T, b: U) -> Box !{}:
+    return Box(value=a)
+
+struct Box[T]:
+    value: T
+
+enum Tree[T]:
+    Leaf(value: T)
+    Node(left: Tree, right: Tree)
+
+def build() -> int !{}:
+    base = [2, 3]
+    merged = [1, ...base, 4]
+    all_args = total(...merged, 5)
+    doubled = map(merged, lambda x: x * 2)
+    zipped = zip(base, merged)
+    return all_args

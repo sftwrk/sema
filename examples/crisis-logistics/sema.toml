@@ -1,0 +1,17 @@
+[package]
+name = "crisis-logistics"
+edition = "2026"
+version = "0.1.0-design"
+
+[assurance]
+default = "silver"
+
+[models]
+lockfile = "models.lock"
+
+[policy]
+root = "CrisisService"
+registry_trust = "threshold+transparency"
+
+[notes]
+status = "illustrative source; not executable"

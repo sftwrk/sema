@@ -1,0 +1,12 @@
+from trial_safety.domain import BoardApproval, ReviewPacket
+
+protocol SafetyBoardReview:
+    packet: ReviewPacket -> request_more_evidence | decide
+    request_more_evidence: str -> packet
+    decide: BoardApproval -> close
+
+protocol RegulatoryNotice:
+    approved_packet: ReviewPacket -> validate_export
+    validate_export: BoardApproval -> submit | hold
+    submit: BoardApproval -> close
+    hold: str -> close

@@ -1,0 +1,103 @@
+# GraphRAG backend in Sema — entry point. The implementation is split across
+# modules (types / embed / similarity / store / api) to demonstrate proper
+# folder + namespace modularity (§5.35). One-to-one with the Python reference
+# (experiments/graphrag/SPEC.md); deterministic and bit-comparable.
+
+# Standard-library modules are imported explicitly: `math` (via the libraries),
+# `io` (files + stdio), `http` (the API server). Effect capabilities (fs, net,
+# ...) stay declared in the `!{...}` effect rows.
+import io
+import http
+from graphrag.store import GraphRAG, build_index
+from graphrag.embed import embed
+from graphrag.api import handle, json_ints, json_floats, json_answer
+
+# ---- host entry points (called in-process by the Python/TS bridge) ---------
+# The index is built once and cached in a module-level dict, so repeated host
+# calls reuse it (constant work per call). These take/return strings (JSON), the
+# neutral boundary the embedding API uses (INTEROP.md §4).
+
+_CACHE = dict([])
+
+def load_corpus() -> list[str] !{fs.read}:
+    raw = io.lines("corpus.txt")
+    lines = []
+    for l in raw:
+        if len(l.strip()) > 0:
+            lines.append(l)
+    return lines
+
+def get_index() -> GraphRAG !{fs.read}:
+    if not _CACHE.has("g"):
+        _CACHE.set("g", build_index(load_corpus(), 96, 32, 3))
+    return _CACHE.get("g")
+
+def api_query(q: str) -> str !{fs.read}:
+    return json_answer(get_index().query(q, 3))
+
+def api_search(q: str) -> str !{fs.read}:
+    return "{\"ids\": " + json_ints(get_index().full_text_search(q)) + "}"
+
+def main() -> None !{fs.read, net.connect, net.listen, observe.record, clock.read, env.read, ui.render}:
+    dim = 96
+    kdim = 32
+    kn = 3
+    top_k = 3
+    lines = load_corpus()
+
+    t0 = clock.mono_ms()
+    g = build_index(lines, dim, kdim, kn)
+    t1 = clock.mono_ms()
+    log.info("indexed corpus", n=len(g.chunks), build_ms=round(t1 - t0))
+
+    queries = [
+        "approximate nearest neighbor graph",
+        "how does retrieval augmented generation work",
+        "quantized models on apple gpu",
+        "cosine similarity of normalized embeddings",
+        "memory safety in language runtimes",
+    ]
+    t2 = clock.mono_ms()
+    for q in queries:
+        a = g.query(q, top_k)
+        log.info("query", q=q, sources=a.sources, answer=a.answer)
+    t3 = clock.mono_ms()
+    log.info("query set done", ms=round(t3 - t2))
+
+    log.info("full-text 'graph'", ids=g.full_text_search("graph"))
+    log.info("full-text 'cosine'", ids=g.full_text_search("cosine"))
+
+    # Native tensor showcase: project one embedding via the stored matrix.
+    e = tensor(g.chunks.first().vec)
+    log.info("tensor matmul projection", dims=shape(matmul(g.proj, e)))
+
+    # Machine-readable parity dump for cross-language checking (SEMA_PARITY=1).
+    if env.var("SEMA_PARITY") == "1":
+        probes = ["transformer self attention", "vector database cosine", "rust memory safety"]
+        pj = "{\"embeddings\": ["
+        i = 0
+        for p in probes:
+            if i > 0:
+                pj = pj + ", "
+            pj = pj + json_floats(embed(p, dim))
+            i = i + 1
+        pj = pj + "], \"queries\": ["
+        i = 0
+        for q in queries:
+            if i > 0:
+                pj = pj + ", "
+            pj = pj + json_ints(g.query(q, top_k).sources)
+            i = i + 1
+        pj = pj + "]}"
+        io.print("PARITY:" + pj + "\n")
+
+    # Serve the API when asked (SEMA_SERVE=1); the default demo run just exits.
+    # The port is configurable (SEMA_PORT) so an embedding host can pick a free
+    # one — this is what the Python/TS interop bridge uses (INTEROP.md).
+    if env.var("SEMA_SERVE") == "1":
+        p = env.var("SEMA_PORT")
+        port = 8080
+        if len(p) > 0:
+            port = int(p)
+        log.info("serving", url="http://127.0.0.1:" + str(port) + "  (/query?q=...  /search?q=...)")
+        http.serve(port, lambda req: handle(g, req))

@@ -1,0 +1,17 @@
+from finops_ledger.config import LedgerApp, LedgerRuntime
+from finops_ledger.policies import LedgerOps
+from finops_ledger.supervision import run_reconciliation_batch
+
+assure gold
+
+@LedgerApp
+@LedgerOps
+def main() -> None !{fs.read, fs.write, ffi.call, model.invoke, model.embed, net.connect, code.patch, observe.record}:
+    runtime = inject LedgerRuntime
+    batches = runtime.statement_files()
+    for statement_path in batches:
+        if runtime.cfg.dry_run:
+            log.info("dry run: reconciliation batch would execute", path=statement_path)
+            continue
+        summary = run_reconciliation_batch(statement_path, runtime.cfg.paths.ledger_snapshot)
+        log.info("reconciliation batch complete", lines=summary.statement_lines, drafts=summary.drafts)

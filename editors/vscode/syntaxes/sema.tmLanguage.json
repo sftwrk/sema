@@ -1,0 +1,526 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Sema",
+  "scopeName": "source.sema",
+  "fileTypes": ["sema"],
+  "patterns": [
+    { "include": "#comments" },
+    { "include": "#foreign-blocks" },
+    { "include": "#decorators" },
+    { "include": "#strings" },
+    { "include": "#effect-rows" },
+    { "include": "#declarations" },
+    { "include": "#contract-clauses" },
+    { "include": "#keywords" },
+    { "include": "#semantics-call" },
+    { "include": "#numbers" },
+    { "include": "#types" },
+    { "include": "#function-calls" },
+    { "include": "#operators" },
+    { "include": "#punctuation" }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.line.number-sign.sema",
+          "match": "#.*$"
+        }
+      ]
+    },
+    "decorators": {
+      "patterns": [
+        {
+          "name": "meta.decorator.sema",
+          "match": "^\\s*(@)([A-Za-z_][A-Za-z0-9_.]*)",
+          "captures": {
+            "1": { "name": "punctuation.decorator.sema" },
+            "2": { "name": "entity.name.function.decorator.sema" }
+          }
+        }
+      ]
+    },
+    "foreign-blocks": {
+      "patterns": [
+        {
+          "name": "meta.embedded.block.foreign.sema",
+          "begin": "^(\\s*)(begin)\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*$",
+          "beginCaptures": {
+            "2": { "name": "keyword.control.foreign.sema" },
+            "3": { "name": "entity.name.tag.language.sema" }
+          },
+          "end": "^\\s*(end)\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*$",
+          "endCaptures": {
+            "1": { "name": "keyword.control.foreign.sema" },
+            "2": { "name": "entity.name.tag.language.sema" }
+          },
+          "contentName": "string.unquoted.foreign.sema"
+        }
+      ]
+    },
+    "strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.triple.sql.sema",
+          "begin": "\\b(sql)(\"\"\")",
+          "beginCaptures": {
+            "1": { "name": "storage.type.string.sql.sema" },
+            "2": { "name": "punctuation.definition.string.begin.sema" }
+          },
+          "end": "\"\"\"",
+          "endCaptures": {
+            "0": { "name": "punctuation.definition.string.end.sema" }
+          },
+          "patterns": [{ "include": "#string-interpolation" }]
+        },
+        {
+          "name": "string.quoted.double.sql.sema",
+          "begin": "\\b(sql)(\")",
+          "beginCaptures": {
+            "1": { "name": "storage.type.string.sql.sema" },
+            "2": { "name": "punctuation.definition.string.begin.sema" }
+          },
+          "end": "\"",
+          "endCaptures": {
+            "0": { "name": "punctuation.definition.string.end.sema" }
+          },
+          "patterns": [
+            { "include": "#string-interpolation" },
+            { "include": "#string-escapes" }
+          ]
+        },
+        {
+          "name": "string.quoted.triple.interpolated.sema",
+          "begin": "\\b(f)(\"\"\")",
+          "beginCaptures": {
+            "1": { "name": "storage.type.string.fstring.sema" },
+            "2": { "name": "punctuation.definition.string.begin.sema" }
+          },
+          "end": "\"\"\"",
+          "endCaptures": {
+            "0": { "name": "punctuation.definition.string.end.sema" }
+          },
+          "patterns": [
+            { "include": "#string-interpolation" },
+            { "include": "#string-escapes" }
+          ]
+        },
+        {
+          "name": "string.quoted.double.interpolated.sema",
+          "begin": "\\b(f)(\")",
+          "beginCaptures": {
+            "1": { "name": "storage.type.string.fstring.sema" },
+            "2": { "name": "punctuation.definition.string.begin.sema" }
+          },
+          "end": "\"",
+          "endCaptures": {
+            "0": { "name": "punctuation.definition.string.end.sema" }
+          },
+          "patterns": [
+            { "include": "#string-interpolation" },
+            { "include": "#string-escapes" }
+          ]
+        },
+        {
+          "name": "string.regexp.sema",
+          "begin": "\\b(re)(\")",
+          "beginCaptures": {
+            "1": { "name": "storage.type.string.regexp.sema" },
+            "2": { "name": "punctuation.definition.string.begin.sema" }
+          },
+          "end": "\"",
+          "endCaptures": {
+            "0": { "name": "punctuation.definition.string.end.sema" }
+          }
+        },
+        {
+          "name": "string.quoted.triple.sema",
+          "begin": "\"\"\"",
+          "beginCaptures": {
+            "0": { "name": "punctuation.definition.string.begin.sema" }
+          },
+          "end": "\"\"\"",
+          "endCaptures": {
+            "0": { "name": "punctuation.definition.string.end.sema" }
+          },
+          "patterns": [{ "include": "#string-escapes" }]
+        },
+        {
+          "name": "string.quoted.double.sema",
+          "begin": "\"",
+          "beginCaptures": {
+            "0": { "name": "punctuation.definition.string.begin.sema" }
+          },
+          "end": "\"",
+          "endCaptures": {
+            "0": { "name": "punctuation.definition.string.end.sema" }
+          },
+          "patterns": [{ "include": "#string-escapes" }]
+        }
+      ]
+    },
+    "string-interpolation": {
+      "patterns": [
+        {
+          "name": "constant.character.escape.sema",
+          "match": "\\{\\{|\\}\\}"
+        },
+        {
+          "name": "meta.interpolation.sema",
+          "begin": "\\{",
+          "beginCaptures": {
+            "0": { "name": "punctuation.section.interpolation.begin.sema" }
+          },
+          "end": "\\}",
+          "endCaptures": {
+            "0": { "name": "punctuation.section.interpolation.end.sema" }
+          },
+          "patterns": [
+            { "include": "#numbers" },
+            { "include": "#types" },
+            { "include": "#function-calls" },
+            { "include": "#operators" },
+            { "include": "#punctuation" }
+          ]
+        }
+      ]
+    },
+    "string-escapes": {
+      "patterns": [
+        {
+          "name": "constant.character.escape.sema",
+          "match": "\\\\."
+        }
+      ]
+    },
+    "effect-rows": {
+      "patterns": [
+        {
+          "name": "meta.effect-row.sema",
+          "begin": "(!)(\\{)",
+          "beginCaptures": {
+            "1": { "name": "keyword.operator.effect.sema" },
+            "2": { "name": "punctuation.definition.effects.begin.sema" }
+          },
+          "end": "\\}",
+          "endCaptures": {
+            "0": { "name": "punctuation.definition.effects.end.sema" }
+          },
+          "patterns": [
+            {
+              "name": "support.function.effect.sema",
+              "match": "\\b(model|fs|net|proc|code|memory|db|env|config|observe|event|policy|package|ui|human|ffi)\\.[a-z_]+\\b"
+            },
+            {
+              "name": "support.function.effect.sema",
+              "match": "\\b(clock|random)\\b"
+            },
+            { "include": "#types" },
+            { "include": "#strings" },
+            {
+              "name": "punctuation.separator.sema",
+              "match": ","
+            }
+          ]
+        }
+      ]
+    },
+    "declarations": {
+      "patterns": [
+        {
+          "comment": "def with optional modifiers, incl. simulate/stream defs",
+          "match": "^\\s*(?:(pub)\\s+)?(?:(simulate)\\s+)?(?:(stream)\\s+)?(?:(mut)\\s+)?(def)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": { "name": "storage.modifier.sema" },
+            "2": { "name": "storage.modifier.sema" },
+            "3": { "name": "storage.modifier.sema" },
+            "4": { "name": "storage.modifier.sema" },
+            "5": { "name": "storage.type.function.sema" },
+            "6": { "name": "entity.name.function.sema" }
+          }
+        },
+        {
+          "comment": "operator declarations",
+          "match": "^\\s*(?:(simulate)\\s+)?(operator)\\s*(\\+|-|\\*|/|%|&|\\||\\^|<<|>>|==|~=|infix)",
+          "captures": {
+            "1": { "name": "storage.modifier.sema" },
+            "2": { "name": "storage.type.function.sema" },
+            "3": { "name": "entity.name.function.operator.sema" }
+          }
+        },
+        {
+          "comment": "ported def ... from \"path\"",
+          "match": "^\\s*(ported)\\s+(def)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": { "name": "storage.modifier.sema" },
+            "2": { "name": "storage.type.function.sema" },
+            "3": { "name": "entity.name.function.sema" }
+          }
+        },
+        {
+          "comment": "type-introducing declarations (soft keywords in declaration position)",
+          "match": "^\\s*(?:(pub)\\s+)?(struct|enum|event|policy|template|context|protocol|collector|worker|args|config|component|container|service|monitor|subscriber|supervise|impl|trait)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": { "name": "storage.modifier.sema" },
+            "2": { "name": "keyword.declaration.sema" },
+            "3": { "name": "entity.name.type.sema" }
+          }
+        },
+        {
+          "comment": "bridge <mode> <name>",
+          "match": "^\\s*(bridge)\\s+([a-z_]+(?:\\.[a-z_]+)*)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": { "name": "keyword.declaration.sema" },
+            "2": { "name": "support.constant.bridge-mode.sema" },
+            "3": { "name": "entity.name.type.sema" }
+          }
+        },
+        {
+          "comment": "equation block (§5.28), declaration or inline form",
+          "match": "^\\s*(equation)\\b\\s*([A-Za-z_][A-Za-z0-9_]*)?",
+          "captures": {
+            "1": { "name": "keyword.declaration.sema" },
+            "2": { "name": "entity.name.function.sema" }
+          }
+        },
+        {
+          "comment": "model pin declarations",
+          "match": "^\\s*(model)\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*(=)",
+          "captures": {
+            "1": { "name": "keyword.declaration.sema" },
+            "2": { "name": "variable.other.constant.sema" },
+            "3": { "name": "keyword.operator.assignment.sema" }
+          }
+        },
+        {
+          "comment": "provide <name>(...) -> T",
+          "match": "^\\s*(provide)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": { "name": "keyword.declaration.sema" },
+            "2": { "name": "entity.name.function.sema" }
+          }
+        },
+        {
+          "comment": "assurance tier",
+          "match": "^\\s*(assure)\\s+(bronze|silver|gold)\\b",
+          "captures": {
+            "1": { "name": "keyword.declaration.sema" },
+            "2": { "name": "constant.language.assure-tier.sema" }
+          }
+        },
+        {
+          "comment": "native / ported imports",
+          "match": "^\\s*(native|ported)\\s+(import)\\b",
+          "captures": {
+            "1": { "name": "storage.modifier.sema" },
+            "2": { "name": "keyword.control.import.sema" }
+          }
+        },
+        {
+          "comment": "template role blocks",
+          "match": "^\\s*(role)\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*(:)",
+          "captures": {
+            "1": { "name": "keyword.declaration.sema" },
+            "2": { "name": "entity.name.tag.role.sema" },
+            "3": { "name": "punctuation.separator.sema" }
+          }
+        },
+        {
+          "comment": "template text items",
+          "match": "^\\s*(text)\\b",
+          "captures": {
+            "1": { "name": "keyword.other.template.sema" }
+          }
+        },
+        {
+          "comment": "block-item soft keywords in clause position",
+          "match": "^\\s*(capture|baseline|test|handle|queue|restart|fallback|heal|rollout|lane|workers|batch|merge|on_error|export|strict|source|lifetime|inject|bind|expose|deps|link|checksum|key|state|slot|transition|replace|append|drop|allow|forbid|examples|example|deny|justification|differential|symbol|scope|emit|expect|breakpoint)\\b",
+          "captures": {
+            "1": { "name": "keyword.other.clause.sema" }
+          }
+        },
+        {
+          "comment": "monitor/subscriber on-handlers: `on drifted:`",
+          "match": "^\\s*(on)\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*(:)",
+          "captures": {
+            "1": { "name": "keyword.other.clause.sema" },
+            "2": { "name": "entity.name.tag.outcome.sema" },
+            "3": { "name": "punctuation.separator.sema" }
+          }
+        }
+      ]
+    },
+    "contract-clauses": {
+      "patterns": [
+        {
+          "name": "keyword.control.contract.sema",
+          "match": "^\\s*(require|ensure|check|invariant|sem|budget|repair|use)\\b"
+        },
+        {
+          "comment": "inline field metadata: `x: T sem \"...\" where ... coerce by f`",
+          "name": "keyword.other.contract.sema",
+          "match": "\\b(sem|where|coerce)\\b(?=\\s)"
+        }
+      ]
+    },
+    "keywords": {
+      "patterns": [
+        {
+          "name": "keyword.control.flow.sema",
+          "match": "\\b(if|elif|else|while|for|in|return|match|case|with|pass|break|continue|yield|lambda|loop|until|max_iters|meter)\\b"
+        },
+        {
+          "name": "keyword.control.import.sema",
+          "match": "\\b(from|import|as)\\b"
+        },
+        {
+          "name": "keyword.operator.word.sema",
+          "match": "\\b(and|or|not|xor|bitnot)\\b"
+        },
+        {
+          "comment": "equation math ASCII spellings (§5.28)",
+          "name": "keyword.other.math.sema",
+          "match": "\\b(forall|exists|sum|prod|integral|grad|argmin|argmax|lim|iff|implies|union|intersect|setminus)\\b"
+        },
+        {
+          "comment": "equation symbolic-algebra CAS verbs (§5.31)",
+          "name": "support.function.math.sema",
+          "match": "\\b(sym|simplify|expand|diff|factor|solve|subst)\\b"
+        },
+        {
+          "name": "constant.language.sema",
+          "match": "\\b(true|false)\\b"
+        },
+        {
+          "name": "storage.modifier.sema",
+          "match": "\\b(mut|pub)\\b"
+        },
+        {
+          "name": "keyword.control.concurrency.sema",
+          "match": "\\b(par|spawn|parallel|stream)\\b(?=\\s)"
+        },
+        {
+          "name": "keyword.other.parallel.sema",
+          "match": "\\b(map|filter|find|reduce|ordered|unordered|stable|limit|chunk)\\b(?=\\s|$)"
+        },
+        {
+          "name": "keyword.control.exception.sema",
+          "match": "^\\s*(except)\\b|\\b(except)\\b(?=\\s+\")"
+        },
+        {
+          "name": "keyword.control.validate.sema",
+          "match": "\\b(validate|expect|when)\\b(?=\\s)"
+        },
+        {
+          "name": "keyword.other.by.sema",
+          "match": "\\b(by|at|against|named|retention|mode|prefix|precedence)\\b(?=\\s)"
+        },
+        {
+          "name": "constant.language.lifetime.sema",
+          "match": "\\b(transient|singleton|scoped|auto|fail_fast|collect|skip|series|histogram|stack|counts|bag|last|yaml|json|toml)\\b"
+        }
+      ]
+    },
+    "semantics-call": {
+      "patterns": [
+        {
+          "name": "support.function.semantics.sema",
+          "match": "\\b(semantics)(?=\\s*\\()"
+        },
+        {
+          "comment": "semantic namespace (§5.30): semantic.<verb>(...)",
+          "name": "support.class.semantic.sema",
+          "match": "\\b(semantic)(?=\\.)"
+        }
+      ]
+    },
+    "numbers": {
+      "patterns": [
+        {
+          "name": "constant.numeric.sema",
+          "match": "\\b[0-9][0-9_]*(\\.[0-9][0-9_]*)?([eE][+-]?[0-9]+)?\\b"
+        }
+      ]
+    },
+    "types": {
+      "patterns": [
+        {
+          "comment": "PascalCase identifiers are types (structs, enums, events, policies)",
+          "name": "entity.name.type.sema",
+          "match": "\\b[A-Z][A-Za-z0-9_]*\\b"
+        },
+        {
+          "name": "support.type.primitive.sema",
+          "match": "\\b(str|int|bool|f32|f64|i32|i64|u32|u64|list|dict|tuple|set)\\b(?=\\s*[\\[,:\\)\\]]|\\s*$|\\s+where|\\s+sem)"
+        }
+      ]
+    },
+    "function-calls": {
+      "patterns": [
+        {
+          "name": "entity.name.function.call.sema",
+          "match": "\\b([a-z_][a-z0-9_]*)(?=\\s*\\()"
+        }
+      ]
+    },
+    "operators": {
+      "patterns": [
+        {
+          "comment": "semantic sigil family (§5.30), incl. ~= similarity",
+          "name": "keyword.operator.semantic.sema",
+          "match": "~(?:!=|<=|>=|<|>|\\+|-|=|\\[|(?:in|and|or|xor|not)\\b)"
+        },
+        {
+          "comment": "spread / variadic markers (§5.29)",
+          "name": "keyword.operator.spread.sema",
+          "match": "\\.\\.\\.|\\*\\*"
+        },
+        {
+          "comment": "equation math operators (§5.28)",
+          "name": "keyword.operator.math.sema",
+          "match": ":=|\\.\\.|[¬²×ΔΠΣ⇒⇔∀∂∃∇∈∉∘√∞∧∨∩∪∫∮≠≤≥⊂⊆⊕⊗⊙⋂⋃⟨⟩‖→]"
+        },
+        {
+          "name": "keyword.operator.pipeline.sema",
+          "match": "\\|>"
+        },
+        {
+          "name": "keyword.operator.arrow.sema",
+          "match": "=>|->"
+        },
+        {
+          "name": "keyword.operator.comparison.sema",
+          "match": "==|!=|<=|>=|<|>"
+        },
+        {
+          "name": "keyword.operator.arithmetic.sema",
+          "match": "\\+|-|\\*|/|%"
+        },
+        {
+          "name": "keyword.operator.assignment.sema",
+          "match": "="
+        },
+        {
+          "name": "keyword.operator.try.sema",
+          "match": "\\?"
+        },
+        {
+          "name": "keyword.operator.choice.sema",
+          "match": "\\|"
+        }
+      ]
+    },
+    "punctuation": {
+      "patterns": [
+        {
+          "name": "punctuation.bracket.sema",
+          "match": "[\\(\\)\\[\\]\\{\\}]"
+        },
+        {
+          "name": "punctuation.separator.sema",
+          "match": "[,;:.]"
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,27 @@
+from trial_safety.domain import AdverseEvent, LabObservation, SafetyReport
+from trial_safety.policies import TrialSafetyOps
+from trial_safety.supervision import run_safety_batch
+
+assure gold
+
+def fetch_safety_reports(url: str) -> list[SafetyReport] !{net.connect}:
+    return []
+
+def read_events(path: str) -> list[AdverseEvent] !{fs.read}:
+    return []
+
+def read_labs(path: str) -> list[LabObservation] !{fs.read}:
+    return []
+
+@TrialSafetyOps
+def load_trial_inputs() -> tuple[list[SafetyReport], list[AdverseEvent], list[LabObservation]] !{fs.read, net.connect}:
+    reports = fetch_safety_reports("https://edc.internal:443/safety")
+    prior = read_events("state/adverse-events.json")
+    labs = read_labs("state/labs.json")
+    return (reports, prior, labs)
+
+@TrialSafetyOps
+def main() -> None !{fs.read, fs.write, net.connect, ffi.call, model.invoke, model.embed, code.patch, observe.record}:
+    reports, prior, labs = load_trial_inputs()
+    summary = run_safety_batch(reports, prior, labs)
+    log.info("safety batch complete", reports=summary.reports, packets=summary.packets)

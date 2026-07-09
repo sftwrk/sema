@@ -1,0 +1,22 @@
+"""Neurosymbolic port ③ — caching via the stdlib `memoize` decorator.
+
+Imports `memoize` from `std.cache` and applies it as a decorator to `double`; the
+equivalence test proves the stdlib decorator matches SearchUtils.cache_or_load
+(same results, one body execution per distinct key).
+"""
+
+from std.cache import memoize
+from std.collections import join_ints
+
+# `misses` counts how many times the body actually ran (cache misses).
+@memoize
+def double(x: int) -> int !{memory.read, memory.write}:
+    memory.set("misses", memory.get("misses") + 1)
+    return x * 2
+
+def main() -> str !{memory.read, memory.write}:
+    memory.set("misses", 0)
+    mut results: list[int] = []
+    for x in [1, 1, 2, 1, 2, 3]:
+        results.append(double(x))
+    return "results=" + join_ints(results, ",") + "\nmisses=" + str(memory.get("misses"))

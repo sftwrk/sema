@@ -1,0 +1,57 @@
+from trial_safety.domain import ReviewPacket, SafetyReport
+
+policy TrialSafetyOps:
+    allow:
+        fs.read("inbound/**"), fs.read("state/**"), fs.write("state/**")
+        # nested BoardReview writes out/board/**; the outer meet must admit it
+        fs.write("out/**")
+        model.invoke, model.embed
+        observe.record
+        ffi.call
+        code.patch("src/**")
+    forbid cap:
+        net.connect except "edc.internal:443"
+        code.exec, proc.spawn, policy.change
+    examples:
+        allow:
+            fetch("https://edc.internal:443/safety")
+            propose_patch("src/intake.sema")
+        deny:
+            code.exec(SafetyReport.narrative)
+            proc.spawn("python", ["triage.py", SafetyReport.narrative])
+            policy.change("TrialSafetyOps")
+    justification "Trial safety reports contain PHI and adversarial text; extraction cannot execute or exfiltrate content."
+
+policy BoardReview:
+    allow:
+        fs.read("state/review/**"), fs.write("out/board/**")
+        model.invoke, model.embed
+    forbid cap:
+        net.connect, code.exec, proc.spawn
+    examples:
+        allow:
+            write_board_packet("out/board/packet.json")
+        deny:
+            fetch("https://external.example/upload")
+            code.exec(ReviewPacket.deidentified_summary)
+    justification "Board packets stay local until a separate human-approved regulatory export."
+
+policy RegulatoryExport:
+    allow:
+        fs.write("out/regulatory/**")
+        net.connect("regulator-gateway.internal:443")
+        model.invoke, model.embed
+    forbid cap:
+        code.exec, proc.spawn, package.install
+    examples:
+        allow:
+            submit_regulatory_notice("https://regulator-gateway.internal:443/safety")
+        deny:
+            submit_regulatory_notice("https://unknown.example/safety")
+    justification "Regulatory export is endpoint-bound and contains only approved deidentified packets."
+
+def redact_phi(text: str) -> str !{}:
+    # Placeholder sanitizer: the language example shows the boundary, not the
+    # full redaction implementation.
+    ensure len(result) <= len(text)
+    return remove_patient_identifiers(text)

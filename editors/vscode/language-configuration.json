@@ -1,0 +1,38 @@
+{
+  "comments": {
+    "lineComment": "#"
+  },
+  "brackets": [
+    ["{", "}"],
+    ["[", "]"],
+    ["(", ")"]
+  ],
+  "autoClosingPairs": [
+    { "open": "{", "close": "}" },
+    { "open": "[", "close": "]" },
+    { "open": "(", "close": ")" },
+    { "open": "\"", "close": "\"", "notIn": ["string"] },
+    { "open": "\"\"\"", "close": "\"\"\"" }
+  ],
+  "surroundingPairs": [
+    ["{", "}"],
+    ["[", "]"],
+    ["(", ")"],
+    ["\"", "\""]
+  ],
+  "folding": {
+    "offSide": true
+  },
+  "indentationRules": {
+    "increaseIndentPattern": "^\\s*[^#]*:\\s*(#.*)?$",
+    "decreaseIndentPattern": "^\\s+(return|break|continue|pass)\\b.*$"
+  },
+  "onEnterRules": [
+    {
+      "beforeText": "^\\s*(def|if|elif|else|while|for|match|case|with|struct|enum|policy|template|context|monitor|subscriber|supervise|worker|collector|config|args|component|container|bridge|protocol|event|scope|expect|except|heal|role|transition|test|impl|provide|allow|forbid|examples|inject|expose|validate)\\b.*:\\s*(#.*)?$",
+      "action": {
+        "indent": "indent"
+      }
+    }
+  ]
+}

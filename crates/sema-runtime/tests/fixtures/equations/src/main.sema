@@ -1,0 +1,26 @@
+# Equation-execution fixture (LANGUAGE §5.28): top-level equation calls and an
+# inline equation block whose `:=` bindings flow into the runtime scope.
+
+equation sq_dist(w: Vec, target: Vec) -> f64:
+    return ‖w - target‖_2^2
+
+equation best_fit(target: Vec) -> Vec:
+    return argmin_{w ∈ Reals(2)} sq_dist(w, target)
+
+equation d_poly() -> str:
+    return diff("x"^2 + 3*"x", "x")            # symbolic derivative -> 2*x + 3
+
+equation quad_roots() -> str:
+    return solve("x"^2 - 5*"x" + 6, "x")       # symbolic solve -> [3, 2]
+
+def main() -> None !{observe.record}:
+    start = [0.0, 0.0]
+    log.info("sq_dist", value=sq_dist(start, [3.0, 4.0]))
+    equation:
+        g := ∇sq_dist(start, [3.0, 4.0])
+        area := ∫_{0.0}^{1.0} x^2 dx
+    log.info("gradient", grad=g)
+    log.info("integral", area=area)
+    log.info("argmin", w=best_fit([3.0, 4.0]))
+    log.info("symbolic diff", d=d_poly())
+    log.info("symbolic solve", roots=quad_roots())

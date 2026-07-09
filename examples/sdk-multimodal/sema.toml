@@ -1,0 +1,4 @@
+# The SDK's multimodal capabilities call small HuggingFace models via the Python
+# bridge (§5.44). Point python.bin at the SDK venv (built by build-sdk.sh).
+[python]
+bin = "../../sdk/python/.venv/bin/python3"

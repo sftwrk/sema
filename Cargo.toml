@@ -1,0 +1,40 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/sema-core",
+    "crates/sema-runtime",
+    "crates/sema-cli",
+    "crates/sema-lsp",
+    "crates/sema-math",
+    "crates/sema-model",
+]
+# The language-binding extensions link as CPython/Node addons, not normal
+# binaries, so they stay out of the default `cargo build`/`cargo test`.
+exclude = ["crates/sema-py", "crates/sema-node"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "UNLICENSED"
+
+[workspace.dependencies]
+sema-core = { path = "crates/sema-core" }
+sema-runtime = { path = "crates/sema-runtime" }
+
+# Prebuilt cross-platform installers (cargo-dist): `dist build` / `dist plan`
+# produce signed macOS (.pkg/.tar.xz), Linux (.tar.xz), and Windows (.msi/.zip)
+# artifacts + a shell/powershell installer, from CI. See docs/INSTALL.md.
+[workspace.metadata.dist]
+cargo-dist-version = "0.28.0"
+ci = "github"
+installers = ["shell", "powershell"]
+targets = [
+    "aarch64-apple-darwin",
+    "x86_64-apple-darwin",
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "x86_64-pc-windows-msvc",
+]
+# Default artifacts build the fast, portable runtime (no ML stack). A `real-model`
+# variant is produced separately per-OS (candle links platform GPU backends).
+install-path = "CARGO_HOME"

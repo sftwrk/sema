@@ -1,0 +1,7 @@
+[package]
+name = "sema-math"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+sema-core = { path = "../sema-core" }

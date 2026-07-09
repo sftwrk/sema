@@ -1,0 +1,8 @@
+{"ts":1783497156.845,"kind":"log","level":"info","msg":"elementwise"}
+{"ts":1783497156.845,"kind":"log","level":"info","msg":"matmul"}
+{"ts":1783497156.845,"kind":"log","level":"info","msg":"constructors"}
+{"ts":1783497156.846,"kind":"log","level":"info","msg":"shape+reduce"}
+{"ts":1783497156.846,"kind":"log","level":"info","msg":"math stdlib"}
+{"ts":1783497156.846,"kind":"log","level":"info","msg":"string embed"}
+{"ts":1783497156.846,"kind":"expect.caught","kind":"ShapeError"}
+{"ts":1783497156.846,"kind":"log","level":"info","msg":"dimension mismatch rejected"}

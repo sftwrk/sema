@@ -1,0 +1,17 @@
+[package]
+name = "finops-ledger"
+edition = "2026"
+version = "0.1.0-design"
+
+[assurance]
+default = "gold"
+
+[policy]
+root = "LedgerOps"
+registry_trust = "threshold+transparency"
+
+[interop]
+default_python = "isolated"
+
+[notes]
+status = "illustrative source; not executable"

@@ -1,0 +1,69 @@
+"""Polymorphism worked example (§3.9).
+
+Demonstrates the whole trait trio and a functional pipeline in one runnable
+program on the deterministic mock engine:
+
+- a **struct conforming via the header list** (`Version`),
+- a **struct conforming out of line** with `impl Ord for Money` (retrofit),
+- an **enum conforming to the same trait** (`Severity`), defaults grafted too,
+- a **bounded generic** `maximum[T: Ord]` reused across all three,
+- **default methods** (`less`/`max2`/`clamp`) derived from one `compare`,
+- a **supertrait** obligation (`Ord` requires `Eq`),
+- **trait objects**: a heterogeneous `list[Renderer]` dispatched dynamically,
+  with `is` narrowing (open-world polymorphism — see `plugins.sema`),
+- **functional style**: immutable bindings, a comprehension, conditional
+  expressions."""
+
+from polymorphism.order import Ord, maximum
+from polymorphism.plugins import Text, Bullet, Rule, render_all, count_rules
+
+struct Version (Ord):
+    """Ordered by major, then minor."""
+    major: int
+    minor: int
+    def compare(self, other: Version) -> int:
+        return (self.major - other.major) if self.major != other.major else (self.minor - other.minor)
+
+# Out-of-line conformance: `Money` is declared plainly, then retrofitted to
+# `Ord` — the same defaults graft on as if listed in the header.
+struct Money:
+    minor_units: int
+
+impl Ord for Money:
+    def compare(self, other: Money) -> int:
+        return self.minor_units - other.minor_units
+
+# An enum conforms to the very same trait; `less`/`max2`/`clamp` graft onto it.
+enum Severity (Ord):
+    low
+    medium
+    high
+    def rank(self) -> int:
+        return 0 if self == Severity.low else (1 if self == Severity.medium else 2)
+    def compare(self, other: Severity) -> int:
+        return self.rank() - other.rank()
+
+def main() -> str !{}:
+    # Bounded generic over a user struct.
+    versions = [Version(major=1, minor=4), Version(major=2, minor=0), Version(major=1, minor=9)]
+    latest = maximum(versions)
+
+    # Retrofitted struct + a functional comprehension using a default method.
+    prices = [Money(minor_units=1299), Money(minor_units=999), Money(minor_units=1799)]
+    dearest = maximum(prices)
+    cheaper = [p.minor_units for p in prices if p.less(dearest)]
+
+    # Enum ordering through the grafted defaults.
+    top = maximum([Severity.low, Severity.high, Severity.medium])
+
+    # `clamp` is a default method that calls other defaults.
+    clamped = Version(major=5, minor=0).clamp(Version(major=1, minor=0), latest)
+
+    # Trait objects: one list, three concrete types, dynamic dispatch + `is`.
+    doc = [Text(body="Report"), Rule(width=4), Bullet(item="alpha"), Bullet(item="beta")]
+    rendered = render_all(doc)
+    rules = count_rules(doc)
+
+    summary = f"latest={latest.major}.{latest.minor} dearest={dearest.minor_units} cheaper={cheaper} top={top.name} clamped={clamped.major}.{clamped.minor} rendered={rendered} rules={rules}"
+    print(summary)
+    return summary

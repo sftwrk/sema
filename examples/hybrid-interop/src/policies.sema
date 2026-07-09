@@ -1,0 +1,25 @@
+policy TrustedBridge:
+    allow:
+        ffi.call
+        model.embed, model.invoke
+        observe.record
+    forbid cap:
+        proc.spawn, code.exec, code.gen, policy.change
+    examples:
+        allow:
+            text_features.extract_text_features(document)
+        deny:
+            subprocess.run(document.body)
+    justification "Foreign adapters may transform data but must not gain execution authority."
+
+policy SensitiveInference:
+    allow:
+        model.invoke
+    forbid cap:
+        fs.write, net.connect, proc.spawn, code.exec
+    examples:
+        deny:
+            infer_protected_class(profile)
+        allow:
+            explain_policy_denial(profile)
+    justification "Protected-class inference is never ambient validation."

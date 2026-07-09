@@ -1,0 +1,35 @@
+{
+  "name": "tree-sitter-sema",
+  "version": "0.1.0",
+  "description": "Tree-sitter grammar for the Sema programming language",
+  "license": "MIT",
+  "main": "bindings/node",
+  "types": "bindings/node",
+  "keywords": [
+    "parser",
+    "tree-sitter",
+    "sema"
+  ],
+  "files": [
+    "grammar.js",
+    "tree-sitter.json",
+    "src/**",
+    "queries/*"
+  ],
+  "scripts": {
+    "generate": "tree-sitter generate",
+    "test": "tree-sitter generate && node scripts/parse-examples.js"
+  },
+  "devDependencies": {
+    "tree-sitter-cli": "^0.25.6"
+  },
+  "tree-sitter": [
+    {
+      "scope": "source.sema",
+      "file-types": [
+        "sema"
+      ],
+      "highlights": "queries/highlights.scm"
+    }
+  ]
+}

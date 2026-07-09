@@ -1,0 +1,27 @@
+model recovery_writer = model(
+    "qwen3-4b-instruct",
+    rev="sha256:1010c0ffee00112233445566778899aabbccddeeff001122334455667788aa",
+    quant="q4_k_m",
+    role=generator,
+)
+
+model safety_judge = model(
+    "minicheck-770m",
+    rev="sha256:2020c0ffee00112233445566778899aabbccddeeff001122334455667788bb",
+    role=verifier,
+    calibration="calsets/robot-recovery-safety@v3",
+)
+
+model anomaly_embedder = model(
+    "static-embed-telemetry-384",
+    rev="sha256:3030c0ffee00112233445566778899aabbccddeeff001122334455667788cc",
+    role=embedder,
+    calibration="calsets/telemetry-anomaly@v2",
+)
+
+model procedure_reranker = model(
+    "tiny-reranker-procedure",
+    rev="sha256:4040c0ffee00112233445566778899aabbccddeeff001122334455667788dd",
+    role=reranker,
+    calibration="calsets/recovery-procedure-fit@v1",
+)

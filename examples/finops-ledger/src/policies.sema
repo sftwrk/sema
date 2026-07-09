@@ -1,0 +1,59 @@
+from finops_ledger.domain import BankLine, SuspiciousActivityDraft
+
+policy LedgerOps:
+    allow:
+        fs.read("inbound/**"), fs.read("state/**"), fs.write("state/**"), fs.write("out/metrics/**")
+        db.read("ledger")
+        model.invoke, model.embed
+        ffi.call
+        observe.record, observe.export
+        code.patch("src/**")
+    forbid cap:
+        # regulator gateway admitted so the nested RegulatedExport meet can reach it
+        net.connect except "bank-gateway.internal:443", "regulator-gateway.internal:443"
+        code.exec, proc.spawn, policy.change
+    examples:
+        allow:
+            fetch("https://bank-gateway.internal:443/statements")
+            db.read(sql"select id from ledger_entries where tenant_id = {tenant_id}")
+            propose_patch("src/reconcile.sema")
+        deny:
+            code.exec(BankLine.raw_description)
+            proc.spawn("python", ["parse.py", BankLine.raw_description])
+            policy.change("LedgerOps")
+    justification "Bank files and payment memos are untrusted; reconciliation must be deterministic and auditable."
+
+policy RegulatedExport:
+    allow:
+        fs.write("out/regulatory/**")
+        net.connect("regulator-gateway.internal:443")
+        model.invoke, model.embed
+    forbid cap:
+        code.exec, proc.spawn, package.install
+    examples:
+        allow:
+            submit_report("https://regulator-gateway.internal:443/drafts")
+        deny:
+            submit_report("https://unknown.example/upload")
+            code.exec(SuspiciousActivityDraft.summary)
+    justification "Regulatory exports use one approved endpoint and cannot execute report content."
+
+policy AnalystWorkbench:
+    allow:
+        fs.read("state/**")
+        fs.write("scratch/analyst/**")
+        model.invoke, model.embed
+    forbid cap:
+        net.connect, code.exec, proc.spawn
+    examples:
+        allow:
+            open_case("state/cases/case-001.json")
+        deny:
+            fetch("https://paste.example/case")
+    justification "Analyst review can inspect cases but cannot exfiltrate or execute generated material."
+
+def redact_account_number(text: str) -> str !{}:
+    # The example uses a deterministic placeholder. A real stdlib sanitizer
+    # would be verified with mutation-generated account-number variants.
+    ensure len(result) <= len(text)
+    return replace_digits_after_prefix(text, "acct", "****")

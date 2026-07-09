@@ -1,0 +1,25 @@
+# PyPI packaging for the `sema` CLI — `pip install sema` (and `uv tool install
+# sema`). maturin builds the Rust `sema` binary into a wheel with a console
+# entry, the way ruff/uv ship their Rust binaries. This is the default (fast,
+# portable, no ML stack) build; the `real-model` GPU variant is a separate wheel.
+[build-system]
+requires = ["maturin>=1.0,<2.0"]
+build-backend = "maturin"
+
+[project]
+name = "sema-lang"
+version = "0.1.0"
+description = "Sema — the first general-purpose neurosymbolic programming language"
+readme = "README.md"
+requires-python = ">=3.8"
+license = { text = "UNLICENSED" }
+keywords = ["neurosymbolic", "programming-language", "ai", "llm", "interpreter"]
+
+[project.urls]
+Homepage = "https://github.com/Xpitfire/sema"
+
+[tool.maturin]
+# Package the `sema` binary (bin bindings) from the workspace CLI crate.
+bindings = "bin"
+manifest-path = "../../crates/sema-cli/Cargo.toml"
+strip = true

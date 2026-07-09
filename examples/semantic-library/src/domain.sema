@@ -1,0 +1,75 @@
+from semantic_library.models import claim_judge, document_embedder, library_editor
+
+assure gold
+
+enum Audience:
+    general | technical | legal | scientific
+
+enum ClaimStatus:
+    asserted | supported | contradicted | removed
+
+struct Citation:
+    sem "Bibliographic source reference"
+    title: str sem "Source title"
+    authors: list[str] sem "Ordered author names"
+    year: int sem "Publication year" where 1400 <= value <= 2200
+    uri: str sem "Stable source URI or DOI"
+
+struct Claim:
+    sem "Atomic knowledge claim extracted from a document"
+    id: str sem "Stable claim identifier"
+    text: str sem "Single claim stated as plainly as possible"
+    citation: Citation sem "Evidence source for the claim"
+    status: ClaimStatus sem "Claim lifecycle in the library"
+    invariant len(id) > 0
+    invariant len(text) > 0
+
+struct Paper:
+    sem "A bounded scholarly or technical paper"
+    title: str sem "Paper title"
+    abstract: str sem "Paper abstract or executive summary"
+    body: str sem "Full paper text"
+    claims: list[Claim] sem "Main claims the paper contributes"
+    audience: Audience sem "Expected reader background"
+    invariant len(title) > 0
+    invariant len(claims) >= 1
+
+struct Chapter:
+    sem "A chapter within a longer book"
+    title: str sem "Chapter title"
+    body: str sem "Chapter body text"
+    claims: list[Claim] sem "Claims currently present in the chapter"
+
+struct Book:
+    sem "A long-form book represented as structured chapters and claims"
+    title: str sem "Book title"
+    audience: Audience sem "Intended reader background"
+    chapters: list[Chapter] sem "Ordered chapter sequence"
+    bibliography: list[Citation] sem "Sources cited by the book"
+    invariant len(title) > 0
+    invariant len(chapters) >= 1
+
+struct ReaderProfile:
+    sem "Reader metadata used to tune explanations, not access control"
+    age: int sem "Reader age in whole years; accepts numerals or spelled-out English" where 0 <= value <= 130 coerce by parse_age
+    audience: Audience sem "Reader expertise level"
+
+# A model-backed normalizer is a simulate def; a plain def with a contract-only
+# body would be the degenerate-body defect LANGUAGE.md §5.7 lints against.
+simulate def parse_age(raw: str) -> int by library_editor:
+    sem "Extract the age expressed by raw text as a whole number of years"
+    budget tokens=32, time="1s"
+    ensure 0 <= result <= 130
+    check semantics("result is the human age expressed by raw", raw, result, judge=claim_judge, alpha=0.01)
+
+def book_claim_text(book: Book) -> str !{}:
+    return book.title
+
+def paper_claim_text(paper: Paper) -> str !{}:
+    return paper.title
+
+def claim_overlap(a: Book, b: Paper) -> Sim !{model.embed}:
+    return book_claim_text(a) ~= paper_claim_text(b) with judge=document_embedder
+
+def compatible_audience(book: Book, paper: Paper) -> bool !{}:
+    return book.audience == paper.audience or book.audience == Audience.technical

@@ -1,0 +1,96 @@
+# The vector store + kNN similarity graph + retrieval — the GraphRAG core.
+# Imports its data types and the embed/similarity libraries (§5.35).
+
+from graphrag.types import Chunk, Scored, Answer
+from graphrag.embed import embed, project, build_proj, round6
+from graphrag.similarity import cosine, rank, take
+
+struct GraphRAG:
+    chunks: list[Chunk]
+    adj: dict                 # str(id) -> list[int]  (kNN neighbours)
+    proj: Tensor              # projection matrix, K rows x D cols
+    dim: int
+    kdim: int
+
+    # Coarse-to-fine vector search: rank all by projected cosine (cheap), then
+    # re-rank the shortlist by full-dimensional cosine (accurate).
+    def search(self, qv: list[f64], qp: list[f64], top_k: int) -> list[Scored] !{}:
+        coarse = []
+        for c in self.chunks:
+            coarse.append(Scored(id=c.id, score=cosine(qp, c.pvec)))
+        coarse = rank(coarse)
+        m = top_k * 3
+        fine = []
+        i = 0
+        for s in coarse:
+            if i < m:
+                fine.append(Scored(id=s.id, score=cosine(qv, self.chunks[s.id].vec)))
+            i = i + 1
+        fine = rank(fine)
+        return take(fine, top_k)
+
+    # Graph-expanded retrieval: seed via vector search, pull in 1-hop graph
+    # neighbours, then re-rank the union by full cosine to the query.
+    def query(self, question: str, top_k: int) -> Answer !{}:
+        qv = embed(question, self.dim)
+        qp = project(qv, self.proj, self.kdim, self.dim)
+        seeds = self.search(qv, qp, top_k)
+        seen = dict([])
+        cand = []
+        for s in seeds:
+            add_unique(seen, cand, s.id)
+            for nb in self.adj.get(str(s.id)):
+                add_unique(seen, cand, nb)
+        scored = []
+        for cid in cand:
+            scored.append(Scored(id=cid, score=cosine(qv, self.chunks[cid].vec)))
+        ranked = rank(scored)
+        top = take(ranked, top_k)
+        sources = []
+        scores = []
+        for s in top:
+            sources.append(s.id)
+            scores.append(round6(s.score))
+        return Answer(answer=self.chunks[top.first().id].text, sources=sources, scores=scores)
+
+    # Literal (lexical) full-text search, ascending id.
+    def full_text_search(self, term: str) -> list[int] !{}:
+        t = term.lower()
+        hits = []
+        for c in self.chunks:
+            if c.text.lower().contains(t):
+                hits.append(c.id)
+        return hits
+
+def add_unique(seen: dict, out: list[int], id: int) -> None !{}:
+    k = str(id)
+    if not seen.has(k):
+        seen.set(k, true)
+        out.append(id)
+
+# Build the whole index: embed + project every chunk, then a kNN graph over the
+# full-dimensional cosine similarity.
+def build_index(lines: list[str], dim: int, kdim: int, kn: int) -> GraphRAG !{}:
+    proj = tensor(build_proj(kdim, dim))   # K x D projection matrix as a tensor
+    chunks = []
+    cid = 0
+    for line in lines:
+        vec = embed(line, dim)
+        pvec = project(vec, proj, kdim, dim)
+        chunks.append(Chunk(id=cid, text=line, vec=vec, pvec=pvec))
+        cid = cid + 1
+    adj = dict([])
+    for c in chunks:
+        scored = []
+        for other in chunks:
+            if other.id != c.id:
+                scored.append(Scored(id=other.id, score=cosine(c.vec, other.vec)))
+        ranked = rank(scored)
+        neigh = []
+        i = 0
+        for s in ranked:
+            if i < kn:
+                neigh.append(s.id)
+            i = i + 1
+        adj.set(str(c.id), neigh)
+    return GraphRAG(chunks=chunks, adj=adj, proj=proj, dim=dim, kdim=kdim)

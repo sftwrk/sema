@@ -1,0 +1,18 @@
+# Shared data types for the GraphRAG backend. Imported by the other modules —
+# a single source of truth for the record shapes (demonstrates cross-module
+# struct sharing, §5.35 modularity).
+
+struct Chunk:
+    id: int
+    text: str
+    vec: list[f64]      # full embedding, dim D
+    pvec: list[f64]     # projected embedding, dim K
+
+struct Scored:
+    id: int
+    score: f64
+
+struct Answer:
+    answer: str
+    sources: list[int]
+    scores: list[f64]

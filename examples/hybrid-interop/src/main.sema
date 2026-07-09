@@ -1,0 +1,30 @@
+from hybrid_interop.domain import DocumentInput, DocumentReview, LanguageTag, LocaleProfile
+from hybrid_interop.pipeline import review_document
+
+assure gold
+
+def main() -> None !{ffi.call, model.embed, model.invoke, observe.record}:
+    sem "Entry point: review a small document batch through the hybrid membrane"
+    reviews = run_batch([sample_document()])
+    log.info("hybrid interop batch complete", reviews=len(reviews))
+
+def run_batch(raw_docs: list[DocumentInput]) -> list[DocumentReview] !{ffi.call, model.embed, model.invoke, observe.record}:
+    sem "Review a batch of documents through the hybrid interop membrane"
+    require len(raw_docs) >= 1
+    # par is fail_fast by default (LANGUAGE §5.17): one failed review cancels
+    # the batch and propagates as a typed ParallelError.
+    return par [review_document(doc) for doc in raw_docs]
+
+def sample_document() -> DocumentInput !{}:
+    locale = LocaleProfile(
+        languages=[LanguageTag.en],
+        region_hint="operator-provided",
+        protected_inference_allowed=false,
+    )
+    return DocumentInput(
+        id="doc-001",
+        title="Incident update",
+        body="The integration queue is healthy. No execution request is present.",
+        source_uri="app://support/inbox/doc-001",
+        locale=locale,
+    )

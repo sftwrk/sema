@@ -1,0 +1,21 @@
+[package]
+name = "trial-safety"
+edition = "2026"
+version = "0.1.0-design"
+
+[assurance]
+default = "gold"
+
+[policy]
+root = "TrialSafetyOps"
+registry_trust = "threshold+transparency"
+
+[journal]                      # high-risk safety domain → full audit trail (RUNTIME §6.6)
+level = "audit"                # EU AI Act Art. 12 record-keeping; hash-chained, ISO-timestamped
+retention_days = 186           # Art. 26(6): >= 6 months
+
+[interop]
+default_python = "isolated"
+
+[notes]
+status = "illustrative source; not executable"

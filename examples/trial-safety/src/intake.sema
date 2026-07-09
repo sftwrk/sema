@@ -1,0 +1,96 @@
+from trial_safety.domain import AdverseEvent, Expectedness, LabObservation, SafetyReport, Seriousness, same_subject
+from trial_safety.models import duplicate_embedder, event_extractor, medical_grounder
+from trial_safety.policies import TrialSafetyOps
+
+native import python.isolated.pdf as pdf
+
+assure gold
+
+struct ParsedSafetyFile:
+    sem "Safety file parsed in an isolated worker because attachments are untrusted"
+    report_id: str
+    extracted_text: str
+    sha256: str
+    invariant len(sha256) == 64
+
+simulate def extract_adverse_event(report: SafetyReport) -> AdverseEvent by event_extractor:
+    sem "Extract a candidate adverse event from a trial safety report"
+    sem "Do not diagnose, recommend treatment, or infer causality beyond reported evidence"
+    budget tokens=768, time="3s"
+    ensure report.id in result.source_report_ids
+    ensure same_subject(report.subject, result.subject)
+    check semantics(
+        "event fields are supported by the safety report narrative",
+        report.narrative,
+        result,
+        judge=medical_grounder,
+        alpha=0.01,
+    )
+
+@TrialSafetyOps
+def parse_attachment(path: str, report_id: str) -> ParsedSafetyFile !{fs.read, ffi.call}:
+    # The parser is isolated because PDFs and office documents are an adversarial
+    # input class. The returned text re-enters Sema as untrusted.
+    text = pdf.extract_text(path)
+    return ParsedSafetyFile(report_id=report_id, extracted_text=text, sha256=file_sha256(path))
+
+def possible_duplicate(a: AdverseEvent, b: AdverseEvent) -> bool !{model.invoke, model.embed}:
+    if not same_subject(a.subject, b.subject):
+        return false
+    event_match = a.narrative_summary ~= b.narrative_summary with judge=duplicate_embedder
+    if event_match.score < 0.72:
+        return false
+    # calibrated coercion (LANGUAGE §3.3); region types statistical(α)
+    return semantics(
+        "adverse-event candidates are duplicate reports of the same clinical event",
+        a,
+        b,
+        judge=medical_grounder,
+        alpha=0.01,
+    )
+
+def merge_events(existing: AdverseEvent, incoming: AdverseEvent) -> AdverseEvent !{model.invoke, model.embed}:
+    require same_subject(existing.subject, incoming.subject)
+    if possible_duplicate(existing, incoming):
+        return AdverseEvent(
+            id=existing.id,
+            subject=existing.subject,
+            term=existing.term,
+            seriousness=max_seriousness(existing.seriousness, incoming.seriousness),
+            expectedness=merge_expectedness(existing.expectedness, incoming.expectedness),
+            onset_epoch_s=earliest(existing.onset_epoch_s, incoming.onset_epoch_s),
+            narrative_summary=existing.narrative_summary,
+            source_report_ids=unique(existing.source_report_ids + incoming.source_report_ids),
+        )
+    return incoming
+
+@TrialSafetyOps
+def intake_reports(reports: list[SafetyReport], prior: list[AdverseEvent]) -> list[AdverseEvent] !{model.invoke, model.embed, fs.read, ffi.call}:
+    # par is fail_fast by default (LANGUAGE §5.17): one failed extraction aborts
+    # the batch as a typed ParallelError handled by the supervising scope.
+    extracted = par [extract_adverse_event(report) for report in reports]
+    mut events = prior
+    for event in extracted:
+        mut merged = false
+        for i in range(len(events)):
+            if possible_duplicate(events[i], event):
+                events[i] = merge_events(events[i], event)
+                merged = true
+                break
+        if not merged:
+            events.append(event)
+    return events
+
+monitor adverse_event_extraction_drift on extract_adverse_event:
+    capture term.embedding, seriousness, expectedness, narrative_summary.embedding
+    baseline from assure
+    test conformal_martingale(alpha=0.01)
+    on drifted: alert("adverse-event extraction distribution drifted")
+    on undecided: log.debug("adverse-event extraction monitor undecided")
+
+monitor adverse_event_dedupe_drift on possible_duplicate:
+    capture a.narrative_summary.embedding, b.narrative_summary.embedding, result
+    baseline "calsets/ae-duplicate@v3"
+    test conformal_martingale(alpha=0.01)
+    on drifted: alert("adverse-event dedupe calibration drifted")
+    on undecided: log.debug("adverse-event dedupe monitor undecided")

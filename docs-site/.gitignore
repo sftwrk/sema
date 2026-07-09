@@ -1,0 +1,16 @@
+# build output
+dist/
+# generated Astro types
+.astro/
+# dependencies
+node_modules/
+# NOTE: the generated reference pages under src/content/docs/reference/
+# {language-spec,stdlib-api,examples-api}/ and reference/grammar.md ARE committed
+# (produced by scripts/generate-reference.mjs) so the deploy image is a pure
+# `astro build` with no Sema-toolchain dependency. Re-run `npm run generate`
+# after any language/stdlib change; CI can verify with `npm run generate -- --check`.
+# environment
+.env
+.env.production
+# macOS
+.DS_Store

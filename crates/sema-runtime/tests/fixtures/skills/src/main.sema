@@ -1,0 +1,16 @@
+# Native skills (§5.39): load Markdown skills (frontmatter + body, back-compat)
+# and merge them into a model context — no new syntax.
+
+import skills
+
+def main() -> int !{fs.read, ffi.call}:
+    ss = skills.dir("skills")
+    ctx = skills.context(ss)
+    ok = 0
+    if len(ss) == 2:
+        ok = ok + 1
+    if ctx.contains("summarize") and ctx.contains("cite"):
+        ok = ok + 1
+    if ss.first().get("description").contains("citations"):
+        ok = ok + 1
+    return ok

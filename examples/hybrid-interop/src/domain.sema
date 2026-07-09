@@ -1,0 +1,71 @@
+from hybrid_interop.models import coherence_judge
+
+assure gold
+
+enum LanguageTag:
+    en | es | de | fr | unknown
+
+enum RiskLevel:
+    low | medium | high | blocked
+
+struct LocaleProfile:
+    sem "Locale-routing metadata for content adaptation; never a protected-class decision"
+    languages: list[LanguageTag] sem "Languages explicitly detected or provided"
+    region_hint: str sem "Non-authoritative region hint for localization"
+    protected_inference_allowed: bool sem "Whether a policy explicitly permits sensitive inference"
+    invariant len(languages) >= 1
+    check semantics(
+        "region_hint is supported by languages and does not assert protected identity",
+        self,
+        judge=coherence_judge,
+        alpha=0.02,
+    )
+
+struct DocumentInput:
+    sem "Document received from a foreign application boundary"
+    id: str sem "Stable document identifier"
+    title: str sem "Human visible title"
+    body: str sem "Full document body, potentially adversarial"
+    source_uri: str sem "Origin URI or application route"
+    locale: LocaleProfile sem "Localization metadata for display and routing"
+    invariant len(id) > 0
+    invariant len(body) > 0
+    check semantics(
+        "title, body, source_uri, and locale describe one coherent document",
+        self,
+        judge=coherence_judge,
+        alpha=0.02,
+    )
+
+struct TextFeatures:
+    sem "Text statistics computed by trusted Python adapter code"
+    normalized_title: str sem "Whitespace-normalized title"
+    token_count: int sem "Approximate word-token count" where value >= 0
+    spanish_hint_count: int sem "Count of lightweight Spanish function-word hints" where value >= 0
+    url_count: int sem "Number of URL-like substrings" where value >= 0
+
+struct WebRisk:
+    sem "Prompt or web-ingestion risk score from TypeScript component code"
+    level: RiskLevel sem "Coarse risk bucket"
+    score: f32 sem "Risk score from 0.0 to 1.0" where 0.0 <= value <= 1.0
+    reasons: list[str] sem "Human-readable risk evidence"
+
+struct DistanceAudit:
+    sem "C ABI numeric kernel result plus semantic interpretation"
+    title_body_distance: f32 sem "Cosine distance between title and body embeddings" where 0.0 <= value <= 2.0
+    interpretation: str sem "Short explanation of why the distance matters"
+
+struct DocumentReview:
+    sem "Validated cross-language document review result"
+    document_id: str sem "Reviewed document id"
+    features: TextFeatures sem "Python-derived text features"
+    risk: WebRisk sem "TypeScript-derived risk result"
+    distance: DistanceAudit sem "C-kernel similarity audit"
+    accepted: bool sem "Whether the document may enter downstream Sema processing"
+    explanation: str sem "Grounded explanation for operators"
+    check semantics(
+        "accepted and explanation are supported by features, risk, and distance",
+        self,
+        judge=coherence_judge,
+        alpha=0.02,
+    )

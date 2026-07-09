@@ -1,0 +1,46 @@
+from crisis_logistics.dispatch import build_dispatch_plan
+from crisis_logistics.domain import DispatchPlan, Incident, Report, Resource
+from crisis_logistics.ingest import ingest_reports
+from crisis_logistics.policies import CrisisService
+
+assure silver
+
+struct CrisisSnapshot:
+    sem "Replayable service state for one coordination cycle"
+    reports_seen: int
+    incidents_open: int
+    assignments_open: int
+    degraded: bool
+    invariant reports_seen >= 0
+    invariant incidents_open >= 0
+    invariant assignments_open >= 0
+
+struct CrisisCycleResult:
+    sem "Policy-local cycle result handed back to the root for separate publication authority"
+    snapshot: CrisisSnapshot
+    incidents: list[Incident]
+    plan: DispatchPlan
+
+@CrisisService
+def run_coordination_cycle(raw_reports: list[Report], resources: list[Resource], prior_incidents: list[Incident], now_epoch_s: i64) -> CrisisCycleResult !{model.invoke, model.embed, fs.write, net.connect, ffi.call, code.patch}:
+    # Supervision scopes are structural. The healer cannot modify policy and can
+    # only patch the blamed Sema region after replay and verification.
+    supervise crisis_cycle:
+        restart limit=3, window="90s"
+        fallback last_good_snapshot()
+        heal budget=1, window="4h", scope=patch:
+            require passes(pre_patch_assure)
+            require passes(new_obligations)
+            require replay(failing_trace)
+            require monitors.conforming_after_burnin
+            rollout shadow -> canary -> full
+        incidents = ingest_reports(raw_reports, prior_incidents, now_epoch_s)
+        plan = build_dispatch_plan(incidents, resources, now_epoch_s)
+        persist_cycle(incidents, plan)
+        snapshot = CrisisSnapshot(
+            reports_seen=len(raw_reports),
+            incidents_open=len(incidents),
+            assignments_open=len(plan.assignments),
+            degraded=false,
+        )
+        return CrisisCycleResult(snapshot=snapshot, incidents=incidents, plan=plan)

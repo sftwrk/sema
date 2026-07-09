@@ -1,0 +1,18 @@
+from robotics_cell.domain import FaultEvent, RecoveryPlan, WorkOrder
+
+# Session-typed protocols show deterministic interaction shape even when some
+# payloads are stochastic or human-authored.
+
+protocol OperatorRecovery:
+    fault: FaultEvent -> propose
+    propose: RecoveryPlan -> approve | reject | request_more_evidence
+    request_more_evidence: WorkOrder -> propose
+    approve: RecoveryPlan -> close
+    reject: RecoveryPlan -> close
+
+protocol CellSupervisor:
+    order: WorkOrder -> running | rejected
+    running: WorkOrder -> complete | fault
+    fault: FaultEvent -> safe_stop | maintenance_review
+    safe_stop: FaultEvent -> maintenance_review
+    maintenance_review: RecoveryPlan -> resume | manual_hold

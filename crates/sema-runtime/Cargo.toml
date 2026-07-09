@@ -1,0 +1,25 @@
+[package]
+name = "sema-runtime"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+sema-core.workspace = true
+sema-math = { path = "../sema-math" }
+# Real HTTP(S) client for `net.*` (§3.6): blocking, rustls-backed so https works
+# with no system TLS library to install.
+ureq = "2"
+# Real embedded SQL database for `db.*` (§3.6): SQLite compiled from source
+# (`bundled`), so there is no server or system dependency.
+rusqlite = { version = "0.32", features = ["bundled"] }
+# Real C ABI interop for `c.abi` bridges (§5.10): dlopen a shared library and
+# call its symbols; `sha2` verifies a linked artifact's declared sha256.
+libloading = "0.8"
+sha2 = "0.10"
+# Real local GGUF inference (candle + Metal GPU). Optional: default builds link
+# no ML stack; `--features real-model` wires a real model behind the config
+# registry (§5.43) for the agent loop, compaction, and embeddings.
+sema-model = { path = "../sema-model", optional = true }
+
+[features]
+real-model = ["dep:sema-model"]

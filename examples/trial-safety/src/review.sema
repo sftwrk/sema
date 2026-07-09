@@ -1,0 +1,64 @@
+from trial_safety.domain import AdverseEvent, BoardApproval, BoardDecision, LabObservation, ReviewPacket, is_serious, requires_rapid_review
+from trial_safety.models import causality_writer, medical_grounder, privacy_judge
+from trial_safety.policies import BoardReview, RegulatoryExport, redact_phi
+
+assure gold
+
+simulate def draft_review_packet(event: AdverseEvent, labs: list[LabObservation]) -> ReviewPacket by causality_writer:
+    sem "Prepare a deidentified evidence packet for safety-board review"
+    sem "Do not decide causality and do not recommend treatment or enrollment action"
+    budget tokens=768, time="3s"
+    ensure result.event_id == event.id
+    ensure len(result.supporting_reports) >= 1
+    check semantics(
+        "packet is grounded in the event and labs and contains no treatment recommendation",
+        event,
+        labs,
+        result,
+        judge=medical_grounder,
+        alpha=0.01,
+    )
+
+def deidentify(packet: ReviewPacket) -> ReviewPacket !{}:
+    return ReviewPacket(
+        event_id=packet.event_id,
+        deidentified_summary=redact_phi(packet.deidentified_summary),
+        supporting_reports=packet.supporting_reports,
+        lab_findings=packet.lab_findings,
+        uncertainty=packet.uncertainty,
+    )
+
+@BoardReview
+def prepare_board_packets(events: list[AdverseEvent], labs: list[LabObservation]) -> list[ReviewPacket] !{model.invoke, model.embed, fs.write}:
+    mut packets: list[ReviewPacket] = []
+    for event in events:
+        if not is_serious(event):
+            continue
+        packet = deidentify(draft_review_packet(event, labs_for_subject(labs, event.subject)))
+        packet_path = validate f"out/board/{event.id}.json":
+            ensure path.is_relative_to(value, "out/board") and not path.contains_parent_ref(value)
+        expect semantics("packet contains no direct identifiers or treatment instructions", packet, judge=privacy_judge, alpha=0.01):
+            write_board_packet(packet_path, packet)
+            packets.append(packet)
+        except SemanticsViolation as violation:
+            quarantine(packet, evidence=violation)
+    return packets
+
+@RegulatoryExport
+def export_board_decision(packet: ReviewPacket, approval: BoardApproval) -> None !{fs.write, net.connect, model.invoke}:
+    require approval.decision != BoardDecision.no_signal
+    safe = deidentify(packet)
+    notice_path = validate f"out/regulatory/{packet.event_id}.json":
+        ensure path.is_relative_to(value, "out/regulatory") and not path.contains_parent_ref(value)
+    expect semantics("regulatory packet is deidentified and matches a human board decision", safe, approval, judge=privacy_judge, alpha=0.01):
+        write_regulatory_notice(notice_path, safe, approval)
+        submit_regulatory_notice("https://regulator-gateway.internal:443/safety", safe, approval)
+    except SemanticsViolation as violation:
+        quarantine(safe, evidence=violation)
+
+monitor board_packet_drift on draft_review_packet:
+    capture deidentified_summary.embedding, uncertainty, len(lab_findings)
+    baseline from assure
+    test conformal_martingale(alpha=0.01)
+    on drifted: alert("board packet drafts drifted")
+    on undecided: log.debug("board packet monitor undecided")

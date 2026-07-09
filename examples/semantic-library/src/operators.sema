@@ -1,0 +1,92 @@
+from semantic_library.domain import Book, Paper, claim_overlap, compatible_audience
+from semantic_library.models import claim_judge, coherence_judge, library_editor
+from semantic_library.policies import LibrarySynthesis
+from semantic_library.templates import LibraryEditorContext, integrate_book_task, redact_book_task
+
+assure gold
+
+@LibrarySynthesis
+simulate operator +(book: Book, paper: Paper) -> Book !{model.invoke, model.embed} by library_editor:
+    sem "Integrate paper into book by placing each claim in the correct conceptual location"
+    sem "Do not append blindly; preserve chapter order and weave claims into existing context"
+    use context LibraryEditorContext.integrate(book, paper)
+    budget tokens=4096, time="12s"
+    require compatible_audience(book, paper)
+    ensure result.title == book.title
+    ensure len(result.chapters) >= len(book.chapters)
+    check semantics(
+        "every substantive claim from paper is present in result with appropriate citation",
+        paper,
+        result,
+        judge=claim_judge,
+        alpha=0.01,
+    )
+    check semantics(
+        "result preserves the book's existing unrelated claims and remains coherent",
+        book,
+        paper,
+        result,
+        judge=coherence_judge,
+        alpha=0.01,
+    )
+
+@LibrarySynthesis
+simulate operator -(book: Book, paper: Paper) -> Book !{model.invoke, model.embed} by library_editor:
+    sem "Remove or redact paper's substantive claims from book while preserving unrelated material"
+    sem "Removal is semantic: paraphrases, summaries, and relocated mentions are removed too"
+    use context LibraryEditorContext.redact(book, paper)
+    budget tokens=4096, time="12s"
+    ensure result.title == book.title
+    ensure len(result.chapters) >= 1
+    check semantics(
+        "no substantive claim from paper remains in result, including paraphrases",
+        paper,
+        result,
+        judge=claim_judge,
+        alpha=0.01,
+    )
+    check semantics(
+        "result remains coherent and preserves unrelated book content",
+        book,
+        paper,
+        result,
+        judge=coherence_judge,
+        alpha=0.01,
+    )
+
+@LibrarySynthesis
+def integrate(book: Book, paper: Paper) -> Book !{model.invoke, model.embed, fs.write, observe.record}:
+    overlap = claim_overlap(book, paper)
+    # The score gates only an audit note; the operator's postconditions still decide validity.
+    if overlap.score > 0.95:
+        log.info("paper appears already integrated", evidence=overlap)
+    result = book + paper
+    book_path = validate f"out/library/{slug(book.title)}.json":
+        ensure path.is_relative_to(value, "out/library") and not path.contains_parent_ref(value)
+    write_book(book_path, result)
+    return result
+
+@LibrarySynthesis
+def redact(book: Book, paper: Paper) -> Book !{model.invoke, model.embed, fs.write, observe.record}:
+    result = book - paper
+    redacted_path = validate f"out/library/{slug(book.title)}-redacted.json":
+        ensure path.is_relative_to(value, "out/library") and not path.contains_parent_ref(value)
+    write_book(redacted_path, result)
+    return result
+
+def write_book(path: str, book: Book) -> None !{fs.write}:
+    pass
+
+monitor integration_drift on integrate:
+    capture result.title.embedding, result.chapters, result.bibliography
+    baseline from assure
+    test conformal_martingale(alpha=0.01)
+    on drifted: alert("book integration output distribution drifted")
+    on undecided: log.debug("book integration monitor undecided")
+
+monitor redaction_drift on redact:
+    capture result.title.embedding, result.chapters
+    baseline from assure
+    test conformal_martingale(alpha=0.01)
+    on drifted: alert("book redaction output distribution drifted")
+    on undecided: log.debug("book redaction monitor undecided")

@@ -1,0 +1,1 @@
+report=# Research Findings\n\n_A synthesized overview._\n\n---\n\nConfidence: **87.0%**\n\nGrounded in multiple sources.\n\n## Key Takeaways\n\n* First point.\n* Second point.\n\n## Table of Contents\n\n- Alpha\n- Beta\n- Conclusion\n- References\n\n---\n\n## Alpha\n\nBody A [1].\n\n## Beta\n\nBody B [2].\n\n---\n\n## Conclusion\n\nIn summary, the evidence converges.

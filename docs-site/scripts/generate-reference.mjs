@@ -1,0 +1,418 @@
+#!/usr/bin/env node
+/**
+ * generate-reference.mjs — the Sema docs reference pipeline.
+ *
+ * Produces the *generated* half of the site (the hand-authored guides live
+ * beside it and are never touched here). Three sources, three outputs:
+ *
+ *   1. docs/LANGUAGE.md   → reference/language-spec/NN-<slug>.md   (the normative spec, per §)
+ *   2. `sema doc` (stdlib)→ reference/stdlib-api/<module>.md        (reflected stdlib API)
+ *   3. `sema doc` (examples) + source → reference/examples-api/<name>.md (worked corpus)
+ *   4. grammar/sema.ebnf  → reference/grammar.md                    (the grammar, in sync)
+ *
+ * Run it wherever the Sema toolchain + repo exist (`npm run generate`, or the
+ * `sema-docs-generate` make target). Output is committed so the deploy image is a
+ * pure `astro build` with no toolchain dependency. Re-run after any language or
+ * stdlib change — this is the "docs stay in sync with the compiler" guarantee.
+ *
+ * `--check` verifies the committed output is up to date (for CI) without writing.
+ */
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url)); // docs-site/scripts
+const SITE = path.resolve(HERE, '..'); // docs-site
+const SEMA = path.resolve(SITE, '..'); // sema/
+const REPO_ROOT = path.resolve(SEMA, '..'); // cortex repo root (holds .agents)
+const DOCS = path.join(SITE, 'src/content/docs');
+const CHECK = process.argv.includes('--check');
+
+const written = new Map(); // relpath -> content (for --check)
+
+function findCli() {
+  for (const rel of ['target/release/sema', 'target/debug/sema']) {
+    const p = path.join(SEMA, rel);
+    if (fs.existsSync(p)) return p;
+  }
+  return null;
+}
+const CLI = findCli();
+
+// ---------------------------------------------------------------------------
+// helpers
+// ---------------------------------------------------------------------------
+
+function slugify(s) {
+  return s
+    .toLowerCase()
+    .replace(/[`'".,()/]/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+function frontmatter(fields) {
+  const lines = ['---'];
+  for (const [k, v] of Object.entries(fields)) {
+    if (v === undefined || v === null) continue;
+    if (typeof v === 'object') {
+      lines.push(`${k}:`);
+      for (const [sk, sv] of Object.entries(v)) lines.push(`  ${sk}: ${sv}`);
+    } else {
+      lines.push(`${k}: ${JSON.stringify(v)}`);
+    }
+  }
+  lines.push('---', '');
+  return lines.join('\n');
+}
+
+/**
+ * Make a Markdown body safe for Astro's `.md` (CommonMark) pipeline: raw `<...>`
+ * that looks like an HTML/JSX tag is silently dropped by the renderer, so escape
+ * angle brackets *outside* code fences and inline code, while preserving genuine
+ * autolinks (`<https://…>`, `<mailto:…>`).
+ */
+function sanitizeProse(md) {
+  const lines = md.split('\n');
+  let inFence = false;
+  let fenceMarker = '';
+  const out = [];
+  for (const line of lines) {
+    const fenceMatch = line.match(/^(\s*)(```+|~~~+)/);
+    if (fenceMatch) {
+      const marker = fenceMatch[2];
+      if (!inFence) {
+        inFence = true;
+        fenceMarker = marker[0];
+      } else if (marker[0] === fenceMarker) {
+        inFence = false;
+      }
+      out.push(line);
+      continue;
+    }
+    if (inFence) {
+      out.push(line);
+      continue;
+    }
+    out.push(escapeInline(line));
+  }
+  return out.join('\n');
+}
+
+function escapeInline(line) {
+  // Split on inline code spans (backticks); only escape the non-code segments.
+  const parts = line.split(/(`[^`]*`)/g);
+  return parts
+    .map((part) => {
+      if (part.startsWith('`') && part.endsWith('`')) return part; // inline code
+      // preserve autolinks <http…> / <mailto:…>
+      const tokens = part.split(/(<(?:https?:\/\/|mailto:)[^>]+>)/g);
+      return tokens
+        .map((t) =>
+          t.startsWith('<') && t.endsWith('>') && /^(https?:\/\/|mailto:)/.test(t.slice(1))
+            ? t
+            : t.replace(/</g, '&lt;').replace(/>/g, '&gt;'),
+        )
+        .join('');
+    })
+    .join('');
+}
+
+function demoteHeadings(md) {
+  // Reduce every heading one level (the section's own `##` becomes the page title).
+  return md
+    .split('\n')
+    .map((line) => {
+      const m = line.match(/^(#{2,6})\s+(.*)$/);
+      if (!m) return line;
+      return '#'.repeat(m[1].length - 1) + ' ' + m[2];
+    })
+    .join('\n');
+}
+
+function write(relPath, content) {
+  written.set(relPath, content);
+  if (CHECK) {
+    const abs = path.join(DOCS, relPath);
+    const existing = fs.existsSync(abs) ? fs.readFileSync(abs, 'utf-8') : null;
+    if (existing !== content) {
+      console.error(`[out-of-date] ${relPath}`);
+      process.exitCode = 3;
+    }
+    return;
+  }
+  const abs = path.join(DOCS, relPath);
+  fs.mkdirSync(path.dirname(abs), { recursive: true });
+  fs.writeFileSync(abs, content);
+}
+
+function cleanDir(rel) {
+  if (CHECK) return;
+  const abs = path.join(DOCS, rel);
+  if (fs.existsSync(abs)) fs.rmSync(abs, { recursive: true, force: true });
+  fs.mkdirSync(abs, { recursive: true });
+}
+
+function sema(args, opts = {}) {
+  return execFileSync(CLI, args, { encoding: 'utf-8', ...opts });
+}
+
+// ---------------------------------------------------------------------------
+// 1. Language spec  (docs/LANGUAGE.md → reference/language-spec/*)
+// ---------------------------------------------------------------------------
+
+function genLanguageSpec() {
+  const src = fs.readFileSync(path.join(SEMA, 'docs/LANGUAGE.md'), 'utf-8');
+  const lines = src.split('\n');
+  // Split into top-level `## N. Title` sections.
+  const sections = [];
+  let current = null;
+  let inFence = false;
+  for (const line of lines) {
+    if (/^(```+|~~~+)/.test(line.trim())) inFence = !inFence;
+    const m = !inFence && line.match(/^##\s+(\d+)\.\s+(.*)$/);
+    if (m) {
+      current = { num: Number(m[1]), title: m[2].trim(), body: [] };
+      sections.push(current);
+    } else if (current) {
+      current.body.push(line);
+    }
+  }
+  cleanDir('reference/language-spec');
+  const order = new Map([
+    [1, 10], [2, 20], [3, 30], [4, 40], [5, 50],
+    [6, 60], [7, 70], [8, 80], [9, 90],
+  ]);
+  for (const s of sections) {
+    const slug = `${String(s.num).padStart(2, '0')}-${slugify(s.title)}`;
+    const body = sanitizeProse(demoteHeadings(s.body.join('\n').trim()));
+    const fm = frontmatter({
+      title: `§${s.num}. ${s.title}`,
+      description: `Sema language specification — §${s.num} ${s.title}.`,
+      sidebar: { order: order.get(s.num) ?? s.num * 10 },
+    });
+    write(
+      `reference/language-spec/${slug}.md`,
+      `${fm}> Generated from \`docs/LANGUAGE.md\` §${s.num}. This is the normative specification; ` +
+        `for a guided tour see the Language and Neurosymbolic sections.\n\n${body}\n`,
+    );
+  }
+  console.log(`  language-spec: ${sections.length} sections`);
+}
+
+// ---------------------------------------------------------------------------
+// 2. Stdlib API  (sema doc over a temp project of the stdlib sources)
+// ---------------------------------------------------------------------------
+
+function docProjectToMarkdownFiles(projectDir) {
+  // Run `sema doc <project> --out <tmp>` and return {module: markdown}.
+  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sema-doc-'));
+  try {
+    sema(['doc', projectDir, '--out', outDir], { stdio: ['ignore', 'pipe', 'pipe'] });
+  } catch (e) {
+    // Fall back to default location <project>/docs/api if --out is unsupported.
+    const fallback = path.join(projectDir, 'docs/api');
+    if (fs.existsSync(fallback)) return readDocDir(fallback, projectDir);
+    throw e;
+  }
+  return readDocDir(outDir, projectDir);
+}
+
+function readDocDir(dir, projectDir) {
+  const files = fs.readdirSync(dir).filter((f) => f.endsWith('.md') && f !== 'index.md');
+  const result = {};
+  for (const f of files) {
+    result[f.replace(/\.md$/, '')] = fs.readFileSync(path.join(dir, f), 'utf-8');
+  }
+  // best-effort cleanup of any in-tree docs the CLI wrote
+  const inTree = path.join(projectDir, 'docs');
+  if (fs.existsSync(inTree)) fs.rmSync(inTree, { recursive: true, force: true });
+  return result;
+}
+
+function genStdlibApi() {
+  cleanDir('reference/stdlib-api');
+  if (!CLI) {
+    console.warn('  stdlib-api: SKIPPED (sema CLI not built)');
+    return;
+  }
+  const stdlibDir = path.join(SEMA, 'stdlib/sema');
+  const modules = fs
+    .readdirSync(stdlibDir)
+    .filter((f) => f.endsWith('.sema'))
+    .map((f) => f.replace(/\.sema$/, ''));
+  // Build a temp project with the stdlib files as its src.
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sema-stdlib-'));
+  const tmpSrc = path.join(tmp, 'src');
+  fs.mkdirSync(tmpSrc, { recursive: true });
+  for (const m of modules) fs.copyFileSync(path.join(stdlibDir, `${m}.sema`), path.join(tmpSrc, `${m}.sema`));
+  fs.writeFileSync(path.join(tmpSrc, 'main.sema'), 'def main() -> int !{}:\n    return 0\n');
+  let docs = {};
+  try {
+    docs = docProjectToMarkdownFiles(tmp);
+  } catch (e) {
+    console.warn(`  stdlib-api: doc failed (${String(e).split('\n')[0]})`);
+  }
+  let count = 0;
+  for (const m of modules) {
+    const body = docs[m];
+    if (!body) continue;
+    const order = 10 + count;
+    const fm = frontmatter({
+      title: `std.${m}`,
+      description: `Reflected API reference for the Sema standard-library module std.${m}.`,
+      sidebar: { order },
+    });
+    write(
+      `reference/stdlib-api/${m}.md`,
+      `${fm}> Generated by \`sema doc\` from \`stdlib/sema/${m}.sema\`. Import with \`from std.${m} import …\`. ` +
+        `For a narrative introduction see [std.${m}](/stdlib/${m}/).\n\n${sanitizeProse(demoteHeadings(body))}\n`,
+    );
+    count++;
+  }
+  fs.rmSync(tmp, { recursive: true, force: true });
+  console.log(`  stdlib-api: ${count} modules`);
+}
+
+// ---------------------------------------------------------------------------
+// 3. Examples  (source + sema doc per example project)
+// ---------------------------------------------------------------------------
+
+const EXAMPLE_BLURB = {
+  'ai-console': 'An interactive AI console — simulate, semantic ops, and streaming in a REPL-shaped app.',
+  'crisis-logistics': 'Constraint-solving under pressure: solve, policy, and budgeted planning for relief routing.',
+  'finops-ledger': 'A governed financial reconciliation ledger — contracts, policy, supervision, and provenance.',
+  'graphrag': 'Graph-structured retrieval-augmented generation with semantic operations over a knowledge graph.',
+  'hybrid-interop': 'Sema ↔ Python interop: reuse the Python ecosystem, classes and all.',
+  'neurosymbolic-port': 'A neurosymbolic reasoning pipeline ported to Sema idioms end to end.',
+  polymorphism: 'Traits, enums, and generics — Sema polymorphism without classes or inheritance.',
+  'research-agent': 'A bounded research agent: loop … until, budgets, monitors, and tool calling.',
+  'robotics-cell': 'A robotics work-cell controller with protocols, supervision, and self-healing.',
+  'sdk-demo': 'Embedding Sema via the SDK — driving the runtime from a host program.',
+  'sdk-multimodal': 'Multimodal messages through the SDK — images and text as first-class content.',
+  'semantic-library': 'A semantic library/catalog built on ~=, semantic.rank, and belief tracking.',
+  'trial-safety': 'Clinical-trial safety triage — contracts + semantics() guards over sensitive decisions.',
+};
+
+function genExamples() {
+  cleanDir('reference/examples-api');
+  const exDir = path.join(SEMA, 'examples');
+  const names = fs
+    .readdirSync(exDir)
+    .filter((n) => fs.existsSync(path.join(exDir, n, 'src')))
+    .sort();
+  let count = 0;
+  for (const name of names) {
+    const projectDir = path.join(exDir, name);
+    const srcDir = path.join(projectDir, 'src');
+    const srcFiles = fs.readdirSync(srcDir).filter((f) => f.endsWith('.sema')).sort(
+      // main.sema first
+      (a, b) => (a === 'main.sema' ? -1 : b === 'main.sema' ? 1 : a.localeCompare(b)),
+    );
+    const blurb = EXAMPLE_BLURB[name] ?? `The ${name} worked example.`;
+    let api = {};
+    if (CLI) {
+      try {
+        api = docProjectToMarkdownFiles(projectDir);
+      } catch {
+        /* keep going without API for this example */
+      }
+    }
+    const parts = [];
+    parts.push(frontmatter({
+      title: name,
+      description: blurb,
+      sidebar: { order: 10 + count },
+    }));
+    parts.push(`> ${blurb}\n`);
+    parts.push(`Run it from \`sema/\`:\n\n\`\`\`bash\nsema check examples/${name}\nSEMA_STRICT=1 sema run examples/${name}\nsema assure examples/${name} --grade silver\n\`\`\`\n`);
+
+    parts.push('## Source\n');
+    for (const f of srcFiles) {
+      const code = fs.readFileSync(path.join(srcDir, f), 'utf-8').trimEnd();
+      parts.push(`### \`src/${f}\`\n`);
+      parts.push('```sema\n' + code + '\n```\n');
+    }
+
+    const apiModules = Object.keys(api).sort();
+    if (apiModules.length) {
+      parts.push('## Reflected API\n');
+      for (const m of apiModules) {
+        parts.push(sanitizeProse(demoteHeadings(api[m])) + '\n');
+      }
+    }
+    write(`reference/examples-api/${name}.md`, parts.join('\n'));
+    count++;
+  }
+  console.log(`  examples-api: ${count} examples`);
+}
+
+// ---------------------------------------------------------------------------
+// 4. Grammar  (grammar/sema.ebnf → reference/grammar.md)
+// ---------------------------------------------------------------------------
+
+function genGrammar() {
+  const ebnfPath = path.join(SEMA, 'grammar/sema.ebnf');
+  if (!fs.existsSync(ebnfPath)) {
+    console.warn('  grammar: SKIPPED (grammar/sema.ebnf not found)');
+    return;
+  }
+  const ebnf = fs.readFileSync(ebnfPath, 'utf-8').trimEnd();
+  const fm = frontmatter({
+    title: 'Grammar (EBNF)',
+    description: 'The complete Sema grammar in EBNF, generated from grammar/sema.ebnf.',
+  });
+  write(
+    'reference/grammar.md',
+    `${fm}> Generated from \`grammar/sema.ebnf\`, the single source of truth kept in sync with the ` +
+      `spec by \`grammar/check-drift.sh\`.\n\n\`\`\`ebnf\n${ebnf}\n\`\`\`\n`,
+  );
+  console.log('  grammar: 1 file');
+}
+
+// ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// 5. Skill  (the harness SKILL.md → public/skills, served for one-click install)
+// ---------------------------------------------------------------------------
+
+function genSkill() {
+  const src = path.join(REPO_ROOT, '.agents/skills/sema-language/SKILL.md');
+  const destDir = path.join(SITE, 'public/skills/sema-language');
+  const dest = path.join(destDir, 'SKILL.md');
+  if (!fs.existsSync(src)) {
+    console.warn('  skill: SKIPPED (source .agents/skills/sema-language/SKILL.md not found)');
+    return;
+  }
+  const content = fs.readFileSync(src, 'utf-8');
+  if (CHECK) {
+    const existing = fs.existsSync(dest) ? fs.readFileSync(dest, 'utf-8') : null;
+    if (existing !== content) {
+      console.error('[out-of-date] public/skills/sema-language/SKILL.md');
+      process.exitCode = 3;
+    }
+    return;
+  }
+  fs.mkdirSync(destDir, { recursive: true });
+  fs.writeFileSync(dest, content);
+  console.log('  skill: public/skills/sema-language/SKILL.md');
+}
+
+function main() {
+  console.log(`[generate] ${CHECK ? 'checking' : 'writing'} generated reference…`);
+  console.log(`  sema CLI: ${CLI ?? '(not built — API sections will be skipped)'}`);
+  genLanguageSpec();
+  genGrammar();
+  genStdlibApi();
+  genExamples();
+  genSkill();
+  if (CHECK && process.exitCode === 3) {
+    console.error('\nGenerated docs are out of date. Run `npm run generate` and commit the result.');
+  } else {
+    console.log('[generate] done.');
+  }
+}
+
+main();

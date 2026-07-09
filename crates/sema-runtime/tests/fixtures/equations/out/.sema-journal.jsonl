@@ -1,0 +1,11 @@
+{"ts":1783497156.759,"kind":"equation.call","fn":"sq_dist"}
+{"ts":1783497156.760,"kind":"log","level":"info","msg":"sq_dist"}
+{"ts":1783497156.760,"kind":"equation.block","bindings":"sq_dist,start,x"}
+{"ts":1783497156.760,"kind":"log","level":"info","msg":"gradient"}
+{"ts":1783497156.760,"kind":"log","level":"info","msg":"integral"}
+{"ts":1783497156.760,"kind":"equation.call","fn":"best_fit"}
+{"ts":1783497156.760,"kind":"log","level":"info","msg":"argmin"}
+{"ts":1783497156.760,"kind":"equation.call","fn":"d_poly"}
+{"ts":1783497156.760,"kind":"log","level":"info","msg":"symbolic diff"}
+{"ts":1783497156.760,"kind":"equation.call","fn":"quad_roots"}
+{"ts":1783497156.760,"kind":"log","level":"info","msg":"symbolic solve"}

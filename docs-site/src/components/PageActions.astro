@@ -1,0 +1,85 @@
+---
+// LLM-friendly per-page actions: copy the page as Markdown, view raw Markdown,
+// or hand it straight to ChatGPT / Claude (which fetch the .md).
+const pathname = Astro.url.pathname.replace(/\/+$/, '');
+const mdPath = `${pathname === '' ? '/index' : pathname}.md`;
+const site = Astro.site ?? new URL(Astro.url.origin);
+const absMd = new URL(mdPath, site).href;
+const title = Astro.locals.starlightRoute?.entry?.data?.title ?? 'this page';
+const prompt =
+  `Fetch ${absMd} — it's the "${title}" page of the docs for Sema, a new AI-native ` +
+  `programming language most models have not been trained on. Use it to help me read and write Sema.`;
+const chatgpt = `https://chatgpt.com/?q=${encodeURIComponent(prompt)}`;
+const claude = `https://claude.ai/new?q=${encodeURIComponent(prompt)}`;
+---
+
+<div class="sm-page-actions not-content" data-md={mdPath}>
+  <button type="button" class="sm-pa sm-pa-copy" aria-label="Copy this page as Markdown">
+    <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+    <span class="sm-pa-label">Copy page</span>
+  </button>
+  <a class="sm-pa" href={mdPath} target="_blank" rel="noopener" aria-label="View this page as Markdown">
+    <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>
+    <span>Markdown</span>
+  </a>
+  <a class="sm-pa" href={chatgpt} target="_blank" rel="noopener">Open in ChatGPT</a>
+  <a class="sm-pa" href={claude} target="_blank" rel="noopener">Open in Claude</a>
+</div>
+
+<script>
+  document.addEventListener('click', async (event) => {
+    const target = event.target as HTMLElement;
+    const btn = target.closest<HTMLButtonElement>('.sm-pa-copy');
+    if (!btn) return;
+    const box = btn.closest<HTMLElement>('.sm-page-actions');
+    const md = box?.dataset.md;
+    const label = btn.querySelector<HTMLElement>('.sm-pa-label');
+    const original = label?.textContent ?? 'Copy page';
+    if (!md) return;
+    try {
+      const res = await fetch(md);
+      if (!res.ok) throw new Error(String(res.status));
+      await navigator.clipboard.writeText(await res.text());
+      if (label) label.textContent = 'Copied!';
+    } catch {
+      if (label) label.textContent = 'Copy failed';
+    }
+    window.setTimeout(() => {
+      if (label) label.textContent = original;
+    }, 1800);
+  });
+</script>
+
+<style>
+  .sm-page-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-top: 0.85rem;
+  }
+  .sm-pa {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4em;
+    padding: 0.3em 0.7em;
+    font-size: var(--sl-text-xs);
+    font-weight: 500;
+    line-height: 1.2;
+    color: var(--sl-color-gray-1);
+    background: var(--sl-color-gray-6);
+    border: 1px solid var(--sl-color-gray-5);
+    border-radius: 999px;
+    cursor: pointer;
+    text-decoration: none;
+    transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+  }
+  .sm-pa:hover {
+    color: var(--sl-color-white);
+    border-color: var(--sl-color-accent);
+    background: var(--sl-color-gray-5);
+  }
+  .sm-pa svg {
+    flex-shrink: 0;
+    opacity: 0.85;
+  }
+</style>

@@ -1,0 +1,17 @@
+[package]
+name = "robotics-cell"
+edition = "2026"
+version = "0.1.0-design"
+
+[assurance]
+default = "gold"
+
+[policy]
+root = "CellRuntime"
+registry_trust = "threshold+transparency"
+
+[target]
+profile = "edge-linux"
+
+[notes]
+status = "illustrative source; not executable"

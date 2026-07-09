@@ -1,0 +1,97 @@
+from finops_ledger.domain import BankLine, EvidenceRef, LedgerEntry, MatchCandidate, MatchState, ReconciliationDecision, RiskTier, amount_delta_abs, high_risk, same_currency
+from finops_ledger.metrics import ReconciliationMetrics
+from finops_ledger.models import counterparty_embedder
+from finops_ledger.policies import LedgerOps
+
+assure gold
+
+worker ReconcileWorkers:
+    lane best_effort
+    workers auto
+    batch min=32, max=512
+    merge ordered
+    on_error fail_fast
+
+def exact_amount_match(bank: BankLine, entry: LedgerEntry) -> bool !{}:
+    return same_currency(bank.amount, entry.amount) and amount_delta_abs(bank.amount, entry.amount) == 0
+
+def first_exact_match(bank: BankLine, ledger: list[LedgerEntry]) -> Option[LedgerEntry] !{}:
+    return parallel ledger find entry => exact_amount_match(bank, entry) by ReconcileWorkers ordered
+
+def memo_similarity(bank: BankLine, entry: LedgerEntry) -> Sim !{model.embed}:
+    # Calibrated similarity is useful for noisy bank descriptors but it remains
+    # statistical and monitor-coupled.
+    return bank.raw_description ~= entry.memo with judge=counterparty_embedder
+
+def candidate_score(bank: BankLine, entry: LedgerEntry) -> f32 !{model.embed}:
+    require same_currency(bank.amount, entry.amount)
+    amount_penalty = f32(amount_delta_abs(bank.amount, entry.amount)) / max_abs(1.0, f32(abs(entry.amount.minor_units)))
+    semantic_score = memo_similarity(bank, entry).score
+    timing_penalty = min(0.3, abs(bank.posted_epoch_s - entry.booked_epoch_s) / 604800.0)
+    return clamp(semantic_score - amount_penalty - timing_penalty, 0.0, 1.0)
+
+def propose_candidates(bank: BankLine, ledger: list[LedgerEntry]) -> list[MatchCandidate] !{model.embed, observe.record}:
+    mut candidates: list[MatchCandidate] = []
+    for entry in ledger:
+        if not same_currency(bank.amount, entry.amount):
+            continue
+        if amount_delta_abs(bank.amount, entry.amount) > 500:
+            continue
+        score = candidate_score(bank, entry) |> ReconciliationMetrics.candidate_score(
+            bank_line_id=bank.id,
+            ledger_entry_id=entry.id,
+        )
+        if score >= 0.72:
+            candidate = MatchCandidate(
+                bank_line_id=bank.id,
+                ledger_entry_id=entry.id,
+                score=score,
+                reasons=["amount-compatible", "counterparty-text-similar"],
+                evidence=[EvidenceRef(uri=bank.source_file, sha256=file_sha256(bank.source_file), classification="bank-line")],
+            ) |> ReconciliationMetrics.candidate(bank_line_id=bank.id)
+            candidates.append(candidate)
+    return sort_by_score_desc(candidates)
+
+def decide_match(bank: BankLine, ledger: list[LedgerEntry]) -> ReconciliationDecision !{model.embed, observe.record}:
+    candidates = propose_candidates(bank, ledger)
+    if len(candidates) == 0:
+        decision = ReconciliationDecision(
+            bank_line_id=bank.id,
+            ledger_entry_id=None,
+            state=MatchState.unmatched,
+            risk_tier=RiskTier.medium,
+            explanation="No amount-compatible ledger entry with calibrated semantic support",
+            evidence=[],
+        )
+        return decision |> ReconciliationMetrics.decision(bank_line_id=bank.id)
+    top = candidates[0]
+    if top.score >= 0.93:
+        decision = ReconciliationDecision(
+            bank_line_id=bank.id,
+            ledger_entry_id=Some(top.ledger_entry_id),
+            state=MatchState.reconciled,
+            risk_tier=RiskTier.low,
+            explanation="Exact or near-exact amount with calibrated counterparty-text match",
+            evidence=top.evidence,
+        )
+        return decision |> ReconciliationMetrics.decision(bank_line_id=bank.id)
+    decision = ReconciliationDecision(
+        bank_line_id=bank.id,
+        ledger_entry_id=Some(top.ledger_entry_id),
+        state=MatchState.candidate,
+        risk_tier=RiskTier.high,
+        explanation="Candidate requires analyst review because semantic or timing evidence is weak",
+        evidence=top.evidence,
+    )
+    return decision |> ReconciliationMetrics.decision(bank_line_id=bank.id)
+
+@LedgerOps
+def reconcile_statement(lines: list[BankLine], ledger: list[LedgerEntry]) -> list[ReconciliationDecision] !{model.embed, observe.record}:
+    return parallel lines map line => decide_match(line, ledger) by ReconcileWorkers
+
+monitor reconciliation_drift on decide_match:
+    capture bank.raw_description.embedding, result.state, result.risk_tier
+    baseline "calsets/reconciliation-decisions@v3"
+    test conformal_martingale(alpha=0.01)
+    on drifted: alert("reconciliation decisions left calibration distribution")
+    on undecided: log.debug("reconciliation monitor undecided")

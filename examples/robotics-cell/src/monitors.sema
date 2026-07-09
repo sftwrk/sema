@@ -1,0 +1,34 @@
+from robotics_cell.domain import TelemetryFrame
+from robotics_cell.planner import detect_fault, propose_recovery
+
+event CellFaultDetected:
+    sem "Robot telemetry left the calibrated envelope; the cell needs a deterministic reaction"
+    order_id: str sem "Work order active when the drift verdict fired"
+    observed: TelemetryFrame sem "Telemetry frame that triggered the verdict"
+
+monitor telemetry_fault_drift on detect_fault:
+    capture frame.pose.embedding, frame.gripper_force_n, frame.vibration_rms, result
+    baseline "calsets/robot-telemetry@v2"
+    test conformal_martingale(alpha=0.005)
+    on drifted:
+        # degrade() only swaps models at simulate sites (LANGUAGE §5.9);
+        # deterministic reactions to drift are event emissions (§5.19). Before
+        # burn-in this stays an alarm because the runtime null is not armed.
+        emit CellFaultDetected(order_id=order.id, observed=frame)
+        alert("robot telemetry distribution drifted")
+    on undecided:
+        log.debug("telemetry fault monitor undecided")
+
+subscriber safe_stop on CellFaultDetected:
+    sem "Bring the cell to a deterministic safe stop when telemetry drifts"
+    queue ring(64), on_full=block
+    handle event !{ffi.call}:
+        hardware_safe_stop()
+        log.info("cell safe-stopped after telemetry drift", order=event.order_id)
+
+monitor recovery_plan_drift on propose_recovery:
+    capture summary.embedding, safe_steps, requires_operator
+    baseline from assure
+    test conformal_martingale(alpha=0.01)
+    on drifted: alert("recovery procedure drafts drifted")
+    on undecided: log.debug("recovery monitor undecided")

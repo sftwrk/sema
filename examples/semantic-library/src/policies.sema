@@ -1,0 +1,17 @@
+from semantic_library.domain import Book, Paper
+
+policy LibrarySynthesis:
+    allow:
+        model.invoke, model.embed
+        observe.record
+        fs.read("library/**"), fs.write("out/library/**")
+    forbid cap:
+        code.exec, proc.spawn, policy.change
+    examples:
+        allow:
+            write_book("out/library/book.json", Book)
+        deny:
+            code.exec(Paper.body)
+            proc.spawn("pandoc", [Paper.body])
+            policy.change("LibrarySynthesis")
+    justification "Document content is untrusted knowledge input; operators may synthesize text but cannot execute it or change policy."

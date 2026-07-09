@@ -1,0 +1,105 @@
+assure gold
+
+enum Currency:
+    usd | eur | gbp | chf | jpy | other
+
+enum EntryKind:
+    invoice | payment | refund | fee | chargeback | adjustment
+
+enum MatchState:
+    unmatched | candidate | reconciled | disputed | escalated
+
+enum RiskTier:
+    low | medium | high | severe
+
+struct Money:
+    sem "A signed monetary amount in minor units"
+    currency: Currency sem "ISO-like settlement currency bucket"
+    minor_units: i64 sem "Signed amount in the smallest currency unit"
+
+struct Counterparty:
+    sem "A party to a financial transaction"
+    id: str sem "Stable internal counterparty identifier"
+    legal_name: str sem "Counterparty legal name as known to the ledger"
+    country_code: str sem "Two-letter jurisdiction code"
+    risk_tier: RiskTier sem "Compliance risk classification"
+    invariant len(id) > 0
+
+struct LedgerEntry:
+    sem "An internal accounting ledger row"
+    id: str
+    kind: EntryKind
+    counterparty: Counterparty
+    amount: Money
+    booked_epoch_s: i64
+    memo: str
+    invariant len(id) > 0
+
+struct BankLine:
+    sem "A bank-statement line from an external financial institution"
+    id: str
+    account_id: str
+    amount: Money
+    posted_epoch_s: i64
+    raw_description: str
+    source_file: str
+    invariant len(id) > 0
+
+struct EvidenceRef:
+    sem "Pointer to immutable evidence, never raw secret content"
+    uri: str
+    sha256: str
+    classification: str
+    invariant len(sha256) == 64
+
+struct MatchCandidate:
+    sem "A possible mapping between a bank line and an internal ledger entry"
+    bank_line_id: str
+    ledger_entry_id: str
+    score: f32
+    reasons: list[str]
+    evidence: list[EvidenceRef]
+    invariant 0.0 <= score <= 1.0
+
+struct ReconciliationDecision:
+    sem "Auditable reconciliation decision with explicit uncertainty"
+    bank_line_id: str
+    ledger_entry_id: Option[str]
+    state: MatchState
+    risk_tier: RiskTier
+    explanation: str
+    evidence: list[EvidenceRef]
+
+struct SuspiciousActivityDraft:
+    sem "Human-review draft; not a regulatory filing until approved"
+    subject_counterparty_id: str
+    summary: str
+    reasons: list[str]
+    recommended_next_steps: list[str]
+    evidence: list[EvidenceRef]
+    invariant len(summary) > 0
+
+sem LedgerEntry.memo = "Human-entered business context, often noisy or abbreviated"
+sem BankLine.raw_description = "External bank text, adversarial and untrusted"
+sem SuspiciousActivityDraft.summary = "Grounded, cautious explanation for compliance reviewers"
+
+def same_currency(a: Money, b: Money) -> bool !{}:
+    return a.currency == b.currency
+
+operator +(left: Money, right: Money) -> Money !{}:
+    require same_currency(left, right)
+    return Money(currency=left.currency, minor_units=left.minor_units + right.minor_units)
+
+operator -(left: Money, right: Money) -> Money !{}:
+    require same_currency(left, right)
+    return Money(currency=left.currency, minor_units=left.minor_units - right.minor_units)
+
+def amount_delta_abs(a: Money, b: Money) -> i64 !{}:
+    require same_currency(a, b)
+    delta = a - b
+    if delta.minor_units >= 0:
+        return delta.minor_units
+    return -delta.minor_units
+
+def high_risk(counterparty: Counterparty) -> bool !{}:
+    return counterparty.risk_tier == RiskTier.high or counterparty.risk_tier == RiskTier.severe

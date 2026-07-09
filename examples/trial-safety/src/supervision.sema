@@ -1,0 +1,32 @@
+from trial_safety.domain import AdverseEvent, LabObservation, SafetyReport
+from trial_safety.intake import intake_reports
+from trial_safety.policies import TrialSafetyOps
+from trial_safety.review import prepare_board_packets
+
+assure gold
+
+struct SafetyRunSummary:
+    sem "Replayable summary of one safety-intake batch"
+    reports: int
+    events: int
+    packets: int
+    degraded: bool
+    invariant reports >= 0
+    invariant events >= 0
+    invariant packets >= 0
+
+@TrialSafetyOps
+def run_safety_batch(reports: list[SafetyReport], prior: list[AdverseEvent], labs: list[LabObservation]) -> SafetyRunSummary !{fs.read, fs.write, ffi.call, model.invoke, model.embed, code.patch}:
+    supervise safety_batch:
+        restart limit=2, window="120s"
+        fallback last_review_queue_snapshot()
+        heal budget=1, window="24h", scope=patch:
+            require passes(pre_patch_assure)
+            require passes(new_obligations)
+            require replay(failing_trace)
+            require monitors.conforming_after_burnin
+            rollout shadow -> canary -> full
+        events = intake_reports(reports, prior)
+        packets = prepare_board_packets(events, labs)
+        persist_safety_batch(events, packets)
+        return SafetyRunSummary(reports=len(reports), events=len(events), packets=len(packets), degraded=false)

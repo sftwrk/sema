@@ -1,0 +1,21 @@
+# Native tensors (§5.32): NumPy/PyTorch-shaped ops with dimension safety, a
+# Rust math-stdlib binding (`math`), and string embedding.
+
+import math
+
+def bad_add() -> Result[Tensor, str] !{}:
+    return Ok(tensor([[1.0, 2.0]]) + tensor([[1.0], [2.0]]))
+
+def main() -> None !{model.embed, observe.record}:
+    a = tensor([[1.0, 2.0], [3.0, 4.0]])
+    log.info("elementwise", add=a + a, scale=a * 2.0)
+    log.info("matmul", m=matmul(a, a))
+    log.info("constructors", z=zeros([2, 2]), i=eye(2), r=arange(4))
+    log.info("shape+reduce", shape=shape(a), sum=sum(a), mean=mean(a))
+    log.info("math stdlib", pi=math.pi, cos=math.cos(tensor([0.0, 3.14159265])))
+    log.info("string embed", dims=shape(embed("a sentence to vectorize")))
+    # Dimension safety is enforced natively.
+    expect x = bad_add():
+        log.info("unreachable", x=x)
+    except ShapeError as ex:
+        log.info("dimension mismatch rejected", why=ex.message)

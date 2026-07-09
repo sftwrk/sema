@@ -1,0 +1,24 @@
+"""Neurosymbolic port ⑦ — document render, driving the stdlib (`std.document`).
+
+Imports the typed `Report` + `render` from the stdlib; the equivalence test proves
+the renderer matches the reference `_assemble_report`. Newlines are the two-char
+`\\n` so the output stays a single line for the key=value harness (`render` takes
+the separator as a parameter).
+"""
+
+from std.document import Report, render
+
+def main() -> str !{}:
+    nl = "\\n"
+    sections_text = "## Alpha" + nl + "" + nl + "Body A [1]." + nl + "" + nl + "## Beta" + nl + "" + nl + "Body B [2]."
+    r = Report(
+        title="Research Findings",
+        context="A synthesized overview.",
+        confidence=0.87,
+        rationale="Grounded in multiple sources.",
+        takeaways=["First point.", "Second point."],
+        section_titles=["Alpha", "Beta"],
+        sections_text=sections_text,
+        conclusion="In summary, the evidence converges.",
+    )
+    return "report=" + render(r, nl)

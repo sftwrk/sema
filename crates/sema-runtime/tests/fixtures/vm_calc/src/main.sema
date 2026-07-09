@@ -1,0 +1,32 @@
+# Exercises the bytecode-VM-compilable core: loops, locals, if/else, arithmetic,
+# function calls, list ops. main() returns a value so tests can compare the
+# tree-walker and VM results for exact parity.
+
+def collatz_steps(n: int) -> int !{}:
+    steps = 0
+    x = n
+    while x > 1:
+        if x % 2 == 0:
+            x = x / 2
+        else:
+            x = x * 3 + 1
+        steps = steps + 1
+    return steps
+
+def sum_squares(k: int) -> int !{}:
+    total = 0
+    for i in range(k):
+        total = total + i * i
+    return total
+
+def dot(a: list[f64], b: list[f64]) -> f64 !{}:
+    s = 0.0
+    for i in range(len(a)):
+        s = s + a[i] * b[i]
+    return s
+
+def main() -> int !{}:
+    a = collatz_steps(27)                       # 111
+    b = sum_squares(100)                         # 328350
+    d = dot([1.0, 2.0, 3.0], [4.0, 5.0, 6.0])   # 32.0
+    return a + b + int(d)

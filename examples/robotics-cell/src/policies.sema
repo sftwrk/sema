@@ -1,0 +1,48 @@
+from robotics_cell.domain import FaultEvent, MotionPlan, RecoveryPlan
+
+policy CellRuntime:
+    allow:
+        ffi.call
+        fs.read("config/**"), fs.write("state/**")
+        net.connect("plc.internal:44818")
+        model.invoke, model.embed
+        observe.record
+        event.emit(CellFaultDetected)
+        code.patch("src/**")
+    forbid cap:
+        code.exec, proc.spawn, policy.change
+    examples:
+        allow:
+            plc_send("plc.internal:44818", MotionPlan)
+            propose_patch("src/planner.sema")
+        deny:
+            code.exec(RecoveryPlan.summary)
+            proc.spawn("robotctl", [FaultEvent.message])
+            policy.change("CellRuntime")
+    justification "Robot cell code may call approved hardware interfaces but generated recovery text cannot actuate or execute."
+
+policy OfflineSafeMode:
+    allow:
+        ffi.call
+        fs.read("config/safe/**"), fs.write("state/safe/**")
+    forbid cap:
+        net.connect, model.invoke, code.exec, proc.spawn
+    examples:
+        allow:
+            hardware_safe_stop()
+        deny:
+            fetch("https://vendor.example/patch")
+    justification "Offline safe mode performs deterministic safe-stop and local recovery only."
+
+policy MaintenanceReview:
+    allow:
+        fs.read("state/**"), fs.write("out/maintenance/**")
+        model.invoke, model.embed
+    forbid cap:
+        net.connect, code.exec, proc.spawn
+    examples:
+        allow:
+            write_maintenance_ticket("out/maintenance/fault.json")
+        deny:
+            code.exec(RecoveryPlan.safe_steps[0])
+    justification "Maintenance review may draft tickets but cannot execute generated instructions."

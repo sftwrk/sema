@@ -1,0 +1,18 @@
+{
+  "name": "sema-docs",
+  "type": "module",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The Sema language documentation site (Astro + Starlight).",
+  "scripts": {
+    "generate": "node scripts/generate-reference.mjs",
+    "dev": "npm run generate && astro dev",
+    "build": "npm run generate && astro build",
+    "preview": "astro preview",
+    "astro": "astro"
+  },
+  "dependencies": {
+    "@astrojs/starlight": "^0.36.0",
+    "astro": "^5.14.0"
+  }
+}

@@ -1,0 +1,58 @@
+# Feature-hashing embeddings + deterministic Johnson-Lindenstrauss projection.
+# Pure numeric code — imports the `math` library explicitly (§5.35).
+
+import math
+
+# ---- feature-hashing embedding (dim D) -----------------------------------
+
+def embed(text: str, dim: int) -> list[f64] !{}:
+    v = [0.0] * dim                    # native fill, not an append loop
+    for w in words(text):
+        b = hash_int(w) % dim
+        v[b] = v[b] + 1.0
+    return l2norm(v)
+
+# Normalize via native tensor ops: one dot for the norm, one scalar division
+# for the whole vector (no interpreted per-element loop).
+def l2norm(v: list[f64]) -> list[f64] !{}:
+    t = tensor(v)
+    n = math.sqrt(dot(t, t))
+    if n == 0.0:
+        return v
+    return t / n
+
+# ---- deterministic Johnson-Lindenstrauss projection (D -> K) --------------
+
+def proj_entry(i: int, j: int, kdim: int) -> f64 !{}:
+    h = hash_int("proj:" + str(i) + ":" + str(j))
+    u = (h % 1000003) / 1000003.0
+    return (u * 2.0 - 1.0) / math.sqrt(float(kdim))
+
+def build_proj(kdim: int, dim: int) -> list[list[f64]] !{}:
+    p = []
+    for i in range(kdim):
+        row = []
+        for j in range(dim):
+            row.append(proj_entry(i, j, kdim))
+        p.append(row)
+    return p
+
+# Interpreted reference projection (kept for benchmarking vs the native path).
+def project_loop(v: list[f64], proj: list[list[f64]], kdim: int, dim: int) -> list[f64] !{}:
+    out = []
+    for i in range(kdim):
+        s = 0.0
+        row = proj[i]
+        for j in range(dim):
+            s = s + row[j] * v[j]
+        out.append(s)
+    return out
+
+# Native path: the whole K x D projection runs as one Rust-speed matmul on
+# tensors. Same arithmetic (i-outer/j-inner) as project_loop, so bit-identical.
+# `v` may be a list or a tensor; matmul coerces either.
+def project(v, proj_t, kdim: int, dim: int) !{}:
+    return matmul(proj_t, v)
+
+def round6(x: f64) -> f64 !{}:
+    return round(x * 1000000.0) / 1000000.0

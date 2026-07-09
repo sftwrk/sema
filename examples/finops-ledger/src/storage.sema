@@ -1,0 +1,27 @@
+from finops_ledger.domain import LedgerEntry
+from finops_ledger.policies import LedgerOps
+
+assure gold
+
+@LedgerOps
+def load_counterparty_entries(
+    db: Db,
+    tenant_id: str,
+    counterparty_id: str,
+    start_epoch_s: i64,
+) -> list[LedgerEntry] !{db.read}:
+    sem "Load tenant-scoped ledger rows through a typed SQL interpolation"
+    query = validate sql"""
+        select id, kind, counterparty_id, amount_minor, currency, booked_epoch_s, memo
+        from ledger_entries
+        where tenant_id = {tenant_id}
+          and counterparty_id = {counterparty_id}
+          and booked_epoch_s >= {start_epoch_s}
+        order by booked_epoch_s desc
+    """:
+        sem "Read-only ledger lookup scoped to one tenant and counterparty"
+        ensure sql.read_only(value)
+        ensure sql.has_parameter(value, "tenant_id")
+        ensure sql.has_parameter(value, "counterparty_id")
+        check semantics("query cannot read outside the requested tenant", value, alpha=0.01)
+    return db.query(query)

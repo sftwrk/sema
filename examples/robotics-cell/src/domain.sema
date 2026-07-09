@@ -1,0 +1,94 @@
+assure gold
+
+enum CellMode:
+    startup | automatic | degraded | manual_hold | emergency_stop
+
+enum RobotState:
+    idle | moving | gripping | blocked | faulted | safe_stopped
+
+enum FaultKind:
+    slip | collision_risk | unreachable_pose | vision_drift | plc_timeout | unknown
+
+struct Pose:
+    sem "Six-degree robot pose in cell coordinates"
+    x_mm: f64
+    y_mm: f64
+    z_mm: f64
+    roll_rad: f64
+    pitch_rad: f64
+    yaw_rad: f64
+
+struct JointVector:
+    sem "Joint angles for a six-axis manipulator"
+    values_rad: list[f64]
+    invariant len(values_rad) == 6
+
+struct TelemetryFrame:
+    sem "One timestamped control-loop observation"
+    epoch_us: i64
+    pose: Pose
+    joints: JointVector
+    gripper_force_n: f32
+    vibration_rms: f32
+    state: RobotState
+    invariant epoch_us >= 0
+    invariant gripper_force_n >= 0.0
+    invariant vibration_rms >= 0.0
+
+struct WorkOrder:
+    sem "A warehouse movement request accepted by the cell controller"
+    id: str
+    source_bin: str
+    target_bin: str
+    sku: str
+    max_latency_ms: int
+    invariant len(id) > 0
+    invariant max_latency_ms > 0
+
+struct MotionSegment:
+    sem "Deterministic low-level motion segment"
+    start: Pose
+    finish: Pose
+    max_velocity_mm_s: f32
+    max_accel_mm_s2: f32
+    invariant max_velocity_mm_s > 0.0
+    invariant max_accel_mm_s2 > 0.0
+
+struct MotionPlan:
+    sem "Verified plan submitted to the hardware driver"
+    order_id: str
+    segments: list[MotionSegment]
+    expected_duration_ms: int
+    safety_margin_mm: f32
+    invariant len(segments) >= 1
+    invariant expected_duration_ms > 0
+    invariant safety_margin_mm >= 0.0
+
+struct FaultEvent:
+    sem "Cell fault with enough context for replay and recovery"
+    order_id: str
+    kind: FaultKind
+    observed: TelemetryFrame
+    message: str
+    invariant len(message) > 0
+
+struct RecoveryPlan:
+    sem "Human-readable recovery plan; it cannot actuate hardware by itself"
+    summary: str
+    safe_steps: list[str]
+    requires_operator: bool
+    affected_order_id: str
+    invariant len(safe_steps) >= 1
+
+sem FaultEvent.message = "Operator-facing fault explanation from deterministic controller context"
+sem RecoveryPlan.safe_steps = "Conservative recovery instructions that never bypass the controller"
+
+def within_cell_bounds(pose: Pose) -> bool !{}:
+    return -1200.0 <= pose.x_mm <= 1200.0 and -800.0 <= pose.y_mm <= 800.0 and 0.0 <= pose.z_mm <= 1800.0
+
+def plan_duration_budget(order: WorkOrder) -> int !{}:
+    require order.max_latency_ms > 0
+    return min(order.max_latency_ms, 30000)
+
+def is_hard_fault(fault: FaultEvent) -> bool !{}:
+    return fault.kind == FaultKind.collision_risk or fault.kind == FaultKind.plc_timeout

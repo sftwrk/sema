@@ -1,0 +1,7 @@
+count=3
+f1=X|10
+f2=Y|11
+f3=Z|13
+cmap1=10,12
+cmap2=11
+cmap3=13

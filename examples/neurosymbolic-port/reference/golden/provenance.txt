@@ -1,0 +1,3 @@
+ids=1,2,3
+urls=x.com,y.com,z.com
+rewritten=P [1] Q [2]|R [2] S [3]

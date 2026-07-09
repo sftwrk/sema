@@ -1,0 +1,31 @@
+{"ts":1783497156.842,"kind":"effect","path":"model.invoke","fn":"main"}
+{"ts":1783497156.842,"kind":"semantic.op","op":"select","query":"the oldest person","round":"0","status":"ok"}
+{"ts":1783497156.842,"kind":"log","level":"info","msg":"subscript"}
+{"ts":1783497156.842,"kind":"semantic.op","op":"filter","query":"sound Chinese","round":"0","status":"ok"}
+{"ts":1783497156.842,"kind":"log","level":"info","msg":"filter"}
+{"ts":1783497156.842,"kind":"semantic.op","op":"rank","query":"formality","round":"0","status":"ok"}
+{"ts":1783497156.842,"kind":"log","level":"info","msg":"rank"}
+{"ts":1783497156.842,"kind":"semantic.op","op":"classify","query":"","round":"0","status":"ok"}
+{"ts":1783497156.842,"kind":"log","level":"info","msg":"classify"}
+{"ts":1783497156.842,"kind":"semantic.op","op":"compare_lt","query":"","round":"0","status":"ok"}
+{"ts":1783497156.842,"kind":"semantic.op","op":"compare_le","query":"","round":"0","status":"ok"}
+{"ts":1783497156.842,"kind":"log","level":"info","msg":"compare"}
+{"ts":1783497156.842,"kind":"effect","path":"model.embed","fn":"embed"}
+{"ts":1783497156.842,"kind":"effect","path":"model.embed","fn":"embed"}
+{"ts":1783497156.842,"kind":"semantic.op","op":"similar","score":"0.750"}
+{"ts":1783497156.842,"kind":"log","level":"info","msg":"image ~="}
+{"ts":1783497156.843,"kind":"semantic.op","op":"combine","query":"","round":"0","status":"ok"}
+{"ts":1783497156.843,"kind":"log","level":"info","msg":"combine ~+"}
+{"ts":1783497156.843,"kind":"semantic.op","op":"member","query":"","round":"0","status":"ok"}
+{"ts":1783497156.843,"kind":"log","level":"info","msg":"member ~in"}
+{"ts":1783497156.843,"kind":"semantic.op","op":"logic_and","query":"","round":"0","status":"ok"}
+{"ts":1783497156.843,"kind":"semantic.op","op":"logic_not","query":"","round":"0","status":"ok"}
+{"ts":1783497156.843,"kind":"log","level":"info","msg":"logic"}
+{"ts":1783497156.843,"kind":"semantic.op","op":"query","query":"transcript: what is this","round":"0","status":"ok"}
+{"ts":1783497156.843,"kind":"log","level":"info","msg":"piped"}
+{"ts":1783497156.843,"kind":"semantic.op","op":"summarize","query":"","round":"0","status":"repair"}
+{"ts":1783497156.843,"kind":"semantic.op","op":"summarize","query":"","round":"1","status":"repair"}
+{"ts":1783497156.843,"kind":"semantic.op","op":"summarize","query":"","round":"2","status":"repair"}
+{"ts":1783497156.843,"kind":"semantic.op","op":"summarize","query":"","round":"3","status":"repair"}
+{"ts":1783497156.843,"kind":"expect.caught","kind":"RepairExhausted"}
+{"ts":1783497156.843,"kind":"log","level":"info","msg":"self-repair exhausted (by design)"}

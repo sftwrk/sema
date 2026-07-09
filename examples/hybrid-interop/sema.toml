@@ -1,0 +1,19 @@
+[package]
+name = "hybrid-interop"
+edition = "2026"
+version = "0.1.0-design"
+
+[assurance]
+default = "gold"
+
+[policy]
+root = "TrustedBridge"
+registry_trust = "threshold+transparency"
+
+[interop]
+default_python = "isolated"
+typescript = "component"
+c_abi = true
+
+[notes]
+status = "executable: bridges run real Python, TypeScript, and C (§5.10)"

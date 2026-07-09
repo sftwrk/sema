@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sema-sdk"
+version = "0.1.0"
+description = "Python adapters backing the Sema SDK multimodal capabilities (bound via the Sema python bridge, LANGUAGE §5.44)."
+requires-python = ">=3.9"
+
+[project.optional-dependencies]
+# The small models behind vision/OCR/STT/TTS. Verified working on
+# transformers 5.13 + torch 2.12 (MPS): BLIP caption/VQA, EasyOCR, Whisper-tiny
+# STT, SpeechT5 TTS.
+models = [
+    "transformers[torch]>=4.40",
+    "torchvision",
+    "pillow",
+    "soundfile",
+    "datasets",
+    "sentencepiece",
+    "sacremoses",
+    "easyocr",
+]
+
+[tool.setuptools]
+packages = ["sema_sdk"]

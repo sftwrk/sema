@@ -1,0 +1,52 @@
+# The Sema default model bundle — small, balanced, laptop-runnable models that
+# give decent (not frontier) quality out of the box, in the hundreds-of-millions-
+# of-parameters band (Qwen3-0.6B reference point). `sema get-models` fetches
+# them; `sema.toml` [models] then points each capability here. Every one is
+# swappable (D48/D51) — this is a good default, not a lock-in.
+
+[text]
+capability  = "generate"
+model       = "TinyLlama-1.1B-Chat v1.0 (Q4_K_M GGUF)"
+params      = "1.1B"
+backend     = "candle (native, GPU) — feature real-model"
+files       = ["tinyllama-1.1b-chat.Q4_K_M.gguf", "tinyllama-tokenizer.json"]
+size        = "~670 MB"
+
+[embed]
+capability  = "embed"
+model       = "sentence-transformers/all-MiniLM-L6-v2"
+params      = "22M"
+backend     = "candle BERT (native) or HF via python bridge"
+size        = "~90 MB"
+
+[stt]
+capability  = "stt"
+model       = "openai/whisper-tiny"
+params      = "39M"
+backend     = "candle whisper (native) or HF pipeline via python bridge"
+size        = "~150 MB"
+
+[vision]
+capability  = "vision"
+model       = "Salesforce/blip-image-captioning-base"
+params      = "~250M"
+backend     = "HF image-to-text pipeline via python bridge"
+size        = "~990 MB"
+
+[ocr]
+capability  = "ocr"
+model       = "EasyOCR (CRAFT detector + CRNN recognizer)"
+params      = "~20M"
+backend     = "easyocr via python bridge (robust, self-contained)"
+size        = "~100 MB"
+
+[tts]
+capability  = "tts"
+model       = "microsoft/speecht5_tts"
+params      = "~140M"
+backend     = "HF text-to-speech pipeline via python bridge"
+size        = "~600 MB (with vocoder)"
+
+# Python extras needed for the HF-backed capabilities (vision/ocr/stt/tts):
+#   pip install "transformers[torch]" pillow soundfile datasets
+# The text + embed capabilities run natively on candle (no Python required).

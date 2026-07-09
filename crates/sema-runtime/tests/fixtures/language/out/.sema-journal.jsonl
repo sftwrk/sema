@@ -1,0 +1,10 @@
+{"ts":1783497156.839,"kind":"log","level":"info","msg":"lambda"}
+{"ts":1783497156.839,"kind":"log","level":"info","msg":"varargs"}
+{"ts":1783497156.839,"kind":"log","level":"info","msg":"kwargs"}
+{"ts":1783497156.839,"kind":"log","level":"info","msg":"spread"}
+{"ts":1783497156.839,"kind":"log","level":"info","msg":"generic"}
+{"ts":1783497156.839,"kind":"log","level":"info","msg":"enumerate"}
+{"ts":1783497156.839,"kind":"log","level":"info","msg":"zip"}
+{"ts":1783497156.839,"kind":"log","level":"info","msg":"map"}
+{"ts":1783497156.839,"kind":"log","level":"info","msg":"filter"}
+{"ts":1783497156.839,"kind":"log","level":"info","msg":"reduce"}

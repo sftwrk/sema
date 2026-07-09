@@ -1,0 +1,112 @@
+{
+  "name": "sema-language",
+  "displayName": "Sema Language",
+  "description": "Syntax highlighting and language server client for the Sema programming language",
+  "version": "0.2.0",
+  "publisher": "sema-project",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "main": "./dist/extension.js",
+  "activationEvents": [
+    "onLanguage:sema",
+    "onDebugResolve:sema"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "sema",
+        "aliases": [
+          "Sema",
+          "sema"
+        ],
+        "extensions": [
+          ".sema"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "sema",
+        "scopeName": "source.sema",
+        "path": "./syntaxes/sema.tmLanguage.json"
+      }
+    ],
+    "breakpoints": [
+      {
+        "language": "sema"
+      }
+    ],
+    "debuggers": [
+      {
+        "type": "sema",
+        "label": "Sema Debug",
+        "languages": [
+          "sema"
+        ],
+        "configurationAttributes": {
+          "launch": {
+            "required": [
+              "program"
+            ],
+            "properties": {
+              "program": {
+                "type": "string",
+                "description": "The Sema project directory to debug (contains src/main.sema).",
+                "default": "${workspaceFolder}"
+              },
+              "stopOnEntry": {
+                "type": "boolean",
+                "description": "Break at the first statement.",
+                "default": false
+              }
+            }
+          }
+        },
+        "initialConfigurations": [
+          {
+            "type": "sema",
+            "request": "launch",
+            "name": "Debug Sema project",
+            "program": "${workspaceFolder}",
+            "stopOnEntry": false
+          }
+        ]
+      }
+    ],
+    "configuration": {
+      "title": "Sema",
+      "properties": {
+        "sema.lsp.path": {
+          "type": "string",
+          "default": "sema",
+          "description": "Path to the `sema` CLI used to start the language server (`sema lsp --stdio`)."
+        },
+        "sema.lsp.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Start the Sema language server when a .sema file is opened. Highlighting works without it."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc --noEmit && esbuild src/extension.ts --bundle --outfile=dist/extension.js --external:vscode --format=cjs --platform=node --target=node18",
+    "watch": "esbuild src/extension.ts --bundle --outfile=dist/extension.js --external:vscode --format=cjs --platform=node --target=node18 --watch",
+    "package": "npx @vscode/vsce package"
+  },
+  "dependencies": {
+    "vscode-languageclient": "^9.0.1"
+  },
+  "devDependencies": {
+    "@types/node": "^20.14.0",
+    "@types/vscode": "^1.85.0",
+    "esbuild": "^0.24.0",
+    "typescript": "^5.5.0"
+  }
+}

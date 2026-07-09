@@ -1,0 +1,44 @@
+# Pinned model declarations are module-level values. No model reference floats
+# to a provider default; swapping one of these changes program semantics.
+
+model incident_writer = model(
+    "qwen3-8b-instruct",
+    rev="sha256:11d9c0ffee00112233445566778899aabbccddeeff00112233445566778899aa",
+    quant="q4_k_m",
+    role=generator,
+)
+
+model incident_judge = model(
+    "minicheck-770m",
+    rev="sha256:22d9c0ffee00112233445566778899aabbccddeeff00112233445566778899bb",
+    role=verifier,
+    calibration="calsets/disaster-report-grounding@v4",
+)
+
+model dedupe_embedder = model(
+    "static-embed-disaster-384",
+    rev="sha256:33d9c0ffee00112233445566778899aabbccddeeff00112233445566778899cc",
+    role=embedder,
+    calibration="calsets/disaster-dedup@v2",
+)
+
+model dispatch_embedder = model(
+    "static-embed-logistics-384",
+    rev="sha256:44d9c0ffee00112233445566778899aabbccddeeff00112233445566778899dd",
+    role=embedder,
+    calibration="calsets/resource-priority@v1",
+)
+
+model public_briefing_writer = model(
+    "qwen3-4b-instruct",
+    rev="sha256:55d9c0ffee00112233445566778899aabbccddeeff00112233445566778899ee",
+    quant="q4_k_m",
+    role=generator,
+)
+
+model public_safety_judge = model(
+    "minicheck-770m",
+    rev="sha256:66d9c0ffee00112233445566778899aabbccddeeff00112233445566778899ff",
+    role=verifier,
+    calibration="calsets/public-safety-briefing@v3",
+)

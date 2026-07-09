@@ -1,0 +1,34 @@
+# Language-ergonomics fixture (§5.29): lambdas, *args/**kwargs, spread,
+# generics (erased at runtime).
+
+struct Box[T]:
+    value: T
+
+def total(*nums) -> int !{}:
+    mut acc = 0
+    for n in nums:
+        acc = acc + n
+    return acc
+
+def option_count(**opts) -> int !{}:
+    return len(opts.keys())
+
+def apply_twice[T](f: (T) -> T, x: T) -> T !{}:
+    return f(f(x))
+
+def main() -> None !{observe.record}:
+    inc = lambda x: x + 1
+    log.info("lambda", value=apply_twice(inc, 10))
+    log.info("varargs", sum=total(1, 2, 3, 4))
+    log.info("kwargs", count=option_count(a=1, b=2, c=3))
+    base = [2, 3]
+    log.info("spread", list=[1, ...base, 4])
+    b = Box(value=42)
+    log.info("generic", boxed=b.value)
+    # Python-style builtins (§5.29 ergonomics + prelude).
+    xs = [10, 20, 30]
+    log.info("enumerate", pairs=enumerate(xs))
+    log.info("zip", z=zip([1, 2], ["a", "b"]))
+    log.info("map", doubled=map(lambda x: x * 2, xs))
+    log.info("filter", big=filter(lambda x: x > 15, xs))
+    log.info("reduce", any=any([false, true]), all=all([true, true]))

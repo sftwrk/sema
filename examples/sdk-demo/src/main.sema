@@ -1,0 +1,18 @@
+# Using the Sema SDK (sdk/sema/ai.sema, vendored here as `ai`). Text runs on the
+# built-in/GGUF engine out of the box; vision/OCR/STT/TTS bind small HF models
+# via the Python bridge once `sema get-models` + the SDK extras are installed.
+
+from sdk_demo.ai import chat, similarity, ask
+
+def weather(city: str) -> str !{}:
+    sem "Get the weather for a city"
+    return "sunny in " + city
+
+def main() -> None !{model.invoke, model.embed, ffi.call, observe.record}:
+    # Text generation via the configured model (mock by default, real GGUF when
+    # sema.toml points [models] generate at a real model — §5.43).
+    log.info("chat", reply=chat("Say hello in one word."))
+    # Embedding similarity (built-in embedder; a real one swaps in via config).
+    log.info("similarity", score=similarity("a red sunset", "a crimson dusk"))
+    # Tool-using agent (the SDK's ask() = model + your Sema functions as tools).
+    log.info("agent", answer=ask("what is the weather in Berlin?", [weather]))

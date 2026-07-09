@@ -1,0 +1,259 @@
+; Syntax highlighting for Sema.
+; Conventions: types are PascalCase identifiers, functions are snake_case.
+
+; ---------------------------------------------------------------------------
+; Comments / literals
+; ---------------------------------------------------------------------------
+
+(comment) @comment
+
+(string) @string
+(interpolation) @string.special
+(interpolation
+  "{" @punctuation.special
+  "}" @punctuation.special)
+
+(number) @number
+
+(true) @constant.builtin
+(false) @constant.builtin
+
+; ---------------------------------------------------------------------------
+; Definitions & calls
+; ---------------------------------------------------------------------------
+
+(function_definition
+  name: (identifier) @function)
+
+(def_signature
+  name: (identifier) @function)
+
+(ported_function
+  name: (identifier) @function)
+
+(provide_definition
+  name: (identifier) @function)
+
+(template_definition
+  name: (identifier) @function)
+
+(call
+  function: (identifier) @function.call)
+
+(call
+  function: (attribute
+    attribute: (identifier) @function.method))
+
+(decorator
+  "@" @punctuation.special
+  name: (dotted_name (identifier) @function.macro))
+
+(keyword_argument
+  name: (identifier) @variable.parameter)
+
+(parameter
+  name: (identifier) @variable.parameter)
+
+(attribute
+  attribute: (identifier) @property)
+
+(field_definition
+  name: (identifier) @property)
+
+(collector_field
+  name: (identifier) @property)
+
+(config_field
+  name: (identifier) @property)
+
+(inject_field
+  name: (identifier) @property)
+
+(arg_item
+  name: (identifier) @property)
+
+; ---------------------------------------------------------------------------
+; Types
+; ---------------------------------------------------------------------------
+
+(type) @type
+(generic_type
+  name: (dotted_name (identifier) @type))
+
+(struct_definition
+  name: (identifier) @type)
+
+(enum_definition
+  name: (identifier) @type)
+
+(event_definition
+  name: (identifier) @type)
+
+(policy_definition
+  name: (identifier) @type)
+
+(context_definition
+  name: (identifier) @type)
+
+(protocol_definition
+  name: (identifier) @type)
+
+(collector_definition
+  name: (identifier) @type)
+
+(worker_definition
+  name: (identifier) @type)
+
+(args_definition
+  name: (identifier) @type)
+
+(config_definition
+  name: (identifier) @type)
+
+(component_definition
+  name: (identifier) @type)
+
+(container_definition
+  name: (identifier) @type)
+
+; PascalCase identifiers read as types (structs, enums, events, policies).
+((identifier) @type
+  (#match? @type "^[A-Z]"))
+
+; SCREAMING_CASE identifiers read as constants.
+((identifier) @constant
+  (#match? @constant "^[A-Z][A-Z_0-9]+$"))
+
+; ---------------------------------------------------------------------------
+; Keywords
+; ---------------------------------------------------------------------------
+
+(modifier) @keyword
+
+[
+  "def" "operator" "struct" "enum" "impl" "return" "yield" "pass" "break"
+  "continue" "if" "elif" "else" "while" "for" "in" "match" "case" "with"
+  "mut" "from" "import" "as" "lambda" "equation"
+] @keyword
+
+[
+  "and" "or" "not" "xor" "bitnot"
+] @keyword.operator
+
+[
+  "model" "policy" "monitor" "worker" "sem" "assure" "template" "bridge"
+  "event" "subscriber" "supervise" "test" "service" "protocol" "collector"
+  "container" "component" "provide" "context" "args" "config" "native"
+  "ported" "pub" "scope" "emit" "expect" "except" "text" "role" "breakpoint"
+  "when" "attach" "validate" "par" "spawn" "parallel" "stream" "inject"
+] @keyword
+
+[
+  "require" "ensure" "invariant" "check" "budget" "repair" "use" "symbol"
+  "differential" "against" "by" "where" "coerce"
+] @keyword
+
+[
+  "allow" "forbid" "cap" "examples" "example" "deny" "justification"
+] @keyword
+
+[
+  "restart" "fallback" "heal" "rollout" "capture" "baseline" "on" "handle"
+  "queue" "key" "state" "slot" "transition" "replace" "append" "drop"
+  "retention"
+] @keyword
+
+[
+  "lane" "workers" "batch" "merge" "on_error" "export" "strict" "mode"
+  "source" "prefix" "env" "cli" "lifetime" "named" "bind" "expose" "deps"
+  "link" "checksum" "begin" "end" "at" "infix" "precedence"
+] @keyword
+
+[
+  "map" "filter" "find" "any" "all" "reduce" "ordered" "unordered" "stable"
+  "limit" "chunk"
+] @keyword
+
+[
+  "bronze" "silver" "gold" "yaml" "json" "toml" "series" "histogram" "stack"
+  "set" "counts" "bag" "last" "auto" "fail_fast" "collect" "skip" "transient"
+  "singleton" "scoped" "additive" "multiplicative" "comparison" "logical"
+] @constant.builtin
+
+(wildcard_pattern) @constant.builtin
+
+; ---------------------------------------------------------------------------
+; Operators & punctuation
+; ---------------------------------------------------------------------------
+
+[
+  "+" "-" "*" "/" "%" "//" "==" "!=" "<" "<=" ">" ">=" "~=" "|>" "=>" "->"
+  "=" "|" "!" "?" "&" "^" "<<" ">>"
+] @operator
+
+; Semantic sigil family (§5.30).
+[
+  "~!=" "~<" "~>" "~<=" "~>=" "~+" "~-" "~in" "~and" "~or" "~xor" "~not" "~["
+] @operator
+
+; Ergonomics: spread / variadic markers (§5.29).
+[
+  "..." "**"
+] @operator
+
+; Equation math operators (§5.28); Unicode codepoints match grammar/math.ebnf.
+[
+  ":=" ".." "_" "\\"
+  "¬" "²" "×" "Δ" "Π" "Σ" "⇒" "⇔" "∀" "∂" "∃" "∇" "∈" "∉"
+  "∘" "√" "∞" "∧" "∨" "∩" "∪" "∫" "∮" "≠" "≤" "≥" "⊂" "⊆"
+  "⊕" "⊗" "⊙" "⋂" "⋃" "⟨" "⟩" "‖" "→"
+] @operator
+
+[
+  "(" ")" "[" "]" "{" "}"
+] @punctuation.bracket
+
+[
+  "," ":" ";" "."
+] @punctuation.delimiter
+
+(effect_row
+  (effect
+    name: (dotted_name) @function.builtin))
+
+(effect_row
+  "!" @punctuation.special)
+
+(foreign_text) @string.special
+
+; Semantics guards read as builtin calls.
+((call
+  function: (identifier) @function.builtin)
+  (#eq? @function.builtin "semantics"))
+
+; ---------------------------------------------------------------------------
+; New syntax (§5.28–§5.30)
+; ---------------------------------------------------------------------------
+
+; The `semantic` namespace (§5.30) — `semantic.<verb>(...)`.
+((attribute
+  object: (identifier) @namespace)
+  (#eq? @namespace "semantic"))
+
+; Generic type parameters (§5.29) read as types.
+(type_parameters (identifier) @type)
+
+; `lambda x, y:` parameters (§5.29).
+(lambda_keyword_parameters (identifier) @variable.parameter)
+
+; Equation ASCII quantifier / operator spellings (§5.28) read as keywords.
+((eq_item (identifier) @keyword.operator)
+  (#any-of? @keyword.operator
+    "forall" "exists" "sum" "prod" "integral" "grad" "argmin" "argmax"
+    "min" "max" "sup" "inf" "lim" "iff" "implies" "union" "intersect"
+    "setminus" "subject" "to"))
+
+; Symbolic-algebra CAS verbs inside equations (§5.31).
+((eq_item (identifier) @function.builtin)
+  (#any-of? @function.builtin
+    "sym" "simplify" "expand" "diff" "factor" "solve" "subst"))

@@ -1,0 +1,20 @@
+//! The Sema standard library — written in Sema, embedded in the compiler.
+//!
+//! These modules are shipped with the runtime and made available to every project
+//! under the `std` package, so any program can `from std.belief import Belief`
+//! with no installation. They are the neurosymbolic components (belief, usage,
+//! provenance, caching, the agent-loop combinator, document rendering) expressed
+//! in Sema itself rather than hardcoded in Rust — so their parameters and logic
+//! are changeable in the language. A user module with the same stem shadows the
+//! stdlib one (packages lose to project source, §5.46).
+
+/// (module stem, source). The stem is what `from std.<stem> import …` resolves to.
+pub const STDLIB: &[(&str, &str)] = &[
+    ("collections", include_str!("../../../stdlib/sema/collections.sema")),
+    ("belief", include_str!("../../../stdlib/sema/belief.sema")),
+    ("usage", include_str!("../../../stdlib/sema/usage.sema")),
+    ("provenance", include_str!("../../../stdlib/sema/provenance.sema")),
+    ("agent_loop", include_str!("../../../stdlib/sema/agent_loop.sema")),
+    ("document", include_str!("../../../stdlib/sema/document.sema")),
+    ("cache", include_str!("../../../stdlib/sema/cache.sema")),
+];

@@ -1,0 +1,228 @@
+//! AST for `equation` blocks (LANGUAGE §5.28). Kept separate from the
+//! general AST: math notation has its own operator space (`^` = power,
+//! quantifiers, big operators, binders) and lowers to the runtime's native
+//! math kernels rather than through ordinary expression evaluation.
+
+use crate::ast::Param;
+use crate::span::Span;
+
+#[derive(Debug, Clone)]
+pub struct EquationDef {
+    pub span: Span,
+    pub name: String,
+    pub params: Vec<Param>,
+    pub ret: Option<crate::ast::Type>,
+    pub body: Vec<EqItem>,
+}
+
+#[derive(Debug, Clone)]
+pub struct EqItem {
+    pub span: Span,
+    pub kind: EqItemKind,
+}
+
+#[derive(Debug, Clone)]
+pub enum EqItemKind {
+    /// `name := expr` / `name(params) := expr` — definitional binding.
+    Define {
+        name: String,
+        params: Option<Vec<Param>>,
+        expr: MathExpr,
+    },
+    Return(MathExpr),
+    Expr(MathExpr),
+}
+
+#[derive(Debug, Clone)]
+pub struct MathExpr {
+    pub span: Span,
+    pub kind: MathKind,
+}
+
+#[derive(Debug, Clone)]
+pub struct Binder {
+    pub span: Span,
+    pub var: String,
+    /// Domain expression: set, list, range `a..b`, `[a, b]` interval (in
+    /// binder position brackets mean interval), or a descriptor call like
+    /// `Reals(n)`.
+    pub domain: MathExpr,
+}
+
+#[derive(Debug, Clone)]
+pub enum MathKind {
+    Int(i64),
+    Num(f64),
+    Bool(bool),
+    /// A string literal in an equation — a symbolic variable name (§5.31).
+    Str(String),
+    /// ∞
+    Infinity,
+    Name(String),
+    Attr {
+        obj: Box<MathExpr>,
+        name: String,
+    },
+    Index {
+        obj: Box<MathExpr>,
+        index: Box<MathExpr>,
+    },
+    Call {
+        func: Box<MathExpr>,
+        args: Vec<MathExpr>,
+    },
+    List(Vec<MathExpr>),
+    Tuple(Vec<MathExpr>),
+    SetLit(Vec<MathExpr>),
+    /// `{ x ∈ D : P(x) }`
+    SetBuilder {
+        binder: Box<Binder>,
+        pred: Box<MathExpr>,
+    },
+    /// Integer range `a..b` (half-open, like slice bounds).
+    Range {
+        lo: Box<MathExpr>,
+        hi: Box<MathExpr>,
+    },
+    /// Continuous interval `[a, b]` in binder/bound position.
+    Interval {
+        lo: Box<MathExpr>,
+        hi: Box<MathExpr>,
+    },
+    Unary {
+        op: MathUnary,
+        expr: Box<MathExpr>,
+    },
+    Binary {
+        op: MathBin,
+        left: Box<MathExpr>,
+        right: Box<MathExpr>,
+    },
+    /// `|x|`
+    Abs(Box<MathExpr>),
+    /// `‖x‖` / `‖x‖_p`
+    Norm {
+        expr: Box<MathExpr>,
+        p: Option<Box<MathExpr>>,
+    },
+    /// `⟨x, y⟩`
+    Inner(Box<MathExpr>, Box<MathExpr>),
+    /// Σ/Π/⋃/⋂ with `_{binder}` (and optional `^{upper}` when the binder is
+    /// `i = lo` form).
+    BigOp {
+        op: BigOpKind,
+        binder: Box<Binder>,
+        body: Box<MathExpr>,
+    },
+    /// `∫_{a}^{b} body d<var>`
+    Integral {
+        var: String,
+        lo: Box<MathExpr>,
+        hi: Box<MathExpr>,
+        body: Box<MathExpr>,
+    },
+    /// ∀ / ∃ / ∃! binder : predicate
+    Quant {
+        q: QuantKind,
+        binder: Box<Binder>,
+        pred: Box<MathExpr>,
+    },
+    /// min/max/argmin/argmax/sup/inf with optional binder and `s.t.` tail.
+    Opt {
+        op: OptKind,
+        binder: Option<Box<Binder>>,
+        body: Box<MathExpr>,
+        constraints: Vec<MathExpr>,
+    },
+    /// ∇f / ∇f(args) / jacobian(f) / hessian(f) / ∇²f / Δf / ∂f/∂x / d/dx f
+    Diff {
+        op: DiffKind,
+        target: Box<MathExpr>,
+    },
+    /// `lim_{x → a} body` — ASCII `lim(x -> a) body`.
+    Limit {
+        var: String,
+        to: Box<MathExpr>,
+        body: Box<MathExpr>,
+    },
+    /// Postfix `^T`.
+    Transpose(Box<MathExpr>),
+    /// Postfix `!`.
+    Factorial(Box<MathExpr>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MathUnary {
+    Neg,
+    Not,
+    Sqrt,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MathBin {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Mod,
+    Pow,
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    And,
+    Or,
+    Xor,
+    Implies,
+    Iff,
+    In,
+    NotIn,
+    Subset,
+    SubsetEq,
+    Union,
+    Inter,
+    SetDiff,
+    Compose,
+    Hadamard,
+    Kron,
+    Cross,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BigOpKind {
+    Sum,
+    Prod,
+    UnionN,
+    InterN,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QuantKind {
+    Forall,
+    Exists,
+    ExistsUnique,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OptKind {
+    Min,
+    Max,
+    Argmin,
+    Argmax,
+    Sup,
+    Inf,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DiffKind {
+    Grad,
+    /// ∂f/∂x — the named variable.
+    Partial(String),
+    /// d/dx f — the named variable.
+    Deriv(String),
+    Jacobian,
+    Hessian,
+    Laplacian,
+}

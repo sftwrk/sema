@@ -1,0 +1,30 @@
+.DS_Store
+*.aux
+*.log
+
+# Rust build artifacts
+/target/
+
+# Local model weights (downloaded, not committed)
+/models/
+
+# Per-project run artifacts (journal)
+.sema/
+
+# Node / editor tooling
+node_modules/
+*.vsix
+
+# Python experiment env + caches
+.venv/
+__pycache__/
+*.pyc
+*.egg-info/
+
+# Generated multimodal demo artifacts
+examples/sdk-multimodal/spoken.wav
+
+# sema-py (maturin) build output
+crates/sema-py/target/
+crates/sema-node/target/
+experiments/interop/node/sema.node

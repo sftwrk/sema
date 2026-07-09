@@ -1,0 +1,43 @@
+"""Neurosymbolic port ② — budget consumption arithmetic.
+
+The reference deep loop recomputes `budget_consumed = min(1, max(iter_ratio,
+time_ratio))` by hand every iteration to drive its stop condition. The design
+note proposes a queryable `with budget(...)` scope so this becomes `b.spent_ratio`;
+this port matches the raw arithmetic, proven against `../reference/budget_ref.py`.
+"""
+
+struct Case:
+    iteration: int
+    max_iters: int
+    elapsed_min: f64
+    max_time_min: f64
+
+def budget_consumed(c: Case) -> f64 !{}:
+    mut iter_ratio = 0.0
+    if c.max_iters > 0:
+        iter_ratio = (c.iteration - 1) / c.max_iters
+    mut time_ratio = 0.0
+    if c.max_time_min > 0.0:
+        time_ratio = c.elapsed_min / c.max_time_min
+    return min(1.0, max(iter_ratio, time_ratio))
+
+def r6(x: f64) -> f64 !{}:
+    return round(x * 1000000.0) / 1000000.0
+
+def main() -> str !{}:
+    cases = [
+        Case(iteration=1, max_iters=8, elapsed_min=0.0, max_time_min=30.0),
+        Case(iteration=5, max_iters=8, elapsed_min=10.0, max_time_min=30.0),
+        Case(iteration=8, max_iters=8, elapsed_min=20.0, max_time_min=30.0),
+        Case(iteration=3, max_iters=8, elapsed_min=28.0, max_time_min=30.0),
+        Case(iteration=9, max_iters=8, elapsed_min=40.0, max_time_min=30.0),
+    ]
+    mut out = "budget="
+    mut first = true
+    for c in cases:
+        if first:
+            out = out + str(r6(budget_consumed(c)))
+            first = false
+        else:
+            out = out + "," + str(r6(budget_consumed(c)))
+    return out

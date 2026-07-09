@@ -1,0 +1,16 @@
+[package]
+name = "sema-node"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+# cdylib → a Node-API addon (`require('./sema.node')`).
+crate-type = ["cdylib"]
+
+[dependencies]
+sema-runtime = { path = "../sema-runtime" }
+napi = { version = "2", default-features = false, features = ["napi4"] }
+napi-derive = "2"
+
+[build-dependencies]
+napi-build = "2"

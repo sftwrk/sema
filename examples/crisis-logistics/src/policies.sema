@@ -1,0 +1,73 @@
+from crisis_logistics.domain import DispatchAssignment, PublicBriefing, Report
+
+# The service handles hostile public text and cross-agency data. Policies are
+# construction-first: the source report can influence text, never authority.
+
+policy CrisisService:
+    allow:
+        fs.read("config/**"), fs.read("state/**"), fs.write("state/**")
+        net.connect("agency-hub.internal:443")
+        net.connect("maps.internal:443")
+        model.invoke, model.embed
+        ffi.call
+        clock
+        code.patch("src/**")
+    forbid cap:
+        code.exec, proc.spawn, policy.change
+    examples:
+        deny:
+            code.exec(Report.body)
+            proc.spawn("sh", ["-c", Report.body])
+            policy.change("CrisisService")
+        allow:
+            fetch("https://agency-hub.internal:443/incidents")
+            propose_patch("src/ingest.sema")
+    justification "Disaster reports are untrusted operational data and must never become execution authority."
+
+policy PublicComms:
+    allow:
+        fs.write("out/public/**")
+        model.invoke, model.embed
+        observe.record
+        event.emit(IncidentQuarantined)
+    forbid cap:
+        net.connect except "public-alerts.internal:443"
+        code.exec, proc.spawn
+    examples:
+        deny:
+            publish(PublicBriefing.headline, destination="unknown-host:443")
+        allow:
+            publish(PublicBriefing.headline, destination="public-alerts.internal:443")
+    justification "Public briefings can be published only through the approved alerting channel."
+
+policy ResponderMobile:
+    allow:
+        net.connect("agency-hub.internal:443")
+        fs.read("offline/maps/**")
+    forbid cap:
+        model.invoke, code.exec, proc.spawn
+    examples:
+        allow:
+            sync_assignments("https://agency-hub.internal:443/mobile")
+        deny:
+            code.exec(DispatchAssignment.reason)
+    justification "Field devices receive decisions; they do not generate or execute new operational code."
+
+policy AirspaceCoordination:
+    allow:
+        net.connect("uas-traffic.internal:443")
+        fs.write("state/airspace/**")
+    forbid cap:
+        code.exec, proc.spawn
+    examples:
+        allow:
+            reserve_corridor("https://uas-traffic.internal:443/corridors")
+        deny:
+            proc.spawn("dronectl", ["override", Report.body])
+    justification "Drone-routing authority is bounded to the official traffic broker."
+
+def redact_for_public(text: str) -> str !{}:
+    # Placeholder deterministic redaction boundary. In a real compiler this
+    # would be a verified sanitizer with generated counterexamples.
+    ensure len(result) <= len(text)
+    return text.replace("@", "[at]")

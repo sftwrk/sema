@@ -1,0 +1,2 @@
+Fact 1: the port closes at 18:00.
+Fact 2: customs clearance takes 2 days.

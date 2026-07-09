@@ -1,0 +1,24 @@
+Transformer models rely on self attention to weigh the relevance of every token against every other token in the sequence.
+Positional encodings inject order information into transformers because self attention alone is permutation invariant.
+Retrieval augmented generation grounds a language model by fetching relevant documents from an external store before decoding.
+Vector databases index dense embeddings and answer nearest neighbor queries using cosine or dot product similarity.
+Approximate nearest neighbor search trades a little recall for large speedups using structures like graphs and inverted files.
+The HNSW algorithm builds a navigable small world graph that supports logarithmic time approximate nearest neighbor search.
+Product quantization compresses embedding vectors into compact codes so that billions of vectors fit in memory.
+Random projections reduce embedding dimensionality while approximately preserving pairwise distances by the Johnson Lindenstrauss lemma.
+Cosine similarity measures the angle between two vectors and ignores their magnitude, which suits normalized embeddings.
+Knowledge graphs store entities as nodes and relationships as typed edges that can be traversed during reasoning.
+GraphRAG combines a knowledge graph with vector retrieval so answers can follow explicit relationships between facts.
+Chunking splits long documents into passages so that retrieval returns focused context rather than whole files.
+Reranking uses a cross encoder to reorder a shortlist of candidates by fine grained relevance to the query.
+Embedding models map text into a continuous space where semantically similar sentences land close together.
+Quantized models store weights in four or eight bits to shrink memory and speed up inference on commodity hardware.
+The GGUF file format packages quantized model weights together with tokenizer metadata for local inference.
+Apple silicon exposes a unified memory architecture that lets the GPU and CPU share tensors without copies.
+Metal is the low level graphics and compute API that candle uses to run tensor kernels on Apple GPUs.
+Rust offers memory safety without a garbage collector, which makes it attractive for building language runtimes.
+A tree walking interpreter evaluates the abstract syntax tree directly and is simpler than compiling to bytecode.
+Effect systems make side effects explicit in the type of a function so that tooling can reason about them.
+Contracts express preconditions and postconditions that are checked at runtime to catch violations early.
+Full text search matches literal terms while semantic search matches meaning through embedding similarity.
+Hybrid search fuses lexical and semantic scores so that exact keyword matches and paraphrases both rank well.

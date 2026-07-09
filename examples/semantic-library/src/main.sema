@@ -1,0 +1,26 @@
+from semantic_library.domain import Audience, Book, Chapter, Citation, Claim, ClaimStatus, Paper
+from semantic_library.operators import integrate, redact
+from semantic_library.policies import LibrarySynthesis
+
+assure gold
+
+def sample_citation() -> Citation !{}:
+    return Citation(title="Scheduler Design", authors=["A. Example"], year=2026, uri="doi:mock")
+
+def sample_claim() -> Claim !{}:
+    return Claim(id="claim-1", text="Schedulers coordinate work safely.", citation=sample_citation(), status=ClaimStatus.supported)
+
+def read_book(path: str) -> Book !{fs.read}:
+    chapter = Chapter(title="Runtime Scheduling", body="Schedulers coordinate work safely.", claims=[sample_claim()])
+    return Book(title="Runtime Systems", audience=Audience.technical, chapters=[chapter], bibliography=[sample_citation()])
+
+def read_paper(path: str) -> Paper !{fs.read}:
+    return Paper(title="New Scheduler Design", abstract="A scheduler design.", body="Schedulers coordinate work safely.", claims=[sample_claim()], audience=Audience.technical)
+
+@LibrarySynthesis
+def main() -> None !{fs.read, fs.write, model.invoke, model.embed, observe.record}:
+    book = read_book("library/books/runtime-systems.json")
+    paper = read_paper("library/papers/new-scheduler-design.json")
+    integrated = integrate(book, paper)
+    redacted = redact(integrated, paper)
+    log.info("semantic operator pass complete", integrated=len(integrated.chapters), redacted=len(redacted.chapters))

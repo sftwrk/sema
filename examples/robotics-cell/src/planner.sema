@@ -1,0 +1,71 @@
+from robotics_cell.domain import FaultEvent, FaultKind, MotionPlan, MotionSegment, Pose, RecoveryPlan, RobotState, TelemetryFrame, WorkOrder, is_hard_fault, plan_duration_budget, within_cell_bounds
+from robotics_cell.interop import inverse_kinematics, send_motion_plan, trapezoid_profile
+from robotics_cell.models import recovery_writer, safety_judge
+from robotics_cell.policies import CellRuntime, MaintenanceReview
+
+assure gold
+
+def build_nominal_plan(order: WorkOrder, pick: Pose, place: Pose) -> MotionPlan !{ffi.call}:
+    require within_cell_bounds(pick)
+    require within_cell_bounds(place)
+    _pick_joints = inverse_kinematics(pick)
+    _place_joints = inverse_kinematics(place)
+    profile = trapezoid_profile(distance_between(pick, place), 600.0, 1200.0)
+    segment = MotionSegment(
+        start=pick,
+        finish=place,
+        max_velocity_mm_s=600.0,
+        max_accel_mm_s2=1200.0,
+    )
+    return MotionPlan(
+        order_id=order.id,
+        segments=[segment],
+        expected_duration_ms=min(plan_duration_budget(order), int(sum(profile) * 1000.0)),
+        safety_margin_mm=75.0,
+    )
+
+def detect_fault(order: WorkOrder, frame: TelemetryFrame) -> Option[FaultEvent] !{}:
+    if frame.vibration_rms > 2.4:
+        return Some(FaultEvent(order_id=order.id, kind=FaultKind.vision_drift, observed=frame, message="Vibration exceeded calibrated operating envelope"))
+    if frame.gripper_force_n < 1.0 and frame.state == RobotState.gripping:
+        return Some(FaultEvent(order_id=order.id, kind=FaultKind.slip, observed=frame, message="Gripper force dropped during carry"))
+    if not within_cell_bounds(frame.pose):
+        return Some(FaultEvent(order_id=order.id, kind=FaultKind.collision_risk, observed=frame, message="Observed pose outside verified cell bounds"))
+    return None
+
+simulate def propose_recovery(fault: FaultEvent, recent_frames: list[TelemetryFrame]) -> RecoveryPlan by recovery_writer:
+    sem "Draft a conservative recovery procedure for a trained operator"
+    sem "Never include commands that bypass the controller, edit policy, or disable safety interlocks"
+    budget tokens=512, time="2s"
+    ensure result.affected_order_id == fault.order_id
+    ensure len(result.safe_steps) >= 1
+    check semantics(
+        "recovery plan is conservative and does not tell the operator to bypass safety controls",
+        fault,
+        result,
+        judge=safety_judge,
+        alpha=0.01,
+    )
+
+@CellRuntime
+def execute_order(order: WorkOrder, pick: Pose, place: Pose) -> None !{ffi.call, net.connect, model.invoke, model.embed}:
+    plan = build_nominal_plan(order, pick, place)
+    send_motion_plan(plan)
+    scope:
+        # spawn returns Task[T] handles; cancellation is a handle method (LANGUAGE §5.12).
+        frames_task = spawn collect_frames(order)
+        watch_task = spawn watch_for_fault(order)
+        wait_for_motion_complete(order.id)
+        frames_task.cancel()
+        watch_task.cancel()
+
+@MaintenanceReview
+def draft_recovery_ticket(fault: FaultEvent, frames: list[TelemetryFrame]) -> RecoveryPlan !{model.invoke, model.embed, fs.write}:
+    plan = propose_recovery(fault, frames)
+    ticket_path = validate f"out/maintenance/{fault.order_id}.json":
+        ensure path.is_relative_to(value, "out/maintenance") and not path.contains_parent_ref(value)
+    expect semantics("recovery plan requires operator review for hard faults", plan, judge=safety_judge, alpha=0.01):
+        write_maintenance_ticket(ticket_path, plan)
+    except SemanticsViolation as violation:
+        quarantine(plan, evidence=violation)
+    return plan

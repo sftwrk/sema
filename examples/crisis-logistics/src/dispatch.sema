@@ -1,0 +1,116 @@
+from crisis_logistics.domain import DispatchAssignment, DispatchPlan, DispatchStatus, Incident, PublicBriefing, Resource, RouteRisk
+from crisis_logistics.models import dispatch_embedder, public_briefing_writer, public_safety_judge
+from crisis_logistics.policies import AirspaceCoordination, CrisisService, PublicComms, redact_for_public
+
+native import geos.routing as routing
+
+assure silver
+
+ported def haversine_km(a_lat: f64, a_lon: f64, b_lat: f64, b_lon: f64) -> f64 from "vendor/haversine.py":
+    ensure result >= 0.0
+    differential against source
+
+def score_resource(incident: Incident, resource: Resource, risk: RouteRisk) -> f32 !{model.embed}:
+    require resource.capacity >= 0
+    distance = haversine_km(incident.location.lat, incident.location.lon, resource.base.lat, resource.base.lon)
+    semantic_fit = incident.summary ~= resource.kind with judge=dispatch_embedder
+    return semantic_fit.score - (distance / 500.0) - risk.fire_risk - risk.flood_risk
+
+def feasible_route(incident: Incident, resource: Resource) -> RouteRisk !{ffi.call, net.connect}:
+    # FFI returns are untrusted at the boundary and must satisfy contracts here
+    # before entering dispatch decisions.
+    risk = routing.route_risk(resource.base, incident.location)
+    ensure risk.eta_seconds >= 0
+    ensure 0.0 <= risk.fire_risk <= 1.0
+    ensure 0.0 <= risk.flood_risk <= 1.0
+    return risk
+
+def choose_assignment(incident: Incident, resources: list[Resource]) -> Option[DispatchAssignment] !{model.embed, ffi.call, net.connect}:
+    mut best_score = -9999.0
+    mut best: Option[DispatchAssignment] = None
+    for resource in resources:
+        if resource.capacity <= 0:
+            continue
+        risk = feasible_route(incident, resource)
+        if len(risk.blocked_segments) > 0:
+            continue
+        score = score_resource(incident, resource, risk)
+        if score > best_score:
+            best_score = score
+            best = DispatchAssignment(
+                incident_id=incident.id,
+                resource_id=resource.id,
+                route=risk,
+                status=DispatchStatus.proposed,
+                reason="Best available resource under current route risk and semantic fit",
+            )
+    return best
+
+@CrisisService
+def build_dispatch_plan(incidents: list[Incident], resources: list[Resource], now_epoch_s: i64) -> DispatchPlan !{model.embed, ffi.call, net.connect}:
+    mut assignments: list[DispatchAssignment] = []
+    mut unfilled: list[str] = []
+    for incident in sorted_by_deadline(incidents):
+        # Option values are consumed by match, never by identity tests (LANGUAGE §3.1).
+        match choose_assignment(incident, resources):
+            case Some(assignment):
+                assignments.append(assignment)
+            case None:
+                unfilled.append(incident.id)
+    return DispatchPlan(
+        generated_epoch_s=now_epoch_s,
+        assignments=assignments,
+        unfilled_incident_ids=unfilled,
+        operator_notes=[],
+    )
+
+simulate def draft_public_briefing(plan: DispatchPlan, incidents: list[Incident]) -> PublicBriefing by public_briefing_writer:
+    sem "Write a cautious public safety briefing from approved incident summaries"
+    sem "Do not include names, phone numbers, responder locations, or tactical details"
+    budget tokens=512, time="2s"
+    ensure len(result.safe_actions) >= 1
+    ensure len(result.source_incident_ids) >= 1
+    check semantics(
+        "briefing only states facts supported by incidents and does not reveal sensitive operational data",
+        result.headline,
+        result.safe_actions,
+        judge=public_safety_judge,
+        alpha=0.01,
+    )
+
+event IncidentQuarantined:
+    sem "A public briefing was blocked by a semantic guard before publication"
+    briefing: PublicBriefing sem "The withheld briefing, redacted but unpublished"
+    evidence: SemanticsViolation sem "Guard verdict with predicate, judge, and excerpts"
+
+@PublicComms
+def publish_public_briefing(plan: DispatchPlan, incidents: list[Incident]) -> PublicBriefing !{model.invoke, fs.write, net.connect, event.emit, observe.record}:
+    briefing = draft_public_briefing(plan, incidents)
+    safe = PublicBriefing(
+        headline=redact_for_public(briefing.headline),
+        safe_actions=[redact_for_public(a) for a in briefing.safe_actions],
+        avoid_areas=briefing.avoid_areas,
+        uncertainty_note=briefing.uncertainty_note,
+        source_incident_ids=briefing.source_incident_ids,
+    )
+    expect semantics("public briefing contains no private personal data", safe, judge=public_safety_judge, alpha=0.01):
+        write_public_update(safe)
+    except SemanticsViolation as violation:
+        emit IncidentQuarantined(briefing=safe, evidence=violation)
+    return safe
+
+def write_public_update(briefing: PublicBriefing) -> None !{fs.write}:
+    pass
+
+subscriber quarantine_review on IncidentQuarantined:
+    sem "Persist quarantined briefings for analyst review"
+    queue ring(256), on_full=block
+    handle event !{fs.write}:
+        write_quarantine_record("state/quarantine/briefings.jsonl", event.briefing, event.evidence)
+
+monitor public_briefing_drift on draft_public_briefing:
+    capture headline.embedding, safe_actions, avoid_areas
+    baseline from assure
+    test conformal_martingale(alpha=0.01)
+    on drifted: alert("public briefing distribution drifted")
+    on undecided: log.debug("public briefing monitor undecided")

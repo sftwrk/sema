@@ -1,0 +1,45 @@
+from robotics_cell.domain import JointVector, MotionPlan, MotionSegment, Pose, TelemetryFrame, within_cell_bounds
+from robotics_cell.policies import CellRuntime, OfflineSafeMode
+
+native import robot.vendor.motion as motion
+native import robot.vendor.plc as plc
+native import robot.vendor.vision as vision
+
+assure gold
+
+ported def trapezoid_profile(distance_mm: f64, vmax_mm_s: f64, accel_mm_s2: f64) -> list[f64] from "vendor/profile.py":
+    ensure len(result) >= 2
+    ensure all(t >= 0.0 for t in result)
+    differential against source
+
+@CellRuntime
+def inverse_kinematics(target: Pose) -> JointVector !{ffi.call}:
+    require within_cell_bounds(target)
+    joints = motion.inverse_kinematics(target)
+    ensure len(joints.values_rad) == 6
+    return joints
+
+@CellRuntime
+def send_motion_plan(plan: MotionPlan) -> None !{ffi.call, net.connect}:
+    # The PLC call is the actual actuation boundary. It only accepts verified
+    # MotionPlan values, not model-generated recovery text.
+    require len(plan.segments) >= 1
+    plc.submit_motion(plan)
+
+@OfflineSafeMode
+def safe_stop() -> None !{ffi.call}:
+    hardware_safe_stop()
+
+@CellRuntime
+def read_telemetry() -> TelemetryFrame !{ffi.call, net.connect}:
+    raw = plc.read_frame()
+    frame = TelemetryFrame(
+        epoch_us=raw.epoch_us,
+        pose=raw.pose,
+        joints=raw.joints,
+        gripper_force_n=raw.gripper_force_n,
+        vibration_rms=raw.vibration_rms,
+        state=raw.state,
+    )
+    ensure frame.epoch_us >= 0
+    return frame

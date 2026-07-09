@@ -1,0 +1,45 @@
+---
+// Override: prepend a prominent "Install skill" CTA to the header, then render
+// Starlight's default social icons unchanged.
+import Default from '@astrojs/starlight/components/SocialIcons.astro';
+---
+
+<a href="/install-skill/" class="sm-nav-cta" aria-label="Install Sema language support for your coding agent">
+  <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M12 3v12"/><path d="m7 12 5 5 5-5"/><path d="M5 21h14"/>
+  </svg>
+  <span class="sm-nav-cta-label">Install skill</span>
+</a>
+
+<Default {...Astro.props}><slot /></Default>
+
+<style>
+  .sm-nav-cta {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4em;
+    padding: 0.4em 0.8em;
+    margin-inline-end: 0.25rem;
+    border-radius: 999px;
+    font-size: var(--sl-text-xs);
+    font-weight: 600;
+    white-space: nowrap;
+    color: #fff;
+    background: linear-gradient(90deg, var(--sema-violet, #6d5efc), var(--sema-teal, #21c7b8));
+    box-shadow: 0 1px 8px color-mix(in oklab, var(--sema-violet, #6d5efc) 45%, transparent);
+    transition: transform 0.15s ease, box-shadow 0.15s ease, opacity 0.15s ease;
+  }
+  .sm-nav-cta:hover {
+    transform: translateY(-1px);
+    opacity: 0.95;
+  }
+  /* Icon-only when the header gets tight. */
+  @media (max-width: 50rem) {
+    .sm-nav-cta-label {
+      display: none;
+    }
+    .sm-nav-cta {
+      padding: 0.4em;
+    }
+  }
+</style>

@@ -1,0 +1,130 @@
+//! Real implementations of the effect namespaces (§3.6): path/fs/env/memory/proc/
+//! db/clock now perform actual work instead of stubbing (path returned `true`,
+//! fs/memory journaled + None).
+
+use std::fs;
+use std::hash::{Hash, Hasher};
+use std::path::PathBuf;
+
+fn run(src: &str) -> Result<String, String> {
+    run_cfg(src, None)
+}
+
+fn run_cfg(src: &str, toml: Option<&str>) -> Result<String, String> {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    src.hash(&mut h);
+    toml.hash(&mut h);
+    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("nops{:x}", h.finish()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(root.join("src/main.sema"), src).unwrap();
+    if let Some(t) = toml {
+        fs::write(root.join("sema.toml"), t).unwrap();
+    }
+    sema_runtime::run_project(&root).map(|o| o.main_result.display())
+}
+
+#[test]
+fn path_is_real_not_true() {
+    // Was `path._ => true`; now real path algebra.
+    assert_eq!(run("def main() -> str !{}:\n    return path.join(\"a\", \"b\", \"c.txt\")\n").unwrap(), "a/b/c.txt");
+    assert_eq!(run("def main() -> str !{}:\n    return path.extension(\"a/b/c.txt\")\n").unwrap(), "txt");
+    assert_eq!(run("def main() -> str !{}:\n    return path.basename(\"a/b/c.txt\")\n").unwrap(), "c.txt");
+    assert_eq!(run("def main() -> str !{}:\n    return path.dirname(\"a/b/c.txt\")\n").unwrap(), "a/b");
+    assert_eq!(run("def main() -> str !{}:\n    return path.normalize(\"a/./b/../c\")\n").unwrap(), "a/c");
+}
+
+#[test]
+fn fs_write_then_read_roundtrips() {
+    let out = run(
+        "def main() -> str !{fs.write, fs.read}:\n    fs.write(\"d/f.txt\", \"hello\")\n    return fs.read(\"d/f.txt\")\n",
+    )
+    .unwrap();
+    assert_eq!(out, "hello");
+}
+
+#[test]
+fn fs_exists_and_list_and_remove() {
+    let out = run(
+        "def main() -> str !{fs.write, fs.read}:\n    fs.write(\"d/a.txt\", \"1\")\n    e1 = fs.exists(\"d/a.txt\")\n    fs.remove(\"d/a.txt\")\n    e2 = fs.exists(\"d/a.txt\")\n    return str(e1) + \"/\" + str(e2)\n",
+    )
+    .unwrap();
+    assert_eq!(out, "true/false");
+}
+
+#[test]
+fn memory_store_roundtrips() {
+    let out = run(
+        "def main() -> str !{memory.read, memory.write}:\n    memory.set(\"k\", 42)\n    h = memory.has(\"k\")\n    v = memory.get(\"k\")\n    memory.delete(\"k\")\n    return str(v) + \"/\" + str(h) + \"/\" + str(memory.has(\"k\"))\n",
+    )
+    .unwrap();
+    assert_eq!(out, "42/true/false");
+}
+
+#[test]
+fn proc_run_captures_output() {
+    let out = run(
+        "def main() -> str !{proc.run}:\n    r = proc.run(\"echo\", [\"hi\"])\n    return r[\"stdout\"]\n",
+    )
+    .unwrap();
+    assert_eq!(out.trim(), "hi");
+}
+
+#[test]
+fn db_real_sqlite_roundtrip() {
+    // Real embedded SQLite: DDL, raw insert, dict insert, parameterized query.
+    let out = run(
+        "def main() -> str !{db.write, db.read}:\n    db.exec(\"create table users(id integer, name text)\")\n    db.exec(\"insert into users values (1, 'alice')\")\n    db.insert(\"users\", {\"id\": 2, \"name\": \"bob\"})\n    n = db.count(\"users\")\n    hit = db.query(\"select name from users where id = ?\", [2])\n    return str(n) + \"/\" + hit[0][\"name\"]\n",
+    )
+    .unwrap();
+    assert_eq!(out, "2/bob");
+}
+
+#[test]
+fn db_backend_is_replaceable_via_provider() {
+    // A @provides("db") Sema function replaces the built-in SQLite entirely.
+    let out = run(
+        "@provides(\"db\")\ndef backend(op: str, sql: str, params: list) -> any !{}:\n    if op == \"query\":\n        return [{\"n\": 99}]\n    return 1\n\ndef main() -> str !{db.read, db.write}:\n    db.exec(\"insert into t values (1)\")\n    rows = db.query(\"select n from t\")\n    return str(rows[0][\"n\"])\n",
+    )
+    .unwrap();
+    assert_eq!(out, "99");
+}
+
+#[test]
+fn db_memory_dsn_from_config() {
+    // `[db] url = "sqlite://:memory:"` selects an in-process ephemeral SQLite.
+    let out = run_cfg(
+        "def main() -> str !{db.write, db.read}:\n    db.exec(\"create table t(x integer)\")\n    db.exec(\"insert into t values (7)\")\n    return str(db.query(\"select x from t\")[0][\"x\"])\n",
+        Some("[db]\nurl = \"sqlite://:memory:\"\n"),
+    )
+    .unwrap();
+    assert_eq!(out, "7");
+}
+
+#[test]
+fn db_external_dsn_without_provider_errors() {
+    // A postgres:// DSN with no @provides("db") backend errors clearly.
+    let err = run_cfg(
+        "def main() -> None !{db.read}:\n    x = db.query(\"select 1\")\n",
+        Some("[db]\nurl = \"postgres://localhost/app\"\n"),
+    )
+    .unwrap_err();
+    assert!(err.contains("DbError") && err.contains("provides"), "{err}");
+}
+
+#[test]
+fn clock_now_deterministic_wall_real() {
+    // now is fixed (deterministic); wall_s is real (recent).
+    let out = run(
+        "def main() -> str !{clock.read}:\n    a = clock.now()\n    b = clock.now()\n    return str(a == b) + \"/\" + str(clock.wall_s() > 1000000000)\n",
+    )
+    .unwrap();
+    assert_eq!(out, "true/true");
+}
+
+#[test]
+fn unknown_op_errors_not_stubs() {
+    // path/fs/memory typos now error instead of returning true/None.
+    assert!(run("def main() -> None !{}:\n    x = path.jion(\"a\")\n").unwrap_err().contains("NameError"));
+    assert!(run("def main() -> None !{fs.read}:\n    x = fs.raed(\"a\")\n").unwrap_err().contains("NameError"));
+}

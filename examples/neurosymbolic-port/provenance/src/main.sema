@@ -1,0 +1,35 @@
+"""Neurosymbolic port ⑥ — citation provenance, driving the stdlib.
+
+Imports the `Cit`/`Doc` types + `build_url_to_id`/`rewrite` from `std.provenance`;
+the equivalence test proves the stdlib matches the reference citation helpers.
+"""
+
+from std.provenance import Cit, Doc, build_url_to_id, rewrite
+from std.collections import join_str
+
+def main() -> str !{}:
+    docs = [
+        Doc(text="P [1] Q [2]", citations=[Cit(url="x.com", start=2, end=5), Cit(url="y.com", start=8, end=11)]),
+        Doc(text="R [1] S [2]", citations=[Cit(url="y.com", start=2, end=5), Cit(url="z.com", start=8, end=11)]),
+    ]
+    ids = build_url_to_id(docs)
+
+    mut id_list: list[str] = []
+    mut url_list: list[str] = []
+    mut n = 1
+    while n <= len(ids):
+        id_list.append(str(n))
+        n = n + 1
+    for d in docs:
+        for c in d.citations:
+            if not (c.url in url_list):
+                url_list.append(c.url)
+
+    mut rewritten: list[str] = []
+    for d in docs:
+        rewritten.append(rewrite(d.text, d.citations, ids))
+
+    mut out = "ids=" + join_str(id_list, ",")
+    out = out + "\nurls=" + join_str(url_list, ",")
+    out = out + "\nrewritten=" + join_str(rewritten, "|")
+    return out

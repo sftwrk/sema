@@ -1,0 +1,65 @@
+# Semantic operations + processing pipeline (§5.30) — the SymbolicAI primitive
+# surface as first-party Sema: the `~` sigil, the `semantic` namespace, and a
+# `with pipeline(...)` that pre/post-processes and self-repairs.
+
+struct Person:
+    name: str
+    age: int
+
+# Coercion protocol (§5.30): the type decides its semantic representation.
+struct Image:
+    caption: str
+    def embed(self) -> Embedding !{model.embed}:
+        return caption.embedding
+
+struct Doc:
+    title: str
+    body: str
+    def sem_text(self) -> str !{}:
+        return title + ": " + body
+
+def transcribe(q: str) -> str !{}:
+    sem "A pre-processor hook: stands in for an audio->text bridge model"
+    return "transcript: " + q
+
+def shout(out: str) -> str !{}:
+    return out.upper()
+
+def reject_always(out: str) -> Result[str, str] !{}:
+    return Err("validator rejects every candidate")
+
+def main() -> None !{model.invoke, model.embed, observe.record}:
+    people = [Person(name="Ada", age=36), Person(name="Bo", age=71), Person(name="Cy", age=19)]
+    # Semantic subscript: pick the element that best matches a meaning.
+    oldest = people ~["the oldest person"]
+    log.info("subscript", oldest=oldest.name, age=oldest.age)
+
+    # Semantic namespace verbs.
+    names = ["Wei Chen", "John Smith", "Li Hua"]
+    log.info("filter", kept=len(semantic.filter(names, "sound Chinese")))
+    log.info("rank", first=semantic.rank(names, by="formality")[0])
+    log.info("classify", label=semantic.classify("app keeps crashing", options=["bug", "feature"]))
+    log.info("compare", lt=(2 ~< 9), le=(3 ~<= 3))
+
+    # Coercion-aware `~=`: Images embed via their own vision method, then cosine.
+    a = Image(caption="a red sunset over the sea")
+    b = Image(caption="a crimson sunset above the ocean")
+    log.info("image ~=", score=(a ~= b).score)
+    # `~+` combines through Doc.sem_text; `~in` semantic membership.
+    d1 = Doc(title="Report", body="earnings up")
+    d2 = Doc(title="Memo", body="lunch")
+    log.info("combine ~+", merged=(d1 ~+ d2))
+    log.info("member ~in", m=("needs attention" ~in names))
+    # Sigil hygiene: strict xor, bitnot, and semantic logic gates.
+    log.info("logic", x=(true xor false), b=bitnot 5, sa=(true ~and false), sn=(~not true))
+
+    # Pipeline with a pre-processor hook and a post-processor transform.
+    with pipeline(pre=[transcribe], post=[shout]):
+        log.info("piped", answer=semantic.query("the ledger", "what is this"))
+
+    # A rejecting validator drives the bounded self-repair loop to exhaustion.
+    with pipeline(post=[reject_always]):
+        expect r = semantic.summarize("a document"):
+            log.info("unreachable", r=r)
+        except RepairExhausted as ex:
+            log.info("self-repair exhausted (by design)", why=ex.message)

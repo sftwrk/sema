@@ -1,0 +1,85 @@
+assure gold
+
+enum ReportSource:
+    site | participant | lab | device | investigator | literature
+
+enum Seriousness:
+    non_serious | serious | life_threatening | death
+
+enum Expectedness:
+    expected | unexpected | insufficient_evidence
+
+enum BoardDecision:
+    no_signal | monitor | amend_protocol | pause_enrollment | escalate_regulator
+
+struct SubjectRef:
+    sem "Pseudonymous trial subject reference"
+    study_id: str
+    subject_id: str
+    site_id: str
+    invariant len(study_id) > 0
+    invariant len(subject_id) > 0
+
+struct SafetyReport:
+    sem "Raw adverse-event source material from a trial site or related channel"
+    id: str
+    source: ReportSource
+    subject: SubjectRef
+    received_epoch_s: i64
+    narrative: str
+    attachments: list[str]
+    invariant len(id) > 0
+    invariant len(narrative) > 0
+
+struct AdverseEvent:
+    sem "Structured adverse event candidate; human review required"
+    id: str
+    subject: SubjectRef
+    term: str
+    seriousness: Seriousness
+    expectedness: Expectedness
+    onset_epoch_s: Option[i64]
+    narrative_summary: str
+    source_report_ids: list[str]
+    invariant len(term) > 0
+    invariant len(source_report_ids) >= 1
+
+struct LabObservation:
+    sem "Structured laboratory signal associated with a safety report"
+    subject: SubjectRef
+    code: str
+    value: f64
+    unit: str
+    collected_epoch_s: i64
+    invariant len(code) > 0
+
+struct ReviewPacket:
+    sem "Evidence packet prepared for the independent safety board"
+    event_id: str
+    deidentified_summary: str
+    supporting_reports: list[str]
+    lab_findings: list[LabObservation]
+    uncertainty: str
+    invariant len(deidentified_summary) > 0
+
+struct BoardApproval:
+    sem "Human safety-board decision record"
+    reviewer_id: str
+    decided_epoch_s: i64
+    decision: BoardDecision
+    rationale: str
+    invariant len(reviewer_id) > 0
+    invariant len(rationale) > 0
+
+sem SafetyReport.narrative = "Untrusted medical narrative from trial operations"
+sem AdverseEvent.narrative_summary = "Grounded summary of reported symptoms, timing, and uncertainty"
+sem ReviewPacket.deidentified_summary = "PHI-redacted board-facing summary with no treatment recommendation"
+
+def is_serious(event: AdverseEvent) -> bool !{}:
+    return event.seriousness == Seriousness.serious or event.seriousness == Seriousness.life_threatening or event.seriousness == Seriousness.death
+
+def requires_rapid_review(event: AdverseEvent) -> bool !{}:
+    return event.seriousness == Seriousness.life_threatening or event.seriousness == Seriousness.death
+
+def same_subject(a: SubjectRef, b: SubjectRef) -> bool !{}:
+    return a.study_id == b.study_id and a.subject_id == b.subject_id and a.site_id == b.site_id

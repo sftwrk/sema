@@ -1,0 +1,58 @@
+(* Machine-readable sub-grammar for equation blocks — LANGUAGE.md §5.28.
+   Unicode symbols and ASCII spellings are token-equivalent; the reference
+   parser is crates/sema-core/src/parser/math.rs. Precedence loosest→tightest:
+   iff → implies → or/xor → and → not → cmp → range → set → add → mul →
+   unary → pow → postfix → atom. *)
+
+eq_block        = NEWLINE INDENT { eq_item } DEDENT ;
+eq_item         = IDENT [ "(" [ params ] ")" ] ":=" math_expr NEWLINE
+                | "return" math_expr NEWLINE
+                | math_expr NEWLINE ;
+
+math_expr       = iff_expr ;
+iff_expr        = implies_expr { ("⇔" | "iff") implies_expr } ;
+implies_expr    = or_expr [ ("⇒" | "implies") implies_expr ] ;
+or_expr         = and_expr { ("∨" | "or" | "⊕" | "xor") and_expr } ;
+and_expr        = not_expr { ("∧" | "and") not_expr } ;
+not_expr        = ("¬" | "not") not_expr | cmp_expr ;
+cmp_expr        = range_expr [ cmp_op range_expr ] ;
+cmp_op          = "=" | "==" | "≠" | "!=" | "<" | "≤" | "<=" | ">" | "≥" | ">="
+                | "∈" | "in" | "∉" | "⊆" | "⊂" ;
+range_expr      = set_expr [ ".." set_expr ] ;
+set_expr        = add_expr { ("∪" | "union" | "∩" | "intersect" | "setminus") add_expr } ;
+add_expr        = mul_expr { ("+" | "-") mul_expr } ;
+mul_expr        = unary_expr { ("*" | "/" | "%" | "⊙" | "⊗" | "×" | "∘") unary_expr } ;
+unary_expr      = "-" unary_expr | "√" unary_expr | pow_expr ;
+pow_expr        = postfix_expr [ "^" ( "T" | unary_expr ) ] ;   (* ^T = transpose *)
+postfix_expr    = atom { "." IDENT | "(" [ call_args ] ")" | "[" math_expr "]" | "!" } ;
+call_args       = math_expr { ("," | "‖") math_expr } ;         (* ‖ for D_KL(p ‖ q) *)
+
+atom            = NUMBER | "true" | "false" | "∞" | IDENT
+                | quantifier | big_op | integral | limit | opt_form | diff_form
+                | "⟨" math_expr "," math_expr "⟩"
+                | "‖" math_expr "‖" [ norm_sub ]
+                | "|" math_expr "|"
+                | "(" math_expr { "," math_expr } ")"
+                | "[" [ math_expr { "," math_expr } ] "]"
+                | "{" ( set_builder | [ math_expr { "," math_expr } ] ) "}" ;
+
+quantifier      = ("∀" | "forall" | "∃" [ "!" ] | "exists" [ "!" ])
+                  IDENT ("∈" | "in") range_expr ":" math_expr ;
+big_op          = ("Σ" | "sum" | "Π" | "prod" | "⋃" | "⋂") binder mul_expr ;
+binder          = "_" "{" IDENT ( ("∈" | "in") range_expr
+                                | "=" math_expr "}" "^" "{" math_expr ) "}"
+                | "(" IDENT "in" range_expr ")" ;               (* ASCII form *)
+integral        = ("∫" "_" "{" math_expr "}" "^" "{" math_expr "}"
+                | "integral" "(" math_expr "," math_expr ")")
+                  add_expr D_VAR ;                              (* D_VAR: dx, dt, ... *)
+limit           = "lim" "(" IDENT "->" math_expr ")" add_expr ;
+opt_form        = ("min" | "max" | "argmin" | "argmax" | "sup" | "inf")
+                  binder add_expr [ constraints ] ;
+constraints     = ("s" "." "t" "." | "subject" "to") math_expr { "," math_expr } ;
+diff_form       = "∇" [ "^" "2" ] postfix_expr                  (* grad / hessian *)
+                | "grad" postfix_expr
+                | "Δ" postfix_expr                              (* laplacian *)
+                | "∂" postfix_expr "/" "∂" IDENT                (* partial *)
+                | "d" "/" D_VAR postfix_expr ;                  (* d/dx f *)
+set_builder     = IDENT ("∈" | "in") range_expr ":" math_expr ;
+norm_sub        = "_" (NUMBER | IDENT | "∞") ;

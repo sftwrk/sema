@@ -1,0 +1,25 @@
+# Native long-stream processing (§5.37): fold with compaction (constant memory),
+# semantic search over windows, and per-window map.
+
+import stream
+
+def main() -> int !{}:
+    para = "Transformer models use self attention. Vector databases index dense embeddings. Retrieval augmented generation grounds a model. Cosine similarity measures angle. Apple silicon runs tensors on the GPU via Metal. Rust gives memory safety without a garbage collector."
+    book = ""
+    for i in range(300):
+        book = book + " " + para
+    # Fold the whole (repeated) book under a tiny budget → bounded digest.
+    digest = stream.fold(book, window=200, budget=80)
+    # Semantic search returns the requested number of windows.
+    hits = stream.search(book, "apple gpu metal", window=120, k=3)
+    # Map applies a function per window.
+    lens = stream.map(book, lambda w: len(w), window=400)
+    # Return a checkable summary: digest bounded by budget, k hits, some windows.
+    ok = 0
+    if (len(digest) / 4) <= 120:
+        ok = ok + 1
+    if len(hits) == 3:
+        ok = ok + 1
+    if len(lens) > 1:
+        ok = ok + 1
+    return ok

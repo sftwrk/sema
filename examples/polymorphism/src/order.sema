@@ -1,0 +1,38 @@
+"""Reusable ordering vocabulary (§3.9).
+
+`Ord` is built on the supertrait `Eq`. A conforming type supplies a single
+required method — `compare` — and inherits every other operation as a *default
+method*: `less`, `eq`, `max2`, and `clamp` are written once here and grafted
+onto every type that conforms, with the type's own definition winning if it
+provides one. `maximum` is a *bounded generic*: it works for any `T` that is
+`Ord`, using only the trait's surface."""
+
+pub trait Eq:
+    """Equality by value."""
+    def eq(self, other: Self) -> bool
+
+pub trait Ord (Eq):
+    """A total order. Supply `compare`; the rest is provided for free."""
+    def compare(self, other: Self) -> int
+
+    # --- default (provided) methods: written once, reused by every conformer ---
+    def less(self, other: Self) -> bool:
+        return self.compare(other) < 0
+
+    def eq(self, other: Self) -> bool:
+        return self.compare(other) == 0
+
+    def max2(self, other: Self) -> Self:
+        return other if self.less(other) else self
+
+    def clamp(self, lo: Self, hi: Self) -> Self:
+        return lo if self.less(lo) else (hi if hi.less(self) else self)
+
+# Bounded generic (§3.9): `[T: Ord]` is erased at runtime, but the bound is the
+# declared obligation that the element type provides `Ord`, so the body may use
+# `max2`. Works uniformly for structs and enums that conform.
+pub def maximum[T: Ord](xs: list[T]) -> T !{}:
+    mut best = xs[0]
+    for x in xs:
+        best = best.max2(x)
+    return best

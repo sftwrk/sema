@@ -1,0 +1,60 @@
+"""Grammar guard for the §3.9 polymorphism trio: supertraits, required and
+default trait methods, bounded generics, out-of-line impl, enum conformance,
+and the conditional expression that default bodies use."""
+
+pub trait Eq:
+    """Equality by value."""
+    def eq(self, other: Self) -> bool
+
+pub trait Ord (Eq):
+    def compare(self, other: Self) -> int
+    law reflexive: compare(a, a) == 0
+    def eq(self, other: Self) -> bool:              # satisfies the Eq supertrait
+        return self.compare(other) == 0
+    def less(self, other: Self) -> bool:
+        return self.compare(other) < 0
+    def max2(self, other: Self) -> Self:
+        return other if self.less(other) else self
+
+struct Ver (Ord):
+    major: int
+    minor: int
+    def compare(self, other: Ver) -> int:
+        return (self.major - other.major) if self.major != other.major else (self.minor - other.minor)
+
+struct Money:
+    minor_units: int
+
+impl Ord for Money:
+    def compare(self, other: Money) -> int:
+        return self.minor_units - other.minor_units
+
+enum Tier (Ord):
+    low
+    high
+    def rank(self) -> int:
+        return 0 if self == Tier.low else 1
+    def compare(self, other: Tier) -> int:
+        return self.rank() - other.rank()
+
+pub def maximum[T: Ord](xs: list[T]) -> T !{}:
+    mut best = xs[0]
+    for x in xs:
+        best = best.max2(x)
+    return best
+
+def demo[A: Ord, B: Eq + Ord](a: A, b: A) -> A !{}:
+    return a if a.less(b) else b
+
+# Trait objects: a trait name in type position + `is` conformance/type tests.
+def describe(x: Ord) -> str !{}:
+    return "ver" if x is Ver else ("money" if x is Money else "tier")
+
+def kind_count(xs: list[Ord]) -> int !{}:
+    mut n = 0
+    for x in xs:
+        n = n + (1 if x is Tier else 0)
+    return n
+
+def is_ordered(x: Ver) -> bool !{}:
+    return x is Ord and x is not Money

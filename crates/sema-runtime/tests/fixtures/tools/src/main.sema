@@ -1,0 +1,27 @@
+# Native tool calling (§5.41): a Sema function IS a tool. The runtime
+# introspects it, the model calls it, the real function runs, the answer returns.
+
+import tools
+
+def get_weather(city: str) -> str !{}:
+    sem "Get the current weather for a city"
+    return "sunny in " + city
+
+def add(a: int, b: int) -> int !{}:
+    sem "Add two integers"
+    return a + b
+
+def main() -> int !{ffi.call}:
+    ok = 0
+    schema = tools.schema([get_weather, add])
+    if len(schema) == 2:
+        ok = ok + 1
+    r = tools.run("what is the weather in Berlin?", [get_weather, add], max_steps=4)
+    if r.get("status") == "final":
+        ok = ok + 1
+    if r.get("answer").contains("Berlin"):
+        ok = ok + 1
+    # the trace recorded exactly one real tool call
+    if len(r.get("trace")) == 1:
+        ok = ok + 1
+    return ok

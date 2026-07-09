@@ -1,0 +1,17 @@
+from robotics_cell.domain import WorkOrder
+from robotics_cell.policies import CellRuntime
+from robotics_cell.supervision import run_supervised_order
+
+assure gold
+
+def read_work_orders(path: str) -> list[WorkOrder] !{fs.read}:
+    return []
+
+@CellRuntime
+def main() -> None !{fs.read, fs.write, ffi.call, net.connect, model.invoke, model.embed, code.patch, observe.record}:
+    orders = read_work_orders("config/orders.json")
+    for order in orders:
+        pick = resolve_bin_pose(order.source_bin)
+        place = resolve_bin_pose(order.target_bin)
+        summary = run_supervised_order(order, pick, place)
+        log.info("order complete", order=summary.order_id, faulted=summary.faulted)

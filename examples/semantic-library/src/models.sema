@@ -1,0 +1,27 @@
+model library_editor = model(
+    "qwen3-8b-instruct",
+    rev="sha256:5151c0ffee00112233445566778899aabbccddeeff001122334455667788aa",
+    quant="q4_k_m",
+    role=generator,
+)
+
+model claim_judge = model(
+    "minicheck-770m",
+    rev="sha256:6161c0ffee00112233445566778899aabbccddeeff001122334455667788bb",
+    role=verifier,
+    calibration="calsets/document-claim-grounding@v2",
+)
+
+model coherence_judge = model(
+    "minicheck-770m",
+    rev="sha256:7171c0ffee00112233445566778899aabbccddeeff001122334455667788cc",
+    role=verifier,
+    calibration="calsets/long-document-coherence@v1",
+)
+
+model document_embedder = model(
+    "static-embed-document-384",
+    rev="sha256:8181c0ffee00112233445566778899aabbccddeeff001122334455667788dd",
+    role=embedder,
+    calibration="calsets/document-overlap@v1",
+)

@@ -1,0 +1,32 @@
+from robotics_cell.domain import FaultEvent, Pose, RecoveryPlan, TelemetryFrame, WorkOrder
+from robotics_cell.interop import safe_stop
+from robotics_cell.planner import draft_recovery_ticket, execute_order
+from robotics_cell.policies import CellRuntime
+
+assure gold
+
+struct CellRunSummary:
+    sem "Summary of one supervised cell execution"
+    order_id: str
+    completed: bool
+    faulted: bool
+    recovery_ticket: Option[RecoveryPlan]
+
+@CellRuntime
+def run_supervised_order(order: WorkOrder, pick: Pose, place: Pose) -> CellRunSummary !{ffi.call, net.connect, model.invoke, model.embed, fs.write, code.patch}:
+    supervise robot_cell:
+        restart limit=1, window="30s"
+        fallback safe_stop()
+        heal budget=1, window="12h", scope=patch:
+            require passes(pre_patch_assure)
+            require passes(new_obligations)
+            require replay(failing_trace)
+            require monitors.conforming_after_burnin
+            rollout shadow -> canary -> full
+        execute_order(order, pick, place)
+        return CellRunSummary(order_id=order.id, completed=true, faulted=false, recovery_ticket=None)
+
+def handle_fault(order: WorkOrder, fault: FaultEvent, frames: list[TelemetryFrame]) -> CellRunSummary !{ffi.call, model.invoke, model.embed, fs.write}:
+    safe_stop()
+    ticket = draft_recovery_ticket(fault, frames)
+    return CellRunSummary(order_id=order.id, completed=false, faulted=true, recovery_ticket=Some(ticket))

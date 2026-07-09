@@ -1,0 +1,22 @@
+---
+// Override: page title + the LLM-friendly action bar (copy / markdown / ChatGPT / Claude).
+import PageActions from './PageActions.astro';
+const { entry } = Astro.locals.starlightRoute;
+---
+
+<div class="sm-title-block">
+  <h1 id="_top">{entry.data.title}</h1>
+  <PageActions />
+</div>
+
+<style>
+  @layer starlight.core {
+    h1 {
+      margin-top: 1rem;
+      font-size: var(--sl-text-h1);
+      line-height: var(--sl-line-height-headings);
+      font-weight: 600;
+      color: var(--sl-color-white);
+    }
+  }
+</style>

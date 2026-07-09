@@ -1,0 +1,38 @@
+"""Neurosymbolic port ① (ambient) + ② (scope) — usage meter & budget as scopes.
+
+SymbolicAI threads `(result, usage)` tuples through every call and sums
+`total_usage += usage`, backed by the ~470-line `MetadataTracker` (`sys.settrace`).
+In Sema, `with meter as u:` makes usage ambient — every model call in the block
+accrues to `u` (`u.total_calls`, `u.prompt_tokens`, `u.total_tokens`, `u.cost`),
+and `with budget(...)` hard-caps spend, raising `BudgetExceeded` when a call would
+overspend. No tuples, no global trace hook.
+
+This is a Sema behavioral test (the accumulation *math* was already proven
+equivalent to RuntimeInfo in `usage/`); here we prove the scope wiring: calls are
+attributed to the enclosing meter, and the budget cap fires. Token counts are
+deterministic (word counts) in the mock backend; a real backend reports exact
+tokens through the same path.
+"""
+
+# Over-spend a call budget so the third call trips the cap.
+def over_budget() -> None !{model.invoke}:
+    with budget(calls=1) as b:
+        generate("a b", 8)
+        generate("c d", 8)     # 2 > 1 -> BudgetExceeded
+
+def main() -> str !{model.invoke}:
+    mut calls = 0
+    mut prompt = 0
+    with meter as u:
+        generate("alpha beta gamma", 16)   # 3 prompt words
+        generate("one two", 16)            # 2 prompt words
+        calls = u.total_calls
+        prompt = u.prompt_tokens
+
+    mut raised = 0
+    expect over_budget():
+        raised = 0
+    except BudgetExceeded as e:
+        raised = 1
+
+    return "calls=" + str(calls) + "\nprompt_tokens=" + str(prompt) + "\nbudget_raised=" + str(raised)

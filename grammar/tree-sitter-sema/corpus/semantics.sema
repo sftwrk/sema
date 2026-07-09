@@ -1,0 +1,36 @@
+# Semantic operations (§5.30): the ~ sigil family, coercion protocol, namespace,
+# plus strict `xor` and `bitnot`.
+
+struct Image:
+    caption: str
+    pixels: Tensor
+    def embed(self) -> Embedding !{model.embed}:
+        return vision_model.embed(self.pixels)
+
+struct Doc:
+    title: str
+    body: str
+    def sem_text(self) -> str !{}:
+        return f"{self.title}: {self.body}"
+
+def demo(docs: list, a: Doc, b: Doc, img_a: Image, img_b: Image) -> bool !{model.invoke}:
+    top = docs ~[ "the most relevant policy" ]
+    same = img_a ~= img_b with judge=vision_judge
+    diff = a ~!= b
+    ranked = a ~< b
+    higher = a ~> b
+    at_most = a ~<= b
+    at_least = a ~>= b
+    merged = a ~+ b
+    removed = a ~- b
+    present = a ~in docs
+    both = a ~and b
+    either = a ~or b
+    only_one = a ~xor b
+    negated = ~not a
+    strict = (a == b) xor (a != b)
+    mask = bitnot 0
+    kept = semantic.filter(docs, "docs that mention safety")
+    ranked2 = semantic.rank(docs, by="fit for the on-call rotation")
+    gist = semantic.summarize(b)
+    return present ~and both

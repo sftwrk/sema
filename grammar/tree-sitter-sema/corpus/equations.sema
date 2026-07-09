@@ -1,0 +1,42 @@
+# Equations (§5.28) + symbolic algebra (§5.31): declaration form, inline form,
+# Unicode + ASCII notation, and string-literal symbols with CAS verbs.
+
+equation ridge_loss(w: Vec, X: Matrix, y: Vec, lam: f64) -> f64:
+    n := rows(X)
+    L(w) := (1/n) * Σ_{i ∈ 0..n} (⟨X[i], w⟩ - y[i])^2 + lam * ‖w‖_2^2
+    return L(w)
+
+equation fit(X: Matrix, y: Vec, lam: f64) -> Vec:
+    return argmin_{w ∈ Reals(cols(X))} ridge_loss(w, X, y, lam) s.t. ‖w‖_1 ≤ 10.0
+
+equation all_feasible(plan: list, cap: f64) -> bool:
+    return ∀ r ∈ plan : load(r) ≤ cap ∧ ∃ d ∈ r.drivers : certified(d)
+
+equation logic_demo(a: bool, b: bool) -> bool:
+    return ¬ a ∨ (a ∧ b) ⇒ b
+
+equation ascii_demo(xs: list, n: int) -> f64:
+    total := sum (i in 0..n) xs[i]
+    best := argmin (x in xs) score(x) s.t. x >= 0
+    return total
+
+# Symbolic algebra (§5.31): a string literal is a symbol; arithmetic on it
+# builds a symbolic expression that CAS verbs manipulate.
+
+equation derivative() -> str:
+    return diff("x"^2 + 3*"x", "x")
+
+equation factored() -> str:
+    return factor("x"^2 - 5*"x" + 6, "x")
+
+equation solutions() -> list[str]:
+    return solve("x"^2 - 5*"x" + 6, "x")
+
+equation simplified() -> str:
+    a := sym("a")
+    return simplify(expand(a^2 + 2*a + 1))
+
+def step(w: Vec, lr: f64) -> Vec !{}:
+    equation:
+        g := ∇ridge_loss(w, data.X, data.y, 0.01)
+    return w - lr * g

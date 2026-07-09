@@ -1,0 +1,42 @@
+"""Trait objects (§3.9) — open-world polymorphism.
+
+A `Renderer` trait with several unrelated concrete implementations, held
+together in one `list[Renderer]` and dispatched dynamically. This is the pattern
+classes use *inheritance* for (a heterogeneous collection behind an interface),
+done with traits + dynamic dispatch instead — third parties can add new
+`Renderer`s without touching a central `enum`. `is` recovers the concrete type
+when open-world code needs it."""
+
+pub trait Renderer:
+    """Anything that can render itself to a line of text."""
+    def render(self) -> str
+
+pub struct Text (Renderer):
+    body: str
+    def render(self) -> str:
+        return self.body
+
+pub struct Bullet (Renderer):
+    item: str
+    def render(self) -> str:
+        return f"- {self.item}"
+
+pub struct Rule (Renderer):
+    width: int
+    def render(self) -> str:
+        return "-" * self.width
+
+# A heterogeneous collection behind the trait, dispatched dynamically: each
+# element is a different concrete type, resolved at the call site by its runtime
+# type. No `enum`, no shared base class.
+pub def render_all(items: list[Renderer]) -> str !{}:
+    lines = [it.render() for it in items]
+    return "|".join(lines)
+
+# `is` narrowing: open-world code can still ask a value's concrete type or test
+# trait conformance.
+pub def count_rules(items: list[Renderer]) -> int !{}:
+    mut n = 0
+    for it in items:
+        n = n + (1 if it is Rule else 0)
+    return n

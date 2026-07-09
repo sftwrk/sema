@@ -1,0 +1,22 @@
+"""Neurosymbolic port ⑤ — belief, now driving the Sema standard library.
+
+This program *imports* the belief type from the shipped Sema stdlib (`std.belief`)
+rather than defining it — so the equivalence test (`equiv_belief`) proves the
+stdlib module itself matches the reference BeliefTracker. `main()` emits the same
+key=value vector as `../reference/belief_ref.py`.
+"""
+
+from std.belief import Belief, prior
+from std.collections import r6, join_floats
+
+def main() -> str !{}:
+    mut b = prior()
+    for d in [0.8, 0.6, 0.9, 0.55, 0.95]:
+        b.update(d)
+    mut out = "alpha=" + str(r6(b.alpha))
+    out = out + "\nbeta=" + str(r6(b.beta))
+    out = out + "\nconfidence=" + str(r6(b.confidence()))
+    out = out + "\nmode=" + str(r6(b.mode()))
+    out = out + "\nvariance=" + str(r6(b.variance()))
+    out = out + "\nhistory=" + join_floats(b.history, ",")
+    return out

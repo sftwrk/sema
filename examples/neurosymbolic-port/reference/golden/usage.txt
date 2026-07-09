@@ -1,0 +1,7 @@
+prompt_tokens=3500
+completion_tokens=1150
+reasoning_tokens=300
+cached_tokens=600
+total_calls=3
+total_tokens=4650
+cost_estimate=0.00306

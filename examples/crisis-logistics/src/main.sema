@@ -1,0 +1,32 @@
+from crisis_logistics.dispatch import publish_public_briefing
+from crisis_logistics.domain import Incident, Report, Resource
+from crisis_logistics.policies import CrisisService
+from crisis_logistics.supervision import run_coordination_cycle
+
+assure silver
+
+def fetch_agency_reports(url: str) -> list[Report] !{net.connect}:
+    return []
+
+def read_resources(path: str) -> list[Resource] !{fs.read}:
+    return []
+
+def read_incidents(path: str) -> list[Incident] !{fs.read}:
+    return []
+
+@CrisisService
+def load_inputs() -> tuple[list[Report], list[Resource], list[Incident]] !{fs.read, net.connect}:
+    reports = fetch_agency_reports("https://agency-hub.internal:443/reports")
+    resources = read_resources("config/resources.json")
+    incidents = read_incidents("state/incidents.json")
+    return (reports, resources, incidents)
+
+def main() -> None !{fs.read, fs.write, net.connect, model.invoke, model.embed, ffi.call, code.patch, clock, event.emit, observe.record}:
+    # The root entry point delegates to separate policy scopes. Keeping `main`
+    # undecorated avoids meeting `CrisisService` with `PublicComms`, which would
+    # deny the public-alert publishing path by construction.
+    reports, resources, prior_incidents = load_inputs()
+    result = run_coordination_cycle(reports, resources, prior_incidents, clock.now_epoch_s())
+    publish_public_briefing(result.plan, result.incidents)
+    snapshot = result.snapshot
+    log.info("cycle complete", reports=snapshot.reports_seen, incidents=snapshot.incidents_open)
