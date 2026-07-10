@@ -4,4 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+libm = "0.2.16"
+num-bigint = "0.4.8"
+num-rational = "0.4.2"
+num-traits = "0.2.19"
 sema-core = { path = "../sema-core" }

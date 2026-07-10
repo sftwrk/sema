@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use sema_core::ast::*;
+use sema_core::span::Span;
 
 use crate::errors::ExecResult;
 use crate::interp::{type_last_name, Ctx, Interp};
@@ -69,6 +70,25 @@ impl MockEngine {
             }
         }
         v
+    }
+}
+
+fn usage_meter_active(interp: &Interp) -> bool {
+    !interp.meter_stack.is_empty() || !interp.budget_stack.is_empty()
+}
+
+fn usage_text(interp: &Interp, ctx: &Ctx, span: Span, value: &Value) -> ExecResult<String> {
+    if let Value::Str(text) = value {
+        return Ok((**text).clone());
+    }
+    match crate::json::try_to_json(value) {
+        Ok(encoded) => Ok(encoded),
+        Err(error) => interp.err_at(
+            ctx,
+            span,
+            "ValueEncodingError",
+            &format!("cannot meter model value: {error}"),
+        ),
     }
 }
 
@@ -153,9 +173,10 @@ pub fn simulate_call(interp: &mut Interp, ctx: &Ctx, def: &Rc<FnDef>) -> ExecRes
                 Some(value) => value,
                 None => {
                     let value = build_base_result(interp, ctx, def, &ret_name);
-                    if is_runtime_agent(def) {
+                    if is_runtime_agent(def) && usage_meter_active(interp) {
                         let (prompt, _) = render_simulate_prompt(interp, ctx, def, &ret_name);
-                        interp.record_model_usage(&prompt, &value.display());
+                        let output = usage_text(interp, ctx, def.span, &value)?;
+                        interp.record_model_usage(&prompt, &output);
                         if let Some(reason) = interp.budget_exceeded() {
                             return interp.err_at(ctx, def.span, "BudgetExceeded", &reason);
                         }
@@ -235,15 +256,16 @@ fn agent_executor_generate(
     packet.insert("agent".to_string(), Value::str(def.name.clone()));
     packet.insert("model".to_string(), Value::str(model));
     packet.insert("return_type".to_string(), Value::str(ret_name));
-    packet.insert(
-        "inputs".to_string(),
-        Value::Dict(Rc::new(RefCell::new(inputs))),
-    );
-    let packet = Value::Dict(Rc::new(RefCell::new(packet)));
+    packet.insert("inputs".to_string(), Value::dict(inputs));
+    let packet = Value::dict(packet);
     let Some(output) = interp.dispatch_provider("agent.execute", vec![packet.clone()]) else {
         return Ok(None);
     };
-    interp.record_model_usage(&packet.display(), &output.display());
+    if usage_meter_active(interp) {
+        let packet_text = usage_text(interp, ctx, def.span, &packet)?;
+        let output_text = usage_text(interp, ctx, def.span, &output)?;
+        interp.record_model_usage(&packet_text, &output_text);
+    }
     if let Some(reason) = interp.budget_exceeded() {
         return interp.err_at(ctx, def.span, "BudgetExceeded", &reason);
     }
@@ -253,10 +275,14 @@ fn agent_executor_generate(
         }
         _ => output,
     };
-    Ok(Some(match &def.ret {
-        Some(ty) => interp.coerce_to_type(output, ty),
+    let output = match &def.ret {
+        Some(ty) => match interp.coerce_to_type(output, ty) {
+            Ok(value) => value,
+            Err(reason) => return interp.err_at(ctx, def.span, "AgentDecodeError", &reason),
+        },
         None => output,
-    }))
+    };
+    Ok(Some(output))
 }
 
 fn is_runtime_agent(def: &FnDef) -> bool {
@@ -311,7 +337,7 @@ fn build_base_result(interp: &mut Interp, ctx: &Ctx, def: &FnDef, ret_name: &str
         seed.push_str(&s);
     }
     match ret_name {
-        "int" | "i64" | "i32" => {
+        "int" | "Int" | "ZZ" | "i64" | "i32" => {
             // Prefer a number extracted from string inputs; else hash-derived.
             let n = seed_inputs
                 .iter()
@@ -355,7 +381,7 @@ fn build_base_struct(interp: &mut Interp, _ctx: &Ctx, name: &str, seed: &str) ->
                 f.name.replace('_', " "),
                 util::hash_hex6(&format!("{seed}|{}", f.name))
             )),
-            "int" | "i64" | "i32" => {
+            "int" | "Int" | "ZZ" | "i64" | "i32" => {
                 Value::Int((util::fnv1a(format!("{seed}|{}", f.name).as_bytes()) % 1000) as i64)
             }
             "f32" | "f64" | "float" => Value::Float(util::hash_unit(&format!("{seed}|{}", f.name))),
@@ -554,7 +580,17 @@ fn simulate_generate(
         Value::List(_) => ret_name == "list",
         _ => matches!(
             ret_name,
-            "str" | "String" | "int" | "i64" | "i32" | "f32" | "f64" | "float" | "bool"
+            "str"
+                | "String"
+                | "int"
+                | "Int"
+                | "ZZ"
+                | "i64"
+                | "i32"
+                | "f32"
+                | "f64"
+                | "float"
+                | "bool"
         ),
     };
     if !shape_ok {
@@ -568,7 +604,17 @@ fn simulate_generate(
             ),
         );
     }
-    let coerced = interp.coerce_to_type(parsed, ret_ty);
+    let coerced = match interp.coerce_to_type(parsed, ret_ty) {
+        Ok(value) => value,
+        Err(reason) => {
+            return interp.err_at(
+                ctx,
+                def.span,
+                "SimulationFailed",
+                &format!("simulate {}() output type mismatch: {reason}", def.name),
+            )
+        }
+    };
     interp
         .journal
         .record("simulate.generated", &[("fn", def.name.clone())]);
@@ -631,9 +677,9 @@ fn agent_tools_generate(
         return Ok(Some(answer));
     };
     if matches!(ret_name, "str" | "String") {
-        return Ok(Some(Value::str(answer.display())));
+        return Ok(Some(Value::str(answer.text())));
     }
-    let text = answer.display();
+    let text = answer.text();
     let Some(parsed) = extract_json(&text).and_then(|json| crate::json::parse(json).ok()) else {
         return interp.err_at(
             ctx,
@@ -642,7 +688,18 @@ fn agent_tools_generate(
             &format!("agent {} did not return JSON for {ret_name}", def.name),
         );
     };
-    Ok(Some(interp.coerce_to_type(parsed, ret_ty)))
+    match interp.coerce_to_type(parsed, ret_ty) {
+        Ok(value) => Ok(Some(value)),
+        Err(reason) => interp.err_at(
+            ctx,
+            def.span,
+            "AgentDecodeError",
+            &format!(
+                "agent {} returned an invalid {ret_name}: {reason}",
+                def.name
+            ),
+        ),
+    }
 }
 
 /// Adjust `result` so the given ensure clause becomes satisfiable. Handles the
@@ -667,10 +724,10 @@ fn repair_for_ensure(interp: &mut Interp, ctx: &Ctx, e: &Expr, result: &Value) -
         } => {
             if let Some(field) = result_field(left) {
                 let v = interp.eval(ctx, right)?;
-                set_result_field(result, &field, v);
+                set_result_field(interp, ctx, e.span, result, &field, v)?;
             } else if let Some(field) = result_field(right) {
                 let v = interp.eval(ctx, left)?;
-                set_result_field(result, &field, v);
+                set_result_field(interp, ctx, e.span, result, &field, v)?;
             } else if is_result(left) {
                 // bare `result == EXPR`
                 let v = interp.eval(ctx, right)?;
@@ -688,10 +745,13 @@ fn repair_for_ensure(interp: &mut Interp, ctx: &Ctx, e: &Expr, result: &Value) -
                 let bad = interp.eval(ctx, right)?;
                 if cur.map_or(true, |c| c.eq_val(&bad)) {
                     set_result_field(
+                        interp,
+                        ctx,
+                        e.span,
                         result,
                         &field,
                         Value::str(format!("cp-{}", util::hash_hex6(&field))),
-                    );
+                    )?;
                 }
             }
         }
@@ -724,7 +784,7 @@ fn repair_for_ensure(interp: &mut Interp, ctx: &Ctx, e: &Expr, result: &Value) -
         } => {
             if let Some(field) = result_field(right) {
                 let item = interp.eval(ctx, left)?;
-                append_result_list(result, &field, item);
+                append_result_list(interp, ctx, e.span, result, &field, item)?;
             }
         }
         // Function-call ensure: pair result.SUB with an input's .SUB.
@@ -739,7 +799,7 @@ fn repair_for_ensure(interp: &mut Interp, ctx: &Ctx, e: &Expr, result: &Value) -
                         {
                             if bfield == field && !bpath.starts_with("result") {
                                 let v = interp.eval(ctx, b)?;
-                                set_result_field(result, &field, v);
+                                set_result_field(interp, ctx, e.span, result, &field, v)?;
                             }
                         }
                     }
@@ -791,26 +851,46 @@ fn get_result_field(result: &Value, field: &str) -> Option<Value> {
     }
 }
 
-fn set_result_field(result: &Value, field: &str, v: Value) {
+fn set_result_field(
+    interp: &mut Interp,
+    ctx: &Ctx,
+    span: Span,
+    result: &Value,
+    field: &str,
+    value: Value,
+) -> ExecResult<()> {
     if let Value::Struct(s) = result {
-        s.fields.borrow_mut().insert(field.to_string(), v);
+        interp.ensure_acyclic_mutation(ctx, span, result, &value)?;
+        s.fields.borrow_mut().insert(field.to_string(), value);
     }
+    Ok(())
 }
 
-fn append_result_list(result: &Value, field: &str, item: Value) {
+fn append_result_list(
+    interp: &mut Interp,
+    ctx: &Ctx,
+    span: Span,
+    result: &Value,
+    field: &str,
+    item: Value,
+) -> ExecResult<()> {
     if let Value::Struct(s) = result {
-        let mut fields = s.fields.borrow_mut();
-        match fields.get(field) {
+        let current = s.fields.borrow().get(field).cloned();
+        match current {
             Some(Value::List(l)) => {
                 if !l.borrow().iter().any(|x| x.eq_val(&item)) {
+                    interp.ensure_acyclic_mutation(ctx, span, &Value::List(l.clone()), &item)?;
                     l.borrow_mut().push(item);
                 }
             }
             _ => {
-                fields.insert(field.to_string(), Value::list(vec![item]));
+                let value = Value::list(vec![item]);
+                interp.ensure_acyclic_mutation(ctx, span, result, &value)?;
+                s.fields.borrow_mut().insert(field.to_string(), value);
             }
         }
     }
+    Ok(())
 }
 
 fn grow_result_list(result: &Value, field: &str, need: usize) {

@@ -35,7 +35,9 @@ fn parse_kv(text: &str) -> BTreeMap<String, Vec<String>> {
         if line.is_empty() {
             continue;
         }
-        let (k, v) = line.split_once('=').unwrap_or_else(|| panic!("bad line: {line:?}"));
+        let (k, v) = line
+            .split_once('=')
+            .unwrap_or_else(|| panic!("bad line: {line:?}"));
         let fields = v.split(',').map(|s| s.trim().to_string()).collect();
         m.insert(k.trim().to_string(), fields);
     }
@@ -63,7 +65,13 @@ fn assert_equiv(project: &str, golden_file: &str) {
 
     for (k, g) in &golden {
         let s = &sema[k];
-        assert_eq!(s.len(), g.len(), "{project}.{k}: field count {} vs golden {}", s.len(), g.len());
+        assert_eq!(
+            s.len(),
+            g.len(),
+            "{project}.{k}: field count {} vs golden {}",
+            s.len(),
+            g.len()
+        );
         for (a, b) in s.iter().zip(g) {
             assert!(field_eq(a, b), "{project}.{k}: sema {a:?} != golden {b:?}");
         }
@@ -123,7 +131,11 @@ fn dedup_verb_behaves() {
     // ⑧ native semantic.cluster / semantic.dedup (Sema behavioral: identical text
     // groups, distinct stays separate — the clustering backend is deterministic).
     let out = parse_kv(&run_sema("dedup"));
-    assert_eq!(out["dedup_len"], vec!["2"], "dedup collapses cat/dog duplicates to 2");
+    assert_eq!(
+        out["dedup_len"],
+        vec!["2"],
+        "dedup collapses cat/dog duplicates to 2"
+    );
     assert_eq!(out["group_count"], vec!["2"], "two similarity groups");
     assert_eq!(out["group0_size"], vec!["3"], "three cats cluster");
     assert_eq!(out["group1_size"], vec!["2"], "two dogs cluster");
@@ -148,11 +160,19 @@ def main() -> str !{fs.read, fs.write}:\n\
 \x20   r = memoize_disk(work, [7])\n\
 \x20   return \"result=\" + str(r) + \"\\nbody_runs=\" + str(int(fs.read(\"runs.txt\")))\n";
     fs::write(root.join("src/main.sema"), src).unwrap();
-    let run = || sema_runtime::run_project(&root).map(|o| o.main_result.display()).unwrap();
+    let run = || {
+        sema_runtime::run_project(&root)
+            .map(|o| o.main_result.display())
+            .unwrap()
+    };
     let _first = run();
     let second = parse_kv(&run());
     assert_eq!(second["result"], vec!["70"], "cached result returned");
-    assert_eq!(second["body_runs"], vec!["1"], "body runs once across both runs (disk cache hit)");
+    assert_eq!(
+        second["body_runs"],
+        vec!["1"],
+        "body runs once across both runs (disk cache hit)"
+    );
 }
 
 #[test]
@@ -162,7 +182,19 @@ fn meter_and_budget_scopes() {
     // prove the scope wiring: model calls attribute to the enclosing meter, and
     // the budget cap raises BudgetExceeded).
     let out = parse_kv(&run_sema("meter"));
-    assert_eq!(out["calls"], vec!["2"], "meter should count both generate calls");
-    assert_eq!(out["prompt_tokens"], vec!["5"], "meter should sum prompt tokens (3 + 2 words)");
-    assert_eq!(out["budget_raised"], vec!["1"], "budget(calls=1) should raise on the 2nd call");
+    assert_eq!(
+        out["calls"],
+        vec!["2"],
+        "meter should count both generate calls"
+    );
+    assert_eq!(
+        out["prompt_tokens"],
+        vec!["5"],
+        "meter should sum prompt tokens (3 + 2 words)"
+    );
+    assert_eq!(
+        out["budget_raised"],
+        vec!["1"],
+        "budget(calls=1) should raise on the 2nd call"
+    );
 }

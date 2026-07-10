@@ -25,21 +25,32 @@ impl LocalOcr {
         let (device, device_kind) = crate::best_device();
         let cfg_text = std::fs::read_to_string(crate::hf_file(repo_id, "config.json")?)?;
         let root: serde_json::Value = serde_json::from_str(&cfg_text)?;
-        let enc_cfg: vit::Config = serde_json::from_value(root.get("encoder").cloned().context("config.encoder")?)?;
-        let dec_cfg: trocr::TrOCRConfig = serde_json::from_value(root.get("decoder").cloned().context("config.decoder")?)?;
+        let enc_cfg: vit::Config =
+            serde_json::from_value(root.get("encoder").cloned().context("config.encoder")?)?;
+        let dec_cfg: trocr::TrOCRConfig =
+            serde_json::from_value(root.get("decoder").cloned().context("config.decoder")?)?;
         let eos = dec_cfg.eos_token_id;
         let decoder_start = dec_cfg.decoder_start_token_id;
 
         // TrOCR's decoder uses the RoBERTa tokenizer (vocab 50265). Model repos
         // (e.g. microsoft/trocr-base-printed) often omit tokenizer.json, so fall
         // back to roberta-base, which publishes a compatible one.
-        let tok_path = crate::hf_file(repo_id, "tokenizer.json").or_else(|_| crate::hf_file("roberta-base", "tokenizer.json"))?;
-        let tokenizer = Tokenizer::from_file(tok_path).map_err(|e| anyhow::anyhow!("tokenizer: {e}"))?;
+        let tok_path = crate::hf_file(repo_id, "tokenizer.json")
+            .or_else(|_| crate::hf_file("roberta-base", "tokenizer.json"))?;
+        let tokenizer =
+            Tokenizer::from_file(tok_path).map_err(|e| anyhow::anyhow!("tokenizer: {e}"))?;
 
         let weights = crate::hf_file(repo_id, "model.safetensors").context("model.safetensors")?;
         let vb = unsafe { VarBuilder::from_mmaped_safetensors(&[weights], DType::F32, &device)? };
         let model = trocr::TrOCRModel::new(&enc_cfg, &dec_cfg, vb)?;
-        Ok(LocalOcr { model, tokenizer, eos, decoder_start, device, device_kind })
+        Ok(LocalOcr {
+            model,
+            tokenizer,
+            eos,
+            decoder_start,
+            device,
+            device_kind,
+        })
     }
 
     /// Recognize the text in an image (greedy, incremental kv-cache decode).
@@ -66,7 +77,10 @@ impl LocalOcr {
             out.push(next);
             last = next;
         }
-        let text = self.tokenizer.decode(&out, true).map_err(|e| anyhow::anyhow!("decode: {e}"))?;
+        let text = self
+            .tokenizer
+            .decode(&out, true)
+            .map_err(|e| anyhow::anyhow!("decode: {e}"))?;
         Ok(text.trim().to_string())
     }
 }

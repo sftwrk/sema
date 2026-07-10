@@ -502,7 +502,7 @@
         },
         {
           "name": "keyword.operator.arithmetic.sema",
-          "match": "\\+|-|\\*|/|%"
+          "match": "\\+|-|\\*|//|/|%"
         },
         {
           "name": "keyword.operator.assignment.sema",

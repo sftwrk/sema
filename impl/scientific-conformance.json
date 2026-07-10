@@ -1,0 +1,786 @@
+{
+  "schema_version": 1,
+  "scope": "Operation-level broad-CAS target derived from SCIENTIFIC-COMPUTING.md and FUNDAMENTAL_MATHEMATICAL_OPERATORS.md. A row is a target public spelling, not a shipping claim.",
+  "release_profile": {
+    "id": "broad_cas",
+    "required_domains": ["machine_int", "ZZ", "QQ", "decimal", "algebraic", "real", "complex", "interval", "dual", "quaternion", "modular", "symbolic", "dense_tensor", "sparse_tensor", "units"],
+    "required_families": ["constants", "domain_ops", "arithmetic", "elementary", "special", "symbolic_algebra", "symbolic_calculus", "ad", "numerical_calculus", "interpolation", "tensor_core", "dense_linalg", "sparse_linalg", "number_theory", "lp", "qp", "nlp", "mip", "constraints", "statistics", "distributions", "transforms", "ode", "dae", "pde", "geometry", "units", "sets_logic", "discrete", "formal"]
+  },
+  "domains": ["machine_int", "ZZ", "QQ", "decimal", "algebraic", "real", "complex", "interval", "dual", "quaternion", "modular", "symbolic", "dense_tensor", "sparse_tensor", "units"],
+  "evidence_classes": ["exact", "symbolic", "approximate", "proved", "disproved", "statistical", "unknown_unsupported"],
+  "arities": {
+    "nullary": {"min": 0, "max": 0},
+    "unary": {"min": 1, "max": 1},
+    "binary": {"min": 2, "max": 2},
+    "ternary": {"min": 3, "max": 3},
+    "unary_or_binary": {"min": 1, "max": 2},
+    "binary_or_ternary": {"min": 2, "max": 3},
+    "variadic": {"min": 1, "max": null},
+    "problem": {"min": 1, "max": null}
+  },
+  "shape_rules": {
+    "constant": {"scalar": "Return the requested constant in the declared scalar domain and precision.", "tensor": "Construct only through an explicit dtype/device/shape request; never infer a tensor from nullary use.", "matrix": "Construct only through an explicit matrix dtype/device/shape request; never reinterpret a scalar constant."},
+    "domain_conversion": {"scalar": "Construct, predicate, convert, or interchange one typed value with explicit precision and loss policy.", "tensor": "Apply only under an explicit element-domain, dtype, shape, device, layout, and copy/alias contract.", "matrix": "Preserve matrix/operator shape and conjugation semantics across conversion; reject unsupported loss or layout."},
+    "scalar": {"scalar": "Evaluate one scalar/domain object.", "tensor": "Reject tensors with ShapeError.", "matrix": "Reject matrices with ShapeError."},
+    "pointwise_unary": {"scalar": "Evaluate one scalar in its declared domain.", "tensor": "Apply elementwise and preserve shape, dtype, device, layout, and indexed failure provenance.", "matrix": "Apply elementwise and preserve matrix shape; never reinterpret as a matrix function."},
+    "pointwise_binary": {"scalar": "Evaluate two compatible scalar/domain objects.", "tensor": "Permit scalar broadcast and otherwise require the declared broadcasting contract; preserve the resolved shape.", "matrix": "Use elementwise semantics unless the operation is explicitly a matrix operator."},
+    "reduction": {"scalar": "Use the documented scalar identity or reject an invalid axis.", "tensor": "Declare axes, ordering, keepdims, accumulator dtype, determinism, and empty-input behavior.", "matrix": "Reduce over explicit matrix axes; do not silently flatten."},
+    "matrix": {"scalar": "Reject scalar input unless the operation explicitly admits a 1x1 matrix.", "tensor": "Apply over declared batch dimensions with rank, dtype, device, layout, and conditioning checks.", "matrix": "Enforce square/rectangular and transpose/conjugation preconditions and report residual evidence."},
+    "symbolic": {"scalar": "Build or transform a bounded typed expression with assumptions and provenance.", "tensor": "Preserve symbolic element domains and declared tensor shape; reject unsupported expansion.", "matrix": "Preserve matrix/operator semantics, assumptions, and side conditions."},
+    "autodiff": {"scalar": "Return the declared derivative evidence or a typed nondifferentiable verdict.", "tensor": "Respect primal/tangent/cotangent shapes, dtype, device, aliasing, and batching.", "matrix": "Return the declared Jacobian/Hessian/operator layout without implicit flattening."},
+    "solver": {"scalar": "Accept a typed problem descriptor and return a bounded verdict with evidence.", "tensor": "Treat tensors as declared variables/data with explicit shape and dtype constraints.", "matrix": "Treat matrices as coefficients/operators and check feasibility, residuals, conditioning, and scope."},
+    "statistics": {"scalar": "Evaluate a scalar distribution/event/statistic with explicit seed and uncertainty where applicable.", "tensor": "Declare sample/event/batch axes, reduction order, dtype, seed, and empty behavior.", "matrix": "Declare observation/feature axes and covariance or regression shape rules."},
+    "transform": {"scalar": "Apply symbolic/analytic transform semantics or reject an unsupported scalar lane.", "tensor": "Declare transform axes, normalization, padding, layout, dtype, and inverse convention.", "matrix": "Declare row/column/batched axes; never silently flatten."},
+    "differential_equation": {"scalar": "Accept a typed equation/problem with domain, interval, method, tolerances, and events.", "tensor": "Preserve state/batch shape and report residual, step, convergence, and sensitivity evidence.", "matrix": "Treat matrices as state/operators with explicit sparse/dense and boundary semantics."},
+    "interpolation": {"scalar": "Accept typed knots/samples and one query with extrapolation and duplicate-knot policy.", "tensor": "Declare sample, feature, batch, and query axes plus dtype/device and differentiability rules.", "matrix": "Declare multivariate/surface coefficient layout and return residual/conditioning evidence."},
+    "tensor_core": {"scalar": "Only scalar-producing reductions/indexes accept a scalar lane; all other tensor operations reject it.", "tensor": "Declare rank, axes, broadcasting, strides/layout, aliasing, dtype promotion, device, determinism, and empty behavior.", "matrix": "Preserve rank-2 or batched-matrix semantics; distinguish elementwise, reduction, indexing, and contraction operations."},
+    "geometry": {"scalar": "Evaluate on typed points, rotations, manifolds, fields, or regions.", "tensor": "Declare coordinate, point, batch, metric, and tangent axes.", "matrix": "Preserve coordinate-frame, metric, orientation, and operator semantics."},
+    "units": {"scalar": "Preserve dimensions, scale, offset, uncertainty, and exact/approximate coefficient semantics.", "tensor": "Apply one compatible unit to declared tensor axes and reject dimensionally invalid elementwise or reduction operations.", "matrix": "Track row/column dimensions through matrix and operator composition."},
+    "set_logic": {"scalar": "Return an exact proposition, set, element, or typed unknown under explicit universe/domain bounds.", "tensor": "Apply predicates elementwise only when declared; quantified tensor claims preserve shape facts.", "matrix": "Treat matrices as set elements or relations only under an explicit theory."},
+    "discrete": {"scalar": "Evaluate exact finite/discrete objects within explicit combinatorial bounds.", "tensor": "Declare element, vertex, edge, and batch axes without numeric coercion.", "matrix": "Treat adjacency/incidence matrices as typed graph objects when declared."},
+    "formal": {"scalar": "Construct or check a proposition, proof, model, counterexample, or typed unknown verdict.", "tensor": "Only admit tensors through a declared formal theory with shape facts.", "matrix": "Only admit matrices through a declared algebraic theory with replayable facts."}
+  },
+  "evidence_rules": {
+    "exact": {"default": "exact", "overrides": {"symbolic": "symbolic"}},
+    "mixed_numeric": {"default": "approximate", "overrides": {"machine_int": "exact", "ZZ": "exact", "QQ": "exact", "decimal": "exact", "algebraic": "exact", "interval": "exact", "modular": "exact", "symbolic": "symbolic"}},
+    "approximate": {"default": "approximate", "overrides": {"interval": "exact", "symbolic": "symbolic"}},
+    "symbolic": {"default": "symbolic", "overrides": {}},
+    "statistical": {"default": "statistical", "overrides": {}},
+    "proved": {"default": "proved", "overrides": {}},
+    "disproved": {"default": "disproved", "overrides": {}},
+    "containment": {"default": "exact", "overrides": {"symbolic": "symbolic"}}
+  },
+  "behaviors": {
+    "constants": {"nonfinite": "Infinity and NaN require explicit spellings and domain policies; finite constants never silently overflow.", "errors": ["UnsupportedDomain", "PrecisionError", "DTypeError", "DeviceError"]},
+    "exact": {"nonfinite": "Exact domains reject NaN and infinity; bounded resources return typed unknown/limit verdicts.", "errors": ["DomainError", "DivisionByZero", "OverflowError", "ResourceLimit", "UnsupportedDomain"]},
+    "numeric": {"nonfinite": "Signed zero, subnormals, NaN, and infinities follow the selected strict or IEEE profile; finite-to-nonfinite strict results are typed failures.", "errors": ["DomainError", "DivisionByZero", "NonFiniteError", "DTypeError", "ShapeError", "DeviceError"]},
+    "interval": {"nonfinite": "Only an explicitly extended interval profile admits infinities; NaN is never a valid bound and containment must be preserved.", "errors": ["InvalidInterval", "DivisionByZeroSet", "ContainmentError", "ResourceLimit", "UnsupportedDomain"]},
+    "symbolic": {"nonfinite": "Undefined points and branch conditions remain explicit symbolic conditions; unsupported work returns typed unknown.", "errors": ["AssumptionError", "BranchError", "ExpressionLimit", "UnsupportedOperation", "Unknown"]},
+    "solver": {"nonfinite": "Nonfinite iterates/objectives/residuals are numerical failure, never convergence.", "errors": ["Infeasible", "Unbounded", "Diverged", "Timeout", "NumericalFailure", "Unknown"]},
+    "statistical": {"nonfinite": "Missing/nonfinite observations require an explicit omit/propagate/error policy recorded in evidence.", "errors": ["InvalidDistribution", "InsufficientData", "NonFiniteError", "ConvergenceFailure", "ResourceLimit"]},
+    "formal": {"nonfinite": "Nonfinite values are admitted only through an explicit floating-point theory; otherwise the theory rejects them.", "errors": ["UnsupportedTheory", "InvalidCertificate", "KernelRejected", "Timeout", "Unknown"]},
+    "conversion": {"nonfinite": "NaN, infinity, signed zero, precision loss, and narrowing require explicit source/target-domain policies; no conversion silently substitutes or rounds.", "errors": ["ConversionError", "PrecisionLoss", "OverflowError", "DTypeError", "ShapeError", "UnsupportedDomain"]}
+  },
+  "oracles": {
+    "python_numeric": {"engine": "version-pinned Python math/cmath/fractions/decimal", "status": "planned", "contract": "Exact canonical comparison or operation-specific signed-zero/ULP checks."},
+    "sympy": {"engine": "version-pinned SymPy", "status": "planned", "contract": "Normalize candidates in declared domains and replay assumptions or substitutions."},
+    "numpy_scipy": {"engine": "version-pinned NumPy/SciPy/LAPACK", "status": "planned", "contract": "Compare shape/dtype/device plus operation-specific error or residual bounds."},
+    "pytorch": {"engine": "version-pinned PyTorch", "status": "planned", "contract": "Compare value/gradient with explicit dtype, device, shape, seed, and gradcheck policy."},
+    "dedicated_solver": {"engine": "version-pinned LP/QP/NLP/MIP/SMT solvers", "status": "planned", "contract": "Check feasibility, residuals, bounds, model/certificate, and local/global scope."},
+    "reference": {"engine": "bounded exact reference algorithms and published fixtures", "status": "planned", "contract": "Compare canonical discrete/geometry results and adversarial boundary fixtures."},
+    "lean_smt": {"engine": "version-pinned Lean 4 kernel and proof-producing SMT lanes", "status": "planned", "contract": "Independently replay proof terms, models, counterexamples, cores, or certificates."}
+  },
+  "comparators": {
+    "exact": {"kind": "canonical_exact", "status": "planned", "contract": "Mathematical equality in the declared canonical domain, never rendered-text equality."},
+    "numeric": {"kind": "operation_tolerance", "status": "planned", "contract": "Operation-specific ULP/relative/absolute bounds plus signed-zero, branch, NaN, and infinity cases."},
+    "containment": {"kind": "interval_containment", "status": "planned", "contract": "Every exact/reference result lies inside the returned enclosure under directed rounding."},
+    "symbolic": {"kind": "canonical_symbolic", "status": "planned", "contract": "Domain/assumption-aware normalization, replayed rewrites, and bounded substitution checks."},
+    "derivative": {"kind": "derivative_parity", "status": "planned", "contract": "Compare primal and declared derivative orders, with explicit nonsmooth policy."},
+    "residual": {"kind": "residual_certificate", "status": "planned", "contract": "Check feasibility, residual/error estimate, termination, conditioning, and claimed scope."},
+    "statistical": {"kind": "uncertainty_aware", "status": "planned", "contract": "Compare estimates under recorded seed/design using declared uncertainty and stopping rules."},
+    "proof": {"kind": "independent_replay", "status": "planned", "contract": "A named checker independently accepts the certificate/proof/model/counterexample."}
+  },
+  "benchmarks": {
+    "broad": {"status": "planned", "cases": "parse/check, dispatch, kernel, allocation, bridge, serialization, tracing, cold/warm adapter, and adversarial bounds", "gate": "Pinned-runner relative regression thresholds with result identity and peak-memory limits."}
+  },
+  "platforms": {
+    "broad": {"status": "planned", "required": ["macos-arm64", "linux-x86_64", "windows-x86_64"], "verified": []}
+  },
+  "anchors": {
+    "doc.science": {"path": "docs/SCIENTIFIC-COMPUTING.md", "contains": "### 8.1 Broad-CAS production profile", "kinds": ["docs"], "operations": ["*"]},
+    "doc.atlas": {"path": "docs/FUNDAMENTAL_MATHEMATICAL_OPERATORS.md", "contains": "## 30. Compact Symbol Checklist", "kinds": ["docs"], "operations": ["*"]},
+    "test.bigint": {"path": "crates/sema-runtime/tests/bigint_parity.rs", "contains": "fn arithmetic_comparison_and_bitwise_results_match_python()", "kinds": ["runtime", "vm", "tests"], "operations": ["arithmetic.add", "arithmetic.floor_div", "arithmetic.modulo", "arithmetic.mul", "arithmetic.neg", "arithmetic.power", "arithmetic.true_div"]},
+    "test.rational": {"path": "crates/sema-runtime/tests/rational_parity.rs", "contains": "fn constructors_canonicalize_but_preserve_the_rational_domain()", "kinds": ["runtime", "vm", "tests"], "operations": ["arithmetic.add", "arithmetic.ceil", "arithmetic.floor", "arithmetic.floor_div", "arithmetic.modulo", "arithmetic.mul", "arithmetic.power", "arithmetic.round", "arithmetic.sub", "arithmetic.true_div", "domain_ops.construct_qq", "domain_ops.is_rational"]},
+    "test.scientific": {"path": "crates/sema-runtime/tests/scientific_stdlib.rs", "contains": "fn elementary_and_special_functions_match_python_math()", "kinds": ["runtime", "tests"], "operations": ["arithmetic.binomial", "arithmetic.cbrt", "arithmetic.ceil", "arithmetic.factorial", "arithmetic.floor", "arithmetic.gcd", "arithmetic.lcm", "arithmetic.permutation", "arithmetic.power", "arithmetic.remainder", "arithmetic.round", "arithmetic.trunc", "constants.e", "constants.infinity", "constants.nan", "constants.pi", "constants.tau", "elementary.asinh", "elementary.atan2", "elementary.cosh", "elementary.degrees", "elementary.expm1", "elementary.hypot", "elementary.log", "elementary.log1p", "elementary.radians", "elementary.sin", "special.erf", "special.erfc", "special.gamma", "special.log_gamma", "tensor_core.reduce_sum", "tensor_core.tensor_construct"]},
+    "test.equation": {"path": "crates/sema-math/tests/scientific_unary.rs", "contains": "fn symbolic_inputs_stay_exact_or_formal()", "kinds": ["runtime", "tests"], "operations": ["ad.grad", "arithmetic.abs", "arithmetic.cbrt", "arithmetic.reciprocal", "arithmetic.sign", "arithmetic.sqrt", "constants.e", "constants.pi", "constants.tau", "elementary.acos", "elementary.acosh", "elementary.asin", "elementary.asinh", "elementary.atan", "elementary.atanh", "elementary.cos", "elementary.cosh", "elementary.degrees", "elementary.exp", "elementary.expm1", "elementary.log", "elementary.log10", "elementary.log1p", "elementary.log2", "elementary.radians", "elementary.sin", "elementary.sinh", "elementary.tan", "elementary.tanh", "special.erf", "special.erfc", "special.gamma", "special.log_gamma", "symbolic_calculus.derivative"]},
+    "test.symbolic": {"path": "crates/sema-math/tests/symbolic.rs", "contains": "fn exact_rationals_and_large_integers_match_python_fraction()", "kinds": ["runtime", "tests"], "operations": ["arithmetic.power", "symbolic_algebra.expand", "symbolic_algebra.factor", "symbolic_algebra.simplify", "symbolic_calculus.derivative"]},
+    "test.kernels": {"path": "crates/sema-math/tests/kernels.rs", "contains": "fn matrix_kernels()", "kinds": ["runtime", "tests"], "operations": ["ad.grad", "ad.hessian", "arithmetic.abs", "arithmetic.binomial", "arithmetic.factorial", "arithmetic.floor_div", "arithmetic.modulo", "dense_linalg.determinant", "dense_linalg.inner", "dense_linalg.matmul", "dense_linalg.norm", "dense_linalg.rank", "dense_linalg.solve", "dense_linalg.trace", "dense_linalg.transpose", "discrete.finite_product", "discrete.finite_sum", "nlp.argmin", "sets_logic.implies", "sets_logic.less", "sets_logic.logical_and", "sets_logic.membership", "sets_logic.set_construct", "sets_logic.subset", "statistics.entropy", "statistics.expectation", "statistics.kl_divergence", "symbolic_calculus.definite_integral", "symbolic_calculus.partial_derivative", "tensor_core.index"]},
+    "test.solver": {"path": "crates/sema-math/tests/solver_truthfulness.rs", "contains": "fn smooth_integral_reports_its_estimated_error()", "kinds": ["runtime", "tests"], "operations": ["nlp.argmin", "numerical_calculus.fixed_point", "symbolic_calculus.definite_integral", "symbolic_calculus.limit"]},
+    "test.proof": {"path": "crates/sema-math/tests/proof_checker.rs", "contains": "fn exact_integer_polynomial_identity_is_proved_by_replay()", "kinds": ["runtime", "tests"], "operations": ["formal.prove"]}
+  },
+  "status_profiles": {
+    "planned": {
+      "status": "planned", "shipping": false,
+      "implementation": {"runtime": "planned", "vm": "planned", "checker": "planned", "docs": "partial", "lsp": "planned", "tests": "planned"},
+      "evidence": {"runtime": [], "vm": [], "checker": [], "docs": ["doc.atlas", "doc.science"], "lsp": [], "tests": [], "oracle": [], "comparator": [], "benchmark": [], "platform": []}
+    },
+    "partial_numeric": {
+      "status": "partial", "shipping": false,
+      "implementation": {"runtime": "partial", "vm": "partial", "checker": "planned", "docs": "partial", "lsp": "planned", "tests": "partial"},
+      "evidence": {"runtime": ["test.bigint", "test.rational", "test.scientific"], "vm": ["test.bigint", "test.rational"], "checker": [], "docs": ["doc.atlas", "doc.science"], "lsp": [], "tests": ["test.bigint", "test.rational", "test.scientific"], "oracle": [], "comparator": [], "benchmark": [], "platform": []}
+    },
+    "partial_scalar": {
+      "status": "partial", "shipping": false,
+      "implementation": {"runtime": "partial", "vm": "planned", "checker": "planned", "docs": "partial", "lsp": "planned", "tests": "partial"},
+      "evidence": {"runtime": ["test.equation", "test.scientific"], "vm": [], "checker": [], "docs": ["doc.atlas", "doc.science"], "lsp": [], "tests": ["test.equation", "test.scientific"], "oracle": [], "comparator": [], "benchmark": [], "platform": []}
+    },
+    "partial_symbolic": {
+      "status": "partial", "shipping": false,
+      "implementation": {"runtime": "partial", "vm": "planned", "checker": "planned", "docs": "partial", "lsp": "planned", "tests": "partial"},
+      "evidence": {"runtime": ["test.equation", "test.symbolic"], "vm": [], "checker": [], "docs": ["doc.atlas", "doc.science"], "lsp": [], "tests": ["test.equation", "test.symbolic"], "oracle": [], "comparator": [], "benchmark": [], "platform": []}
+    },
+    "partial_kernel": {
+      "status": "partial", "shipping": false,
+      "implementation": {"runtime": "partial", "vm": "planned", "checker": "planned", "docs": "partial", "lsp": "planned", "tests": "partial"},
+      "evidence": {"runtime": ["test.kernels"], "vm": [], "checker": [], "docs": ["doc.atlas", "doc.science"], "lsp": [], "tests": ["test.kernels"], "oracle": [], "comparator": [], "benchmark": [], "platform": []}
+    },
+    "partial_solver": {
+      "status": "partial", "shipping": false,
+      "implementation": {"runtime": "partial", "vm": "planned", "checker": "planned", "docs": "partial", "lsp": "planned", "tests": "partial"},
+      "evidence": {"runtime": ["test.kernels", "test.solver"], "vm": [], "checker": [], "docs": ["doc.atlas", "doc.science"], "lsp": [], "tests": ["test.kernels", "test.solver"], "oracle": [], "comparator": [], "benchmark": [], "platform": []}
+    },
+    "partial_formal": {
+      "status": "partial", "shipping": false,
+      "implementation": {"runtime": "partial", "vm": "planned", "checker": "planned", "docs": "partial", "lsp": "planned", "tests": "partial"},
+      "evidence": {"runtime": ["test.proof"], "vm": [], "checker": [], "docs": ["doc.atlas", "doc.science"], "lsp": [], "tests": ["test.proof"], "oracle": [], "comparator": [], "benchmark": [], "platform": []}
+    }
+  },
+  "declared_overloads": {
+    "*": ["arithmetic.mul", "dense_linalg.matmul"],
+    "-": ["arithmetic.neg", "arithmetic.sub"],
+    "H": ["dense_linalg.adjoint", "statistics.entropy"],
+    "inf": ["constants.infinity", "sets_logic.infimum"],
+    "sum": ["discrete.finite_sum", "tensor_core.reduce_sum"]
+  },
+  "families": [
+    {
+      "id": "constants",
+      "defaults": {"profile": "planned", "domains": ["decimal", "real", "complex", "interval", "symbolic", "dense_tensor"], "arity": "nullary", "shape_rule": "constant", "evidence_rule": "approximate", "behavior": "constants", "oracle": "python_numeric", "comparator": "numeric", "benchmark": "broad", "platform": "broad", "gaps": ["Precision/domain constructors, tensor dtype/device dispatch, static signatures, oracle gates, and platform benchmarks are incomplete."]},
+      "operations": [
+        {"id": "e", "spellings": [{"text": "e", "profile": "partial_scalar"}, "ℯ"]},
+        {"id": "pi", "spellings": [{"text": "pi", "profile": "partial_scalar"}, "π"]},
+        {"id": "tau", "spellings": [{"text": "tau", "profile": "partial_scalar"}, "τ"]},
+        {"id": "imaginary_unit", "spellings": ["imaginary_unit", "ⅈ"], "domains": ["complex", "quaternion", "symbolic"]},
+        {"id": "infinity", "spellings": [{"text": "inf", "profile": "partial_scalar"}, "infinity", "∞"], "domains": ["real", "complex", "dense_tensor"]},
+        {"id": "nan", "spellings": ["nan"], "profile": "partial_scalar", "domains": ["real", "complex", "dense_tensor"]}
+      ]
+    },
+    {
+      "id": "domain_ops",
+      "defaults": {"profile": "planned", "domains": ["machine_int", "ZZ", "QQ", "decimal", "algebraic", "real", "complex", "interval", "dual", "quaternion", "modular", "symbolic", "dense_tensor", "sparse_tensor", "units"], "arity": "unary", "shape_rule": "domain_conversion", "evidence_rule": "mixed_numeric", "behavior": "conversion", "oracle": "python_numeric", "comparator": "exact", "benchmark": "broad", "platform": "broad", "gaps": ["Public domain constructors, explicit loss/rounding contexts, predicates, promotion, typed interchange, operation-specific evidence, and performance/platform gates are incomplete."]},
+      "operations": [
+        {"id": "construct_machine_int", "spellings": ["machine_int"], "domains": ["machine_int"]},
+        {"id": "construct_zz", "spellings": ["ZZ", "BigInt"], "domains": ["ZZ"]},
+        {"id": "construct_qq", "spellings": ["QQ", "Rational", "rational"], "profile": "partial_numeric", "domains": ["QQ"], "arity": "unary_or_binary", "evidence_rule": "exact"},
+        {"id": "construct_decimal", "spellings": ["Decimal"], "domains": ["decimal"], "arity": "unary_or_binary"},
+        {"id": "decimal_context", "spellings": ["DecimalContext"], "domains": ["decimal"], "arity": "problem"},
+        {"id": "construct_algebraic", "spellings": ["Algebraic"], "domains": ["algebraic"], "arity": "problem"},
+        {"id": "construct_real", "spellings": ["Real"], "domains": ["real"]},
+        {"id": "construct_complex", "spellings": ["Complex"], "domains": ["complex"], "arity": "unary_or_binary"},
+        {"id": "construct_interval", "spellings": ["Interval"], "domains": ["interval"], "arity": "binary", "evidence_rule": "containment", "behavior": "interval", "comparator": "containment"},
+        {"id": "construct_dual", "spellings": ["Dual"], "domains": ["dual"], "arity": "binary"},
+        {"id": "construct_quaternion", "spellings": ["Quaternion"], "domains": ["quaternion"], "arity": "problem"},
+        {"id": "construct_modular", "spellings": ["Modular"], "domains": ["modular"], "arity": "binary", "evidence_rule": "exact"},
+        {"id": "construct_symbolic", "spellings": ["Symbol", "sym"], "domains": ["symbolic"]},
+        {"id": "construct_dense_tensor", "spellings": ["DenseTensor"], "domains": ["dense_tensor"], "arity": "problem"},
+        {"id": "construct_sparse_tensor", "spellings": ["SparseTensor"], "domains": ["sparse_tensor"], "arity": "problem"},
+        {"id": "construct_quantity", "spellings": ["Quantity"], "domains": ["units"], "arity": "binary"},
+        {"id": "to_machine_int", "spellings": ["to_machine_int"], "domains": ["machine_int"]},
+        {"id": "to_zz", "spellings": ["to_ZZ"], "domains": ["ZZ"]},
+        {"id": "to_qq", "spellings": ["to_QQ"], "domains": ["QQ"]},
+        {"id": "to_decimal", "spellings": ["to_decimal"], "domains": ["decimal"], "arity": "unary_or_binary"},
+        {"id": "to_real", "spellings": ["to_real"], "domains": ["real"], "arity": "unary_or_binary"},
+        {"id": "to_complex", "spellings": ["to_complex"], "domains": ["complex"], "arity": "unary_or_binary"},
+        {"id": "to_interval", "spellings": ["to_interval"], "domains": ["interval"], "arity": "unary_or_binary"},
+        {"id": "to_dual", "spellings": ["to_dual"], "domains": ["dual"], "arity": "binary"},
+        {"id": "to_quaternion", "spellings": ["to_quaternion"], "domains": ["quaternion"], "arity": "problem"},
+        {"id": "to_modular", "spellings": ["to_modular"], "domains": ["modular"], "arity": "binary"},
+        {"id": "to_symbolic", "spellings": ["to_symbolic"], "domains": ["symbolic"]},
+        {"id": "to_dense_tensor", "spellings": ["to_dense_tensor"], "domains": ["dense_tensor"], "arity": "problem"},
+        {"id": "to_sparse_tensor", "spellings": ["to_sparse_tensor"], "domains": ["sparse_tensor"], "arity": "problem"},
+        {"id": "to_quantity", "spellings": ["to_quantity"], "domains": ["units"], "arity": "binary"},
+        {"id": "convert", "spellings": ["convert"], "arity": "problem"},
+        {"id": "promote", "spellings": ["promote"], "arity": "binary"},
+        {"id": "cast", "spellings": ["cast"], "arity": "binary"},
+        {"id": "domain_of", "spellings": ["domain_of"]},
+        {"id": "is_integer", "spellings": ["is_integer"], "domains": ["machine_int", "ZZ", "QQ", "decimal", "algebraic", "real", "symbolic"]},
+        {"id": "is_rational", "spellings": ["is_rational", {"text": "is rational", "profile": "partial_numeric"}], "domains": ["QQ", "decimal", "algebraic", "real", "symbolic"]},
+        {"id": "is_decimal", "spellings": ["is_decimal"], "domains": ["decimal"]},
+        {"id": "is_algebraic", "spellings": ["is_algebraic"], "domains": ["algebraic", "symbolic"]},
+        {"id": "is_real", "spellings": ["is_real"], "domains": ["real", "complex", "interval", "symbolic"]},
+        {"id": "is_complex", "spellings": ["is_complex"], "domains": ["complex", "symbolic"]},
+        {"id": "is_finite", "spellings": ["is_finite"], "domains": ["decimal", "real", "complex", "interval", "dual", "quaternion", "dense_tensor", "sparse_tensor"]},
+        {"id": "is_nan", "spellings": ["is_nan"], "domains": ["decimal", "real", "complex", "dual", "quaternion", "dense_tensor", "sparse_tensor"]},
+        {"id": "is_infinite", "spellings": ["is_infinite"], "domains": ["decimal", "real", "complex", "interval", "dual", "quaternion", "dense_tensor", "sparse_tensor"]},
+        {"id": "is_exact", "spellings": ["is_exact"], "domains": ["machine_int", "ZZ", "QQ", "decimal", "algebraic", "interval", "modular", "symbolic"]},
+        {"id": "is_symbolic", "spellings": ["is_symbolic"], "domains": ["symbolic"]},
+        {"id": "is_tensor", "spellings": ["is_tensor"], "domains": ["dense_tensor", "sparse_tensor"]},
+        {"id": "is_quantity", "spellings": ["is_quantity"], "domains": ["units"]},
+        {"id": "can_convert", "spellings": ["can_convert"], "arity": "binary"},
+        {"id": "serialize", "spellings": ["serialize"], "arity": "binary"},
+        {"id": "deserialize", "spellings": ["deserialize"], "arity": "binary"},
+        {"id": "python_interchange", "spellings": ["interop.python"], "arity": "problem"},
+        {"id": "javascript_interchange", "spellings": ["interop.javascript"], "arity": "problem"},
+        {"id": "c_interchange", "spellings": ["interop.c"], "arity": "problem"},
+        {"id": "database_interchange", "spellings": ["interop.database"], "arity": "problem"}
+      ]
+    },
+    {
+      "id": "arithmetic",
+      "defaults": {"profile": "planned", "domains": ["machine_int", "ZZ", "QQ", "decimal", "algebraic", "real", "complex", "interval", "dual", "quaternion", "modular", "symbolic", "dense_tensor", "sparse_tensor", "units"], "arity": "binary", "shape_rule": "pointwise_binary", "evidence_rule": "mixed_numeric", "behavior": "numeric", "oracle": "python_numeric", "comparator": "exact", "benchmark": "broad", "platform": "broad", "gaps": ["Cross-domain promotion, decimal/algebraic/modular/units completeness, static signatures, differential oracles, and performance/platform gates remain incomplete."]},
+      "operations": [
+        {"id": "add", "spellings": [{"text": "+", "profile": "partial_numeric"}, "＋"]},
+        {"id": "sub", "spellings": ["-"], "profile": "partial_numeric"},
+        {"id": "neg", "spellings": ["-"], "profile": "partial_numeric", "arity": "unary", "shape_rule": "pointwise_unary"},
+        {"id": "mul", "spellings": [{"text": "*", "profile": "partial_numeric"}, "×"]},
+        {"id": "true_div", "spellings": [{"text": "/", "profile": "partial_numeric"}, "÷"]},
+        {"id": "floor_div", "spellings": ["//"], "profile": "partial_numeric"},
+        {"id": "modulo", "spellings": [{"text": "%", "profile": "partial_numeric"}, "mod"], "domains": ["machine_int", "ZZ", "QQ", "decimal", "real", "modular", "symbolic", "dense_tensor", "sparse_tensor"]},
+        {"id": "remainder", "spellings": ["remainder"], "profile": "partial_scalar", "domains": ["machine_int", "ZZ", "QQ", "decimal", "real", "symbolic", "dense_tensor", "sparse_tensor"]},
+        {"id": "power", "spellings": [{"text": "**", "profile": "partial_numeric"}, {"text": "^", "profile": "partial_symbolic"}]},
+        {"id": "sqrt", "spellings": [{"text": "sqrt", "profile": "partial_scalar"}, "√"], "arity": "unary", "shape_rule": "pointwise_unary", "comparator": "containment"},
+        {"id": "cbrt", "spellings": [{"text": "cbrt", "profile": "partial_scalar"}, "∛"], "arity": "unary", "shape_rule": "pointwise_unary"},
+        {"id": "abs", "spellings": [{"text": "abs", "profile": "partial_scalar"}, {"text": "|·|", "profile": "partial_kernel"}], "arity": "unary", "shape_rule": "pointwise_unary"},
+        {"id": "sign", "spellings": ["sign", "sgn"], "profile": "partial_scalar", "arity": "unary", "shape_rule": "pointwise_unary"},
+        {"id": "floor", "spellings": [{"text": "floor", "profile": "partial_numeric"}, "⌊·⌋"], "domains": ["QQ", "decimal", "algebraic", "real", "interval", "dual", "symbolic", "dense_tensor"], "arity": "unary", "shape_rule": "pointwise_unary"},
+        {"id": "ceil", "spellings": [{"text": "ceil", "profile": "partial_numeric"}, "⌈·⌉"], "domains": ["QQ", "decimal", "algebraic", "real", "interval", "dual", "symbolic", "dense_tensor"], "arity": "unary", "shape_rule": "pointwise_unary"},
+        {"id": "round", "spellings": ["round"], "profile": "partial_numeric", "domains": ["QQ", "decimal", "real", "interval", "dual", "symbolic", "dense_tensor"], "arity": "unary_or_binary", "shape_rule": "pointwise_unary"},
+        {"id": "trunc", "spellings": ["trunc"], "profile": "partial_scalar", "domains": ["QQ", "decimal", "real", "interval", "dual", "symbolic", "dense_tensor"], "arity": "unary", "shape_rule": "pointwise_unary"},
+        {"id": "fract", "spellings": ["fract"], "domains": ["QQ", "decimal", "real", "interval", "dual", "symbolic", "dense_tensor"], "arity": "unary", "shape_rule": "pointwise_unary"},
+        {"id": "reciprocal", "spellings": [{"text": "recip", "profile": "partial_scalar"}, "1/x"], "arity": "unary", "shape_rule": "pointwise_unary"},
+        {"id": "gcd", "spellings": ["gcd"], "profile": "partial_scalar", "domains": ["machine_int", "ZZ", "symbolic"], "arity": "variadic", "shape_rule": "reduction", "behavior": "exact"},
+        {"id": "lcm", "spellings": ["lcm"], "profile": "partial_scalar", "domains": ["machine_int", "ZZ", "symbolic"], "arity": "variadic", "shape_rule": "reduction", "behavior": "exact"},
+        {"id": "factorial", "spellings": [{"text": "factorial", "profile": "partial_scalar"}, {"text": "!", "profile": "partial_kernel"}], "domains": ["machine_int", "ZZ", "symbolic"], "arity": "unary", "shape_rule": "scalar", "behavior": "exact"},
+        {"id": "binomial", "spellings": [{"text": "comb", "profile": "partial_scalar"}, "choose"], "domains": ["machine_int", "ZZ", "symbolic"], "behavior": "exact"},
+        {"id": "permutation", "spellings": ["perm"], "profile": "partial_scalar", "domains": ["machine_int", "ZZ", "symbolic"], "arity": "unary_or_binary", "behavior": "exact"},
+        {"id": "interval_construct", "spellings": ["interval"], "domains": ["interval"], "evidence_rule": "containment", "behavior": "interval", "comparator": "containment"},
+        {"id": "interval_hull", "spellings": ["interval.hull"], "domains": ["interval"], "evidence_rule": "containment", "behavior": "interval", "comparator": "containment"},
+        {"id": "interval_intersection", "spellings": ["interval.intersection"], "domains": ["interval"], "evidence_rule": "containment", "behavior": "interval", "comparator": "containment"},
+        {"id": "interval_contains", "spellings": ["interval.contains"], "domains": ["interval"], "evidence_rule": "containment", "behavior": "interval", "comparator": "containment"}
+      ]
+    },
+    {
+      "id": "elementary",
+      "defaults": {"profile": "planned", "domains": ["decimal", "algebraic", "real", "complex", "interval", "dual", "symbolic", "dense_tensor", "sparse_tensor", "units"], "arity": "unary", "shape_rule": "pointwise_unary", "evidence_rule": "approximate", "behavior": "numeric", "oracle": "python_numeric", "comparator": "numeric", "benchmark": "broad", "platform": "broad", "gaps": ["Public complex/interval dispatch, complete tensor dtype/device/broadcast rules, checked branches, static signatures, oracle automation, and benchmarks are incomplete."]},
+      "operations": [
+        {"id": "exp", "spellings": ["exp"], "profile": "partial_scalar", "domains": ["decimal", "algebraic", "real", "complex", "interval", "dual", "quaternion", "symbolic", "dense_tensor", "sparse_tensor", "units"]},
+        {"id": "expm1", "spellings": ["expm1"], "profile": "partial_scalar"},
+        {"id": "log", "spellings": ["log", "ln"], "profile": "partial_scalar", "arity": "unary_or_binary"},
+        {"id": "log1p", "spellings": ["log1p"], "profile": "partial_scalar"},
+        {"id": "log2", "spellings": ["log2"], "profile": "partial_scalar"},
+        {"id": "log10", "spellings": ["log10"], "profile": "partial_scalar"},
+        {"id": "sin", "spellings": ["sin"], "profile": "partial_scalar"},
+        {"id": "cos", "spellings": ["cos"], "profile": "partial_scalar"},
+        {"id": "tan", "spellings": ["tan"], "profile": "partial_scalar"},
+        {"id": "asin", "spellings": ["asin"], "profile": "partial_scalar"},
+        {"id": "acos", "spellings": ["acos"], "profile": "partial_scalar"},
+        {"id": "atan", "spellings": ["atan"], "profile": "partial_scalar"},
+        {"id": "atan2", "spellings": ["atan2"], "profile": "partial_scalar", "arity": "binary", "shape_rule": "pointwise_binary"},
+        {"id": "sinh", "spellings": ["sinh"], "profile": "partial_scalar"},
+        {"id": "cosh", "spellings": ["cosh"], "profile": "partial_scalar"},
+        {"id": "tanh", "spellings": ["tanh"], "profile": "partial_scalar"},
+        {"id": "asinh", "spellings": ["asinh"], "profile": "partial_scalar"},
+        {"id": "acosh", "spellings": ["acosh"], "profile": "partial_scalar"},
+        {"id": "atanh", "spellings": ["atanh"], "profile": "partial_scalar"},
+        {"id": "hypot", "spellings": ["hypot"], "profile": "partial_scalar", "arity": "variadic", "shape_rule": "pointwise_binary"},
+        {"id": "degrees", "spellings": ["degrees"], "profile": "partial_scalar"},
+        {"id": "radians", "spellings": ["radians"], "profile": "partial_scalar"},
+        {"id": "conjugate", "spellings": ["conjugate", "conj"], "domains": ["complex", "quaternion", "symbolic", "dense_tensor"]},
+        {"id": "real_part", "spellings": ["real_part", "Re"], "domains": ["complex", "quaternion", "symbolic", "dense_tensor"]},
+        {"id": "imag_part", "spellings": ["imag_part", "Im"], "domains": ["complex", "quaternion", "symbolic", "dense_tensor"]},
+        {"id": "polar", "spellings": ["polar"], "domains": ["complex", "symbolic", "dense_tensor"]}
+      ]
+    },
+    {
+      "id": "special",
+      "defaults": {"profile": "planned", "domains": ["real", "complex", "interval", "dual", "symbolic", "dense_tensor"], "arity": "unary", "shape_rule": "pointwise_unary", "evidence_rule": "approximate", "behavior": "numeric", "oracle": "sympy", "comparator": "numeric", "benchmark": "broad", "platform": "broad", "gaps": ["The broad special-function surface, branch/precision contracts, tensor dispatch, SciPy/mpmath-class differential lanes, and benchmarks are missing."]},
+      "operations": [
+        {"id": "gamma", "spellings": [{"text": "gamma", "profile": "partial_scalar"}, "Γ"]},
+        {"id": "log_gamma", "spellings": ["lgamma"], "profile": "partial_scalar"},
+        {"id": "beta", "spellings": ["beta", "Β"], "arity": "binary", "shape_rule": "pointwise_binary"},
+        {"id": "erf", "spellings": ["erf"], "profile": "partial_scalar"},
+        {"id": "erfc", "spellings": ["erfc"], "profile": "partial_scalar"},
+        {"id": "bessel_j", "spellings": ["bessel_j", "Jν"], "arity": "binary", "shape_rule": "pointwise_binary"},
+        {"id": "bessel_y", "spellings": ["bessel_y", "Yν"], "arity": "binary", "shape_rule": "pointwise_binary"},
+        {"id": "airy", "spellings": ["airy"]},
+        {"id": "zeta", "spellings": ["zeta", "ζ"]},
+        {"id": "polylog", "spellings": ["polylog"], "arity": "binary", "shape_rule": "pointwise_binary"},
+        {"id": "legendre", "spellings": ["legendre"], "arity": "binary", "shape_rule": "pointwise_binary"},
+        {"id": "hermite", "spellings": ["hermite"], "arity": "binary", "shape_rule": "pointwise_binary"}
+      ]
+    },
+    {
+      "id": "symbolic_algebra",
+      "defaults": {"profile": "planned", "domains": ["ZZ", "QQ", "decimal", "algebraic", "real", "complex", "modular", "symbolic", "dense_tensor", "sparse_tensor", "units"], "arity": "unary", "shape_rule": "symbolic", "evidence_rule": "symbolic", "behavior": "symbolic", "oracle": "sympy", "comparator": "symbolic", "benchmark": "broad", "platform": "broad", "gaps": ["Domain-aware canonicalization, assumptions, bounded multivariate algorithms, certificates, external CAS replay, static metadata, and performance gates are incomplete."]},
+      "operations": [
+        {"id": "normalize", "spellings": ["normalize"]},
+        {"id": "simplify", "spellings": ["simplify"], "profile": "partial_symbolic"},
+        {"id": "expand", "spellings": ["expand"], "profile": "partial_symbolic"},
+        {"id": "collect", "spellings": ["collect"], "arity": "binary"},
+        {"id": "factor", "spellings": ["factor"], "profile": "partial_symbolic"},
+        {"id": "cancel", "spellings": ["cancel"]},
+        {"id": "substitute", "spellings": ["substitute", "subs"], "arity": "ternary"},
+        {"id": "apart", "spellings": ["apart"]},
+        {"id": "together", "spellings": ["together"]},
+        {"id": "resultant", "spellings": ["resultant"], "arity": "ternary"},
+        {"id": "groebner", "spellings": ["groebner", "gröbner"], "arity": "variadic"},
+        {"id": "minimal_polynomial", "spellings": ["minimal_polynomial", "minpoly"], "arity": "unary_or_binary"},
+        {"id": "assumptions", "spellings": ["assumptions"]},
+        {"id": "polynomial_roots", "spellings": ["polynomial_roots"], "arity": "unary_or_binary"}
+      ]
+    },
+    {
+      "id": "symbolic_calculus",
+      "defaults": {"profile": "planned", "domains": ["QQ", "algebraic", "real", "complex", "symbolic", "dense_tensor", "units"], "arity": "binary_or_ternary", "shape_rule": "symbolic", "evidence_rule": "symbolic", "behavior": "symbolic", "oracle": "sympy", "comparator": "symbolic", "benchmark": "broad", "platform": "broad", "gaps": ["General integration, limits, series, transforms, branch/assumption conditions, proof replay, static metadata, and resource/performance gates remain incomplete."]},
+      "operations": [
+        {"id": "derivative", "spellings": ["diff", "d/dx"], "profile": "partial_symbolic"},
+        {"id": "partial_derivative", "spellings": ["partial", {"text": "∂f/∂x", "profile": "partial_kernel"}]},
+        {"id": "integrate", "spellings": ["integrate", "∫"]},
+        {"id": "definite_integral", "spellings": ["integrate_definite", {"text": "∫_{a}^{b}", "profile": "partial_solver"}], "arity": "problem"},
+        {"id": "limit", "spellings": ["limit", "lim", {"text": "lim_{x→a}", "profile": "partial_solver"}]},
+        {"id": "series", "spellings": ["series"], "arity": "problem"},
+        {"id": "taylor", "spellings": ["taylor"], "arity": "problem"},
+        {"id": "analytic_continuation", "spellings": ["analytic_continuation"], "arity": "problem"},
+        {"id": "symbolic_sum", "spellings": ["symbolic.sum"], "arity": "problem"},
+        {"id": "symbolic_product", "spellings": ["symbolic.product"], "arity": "problem"}
+      ]
+    },
+    {
+      "id": "ad",
+      "defaults": {"profile": "planned", "domains": ["real", "complex", "dual", "dense_tensor", "sparse_tensor", "units"], "arity": "binary_or_ternary", "shape_rule": "autodiff", "evidence_rule": "approximate", "behavior": "numeric", "oracle": "pytorch", "comparator": "derivative", "benchmark": "broad", "platform": "broad", "gaps": ["JVP/VJP, reverse mode, higher-order/batched layouts, complex derivative policy, nondifferentiable verdicts, PyTorch parity, and performance gates are incomplete."]},
+      "operations": [
+        {"id": "jvp", "spellings": ["jvp"]},
+        {"id": "vjp", "spellings": ["vjp"]},
+        {"id": "grad", "spellings": ["grad", {"text": "∇", "profile": "partial_kernel"}], "arity": "unary_or_binary"},
+        {"id": "jacobian", "spellings": ["jacobian", "J_f"], "arity": "unary_or_binary"},
+        {"id": "hessian", "spellings": ["hessian", "H_f", {"text": "∇²", "profile": "partial_kernel"}], "arity": "unary_or_binary"},
+        {"id": "higher_derivative", "spellings": ["higher_derivative"], "arity": "ternary"},
+        {"id": "wirtinger", "spellings": ["wirtinger"], "domains": ["complex", "dual", "dense_tensor"]},
+        {"id": "subgradient", "spellings": ["subgradient"], "domains": ["real", "dense_tensor", "sparse_tensor", "units"]}
+      ]
+    },
+    {
+      "id": "numerical_calculus",
+      "defaults": {"profile": "planned", "domains": ["real", "complex", "interval", "dense_tensor", "units"], "arity": "problem", "shape_rule": "solver", "evidence_rule": "approximate", "behavior": "solver", "oracle": "numpy_scipy", "comparator": "residual", "benchmark": "broad", "platform": "broad", "gaps": ["Certified error bounds, difficult singular/oscillatory cases, multidimensional/batched shapes, SciPy differential lanes, and performance/platform gates are incomplete."]},
+      "operations": [
+        {"id": "quadrature", "spellings": ["quadrature", "quad"]},
+        {"id": "numerical_derivative", "spellings": ["numerical.diff"]},
+        {"id": "numerical_limit", "spellings": ["numerical.limit"]},
+        {"id": "root", "spellings": ["root"]},
+        {"id": "fixed_point", "spellings": ["fixed_point", {"text": "Fix", "profile": "partial_solver"}]}
+      ]
+    },
+    {
+      "id": "interpolation",
+      "defaults": {"profile": "planned", "domains": ["QQ", "decimal", "real", "complex", "interval", "dual", "symbolic", "dense_tensor", "units"], "arity": "problem", "shape_rule": "interpolation", "evidence_rule": "approximate", "behavior": "solver", "oracle": "numpy_scipy", "comparator": "residual", "benchmark": "broad", "platform": "broad", "gaps": ["Interpolation/extrapolation policy, duplicate/irregular knots, spline conditions, symbolic approximation, fit residuals/covariance, tensor axes, oracle lanes, and benchmarks are missing."]},
+      "operations": [
+        {"id": "interpolate", "spellings": ["interpolate"]},
+        {"id": "linear_interpolate", "spellings": ["linear_interpolate"]},
+        {"id": "nearest_interpolate", "spellings": ["nearest_interpolate"]},
+        {"id": "spline", "spellings": ["spline"]},
+        {"id": "cubic_spline", "spellings": ["cubic_spline"]},
+        {"id": "bspline", "spellings": ["bspline"]},
+        {"id": "polynomial_interpolate", "spellings": ["polynomial_interpolate"]},
+        {"id": "rational_interpolate", "spellings": ["rational_interpolate"]},
+        {"id": "chebyshev_approximation", "spellings": ["chebyshev_approximation"]},
+        {"id": "pade_approximation", "spellings": ["pade_approximation"]},
+        {"id": "fourier_approximation", "spellings": ["fourier_approximation"]},
+        {"id": "curve_fit", "spellings": ["curve_fit"]},
+        {"id": "surface_fit", "spellings": ["surface_fit"]},
+        {"id": "rbf_interpolate", "spellings": ["rbf_interpolate"]},
+        {"id": "resample", "spellings": ["resample"]}
+      ]
+    },
+    {
+      "id": "tensor_core",
+      "defaults": {"profile": "planned", "domains": ["machine_int", "ZZ", "QQ", "decimal", "algebraic", "real", "complex", "interval", "dual", "quaternion", "modular", "symbolic", "dense_tensor", "sparse_tensor", "units"], "arity": "problem", "shape_rule": "tensor_core", "evidence_rule": "mixed_numeric", "behavior": "numeric", "oracle": "pytorch", "comparator": "numeric", "benchmark": "broad", "platform": "broad", "gaps": ["Core rank/axis/indexing/broadcast/contraction semantics, dtype promotion, sparse/layout/device/aliasing policy, deterministic reductions, PyTorch/NumPy parity, and benchmarks are incomplete."]},
+      "operations": [
+        {"id": "tensor_construct", "spellings": ["tensor"], "profile": "partial_scalar"},
+        {"id": "zeros", "spellings": ["zeros"]},
+        {"id": "ones", "spellings": ["ones"]},
+        {"id": "full", "spellings": ["full"]},
+        {"id": "arange", "spellings": ["arange"]},
+        {"id": "reshape", "spellings": ["reshape"]},
+        {"id": "flatten", "spellings": ["flatten"]},
+        {"id": "squeeze", "spellings": ["squeeze"]},
+        {"id": "unsqueeze", "spellings": ["unsqueeze"]},
+        {"id": "transpose_axes", "spellings": ["transpose_axes"]},
+        {"id": "broadcast_to", "spellings": ["broadcast_to"]},
+        {"id": "broadcast_arrays", "spellings": ["broadcast_arrays"]},
+        {"id": "concatenate", "spellings": ["concatenate", "concat"]},
+        {"id": "stack", "spellings": ["stack"]},
+        {"id": "split", "spellings": ["split"]},
+        {"id": "slice", "spellings": ["slice"]},
+        {"id": "index", "spellings": ["index", {"text": "[]", "profile": "partial_kernel"}]},
+        {"id": "gather", "spellings": ["gather"]},
+        {"id": "scatter", "spellings": ["scatter"]},
+        {"id": "where", "spellings": ["where"]},
+        {"id": "map", "spellings": ["tensor.map"]},
+        {"id": "reduce_sum", "spellings": ["tensor.sum", {"text": "sum", "profile": "partial_scalar"}]},
+        {"id": "reduce_product", "spellings": ["tensor.product"]},
+        {"id": "reduce_min", "spellings": ["tensor.min"]},
+        {"id": "reduce_max", "spellings": ["tensor.max"]},
+        {"id": "argmin", "spellings": ["tensor.argmin"]},
+        {"id": "argmax", "spellings": ["tensor.argmax"]},
+        {"id": "all", "spellings": ["tensor.all"]},
+        {"id": "any", "spellings": ["tensor.any"]},
+        {"id": "einsum", "spellings": ["einsum"]},
+        {"id": "tensordot", "spellings": ["tensordot"]},
+        {"id": "contiguous", "spellings": ["contiguous"]},
+        {"id": "to_device", "spellings": ["to_device"]},
+        {"id": "to_dtype", "spellings": ["to_dtype"]}
+      ]
+    },
+    {
+      "id": "dense_linalg",
+      "defaults": {"profile": "planned", "domains": ["real", "complex", "interval", "dual", "symbolic", "dense_tensor", "units"], "arity": "unary", "shape_rule": "matrix", "evidence_rule": "mixed_numeric", "behavior": "numeric", "oracle": "numpy_scipy", "comparator": "residual", "benchmark": "broad", "platform": "broad", "gaps": ["Dense dtype/device/batching contracts, stable decompositions, conditioning/residual gates, LAPACK parity, static metadata, and benchmarks are incomplete."]},
+      "operations": [
+        {"id": "matmul", "spellings": ["matmul", "@", {"text": "*", "profile": "partial_kernel"}], "arity": "binary"},
+        {"id": "matvec", "spellings": ["matvec", "Ax"], "arity": "binary"},
+        {"id": "transpose", "spellings": ["transpose", "T", {"text": "^T", "profile": "partial_kernel"}]},
+        {"id": "adjoint", "spellings": ["adjoint", "H"]},
+        {"id": "inverse", "spellings": ["inverse", "inv"]},
+        {"id": "pseudoinverse", "spellings": ["pseudoinverse", "pinv"]},
+        {"id": "determinant", "spellings": ["determinant", {"text": "det", "profile": "partial_kernel"}]},
+        {"id": "trace", "spellings": ["trace", {"text": "tr", "profile": "partial_kernel"}]},
+        {"id": "rank", "spellings": ["rank"], "profile": "partial_kernel"},
+        {"id": "nullspace", "spellings": ["nullspace", "ker"]},
+        {"id": "image", "spellings": ["image", "im"]},
+        {"id": "span", "spellings": ["span"], "arity": "variadic"},
+        {"id": "solve", "spellings": ["linalg.solve", {"text": "solve", "profile": "partial_kernel"}], "arity": "binary"},
+        {"id": "least_squares", "spellings": ["least_squares", "lstsq"], "arity": "binary"},
+        {"id": "eig", "spellings": ["eig"]},
+        {"id": "eigenvalues", "spellings": ["eigenvalues"]},
+        {"id": "eigenvectors", "spellings": ["eigenvectors"]},
+        {"id": "svd", "spellings": ["svd"]},
+        {"id": "qr", "spellings": ["qr"]},
+        {"id": "lu", "spellings": ["lu"]},
+        {"id": "cholesky", "spellings": ["cholesky"]},
+        {"id": "norm", "spellings": ["norm", "||·||", {"text": "‖·‖_p", "profile": "partial_kernel"}], "arity": "unary_or_binary"},
+        {"id": "inner", "spellings": ["inner", "<·,·>", {"text": "⟨·,·⟩", "profile": "partial_kernel"}], "arity": "binary"},
+        {"id": "outer", "spellings": ["outer"], "arity": "binary"},
+        {"id": "kron", "spellings": ["kron", "⊗"], "arity": "binary"},
+        {"id": "hadamard", "spellings": ["hadamard", "⊙"], "arity": "binary"},
+        {"id": "matrix_exp", "spellings": ["matrix_exp"]},
+        {"id": "matrix_log", "spellings": ["matrix_log"]},
+        {"id": "condition_number", "spellings": ["condition_number", "cond"]}
+      ]
+    },
+    {
+      "id": "sparse_linalg",
+      "defaults": {"profile": "planned", "domains": ["real", "complex", "symbolic", "sparse_tensor", "units"], "arity": "binary", "shape_rule": "matrix", "evidence_rule": "mixed_numeric", "behavior": "numeric", "oracle": "numpy_scipy", "comparator": "residual", "benchmark": "broad", "platform": "broad", "gaps": ["Sparse formats, structure preservation, sparse decompositions/solvers, fill-in bounds, differential tests, and benchmarks are missing."]},
+      "operations": [
+        {"id": "sparse_construct", "spellings": ["sparse"], "arity": "problem"},
+        {"id": "sparse_matmul", "spellings": ["sparse.matmul"]},
+        {"id": "sparse_solve", "spellings": ["sparse.solve"]},
+        {"id": "sparse_least_squares", "spellings": ["sparse.lstsq"]},
+        {"id": "sparse_eigs", "spellings": ["sparse.eigs"], "arity": "unary_or_binary"},
+        {"id": "sparse_lu", "spellings": ["sparse.lu"], "arity": "unary"}
+      ]
+    },
+    {
+      "id": "number_theory",
+      "defaults": {"profile": "planned", "domains": ["machine_int", "ZZ", "QQ", "modular", "symbolic"], "arity": "unary", "shape_rule": "discrete", "evidence_rule": "exact", "behavior": "exact", "oracle": "sympy", "comparator": "exact", "benchmark": "broad", "platform": "broad", "gaps": ["Prime/factor/modular/Diophantine domains, canonical certificates, adversarial complexity bounds, SymPy/reference parity, static metadata, and benchmarks are missing."]},
+      "operations": [
+        {"id": "factorint", "spellings": ["factorint"]},
+        {"id": "is_prime", "spellings": ["is_prime"]},
+        {"id": "next_prime", "spellings": ["next_prime"]},
+        {"id": "prev_prime", "spellings": ["prev_prime"]},
+        {"id": "prime_nth", "spellings": ["prime_nth", "prime"]},
+        {"id": "prime_count", "spellings": ["prime_count", "primepi"]},
+        {"id": "totient", "spellings": ["totient"]},
+        {"id": "divisor_count", "spellings": ["divisor_count"]},
+        {"id": "divisors", "spellings": ["divisors"]},
+        {"id": "mobius", "spellings": ["mobius"]},
+        {"id": "crt", "spellings": ["crt", "chinese_remainder"], "arity": "binary"},
+        {"id": "mod_inverse", "spellings": ["mod_inverse"], "arity": "binary"},
+        {"id": "discrete_log", "spellings": ["discrete_log"], "arity": "problem"},
+        {"id": "diophantine", "spellings": ["diophantine"], "arity": "problem"},
+        {"id": "continued_fraction", "spellings": ["continued_fraction"]},
+        {"id": "quadratic_residues", "spellings": ["quadratic_residues"], "arity": "binary"},
+        {"id": "primitive_root", "spellings": ["primitive_root"]},
+        {"id": "integer_nth_root", "spellings": ["integer_nth_root"], "arity": "binary"}
+      ]
+    },
+    {
+      "id": "lp",
+      "defaults": {"profile": "planned", "domains": ["QQ", "decimal", "real", "interval", "symbolic", "dense_tensor", "sparse_tensor", "units"], "arity": "problem", "shape_rule": "solver", "evidence_rule": "mixed_numeric", "behavior": "solver", "oracle": "dedicated_solver", "comparator": "residual", "benchmark": "broad", "platform": "broad", "gaps": ["Production LP modeling, exact/approximate method policy, certificates, infeasible/unbounded cases, solver adapters, and benchmarks are incomplete."]},
+      "operations": [
+        {"id": "linear_program", "spellings": ["linear_program", "lp"]},
+        {"id": "simplex", "spellings": ["simplex"]},
+        {"id": "interior_point_lp", "spellings": ["interior_point_lp"]}
+      ]
+    },
+    {
+      "id": "qp",
+      "defaults": {"profile": "planned", "domains": ["QQ", "decimal", "real", "interval", "symbolic", "dense_tensor", "sparse_tensor", "units"], "arity": "problem", "shape_rule": "solver", "evidence_rule": "mixed_numeric", "behavior": "solver", "oracle": "dedicated_solver", "comparator": "residual", "benchmark": "broad", "platform": "broad", "gaps": ["QP convexity classification, KKT/certificate checks, infeasible/unbounded cases, solver adapters, and benchmarks are missing."]},
+      "operations": [{"id": "quadratic_program", "spellings": ["quadratic_program", "qp"]}]
+    },
+    {
+      "id": "nlp",
+      "defaults": {"profile": "planned", "domains": ["decimal", "real", "interval", "dual", "symbolic", "dense_tensor", "sparse_tensor", "units"], "arity": "problem", "shape_rule": "solver", "evidence_rule": "approximate", "behavior": "solver", "oracle": "dedicated_solver", "comparator": "residual", "benchmark": "broad", "platform": "broad", "gaps": ["Local/global scope, constraints, derivative evidence, KKT checks, difficult failures, solver parity, and performance gates are incomplete."]},
+      "operations": [
+        {"id": "minimize", "spellings": ["minimize"]},
+        {"id": "maximize", "spellings": ["maximize"]},
+        {"id": "argmin", "spellings": ["argmin", {"text": "argmin_{x∈D}", "profile": "partial_solver"}]},
+        {"id": "argmax", "spellings": ["argmax"]},
+        {"id": "nonlinear_program", "spellings": ["nonlinear_program", "nlp"]},
+        {"id": "least_squares_opt", "spellings": ["opt.least_squares"]},
+        {"id": "projection", "spellings": ["projection", "proj"]},
+        {"id": "proximal", "spellings": ["proximal", "prox"]},
+        {"id": "multiobjective", "spellings": ["multiobjective"]},
+        {"id": "global_optimize", "spellings": ["global_optimize"]}
+      ]
+    },
+    {
+      "id": "mip",
+      "defaults": {"profile": "planned", "domains": ["machine_int", "ZZ", "QQ", "decimal", "real", "symbolic", "dense_tensor", "sparse_tensor", "units"], "arity": "problem", "shape_rule": "solver", "evidence_rule": "mixed_numeric", "behavior": "solver", "oracle": "dedicated_solver", "comparator": "residual", "benchmark": "broad", "platform": "broad", "gaps": ["Integer modeling, branch/cut evidence, bounds/gaps, infeasible/unbounded cases, solver adapters, and benchmarks are missing."]},
+      "operations": [
+        {"id": "mixed_integer_program", "spellings": ["mixed_integer_program", "mip"]},
+        {"id": "branch_and_bound", "spellings": ["branch_and_bound"]}
+      ]
+    },
+    {
+      "id": "constraints",
+      "defaults": {"profile": "planned", "domains": ["ZZ", "QQ", "algebraic", "real", "modular", "symbolic", "units"], "arity": "problem", "shape_rule": "solver", "evidence_rule": "proved", "behavior": "solver", "oracle": "dedicated_solver", "comparator": "proof", "benchmark": "broad", "platform": "broad", "gaps": ["General CSP/SAT/SMT theories, quantified reasoning, checked models/cores/proofs, sandboxed adapters, and performance gates are missing."]},
+      "operations": [
+        {"id": "solve_constraints", "spellings": ["solve_constraints"]},
+        {"id": "sat", "spellings": ["sat"]},
+        {"id": "smt", "spellings": ["smt"]},
+        {"id": "csp", "spellings": ["csp"]},
+        {"id": "optimize_modulo_theories", "spellings": ["optimize_modulo_theories", "omt"]},
+        {"id": "model", "spellings": ["solver.model"]},
+        {"id": "unsat_core", "spellings": ["unsat_core"]},
+        {"id": "quantifier_eliminate", "spellings": ["quantifier_eliminate"]}
+      ]
+    },
+    {
+      "id": "statistics",
+      "defaults": {"profile": "planned", "domains": ["QQ", "decimal", "real", "interval", "symbolic", "dense_tensor", "sparse_tensor", "units"], "arity": "unary_or_binary", "shape_rule": "statistics", "evidence_rule": "statistical", "behavior": "statistical", "oracle": "numpy_scipy", "comparator": "statistical", "benchmark": "broad", "platform": "broad", "gaps": ["Distribution objects, axes/missing-data policy, inference/tests/regression, uncertainty evidence, SciPy parity, and performance gates are missing."]},
+      "operations": [
+        {"id": "probability", "spellings": ["probability", "P"]},
+        {"id": "conditional_probability", "spellings": ["conditional_probability", "P(·|·)"], "arity": "binary"},
+        {"id": "expectation", "spellings": ["expectation", {"text": "E", "profile": "partial_kernel"}]},
+        {"id": "mean", "spellings": ["mean"], "shape_rule": "reduction"},
+        {"id": "variance", "spellings": ["variance", "Var"], "shape_rule": "reduction"},
+        {"id": "std", "spellings": ["std"], "shape_rule": "reduction"},
+        {"id": "covariance", "spellings": ["covariance", "Cov"], "arity": "binary"},
+        {"id": "correlation", "spellings": ["correlation", "Corr"], "arity": "binary"},
+        {"id": "moment", "spellings": ["moment"], "arity": "binary"},
+        {"id": "quantile", "spellings": ["quantile"], "arity": "binary"},
+        {"id": "histogram", "spellings": ["histogram"], "arity": "problem"},
+        {"id": "entropy", "spellings": ["entropy", {"text": "H", "profile": "partial_kernel"}]},
+        {"id": "cross_entropy", "spellings": ["cross_entropy"], "arity": "binary"},
+        {"id": "kl_divergence", "spellings": ["kl_divergence", {"text": "D_KL", "profile": "partial_kernel"}], "arity": "binary"},
+        {"id": "js_divergence", "spellings": ["js_divergence", "JS"], "arity": "binary"},
+        {"id": "mutual_information", "spellings": ["mutual_information", "MI"], "arity": "binary_or_ternary"},
+        {"id": "sample", "spellings": ["sample"], "arity": "problem"},
+        {"id": "pdf", "spellings": ["pdf"], "arity": "binary"},
+        {"id": "pmf", "spellings": ["pmf"], "arity": "binary"},
+        {"id": "cdf", "spellings": ["cdf"], "arity": "binary"},
+        {"id": "ppf", "spellings": ["ppf"], "arity": "binary"},
+        {"id": "regression", "spellings": ["regression"], "arity": "problem"},
+        {"id": "hypothesis_test", "spellings": ["hypothesis_test"], "arity": "problem"},
+        {"id": "bayes_update", "spellings": ["bayes_update"], "arity": "ternary"}
+      ]
+    },
+    {
+      "id": "distributions",
+      "defaults": {"profile": "planned", "domains": ["QQ", "decimal", "real", "interval", "symbolic", "dense_tensor", "sparse_tensor", "units"], "arity": "problem", "shape_rule": "statistics", "evidence_rule": "statistical", "behavior": "statistical", "oracle": "numpy_scipy", "comparator": "statistical", "benchmark": "broad", "platform": "broad", "gaps": ["Typed support/event/batch domains, parameter constraints, density/mass/CDF/inverse/sample semantics, reparameterization, fitting uncertainty, seeded parity, and benchmarks are missing."]},
+      "operations": [
+        {"id": "distribution_construct", "spellings": ["Distribution"]},
+        {"id": "normal", "spellings": ["dist.normal"]},
+        {"id": "uniform", "spellings": ["dist.uniform"]},
+        {"id": "bernoulli", "spellings": ["dist.bernoulli"]},
+        {"id": "binomial", "spellings": ["dist.binomial"]},
+        {"id": "poisson", "spellings": ["dist.poisson"]},
+        {"id": "categorical", "spellings": ["dist.categorical"]},
+        {"id": "beta", "spellings": ["dist.beta"]},
+        {"id": "gamma", "spellings": ["dist.gamma"]},
+        {"id": "student_t", "spellings": ["dist.student_t"]},
+        {"id": "chi_square", "spellings": ["dist.chi_square"]},
+        {"id": "exponential", "spellings": ["dist.exponential"]},
+        {"id": "lognormal", "spellings": ["dist.lognormal"]},
+        {"id": "multivariate_normal", "spellings": ["dist.multivariate_normal"]},
+        {"id": "mixture", "spellings": ["dist.mixture"]},
+        {"id": "pdf", "spellings": ["dist.pdf"]},
+        {"id": "pmf", "spellings": ["dist.pmf"]},
+        {"id": "cdf", "spellings": ["dist.cdf"]},
+        {"id": "survival", "spellings": ["dist.sf"]},
+        {"id": "ppf", "spellings": ["dist.ppf"]},
+        {"id": "log_prob", "spellings": ["dist.log_prob"]},
+        {"id": "sample", "spellings": ["dist.sample"]},
+        {"id": "rsample", "spellings": ["dist.rsample"]},
+        {"id": "moments", "spellings": ["dist.moments"]},
+        {"id": "fit", "spellings": ["dist.fit"]},
+        {"id": "likelihood", "spellings": ["dist.likelihood"]}
+      ]
+    },
+    {
+      "id": "transforms",
+      "defaults": {"profile": "planned", "domains": ["real", "complex", "interval", "symbolic", "dense_tensor", "sparse_tensor", "units"], "arity": "unary", "shape_rule": "transform", "evidence_rule": "mixed_numeric", "behavior": "numeric", "oracle": "numpy_scipy", "comparator": "numeric", "benchmark": "broad", "platform": "broad", "gaps": ["Axis/normalization/padding conventions, symbolic conditions, sparse/device support, inverse laws, oracle lanes, and benchmarks are missing beyond a convolution kernel slice."]},
+      "operations": [
+        {"id": "dft", "spellings": ["dft", "DFT"]},
+        {"id": "fft", "spellings": ["fft", "FFT"]},
+        {"id": "ifft", "spellings": ["ifft", "IFFT"]},
+        {"id": "convolution", "spellings": ["convolution", "convolve", "∗"], "arity": "binary"},
+        {"id": "cross_correlation", "spellings": ["cross_correlation", "correlate", "⋆"], "arity": "binary"},
+        {"id": "autocorrelation", "spellings": ["autocorrelation"]},
+        {"id": "laplace_transform", "spellings": ["laplace_transform", "ℒ"]},
+        {"id": "inverse_laplace", "spellings": ["inverse_laplace", "ℒ⁻¹"]},
+        {"id": "z_transform", "spellings": ["z_transform", "Z"]},
+        {"id": "inverse_z", "spellings": ["inverse_z", "Z⁻¹"]},
+        {"id": "stft", "spellings": ["stft", "STFT"]},
+        {"id": "wavelet", "spellings": ["wavelet"]},
+        {"id": "hilbert", "spellings": ["hilbert_transform"]},
+        {"id": "radon", "spellings": ["radon_transform"]}
+      ]
+    },
+    {
+      "id": "ode",
+      "defaults": {"profile": "planned", "domains": ["real", "complex", "interval", "dual", "symbolic", "dense_tensor", "units"], "arity": "problem", "shape_rule": "differential_equation", "evidence_rule": "approximate", "behavior": "solver", "oracle": "numpy_scipy", "comparator": "residual", "benchmark": "broad", "platform": "broad", "gaps": ["ODE/stiff/event/sensitivity problem types, adaptive error evidence, failure fixtures, SciPy parity, and performance gates are missing."]},
+      "operations": [
+        {"id": "solve_ode", "spellings": ["solve_ode"]},
+        {"id": "solve_ivp", "spellings": ["solve_ivp"]},
+        {"id": "solve_bvp", "spellings": ["solve_bvp"]},
+        {"id": "stiff_ode", "spellings": ["stiff_ode"]},
+        {"id": "ode_events", "spellings": ["ode_events"]},
+        {"id": "ode_sensitivity", "spellings": ["ode_sensitivity"]}
+      ]
+    },
+    {
+      "id": "dae",
+      "defaults": {"profile": "planned", "domains": ["real", "complex", "interval", "dual", "symbolic", "dense_tensor", "sparse_tensor", "units"], "arity": "problem", "shape_rule": "differential_equation", "evidence_rule": "approximate", "behavior": "solver", "oracle": "dedicated_solver", "comparator": "residual", "benchmark": "broad", "platform": "broad", "gaps": ["DAE index/constraint modeling, consistent initialization, residual evidence, solver adapters, and benchmarks are missing."]},
+      "operations": [
+        {"id": "solve_dae", "spellings": ["solve_dae"]},
+        {"id": "dae_residual", "spellings": ["dae_residual"]}
+      ]
+    },
+    {
+      "id": "pde",
+      "defaults": {"profile": "planned", "domains": ["real", "complex", "interval", "dual", "symbolic", "dense_tensor", "sparse_tensor", "units"], "arity": "problem", "shape_rule": "differential_equation", "evidence_rule": "approximate", "behavior": "solver", "oracle": "dedicated_solver", "comparator": "residual", "benchmark": "broad", "platform": "broad", "gaps": ["PDE domains/meshes/boundaries/discretizations, residual and convergence evidence, solver adapters, and benchmarks are missing."]},
+      "operations": [
+        {"id": "solve_pde", "spellings": ["solve_pde"]},
+        {"id": "poisson", "spellings": ["poisson"]},
+        {"id": "heat", "spellings": ["heat_equation"]},
+        {"id": "wave", "spellings": ["wave_equation", "□"]},
+        {"id": "pde_boundary_conditions", "spellings": ["pde_boundary_conditions"]},
+        {"id": "pde_residual", "spellings": ["pde_residual"]}
+      ]
+    },
+    {
+      "id": "geometry",
+      "defaults": {"profile": "planned", "domains": ["real", "complex", "interval", "dual", "quaternion", "symbolic", "dense_tensor", "sparse_tensor", "units"], "arity": "binary", "shape_rule": "geometry", "evidence_rule": "approximate", "behavior": "numeric", "oracle": "reference", "comparator": "numeric", "benchmark": "broad", "platform": "broad", "gaps": ["Typed coordinate/manifold/field domains, units and orientation laws, public quaternion/tensor dispatch, reference fixtures, and benchmarks are incomplete."]},
+      "operations": [
+        {"id": "distance", "spellings": ["distance", "d"]},
+        {"id": "angle", "spellings": ["angle", "θ"]},
+        {"id": "geodesic", "spellings": ["geodesic"], "arity": "problem"},
+        {"id": "rotation", "spellings": ["rotation"], "arity": "problem"},
+        {"id": "quaternion_product", "spellings": ["quaternion.product", "Hamilton_product"]},
+        {"id": "quaternion_inverse", "spellings": ["quaternion.inverse"], "arity": "unary"},
+        {"id": "quaternion_slerp", "spellings": ["quaternion.slerp", "slerp"], "arity": "ternary"},
+        {"id": "coordinate_transform", "spellings": ["coordinate_transform"], "arity": "problem"},
+        {"id": "gradient", "spellings": ["field.gradient"], "arity": "unary_or_binary"},
+        {"id": "divergence", "spellings": ["divergence", "div"]},
+        {"id": "curl", "spellings": ["curl"]},
+        {"id": "laplacian", "spellings": ["laplacian", "Δ"]},
+        {"id": "convex_hull", "spellings": ["convex_hull", "conv"]},
+        {"id": "affine_hull", "spellings": ["affine_hull", "aff"]},
+        {"id": "volume", "spellings": ["volume", "vol"], "arity": "unary"}
+      ]
+    },
+    {
+      "id": "units",
+      "defaults": {"profile": "planned", "domains": ["QQ", "decimal", "algebraic", "real", "complex", "interval", "dual", "symbolic", "dense_tensor", "sparse_tensor", "units"], "arity": "problem", "shape_rule": "units", "evidence_rule": "mixed_numeric", "behavior": "conversion", "oracle": "reference", "comparator": "exact", "benchmark": "broad", "platform": "broad", "gaps": ["Quantity/unit types, dimension algebra, scale/offset/uncertainty conversion, tensor/operator propagation, physical-constant provenance, oracle fixtures, and benchmarks are missing."]},
+      "operations": [
+        {"id": "define_unit", "spellings": ["define_unit"]},
+        {"id": "quantity", "spellings": ["quantity"]},
+        {"id": "convert_unit", "spellings": ["convert_unit", "to_unit"]},
+        {"id": "dimension", "spellings": ["dimension"]},
+        {"id": "dimension_check", "spellings": ["dimension_check"]},
+        {"id": "simplify_unit", "spellings": ["simplify_unit"]},
+        {"id": "equivalent_unit", "spellings": ["equivalent_unit"]},
+        {"id": "base_units", "spellings": ["base_units"]},
+        {"id": "derived_units", "spellings": ["derived_units"]},
+        {"id": "prefix", "spellings": ["unit_prefix"]},
+        {"id": "uncertainty", "spellings": ["quantity_uncertainty"]},
+        {"id": "physical_constant", "spellings": ["physical_constant"]}
+      ]
+    },
+    {
+      "id": "sets_logic",
+      "defaults": {"profile": "planned", "domains": ["machine_int", "ZZ", "QQ", "decimal", "algebraic", "real", "complex", "interval", "modular", "symbolic", "dense_tensor", "sparse_tensor", "units"], "arity": "binary", "shape_rule": "set_logic", "evidence_rule": "exact", "behavior": "formal", "oracle": "reference", "comparator": "exact", "benchmark": "broad", "platform": "broad", "gaps": ["Typed universes, exact set construction/quotients, finite versus symbolic quantifiers, tensor predicate results, three-valued unknown policy, static metadata, oracle fixtures, and benchmarks are incomplete."]},
+      "operations": [
+        {"id": "set_construct", "spellings": [{"text": "{…}", "profile": "partial_kernel"}], "arity": "variadic"},
+        {"id": "membership", "spellings": ["in", {"text": "∈", "profile": "partial_kernel"}]},
+        {"id": "nonmembership", "spellings": ["not in", "∉"]},
+        {"id": "subset", "spellings": ["subset", {"text": "⊆", "profile": "partial_kernel"}]},
+        {"id": "proper_subset", "spellings": ["proper_subset", "⊂"]},
+        {"id": "superset", "spellings": ["superset", "⊇"]},
+        {"id": "union", "spellings": ["union", "∪"]},
+        {"id": "intersection", "spellings": ["intersection", "∩"]},
+        {"id": "difference", "spellings": ["set_difference", "∖"]},
+        {"id": "symmetric_difference", "spellings": ["symmetric_difference", "△"]},
+        {"id": "complement", "spellings": ["complement"], "arity": "unary"},
+        {"id": "cartesian_product", "spellings": ["cartesian_product"]},
+        {"id": "power_set", "spellings": ["power_set"], "arity": "unary"},
+        {"id": "indexed_union", "spellings": ["indexed_union", "⋃"], "arity": "problem"},
+        {"id": "indexed_intersection", "spellings": ["indexed_intersection", "⋂"], "arity": "problem"},
+        {"id": "partition", "spellings": ["partition"], "arity": "problem"},
+        {"id": "equivalence_class", "spellings": ["equivalence_class"], "arity": "problem"},
+        {"id": "quotient_set", "spellings": ["quotient_set"], "arity": "problem"},
+        {"id": "indicator", "spellings": ["indicator"], "arity": "problem"},
+        {"id": "logical_not", "spellings": ["not", "¬"], "arity": "unary"},
+        {"id": "logical_and", "spellings": ["and", {"text": "∧", "profile": "partial_kernel"}]},
+        {"id": "logical_or", "spellings": ["or", "∨"]},
+        {"id": "logical_xor", "spellings": ["xor", "⊕"]},
+        {"id": "implies", "spellings": ["implies", {"text": "⇒", "profile": "partial_kernel"}]},
+        {"id": "iff", "spellings": ["iff", "⇔"]},
+        {"id": "forall", "spellings": ["forall", "∀"], "arity": "problem"},
+        {"id": "exists", "spellings": ["exists", "∃"], "arity": "problem"},
+        {"id": "exists_unique", "spellings": ["exists_unique", "∃!"], "arity": "problem"},
+        {"id": "equality", "spellings": ["==", "="]},
+        {"id": "inequality", "spellings": ["!=", "≠"]},
+        {"id": "less", "spellings": [{"text": "<", "profile": "partial_kernel"}]},
+        {"id": "less_equal", "spellings": ["<=", "≤"]},
+        {"id": "greater", "spellings": [">", "greater"]},
+        {"id": "greater_equal", "spellings": [">=", "≥"]},
+        {"id": "minimum", "spellings": ["min"], "arity": "variadic"},
+        {"id": "maximum", "spellings": ["max"], "arity": "variadic"},
+        {"id": "supremum", "spellings": ["supremum", "sup"], "arity": "problem"},
+        {"id": "infimum", "spellings": ["infimum", "inf"], "arity": "problem"}
+      ]
+    },
+    {
+      "id": "discrete",
+      "defaults": {"profile": "planned", "domains": ["machine_int", "ZZ", "QQ", "modular", "symbolic", "dense_tensor", "sparse_tensor"], "arity": "problem", "shape_rule": "discrete", "evidence_rule": "exact", "behavior": "exact", "oracle": "reference", "comparator": "exact", "benchmark": "broad", "platform": "broad", "gaps": ["Bounded combinatorics/recurrences and typed graph algorithms, canonical outputs, adversarial complexity limits, reference parity, and benchmarks are incomplete."]},
+      "operations": [
+        {"id": "finite_sum", "spellings": [{"text": "sum", "profile": "partial_kernel"}, "Σ"]},
+        {"id": "finite_product", "spellings": [{"text": "prod", "profile": "partial_kernel"}, "product", "Π"]},
+        {"id": "finite_difference", "spellings": ["finite_difference", "Δf"]},
+        {"id": "recurrence", "spellings": ["recurrence"]},
+        {"id": "generating_function", "spellings": ["generating_function"]},
+        {"id": "combinations", "spellings": ["combinations"]},
+        {"id": "permutations", "spellings": ["permutations"]},
+        {"id": "integer_partitions", "spellings": ["integer_partitions"]},
+        {"id": "stirling_numbers", "spellings": ["stirling_numbers"]},
+        {"id": "mobius_inversion", "spellings": ["mobius_inversion", "möbius_inversion"]},
+        {"id": "shortest_path", "spellings": ["shortest_path"]},
+        {"id": "connected_components", "spellings": ["connected_components", "π_0"]},
+        {"id": "max_flow", "spellings": ["max_flow"]},
+        {"id": "matching", "spellings": ["matching"]},
+        {"id": "coloring", "spellings": ["coloring"]},
+        {"id": "graph_laplacian", "spellings": ["graph_laplacian"]}
+      ]
+    },
+    {
+      "id": "formal",
+      "defaults": {"profile": "planned", "domains": ["ZZ", "QQ", "algebraic", "real", "modular", "symbolic", "units"], "arity": "problem", "shape_rule": "formal", "evidence_rule": "proved", "behavior": "formal", "oracle": "lean_smt", "comparator": "proof", "benchmark": "broad", "platform": "broad", "gaps": ["Only a bounded integer-polynomial checker exists; general propositions, theories, Lean/SMT adapters, kernel replay, corruption tests, and performance gates are missing."]},
+      "operations": [
+        {"id": "proposition", "spellings": ["proposition", "Prop"]},
+        {"id": "prove", "spellings": ["prove", {"text": "prove_identity", "profile": "partial_formal"}]},
+        {"id": "check_proof", "spellings": ["check_proof"]},
+        {"id": "counterexample", "spellings": ["counterexample"], "evidence_rule": "disproved"},
+        {"id": "rewrite", "spellings": ["rewrite"]},
+        {"id": "induction", "spellings": ["induction"]},
+        {"id": "entailment", "spellings": ["entailment", "⊢"]},
+        {"id": "satisfiable", "spellings": ["satisfiable"]},
+        {"id": "theorem", "spellings": ["theorem"]},
+        {"id": "lemma", "spellings": ["lemma"]},
+        {"id": "lean_check", "spellings": ["lean.check"]},
+        {"id": "smt_check", "spellings": ["smt.check"]},
+        {"id": "certificate_verify", "spellings": ["certificate.verify"]}
+      ]
+    }
+  ]
+}

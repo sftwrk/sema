@@ -58,11 +58,17 @@ fn frame() -> Rc<RefCell<Frame>> {
 
 impl Env {
     pub fn new() -> Env {
-        Env { frame: frame(), parent: None }
+        Env {
+            frame: frame(),
+            parent: None,
+        }
     }
 
     pub fn child(&self) -> Env {
-        Env { frame: frame(), parent: Some(Rc::new(self.clone())) }
+        Env {
+            frame: frame(),
+            parent: Some(Rc::new(self.clone())),
+        }
     }
 
     pub fn get(&self, name: &str) -> Option<Value> {
@@ -115,7 +121,12 @@ impl Env {
     /// The bindings in this frame only (not the parent chain) — the debugger's
     /// "Locals" scope for a call frame (§5.48).
     pub fn locals(&self) -> Vec<(String, Value)> {
-        let mut out: Vec<(String, Value)> = self.frame.borrow().iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        let mut out: Vec<(String, Value)> = self
+            .frame
+            .borrow()
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
         out.sort_by(|a, b| a.0.cmp(&b.0));
         out
     }

@@ -36,7 +36,9 @@ Long-lived interpreter state is either loaded once (modules, structs, operators,
 monitors — static after load) or balanced (the policy stack is push/truncate per
 call; the pipeline stack is push/pop per `with pipeline`; the DI cache is keyed
 by type, so bounded by the program's type count). The run **journal streams to
-`<project>/.sema/journal.jsonl`** as it goes — it is never accumulated in memory.
+`<project>/.sema/runs/<run-id>/journal.jsonl`** as it goes — it is never
+accumulated in memory. The authoritative path is returned as
+`RunOutcome.journal_path`; each directory also contains `manifest.json`.
 
 Empirical (Apple M3 Max, release build):
 
@@ -76,14 +78,24 @@ is not freed until the process exits. Severity is low in practice:
 three container types (trial-deletion / mark-and-sweep over the `Rc<RefCell>`
 graph, run opportunistically), or switching the hot containers to an
 arena/generational allocator. Not required for correctness or for the current
-workloads; scoped as a future hardening step. The serve-mode journal file also
-grows on disk over a very long uptime (it is truncated per process start) —
-capping/rotating it is a small operational follow-up.
+workloads; scoped as a future hardening step. Journals are no longer shared or
+truncated per process: every interpreter writes an exclusive run file. Event
+bodies are capped at 256 KiB and the file at 512 MiB with terminal space
+reserved; overflow is represented by `journal.gap` and makes the run fail
+loudly. An in-memory SHA-256 of the exact appended bytes is verified by re-read
+at check/finalization, including same-length mutation, and audit records carry a
+per-record SHA-256 chain. Ordinary records batch in a bounded 64 KiB buffer;
+lifecycle, decision, and error records flush immediately, while check/end flush
+and sync the remainder. Rotation/retention and an external immutable/signing
+anchor for durable post-process authenticity remain operational release gates.
 
 ## Scalability posture
 
 - **Per-run memory is proportional to live data**, not to program length or run
   time (deterministic drop, streamed journal).
+- **Per-run journal disk is bounded**; loss is explicit rather than a silent
+  truncation. Aggregate retention across run directories still needs the
+  production cleanup/package policy.
 - **The server is flat** under sustained load — suitable for a long-lived
   service, and it composes with `serve` mode for model reuse (load once, serve
   many) so inference memory is amortised rather than re-paid per call.

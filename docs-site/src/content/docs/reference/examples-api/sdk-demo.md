@@ -2,7 +2,7 @@
 title: "sdk-demo"
 description: "Embedding Sema via the SDK — driving the runtime from a host program."
 sidebar:
-  order: 21
+  order: 24
 ---
 
 > Embedding Sema via the SDK — driving the runtime from a host program.

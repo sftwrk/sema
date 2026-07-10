@@ -21,7 +21,7 @@ cmp_op          = "=" | "==" | "≠" | "!=" | "<" | "≤" | "<=" | ">" | "≥" |
 range_expr      = set_expr [ ".." set_expr ] ;
 set_expr        = add_expr { ("∪" | "union" | "∩" | "intersect" | "setminus") add_expr } ;
 add_expr        = mul_expr { ("+" | "-") mul_expr } ;
-mul_expr        = unary_expr { ("*" | "/" | "%" | "⊙" | "⊗" | "×" | "∘") unary_expr } ;
+mul_expr        = unary_expr { ("*" | "/" | "//" | "%" | "⊙" | "⊗" | "×" | "∘") unary_expr } ;
 unary_expr      = "-" unary_expr | "√" unary_expr | pow_expr ;
 pow_expr        = postfix_expr [ "^" ( "T" | unary_expr ) ] ;   (* ^T = transpose *)
 postfix_expr    = atom { "." IDENT | "(" [ call_args ] ")" | "[" math_expr "]" | "!" } ;
@@ -51,6 +51,8 @@ opt_form        = ("min" | "max" | "argmin" | "argmax" | "sup" | "inf")
 constraints     = ("s" "." "t" "." | "subject" "to") math_expr { "," math_expr } ;
 diff_form       = "∇" [ "^" "2" ] postfix_expr                  (* grad / hessian *)
                 | "grad" postfix_expr
+                | "jacobian" "(" math_expr ")"
+                | "hessian" "(" math_expr ")"
                 | "Δ" postfix_expr                              (* laplacian *)
                 | "∂" postfix_expr "/" "∂" IDENT                (* partial *)
                 | "d" "/" D_VAR postfix_expr ;                  (* d/dx f *)

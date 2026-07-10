@@ -13,7 +13,7 @@ use sema_runtime::Session;
 /// threads without the GIL, which PyO3 enforces.
 #[pyclass(unsendable)]
 struct SemaProject {
-    session: Session,
+    session: Option<Session>,
 }
 
 #[pymethods]
@@ -21,20 +21,51 @@ impl SemaProject {
     #[new]
     fn new(path: &str) -> PyResult<Self> {
         let session = Session::load(std::path::Path::new(path)).map_err(PyRuntimeError::new_err)?;
-        Ok(SemaProject { session })
+        Ok(SemaProject {
+            session: Some(session),
+        })
     }
 
     /// Call `module.func(arg)` where `arg` and the result are strings (JSON is
     /// carried as a string). Defaults to the `main` module.
     #[pyo3(signature = (func, arg="", module="main"))]
     fn call(&mut self, func: &str, arg: &str, module: &str) -> PyResult<String> {
-        self.session.call_str(module, func, arg).map_err(PyRuntimeError::new_err)
+        self.session
+            .as_mut()
+            .ok_or_else(|| PyRuntimeError::new_err("Sema project is closed"))?
+            .call_str(module, func, arg)
+            .map_err(PyRuntimeError::new_err)
+    }
+
+    fn close(&mut self) -> PyResult<()> {
+        match self.session.take() {
+            Some(session) => session.close().map_err(PyRuntimeError::new_err),
+            None => Ok(()),
+        }
+    }
+
+    fn __enter__(slf: PyRefMut<'_, Self>) -> PyRefMut<'_, Self> {
+        slf
+    }
+
+    #[pyo3(signature = (_exception_type=None, _exception=None, _traceback=None))]
+    fn __exit__(
+        &mut self,
+        _exception_type: Option<&Bound<'_, PyAny>>,
+        _exception: Option<&Bound<'_, PyAny>>,
+        _traceback: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<bool> {
+        self.close()?;
+        Ok(false)
     }
 }
 
 #[pymodule]
 fn sema(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<SemaProject>()?;
-    m.add("__doc__", "In-process Sema runtime for Python (INTEROP.md §4.1).")?;
+    m.add(
+        "__doc__",
+        "In-process Sema runtime for Python (INTEROP.md §4.1).",
+    )?;
     Ok(())
 }

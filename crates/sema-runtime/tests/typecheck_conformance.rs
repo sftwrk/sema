@@ -14,14 +14,19 @@ use sema_runtime::check::{check_project, Diagnostic, Severity};
 fn check(src: &str) -> Vec<Diagnostic> {
     let mut h = DefaultHasher::new();
     src.hash(&mut h);
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("tcconf").join(format!("c{:x}", h.finish()));
+    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("tcconf")
+        .join(format!("c{:x}", h.finish()));
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(root.join("src/main.sema"), src).unwrap();
     check_project(&root).expect("check runs")
 }
 fn errors(d: &[Diagnostic]) -> Vec<&str> {
-    d.iter().filter(|x| x.severity == Severity::Error).map(|x| x.message.as_str()).collect()
+    d.iter()
+        .filter(|x| x.severity == Severity::Error)
+        .map(|x| x.message.as_str())
+        .collect()
 }
 
 const BASE: &str = "\
@@ -43,8 +48,14 @@ fn nonconforming_element_in_trait_list_param_errors() {
     let d = check(&src);
     let errs = errors(&d);
     assert_eq!(errs.len(), 1, "exactly the Blob element, got {errs:?}");
-    assert!(errs[0].contains("`Blob` does not conform to trait `Shape`"), "{errs:?}");
-    assert!(errs[0].contains("total"), "names the parameter site: {errs:?}");
+    assert!(
+        errs[0].contains("`Blob` does not conform to trait `Shape`"),
+        "{errs:?}"
+    );
+    assert!(
+        errs[0].contains("total"),
+        "names the parameter site: {errs:?}"
+    );
 }
 
 #[test]
@@ -61,7 +72,12 @@ fn trait_typed_binding_nonconform_errors() {
     let src = format!("{BASE}\ndef main() -> None:\n    x: Shape = Blob(n=1)\n    print(x)\n");
     let d = check(&src);
     let errs = errors(&d);
-    assert!(errs.iter().any(|e| e.contains("`Blob` does not conform to trait `Shape`") && e.contains("binding")), "{errs:?}");
+    assert!(
+        errs.iter().any(
+            |e| e.contains("`Blob` does not conform to trait `Shape`") && e.contains("binding")
+        ),
+        "{errs:?}"
+    );
 }
 
 #[test]
@@ -79,7 +95,11 @@ fn bounded_generic_call_nonconform_errors() {
     );
     let d = check(&src);
     let errs = errors(&d);
-    assert!(errs.iter().any(|e| e.contains("`Blob` does not conform to trait `Shape`") && e.contains("pick")), "{errs:?}");
+    assert!(
+        errs.iter()
+            .any(|e| e.contains("`Blob` does not conform to trait `Shape`") && e.contains("pick")),
+        "{errs:?}"
+    );
 }
 
 #[test]
@@ -88,7 +108,11 @@ fn bounded_generic_call_conforming_is_clean() {
         "{BASE}\ndef pick[T: Shape](a: T) -> T !{{}}:\n    return a\ndef main() -> None:\n    print(pick(Sq(s=3)).area())\n"
     );
     let d = check(&src);
-    assert!(errors(&d).is_empty(), "Sq conforms to Shape: {:?}", errors(&d));
+    assert!(
+        errors(&d).is_empty(),
+        "Sq conforms to Shape: {:?}",
+        errors(&d)
+    );
 }
 
 #[test]
@@ -110,7 +134,11 @@ def needs_eq(x: Eq) -> bool !{}:
 def main() -> None:
     print(needs_eq(Ver(v=1)))
 ";
-    assert!(errors(&check(src)).is_empty(), "Ver is Eq via Ord: {:?}", errors(&check(src)));
+    assert!(
+        errors(&check(src)).is_empty(),
+        "Ver is Eq via Ord: {:?}",
+        errors(&check(src))
+    );
 }
 
 #[test]
@@ -129,7 +157,11 @@ def main() -> None:
 ";
     let d = check(bad);
     let errs = errors(&d);
-    assert!(errs.iter().any(|e| e.contains("`Color` does not conform to trait `Shape`")), "{errs:?}");
+    assert!(
+        errs.iter()
+            .any(|e| e.contains("`Color` does not conform to trait `Shape`")),
+        "{errs:?}"
+    );
 }
 
 #[test]
@@ -141,5 +173,9 @@ fn unknowable_value_never_false_positives() {
     );
     // `b` is a bare name (unknown concrete type to this pass) → no finding.
     let d = check(&src);
-    assert!(errors(&d).is_empty(), "conservative on non-evident values: {:?}", errors(&d));
+    assert!(
+        errors(&d).is_empty(),
+        "conservative on non-evident values: {:?}",
+        errors(&d)
+    );
 }

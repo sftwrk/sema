@@ -2,7 +2,7 @@
 title: "sdk-multimodal"
 description: "Multimodal messages through the SDK — images and text as first-class content."
 sidebar:
-  order: 22
+  order: 25
 ---
 
 > Multimodal messages through the SDK — images and text as first-class content.

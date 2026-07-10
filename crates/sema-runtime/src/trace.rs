@@ -34,7 +34,12 @@ impl Interp {
             Value::Error(e) => (e.kind.clone(), e.message.clone(), e.evidence.clone()),
             other => (other.type_name(), other.display(), Vec::new()),
         };
-        self.last_error = Some(CapturedError { kind, message, frames: err.trace.clone(), evidence });
+        self.last_error = Some(CapturedError {
+            kind,
+            message,
+            frames: err.trace.clone(),
+            evidence,
+        });
     }
 
     /// Reflect a function by name → its signature + docstring (for `:doc` and
@@ -109,12 +114,19 @@ impl Interp {
         .into_iter()
         .collect();
 
-        Value::Struct(Rc::new(StructVal { ty: "Trace".to_string(), fields: RefCell::new(fields) }))
+        Value::Struct(Rc::new(StructVal {
+            ty: "Trace".to_string(),
+            fields: RefCell::new(fields),
+        }))
     }
 }
 
 fn first_line(s: &str) -> String {
-    s.lines().find(|l| !l.trim().is_empty()).unwrap_or("").trim().to_string()
+    s.lines()
+        .find(|l| !l.trim().is_empty())
+        .unwrap_or("")
+        .trim()
+        .to_string()
 }
 
 /// A human-readable trace: the error, the call chain, and the reflected frames.
@@ -169,7 +181,10 @@ fn render_markdown(cap: &CapturedError, interfaces: &[String], evidence: &[Strin
 
 fn docstring(f: &FnDef) -> Option<String> {
     match f.body.first() {
-        Some(Stmt { kind: StmtKind::Expr(e), .. }) => {
+        Some(Stmt {
+            kind: StmtKind::Expr(e),
+            ..
+        }) => {
             if let ExprKind::Lit(Lit::Str(s)) = &e.kind {
                 return Some(s.clone());
             }
@@ -215,11 +230,25 @@ fn render_type(t: &Type) -> String {
             if args.is_empty() {
                 base
             } else {
-                format!("{base}[{}]", args.iter().map(render_type).collect::<Vec<_>>().join(", "))
+                format!(
+                    "{base}[{}]",
+                    args.iter().map(render_type).collect::<Vec<_>>().join(", ")
+                )
             }
         }
-        TypeKind::Tuple(ts) => format!("({})", ts.iter().map(render_type).collect::<Vec<_>>().join(", ")),
-        TypeKind::Fn { params, ret, .. } => format!("({}) -> {}", params.iter().map(render_type).collect::<Vec<_>>().join(", "), render_type(ret)),
+        TypeKind::Tuple(ts) => format!(
+            "({})",
+            ts.iter().map(render_type).collect::<Vec<_>>().join(", ")
+        ),
+        TypeKind::Fn { params, ret, .. } => format!(
+            "({}) -> {}",
+            params
+                .iter()
+                .map(render_type)
+                .collect::<Vec<_>>()
+                .join(", "),
+            render_type(ret)
+        ),
         TypeKind::None => "None".to_string(),
     }
 }

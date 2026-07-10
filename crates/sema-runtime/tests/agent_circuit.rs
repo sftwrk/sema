@@ -284,6 +284,35 @@ fn parallel_read_only_agents_run_in_isolated_child_sessions() {
 }
 
 #[test]
+fn parallel_isolated_sessions_round_trip_typed_maps_in_tree_and_vm() {
+    let src = concat!(
+        "@provides(\"agent.execute\")\n",
+        "def execute(packet: dict[str, any]) -> dict[int, str] !{}:\n",
+        "    return packet[\"inputs\"][\"input\"]\n",
+        "agent worker(input: dict[int, str]) -> dict[int, str] by remote_model:\n",
+        "    sem \"Return the typed input unchanged\"\n",
+        "    budget model_calls=1, tokens=64\n",
+        "circuit fan_out(inputs: list[dict[int, str]]) -> list[dict[int, str]] !{model.invoke}:\n",
+        "    budget agents=2, spawn_depth=0, model_calls=2, tokens=256\n",
+        "    return parallel [worker(input) for input in inputs]\n",
+        "def main() -> bool !{model.invoke}:\n",
+        "    results = fan_out([{1: \"one\"}, {2: \"two\"}])\n",
+        "    return results[0][1] == \"one\" and results[1][2] == \"two\"\n",
+    );
+    for vm in [false, true] {
+        let root = project(src, "agent-isolated-typed-map");
+        assert_eq!(
+            sema_runtime::run_project_vm(&root, vm)
+                .unwrap()
+                .main_result
+                .display(),
+            "true",
+            "vm={vm}"
+        );
+    }
+}
+
+#[test]
 fn circuit_agent_and_depth_budgets_fail_loudly() {
     let agent_count = run(concat!(
         "agent worker(input: str) -> str by worker_model:\n",

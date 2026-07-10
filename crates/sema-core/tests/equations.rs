@@ -1,6 +1,7 @@
 //! Equation-block parsing (LANGUAGE §5.28): Unicode and ASCII forms.
 
 use sema_core::ast::{DeclKind, StmtKind};
+use sema_core::math_ast::{DiffKind, EqItemKind, MathKind};
 use sema_core::parser::parse;
 
 fn parses(src: &str) {
@@ -101,4 +102,57 @@ fn equation_ast_shape() {
 fn examples_still_parse_with_math_tokens_active() {
     // ≤/≥/≠ alias into ordinary code everywhere.
     parses("def cmp(a: int, b: int) -> bool !{}:\n    return a ≤ b and a ≠ b\n");
+}
+
+#[test]
+fn floor_division_parses_in_code_and_equations() {
+    parses("def half(n: int) -> int !{}:\n    return n // 2\n");
+    parses("equation half(n: int) -> int:\n    return n // 2\n");
+}
+
+#[test]
+fn jacobian_and_hessian_calls_lower_to_diff_nodes() {
+    let module = parse(
+        "equation derivatives(x: f64, y: f64) -> Matrix[f64]:\n\
+         \x20   j := jacobian([x^2, x * y])\n\
+         \x20   h := hessian(x^2 + y^2)\n\
+         \x20   return h\n",
+    )
+    .unwrap();
+    let DeclKind::Equation(equation) = &module.decls[0].kind else {
+        panic!("expected equation");
+    };
+    let EqItemKind::Define { expr: j, .. } = &equation.body[0].kind else {
+        panic!("expected jacobian definition");
+    };
+    assert!(matches!(
+        &j.kind,
+        MathKind::Diff {
+            op: DiffKind::Jacobian,
+            ..
+        }
+    ));
+    let EqItemKind::Define { expr: h, .. } = &equation.body[1].kind else {
+        panic!("expected hessian definition");
+    };
+    assert!(matches!(
+        &h.kind,
+        MathKind::Diff {
+            op: DiffKind::Hessian,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn jacobian_and_hessian_reject_extra_arguments() {
+    let error = parse("equation bad(x: f64, y: f64) -> Matrix[f64]:\n    return jacobian(x, y)\n")
+        .unwrap_err();
+    assert!(
+        error
+            .message
+            .contains("jacobian expects exactly one target"),
+        "{}",
+        error.message
+    );
 }

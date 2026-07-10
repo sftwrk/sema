@@ -24,9 +24,11 @@
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use sema_core::ast::{BridgeDecl, FnDef, StmtKind, Type};
+use num_traits::ToPrimitive;
+use sema_core::ast::{BridgeDecl, FnDef, StmtKind, Type, TypeKind};
 use sema_core::span::Span;
 
+use crate::dict::DictVal;
 use crate::errors::ExecResult;
 use crate::interp::{type_last_name, Ctx, Interp};
 use crate::value::Value;
@@ -61,7 +63,8 @@ impl Interp {
                 StmtKind::Foreign { lang, text } => Some((lang.clone(), text.clone())),
                 _ => None,
             });
-            let link = directive_str(decl, "link").map(|(path, kw)| (path, kw.get("sha256").cloned()));
+            let link =
+                directive_str(decl, "link").map(|(path, kw)| (path, kw.get("sha256").cloned()));
             let symbol = expose_directive_str(decl, name, "symbol").map(|(s, _)| s);
             return Some(BridgeTarget {
                 mode: decl.mode.clone(),
@@ -93,22 +96,57 @@ impl Interp {
         } else if target.mode.starts_with("js") || target.mode.starts_with("ts") {
             self.js_bridge_call(ctx, &target, name, params, span)
         } else if target.mode.starts_with("c") {
-            self.c_bridge_call(ctx, &target, name, params, span)
+            if self.governed() {
+                BridgeOutcome::Error(self.flow_err(
+                    ctx,
+                    span,
+                    "GovernanceError",
+                    "in-process C ABI calls are disabled for governed runs until the native bridge executes in an isolated worker",
+                ))
+            } else if self.debug_protocol_active() {
+                BridgeOutcome::Error(self.flow_err(
+                    ctx,
+                    span,
+                    "DebugUnsupported",
+                    "in-process C ABI calls are disabled under DAP because native stdout cannot be framed safely",
+                ))
+            } else {
+                self.c_bridge_call(ctx, &target, name, params, def, span)
+            }
         } else {
             return None;
         };
         match outcome {
-            BridgeOutcome::Value(v) => {
-                let coerced = ret.as_ref().map(|t| self.coerce_to_type(v.clone(), t)).unwrap_or(v);
-                Some(Ok(coerced))
-            }
+            BridgeOutcome::Value(v) => match ret.as_ref() {
+                Some(ty) => match self.coerce_to_type(v, ty) {
+                    Ok(value) => Some(Ok(value)),
+                    Err(reason) => Some(self.err_at(
+                        ctx,
+                        span,
+                        "BridgeTypeError",
+                        &format!(
+                            "bridge {name} returned an invalid {}: {reason}",
+                            type_last_name(ty)
+                        ),
+                    )),
+                },
+                None => Some(Ok(v)),
+            },
             BridgeOutcome::Error(e) => Some(Err(e)),
             // Toolchain unavailable: recoverable degradation (§5.40) — journaled,
             // never silent. Strict mode turns it into a hard error.
             BridgeOutcome::Unavailable(why) => {
-                self.journal.record("bridge.unavailable", &[("fn", name.to_string()), ("reason", why.clone())]);
+                self.journal.record(
+                    "bridge.unavailable",
+                    &[("fn", name.to_string()), ("reason", why.clone())],
+                );
                 if self.strict {
-                    Some(self.err_at(ctx, span, "BridgeError", &format!("bridge {name}: {why} (SEMA_STRICT)")))
+                    Some(self.err_at(
+                        ctx,
+                        span,
+                        "BridgeError",
+                        &format!("bridge {name}: {why} (SEMA_STRICT)"),
+                    ))
                 } else {
                     None
                 }
@@ -117,82 +155,331 @@ impl Interp {
     }
 
     /// Coerce a JSON-shaped foreign return into the def's declared Sema type.
-    pub(crate) fn coerce_to_type(&self, v: Value, ty: &Type) -> Value {
-        let name = type_last_name(ty);
+    pub(crate) fn coerce_to_type(&self, v: Value, ty: &Type) -> Result<Value, String> {
+        let TypeKind::Named { path, args } = &ty.kind else {
+            return match &ty.kind {
+                TypeKind::None if matches!(v, Value::None) => Ok(v),
+                TypeKind::None => Err(format!("expected None, got {}", v.type_name())),
+                TypeKind::Tuple(types) => self.coerce_external_tuple(v, types),
+                TypeKind::Fn { .. } => {
+                    Err("foreign JSON cannot represent a Sema function value".to_string())
+                }
+                TypeKind::Named { .. } => unreachable!(),
+            };
+        };
+        let name = path.last().cloned().unwrap_or_default();
         match name.as_str() {
-            "int" | "i64" | "i32" | "u64" | "u32" | "i16" | "u16" | "i8" | "u8" => match v {
-                Value::Int(_) => v,
-                other => Value::Int(other.as_f64().map(|f| f as i64).unwrap_or(0)),
+            "any" | "Any" => Ok(v),
+            "None" | "none" if matches!(&v, Value::None) => Ok(v),
+            "None" | "none" => Err(format!("expected None, got {}", v.type_name())),
+            "int" | "Int" | "ZZ" | "i64" | "i32" | "u64" | "u32" | "i16" | "u16" | "i8" | "u8" => {
+                coerce_external_integer(v, &name)
+            }
+            "f32" | "f64" | "float" => match v {
+                Value::Int(value) => Ok(Value::Float(value as f64)),
+                Value::BigInt(value) => value
+                    .to_f64()
+                    .filter(|value| value.is_finite())
+                    .map(Value::Float)
+                    .ok_or_else(|| "exact int is outside the finite f64 range".to_string()),
+                value @ Value::Float(_) => Ok(value),
+                other => Err(format!("expected {name}, got {}", other.type_name())),
             },
-            "f32" | "f64" | "float" => Value::Float(v.as_f64().unwrap_or(0.0)),
-            "bool" => Value::Bool(v.truthy()),
+            "f8" | "f16" | "bf16" => Err(format!(
+                "foreign JSON codec does not yet implement explicit {name} rounding"
+            )),
+            "QQ" | "Rational" | "rational" => crate::calls::coerce_exact_rational(v),
+            "Tensor" | "tensor" => match v {
+                value @ Value::Tensor(_) => Ok(value),
+                other => crate::tensor::from_value(&other)
+                    .map_err(|_| format!("expected Tensor, got {}", other.type_name())),
+            },
+            "bool" => match v {
+                value @ Value::Bool(_) => Ok(value),
+                other => Err(format!("expected bool, got {}", other.type_name())),
+            },
             "str" | "String" => match v {
-                Value::Str(_) => v,
-                other => Value::str(other.display()),
+                value @ Value::Str(_) => Ok(value),
+                other => Err(format!("expected {name}, got {}", other.type_name())),
             },
             "list" | "List" | "set" | "Set" => {
-                let inner = type_arg(ty, 0);
+                if args.len() > 1 {
+                    return Err(format!("{name} expects at most one type argument"));
+                }
+                let inner = args.first();
                 match v {
                     Value::List(items) => {
-                        let coerced: Vec<Value> = items
-                            .borrow()
-                            .iter()
-                            .map(|e| match &inner {
-                                Some(t) => self.coerce_to_type(e.clone(), t),
-                                None => e.clone(),
-                            })
-                            .collect();
-                        Value::list(coerced)
+                        let (coerced, changed) = {
+                            let values = items.borrow();
+                            self.coerce_sequence_values(&values, inner)?
+                        };
+                        if changed {
+                            Ok(Value::list(coerced))
+                        } else {
+                            Ok(Value::List(items))
+                        }
                     }
-                    // A list field must always decode to a list; a non-array
-                    // value (scalar/object/fn) becomes an empty list, never a
-                    // non-iterable — no fabricated typed contents.
-                    _ => Value::list(Vec::new()),
+                    Value::Tensor(tensor) => {
+                        let values = tensor_list_values(&tensor.shape, &tensor.data)?;
+                        let (coerced, _) = self.coerce_sequence_values(&values, inner)?;
+                        Ok(Value::list(coerced))
+                    }
+                    other => return Err(format!("expected {name}, got {}", other.type_name())),
                 }
             }
+            "dict" | "Dict" | "Map" => {
+                if !matches!(args.len(), 0 | 2) {
+                    return Err(format!("{name} expects zero or two type arguments"));
+                }
+                let Value::Dict(original) = v else {
+                    return Err(format!("expected {name}, got {}", v.type_name()));
+                };
+                let (coerced, changed) = {
+                    let values = original.borrow();
+                    let mut coerced = DictVal::new();
+                    let mut changed = false;
+                    for (key, value) in values.entries() {
+                        let coerced_key = match args.first() {
+                            Some(key_type) => self.coerce_to_type(key.clone(), key_type)?,
+                            None => key.clone(),
+                        };
+                        let coerced_value = match args.get(1) {
+                            Some(value_type) => self.coerce_to_type(value.clone(), value_type)?,
+                            None => value.clone(),
+                        };
+                        changed |= !same_runtime_representation(key, &coerced_key)
+                            || !same_runtime_representation(value, &coerced_value);
+                        if coerced
+                            .try_insert(coerced_key, coerced_value)
+                            .map_err(|error| format!("invalid coerced dictionary key: {error}"))?
+                            .is_some()
+                        {
+                            return Err("dictionary key collision after type coercion".to_string());
+                        }
+                    }
+                    (coerced, changed)
+                };
+                if changed {
+                    Ok(Value::Dict(Rc::new(std::cell::RefCell::new(coerced))))
+                } else {
+                    Ok(Value::Dict(original))
+                }
+            }
+            "tuple" | "Tuple" => self.coerce_external_tuple(v, args),
+            "Option" if args.len() != 1 => {
+                Err("Option expects exactly one type argument".to_string())
+            }
             "Option" => match v {
-                Value::None => Value::None,
-                inner => match type_arg(ty, 0) {
-                    Some(t) => self.coerce_to_type(inner, &t),
-                    None => inner,
-                },
+                Value::None => Ok(Value::None),
+                inner => self.coerce_to_type(inner, &args[0]),
             },
             _ => {
                 // Enum from its variant name (e.g. TS returns "low" -> RiskLevel.low).
                 if let Some(info) = self.enums.get(&name) {
+                    if let Value::Enum(value) = &v {
+                        if value.enum_name == name
+                            && value.payload.is_empty()
+                            && info.variants.contains(&value.variant)
+                        {
+                            return Ok(v);
+                        }
+                        return Err(format!(
+                            "expected a valid nullary {name} variant, got {}",
+                            v.display()
+                        ));
+                    }
                     if let Value::Str(s) = &v {
                         let want = s.as_str();
                         if let Some(var) = info.variants.iter().find(|vn| vn.as_str() == want) {
-                            return Value::enum_val(&name, var, Vec::new());
-                        }
-                        if let Some(var) = info.variants.iter().find(|vn| vn.eq_ignore_ascii_case(want)) {
-                            return Value::enum_val(&name, var, Vec::new());
+                            return Ok(Value::enum_val(&name, var, Vec::new()));
                         }
                     }
-                    return v;
+                    return Err(format!(
+                        "expected a valid {name} variant, got {}",
+                        v.display()
+                    ));
                 }
                 // Struct from a JSON object: coerce each declared field.
                 if let Some(sinfo) = self.structs.get(&name) {
-                    if let Value::Dict(d) = &v {
-                        let d = d.borrow();
-                        let mut fields = BTreeMap::new();
-                        for f in &sinfo.decl.fields {
-                            let fv = match d.get(&f.name) {
-                                Some(x) => self.coerce_to_type(x.clone(), &f.ty),
-                                None => self.zero_value(&f.ty),
-                            };
-                            fields.insert(f.name.clone(), fv);
-                        }
-                        return Value::Struct(Rc::new(crate::value::StructVal {
-                            ty: name.clone(),
-                            fields: std::cell::RefCell::new(fields),
-                        }));
+                    let original = match &v {
+                        Value::Struct(value) if value.ty == name => Some(value.clone()),
+                        _ => None,
+                    };
+                    let source = match &v {
+                        Value::Dict(values) => values
+                            .borrow()
+                            .string_entries()
+                            .map_err(|_| format!("{name} object requires string field keys"))?
+                            .into_iter()
+                            .map(|(key, value)| (key.to_string(), value.clone()))
+                            .collect(),
+                        Value::Struct(value) if value.ty == name => value.fields.borrow().clone(),
+                        _ => return Err(format!("expected {name} object, got {}", v.type_name())),
+                    };
+                    if let Some(extra) = source.keys().find(|key| {
+                        !sinfo
+                            .decl
+                            .fields
+                            .iter()
+                            .any(|field| field.name == key.as_str())
+                    }) {
+                        return Err(format!("unknown field `{extra}` for {name}"));
                     }
+                    let mut fields = BTreeMap::new();
+                    let mut changed = false;
+                    for field in &sinfo.decl.fields {
+                        let value = source.get(&field.name).ok_or_else(|| {
+                            format!("missing required field `{}` for {name}", field.name)
+                        })?;
+                        let coerced = self.coerce_to_type(value.clone(), &field.ty)?;
+                        changed |= !same_runtime_representation(value, &coerced);
+                        fields.insert(field.name.clone(), coerced);
+                    }
+                    if !changed {
+                        if let Some(original) = original {
+                            return Ok(Value::Struct(original));
+                        }
+                    }
+                    return Ok(Value::Struct(Rc::new(crate::value::StructVal {
+                        ty: name.clone(),
+                        fields: std::cell::RefCell::new(fields),
+                    })));
                 }
-                v
+                Err(format!(
+                    "unsupported foreign return type `{name}`; use an explicit supported codec"
+                ))
             }
         }
     }
+
+    fn coerce_sequence_values(
+        &self,
+        values: &[Value],
+        inner: Option<&Type>,
+    ) -> Result<(Vec<Value>, bool), String> {
+        let mut coerced = Vec::with_capacity(values.len());
+        let mut changed = false;
+        for value in values {
+            let next = match inner {
+                Some(element_type) => self.coerce_to_type(value.clone(), element_type)?,
+                None => value.clone(),
+            };
+            changed |= !same_runtime_representation(value, &next);
+            coerced.push(next);
+        }
+        Ok((coerced, changed))
+    }
+
+    fn coerce_external_tuple(&self, value: Value, types: &[Type]) -> Result<Value, String> {
+        let values = match value {
+            Value::List(values) => values.borrow().clone(),
+            Value::Tuple(values) => values.as_ref().clone(),
+            other => return Err(format!("expected tuple, got {}", other.type_name())),
+        };
+        if !types.is_empty() && values.len() != types.len() {
+            return Err(format!(
+                "expected tuple of length {}, got {}",
+                types.len(),
+                values.len()
+            ));
+        }
+        let values = if types.is_empty() {
+            values
+        } else {
+            values
+                .into_iter()
+                .zip(types)
+                .map(|(value, ty)| self.coerce_to_type(value, ty))
+                .collect::<Result<Vec<_>, _>>()?
+        };
+        Ok(Value::tuple(values))
+    }
+}
+
+fn tensor_list_values(shape: &[usize], data: &[f64]) -> Result<Vec<Value>, String> {
+    if shape.is_empty() {
+        return Err("expected list, got Tensor scalar".to_string());
+    }
+    Ok(tensor_axis_values(shape, data))
+}
+
+fn tensor_axis_values(shape: &[usize], data: &[f64]) -> Vec<Value> {
+    if shape.len() == 1 {
+        return data.iter().copied().map(Value::Float).collect();
+    }
+    let stride = shape[1..].iter().product::<usize>();
+    (0..shape[0])
+        .map(|index| {
+            let start = index * stride;
+            let end = start + stride;
+            Value::list(tensor_axis_values(&shape[1..], &data[start..end]))
+        })
+        .collect()
+}
+
+fn same_runtime_representation(left: &Value, right: &Value) -> bool {
+    match (left, right) {
+        (Value::None, Value::None) => true,
+        (Value::Bool(left), Value::Bool(right)) => left == right,
+        (Value::Int(left), Value::Int(right)) => left == right,
+        (Value::BigInt(left), Value::BigInt(right)) => left == right,
+        (Value::Rational(left), Value::Rational(right)) => left == right,
+        (Value::Float(left), Value::Float(right)) => left.to_bits() == right.to_bits(),
+        (Value::Str(left), Value::Str(right)) => left == right,
+        (Value::List(left), Value::List(right)) => Rc::ptr_eq(left, right),
+        (Value::Dict(left), Value::Dict(right)) => Rc::ptr_eq(left, right),
+        (Value::Tuple(left), Value::Tuple(right)) => Rc::ptr_eq(left, right),
+        (Value::Struct(left), Value::Struct(right)) => Rc::ptr_eq(left, right),
+        (Value::Enum(left), Value::Enum(right)) => Rc::ptr_eq(left, right),
+        (Value::Tensor(left), Value::Tensor(right)) => Rc::ptr_eq(left, right),
+        _ => false,
+    }
+}
+
+fn coerce_external_integer(value: Value, ty: &str) -> Result<Value, String> {
+    let value = match value {
+        value @ (Value::Int(_) | Value::BigInt(_)) => value,
+        Value::Float(value)
+            if value.is_finite()
+                && value.fract() == 0.0
+                && value >= i64::MIN as f64
+                && value < 9_223_372_036_854_775_808.0 =>
+        {
+            Value::Int(value as i64)
+        }
+        other => {
+            return Err(format!(
+                "expected exact integral {ty}, got {}",
+                other.display()
+            ))
+        }
+    };
+    let valid = match ty {
+        "int" | "Int" | "ZZ" => true,
+        "i8" => value
+            .as_i64_exact()
+            .is_some_and(|value| i8::try_from(value).is_ok()),
+        "u8" => value
+            .as_u64_exact()
+            .is_some_and(|value| u8::try_from(value).is_ok()),
+        "i16" => value
+            .as_i64_exact()
+            .is_some_and(|value| i16::try_from(value).is_ok()),
+        "u16" => value
+            .as_u64_exact()
+            .is_some_and(|value| u16::try_from(value).is_ok()),
+        "i32" => value
+            .as_i64_exact()
+            .is_some_and(|value| i32::try_from(value).is_ok()),
+        "u32" => value
+            .as_u64_exact()
+            .is_some_and(|value| u32::try_from(value).is_ok()),
+        "u64" => value.as_u64_exact().is_some(),
+        _ => value.as_i64_exact().is_some(),
+    };
+    valid
+        .then_some(value.clone())
+        .ok_or_else(|| format!("{} is outside the {ty} range", value.display()))
 }
 
 /// The result of attempting a real foreign crossing.
@@ -221,17 +508,36 @@ impl Interp {
         } else if let Some(rel) = &target.from {
             match std::fs::read_to_string(self.root.join(rel)) {
                 Ok(s) => s,
-                Err(e) => return BridgeOutcome::Error(self.flow_err(ctx, span, "BridgeError", &format!("cannot read {rel}: {e}"))),
+                Err(e) => {
+                    return BridgeOutcome::Error(self.flow_err(
+                        ctx,
+                        span,
+                        "BridgeError",
+                        &format!("cannot read {rel}: {e}"),
+                    ))
+                }
             }
         } else {
-            return BridgeOutcome::Error(self.flow_err(ctx, span, "BridgeError", &format!("python bridge {name}: no source (from/inline)")));
+            return BridgeOutcome::Error(self.flow_err(
+                ctx,
+                span,
+                "BridgeError",
+                &format!("python bridge {name}: no source (from/inline)"),
+            ));
         };
 
-        // Toolchain check first, so "no python3" is Unavailable, not an error.
+        // Toolchain check first. Ungoverned development may degrade explicitly;
+        // governed execution treats any confinement/toolchain failure as fatal.
         if let Err(e) = self.ensure_py() {
+            if self.governed() {
+                return BridgeOutcome::Error(self.flow_err(ctx, span, "GovernanceError", &e));
+            }
             return BridgeOutcome::Unavailable(e);
         }
-        self.journal.record("bridge.call", &[("lang", "python".into()), ("fn", name.to_string())]);
+        self.journal.record(
+            "bridge.call",
+            &[("lang", "python".into()), ("fn", name.to_string())],
+        );
 
         // Load the module once (worker also guards duplicate exec).
         if self.bridge_loaded.insert(target.cache_id.clone()) {
@@ -245,11 +551,17 @@ impl Interp {
                 return BridgeOutcome::Error(f);
             }
         }
+        let encoded_args = match marshal_json_args(params) {
+            Ok(encoded) => encoded,
+            Err(error) => {
+                return BridgeOutcome::Error(self.flow_err(ctx, span, "JsonError", &error))
+            }
+        };
         let req = format!(
             "{{\"op\":\"modcall\",\"id\":\"{}\",\"name\":\"{}\",\"args\":{}}}",
             crate::json::escape(&target.cache_id),
             crate::json::escape(name),
-            marshal_json_args(params)
+            encoded_args
         );
         match self.py_request(ctx, &req, span) {
             Ok(v) => BridgeOutcome::Value(v),
@@ -258,7 +570,13 @@ impl Interp {
     }
 
     /// Build a `Flow` error value (helper: `err_at` returns `Err`, unwrap it).
-    pub(crate) fn flow_err(&mut self, ctx: &Ctx, span: Span, kind: &str, msg: &str) -> crate::errors::Flow {
+    pub(crate) fn flow_err(
+        &mut self,
+        ctx: &Ctx,
+        span: Span,
+        kind: &str,
+        msg: &str,
+    ) -> crate::errors::Flow {
         match self.err_at::<Value>(ctx, span, kind, msg) {
             Err(f) => f,
             Ok(_) => unreachable!("err_at always returns Err"),
@@ -272,7 +590,11 @@ fn bridge_exposes(decl: &BridgeDecl, name: &str, span: Span) -> bool {
     for stmt in &decl.items {
         match &stmt.kind {
             StmtKind::Def(d) if d.name == name && d.span == span => return true,
-            StmtKind::Directive { name: dn, body: Some(body), .. } if dn == "expose" => {
+            StmtKind::Directive {
+                name: dn,
+                body: Some(body),
+                ..
+            } if dn == "expose" => {
                 for inner in body {
                     if let StmtKind::Def(d) = &inner.kind {
                         if d.name == name && d.span == span {
@@ -291,10 +613,16 @@ fn bridge_exposes(decl: &BridgeDecl, name: &str, span: Span) -> bool {
 /// arg, kwargs-as-strings).
 fn directive_str(decl: &BridgeDecl, kw: &str) -> Option<(String, BTreeMap<String, String>)> {
     for stmt in &decl.items {
-        if let StmtKind::Directive { name, args, kwargs, .. } = &stmt.kind {
+        if let StmtKind::Directive {
+            name, args, kwargs, ..
+        } = &stmt.kind
+        {
             if name == kw {
                 let path = args.first().and_then(expr_string)?;
-                let kvs = kwargs.iter().filter_map(|(k, e)| expr_string(e).map(|v| (k.clone(), v))).collect();
+                let kvs = kwargs
+                    .iter()
+                    .filter_map(|(k, e)| expr_string(e).map(|v| (k.clone(), v)))
+                    .collect();
                 return Some((path, kvs));
             }
         }
@@ -327,7 +655,11 @@ fn expose_directive_str(decl: &BridgeDecl, fn_name: &str, kw: &str) -> Option<(S
                     return Some((s, ()));
                 }
             }
-            StmtKind::Directive { name, body: Some(body), .. } if name == "expose" => {
+            StmtKind::Directive {
+                name,
+                body: Some(body),
+                ..
+            } if name == "expose" => {
                 if let Some(s) = scan(body, fn_name, kw) {
                     return Some((s, ()));
                 }
@@ -372,60 +704,11 @@ pub(crate) fn type_arg(ty: &Type, i: usize) -> Option<Type> {
     }
 }
 
-// -- JSON marshalling (bridge-aware: struct -> object, enum -> variant) -------
-
-/// Marshal a Sema value to a JSON string for a foreign worker. Unlike the
-/// pybridge object-handle marshaller, this fully serializes structs/enums so the
-/// foreign side receives plain data (a dict / string / list / number).
-pub(crate) fn value_to_json(v: &Value) -> String {
-    match v {
-        Value::None => "null".into(),
-        Value::Bool(b) => b.to_string(),
-        Value::Int(i) => i.to_string(),
-        Value::Float(f) => {
-            if f.is_finite() {
-                f.to_string()
-            } else {
-                "null".into()
-            }
-        }
-        Value::Sim(s) => s.to_string(),
-        Value::Str(s) => format!("\"{}\"", crate::json::escape(s)),
-        Value::List(items) => {
-            let parts: Vec<String> = items.borrow().iter().map(value_to_json).collect();
-            format!("[{}]", parts.join(","))
-        }
-        Value::Tuple(items) => {
-            let parts: Vec<String> = items.iter().map(value_to_json).collect();
-            format!("[{}]", parts.join(","))
-        }
-        Value::Embedding(e) => {
-            let parts: Vec<String> = e.iter().map(|x| x.to_string()).collect();
-            format!("[{}]", parts.join(","))
-        }
-        Value::Dict(d) => {
-            let parts: Vec<String> = d
-                .borrow()
-                .iter()
-                .map(|(k, v)| format!("\"{}\":{}", crate::json::escape(k), value_to_json(v)))
-                .collect();
-            format!("{{{}}}", parts.join(","))
-        }
-        Value::Struct(s) => {
-            let parts: Vec<String> = s
-                .fields
-                .borrow()
-                .iter()
-                .map(|(k, v)| format!("\"{}\":{}", crate::json::escape(k), value_to_json(v)))
-                .collect();
-            format!("{{{}}}", parts.join(","))
-        }
-        Value::Enum(e) => format!("\"{}\"", crate::json::escape(&e.variant)),
-        other => format!("\"{}\"", crate::json::escape(&other.display())),
-    }
+/// Canonical JSON mapping shared by ordinary serialization and every worker.
+pub(crate) fn value_to_json(value: &Value) -> Result<String, String> {
+    crate::json::try_to_json(value).map_err(|error| error.to_string())
 }
 
-pub(crate) fn marshal_json_args(args: &[Value]) -> String {
-    let parts: Vec<String> = args.iter().map(value_to_json).collect();
-    format!("[{}]", parts.join(","))
+pub(crate) fn marshal_json_args(args: &[Value]) -> Result<String, String> {
+    value_to_json(&Value::list(args.to_vec()))
 }

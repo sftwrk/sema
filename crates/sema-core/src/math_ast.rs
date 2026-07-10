@@ -164,6 +164,7 @@ pub enum MathBin {
     Sub,
     Mul,
     Div,
+    FloorDiv,
     Mod,
     Pow,
     Eq,

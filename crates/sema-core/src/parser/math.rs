@@ -106,6 +106,7 @@ impl Parser {
     // ---- expression levels ---------------------------------------------
 
     pub(crate) fn math_expr(&mut self) -> Result<MathExpr, ParseError> {
+        let _depth = self.enter_parse_frame()?;
         self.m_iff()
     }
 
@@ -252,6 +253,7 @@ impl Parser {
             let op = match self.peek() {
                 Tok::Star => MathBin::Mul,
                 Tok::Slash => MathBin::Div,
+                Tok::SlashSlash => MathBin::FloorDiv,
                 Tok::Percent => MathBin::Mod,
                 Tok::Math('⊙') => MathBin::Hadamard,
                 Tok::Math('⊗') => MathBin::Kron,
@@ -268,6 +270,7 @@ impl Parser {
     }
 
     fn m_unary(&mut self) -> Result<MathExpr, ParseError> {
+        let _depth = self.enter_parse_frame()?;
         let start = self.span();
         if self.at(&Tok::Minus) {
             self.bump();
@@ -280,7 +283,9 @@ impl Parser {
                 },
             });
         }
-        if self.at(&Tok::Math('√')) || self.at_ident("sqrt") && matches!(self.peek_at(1), Tok::Math(_)) {
+        if self.at(&Tok::Math('√'))
+            || self.at_ident("sqrt") && matches!(self.peek_at(1), Tok::Math(_))
+        {
             // `sqrt(x)` parses as an ordinary call; `√x` as prefix.
             if self.at(&Tok::Math('√')) {
                 self.bump();
@@ -298,6 +303,7 @@ impl Parser {
     }
 
     fn m_pow(&mut self) -> Result<MathExpr, ParseError> {
+        let _depth = self.enter_parse_frame()?;
         let base = self.m_postfix()?;
         if self.at(&Tok::Caret) {
             self.bump();
@@ -329,6 +335,7 @@ impl Parser {
     }
 
     fn m_pow_tail(&mut self, base: MathExpr) -> Result<MathExpr, ParseError> {
+        let _depth = self.enter_parse_frame()?;
         if self.at(&Tok::Caret) {
             self.bump();
             let exp = self.m_unary()?;
@@ -419,6 +426,9 @@ impl Parser {
                 self.bump();
                 Ok(mk(start, MathKind::Int(v)))
             }
+            Tok::BigInt(_) => Err(self.err(
+                "equation integer literal exceeds the current i64 equation domain; use ordinary exact-int code",
+            )),
             Tok::Float(v) => {
                 self.bump();
                 Ok(mk(start, MathKind::Num(v)))
@@ -683,6 +693,27 @@ impl Parser {
                     start.merge(target.span),
                     MathKind::Diff {
                         op: DiffKind::Grad,
+                        target: Box::new(target),
+                    },
+                ));
+            }
+            "jacobian" | "hessian" if matches!(self.peek_at(1), Tok::LParen) => {
+                self.bump();
+                self.bump();
+                let target = self.math_expr()?;
+                if self.eat(&Tok::Comma) {
+                    return Err(self.err(format!("{base} expects exactly one target expression")));
+                }
+                self.expect_tok(&Tok::RParen, "')' closing the differential call")?;
+                let op = if base == "jacobian" {
+                    DiffKind::Jacobian
+                } else {
+                    DiffKind::Hessian
+                };
+                return Ok(mk(
+                    start.merge(self.prev_span()),
+                    MathKind::Diff {
+                        op,
                         target: Box::new(target),
                     },
                 ));

@@ -35,7 +35,7 @@ pub fn list_runs(root: &Path) -> Result<Vec<String>, String> {
     let mut runs = fs::read_dir(dir)
         .map_err(|error| error.to_string())?
         .flatten()
-        .filter(|entry| entry.path().is_dir())
+        .filter(|entry| entry.path().join("state.json").is_file())
         .map(|entry| entry.file_name().to_string_lossy().to_string())
         .collect::<Vec<_>>();
     runs.sort();

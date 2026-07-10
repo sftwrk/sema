@@ -18,7 +18,9 @@ fn proj(src: &str) -> PathBuf {
 
 fn run(src: &str) -> String {
     let root = proj(src);
-    sema_runtime::run_project(&root).map(|o| o.main_result.display()).unwrap_or_else(|e| panic!("{e}"))
+    sema_runtime::run_project(&root)
+        .map(|o| o.main_result.display())
+        .unwrap_or_else(|e| panic!("{e}"))
 }
 
 // --- protocol (§5.12) ------------------------------------------------------
@@ -60,11 +62,21 @@ def main() -> str !{}:\n\
 \x20   return \"done\"\n";
     let root = proj(src);
     sema_runtime::run_project(&root).unwrap();
-    let doc = fs::read_to_string(root.join(".sema/collectors/M.json")).expect("export file written");
+    let doc =
+        fs::read_to_string(root.join(".sema/collectors/M.json")).expect("export file written");
     // ring(3) keeps the last three; set de-duplicates.
-    assert!(doc.contains("\"values\":[3,4,5]"), "loss ring(3): {doc}");
-    assert!(doc.contains("\"values\":[\"a\",\"b\"]"), "label set dedup: {doc}");
-    assert!(doc.contains("\"export\":\"local\""), "export dest recorded: {doc}");
+    assert!(
+        doc.contains("\"values\":[3.0,4.0,5.0]"),
+        "loss ring(3): {doc}"
+    );
+    assert!(
+        doc.contains("\"values\":[\"a\",\"b\"]"),
+        "label set dedup: {doc}"
+    );
+    assert!(
+        doc.contains("\"export\":\"local\""),
+        "export dest recorded: {doc}"
+    );
 }
 
 // --- monitor drift (§5.9) --------------------------------------------------

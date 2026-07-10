@@ -3,10 +3,12 @@
 //! `equation` calls and inline `equation:` blocks, and flows `:=` bindings back
 //! into the runtime scope.
 
+use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use sema_core::math_ast::{EqItem, EqItemKind, EquationDef, MathExpr, MathKind};
-use sema_math::{EvalCtx, ItemOutcome, MathValue};
+use sema_math::{EvalCtx, ItemOutcome, MathError, MathValue, ProofResult, Sym};
 
 use crate::errors::{ExecResult, Flow, RtError};
 use crate::interp::{Ctx, Interp};
@@ -16,6 +18,11 @@ use crate::value::*;
 pub fn to_math(v: &Value) -> Option<MathValue> {
     match v {
         Value::Int(i) => Some(MathValue::Int(*i)),
+        Value::BigInt(value) => Some(MathValue::Sym(Rc::new(Sym::bigint((**value).clone())))),
+        Value::Rational(value) => Some(MathValue::Sym(Rc::new(
+            Sym::rational(value.numer().clone(), value.denom().clone())
+                .expect("runtime rational has a non-zero denominator"),
+        ))),
         Value::Float(f) => Some(MathValue::Num(*f)),
         Value::Bool(b) => Some(MathValue::Bool(*b)),
         Value::Sim(s) => Some(MathValue::Num(*s)),
@@ -38,32 +45,105 @@ pub fn to_math(v: &Value) -> Option<MathValue> {
         // Native tensors bridge to the equation engine as vectors/matrices.
         Value::Tensor(t) => match t.shape.as_slice() {
             [] | [_] => Some(MathValue::Vector(t.data.clone())),
-            [r, c] => Some(MathValue::Matrix { rows: *r, cols: *c, data: t.data.clone() }),
+            [r, c] => Some(MathValue::Matrix {
+                rows: *r,
+                cols: *c,
+                data: t.data.clone(),
+            }),
             _ => None,
         },
         _ => None,
     }
 }
 
-/// Math value -> runtime value. `Approx` unwraps to its inner value (the
-/// provenance is journaled, not carried into the runtime types).
-pub fn from_math(v: MathValue) -> Value {
-    match v {
+/// Math value -> runtime value. Approximation evidence remains a first-class
+/// runtime value; callers must explicitly select `.value` before using it as a
+/// scalar or tensor.
+pub fn from_math(v: MathValue) -> Result<Value, String> {
+    Ok(match v {
         MathValue::Int(i) => Value::Int(i),
         MathValue::Num(n) => Value::Float(n),
         MathValue::Bool(b) => Value::Bool(b),
         // Equation-engine vectors/matrices return as native tensors (§5.32).
-        MathValue::Vector(xs) => crate::tensor::tensor(vec![xs.len()], xs),
-        MathValue::Matrix { rows, cols, data } => crate::tensor::tensor(vec![rows, cols], data),
+        MathValue::Vector(xs) => crate::tensor::try_tensor(vec![xs.len()], xs)
+            .map_err(|error| format!("equation vector result is invalid: {error:?}"))?,
+        MathValue::Matrix { rows, cols, data } => crate::tensor::try_tensor(vec![rows, cols], data)
+            .map_err(|error| format!("equation matrix result is invalid: {error:?}"))?,
         MathValue::List(items) | MathValue::Set(items) => {
-            Value::list(items.into_iter().map(from_math).collect())
+            Value::list(items.into_iter().map(from_math).collect::<Result<_, _>>()?)
         }
-        MathValue::Tuple(items) => Value::tuple(items.into_iter().map(from_math).collect()),
-        MathValue::Approx { value, .. } => from_math(*value),
-        // Symbolic results cross the boundary as their rendered form (§5.31).
-        MathValue::Sym(_) => Value::str(v.display()),
+        MathValue::Tuple(items) => {
+            Value::tuple(items.into_iter().map(from_math).collect::<Result<_, _>>()?)
+        }
+        MathValue::Approx {
+            value,
+            residual,
+            converged,
+            method,
+            iterations,
+        } => {
+            let fields = BTreeMap::from([
+                ("value".into(), from_math(*value)?),
+                ("residual".into(), Value::Float(residual)),
+                ("converged".into(), Value::Bool(converged)),
+                ("method".into(), Value::str(method)),
+                ("iterations".into(), Value::Int(i64::from(iterations))),
+            ]);
+            Value::Struct(Rc::new(StructVal {
+                ty: "Approx".into(),
+                fields: RefCell::new(fields),
+            }))
+        }
+        MathValue::Proof(result) => proof_value(result),
+        MathValue::Sym(value) => match &*value {
+            Sym::Exact(exact) => Value::rational_value(exact.clone()).map_err(|error| {
+                format!("equation exact result exceeds runtime limits: {error}")
+            })?,
+            Sym::Approx(value) if value.is_finite() => Value::Float(*value),
+            Sym::Approx(_) => {
+                return Err("equation produced a non-finite approximate result".into())
+            }
+            _ => Value::str(value.render()),
+        },
         MathValue::Func(_) => Value::None,
+    })
+}
+
+fn proof_value(result: ProofResult) -> Value {
+    let mut fields = BTreeMap::from([
+        ("accepted".into(), Value::Bool(false)),
+        ("proof_ref".into(), Value::None),
+        ("certificate".into(), Value::None),
+        ("counterexample".into(), Value::None),
+        ("reason".into(), Value::None),
+    ]);
+    match result {
+        ProofResult::Proved {
+            proof_ref,
+            certificate,
+        } => {
+            fields.insert("status".into(), Value::str("proved"));
+            fields.insert("accepted".into(), Value::Bool(true));
+            fields.insert("proof_ref".into(), Value::str(proof_ref));
+            fields.insert("certificate".into(), Value::str(certificate.render()));
+        }
+        ProofResult::Disproved { counterexample } => {
+            fields.insert("status".into(), Value::str("disproved"));
+            let values = counterexample
+                .into_iter()
+                .map(|(name, value)| (name, Value::Int(value)))
+                .collect();
+            fields.insert("counterexample".into(), Value::dict(values));
+        }
+        ProofResult::Unknown { reason } => {
+            fields.insert("status".into(), Value::str("unknown"));
+            fields.insert("reason".into(), Value::str(reason));
+        }
     }
+    Value::Struct(Rc::new(StructVal {
+        ty: "ProofResult".into(),
+        fields: RefCell::new(fields),
+    }))
 }
 
 impl Interp {
@@ -77,19 +157,71 @@ impl Interp {
     }
 
     /// Call an `equation` as a function (Value::Equation call site).
-    pub fn call_equation(&mut self, def: &Rc<EquationDef>, args: Vec<Value>, span: sema_core::span::Span) -> ExecResult<Value> {
-        let ctx = &self.ctx(&self.pkg.clone());
-        let _ = ctx;
-        let margs: Vec<MathValue> = args
-            .iter()
-            .map(to_math)
-            .collect::<Option<_>>()
-            .ok_or_else(|| Flow::Error(RtError::new("TypeError", "equation arguments must be numeric (scalars, vectors, matrices)")))?;
+    pub fn call_equation(
+        &mut self,
+        def: &Rc<EquationDef>,
+        args: Vec<Value>,
+        span: sema_core::span::Span,
+    ) -> ExecResult<Value> {
+        let args = args
+            .into_iter()
+            .enumerate()
+            .map(
+                |(index, value)| match def.params.get(index).and_then(|param| param.ty.as_ref()) {
+                    Some(ty) if crate::calls::is_exact_rational_annotation(ty) => {
+                        crate::calls::coerce_exact_rational(value).map_err(|reason| {
+                            Flow::Error(RtError::new(
+                                "TypeError",
+                                format!(
+                                    "argument '{}' for equation {}() requires rational: {reason}",
+                                    def.params[index].name, def.name
+                                ),
+                            ))
+                        })
+                    }
+                    _ => Ok(value),
+                },
+            )
+            .collect::<ExecResult<Vec<_>>>()?;
+        let margs: Vec<MathValue> =
+            args.iter()
+                .map(to_math)
+                .collect::<Option<_>>()
+                .ok_or_else(|| {
+                    Flow::Error(RtError::new(
+                        "TypeError",
+                        "equation arguments must be numeric (scalars, vectors, matrices)",
+                    ))
+                })?;
         let mut mctx = self.math_ctx();
-        self.journal.record("equation.call", &[("fn", def.name.clone())]);
+        self.journal
+            .record("equation.call", &[("fn", def.name.clone())]);
         match mctx.call(&def.name, margs) {
-            Ok(v) => Ok(from_math(v)),
-            Err(e) => Err(Flow::Error(RtError::new("MathError", format!("{e} [{}]", self.locate(&self.pkg, span))))),
+            Ok(v) => {
+                let value = from_math(v)
+                    .map_err(|error| Flow::Error(RtError::new("ResourceLimit", error)))?;
+                match def.ret.as_ref() {
+                    Some(ty) if crate::calls::is_exact_rational_annotation(ty) => {
+                        crate::calls::coerce_exact_rational(value).map_err(|reason| {
+                            Flow::Error(RtError::new(
+                                "TypeError",
+                                format!(
+                                    "equation {}() declared return type rational: {reason}",
+                                    def.name
+                                ),
+                            ))
+                        })
+                    }
+                    _ => Ok(value),
+                }
+            }
+            Err(MathError::ResourceLimit { msg }) => {
+                Err(Flow::Error(RtError::new("ResourceLimit", msg)))
+            }
+            Err(e) => Err(Flow::Error(RtError::new(
+                "MathError",
+                format!("{e} [{}]", self.locate(&self.pkg, span)),
+            ))),
         }
     }
 
@@ -118,11 +250,14 @@ impl Interp {
             if let ItemOutcome::Bound(name, val) = outcome {
                 // `name := expr` flows outward into the runtime scope.
                 if !matches!(val, MathValue::Bool(_)) || name_is_value_binding(it) {
-                    ctx.env.set(&name, from_math(val));
+                    let value = from_math(val)
+                        .map_err(|error| Flow::Error(RtError::new("ResourceLimit", error)))?;
+                    ctx.env.set(&name, value);
                 }
             }
         }
-        self.journal.record("equation.block", &[("bindings", names.join(","))]);
+        self.journal
+            .record("equation.block", &[("bindings", names.join(","))]);
         Ok(())
     }
 }
@@ -155,7 +290,9 @@ fn collect_expr_names(e: &MathExpr, out: &mut Vec<String>) {
             collect_expr_names(left, out);
             collect_expr_names(right, out);
         }
-        MathKind::Abs(x) | MathKind::Transpose(x) | MathKind::Factorial(x) => collect_expr_names(x, out),
+        MathKind::Abs(x) | MathKind::Transpose(x) | MathKind::Factorial(x) => {
+            collect_expr_names(x, out)
+        }
         MathKind::Norm { expr, .. } => collect_expr_names(expr, out),
         MathKind::Inner(a, b) => {
             collect_expr_names(a, out);
@@ -193,7 +330,12 @@ fn collect_expr_names(e: &MathExpr, out: &mut Vec<String>) {
             collect_expr_names(to, out);
             collect_expr_names(body, out);
         }
-        MathKind::Opt { binder, body, constraints, .. } => {
+        MathKind::Opt {
+            binder,
+            body,
+            constraints,
+            ..
+        } => {
             if let Some(b) = binder {
                 collect_expr_names(&b.domain, out);
             }
@@ -210,4 +352,3 @@ fn collect_expr_names(e: &MathExpr, out: &mut Vec<String>) {
         _ => {}
     }
 }
-

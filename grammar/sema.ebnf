@@ -201,7 +201,7 @@ sem_op          = "~<" | "~>" | "~<=" | "~>=" | "~!="               (* ordering 
 sem_unop        = "~" "not" expr ;                                  (* semantic negation *)
 logic_op        = expr ( "and" | "or" | "xor" ) expr | "not" expr ; (* strict boolean *)
 bit_op          = expr ( "&" | "|" | "^" | "<<" | ">>" ) expr | "bitnot" expr ;
-arith_op        = expr ( "+" | "-" | "*" | "/" | "%" ) expr        (* §5.29 *)
+arith_op        = expr ( "+" | "-" | "*" | "/" | "//" | "%" ) expr (* §5.29 *)
                 | expr "**" expr ;                                  (* power, right-assoc, tighter than * *)
 semantics_pred  = "semantics" "(" STRING { "," expr } [ "," kwargs ] ")" ;
 (* `~` is the semantic sigil: `xs ~[q]`, `a ~< b`, `a ~+ b`, `a ~in b`, `a ~and

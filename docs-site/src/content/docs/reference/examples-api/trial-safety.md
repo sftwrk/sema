@@ -2,7 +2,7 @@
 title: "trial-safety"
 description: "Clinical-trial safety triage — contracts + semantics() guards over sensitive decisions."
 sidebar:
-  order: 24
+  order: 27
 ---
 
 > Clinical-trial safety triage — contracts + semantics() guards over sensitive decisions.

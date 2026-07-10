@@ -11,7 +11,7 @@ a toolchain artifact; the tree-sitter grammar and the constrained-decoding GBNF 
 co-maintained with a CI drift check against it — single-sourcing is not a commitment,
 TOOLCHAIN.md D8 — [12 §8](./research/12-syntax-dx.md)). Soft keywords marked `?`.
 
-```ebnf
+```text
 file            = { statement } ;
 statement       = import_stmt | ported_import | native_import | def | ported_def
                 | agent_decl | circuit_decl
@@ -148,9 +148,9 @@ config_item     = "source" config_source NEWLINE
 config_field    = IDENT ":" ( config_leaf | config_block ) ;
 config_leaf     = type [ "=" expr ] [ "sem" STRING ] [ "where" expr ] NEWLINE ;
 config_block    = NEWLINE INDENT { config_item } DEDENT ;
-config_source   = ( "yaml" | "json" | "toml" ) expr [ "optional" ]
+config_source   = ( ( "yaml" | "json" | "toml" ) expr [ "optional" ]
                 | "env" "prefix" STRING
-                | "cli" expr ;
+                | "cli" expr ) [ "as" IDENT ] ;
 
 container_decl  = "container" IDENT ":" NEWLINE INDENT { container_item } DEDENT ;
 container_item  = "args" IDENT NEWLINE
@@ -215,7 +215,7 @@ sem_op          = "~<" | "~>" | "~<=" | "~>=" | "~!="               (* ordering 
 sem_unop        = "~" "not" expr ;                                  (* semantic negation *)
 logic_op        = expr ( "and" | "or" | "xor" ) expr | "not" expr ; (* strict boolean *)
 bit_op          = expr ( "&" | "|" | "^" | "<<" | ">>" ) expr | "bitnot" expr ;
-arith_op        = expr ( "+" | "-" | "*" | "/" | "%" ) expr        (* §5.29 *)
+arith_op        = expr ( "+" | "-" | "*" | "/" | "//" | "%" ) expr (* §5.29 *)
                 | expr "**" expr ;                                  (* power, right-assoc, tighter than * *)
 semantics_pred  = "semantics" "(" STRING { "," expr } [ "," kwargs ] ")" ;
 (* `~` is the semantic sigil: `xs ~[q]`, `a ~< b`, `a ~+ b`, `a ~in b`, `a ~and

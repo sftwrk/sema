@@ -1,0 +1,28 @@
+"""Fixed deterministic workload for the runtime tracing overhead gate.
+
+Each iteration performs bounded integer work and crosses one structured
+observation boundary. Journal-off runs still evaluate the same arguments;
+audit runs also serialize, hash-chain, and append each event through a bounded
+buffer that is flushed at lifecycle boundaries and finalization.
+"""
+
+assure silver
+
+def mix(state: int, index: int) -> int !{}:
+    return (state * 31 + index * 17 + index // 3) % 1000003
+
+def kernel(iterations: int) -> int !{observe.record}:
+    mut state = 7
+    for index in range(iterations):
+        state = mix(state, index)
+        observe.record("kernel.step", index=index, state=state)
+    return state
+
+test "integer kernel remains deterministic":
+    check mix(7, 0) == 217
+    check mix(217, 1) == 6744
+
+def main() -> int !{observe.record}:
+    result = kernel(12000)
+    require result == 197888
+    return result

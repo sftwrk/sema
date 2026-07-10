@@ -117,7 +117,13 @@ fn compact(digest: &str, budget: usize) -> String {
 }
 
 /// Fold one window into the running digest, compacting when over budget.
-fn fold_step(digest: &mut String, window: &str, budget: usize, n: &mut usize, compactions: &mut usize) {
+fn fold_step(
+    digest: &mut String,
+    window: &str,
+    budget: usize,
+    n: &mut usize,
+    compactions: &mut usize,
+) {
     let note = first_sentence(window);
     if !digest.is_empty() {
         digest.push(' ');
@@ -131,7 +137,11 @@ fn fold_step(digest: &mut String, window: &str, budget: usize, n: &mut usize, co
 }
 
 /// Fold a lazy stream of words into a bounded digest — O(window + budget) memory.
-fn fold_words<'a>(words: impl Iterator<Item = &'a str>, window: usize, budget: usize) -> (String, usize, usize) {
+fn fold_words<'a>(
+    words: impl Iterator<Item = &'a str>,
+    window: usize,
+    budget: usize,
+) -> (String, usize, usize) {
     let win_chars = window.saturating_mul(4).max(16);
     let mut digest = String::new();
     let mut win = String::new();
@@ -154,7 +164,11 @@ fn fold_words<'a>(words: impl Iterator<Item = &'a str>, window: usize, budget: u
 
 /// Fold a line-buffered reader (a file) into a bounded digest — constant memory
 /// even for input larger than RAM: only a line + window + digest are ever live.
-fn fold_lines<R: std::io::BufRead>(reader: R, window: usize, budget: usize) -> (String, usize, usize) {
+fn fold_lines<R: std::io::BufRead>(
+    reader: R,
+    window: usize,
+    budget: usize,
+) -> (String, usize, usize) {
     let win_chars = window.saturating_mul(4).max(16);
     let mut digest = String::new();
     let mut win = String::new();
@@ -199,11 +213,24 @@ impl Interp {
         kwargs: Vec<(String, Value)>,
         span: Span,
     ) -> ExecResult<Value> {
-        let kw = |name: &str| kwargs.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone());
+        let kw = |name: &str| {
+            kwargs
+                .iter()
+                .find(|(k, _)| k == name)
+                .map(|(_, v)| v.clone())
+        };
         // Sizes are clamped to a sane range: a NaN/negative/absurd estimate can't
         // overflow arithmetic or wedge the loop (§5.40 robustness).
-        let kw_size = |name: &str, default: usize| clamp_size(kw(name).and_then(|v| v.as_f64()).filter(|f| f.is_finite()).map(|f| f as usize).unwrap_or(default));
-        let text = args.first().map(|v| v.display()).unwrap_or_default();
+        let kw_size = |name: &str, default: usize| {
+            clamp_size(
+                kw(name)
+                    .and_then(|v| v.as_f64())
+                    .filter(|f| f.is_finite())
+                    .map(|f| f as usize)
+                    .unwrap_or(default),
+            )
+        };
+        let text = args.first().map(Value::text).unwrap_or_default();
         // Defaults come from `sema.toml` (§5.38); an explicit kwarg overrides.
         let def_window = clamp_size(self.config.stream_window);
         let def_budget = clamp_size(self.config.stream_budget);
@@ -225,7 +252,12 @@ impl Interp {
                         Ok(Value::str(digest))
                     }
                     Err(_) => {
-                        self.degrade(ctx, span, "stream.fold.panic", "fold recovered from an internal panic; returning a safe truncation")?;
+                        self.degrade(
+                            ctx,
+                            span,
+                            "stream.fold.panic",
+                            "fold recovered from an internal panic; returning a safe truncation",
+                        )?;
                         Ok(Value::str(truncate_chars(&text, budget.saturating_mul(4))))
                     }
                 }
@@ -238,10 +270,14 @@ impl Interp {
                 let path = self.root.join(&text);
                 let file = match std::fs::File::open(&path) {
                     Ok(f) => f,
-                    Err(e) => return self.err_at(ctx, span, "IoError", &format!("open {text}: {e}")),
+                    Err(e) => {
+                        return self.err_at(ctx, span, "IoError", &format!("open {text}: {e}"))
+                    }
                 };
                 let reader = std::io::BufReader::new(file);
-                let folded = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| fold_lines(reader, window, budget)));
+                let folded = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    fold_lines(reader, window, budget)
+                }));
                 match folded {
                     Ok((digest, n, compactions)) => {
                         self.record_fold(n, compactions, &digest, budget);
@@ -264,7 +300,12 @@ impl Interp {
                     match self.call_value(ctx, &f, vec![Value::str(w)], Vec::new(), span) {
                         Ok(r) => out.push(r),
                         Err(crate::errors::Flow::Error(e)) => {
-                            self.degrade(ctx, span, "stream.map.window", &format!("window {i} failed: {}: {}", e.kind(), e.message()))?;
+                            self.degrade(
+                                ctx,
+                                span,
+                                "stream.map.window",
+                                &format!("window {i} failed: {}: {}", e.kind(), e.message()),
+                            )?;
                             out.push(Value::None);
                         }
                         Err(other) => return Err(other),
@@ -274,7 +315,11 @@ impl Interp {
             }
             "search" => {
                 // stream.search(text, query, window=, k=): top-k windows by cosine.
-                let query = args.get(1).map(|v| v.display()).or_else(|| kw("query").map(|v| v.display())).unwrap_or_default();
+                let query = args
+                    .get(1)
+                    .map(Value::text)
+                    .or_else(|| kw("query").map(|v| v.text()))
+                    .unwrap_or_default();
                 let window = kw_size("window", 500);
                 let k = kw_size("k", kw_size("top_k", 5));
                 let qv = self.engine.embed(&query);
@@ -286,13 +331,22 @@ impl Interp {
                     })
                     .collect();
                 scored.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
-                let out: Vec<Value> = scored.into_iter().take(k).map(|(_, w)| Value::str(w)).collect();
+                let out: Vec<Value> = scored
+                    .into_iter()
+                    .take(k)
+                    .map(|(_, w)| Value::str(w))
+                    .collect();
                 Ok(Value::list(out))
             }
             "windows" => {
                 // stream.windows(text, window=): the raw chunking, for inspection.
                 let window = kw_size("window", def_window);
-                Ok(Value::list(chunk_text(&text, window).into_iter().map(Value::str).collect()))
+                Ok(Value::list(
+                    chunk_text(&text, window)
+                        .into_iter()
+                        .map(Value::str)
+                        .collect(),
+                ))
             }
             _ => self.err_at(ctx, span, "NameError", &format!("unknown stream.{op}")),
         }
@@ -348,6 +402,10 @@ mod tests {
         let (digest, n, compactions) = fold_words(text.split_whitespace(), 100, 50);
         assert!(n > 100, "expected many windows, got {n}");
         assert!(compactions > 0, "expected compaction to trigger");
-        assert!(est_tokens(&digest) <= 60, "digest {} tokens exceeds budget", est_tokens(&digest));
+        assert!(
+            est_tokens(&digest) <= 60,
+            "digest {} tokens exceeds budget",
+            est_tokens(&digest)
+        );
     }
 }

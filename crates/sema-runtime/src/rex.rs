@@ -8,9 +8,19 @@
 enum Node {
     Lit(char),
     Any,
-    Class { items: Vec<ClassItem>, neg: bool },
-    Group { name: Option<(String, Conv)>, nodes: Vec<Node> },
-    Repeat { node: Box<Node>, min: usize, max: usize },
+    Class {
+        items: Vec<ClassItem>,
+        neg: bool,
+    },
+    Group {
+        name: Option<(String, Conv)>,
+        nodes: Vec<Node>,
+    },
+    Repeat {
+        node: Box<Node>,
+        min: usize,
+        max: usize,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -57,14 +67,22 @@ pub fn compile(pattern: &str) -> Result<Regex, String> {
     if ni != end {
         return Err(format!("unexpected ')' at {ni}"));
     }
-    Ok(Regex { nodes, anchored_start, anchored_end })
+    Ok(Regex {
+        nodes,
+        anchored_start,
+        anchored_end,
+    })
 }
 
 fn ends_with_escape(chars: &[char]) -> bool {
     chars.len() >= 2 && chars[chars.len() - 2] == '\\'
 }
 
-fn parse_seq(chars: &[char], mut i: usize, until: Option<char>) -> Result<(Vec<Node>, usize), String> {
+fn parse_seq(
+    chars: &[char],
+    mut i: usize,
+    until: Option<char>,
+) -> Result<(Vec<Node>, usize), String> {
     let mut nodes = Vec::new();
     while i < chars.len() {
         let c = chars[i];
@@ -101,15 +119,27 @@ fn parse_seq(chars: &[char], mut i: usize, until: Option<char>) -> Result<(Vec<N
             match chars[i] {
                 '+' => {
                     i += 1;
-                    Node::Repeat { node: Box::new(node), min: 1, max: usize::MAX }
+                    Node::Repeat {
+                        node: Box::new(node),
+                        min: 1,
+                        max: usize::MAX,
+                    }
                 }
                 '*' => {
                     i += 1;
-                    Node::Repeat { node: Box::new(node), min: 0, max: usize::MAX }
+                    Node::Repeat {
+                        node: Box::new(node),
+                        min: 0,
+                        max: usize::MAX,
+                    }
                 }
                 '?' => {
                     i += 1;
-                    Node::Repeat { node: Box::new(node), min: 0, max: 1 }
+                    Node::Repeat {
+                        node: Box::new(node),
+                        min: 0,
+                        max: 1,
+                    }
                 }
                 '{' => {
                     let close = chars[i..]
@@ -131,7 +161,11 @@ fn parse_seq(chars: &[char], mut i: usize, until: Option<char>) -> Result<(Vec<N
                         let n = body.trim().parse::<usize>().map_err(|e| e.to_string())?;
                         (n, n)
                     };
-                    Node::Repeat { node: Box::new(node), min, max }
+                    Node::Repeat {
+                        node: Box::new(node),
+                        min,
+                        max,
+                    }
                 }
                 _ => node,
             }
@@ -150,7 +184,9 @@ fn parse_group(chars: &[char], i: usize) -> Result<(Node, usize), String> {
     // chars[i] == '('
     let mut j = i + 1;
     let mut name = None;
-    if chars.get(j) == Some(&'?') && chars.get(j + 1) == Some(&'P') && chars.get(j + 2) == Some(&'<')
+    if chars.get(j) == Some(&'?')
+        && chars.get(j + 1) == Some(&'P')
+        && chars.get(j + 2) == Some(&'<')
     {
         let close = chars[j..]
             .iter()
@@ -209,9 +245,18 @@ fn parse_class(chars: &[char], i: usize) -> Result<(Node, usize), String> {
 
 fn escape_node(c: char) -> Node {
     match c {
-        'd' => Node::Class { items: vec![ClassItem::Digit], neg: false },
-        'w' => Node::Class { items: vec![ClassItem::Word], neg: false },
-        's' => Node::Class { items: vec![ClassItem::Space], neg: false },
+        'd' => Node::Class {
+            items: vec![ClassItem::Digit],
+            neg: false,
+        },
+        'w' => Node::Class {
+            items: vec![ClassItem::Word],
+            neg: false,
+        },
+        's' => Node::Class {
+            items: vec![ClassItem::Space],
+            neg: false,
+        },
         other => Node::Lit(other),
     }
 }
@@ -241,14 +286,13 @@ impl Regex {
             let mut caps = Vec::new();
             let anchored_end = self.anchored_end;
             let n = chars.len();
-            let done =
-                m_seq(&self.nodes, &chars, start, &mut caps, &|pos, _| {
-                    if !anchored_end || pos == n {
-                        Some(pos)
-                    } else {
-                        None
-                    }
-                });
+            let done = m_seq(&self.nodes, &chars, start, &mut caps, &|pos, _| {
+                if !anchored_end || pos == n {
+                    Some(pos)
+                } else {
+                    None
+                }
+            });
             if done.is_some() {
                 return Some(caps);
             }
@@ -261,14 +305,28 @@ impl Regex {
 /// whether the remainder of the pattern accepts from `pos`.
 type Cont<'a> = dyn Fn(usize, &mut Vec<Capture>) -> Option<usize> + 'a;
 
-fn m_seq(nodes: &[Node], text: &[char], pos: usize, caps: &mut Vec<Capture>, cont: &Cont) -> Option<usize> {
+fn m_seq(
+    nodes: &[Node],
+    text: &[char],
+    pos: usize,
+    caps: &mut Vec<Capture>,
+    cont: &Cont,
+) -> Option<usize> {
     let Some((first, rest)) = nodes.split_first() else {
         return cont(pos, caps);
     };
-    m_node(first, text, pos, caps, &|p, c| m_seq(rest, text, p, c, cont))
+    m_node(first, text, pos, caps, &|p, c| {
+        m_seq(rest, text, p, c, cont)
+    })
 }
 
-fn m_node(node: &Node, text: &[char], pos: usize, caps: &mut Vec<Capture>, cont: &Cont) -> Option<usize> {
+fn m_node(
+    node: &Node,
+    text: &[char],
+    pos: usize,
+    caps: &mut Vec<Capture>,
+    cont: &Cont,
+) -> Option<usize> {
     match node {
         Node::Lit(c) => {
             if text.get(pos) == Some(c) {
@@ -313,7 +371,16 @@ fn m_node(node: &Node, text: &[char], pos: usize, caps: &mut Vec<Capture>, cont:
 }
 
 #[allow(clippy::too_many_arguments)]
-fn m_repeat(node: &Node, min: usize, max: usize, done: usize, text: &[char], pos: usize, caps: &mut Vec<Capture>, cont: &Cont) -> Option<usize> {
+fn m_repeat(
+    node: &Node,
+    min: usize,
+    max: usize,
+    done: usize,
+    text: &[char],
+    pos: usize,
+    caps: &mut Vec<Capture>,
+    cont: &Cont,
+) -> Option<usize> {
     // Greedy: try one more repetition first (guarding zero-width loops),
     // then fall back to stopping here once `min` is satisfied.
     if done < max {

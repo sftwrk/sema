@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="dark">
+    <title>Sema Run Inspector</title>
+    <link rel="stylesheet" href="styles.css">
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">S</span>
+        <div><strong>Sema</strong><span>Run Inspector</span></div>
+      </div>
+      <div class="live-pill"><span id="live-dot"></span><span id="live-label">Connecting</span></div>
+    </header>
+
+    <main>
+      <section class="hero panel">
+        <div>
+          <p class="eyebrow">READ-ONLY TRACE · MVP</p>
+          <h1 id="project-name">Loading run…</h1>
+          <p id="run-subtitle" class="muted">Validating the local run manifest and event stream.</p>
+        </div>
+        <div class="hero-status">
+          <div id="integrity-badge" class="integrity-badge pending">Integrity contract pending</div>
+          <div id="retention-note" class="limit-note">Client retains 5,000 events / 16 MiB estimated · table renders 300</div>
+        </div>
+      </section>
+
+      <section class="stats" aria-label="Run summary">
+        <article><span>Events observed</span><strong id="stat-events">0</strong><small id="stat-retained">0 retained</small></article>
+        <article><span>Observed duration</span><strong id="stat-duration">0 ms</strong><small>wall-clock span</small></article>
+        <article><span>Errors</span><strong id="stat-errors">0</strong><small>error-like events</small></article>
+        <article><span>Effects</span><strong id="stat-effects">0</strong><small>effect-bearing events</small></article>
+        <article><span>Decisions</span><strong id="stat-decisions">0</strong><small>governed decisions</small></article>
+      </section>
+
+      <section class="workspace-grid">
+        <article class="panel hierarchy-panel">
+          <div class="panel-heading"><div><p class="eyebrow">RUN CONTEXT</p><h2>Hierarchy</h2></div></div>
+          <div id="run-hierarchy" class="hierarchy"></div>
+          <dl id="manifest-facts" class="facts"></dl>
+        </article>
+
+        <article class="panel graph-panel">
+          <div class="panel-heading">
+            <div><p class="eyebrow">AGGREGATE VIEW</p><h2>Transition graph</h2></div>
+            <span class="muted">Top 14 retained kinds</span>
+          </div>
+          <svg id="transition-graph" role="img" aria-label="Aggregate event-kind transition graph" viewBox="0 0 900 390"></svg>
+        </article>
+      </section>
+
+      <section class="panel timeline-panel">
+        <div class="panel-heading">
+          <div><p class="eyebrow">EXECUTION</p><h2>Timeline</h2></div>
+          <span id="timeline-note" class="muted">Waiting for events</span>
+        </div>
+        <div class="svg-scroll"><svg id="timeline" role="img" aria-label="Event timeline" viewBox="0 0 1000 280"></svg></div>
+      </section>
+
+      <section class="insight-grid" aria-label="Verification and introspection">
+        <article class="panel insight-panel">
+          <div class="panel-heading"><div><p class="eyebrow">CONTROL</p><h2>Policy &amp; budgets</h2></div><span class="muted">No inferred authority</span></div>
+          <div id="policy-facts" class="insight-facts"></div>
+        </article>
+        <article class="panel insight-panel">
+          <div class="panel-heading"><div><p class="eyebrow">TRUST</p><h2>Evidence health</h2></div><span class="muted">Visible unknowns</span></div>
+          <div id="evidence-facts" class="insight-facts"></div>
+        </article>
+        <article class="panel insight-panel">
+          <div class="panel-heading"><div><p class="eyebrow">RUNTIME</p><h2>Performance</h2></div><span class="muted">Retained window</span></div>
+          <div id="performance-facts" class="insight-facts"></div>
+        </article>
+        <article class="panel insight-panel">
+          <div class="panel-heading"><div><p class="eyebrow">PROGRAM</p><h2>Source snapshot</h2></div><span class="muted">Immutable only</span></div>
+          <div id="source-facts" class="insight-facts"></div>
+        </article>
+      </section>
+
+      <section class="panel source-panel" aria-labelledby="source-browser-title">
+        <div class="panel-heading source-heading">
+          <div><p class="eyebrow">PROGRAM EVIDENCE</p><h2 id="source-browser-title">Source &amp; declaration browser</h2></div>
+          <label class="source-selector"><span>Module snapshot</span><select id="source-select" disabled><option>No immutable sources</option></select></label>
+        </div>
+        <div id="source-status" class="source-status pending" role="status" aria-live="polite">Waiting for the run manifest.</div>
+        <div id="source-browser" class="source-layout" hidden>
+          <aside class="source-sidebar">
+            <div id="source-browser-facts" class="source-browser-facts"></div>
+            <div class="source-list-heading"><strong>Declaration / AST summary</strong><span id="declaration-count-label">No module selected</span></div>
+            <div id="declaration-list" class="declaration-list"></div>
+          </aside>
+          <div class="source-code-pane">
+            <div class="source-code-title"><strong id="source-code-label">No module selected</strong><span id="source-code-meta"></span></div>
+            <pre id="source-code" tabindex="0">No verified source text is available.</pre>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel events-panel">
+        <div class="panel-heading events-heading">
+          <div><p class="eyebrow">RAW PROVENANCE</p><h2>Events</h2></div>
+          <div class="filters">
+            <label><span class="sr-only">Filter event kind</span><select id="kind-filter"><option value="">All kinds</option></select></label>
+            <label class="search"><span aria-hidden="true">⌕</span><input id="search" type="search" placeholder="Search retained events" autocomplete="off"></label>
+          </div>
+        </div>
+        <div class="event-layout">
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Seq</th><th>Time</th><th>Kind</th><th>Outcome / summary</th></tr></thead>
+              <tbody id="event-rows"></tbody>
+            </table>
+            <div id="table-note" class="table-note">No events received.</div>
+          </div>
+          <aside class="detail">
+            <div class="detail-title"><span>Selected event</span><strong id="detail-seq">—</strong></div>
+            <pre id="event-detail">Select an event to inspect its complete retained JSON record.</pre>
+          </aside>
+        </div>
+      </section>
+
+      <div id="notice" class="notice" role="status" aria-live="polite"></div>
+    </main>
+    <script type="module" src="app.js"></script>
+  </body>
+</html>

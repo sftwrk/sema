@@ -1,6 +1,11 @@
 # Sema — Phased Roadmap
 
-> **Status:** phase plan, research-and-design phase (no implementation). This is the BRIEF §8.3 deliverable:
+> **Status (2026-07-10): historical design-phase roadmap.** Substantial language,
+> runtime, tooling, governance, agent/circuit, math, and interop implementation now
+> exists; this document no longer describes current implementation status. The
+> active ship contract and evidence gates are
+> [PRODUCTION-READINESS.md](./PRODUCTION-READINESS.md); implementation truth is
+> [impl/STATUS.md](../impl/STATUS.md). This roadmap remains the BRIEF §8.3 design deliverable:
 > *"what feature-completeness means per phase, how the runtime itself is tested, minimal requirements vs. future improvements, negatives/risks of each choice."*
 > Requirements baseline: [BRIEF.md](./BRIEF.md). Normative amendments are tracked in [OPEN-QUESTIONS.md](./OPEN-QUESTIONS.md).
 > This document consolidates and rules on the phase material scattered across the design set:

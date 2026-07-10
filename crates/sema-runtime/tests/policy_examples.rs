@@ -26,7 +26,10 @@ fn consistent_deny_example_loads() {
 fn contradictory_deny_example_errors() {
     // Policy allows model.invoke, but a deny-example claims it is denied — caught.
     let err = run("policy P:\n    allow:\n        model.invoke\n    examples:\n        deny:\n            model.invoke(\"x\")\n\ndef main() -> None !{}:\n    pass\n").unwrap_err();
-    assert!(err.contains("example claims `deny") && err.contains("model.invoke"), "{err}");
+    assert!(
+        err.contains("example claims `deny") && err.contains("model.invoke"),
+        "{err}"
+    );
 }
 
 #[test]

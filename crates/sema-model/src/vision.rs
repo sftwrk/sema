@@ -21,12 +21,18 @@ pub struct LocalCaptioner {
 impl LocalCaptioner {
     pub fn load(repo_id: &str) -> Result<LocalCaptioner> {
         let (device, device_kind) = crate::best_device();
-        let tokenizer = Tokenizer::from_file(crate::hf_file(repo_id, "tokenizer.json")?).map_err(|e| anyhow::anyhow!("tokenizer: {e}"))?;
+        let tokenizer = Tokenizer::from_file(crate::hf_file(repo_id, "tokenizer.json")?)
+            .map_err(|e| anyhow::anyhow!("tokenizer: {e}"))?;
         let weights = crate::hf_file(repo_id, "model.safetensors").context("model.safetensors")?;
         let vb = unsafe { VarBuilder::from_mmaped_safetensors(&[weights], DType::F32, &device)? };
         let config = blip::Config::image_captioning_large();
         let model = blip::BlipForConditionalGeneration::new(&config, vb)?;
-        Ok(LocalCaptioner { model, tokenizer, device, device_kind })
+        Ok(LocalCaptioner {
+            model,
+            tokenizer,
+            device,
+            device_kind,
+        })
     }
 
     pub fn caption(&mut self, image_path: &str) -> Result<String> {
@@ -47,7 +53,10 @@ impl LocalCaptioner {
             }
             tokens.push(next);
         }
-        let text = self.tokenizer.decode(&tokens[1..], true).map_err(|e| anyhow::anyhow!("decode: {e}"))?;
+        let text = self
+            .tokenizer
+            .decode(&tokens[1..], true)
+            .map_err(|e| anyhow::anyhow!("decode: {e}"))?;
         Ok(text.trim().to_string())
     }
 }

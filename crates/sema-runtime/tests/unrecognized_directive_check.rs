@@ -23,7 +23,10 @@ fn warnings(name: &str, src: &str) -> Vec<String> {
 #[test]
 fn typo_of_a_contract_keyword_is_flagged() {
     // `esnure false` parses as an inert directive and silently does nothing.
-    let w = warnings("chk_typo", "def f() -> int !{}:\n    esnure false\n    return 1\n");
+    let w = warnings(
+        "chk_typo",
+        "def f() -> int !{}:\n    esnure false\n    return 1\n",
+    );
     assert_eq!(w.len(), 1, "{w:?}");
     assert!(w[0].contains("esnure"), "{w:?}");
 }
@@ -31,7 +34,10 @@ fn typo_of_a_contract_keyword_is_flagged() {
 #[test]
 fn misplaced_suite_clause_is_flagged() {
     // `allow:` is policy-only; in a def body it has no effect.
-    let w = warnings("chk_misplaced", "def g() -> None !{}:\n    allow:\n        model.invoke\n");
+    let w = warnings(
+        "chk_misplaced",
+        "def g() -> None !{}:\n    allow:\n        model.invoke\n",
+    );
     assert_eq!(w.len(), 1, "{w:?}");
     assert!(w[0].contains("allow"), "{w:?}");
 }

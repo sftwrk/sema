@@ -19,6 +19,7 @@ use std::rc::Rc;
 
 use sema_core::span::Span;
 
+use crate::dict::DictVal;
 use crate::errors::ExecResult;
 use crate::interp::{Ctx, Interp};
 use crate::value::{ModelVal, Value};
@@ -31,11 +32,13 @@ fn parse_skill(source: &str, text: &str) -> Value {
     for (k, v) in front {
         map.insert(k, Value::str(v));
     }
-    map.entry("name".into()).or_insert_with(|| Value::str(default_name(source)));
-    map.entry("description".into()).or_insert_with(|| Value::str(String::new()));
+    map.entry("name".into())
+        .or_insert_with(|| Value::str(default_name(source)));
+    map.entry("description".into())
+        .or_insert_with(|| Value::str(String::new()));
     map.insert("instructions".into(), Value::str(body.trim().to_string()));
     map.insert("source".into(), Value::str(source.to_string()));
-    Value::Dict(Rc::new(RefCell::new(map)))
+    Value::dict(map)
 }
 
 fn default_name(source: &str) -> String {
@@ -73,9 +76,9 @@ fn skills_context(skills: &[Value]) -> String {
     for s in skills {
         if let Value::Dict(d) = s {
             let d = d.borrow();
-            let name = d.get("name").map(|v| v.display()).unwrap_or_default();
-            let desc = d.get("description").map(|v| v.display()).unwrap_or_default();
-            let instr = d.get("instructions").map(|v| v.display()).unwrap_or_default();
+            let name = d.get("name").map(Value::text).unwrap_or_default();
+            let desc = d.get("description").map(Value::text).unwrap_or_default();
+            let instr = d.get("instructions").map(Value::text).unwrap_or_default();
             out.push_str(&format!("\n## {name}\n{desc}\n\n{instr}\n"));
         }
     }
@@ -91,10 +94,16 @@ fn as_list(v: Option<&Value>) -> Vec<Value> {
 }
 
 impl Interp {
-    pub(crate) fn skills_op(&mut self, ctx: &Ctx, op: &str, args: Vec<Value>, span: Span) -> ExecResult<Value> {
+    pub(crate) fn skills_op(
+        &mut self,
+        ctx: &Ctx,
+        op: &str,
+        args: Vec<Value>,
+        span: Span,
+    ) -> ExecResult<Value> {
         match op {
             "load" => {
-                let rel = args.first().map(|v| v.display()).unwrap_or_default();
+                let rel = args.first().map(Value::text).unwrap_or_default();
                 let path = self.root.join(&rel);
                 match std::fs::read_to_string(&path) {
                     Ok(text) => Ok(parse_skill(&rel, &text)),
@@ -102,16 +111,21 @@ impl Interp {
                 }
             }
             "dir" => {
-                let rel = args.first().map(|v| v.display()).unwrap_or_default();
+                let rel = args.first().map(Value::text).unwrap_or_default();
                 let dir = self.root.join(&rel);
                 let mut out = Vec::new();
                 if let Ok(entries) = std::fs::read_dir(&dir) {
-                    let mut paths: Vec<_> = entries.filter_map(|e| e.ok().map(|e| e.path())).collect();
+                    let mut paths: Vec<_> =
+                        entries.filter_map(|e| e.ok().map(|e| e.path())).collect();
                     paths.sort();
                     for p in paths {
                         if p.extension().map(|e| e == "md").unwrap_or(false) {
                             if let Ok(text) = std::fs::read_to_string(&p) {
-                                let src = p.strip_prefix(&self.root).unwrap_or(&p).to_string_lossy().to_string();
+                                let src = p
+                                    .strip_prefix(&self.root)
+                                    .unwrap_or(&p)
+                                    .to_string_lossy()
+                                    .to_string();
                                 out.push(parse_skill(&src, &text));
                             }
                         }
@@ -127,12 +141,14 @@ impl Interp {
                 let skills = as_list(args.get(1));
                 let context = skills_context(&skills);
                 if let Value::Model(m) = &model {
-                    let mut cfg: BTreeMap<String, Value> = match &*m.config.borrow() {
+                    let mut cfg = match &*m.config.borrow() {
                         Some(Value::Dict(d)) => d.borrow().clone(),
-                        _ => BTreeMap::new(),
+                        _ => DictVal::new(),
                     };
-                    cfg.insert("skills_context".into(), Value::str(context));
-                    cfg.insert("skills_count".into(), Value::Int(skills.len() as i64));
+                    cfg.try_insert_string("skills_context".into(), Value::str(context))
+                        .expect("model skills config is within dictionary limits");
+                    cfg.try_insert_string("skills_count".into(), Value::Int(skills.len() as i64))
+                        .expect("model skills config is within dictionary limits");
                     let new = ModelVal {
                         name: m.name.clone(),
                         id: m.id.clone(),
@@ -151,7 +167,13 @@ impl Interp {
         self.mcp_sessions.get_mut(id).and_then(|s| s.as_mut())
     }
 
-    pub(crate) fn mcp_op(&mut self, ctx: &Ctx, op: &str, args: Vec<Value>, span: Span) -> ExecResult<Value> {
+    pub(crate) fn mcp_op(
+        &mut self,
+        ctx: &Ctx,
+        op: &str,
+        args: Vec<Value>,
+        span: Span,
+    ) -> ExecResult<Value> {
         match op {
             "tools" => {
                 // Session handle (Int) → reuse the open connection; else one-shot.
@@ -160,10 +182,15 @@ impl Interp {
                     return match self.mcp_session_mut(id).map(|s| s.tools()) {
                         Some(Ok(t)) => Ok(t),
                         Some(Err(e)) => self.err_at(ctx, span, "McpError", &e),
-                        None => self.err_at(ctx, span, "McpError", &format!("no open MCP session #{id}")),
+                        None => self.err_at(
+                            ctx,
+                            span,
+                            "McpError",
+                            &format!("no open MCP session #{id}"),
+                        ),
                     };
                 }
-                let cmd = args.first().map(|v| v.display()).unwrap_or_default();
+                let cmd = args.first().map(Value::text).unwrap_or_default();
                 match mcp_list_tools(&self.root, &cmd) {
                     Ok(tools) => Ok(tools),
                     Err(e) => self.err_at(ctx, span, "McpError", &e),
@@ -171,7 +198,7 @@ impl Interp {
             }
             "connect" => {
                 // Open a persistent session; return its handle id (§5.42).
-                let cmd = args.first().map(|v| v.display()).unwrap_or_default();
+                let cmd = args.first().map(Value::text).unwrap_or_default();
                 match McpSession::connect(&self.root, &cmd) {
                     Ok(s) => {
                         let id = self.mcp_sessions.len();
@@ -196,17 +223,28 @@ impl Interp {
                 // Session handle (Int) → reuse; else one-shot spawn (back-compat).
                 if let Some(Value::Int(id)) = args.first() {
                     let id = *id as usize;
-                    let tool = args.get(1).map(|v| v.display()).unwrap_or_default();
-                    let arg_json = args.get(2).map(|v| crate::json::to_json(v)).unwrap_or_else(|| "{}".into());
+                    let tool = args.get(1).map(Value::text).unwrap_or_default();
+                    let arg_json = match encode_mcp_args(args.get(2)) {
+                        Ok(encoded) => encoded,
+                        Err(error) => return self.err_at(ctx, span, "JsonError", &error),
+                    };
                     return match self.mcp_session_mut(id).map(|s| s.call(&tool, &arg_json)) {
                         Some(Ok(v)) => Ok(v),
                         Some(Err(e)) => self.err_at(ctx, span, "McpError", &e),
-                        None => self.err_at(ctx, span, "McpError", &format!("no open MCP session #{id}")),
+                        None => self.err_at(
+                            ctx,
+                            span,
+                            "McpError",
+                            &format!("no open MCP session #{id}"),
+                        ),
                     };
                 }
-                let cmd = args.first().map(|v| v.display()).unwrap_or_default();
-                let tool = args.get(1).map(|v| v.display()).unwrap_or_default();
-                let arg_json = args.get(2).map(|v| crate::json::to_json(v)).unwrap_or_else(|| "{}".into());
+                let cmd = args.first().map(Value::text).unwrap_or_default();
+                let tool = args.get(1).map(Value::text).unwrap_or_default();
+                let arg_json = match encode_mcp_args(args.get(2)) {
+                    Ok(encoded) => encoded,
+                    Err(error) => return self.err_at(ctx, span, "JsonError", &error),
+                };
                 match mcp_call_tool(&self.root, &cmd, &tool, &arg_json) {
                     Ok(v) => Ok(v),
                     Err(e) => self.err_at(ctx, span, "McpError", &e),
@@ -215,21 +253,26 @@ impl Interp {
             "as_skills" => {
                 // Expose an MCP server's tools as skill dicts, so they register
                 // through the same skills.register path (uniform surface).
-                let cmd = args.first().map(|v| v.display()).unwrap_or_default();
-                let tools = mcp_list_tools(&self.root, &cmd).map_err(|e| crate::errors::Flow::Error(crate::errors::RtError::new("McpError", &e)))?;
+                let cmd = args.first().map(Value::text).unwrap_or_default();
+                let tools = mcp_list_tools(&self.root, &cmd).map_err(|e| {
+                    crate::errors::Flow::Error(crate::errors::RtError::new("McpError", &e))
+                })?;
                 let mut out = Vec::new();
                 if let Value::List(items) = &tools {
                     for t in items.borrow().iter() {
                         if let Value::Dict(d) = t {
                             let d = d.borrow();
-                            let name = d.get("name").map(|v| v.display()).unwrap_or_default();
-                            let desc = d.get("description").map(|v| v.display()).unwrap_or_default();
+                            let name = d.get("name").map(Value::text).unwrap_or_default();
+                            let desc = d.get("description").map(Value::text).unwrap_or_default();
                             let mut m: BTreeMap<String, Value> = BTreeMap::new();
                             m.insert("name".into(), Value::str(format!("mcp:{name}")));
                             m.insert("description".into(), Value::str(desc.clone()));
-                            m.insert("instructions".into(), Value::str(format!("MCP tool `{name}` ({cmd}): {desc}")));
+                            m.insert(
+                                "instructions".into(),
+                                Value::str(format!("MCP tool `{name}` ({cmd}): {desc}")),
+                            );
                             m.insert("source".into(), Value::str(format!("mcp://{cmd}")));
-                            out.push(Value::Dict(Rc::new(RefCell::new(m))));
+                            out.push(Value::dict(m));
                         }
                     }
                 }
@@ -238,6 +281,17 @@ impl Interp {
             _ => self.err_at(ctx, span, "NameError", &format!("unknown mcp.{op}")),
         }
     }
+}
+
+fn encode_mcp_args(value: Option<&Value>) -> Result<String, String> {
+    value.map_or_else(
+        || Ok("{}".to_string()),
+        |value| {
+            crate::value::reject_rational_boundary(value, "MCP JSON-RPC")?;
+            crate::value::reject_typed_map_boundary(value, "MCP JSON-RPC")?;
+            crate::json::try_to_json(value).map_err(|error| error.to_string())
+        },
+    )
 }
 
 // ---- minimal MCP stdio JSON-RPC client ------------------------------------
@@ -265,7 +319,11 @@ fn mcp_rpc(root: &std::path::Path, cmd: &str, method: &str, params: &str) -> Res
     let init = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"sema","version":"0.1"}}}"#;
     let call = format!(r#"{{"jsonrpc":"2.0","id":2,"method":"{method}","params":{params}}}"#);
     writeln!(stdin, "{init}").map_err(|e| e.to_string())?;
-    writeln!(stdin, r#"{{"jsonrpc":"2.0","method":"notifications/initialized"}}"#).map_err(|e| e.to_string())?;
+    writeln!(
+        stdin,
+        r#"{{"jsonrpc":"2.0","method":"notifications/initialized"}}"#
+    )
+    .map_err(|e| e.to_string())?;
     writeln!(stdin, "{call}").map_err(|e| e.to_string())?;
     stdin.flush().ok();
 
@@ -293,6 +351,8 @@ fn mcp_rpc(root: &std::path::Path, cmd: &str, method: &str, params: &str) -> Res
     }
     let _ = child.kill();
     let _ = child.wait();
+    crate::value::reject_rational_boundary(&result, "MCP JSON-RPC")?;
+    crate::value::reject_typed_map_boundary(&result, "MCP JSON-RPC")?;
     Ok(result)
 }
 
@@ -306,7 +366,12 @@ fn mcp_list_tools(root: &std::path::Path, cmd: &str) -> Result<Value, String> {
     Ok(Value::list(Vec::new()))
 }
 
-fn mcp_call_tool(root: &std::path::Path, cmd: &str, tool: &str, arg_json: &str) -> Result<Value, String> {
+fn mcp_call_tool(
+    root: &std::path::Path,
+    cmd: &str,
+    tool: &str,
+    arg_json: &str,
+) -> Result<Value, String> {
     let params = format!(r#"{{"name":"{tool}","arguments":{arg_json}}}"#);
     mcp_rpc(root, cmd, "tools/call", &params)
 }
@@ -332,16 +397,29 @@ impl McpSession {
         let mut reader = BufReader::new(stdout);
         let init = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"sema","version":"0.1"}}}"#;
         writeln!(stdin, "{init}").map_err(|e| e.to_string())?;
-        writeln!(stdin, r#"{{"jsonrpc":"2.0","method":"notifications/initialized"}}"#).map_err(|e| e.to_string())?;
+        writeln!(
+            stdin,
+            r#"{{"jsonrpc":"2.0","method":"notifications/initialized"}}"#
+        )
+        .map_err(|e| e.to_string())?;
         stdin.flush().ok();
         read_result(&mut reader, 1)?; // consume the initialize response
-        Ok(McpSession { child, stdin, reader, next_id: 2 })
+        Ok(McpSession {
+            child,
+            stdin,
+            reader,
+            next_id: 2,
+        })
     }
 
     fn rpc(&mut self, method: &str, params: &str) -> Result<Value, String> {
         let id = self.next_id;
         self.next_id += 1;
-        writeln!(self.stdin, r#"{{"jsonrpc":"2.0","id":{id},"method":"{method}","params":{params}}}"#).map_err(|e| e.to_string())?;
+        writeln!(
+            self.stdin,
+            r#"{{"jsonrpc":"2.0","id":{id},"method":"{method}","params":{params}}}"#
+        )
+        .map_err(|e| e.to_string())?;
         self.stdin.flush().ok();
         read_result(&mut self.reader, id)
     }
@@ -381,9 +459,49 @@ fn read_result<R: BufRead>(reader: &mut R, id: u64) -> Result<Value, String> {
         }
         if let Ok(Value::Dict(d)) = crate::json::parse(trimmed) {
             if d.borrow().get("id").and_then(|i| i.as_f64()) == Some(id as f64) {
-                return Ok(d.borrow().get("result").cloned().unwrap_or(Value::None));
+                let result = d.borrow().get("result").cloned().unwrap_or(Value::None);
+                crate::value::reject_rational_boundary(&result, "MCP JSON-RPC")?;
+                crate::value::reject_typed_map_boundary(&result, "MCP JSON-RPC")?;
+                return Ok(result);
             }
         }
     }
     Err("no matching MCP response".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use num_bigint::BigInt;
+
+    use super::*;
+
+    #[test]
+    fn mcp_json_rpc_rejects_outbound_and_inbound_rationals() {
+        let rational = Value::rational(BigInt::from(1), BigInt::from(2)).unwrap();
+        let outbound = Value::dict(BTreeMap::from([("value".to_string(), rational)]));
+        let error = encode_mcp_args(Some(&outbound)).unwrap_err();
+        assert!(
+            error.contains("does not understand exact rational"),
+            "{error}"
+        );
+
+        let response = b"{\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{\"$sema.codec\":1,\"$sema.type\":\"rational\",\"$sema.value\":{\"numerator\":\"1\",\"denominator\":\"2\"}}}\n";
+        let error = read_result(&mut &response[..], 7).unwrap_err();
+        assert!(
+            error.contains("does not understand exact rational"),
+            "{error}"
+        );
+
+        let mut typed = crate::dict::DictVal::new();
+        typed
+            .try_insert(Value::Int(1), Value::str("value"))
+            .unwrap();
+        let typed = Value::Dict(Rc::new(RefCell::new(typed)));
+        let error = encode_mcp_args(Some(&typed)).unwrap_err();
+        assert!(error.contains("string-keyed"), "{error}");
+
+        let response = b"{\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{\"$sema.codec\":2,\"$sema.type\":\"map\",\"$sema.value\":[[[\"int\",1],\"value\"]]}}\n";
+        let error = read_result(&mut &response[..], 7).unwrap_err();
+        assert!(error.contains("string-keyed"), "{error}");
+    }
 }

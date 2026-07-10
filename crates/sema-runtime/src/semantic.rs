@@ -6,7 +6,6 @@
 //! the deterministic MockEngine stands in for a real model (RUNTIME §2.2), so
 //! the *mechanics* (dispatch, hooks, validation-repair) are real and testable.
 
-
 use sema_core::span::Span;
 
 use crate::errors::{ExecResult, Flow, RtError};
@@ -16,6 +15,11 @@ use crate::value::*;
 
 /// Maximum self-repair rounds when a post-processor rejects the output.
 const MAX_REPAIR: usize = 3;
+const SEMANTIC_VALUE_LIMITS: ValueRenderLimits = ValueRenderLimits {
+    bytes: 1024 * 1024,
+    depth: 128,
+    nodes: 100_000,
+};
 
 impl Interp {
     /// Run a semantic operation through the active pipeline. `op` names the
@@ -36,7 +40,17 @@ impl Interp {
         for pre in pres {
             query = self.call_value(ctx, &pre, vec![query.clone()], Vec::new(), span)?;
         }
-        let query_str = query.display();
+        let query_str = match semantic_flat(&query) {
+            Ok(text) => text,
+            Err(error) => {
+                return self.err_at(
+                    ctx,
+                    span,
+                    "SemanticInputError",
+                    &format!("semantic query is not representable: {error}"),
+                )
+            }
+        };
 
         // 1b. Coercion protocol: values whose type opts in via `sem_text` are
         //     represented by that text; everything else (numbers, plain
@@ -45,6 +59,24 @@ impl Interp {
         let mut args = args;
         for a in args.iter_mut() {
             *a = self.maybe_coerce(ctx, a.clone())?;
+        }
+        if let Err(error) = semantic_flat(&subject) {
+            return self.err_at(
+                ctx,
+                span,
+                "SemanticInputError",
+                &format!("semantic subject is not representable: {error}"),
+            );
+        }
+        for arg in &args {
+            if let Err(error) = semantic_flat(arg) {
+                return self.err_at(
+                    ctx,
+                    span,
+                    "SemanticInputError",
+                    &format!("semantic argument is not representable: {error}"),
+                );
+            }
         }
         let _ = &mut subject;
 
@@ -76,7 +108,7 @@ impl Interp {
                         out = en.payload.first().cloned().unwrap_or(Value::None);
                     }
                     Value::Enum(en) if en.enum_name == "Result" && en.variant == "Err" => {
-                        rejected = Some(en.payload.first().map(|v| v.display()).unwrap_or_default());
+                        rejected = Some(en.payload.first().map(Value::text).unwrap_or_default());
                         break;
                     }
                     _ => out = r,
@@ -89,7 +121,10 @@ impl Interp {
                     ("op", op.to_string()),
                     ("query", query_str.chars().take(120).collect()),
                     ("round", round.to_string()),
-                    ("status", if rejected.is_some() { "repair" } else { "ok" }.to_string()),
+                    (
+                        "status",
+                        if rejected.is_some() { "repair" } else { "ok" }.to_string(),
+                    ),
                 ],
             );
 
@@ -117,7 +152,10 @@ impl Interp {
         let n = items.len();
         // Embed each item's text and compare by cosine — the same similarity `~=`
         // uses (identical text → 1.0), not the jaccard band of `similar`.
-        let embs: Vec<Vec<f64>> = items.iter().map(|it| self.engine.embed(&flat(it))).collect();
+        let embs: Vec<Vec<f64>> = items
+            .iter()
+            .map(|it| self.engine.embed(&flat(it)))
+            .collect();
         let mut parent: Vec<usize> = (0..n).collect();
         fn find(parent: &mut [usize], mut x: usize) -> usize {
             while parent[x] != x {
@@ -137,7 +175,8 @@ impl Interp {
             }
         }
         let mut order: Vec<usize> = Vec::new();
-        let mut groups: std::collections::BTreeMap<usize, Vec<usize>> = std::collections::BTreeMap::new();
+        let mut groups: std::collections::BTreeMap<usize, Vec<usize>> =
+            std::collections::BTreeMap::new();
         for i in 0..n {
             let r = find(&mut parent, i);
             groups.entry(r).or_default().push(i);
@@ -170,8 +209,10 @@ impl Interp {
                 Value::list(kept)
             }
             "rank" => {
-                let mut scored: Vec<(f64, Value)> =
-                    items.into_iter().map(|it| (affinity(&it, &ql), it)).collect();
+                let mut scored: Vec<(f64, Value)> = items
+                    .into_iter()
+                    .map(|it| (affinity(&it, &ql), it))
+                    .collect();
                 scored.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
                 Value::list(scored.into_iter().map(|(_, v)| v).collect())
             }
@@ -216,18 +257,27 @@ impl Interp {
                 if opts.is_empty() {
                     return Value::str(query.to_string());
                 }
-                let idx = (util::fnv1a(format!("{query}|{}", flat(subject)).as_bytes()) as usize) % opts.len();
+                let idx = (util::fnv1a(format!("{query}|{}", flat(subject)).as_bytes()) as usize)
+                    % opts.len();
                 opts.get(idx).cloned().unwrap_or(Value::None)
             }
-            "summarize" => Value::str(format!("summary({}): {}", ql.chars().take(40).collect::<String>(), short(subject))),
+            "summarize" => Value::str(format!(
+                "summary({}): {}",
+                ql.chars().take(40).collect::<String>(),
+                short(subject)
+            )),
             "translate" => {
-                let to = args.first().map(|v| v.display()).unwrap_or_else(|| "en".into());
+                let to = args.first().map(Value::text).unwrap_or_else(|| "en".into());
                 Value::str(format!("[{to}] {}", flat(subject)))
             }
-            "extract" => Value::str(format!("extracted<{}>: {}", ql.chars().take(40).collect::<String>(), short(subject))),
+            "extract" => Value::str(format!(
+                "extracted<{}>: {}",
+                ql.chars().take(40).collect::<String>(),
+                short(subject)
+            )),
             "correct" => subject.clone(),
             "combine" => {
-                let other = args.first().map(|v| v.display()).unwrap_or_default();
+                let other = args.first().map(Value::text).unwrap_or_default();
                 Value::str(format!("{} {}", flat(subject), other).trim().to_string())
             }
             "compare_lt" | "compare_gt" | "compare_le" | "compare_ge" | "compare_ne" => {
@@ -247,7 +297,13 @@ impl Interp {
             }
             "remove" => {
                 let other = args.first().map(flat).unwrap_or_default();
-                Value::str(flat(subject).replace(&other, "").split_whitespace().collect::<Vec<_>>().join(" "))
+                Value::str(
+                    flat(subject)
+                        .replace(&other, "")
+                        .split_whitespace()
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                )
             }
             "member" => {
                 // Is `subject` semantically a member of the collection `args[0]`?
@@ -267,8 +323,15 @@ impl Interp {
                 })
             }
             "logic_not" => Value::Bool(!subject.truthy()),
-            "query" => Value::str(format!("answer({}): {}", ql.chars().take(40).collect::<String>(), short(subject))),
-            "similar" => Value::Sim(self.engine.sim_score(subject, &args.first().cloned().unwrap_or(Value::None))),
+            "query" => Value::str(format!(
+                "answer({}): {}",
+                ql.chars().take(40).collect::<String>(),
+                short(subject)
+            )),
+            "similar" => Value::Sim(
+                self.engine
+                    .sim_score(subject, &args.first().cloned().unwrap_or(Value::None)),
+            ),
             _ => Value::str(format!("{op}({query})")),
         }
     }
@@ -296,7 +359,11 @@ impl Interp {
     /// collection operands keep their shape.
     fn maybe_coerce(&mut self, ctx: &Ctx, v: Value) -> ExecResult<Value> {
         if let Value::Struct(s) = &v {
-            if self.methods.get(&s.ty).map_or(false, |m| m.contains_key("sem_text")) {
+            if self
+                .methods
+                .get(&s.ty)
+                .map_or(false, |m| m.contains_key("sem_text"))
+            {
                 return Ok(Value::str(self.sem_text(ctx, &v)?));
             }
         }
@@ -306,12 +373,21 @@ impl Interp {
     /// The textual representation of a value for semantic text ops.
     pub(crate) fn sem_text(&mut self, ctx: &Ctx, v: &Value) -> ExecResult<String> {
         if let Value::Struct(s) = v {
-            if self.methods.get(&s.ty).map_or(false, |m| m.contains_key("sem_text")) {
+            if self
+                .methods
+                .get(&s.ty)
+                .map_or(false, |m| m.contains_key("sem_text"))
+            {
                 let out = self.call_struct_method(ctx, v.clone(), "sem_text")?;
-                return Ok(out.display());
+                return Ok(out.text());
             }
         }
-        Ok(flat(v))
+        semantic_flat(v).map_err(|error| {
+            Flow::Error(RtError::new(
+                "SemanticInputError",
+                format!("semantic value is not representable: {error}"),
+            ))
+        })
     }
 
     /// The vector representation of a value for semantic similarity/ordering —
@@ -322,7 +398,11 @@ impl Interp {
             return Ok((**e).clone());
         }
         if let Value::Struct(s) = v {
-            if self.methods.get(&s.ty).map_or(false, |m| m.contains_key("embed")) {
+            if self
+                .methods
+                .get(&s.ty)
+                .map_or(false, |m| m.contains_key("embed"))
+            {
                 let out = self.call_struct_method(ctx, v.clone(), "embed")?;
                 return Ok(embed_to_vec(&out));
             }
@@ -334,10 +414,21 @@ impl Interp {
     /// Coercion-aware semantic similarity: cosine of the two embeddings. This is
     /// what `~=` computes, so `img1 ~= img2` is a real vector comparison once
     /// `Image` defines `embed` (§5.30).
-    pub(crate) fn semantic_similarity(&mut self, ctx: &Ctx, a: &Value, b: &Value) -> ExecResult<f64> {
+    pub(crate) fn semantic_similarity(
+        &mut self,
+        ctx: &Ctx,
+        a: &Value,
+        b: &Value,
+    ) -> ExecResult<f64> {
         let (ea, eb) = (self.sem_embedding(ctx, a)?, self.sem_embedding(ctx, b)?);
         let score = cosine(&ea, &eb);
-        self.journal.record("semantic.op", &[("op", "similar".to_string()), ("score", format!("{score:.3}"))]);
+        self.journal.record(
+            "semantic.op",
+            &[
+                ("op", "similar".to_string()),
+                ("score", format!("{score:.3}")),
+            ],
+        );
         Ok(score)
     }
 
@@ -347,7 +438,12 @@ impl Interp {
         let Value::Struct(s) = &recv else {
             return Ok(recv);
         };
-        let (def, module) = self.methods.get(&s.ty).and_then(|m| m.get(method)).cloned().unwrap();
+        let (def, module) = self
+            .methods
+            .get(&s.ty)
+            .and_then(|m| m.get(method))
+            .cloned()
+            .unwrap();
         self.call_instance(recv.clone(), def, module, Vec::new(), Vec::new())
     }
 }
@@ -385,9 +481,13 @@ fn as_items(v: &Value) -> Vec<Value> {
 }
 
 fn flat(v: &Value) -> String {
+    semantic_flat(v).expect("semantic inputs are validated before inference")
+}
+
+fn semantic_flat(v: &Value) -> Result<String, ValueRenderError> {
     let mut s = String::new();
-    v.flat_text(&mut s);
-    s.trim().to_string()
+    v.try_flat_text_with_limits(&mut s, SEMANTIC_VALUE_LIMITS)?;
+    Ok(s.trim().to_string())
 }
 
 fn short(v: &Value) -> String {
@@ -406,12 +506,16 @@ fn affinity(item: &Value, query: &str) -> f64 {
 /// Deterministic "select the best element for this query" heuristic. Honors the
 /// common superlatives numerically; otherwise stable affinity.
 fn select_index(items: &[Value], ql: &str) -> usize {
-    let wants_max = ["largest", "biggest", "highest", "most", "oldest", "max", "top", "greatest"]
-        .iter()
-        .any(|w| ql.contains(w));
-    let wants_min = ["smallest", "lowest", "least", "youngest", "min", "cheapest", "shortest"]
-        .iter()
-        .any(|w| ql.contains(w));
+    let wants_max = [
+        "largest", "biggest", "highest", "most", "oldest", "max", "top", "greatest",
+    ]
+    .iter()
+    .any(|w| ql.contains(w));
+    let wants_min = [
+        "smallest", "lowest", "least", "youngest", "min", "cheapest", "shortest",
+    ]
+    .iter()
+    .any(|w| ql.contains(w));
     if wants_max || wants_min {
         let mut best = 0usize;
         let mut best_key = numeric_key(&items[0]);

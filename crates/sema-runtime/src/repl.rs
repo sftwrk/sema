@@ -21,7 +21,11 @@ pub fn run_repl(root: Option<&Path>) -> Result<(), String> {
         _ => {
             let tmp = std::env::temp_dir().join("sema-repl");
             std::fs::create_dir_all(tmp.join("src")).map_err(|e| e.to_string())?;
-            std::fs::write(tmp.join("src/main.sema"), "def __repl__() -> None !{}:\n    pass\n").map_err(|e| e.to_string())?;
+            std::fs::write(
+                tmp.join("src/main.sema"),
+                "def __repl__() -> None !{}:\n    pass\n",
+            )
+            .map_err(|e| e.to_string())?;
             tmp
         }
     };
@@ -31,10 +35,18 @@ pub fn run_repl(root: Option<&Path>) -> Result<(), String> {
     let module = if interp.module_envs.contains_key("main") {
         "main".to_string()
     } else {
-        interp.module_envs.keys().next().cloned().unwrap_or_else(|| "main".to_string())
+        interp
+            .module_envs
+            .keys()
+            .next()
+            .cloned()
+            .unwrap_or_else(|| "main".to_string())
     };
     let base = interp.menv(&module);
-    let ctx = Ctx { module: module.clone(), env: base.child() };
+    let ctx = Ctx {
+        module: module.clone(),
+        env: base.child(),
+    };
 
     println!("sema repl — expressions print their value; `:help` for commands, Ctrl-D to exit.");
     let stdin = std::io::stdin();
@@ -107,7 +119,10 @@ fn eval_line(interp: &mut Interp, ctx: &Ctx, base: &crate::env::Env, src: &str) 
     for decl in &module.decls {
         match &decl.kind {
             // A bare expression prints its value.
-            DeclKind::Stmt(Stmt { kind: StmtKind::Expr(e), .. }) => match interp.eval(ctx, e) {
+            DeclKind::Stmt(Stmt {
+                kind: StmtKind::Expr(e),
+                ..
+            }) => match interp.eval(ctx, e) {
                 Ok(Value::None) => {}
                 Ok(v) => println!("{}", v.display()),
                 Err(f) => report_flow(interp, f),
@@ -120,7 +135,11 @@ fn eval_line(interp: &mut Interp, ctx: &Ctx, base: &crate::env::Env, src: &str) 
             }
             // Interactive function definition: declare it in the module scope.
             DeclKind::Def(f) => {
-                let fv = Value::Fn(Rc::new(FnVal { def: Rc::new((**f).clone()), module: ctx.module.clone(), captured: None }));
+                let fv = Value::Fn(Rc::new(FnVal {
+                    def: Rc::new((**f).clone()),
+                    module: ctx.module.clone(),
+                    captured: None,
+                }));
                 base.declare(&f.name, fv);
                 println!("defined {}", f.name);
             }
@@ -132,6 +151,10 @@ fn eval_line(interp: &mut Interp, ctx: &Ctx, base: &crate::env::Env, src: &str) 
 fn report_flow(interp: &mut Interp, flow: crate::errors::Flow) {
     if let crate::errors::Flow::Error(err) = flow {
         interp.capture_error(&err);
-        eprintln!("{}: {}  (:trace for the repair packet)", err.kind(), err.message());
+        eprintln!(
+            "{}: {}  (:trace for the repair packet)",
+            err.kind(),
+            err.message()
+        );
     }
 }

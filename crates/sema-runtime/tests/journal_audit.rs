@@ -17,13 +17,23 @@ fn run_with(level: &str, main: &str) -> Vec<String> {
     let mut h = DefaultHasher::new();
     (level, main).hash(&mut h);
     let uniq = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("journal").join(format!("j{:x}_{uniq}", h.finish()));
+    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("journal")
+        .join(format!("j{:x}_{uniq}", h.finish()));
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(root.join("src/main.sema"), main).unwrap();
-    fs::write(root.join("sema.toml"), format!("[package]\nname = \"j\"\n[journal]\nlevel = \"{level}\"\n")).unwrap();
+    fs::write(
+        root.join("sema.toml"),
+        format!("[package]\nname = \"j\"\n[journal]\nlevel = \"{level}\"\n"),
+    )
+    .unwrap();
     let outcome = sema_runtime::run_project(&root).expect("run");
-    fs::read_to_string(&outcome.journal_path).unwrap_or_default().lines().map(str::to_string).collect()
+    fs::read_to_string(&outcome.journal_path)
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_string)
+        .collect()
 }
 
 fn has(lines: &[String], needle: &str) -> bool {
@@ -77,33 +87,57 @@ fn off_writes_nothing() {
 }
 
 #[test]
-fn minimal_has_base_events_but_no_decisions_or_boundaries() {
+fn minimal_has_base_events_and_integrity_but_no_decisions_or_boundaries() {
     let lines = run_with("minimal", HELLO);
     assert!(!lines.is_empty(), "minimal still records the base trail");
-    assert!(has(&lines, "\"seq\":"), "every record carries a monotonic seq");
-    assert!(!has(&lines, "\"kind\":\"decision\""), "no decision records at minimal");
-    assert!(!has(&lines, "\"kind\":\"run.start\""), "no run boundaries at minimal");
-    assert!(!has(&lines, "\"hash\":"), "no hash chain at minimal");
+    assert!(
+        has(&lines, "\"seq\":"),
+        "every record carries a monotonic seq"
+    );
+    assert!(
+        !has(&lines, "\"kind\":\"decision\""),
+        "no decision records at minimal"
+    );
+    assert!(
+        !has(&lines, "\"kind\":\"run.start\""),
+        "no run boundaries at minimal"
+    );
+    assert!(
+        has(&lines, "\"hash\":"),
+        "integrity is mandatory at every emitted level"
+    );
 }
 
 #[test]
-fn standard_adds_boundaries_and_iso_time_but_no_hash() {
+fn standard_adds_boundaries_iso_time_and_mandatory_integrity() {
     let lines = run_with("standard", HELLO);
     assert!(has(&lines, "\"kind\":\"run.start\""), "period-of-use start");
     assert!(has(&lines, "\"kind\":\"run.end\""), "period-of-use end");
     assert!(has(&lines, "\"outcome\":\"ok\""));
-    assert!(has(&lines, "\"time\":\"20"), "ISO-8601 timestamp present (20xx-...)");
-    assert!(!has(&lines, "\"hash\":"), "hash chain is audit-only");
+    assert!(
+        has(&lines, "\"time\":\"20"),
+        "ISO-8601 timestamp present (20xx-...)"
+    );
+    assert!(
+        has(&lines, "\"hash\":"),
+        "standard records remain tamper-evident"
+    );
 }
 
 #[test]
-fn audit_adds_hash_chain_and_header() {
+fn audit_adds_full_header_on_the_mandatory_hash_chain() {
     let lines = run_with("audit", HELLO);
     assert!(has(&lines, "\"hash\":"), "audit hash-chains every record");
     // The run.start doubles as the compliance header.
-    let start = lines.iter().find(|l| l.contains("\"kind\":\"run.start\"")).expect("run.start");
+    let start = lines
+        .iter()
+        .find(|l| l.contains("\"kind\":\"run.start\""))
+        .expect("run.start");
     assert!(start.contains("\"level\":\"audit\""));
-    assert!(start.contains("\"retention_days\":186"), "EU AI Act Art. 26(6) >= 6 months: {start}");
+    assert!(
+        start.contains("\"retention_days\":186"),
+        "EU AI Act Art. 26(6) >= 6 months: {start}"
+    );
     assert!(start.contains("\"run_id\":\"run-"));
     assert!(start.contains("\"sema_version\":"));
 }
@@ -130,7 +164,10 @@ fn hash_chain_links_each_record_to_the_prior() {
 fn model_invocation_is_a_decision() {
     // The heal step invokes the model; the invocation is journaled as a decision.
     let lines = run_with("standard", SUPERVISED);
-    assert!(has(&lines, "\"decision\":\"model.invoke\""), "model call recorded as a decision");
+    assert!(
+        has(&lines, "\"decision\":\"model.invoke\""),
+        "model call recorded as a decision"
+    );
     assert!(has(&lines, "\"model\":"), "with the model id");
 }
 
@@ -138,25 +175,47 @@ fn model_invocation_is_a_decision() {
 fn restart_heal_fallback_escalation_trail() {
     let lines = run_with("standard", SUPERVISED);
     // Restart-first: two restart decisions before escalating.
-    assert_eq!(count(&lines, "\"decision\":\"restart\""), 2, "restart limit=2 → two restarts");
+    assert_eq!(
+        count(&lines, "\"decision\":\"restart\""),
+        2,
+        "restart limit=2 → two restarts"
+    );
     // Heal gauntlet ran: attempt + each gate + a verdict.
     assert!(has(&lines, "\"decision\":\"heal\""), "heal attempt");
     assert!(has(&lines, "\"decision\":\"heal.gate\""), "gates evaluated");
-    assert!(has(&lines, "passes(pre_patch_assure)"), "the gate expression is recorded");
+    assert!(
+        has(&lines, "passes(pre_patch_assure)"),
+        "the gate expression is recorded"
+    );
     // These gates fail (extern stub) → patch rejected → safe fallback.
-    assert!(has(&lines, "\"verdict\":\"rejected\""), "unproven patch is rejected");
-    assert!(has(&lines, "\"decision\":\"fallback\""), "recovered via fallback");
-    assert!(!has(&lines, "\"kind\":\"modification\""), "no modification when the gauntlet fails");
+    assert!(
+        has(&lines, "\"verdict\":\"rejected\""),
+        "unproven patch is rejected"
+    );
+    assert!(
+        has(&lines, "\"decision\":\"fallback\""),
+        "recovered via fallback"
+    );
+    assert!(
+        !has(&lines, "\"kind\":\"modification\""),
+        "no modification when the gauntlet fails"
+    );
 }
 
 #[test]
 fn accepted_heal_records_a_substantial_modification() {
     let lines = run_with("audit", SUPERVISED_OK);
     // All gates hold → the patch is an accepted substantial modification (Art. 12(a)).
-    let m = lines.iter().find(|l| l.contains("\"kind\":\"modification\"")).expect("modification record");
+    let m = lines
+        .iter()
+        .find(|l| l.contains("\"kind\":\"modification\""))
+        .expect("modification record");
     assert!(m.contains("\"what\":\"heal.patch\""));
     assert!(m.contains("\"verdict\":\"accepted\""));
-    assert!(m.contains("\"status\":\"staged\""), "staged for the external apply path");
+    assert!(
+        m.contains("\"status\":\"staged\""),
+        "staged for the external apply path"
+    );
     // Rollout is staged shadow → canary → full.
     assert!(has(&lines, "\"stage\":\"shadow\""));
     assert!(has(&lines, "\"stage\":\"canary\""));

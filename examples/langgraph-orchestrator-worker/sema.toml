@@ -1,0 +1,10 @@
+[package]
+name = "langgraph_orchestrator_worker"
+edition = "2026"
+version = "0.1.0"
+
+[assurance]
+default = "silver"
+
+[scheduler]
+max_agent_parallel = 3

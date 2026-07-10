@@ -1,250 +1,1814 @@
-//! Minimal std-only JSON: parse into runtime `Value` (objects -> Dict,
-//! arrays -> List) and serialize `Value` back out for reports/journals.
+//! Bounded RFC 8259 JSON parsing and deterministic runtime-value encoding.
+//!
+//! JSON-native values use their ordinary representation. Sema-only values use
+//! exact, versioned `$sema.*` envelopes. That namespace is reserved: malformed
+//! or unknown envelopes fail instead of silently becoming user dictionaries.
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
+use std::fmt;
 use std::rc::Rc;
 
-use crate::value::Value;
+use num_traits::Signed;
+
+use crate::dict::{DictKey, DictVal};
+use crate::value::{aggregate_identity, Value};
+
+const CODEC_KEY: &str = "$sema.codec";
+const TYPE_KEY: &str = "$sema.type";
+const VALUE_KEY: &str = "$sema.value";
+const RESERVED_PREFIX: &str = "$sema.";
+
+pub const SEMA_CODEC_VERSION: i64 = 1;
+pub const SEMA_TYPED_MAP_CODEC_VERSION: i64 = 2;
+
+#[derive(Clone, Copy, Debug)]
+pub struct JsonLimits {
+    pub bytes: usize,
+    pub depth: usize,
+    /// Aggregate array elements plus object members in one document.
+    pub members: usize,
+    /// Maximum decoded UTF-8 bytes in any string or object key.
+    pub string_bytes: usize,
+}
+
+pub const DEFAULT_LIMITS: JsonLimits = JsonLimits {
+    bytes: 8 * 1024 * 1024,
+    depth: 128,
+    members: 100_000,
+    string_bytes: 1024 * 1024,
+};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum JsonEncodeError {
+    Bytes { limit: usize },
+    Cycle,
+    Depth { limit: usize },
+    Members { limit: usize },
+    StringBytes { limit: usize },
+    Unsupported { type_name: &'static str },
+}
+
+impl fmt::Display for JsonEncodeError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Bytes { limit } => write!(
+                formatter,
+                "encoded JSON exceeds the {limit}-byte document limit"
+            ),
+            Self::Cycle => write!(formatter, "cyclic values cannot be encoded as JSON"),
+            Self::Depth { limit } => write!(
+                formatter,
+                "encoded JSON exceeds the {limit}-level nesting limit"
+            ),
+            Self::Members { limit } => write!(
+                formatter,
+                "encoded JSON exceeds the {limit}-member aggregate limit"
+            ),
+            Self::StringBytes { limit } => write!(
+                formatter,
+                "encoded JSON contains a string larger than the {limit}-byte string limit"
+            ),
+            Self::Unsupported { type_name } => {
+                write!(
+                    formatter,
+                    "Sema value of type {type_name} is not JSON-serializable"
+                )
+            }
+        }
+    }
+}
+
+impl std::error::Error for JsonEncodeError {}
 
 pub fn parse(src: &str) -> Result<Value, String> {
-    let bytes: Vec<char> = src.chars().collect();
-    let mut p = P { b: &bytes, i: 0 };
-    p.ws();
-    let v = p.value()?;
-    p.ws();
-    if p.i != p.b.len() {
-        return Err(format!("trailing JSON content at offset {}", p.i));
-    }
-    Ok(v)
+    parse_with_limits(src, DEFAULT_LIMITS)
 }
 
-struct P<'a> {
-    b: &'a [char],
-    i: usize,
+pub fn parse_with_limits(src: &str, limits: JsonLimits) -> Result<Value, String> {
+    if src.len() > limits.bytes {
+        return Err(format!(
+            "JSON document exceeds the {}-byte limit",
+            limits.bytes
+        ));
+    }
+    let mut parser = Parser {
+        bytes: src.as_bytes(),
+        offset: 0,
+        members: 0,
+        limits,
+    };
+    parser.whitespace();
+    let value = parser.value(0)?;
+    parser.whitespace();
+    if parser.offset != parser.bytes.len() {
+        return Err(format!(
+            "trailing JSON content at byte offset {}",
+            parser.offset
+        ));
+    }
+    Ok(value)
 }
 
-impl<'a> P<'a> {
-    fn ws(&mut self) {
-        while self.i < self.b.len() && self.b[self.i].is_whitespace() {
-            self.i += 1;
+struct Parser<'a> {
+    bytes: &'a [u8],
+    offset: usize,
+    members: usize,
+    limits: JsonLimits,
+}
+
+impl Parser<'_> {
+    fn whitespace(&mut self) {
+        while matches!(self.peek(), Some(b' ' | b'\t' | b'\n' | b'\r')) {
+            self.offset += 1;
         }
     }
-    fn peek(&self) -> Option<char> {
-        self.b.get(self.i).copied()
+
+    fn peek(&self) -> Option<u8> {
+        self.bytes.get(self.offset).copied()
     }
-    fn eat(&mut self, c: char) -> Result<(), String> {
-        if self.peek() == Some(c) {
-            self.i += 1;
-            Ok(())
-        } else {
-            Err(format!("expected '{c}' at offset {}", self.i))
+
+    fn eat(&mut self, byte: u8) -> Result<(), String> {
+        if self.peek() != Some(byte) {
+            return Err(format!(
+                "expected '{}' at byte offset {}",
+                char::from(byte),
+                self.offset
+            ));
         }
+        self.offset += 1;
+        Ok(())
     }
-    fn value(&mut self) -> Result<Value, String> {
-        self.ws();
+
+    fn value(&mut self, depth: usize) -> Result<Value, String> {
+        self.whitespace();
         match self.peek() {
-            Some('{') => self.object(),
-            Some('[') => self.array(),
-            Some('"') => Ok(Value::str(self.string()?)),
-            Some('t') => self.lit("true", Value::Bool(true)),
-            Some('f') => self.lit("false", Value::Bool(false)),
-            Some('n') => self.lit("null", Value::None),
-            Some(c) if c == '-' || c.is_ascii_digit() => self.number(),
-            other => Err(format!("unexpected JSON token {other:?} at {}", self.i)),
+            Some(b'{') => self.object(depth + 1),
+            Some(b'[') => self.array(depth + 1),
+            Some(b'"') => Ok(Value::str(self.string()?)),
+            Some(b't') => self.literal(b"true", Value::Bool(true)),
+            Some(b'f') => self.literal(b"false", Value::Bool(false)),
+            Some(b'n') => self.literal(b"null", Value::None),
+            Some(b'-' | b'0'..=b'9') => self.number(),
+            other => Err(format!(
+                "unexpected JSON byte {other:?} at byte offset {}",
+                self.offset
+            )),
         }
     }
-    fn lit(&mut self, word: &str, v: Value) -> Result<Value, String> {
-        for c in word.chars() {
-            self.eat(c)?;
+
+    fn check_depth(&self, depth: usize) -> Result<(), String> {
+        if depth > self.limits.depth {
+            return Err(format!(
+                "JSON nesting exceeds the {}-level limit",
+                self.limits.depth
+            ));
         }
-        Ok(v)
+        Ok(())
     }
+
+    fn add_member(&mut self) -> Result<(), String> {
+        self.members = self
+            .members
+            .checked_add(1)
+            .ok_or_else(|| "JSON member count overflow".to_string())?;
+        if self.members > self.limits.members {
+            return Err(format!(
+                "JSON document exceeds the {}-member limit",
+                self.limits.members
+            ));
+        }
+        Ok(())
+    }
+
+    fn literal(&mut self, literal: &[u8], value: Value) -> Result<Value, String> {
+        if !self.bytes[self.offset..].starts_with(literal) {
+            return Err(format!(
+                "invalid JSON literal at byte offset {}",
+                self.offset
+            ));
+        }
+        self.offset += literal.len();
+        Ok(value)
+    }
+
     fn number(&mut self) -> Result<Value, String> {
-        let start = self.i;
-        if self.peek() == Some('-') {
-            self.i += 1;
+        let start = self.offset;
+        if self.peek() == Some(b'-') {
+            self.offset += 1;
         }
-        let mut is_float = false;
-        while let Some(c) = self.peek() {
-            if c.is_ascii_digit() {
-                self.i += 1;
-            } else if c == '.' || c == 'e' || c == 'E' || c == '+' || c == '-' {
-                is_float = true;
-                self.i += 1;
-            } else {
-                break;
+
+        match self.peek() {
+            Some(b'0') => {
+                self.offset += 1;
+                if matches!(self.peek(), Some(b'0'..=b'9')) {
+                    return Err(format!(
+                        "leading zero in JSON number at byte offset {start}"
+                    ));
+                }
+            }
+            Some(b'1'..=b'9') => {
+                self.offset += 1;
+                while matches!(self.peek(), Some(b'0'..=b'9')) {
+                    self.offset += 1;
+                }
+            }
+            _ => {
+                return Err(format!(
+                    "expected digit in JSON number at byte offset {}",
+                    self.offset
+                ));
             }
         }
-        let text: String = self.b[start..self.i].iter().collect();
-        if is_float {
-            text.parse::<f64>()
-                .map(Value::Float)
-                .map_err(|e| e.to_string())
+
+        let mut float = false;
+        if self.peek() == Some(b'.') {
+            float = true;
+            self.offset += 1;
+            let fraction = self.offset;
+            while matches!(self.peek(), Some(b'0'..=b'9')) {
+                self.offset += 1;
+            }
+            if self.offset == fraction {
+                return Err(format!(
+                    "JSON fraction has no digits at byte offset {fraction}"
+                ));
+            }
+        }
+
+        if matches!(self.peek(), Some(b'e' | b'E')) {
+            float = true;
+            self.offset += 1;
+            if matches!(self.peek(), Some(b'+' | b'-')) {
+                self.offset += 1;
+            }
+            let exponent = self.offset;
+            while matches!(self.peek(), Some(b'0'..=b'9')) {
+                self.offset += 1;
+            }
+            if self.offset == exponent {
+                return Err(format!(
+                    "JSON exponent has no digits at byte offset {exponent}"
+                ));
+            }
+        }
+
+        let text = std::str::from_utf8(&self.bytes[start..self.offset])
+            .map_err(|_| format!("invalid UTF-8 in JSON number at byte offset {start}"))?;
+        if float {
+            let value = text
+                .parse::<f64>()
+                .map_err(|error| format!("invalid JSON number '{text}': {error}"))?;
+            if !value.is_finite() {
+                return Err(format!(
+                    "JSON number '{text}' is outside the finite f64 range"
+                ));
+            }
+            Ok(Value::Float(value))
         } else {
-            text.parse::<i64>()
-                .map(Value::Int)
-                .map_err(|e| e.to_string())
+            Value::parse_integer(text)
+                .map_err(|error| format!("invalid JSON integer '{text}': {error}"))
         }
     }
+
     fn string(&mut self) -> Result<String, String> {
-        self.eat('"')?;
-        let mut out = String::new();
+        self.eat(b'"')?;
+        let mut output = String::new();
         loop {
             match self.peek() {
-                Some('"') => {
-                    self.i += 1;
-                    return Ok(out);
+                Some(b'"') => {
+                    self.offset += 1;
+                    return Ok(output);
                 }
-                Some('\\') => {
-                    self.i += 1;
-                    match self.peek() {
-                        Some('n') => out.push('\n'),
-                        Some('t') => out.push('\t'),
-                        Some('r') => out.push('\r'),
-                        Some('u') => {
-                            let hex: String = self.b[self.i + 1..(self.i + 5).min(self.b.len())]
-                                .iter()
-                                .collect();
-                            let code = u32::from_str_radix(&hex, 16).map_err(|e| e.to_string())?;
-                            out.push(char::from_u32(code).unwrap_or('?'));
-                            self.i += 4;
-                        }
-                        Some(c) => out.push(c),
-                        None => return Err("unterminated escape".into()),
-                    }
-                    self.i += 1;
+                Some(b'\\') => self.escape_sequence(&mut output)?,
+                Some(0x00..=0x1f) => {
+                    return Err(format!(
+                        "unescaped control character in JSON string at byte offset {}",
+                        self.offset
+                    ));
                 }
-                Some(c) => {
-                    out.push(c);
-                    self.i += 1;
+                Some(byte) if byte.is_ascii() => {
+                    self.offset += 1;
+                    self.push_char(&mut output, char::from(byte))?;
                 }
-                None => return Err("unterminated string".into()),
+                Some(_) => {
+                    let tail = std::str::from_utf8(&self.bytes[self.offset..])
+                        .map_err(|_| format!("invalid UTF-8 at byte offset {}", self.offset))?;
+                    let character = tail
+                        .chars()
+                        .next()
+                        .ok_or_else(|| "unterminated JSON string".to_string())?;
+                    self.offset += character.len_utf8();
+                    self.push_char(&mut output, character)?;
+                }
+                None => return Err("unterminated JSON string".into()),
             }
         }
     }
-    fn array(&mut self) -> Result<Value, String> {
-        self.eat('[')?;
+
+    fn escape_sequence(&mut self, output: &mut String) -> Result<(), String> {
+        self.offset += 1;
+        let escape_offset = self.offset;
+        let escaped = self
+            .peek()
+            .ok_or_else(|| "unterminated JSON escape".to_string())?;
+        self.offset += 1;
+        let character = match escaped {
+            b'"' => '"',
+            b'\\' => '\\',
+            b'/' => '/',
+            b'b' => '\u{0008}',
+            b'f' => '\u{000c}',
+            b'n' => '\n',
+            b'r' => '\r',
+            b't' => '\t',
+            b'u' => return self.unicode_escape(output),
+            _ => {
+                return Err(format!(
+                    "invalid JSON escape at byte offset {escape_offset}"
+                ));
+            }
+        };
+        self.push_char(output, character)
+    }
+
+    fn unicode_escape(&mut self, output: &mut String) -> Result<(), String> {
+        let first_offset = self.offset;
+        let first = self.hex_quad()?;
+        let codepoint = if (0xd800..=0xdbff).contains(&first) {
+            if self.bytes.get(self.offset..self.offset.saturating_add(2)) != Some(b"\\u") {
+                return Err(format!(
+                    "high UTF-16 surrogate at byte offset {first_offset} has no low surrogate"
+                ));
+            }
+            self.offset += 2;
+            let second_offset = self.offset;
+            let second = self.hex_quad()?;
+            if !(0xdc00..=0xdfff).contains(&second) {
+                return Err(format!(
+                    "invalid low UTF-16 surrogate at byte offset {second_offset}"
+                ));
+            }
+            0x10000 + ((u32::from(first) - 0xd800) << 10) + (u32::from(second) - 0xdc00)
+        } else if (0xdc00..=0xdfff).contains(&first) {
+            return Err(format!(
+                "lone low UTF-16 surrogate at byte offset {first_offset}"
+            ));
+        } else {
+            u32::from(first)
+        };
+        let character = char::from_u32(codepoint)
+            .ok_or_else(|| format!("invalid Unicode scalar U+{codepoint:04X}"))?;
+        self.push_char(output, character)
+    }
+
+    fn hex_quad(&mut self) -> Result<u16, String> {
+        let start = self.offset;
+        let mut value = 0_u16;
+        for _ in 0..4 {
+            let byte = self
+                .peek()
+                .ok_or_else(|| format!("truncated Unicode escape at byte offset {start}"))?;
+            let digit = match byte {
+                b'0'..=b'9' => u16::from(byte - b'0'),
+                b'a'..=b'f' => u16::from(byte - b'a') + 10,
+                b'A'..=b'F' => u16::from(byte - b'A') + 10,
+                _ => {
+                    return Err(format!(
+                        "invalid Unicode escape digit at byte offset {}",
+                        self.offset
+                    ));
+                }
+            };
+            value = (value << 4) | digit;
+            self.offset += 1;
+        }
+        Ok(value)
+    }
+
+    fn push_char(&self, output: &mut String, character: char) -> Result<(), String> {
+        let decoded_bytes = output
+            .len()
+            .checked_add(character.len_utf8())
+            .ok_or_else(|| "decoded JSON string length overflow".to_string())?;
+        if decoded_bytes > self.limits.string_bytes {
+            return Err(format!(
+                "decoded JSON string exceeds the {}-byte limit",
+                self.limits.string_bytes
+            ));
+        }
+        output.push(character);
+        Ok(())
+    }
+
+    fn array(&mut self, depth: usize) -> Result<Value, String> {
+        self.check_depth(depth)?;
+        self.eat(b'[')?;
         let mut items = Vec::new();
-        self.ws();
-        if self.peek() == Some(']') {
-            self.i += 1;
+        self.whitespace();
+        if self.peek() == Some(b']') {
+            self.offset += 1;
             return Ok(Value::list(items));
         }
         loop {
-            items.push(self.value()?);
-            self.ws();
+            self.add_member()?;
+            items.push(self.value(depth)?);
+            self.whitespace();
             match self.peek() {
-                Some(',') => {
-                    self.i += 1;
-                }
-                Some(']') => {
-                    self.i += 1;
+                Some(b',') => self.offset += 1,
+                Some(b']') => {
+                    self.offset += 1;
                     return Ok(Value::list(items));
                 }
-                other => return Err(format!("expected ',' or ']' got {other:?}")),
+                other => {
+                    return Err(format!(
+                        "expected ',' or ']' at byte offset {}, got {other:?}",
+                        self.offset
+                    ));
+                }
             }
         }
     }
-    fn object(&mut self) -> Result<Value, String> {
-        self.eat('{')?;
+
+    fn object(&mut self, depth: usize) -> Result<Value, String> {
+        self.check_depth(depth)?;
+        self.eat(b'{')?;
         let mut map = BTreeMap::new();
-        self.ws();
-        if self.peek() == Some('}') {
-            self.i += 1;
-            return Ok(Value::Dict(Rc::new(RefCell::new(map))));
+        self.whitespace();
+        if self.peek() == Some(b'}') {
+            self.offset += 1;
+            return Value::try_dict(map).map_err(|error| format!("invalid JSON object: {error}"));
         }
         loop {
-            self.ws();
+            self.add_member()?;
+            self.whitespace();
+            let key_offset = self.offset;
             let key = self.string()?;
-            self.ws();
-            self.eat(':')?;
-            let val = self.value()?;
-            map.insert(key, val);
-            self.ws();
+            if map.contains_key(&key) {
+                return Err(format!(
+                    "duplicate JSON object key '{}' at byte offset {key_offset}",
+                    escape(&key)
+                ));
+            }
+            self.whitespace();
+            self.eat(b':')?;
+            let value = self.value(depth)?;
+            map.insert(key, value);
+            self.whitespace();
             match self.peek() {
-                Some(',') => {
-                    self.i += 1;
+                Some(b',') => self.offset += 1,
+                Some(b'}') => {
+                    self.offset += 1;
+                    return decode_object(map);
                 }
-                Some('}') => {
-                    self.i += 1;
-                    return Ok(Value::Dict(Rc::new(RefCell::new(map))));
+                other => {
+                    return Err(format!(
+                        "expected ',' or '}}' at byte offset {}, got {other:?}",
+                        self.offset
+                    ));
                 }
-                other => return Err(format!("expected ',' or '}}' got {other:?}")),
             }
         }
     }
 }
 
-pub fn escape(s: &str) -> String {
-    let mut out = String::with_capacity(s.len() + 2);
-    for c in s.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\t' => out.push_str("\\t"),
-            '\r' => out.push_str("\\r"),
-            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
-            c => out.push(c),
-        }
+fn decode_object(mut map: BTreeMap<String, Value>) -> Result<Value, String> {
+    let reserved = map
+        .keys()
+        .filter(|key| key.starts_with(RESERVED_PREFIX))
+        .cloned()
+        .collect::<Vec<_>>();
+    if reserved.is_empty() {
+        return Value::try_dict(map).map_err(|error| format!("invalid JSON object: {error}"));
     }
-    out
+    if let Some(key) = reserved
+        .iter()
+        .find(|key| !matches!(key.as_str(), CODEC_KEY | TYPE_KEY | VALUE_KEY))
+    {
+        return Err(format!("unknown reserved Sema JSON tag '{key}'"));
+    }
+    if map.len() != 3
+        || !map.contains_key(CODEC_KEY)
+        || !map.contains_key(TYPE_KEY)
+        || !map.contains_key(VALUE_KEY)
+    {
+        return Err("malformed Sema JSON codec envelope".into());
+    }
+
+    let version = match map.remove(CODEC_KEY) {
+        Some(Value::Int(version)) => version,
+        _ => return Err("Sema JSON codec version must be an integer".into()),
+    };
+    let kind = match map.remove(TYPE_KEY) {
+        Some(Value::Str(kind)) => kind,
+        _ => return Err("Sema JSON codec type must be a string".into()),
+    };
+    let payload = map.remove(VALUE_KEY).expect("validated codec payload");
+    match (version, kind.as_str()) {
+        (SEMA_CODEC_VERSION, "float") => decode_float(payload),
+        (SEMA_CODEC_VERSION, "int") => decode_integer(payload),
+        (SEMA_CODEC_VERSION, "rational") => decode_rational(payload),
+        (SEMA_CODEC_VERSION, "dict") => decode_escaped_dict(payload),
+        (SEMA_TYPED_MAP_CODEC_VERSION, "map") => decode_typed_map(payload),
+        (SEMA_CODEC_VERSION | SEMA_TYPED_MAP_CODEC_VERSION, other) => {
+            Err(format!("unknown Sema JSON codec type '{other}'"))
+        }
+        (version, _) => Err(format!("unsupported Sema JSON codec version {version}")),
+    }
 }
 
-/// Serialize a runtime value as JSON. Structs become objects with their
-/// fields; enums become their variant name (payload variants become objects).
-pub fn to_json(v: &Value) -> String {
-    match v {
-        Value::None => "null".into(),
-        Value::Bool(b) => b.to_string(),
-        Value::Int(i) => i.to_string(),
-        Value::Float(f) => {
-            if f.is_finite() {
-                format!("{f}")
-            } else {
-                "null".into()
+fn decode_integer(payload: Value) -> Result<Value, String> {
+    let Value::Str(decimal) = payload else {
+        return Err("Sema int codec payload must be a decimal string".into());
+    };
+    let value = Value::parse_integer(&decimal)
+        .map_err(|error| format!("invalid Sema int codec payload: {error}"))?;
+    if value.display() != decimal.as_str() {
+        return Err("Sema int codec payload must use canonical decimal notation".into());
+    }
+    Ok(value)
+}
+
+fn decode_rational(payload: Value) -> Result<Value, String> {
+    let Value::Dict(fields) = payload else {
+        return Err("Sema rational codec payload must be an object".into());
+    };
+    let fields = fields.borrow();
+    if fields.len() != 2 || !fields.contains_key("numerator") || !fields.contains_key("denominator")
+    {
+        return Err(
+            "Sema rational codec payload must contain only numerator and denominator".into(),
+        );
+    }
+    let numerator = decode_rational_component(fields.get("numerator"), "numerator")?;
+    let denominator = decode_rational_component(fields.get("denominator"), "denominator")?;
+    if !denominator.is_positive() {
+        return Err("Sema rational codec denominator must be positive".into());
+    }
+    let value = Value::rational(numerator.clone(), denominator.clone())
+        .map_err(|error| format!("invalid Sema rational codec payload: {error}"))?;
+    let Value::Rational(canonical) = &value else {
+        unreachable!("rational constructor preserves the rational variant")
+    };
+    if canonical.numer() != &numerator || canonical.denom() != &denominator {
+        return Err("Sema rational codec payload must be canonical and reduced".into());
+    }
+    Ok(value)
+}
+
+fn decode_rational_component(
+    value: Option<&Value>,
+    name: &str,
+) -> Result<num_bigint::BigInt, String> {
+    let Some(Value::Str(decimal)) = value else {
+        return Err(format!(
+            "Sema rational codec {name} must be a decimal string"
+        ));
+    };
+    let integer = Value::parse_integer(decimal)
+        .map_err(|error| format!("invalid Sema rational codec {name}: {error}"))?
+        .as_bigint()
+        .expect("integer parser returns an integer");
+    if integer.to_string() != decimal.as_str() {
+        return Err(format!(
+            "Sema rational codec {name} must use canonical decimal notation"
+        ));
+    }
+    Ok(integer)
+}
+
+fn decode_float(payload: Value) -> Result<Value, String> {
+    let Value::Str(tag) = payload else {
+        return Err("Sema float codec payload must be a string".into());
+    };
+    match tag.as_str() {
+        "nan" => Ok(Value::Float(f64::NAN)),
+        "+infinity" => Ok(Value::Float(f64::INFINITY)),
+        "-infinity" => Ok(Value::Float(f64::NEG_INFINITY)),
+        _ => match parse(&tag) {
+            Ok(Value::Float(value)) if value.is_finite() => Ok(Value::Float(value)),
+            _ => Err("invalid finite Sema float codec payload".into()),
+        },
+    }
+}
+
+fn decode_escaped_dict(payload: Value) -> Result<Value, String> {
+    let Value::List(entries) = payload else {
+        return Err("Sema dict codec payload must be an array".into());
+    };
+    let entries = entries.borrow();
+    let mut map = BTreeMap::new();
+    for (index, entry) in entries.iter().enumerate() {
+        let Value::List(pair) = entry else {
+            return Err(format!("Sema dict codec entry {index} must be a pair"));
+        };
+        let pair = pair.borrow();
+        if pair.len() != 2 {
+            return Err(format!(
+                "Sema dict codec entry {index} must contain two values"
+            ));
+        }
+        let Value::Str(key) = &pair[0] else {
+            return Err(format!("Sema dict codec key {index} must be a string"));
+        };
+        if map
+            .insert(key.as_str().to_string(), pair[1].clone())
+            .is_some()
+        {
+            return Err(format!("duplicate Sema dict codec key '{}'", escape(key)));
+        }
+    }
+    Value::try_dict(map).map_err(|error| format!("invalid Sema dict codec payload: {error}"))
+}
+
+fn decode_typed_map(payload: Value) -> Result<Value, String> {
+    let Value::List(entries) = payload else {
+        return Err("Sema typed-map codec payload must be an array".into());
+    };
+    let entries = entries.borrow();
+    let mut map = DictVal::new();
+    let mut previous: Option<DictKey> = None;
+    for (index, entry) in entries.iter().enumerate() {
+        let Value::List(pair) = entry else {
+            return Err(format!("Sema typed-map codec entry {index} must be a pair"));
+        };
+        let pair = pair.borrow();
+        if pair.len() != 2 {
+            return Err(format!(
+                "Sema typed-map codec entry {index} must contain two values"
+            ));
+        }
+        let representative = decode_typed_map_key(&pair[0])?;
+        let key = DictKey::from_value(&representative)
+            .map_err(|error| format!("invalid Sema typed-map key {index}: {error}"))?;
+        if previous.as_ref().is_some_and(|previous| previous >= &key) {
+            return Err(format!(
+                "Sema typed-map codec keys must be unique and in canonical order at entry {index}"
+            ));
+        }
+        previous = Some(key);
+        if map
+            .try_insert(representative, pair[1].clone())
+            .map_err(|error| format!("invalid Sema typed-map entry {index}: {error}"))?
+            .is_some()
+        {
+            return Err(format!(
+                "duplicate canonical Sema typed-map key at entry {index}"
+            ));
+        }
+    }
+    Ok(Value::Dict(Rc::new(RefCell::new(map))))
+}
+
+fn decode_typed_map_key(encoded: &Value) -> Result<Value, String> {
+    let Value::List(parts) = encoded else {
+        return Err("Sema typed-map key must be a tagged array".into());
+    };
+    let parts = parts.borrow();
+    let Some(Value::Str(tag)) = parts.first() else {
+        return Err("Sema typed-map key tag must be a string".into());
+    };
+    let arity = |expected| {
+        if parts.len() == expected {
+            Ok(())
+        } else {
+            Err(format!(
+                "Sema typed-map '{tag}' key must contain {expected} elements"
+            ))
+        }
+    };
+    match tag.as_str() {
+        "none" => {
+            arity(1)?;
+            Ok(Value::None)
+        }
+        "bool" => {
+            arity(2)?;
+            match &parts[1] {
+                Value::Bool(value) => Ok(Value::Bool(*value)),
+                _ => Err("Sema typed-map bool key payload must be a bool".into()),
             }
         }
-        Value::Str(s) => format!("\"{}\"", escape(s)),
-        Value::List(l) => {
-            let items: Vec<String> = l.borrow().iter().map(to_json).collect();
-            format!("[{}]", items.join(","))
-        }
-        Value::Tuple(t) => {
-            let items: Vec<String> = t.iter().map(to_json).collect();
-            format!("[{}]", items.join(","))
-        }
-        Value::Dict(d) => {
-            let items: Vec<String> = d
-                .borrow()
-                .iter()
-                .map(|(k, v)| format!("\"{}\":{}", escape(k), to_json(v)))
-                .collect();
-            format!("{{{}}}", items.join(","))
-        }
-        Value::Struct(s) => {
-            let items: Vec<String> = s
-                .fields
-                .borrow()
-                .iter()
-                .map(|(k, v)| format!("\"{}\":{}", escape(k), to_json(v)))
-                .collect();
-            format!("{{{}}}", items.join(","))
-        }
-        Value::Enum(e) => {
-            if e.payload.is_empty() {
-                format!("\"{}\"", escape(&e.variant))
-            } else {
-                let items: Vec<String> = e.payload.iter().map(to_json).collect();
-                format!("{{\"{}\":[{}]}}", escape(&e.variant), items.join(","))
+        "int" => {
+            arity(2)?;
+            match &parts[1] {
+                Value::Int(value) => Ok(Value::Int(*value)),
+                _ => Err("Sema typed-map int key payload must be an i64 integer".into()),
             }
         }
-        Value::Error(e) => format!(
-            "{{\"error\":\"{}\",\"message\":\"{}\"}}",
-            escape(&e.kind),
-            escape(&e.message)
-        ),
-        other => format!("\"{}\"", escape(&other.display())),
+        "bigint" => {
+            arity(2)?;
+            let integer = decode_key_integer(parts.get(1), "bigint")?;
+            Ok(Value::BigInt(Rc::new(integer)))
+        }
+        "rational" => {
+            arity(3)?;
+            let numerator = decode_key_integer(parts.get(1), "rational numerator")?;
+            let denominator = decode_key_integer(parts.get(2), "rational denominator")?;
+            if !denominator.is_positive() {
+                return Err("Sema typed-map rational denominator must be positive".into());
+            }
+            let value = Value::rational(numerator.clone(), denominator.clone())
+                .map_err(|error| format!("invalid Sema typed-map rational key: {error}"))?;
+            let Value::Rational(canonical) = &value else {
+                unreachable!("rational constructor preserves the rational variant")
+            };
+            if canonical.numer() != &numerator || canonical.denom() != &denominator {
+                return Err("Sema typed-map rational key must be canonical and reduced".into());
+            }
+            Ok(value)
+        }
+        "float" | "sim" => {
+            arity(2)?;
+            let value = decode_key_float_bits(parts.get(1), tag)?;
+            Ok(if tag.as_str() == "float" {
+                Value::Float(value)
+            } else {
+                Value::Sim(value)
+            })
+        }
+        "str" => {
+            arity(2)?;
+            match &parts[1] {
+                Value::Str(value) => Ok(Value::Str(value.clone())),
+                _ => Err("Sema typed-map str key payload must be a string".into()),
+            }
+        }
+        "tuple" => {
+            arity(2)?;
+            let Value::List(items) = &parts[1] else {
+                return Err("Sema typed-map tuple key payload must be an array".into());
+            };
+            let values = items
+                .borrow()
+                .iter()
+                .map(decode_typed_map_key)
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(Value::tuple(values))
+        }
+        "enum" => {
+            arity(4)?;
+            let (Value::Str(enum_name), Value::Str(variant), Value::List(items)) =
+                (&parts[1], &parts[2], &parts[3])
+            else {
+                return Err(
+                    "Sema typed-map enum key requires string names and an array payload".into(),
+                );
+            };
+            let values = items
+                .borrow()
+                .iter()
+                .map(decode_typed_map_key)
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(Value::enum_val(enum_name, variant, values))
+        }
+        _ => Err(format!("unknown Sema typed-map key tag '{tag}'")),
+    }
+}
+
+fn decode_key_integer(value: Option<&Value>, label: &str) -> Result<num_bigint::BigInt, String> {
+    let Some(Value::Str(decimal)) = value else {
+        return Err(format!(
+            "Sema typed-map {label} key payload must be a decimal string"
+        ));
+    };
+    let integer = Value::parse_integer(decimal)
+        .map_err(|error| format!("invalid Sema typed-map {label} key: {error}"))?
+        .as_bigint()
+        .expect("integer parser returns an integer");
+    if integer.to_string() != decimal.as_str() {
+        return Err(format!(
+            "Sema typed-map {label} key must use canonical decimal notation"
+        ));
+    }
+    Ok(integer)
+}
+
+fn decode_key_float_bits(value: Option<&Value>, label: &str) -> Result<f64, String> {
+    let Some(Value::Str(bits)) = value else {
+        return Err(format!(
+            "Sema typed-map {label} key payload must be a 16-digit bit string"
+        ));
+    };
+    if bits.len() != 16
+        || !bits
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f'))
+    {
+        return Err(format!(
+            "Sema typed-map {label} key payload must use canonical lowercase f64 bits"
+        ));
+    }
+    u64::from_str_radix(bits, 16)
+        .map(f64::from_bits)
+        .map_err(|_| format!("invalid Sema typed-map {label} key bit pattern"))
+}
+
+pub fn escape(value: &str) -> String {
+    let mut output = String::with_capacity(value.len() + 2);
+    for character in value.chars() {
+        match character {
+            '"' => output.push_str("\\\""),
+            '\\' => output.push_str("\\\\"),
+            '\n' => output.push_str("\\n"),
+            '\t' => output.push_str("\\t"),
+            '\r' => output.push_str("\\r"),
+            character if (character as u32) < 0x20 => {
+                output.push_str(&format!("\\u{:04x}", character as u32));
+            }
+            character => output.push(character),
+        }
+    }
+    output
+}
+
+pub fn float_to_json(value: f64) -> String {
+    if !value.is_finite() {
+        let tag = if value.is_nan() {
+            "nan"
+        } else if value.is_sign_positive() {
+            "+infinity"
+        } else {
+            "-infinity"
+        };
+        return codec_envelope("float", &format!("\"{tag}\""));
+    }
+
+    let mut encoded = value.to_string();
+    if !encoded.contains(['.', 'e', 'E']) {
+        encoded.push_str(".0");
+    }
+    encoded
+}
+
+fn codec_envelope(kind: &str, payload: &str) -> String {
+    format!(
+        "{{\"{CODEC_KEY}\":{SEMA_CODEC_VERSION},\"{TYPE_KEY}\":\"{kind}\",\"{VALUE_KEY}\":{payload}}}"
+    )
+}
+
+/// Serialize a runtime value as bounded JSON with the same limits accepted by
+/// [`parse`]. Structs become field objects; enums retain the established wire
+/// representation. Unsupported runtime objects fail explicitly.
+pub fn try_to_json(value: &Value) -> Result<String, JsonEncodeError> {
+    try_to_json_with_limits(value, DEFAULT_LIMITS)
+}
+
+pub fn try_to_json_with_limits(
+    value: &Value,
+    limits: JsonLimits,
+) -> Result<String, JsonEncodeError> {
+    try_to_json_with(value, limits, &mut |_| None)
+}
+
+/// Use the canonical codec recursively while allowing an internal transport to
+/// replace an otherwise non-wire value, such as a Python object handle. The
+/// replacement is a `Value`, not raw JSON, so extensions cannot bypass limits
+/// or inject malformed codec envelopes.
+pub(crate) fn try_to_json_with<F>(
+    value: &Value,
+    limits: JsonLimits,
+    extension: &mut F,
+) -> Result<String, JsonEncodeError>
+where
+    F: FnMut(&Value) -> Option<Value>,
+{
+    let mut encoder = Encoder {
+        output: String::with_capacity(limits.bytes.min(4096)),
+        limits,
+        members: 0,
+        active: HashSet::new(),
+        extension,
+    };
+    encoder.value(value, 0, true)?;
+    Ok(encoder.output)
+}
+
+struct Encoder<'a, F> {
+    output: String,
+    limits: JsonLimits,
+    members: usize,
+    active: HashSet<(u8, usize)>,
+    extension: &'a mut F,
+}
+
+impl<F> Encoder<'_, F>
+where
+    F: FnMut(&Value) -> Option<Value>,
+{
+    fn value(
+        &mut self,
+        value: &Value,
+        depth: usize,
+        allow_extension: bool,
+    ) -> Result<(), JsonEncodeError> {
+        if allow_extension {
+            if let Some(replacement) = (self.extension)(value) {
+                return self.value(&replacement, depth, false);
+            }
+        }
+
+        let identity = aggregate_identity(value);
+        if let Some(identity) = identity {
+            if !self.active.insert(identity) {
+                return Err(JsonEncodeError::Cycle);
+            }
+        }
+        let result = self.value_inner(value, depth, allow_extension);
+        if let Some(identity) = identity {
+            self.active.remove(&identity);
+        }
+        result
+    }
+
+    fn value_inner(
+        &mut self,
+        value: &Value,
+        depth: usize,
+        allow_extension: bool,
+    ) -> Result<(), JsonEncodeError> {
+        match value {
+            Value::None => self.push("null"),
+            Value::Bool(value) => self.push(if *value { "true" } else { "false" }),
+            Value::Int(value) => self.push(&value.to_string()),
+            Value::BigInt(value) => {
+                self.check_depth(depth + 1)?;
+                self.add_members(3)?;
+                self.push("{\"$sema.codec\":1,\"$sema.type\":\"int\",\"$sema.value\":")?;
+                self.string(&value.to_string())?;
+                self.push("}")
+            }
+            Value::Rational(value) => {
+                self.check_depth(depth + 2)?;
+                self.add_members(5)?;
+                self.push(
+                    "{\"$sema.codec\":1,\"$sema.type\":\"rational\",\"$sema.value\":{\"numerator\":",
+                )?;
+                self.string(&value.numer().to_string())?;
+                self.push(",\"denominator\":")?;
+                self.string(&value.denom().to_string())?;
+                self.push("}}")
+            }
+            Value::Float(value) | Value::Sim(value) => self.float(*value, depth),
+            Value::Str(value) => self.string(value),
+            Value::List(items) => self.sequence(items.borrow().as_slice(), depth, allow_extension),
+            Value::Tuple(items) => self.sequence(items, depth, allow_extension),
+            Value::Embedding(items) => self.float_sequence(items, depth),
+            Value::Dict(map) => self.dict(&map.borrow(), depth, allow_extension),
+            Value::Struct(value) => self.string_map(&value.fields.borrow(), depth, allow_extension),
+            Value::Enum(value) if value.payload.is_empty() => self.string(&value.variant),
+            Value::Enum(value) => {
+                self.check_depth(depth + 1)?;
+                self.add_members(1)?;
+                self.push("{")?;
+                self.string(&value.variant)?;
+                self.push(":")?;
+                self.sequence(&value.payload, depth + 1, allow_extension)?;
+                self.push("}")
+            }
+            Value::Error(value) => {
+                self.check_depth(depth + 1)?;
+                self.add_members(2)?;
+                self.push("{\"error\":")?;
+                self.string(&value.kind)?;
+                self.push(",\"message\":")?;
+                self.string(&value.message)?;
+                self.push("}")
+            }
+            other => Err(JsonEncodeError::Unsupported {
+                type_name: unsupported_type_name(other),
+            }),
+        }
+    }
+
+    fn sequence(
+        &mut self,
+        items: &[Value],
+        depth: usize,
+        allow_extension: bool,
+    ) -> Result<(), JsonEncodeError> {
+        self.check_depth(depth + 1)?;
+        self.add_members(items.len())?;
+        self.push("[")?;
+        for (index, value) in items.iter().enumerate() {
+            if index > 0 {
+                self.push(",")?;
+            }
+            self.value(value, depth + 1, allow_extension)?;
+        }
+        self.push("]")
+    }
+
+    fn float_sequence(&mut self, items: &[f64], depth: usize) -> Result<(), JsonEncodeError> {
+        self.check_depth(depth + 1)?;
+        self.add_members(items.len())?;
+        self.push("[")?;
+        for (index, value) in items.iter().enumerate() {
+            if index > 0 {
+                self.push(",")?;
+            }
+            self.float(*value, depth + 1)?;
+        }
+        self.push("]")
+    }
+
+    fn string_map(
+        &mut self,
+        map: &BTreeMap<String, Value>,
+        depth: usize,
+        allow_extension: bool,
+    ) -> Result<(), JsonEncodeError> {
+        if map.keys().any(|key| key.starts_with(RESERVED_PREFIX)) {
+            return self.escaped_map(map, depth, allow_extension);
+        }
+        self.check_depth(depth + 1)?;
+        self.add_members(map.len())?;
+        self.push("{")?;
+        for (index, (key, value)) in map.iter().enumerate() {
+            if index > 0 {
+                self.push(",")?;
+            }
+            self.string(key)?;
+            self.push(":")?;
+            self.value(value, depth + 1, allow_extension)?;
+        }
+        self.push("}")
+    }
+
+    fn dict(
+        &mut self,
+        map: &DictVal,
+        depth: usize,
+        allow_extension: bool,
+    ) -> Result<(), JsonEncodeError> {
+        if !map.is_string_only() {
+            return self.typed_map(map, depth, allow_extension);
+        }
+        let entries = map
+            .string_entries()
+            .expect("string-only dictionary has string representatives");
+        if entries
+            .iter()
+            .any(|(key, _)| key.starts_with(RESERVED_PREFIX))
+        {
+            return self.escaped_entries(&entries, depth, allow_extension);
+        }
+        self.check_depth(depth + 1)?;
+        self.add_members(entries.len())?;
+        self.push("{")?;
+        for (index, (key, value)) in entries.iter().enumerate() {
+            if index > 0 {
+                self.push(",")?;
+            }
+            self.string(key)?;
+            self.push(":")?;
+            self.value(value, depth + 1, allow_extension)?;
+        }
+        self.push("}")
+    }
+
+    fn typed_map(
+        &mut self,
+        map: &DictVal,
+        depth: usize,
+        allow_extension: bool,
+    ) -> Result<(), JsonEncodeError> {
+        self.check_depth(depth + 1)?;
+        self.check_depth(depth + 2)?;
+        self.add_members(3 + map.len() * 3)?;
+        self.push("{\"$sema.codec\":2,\"$sema.type\":\"map\",\"$sema.value\":[")?;
+        for (index, (_, key, value)) in map.canonical_entries().enumerate() {
+            if index > 0 {
+                self.push(",")?;
+            }
+            self.check_depth(depth + 3)?;
+            self.push("[")?;
+            self.key(key, depth + 3)?;
+            self.push(",")?;
+            self.value(value, depth + 3, allow_extension)?;
+            self.push("]")?;
+        }
+        self.push("]}")
+    }
+
+    fn key(&mut self, key: &Value, depth: usize) -> Result<(), JsonEncodeError> {
+        match key {
+            Value::None => {
+                self.check_depth(depth + 1)?;
+                self.add_members(1)?;
+                self.push("[\"none\"]")
+            }
+            Value::Bool(value) => {
+                self.check_depth(depth + 1)?;
+                self.add_members(2)?;
+                self.push(if *value {
+                    "[\"bool\",true]"
+                } else {
+                    "[\"bool\",false]"
+                })
+            }
+            Value::Int(value) => {
+                self.check_depth(depth + 1)?;
+                self.add_members(2)?;
+                self.push("[\"int\",")?;
+                self.push(&value.to_string())?;
+                self.push("]")
+            }
+            Value::BigInt(value) => {
+                self.check_depth(depth + 1)?;
+                self.add_members(2)?;
+                self.push("[\"bigint\",")?;
+                self.string(&value.to_string())?;
+                self.push("]")
+            }
+            Value::Rational(value) => {
+                self.check_depth(depth + 1)?;
+                self.add_members(3)?;
+                self.push("[\"rational\",")?;
+                self.string(&value.numer().to_string())?;
+                self.push(",")?;
+                self.string(&value.denom().to_string())?;
+                self.push("]")
+            }
+            Value::Float(value) => {
+                self.check_depth(depth + 1)?;
+                self.add_members(2)?;
+                self.push("[\"float\",")?;
+                self.string(&format!("{:016x}", value.to_bits()))?;
+                self.push("]")
+            }
+            Value::Sim(value) => {
+                self.check_depth(depth + 1)?;
+                self.add_members(2)?;
+                self.push("[\"sim\",")?;
+                self.string(&format!("{:016x}", value.to_bits()))?;
+                self.push("]")
+            }
+            Value::Str(value) => {
+                self.check_depth(depth + 1)?;
+                self.add_members(2)?;
+                self.push("[\"str\",")?;
+                self.string(value)?;
+                self.push("]")
+            }
+            Value::Tuple(items) => {
+                self.check_depth(depth + 2)?;
+                self.add_members(2 + items.len())?;
+                self.push("[\"tuple\",")?;
+                self.push("[")?;
+                for (index, item) in items.iter().enumerate() {
+                    if index > 0 {
+                        self.push(",")?;
+                    }
+                    self.key(item, depth + 2)?;
+                }
+                self.push("]]")
+            }
+            Value::Enum(value) => {
+                self.check_depth(depth + 2)?;
+                self.add_members(4 + value.payload.len())?;
+                self.push("[\"enum\",")?;
+                self.string(&value.enum_name)?;
+                self.push(",")?;
+                self.string(&value.variant)?;
+                self.push(",[")?;
+                for (index, item) in value.payload.iter().enumerate() {
+                    if index > 0 {
+                        self.push(",")?;
+                    }
+                    self.key(item, depth + 2)?;
+                }
+                self.push("]]")
+            }
+            other => Err(JsonEncodeError::Unsupported {
+                type_name: unsupported_type_name(other),
+            }),
+        }
+    }
+
+    fn escaped_map(
+        &mut self,
+        map: &BTreeMap<String, Value>,
+        depth: usize,
+        allow_extension: bool,
+    ) -> Result<(), JsonEncodeError> {
+        self.check_depth(depth + 1)?;
+        self.add_members(3)?;
+        self.push("{\"$sema.codec\":1,\"$sema.type\":\"dict\",\"$sema.value\":")?;
+        self.check_depth(depth + 2)?;
+        self.add_members(map.len())?;
+        self.push("[")?;
+        for (index, (key, value)) in map.iter().enumerate() {
+            if index > 0 {
+                self.push(",")?;
+            }
+            self.check_depth(depth + 3)?;
+            self.add_members(2)?;
+            self.push("[")?;
+            self.string(key)?;
+            self.push(",")?;
+            self.value(value, depth + 3, allow_extension)?;
+            self.push("]")?;
+        }
+        self.push("]}")
+    }
+
+    fn escaped_entries(
+        &mut self,
+        entries: &[(&str, &Value)],
+        depth: usize,
+        allow_extension: bool,
+    ) -> Result<(), JsonEncodeError> {
+        self.check_depth(depth + 1)?;
+        self.check_depth(depth + 2)?;
+        self.add_members(3 + entries.len() * 3)?;
+        self.push("{\"$sema.codec\":1,\"$sema.type\":\"dict\",\"$sema.value\":[")?;
+        for (index, (key, value)) in entries.iter().enumerate() {
+            if index > 0 {
+                self.push(",")?;
+            }
+            self.check_depth(depth + 3)?;
+            self.push("[")?;
+            self.string(key)?;
+            self.push(",")?;
+            self.value(value, depth + 3, allow_extension)?;
+            self.push("]")?;
+        }
+        self.push("]}")
+    }
+
+    fn float(&mut self, value: f64, depth: usize) -> Result<(), JsonEncodeError> {
+        if value.is_finite() {
+            return self.push(&float_to_json(value));
+        }
+        self.check_depth(depth + 1)?;
+        self.add_members(3)?;
+        let tag = if value.is_nan() {
+            "nan"
+        } else if value.is_sign_positive() {
+            "+infinity"
+        } else {
+            "-infinity"
+        };
+        self.push("{\"$sema.codec\":1,\"$sema.type\":\"float\",\"$sema.value\":")?;
+        self.string(tag)?;
+        self.push("}")
+    }
+
+    fn string(&mut self, value: &str) -> Result<(), JsonEncodeError> {
+        if value.len() > self.limits.string_bytes {
+            return Err(JsonEncodeError::StringBytes {
+                limit: self.limits.string_bytes,
+            });
+        }
+        self.push("\"")?;
+        for character in value.chars() {
+            match character {
+                '"' => self.push("\\\"")?,
+                '\\' => self.push("\\\\")?,
+                '\n' => self.push("\\n")?,
+                '\t' => self.push("\\t")?,
+                '\r' => self.push("\\r")?,
+                '\u{0008}' => self.push("\\b")?,
+                '\u{000c}' => self.push("\\f")?,
+                character if (character as u32) < 0x20 => {
+                    self.push(&format!("\\u{:04x}", character as u32))?;
+                }
+                character => {
+                    let mut bytes = [0; 4];
+                    self.push(character.encode_utf8(&mut bytes))?;
+                }
+            }
+        }
+        self.push("\"")
+    }
+
+    fn check_depth(&self, depth: usize) -> Result<(), JsonEncodeError> {
+        if depth > self.limits.depth {
+            return Err(JsonEncodeError::Depth {
+                limit: self.limits.depth,
+            });
+        }
+        Ok(())
+    }
+
+    fn add_members(&mut self, count: usize) -> Result<(), JsonEncodeError> {
+        self.members = self
+            .members
+            .checked_add(count)
+            .ok_or(JsonEncodeError::Members {
+                limit: self.limits.members,
+            })?;
+        if self.members > self.limits.members {
+            return Err(JsonEncodeError::Members {
+                limit: self.limits.members,
+            });
+        }
+        Ok(())
+    }
+
+    fn push(&mut self, text: &str) -> Result<(), JsonEncodeError> {
+        let bytes = self
+            .output
+            .len()
+            .checked_add(text.len())
+            .ok_or(JsonEncodeError::Bytes {
+                limit: self.limits.bytes,
+            })?;
+        if bytes > self.limits.bytes {
+            return Err(JsonEncodeError::Bytes {
+                limit: self.limits.bytes,
+            });
+        }
+        self.output.push_str(text);
+        Ok(())
+    }
+}
+
+fn unsupported_type_name(value: &Value) -> &'static str {
+    match value {
+        Value::Fn(_) => "function",
+        Value::Lambda(_) => "lambda",
+        Value::Builtin(_) => "builtin function",
+        Value::Bound(_) => "bound method",
+        Value::Model(_) => "model",
+        Value::Policy(_) => "policy",
+        Value::Tensor(_) => "tensor",
+        Value::Task(_) => "task",
+        Value::Agent(_) => "agent",
+        Value::Circuit(_) => "circuit",
+        Value::Code(_) => "code",
+        Value::Prompt(_) => "prompt",
+        Value::Type(_) => "type",
+        Value::Module(_) => "module",
+        Value::Suite(_) => "suite",
+        Value::Bridge(_) => "bridge",
+        Value::Duration(_) => "duration",
+        Value::Equation(_) => "equation",
+        Value::Decorated(_) => "decorated function",
+        _ => "unsupported runtime value",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use num_bigint::BigInt;
+
+    use super::*;
+
+    #[test]
+    fn accepts_rfc_strings_and_utf16_surrogate_pairs() {
+        let Value::Str(value) = parse(r#""Grüße \"\\\/\b\f\n\r\t \u20ac \ud83d\ude80""#).unwrap()
+        else {
+            panic!("expected string");
+        };
+        assert_eq!(value.as_str(), "Grüße \"\\/\u{0008}\u{000c}\n\r\t € 🚀");
+    }
+
+    #[test]
+    fn rejects_invalid_escapes_controls_and_surrogates() {
+        for input in [
+            r#""\v""#,
+            r#""\u12xz""#,
+            r#""\u123""#,
+            r#""\ud800""#,
+            r#""\ud800\u0041""#,
+            r#""\udc00""#,
+            "\"line\nraw\"",
+            "\"\u{0001}\"",
+        ] {
+            assert!(parse(input).is_err(), "accepted {input:?}");
+        }
+    }
+
+    #[test]
+    fn enforces_rfc_number_grammar_and_range() {
+        for input in [
+            "+1", "01", "-01", "00.1", "-.1", "1.", "1e", "1e+", "--1", "1e400",
+        ] {
+            assert!(parse(input).is_err(), "accepted {input}");
+        }
+        assert!(matches!(parse("-0").unwrap(), Value::Int(0)));
+        assert!(matches!(
+            parse("9223372036854775808").unwrap(),
+            Value::BigInt(_)
+        ));
+        assert!(parse(&"9".repeat(crate::value::MAX_EXACT_INTEGER_DECIMAL_DIGITS + 1)).is_err());
+        assert!(matches!(parse("1.0").unwrap(), Value::Float(value) if value == 1.0));
+        assert!(matches!(parse("-1.25E+2").unwrap(), Value::Float(value) if value == -125.0));
+    }
+
+    #[test]
+    fn only_rfc_whitespace_is_accepted() {
+        assert!(parse(" \t\r\nnull \n").is_ok());
+        assert!(parse("\u{00a0}null").is_err());
+    }
+
+    #[test]
+    fn finite_float_round_trip_preserves_type_and_bits() {
+        for value in [
+            0.0,
+            -0.0,
+            1.0,
+            -1.0,
+            f64::MIN_POSITIVE,
+            f64::MAX,
+            1.234_567_890_123_456_7,
+        ] {
+            let encoded = float_to_json(value);
+            let Value::Float(decoded) = parse(&encoded).unwrap() else {
+                panic!("{encoded} did not decode as float");
+            };
+            assert_eq!(decoded.to_bits(), value.to_bits(), "encoded as {encoded}");
+        }
+        assert_eq!(float_to_json(1.0), "1.0");
+        assert_eq!(float_to_json(-0.0), "-0.0");
+    }
+
+    #[test]
+    fn non_finite_floats_use_versioned_envelopes() {
+        for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let encoded = try_to_json(&Value::Float(value)).unwrap();
+            assert!(encoded.contains(r#""$sema.codec":1"#));
+            let Value::Float(decoded) = parse(&encoded).unwrap() else {
+                panic!("expected tagged float");
+            };
+            assert!(decoded.to_bits() == value.to_bits() || decoded.is_nan() && value.is_nan());
+        }
+    }
+
+    #[test]
+    fn versioned_finite_float_payloads_preserve_type_and_bits() {
+        for (payload, bits) in [("1.0", 1.0_f64.to_bits()), ("-0.0", (-0.0_f64).to_bits())] {
+            let encoded = codec_envelope("float", &format!("\"{payload}\""));
+            let Value::Float(value) = parse(&encoded).unwrap() else {
+                panic!("expected tagged finite float");
+            };
+            assert_eq!(value.to_bits(), bits);
+        }
+        for payload in ["1", "+1.0", "01.0", "1e400", "NaN", "Infinity"] {
+            let encoded = codec_envelope("float", &format!("\"{payload}\""));
+            assert!(parse(&encoded).is_err(), "accepted {payload}");
+        }
+    }
+
+    #[test]
+    fn malformed_unknown_and_legacy_tags_fail_explicitly() {
+        for input in [
+            r#"{"$sema.float":"nan"}"#,
+            r#"{"$sema.unknown":1}"#,
+            r#"{"$sema.codec":1,"$sema.type":"float"}"#,
+            r#"{"$sema.codec":2,"$sema.type":"float","$sema.value":"nan"}"#,
+            r#"{"$sema.codec":1,"$sema.type":"future","$sema.value":null}"#,
+            r#"{"$sema.codec":1,"$sema.type":"float","$sema.value":"bogus"}"#,
+            r#"{"$sema.codec":1,"$sema.type":"float","$sema.value":"nan","extra":0}"#,
+        ] {
+            assert!(parse(input).is_err(), "accepted {input}");
+        }
+    }
+
+    #[test]
+    fn reserved_user_keys_round_trip_without_tag_collisions() {
+        let mut map = BTreeMap::new();
+        map.insert(CODEC_KEY.into(), Value::Int(SEMA_CODEC_VERSION));
+        map.insert(TYPE_KEY.into(), Value::str("float"));
+        map.insert(VALUE_KEY.into(), Value::str("nan"));
+        map.insert("ordinary".into(), Value::Bool(true));
+        let encoded = try_to_json(&Value::dict(map)).unwrap();
+        assert!(encoded.contains(r#""$sema.type":"dict""#));
+
+        let Value::Dict(decoded) = parse(&encoded).unwrap() else {
+            panic!("expected escaped user dictionary");
+        };
+        let decoded = decoded.borrow();
+        assert!(matches!(decoded.get(CODEC_KEY), Some(Value::Int(1))));
+        assert!(
+            matches!(decoded.get(TYPE_KEY), Some(Value::Str(value)) if value.as_str() == "float")
+        );
+        assert!(
+            matches!(decoded.get(VALUE_KEY), Some(Value::Str(value)) if value.as_str() == "nan")
+        );
+        assert!(matches!(decoded.get("ordinary"), Some(Value::Bool(true))));
+    }
+
+    #[test]
+    fn arbitrary_precision_integers_round_trip_through_tagged_wire_values() {
+        let decimal = "1234567890123456789012345678901234567890";
+        let parsed = parse(decimal).unwrap();
+        assert!(matches!(parsed, Value::BigInt(_)));
+        let encoded = try_to_json(&parsed).unwrap();
+        assert_eq!(
+            encoded,
+            format!(r#"{{"$sema.codec":1,"$sema.type":"int","$sema.value":"{decimal}"}}"#)
+        );
+        assert!(parse(&encoded).unwrap().eq_val(&parsed));
+        assert!(parse(r#"{"$sema.codec":1,"$sema.type":"int","$sema.value":"01"}"#).is_err());
+
+        let near_ceiling = Value::integer(BigInt::from(2_u8).pow(16_000)).unwrap();
+        assert!(parse(&near_ceiling.display())
+            .unwrap()
+            .eq_val(&near_ceiling));
+        let encoded = try_to_json(&near_ceiling).unwrap();
+        assert!(parse(&encoded).unwrap().eq_val(&near_ceiling));
+    }
+
+    #[test]
+    fn canonical_rationals_round_trip_through_tagged_wire_values() {
+        let value = Value::rational(BigInt::from(-2), BigInt::from(-4)).unwrap();
+        assert_eq!(value.display(), "1/2");
+        let encoded = try_to_json(&value).unwrap();
+        assert_eq!(
+            encoded,
+            r#"{"$sema.codec":1,"$sema.type":"rational","$sema.value":{"numerator":"1","denominator":"2"}}"#
+        );
+        let decoded = parse(&encoded).unwrap();
+        assert!(matches!(decoded, Value::Rational(_)));
+        assert!(decoded.eq_val(&value));
+
+        let integer_rational = Value::rational(BigInt::from(7), BigInt::from(1)).unwrap();
+        let decoded = parse(&try_to_json(&integer_rational).unwrap()).unwrap();
+        assert!(matches!(decoded, Value::Rational(_)));
+        assert!(decoded.eq_val(&Value::Int(7)));
+    }
+
+    #[test]
+    fn rational_codec_rejects_noncanonical_duplicate_and_invalid_encodings() {
+        let envelope = |payload: &str| {
+            format!(r#"{{"$sema.codec":1,"$sema.type":"rational","$sema.value":{payload}}}"#)
+        };
+        for payload in [
+            r#"{"numerator":"2","denominator":"4"}"#,
+            r#"{"numerator":"-1","denominator":"-2"}"#,
+            r#"{"numerator":"0","denominator":"2"}"#,
+            r#"{"numerator":"1","denominator":"0"}"#,
+            r#"{"numerator":"01","denominator":"2"}"#,
+            r#"{"numerator":"-0","denominator":"1"}"#,
+            r#"{"numerator":1,"denominator":"2"}"#,
+            r#"{"numerator":"1"}"#,
+            r#"{"numerator":"1","denominator":"2","extra":"x"}"#,
+        ] {
+            assert!(parse(&envelope(payload)).is_err(), "accepted {payload}");
+        }
+        assert!(parse(&envelope(
+            r#"{"numerator":"1","numerator":"1","denominator":"2"}"#
+        ))
+        .is_err());
+
+        let oversized =
+            (BigInt::from(1_u8) << (crate::value::MAX_EXACT_INTEGER_BITS + 1)).to_string();
+        assert!(parse(&envelope(&format!(
+            r#"{{"numerator":"{oversized}","denominator":"1"}}"#
+        )))
+        .is_err());
+    }
+
+    #[test]
+    fn duplicate_object_and_escaped_dict_keys_are_rejected() {
+        assert!(parse(r#"{"a":1,"a":2}"#).is_err());
+        assert!(
+            parse(r#"{"$sema.codec":1,"$sema.type":"dict","$sema.value":[["a",1],["a",2]]}"#)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn typed_maps_round_trip_with_key_domains_and_first_representatives() {
+        let mut map = DictVal::new();
+        map.try_insert(Value::Float(1.0), Value::str("one"))
+            .unwrap();
+        map.try_insert(
+            Value::rational(BigInt::from(1), BigInt::from(1)).unwrap(),
+            Value::str("overwritten"),
+        )
+        .unwrap();
+        map.try_insert(Value::Bool(true), Value::str("bool"))
+            .unwrap();
+        map.try_insert(
+            Value::tuple(vec![Value::Int(2), Value::Bool(false)]),
+            Value::str("tuple"),
+        )
+        .unwrap();
+        map.try_insert(Value::some(Value::Int(3)), Value::str("enum"))
+            .unwrap();
+        map.try_insert(Value::Sim(0.25), Value::str("sim")).unwrap();
+        let value = Value::Dict(Rc::new(RefCell::new(map)));
+        let encoded = try_to_json(&value).unwrap();
+        assert!(encoded.contains(r#""$sema.codec":2"#));
+        assert!(encoded.contains(r#""$sema.type":"map""#));
+        assert!(encoded.contains(r#"["tuple","#));
+        assert!(encoded.contains(r#"["enum","#));
+        assert!(encoded.contains(r#"["sim","#));
+
+        let decoded = parse(&encoded).unwrap();
+        assert!(decoded.eq_val(&value));
+        let Value::Dict(decoded) = decoded else {
+            panic!("typed-map envelope did not decode to a dictionary")
+        };
+        let decoded = decoded.borrow();
+        assert!(matches!(
+            decoded.get_value(&Value::Int(1)).unwrap(),
+            Some(Value::Str(value)) if value.as_str() == "overwritten"
+        ));
+        assert!(decoded
+            .keys()
+            .any(|key| matches!(key, Value::Float(value) if *value == 1.0)));
+        assert!(decoded.keys().any(|key| matches!(key, Value::Sim(0.25))));
+    }
+
+    #[test]
+    fn typed_map_codec_rejects_duplicate_unordered_and_unhashable_keys() {
+        for input in [
+            r#"{"$sema.codec":2,"$sema.type":"map","$sema.value":[[["int",1],"a"],[["float","3ff0000000000000"],"b"]]}"#,
+            r#"{"$sema.codec":2,"$sema.type":"map","$sema.value":[[["int",2],"a"],[["int",1],"b"]]}"#,
+            r#"{"$sema.codec":2,"$sema.type":"map","$sema.value":[[[1],"a"]]}"#,
+            r#"{"$sema.codec":2,"$sema.type":"map","$sema.value":[[["float","7ff8000000000000"],"a"]]}"#,
+        ] {
+            assert!(
+                parse(input).is_err(),
+                "accepted malformed typed map: {input}"
+            );
+        }
+    }
+
+    #[test]
+    fn key_only_codec_envelopes_are_rejected_outside_typed_maps() {
+        for input in [
+            r#"{"$sema.codec":2,"$sema.type":"tuple-key","$sema.value":[]}"#,
+            r#"{"$sema.codec":2,"$sema.type":"enum-key","$sema.value":["Color","red",[]]}"#,
+            r#"{"$sema.codec":2,"$sema.type":"sim-key","$sema.value":0.5}"#,
+        ] {
+            let error = parse(input).unwrap_err();
+            assert!(error.contains("unknown Sema JSON codec type"), "{error}");
+        }
+    }
+
+    #[test]
+    fn typed_map_v2_has_stable_mixed_domain_wire_order() {
+        let mut map = DictVal::new();
+        for (key, value) in [
+            (Value::str("s"), Value::str("s")),
+            (Value::some(Value::Sim(0.25)), Value::str("e")),
+            (Value::Float(f64::INFINITY), Value::str("+i")),
+            (Value::None, Value::str("n")),
+            (
+                Value::parse_integer("9223372036854775808").unwrap(),
+                Value::str("z"),
+            ),
+            (Value::Bool(true), Value::str("b")),
+            (Value::Float(f64::NEG_INFINITY), Value::str("-i")),
+            (
+                Value::tuple(vec![Value::Int(2), Value::Bool(false)]),
+                Value::str("t"),
+            ),
+            (
+                Value::rational(BigInt::from(1), BigInt::from(2)).unwrap(),
+                Value::str("q"),
+            ),
+        ] {
+            map.try_insert(key, value).unwrap();
+        }
+        let golden = r#"{"$sema.codec":2,"$sema.type":"map","$sema.value":[[["none"],"n"],[["bool",true],"b"],[["float","fff0000000000000"],"-i"],[["rational","1","2"],"q"],[["bigint","9223372036854775808"],"z"],[["float","7ff0000000000000"],"+i"],[["str","s"],"s"],[["tuple",[["int",2],["bool",false]]],"t"],[["enum","Option","Some",[["sim","3fd0000000000000"]]],"e"]]}"#;
+        let encoded = try_to_json(&Value::Dict(Rc::new(RefCell::new(map)))).unwrap();
+        assert_eq!(encoded, golden);
+        assert_eq!(try_to_json(&parse(golden).unwrap()).unwrap(), golden);
+    }
+
+    #[test]
+    fn custom_member_limits_cannot_bypass_dictionary_entry_limit() {
+        let entries = crate::dict::MAX_DICT_ENTRIES + 1;
+        let mut normal = String::from("{");
+        let mut escaped = String::from(r#"{"$sema.codec":1,"$sema.type":"dict","$sema.value":["#);
+        for index in 0..entries {
+            if index > 0 {
+                normal.push(',');
+                escaped.push(',');
+            }
+            normal.push_str(&format!(r#""k{index}":0"#));
+            escaped.push_str(&format!(r#"["k{index}",0]"#));
+        }
+        normal.push('}');
+        escaped.push_str("]}");
+        for input in [&normal, &escaped] {
+            let error = parse_with_limits(
+                input,
+                JsonLimits {
+                    bytes: input.len(),
+                    depth: DEFAULT_LIMITS.depth,
+                    members: entries * 4,
+                    string_bytes: DEFAULT_LIMITS.string_bytes,
+                },
+            )
+            .unwrap_err();
+            assert!(error.contains("100000-entry limit"), "{error}");
+        }
+    }
+
+    #[test]
+    fn parser_limits_bytes_depth_members_and_decoded_string_bytes() {
+        let limits = JsonLimits {
+            bytes: 32,
+            depth: 2,
+            members: 3,
+            string_bytes: 2,
+        };
+        assert!(parse_with_limits("[0,1,2]", limits).is_ok());
+        assert!(parse_with_limits("[0,1,2,3]", limits).is_err());
+        assert!(parse_with_limits("[[0]]", limits).is_ok());
+        assert!(parse_with_limits("[[[0]]]", limits).is_err());
+        assert!(parse_with_limits(r#""ab""#, limits).is_ok());
+        assert!(parse_with_limits(r#""é""#, limits).is_ok());
+        assert!(parse_with_limits(r#""€""#, limits).is_err());
+        assert!(parse_with_limits(r#""\u0061\u0062""#, limits).is_ok());
+        assert!(parse_with_limits(r#""abc""#, limits).is_err());
+        assert!(parse_with_limits(&" ".repeat(33), limits).is_err());
+    }
+
+    #[test]
+    fn encoder_rejects_cycles_but_accepts_shared_acyclic_values() {
+        let cyclic = Value::list(Vec::new());
+        let Value::List(items) = &cyclic else {
+            unreachable!();
+        };
+        items.borrow_mut().push(cyclic.clone());
+        assert_eq!(try_to_json(&cyclic), Err(JsonEncodeError::Cycle));
+
+        let shared = Value::list(vec![Value::Int(7)]);
+        let encoded = try_to_json(&Value::list(vec![shared.clone(), shared])).unwrap();
+        assert_eq!(encoded, "[[7],[7]]");
+    }
+
+    #[test]
+    fn encoder_enforces_bytes_depth_members_and_string_limits() {
+        let limits = JsonLimits {
+            bytes: 64,
+            depth: 2,
+            members: 3,
+            string_bytes: 2,
+        };
+        assert!(try_to_json_with_limits(&Value::list(vec![Value::Int(0); 3]), limits).is_ok());
+        assert!(matches!(
+            try_to_json_with_limits(&Value::list(vec![Value::Int(0); 4]), limits),
+            Err(JsonEncodeError::Members { limit: 3 })
+        ));
+        assert!(matches!(
+            try_to_json_with_limits(
+                &Value::list(vec![Value::list(vec![Value::list(vec![])])]),
+                limits
+            ),
+            Err(JsonEncodeError::Depth { limit: 2 })
+        ));
+        assert!(matches!(
+            try_to_json_with_limits(&Value::str("abc"), limits),
+            Err(JsonEncodeError::StringBytes { limit: 2 })
+        ));
+        assert!(matches!(
+            try_to_json_with_limits(&Value::str("ab"), JsonLimits { bytes: 3, ..limits }),
+            Err(JsonEncodeError::Bytes { limit: 3 })
+        ));
+    }
+
+    #[test]
+    fn encoder_counts_codec_envelope_structure_against_limits() {
+        let mut map = BTreeMap::new();
+        map.insert("$sema.user".to_string(), Value::Int(1));
+        let value = Value::dict(map);
+        let exact = JsonLimits {
+            bytes: 256,
+            depth: 3,
+            members: 6,
+            string_bytes: 32,
+        };
+        let encoded = try_to_json_with_limits(&value, exact).unwrap();
+        assert!(parse_with_limits(&encoded, exact).is_ok());
+        assert!(matches!(
+            try_to_json_with_limits(
+                &value,
+                JsonLimits {
+                    members: 5,
+                    ..exact
+                }
+            ),
+            Err(JsonEncodeError::Members { limit: 5 })
+        ));
+        assert!(matches!(
+            try_to_json_with_limits(&value, JsonLimits { depth: 2, ..exact }),
+            Err(JsonEncodeError::Depth { limit: 2 })
+        ));
+    }
+
+    #[test]
+    fn encoder_rejects_runtime_objects_instead_of_stringifying_them() {
+        for value in [
+            Value::Builtin(Rc::<str>::from("print")),
+            Value::Tensor(Rc::new(crate::value::TensorVal {
+                shape: vec![1],
+                data: vec![1.0],
+            })),
+        ] {
+            assert!(matches!(
+                try_to_json(&value),
+                Err(JsonEncodeError::Unsupported { .. })
+            ));
+        }
     }
 }

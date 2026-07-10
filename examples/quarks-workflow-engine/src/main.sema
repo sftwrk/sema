@@ -1,0 +1,230 @@
+"""A bounded, deterministic Quarks-shaped generate-review-repair-checkpoint slice.
+
+This models one control-flow seam from Quarks commit 6ec748e: graph-order
+frontier selection, bounded review re-drive, explicit repair context, and a
+checkpoint after each successful repair. Checkpoints are values, not durable
+sandbox snapshots; this is intentionally not a full Quarks rewrite.
+
+Invalid targets and exhausted loop budgets use a deliberate fail-closed Sema
+safety profile. Pinned Quarks settles best-effort and continues toward packaging,
+so the standalone Python model is not an executable upstream-parity oracle.
+"""
+
+from std.agent_loop import loop_until
+
+assure silver
+
+struct Review:
+    decision: str
+    targets: list[str]
+    fix_plan: list[str]
+
+struct Workflow:
+    phase: str
+    draft: str
+    revision: int
+    iterations: int
+    max_loops: int
+    repair_target: str
+    fix_plan: list[str]
+    checkpoints: list[str]
+    events: list[str]
+    invariant revision >= 0
+    invariant 0 <= iterations <= max_loops
+    invariant len(checkpoints) <= iterations
+
+def appended(items: list[str], item: str) -> list[str] !{}:
+    mut result = []
+    for value in items:
+        result.append(value)
+    result.append(item)
+    return result
+
+def record(events: list[str], text: str) -> list[str] !{}:
+    return appended(events, str(len(events) + 1) + "|" + text)
+
+def earliest_target(targets: list[str]) -> str !{}:
+    for node in ["generate", "review", "repair", "checkpoint"]:
+        if node in targets:
+            return node
+    return ""
+
+def review_draft(revision: int, invalid_target: bool) -> Review !{}:
+    if revision >= 2:
+        return Review(decision="approve", targets=[], fix_plan=[])
+    targets = ["ghost"] if invalid_target else ["checkpoint", "repair"]
+    return Review(decision="iterate", targets=targets, fix_plan=["add evidence"])
+
+def initial(max_loops: int) -> Workflow !{}:
+    return Workflow(
+        phase="generate",
+        draft="",
+        revision=0,
+        iterations=0,
+        max_loops=max_loops,
+        repair_target="",
+        fix_plan=[],
+        checkpoints=[],
+        events=[],
+    )
+
+def generated(flow: Workflow) -> Workflow !{}:
+    return Workflow(
+        phase="review",
+        draft="draft:v0",
+        revision=flow.revision,
+        iterations=flow.iterations,
+        max_loops=flow.max_loops,
+        repair_target=flow.repair_target,
+        fix_plan=flow.fix_plan,
+        checkpoints=flow.checkpoints,
+        events=record(flow.events, "generate|draft:v0"),
+    )
+
+def reviewed(flow: Workflow, invalid_target: bool) -> Workflow !{}:
+    verdict = review_draft(flow.revision, invalid_target)
+    if verdict.decision == "approve":
+        return Workflow(
+            phase="approved",
+            draft=flow.draft,
+            revision=flow.revision,
+            iterations=flow.iterations,
+            max_loops=flow.max_loops,
+            repair_target=flow.repair_target,
+            fix_plan=flow.fix_plan,
+            checkpoints=flow.checkpoints,
+            events=record(flow.events, "review|approve|v" + str(flow.revision)),
+        )
+    target = earliest_target(verdict.targets)
+    if target == "":
+        return Workflow(
+            phase="failed",
+            draft=flow.draft,
+            revision=flow.revision,
+            iterations=flow.iterations,
+            max_loops=flow.max_loops,
+            repair_target="",
+            fix_plan=verdict.fix_plan,
+            checkpoints=flow.checkpoints,
+            events=record(flow.events, "review|invalid_target|ghost"),
+        )
+    if flow.iterations >= flow.max_loops:
+        return Workflow(
+            phase="budget_exhausted",
+            draft=flow.draft,
+            revision=flow.revision,
+            iterations=flow.iterations,
+            max_loops=flow.max_loops,
+            repair_target=target,
+            fix_plan=verdict.fix_plan,
+            checkpoints=flow.checkpoints,
+            events=record(flow.events, "review|budget_exhausted|v" + str(flow.revision)),
+        )
+    return Workflow(
+        phase=target,
+        draft=flow.draft,
+        revision=flow.revision,
+        iterations=flow.iterations,
+        max_loops=flow.max_loops,
+        repair_target=target,
+        fix_plan=verdict.fix_plan,
+        checkpoints=flow.checkpoints,
+        events=record(flow.events, "review|iterate|frontier=" + target),
+    )
+
+def repaired(flow: Workflow) -> Workflow !{}:
+    revision = flow.revision + 1
+    return Workflow(
+        phase="checkpoint",
+        draft="draft:v" + str(revision),
+        revision=revision,
+        iterations=flow.iterations + 1,
+        max_loops=flow.max_loops,
+        repair_target=flow.repair_target,
+        fix_plan=flow.fix_plan,
+        checkpoints=flow.checkpoints,
+        events=record(flow.events, "repair|draft:v" + str(revision) + "|fix=" + flow.fix_plan[0]),
+    )
+
+def checkpointed(flow: Workflow) -> Workflow !{}:
+    checkpoint = "cp" + str(flow.iterations) + "@v" + str(flow.revision)
+    return Workflow(
+        phase="review",
+        draft=flow.draft,
+        revision=flow.revision,
+        iterations=flow.iterations,
+        max_loops=flow.max_loops,
+        repair_target=flow.repair_target,
+        fix_plan=flow.fix_plan,
+        checkpoints=appended(flow.checkpoints, checkpoint),
+        events=record(flow.events, "checkpoint|" + checkpoint),
+    )
+
+def advance(flow: Workflow, invalid_target: bool) -> Workflow !{}:
+    if flow.phase == "generate":
+        return generated(flow)
+    if flow.phase == "review":
+        return reviewed(flow, invalid_target)
+    if flow.phase == "repair":
+        return repaired(flow)
+    if flow.phase == "checkpoint":
+        return checkpointed(flow)
+    return flow
+
+def terminal(flow: Workflow) -> bool !{}:
+    return flow.phase == "approved" or flow.phase == "budget_exhausted" or flow.phase == "failed"
+
+def run_workflow(max_loops: int, invalid_target: bool) -> Workflow !{}:
+    require 0 <= max_loops <= 8
+    result = loop_until(
+        initial(max_loops),
+        3 * max_loops + 2,
+        lambda flow: advance(flow, invalid_target),
+        terminal,
+    )
+    return result
+
+def render(flow: Workflow) -> str !{}:
+    checkpoints = ",".join(flow.checkpoints) if len(flow.checkpoints) > 0 else "none"
+    lines = appended(flow.events, "status=" + flow.phase)
+    lines = appended(lines, "loops=" + str(flow.iterations) + "/" + str(flow.max_loops))
+    lines = appended(lines, "checkpoints=" + checkpoints)
+    return "\n".join(lines)
+
+test "graph order selects the earliest valid repair target":
+    ensure earliest_target(["checkpoint", "repair"]) == "repair"
+    ensure earliest_target(["ghost", "missing"]) == ""
+
+test "bounded workflow converges with deterministic checkpoints":
+    result = run_workflow(2, false)
+    ensure result.phase == "approved"
+    ensure result.iterations == 2
+    ensure result.repair_target == "repair"
+    ensure result.fix_plan == ["add evidence"]
+    ensure result.checkpoints == ["cp1@v1", "cp2@v2"]
+    ensure len(result.events) == 8
+
+test "budget exhaustion is explicit and terminal":
+    result = run_workflow(1, false)
+    ensure result.phase == "budget_exhausted"
+    ensure result.iterations == 1
+    ensure result.checkpoints == ["cp1@v1"]
+    ensure len(result.events) == 5
+
+test "unknown review targets fail closed before repair":
+    result = run_workflow(2, true)
+    ensure result.phase == "failed"
+    ensure result.iterations == 0
+    ensure result.checkpoints == []
+    ensure len(result.events) == 2
+
+test "loop budget rejects values outside the production bound":
+    mut rejected = false
+    expect run_workflow(9, false):
+        rejected = false
+    except ContractViolation as error:
+        rejected = len(error.message) > 0
+    ensure rejected
+
+def main() -> str !{}:
+    return render(run_workflow(2, false))

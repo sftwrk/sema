@@ -22,13 +22,17 @@ impl LocalEmbedder {
     pub fn load(repo_id: &str) -> Result<LocalEmbedder> {
         let (device, device_kind) = crate::best_device();
         let api = hf_hub::api::sync::Api::new().context("hf-hub api")?;
-        let repo = api.repo(hf_hub::Repo::new(repo_id.to_string(), hf_hub::RepoType::Model));
+        let repo = api.repo(hf_hub::Repo::new(
+            repo_id.to_string(),
+            hf_hub::RepoType::Model,
+        ));
         let config_file = repo.get("config.json").context("config.json")?;
         let tokenizer_file = repo.get("tokenizer.json").context("tokenizer.json")?;
         let weights = repo.get("model.safetensors");
 
         let config: Config = serde_json::from_str(&std::fs::read_to_string(config_file)?)?;
-        let mut tokenizer = Tokenizer::from_file(tokenizer_file).map_err(|e| anyhow::anyhow!("tokenizer: {e}"))?;
+        let mut tokenizer =
+            Tokenizer::from_file(tokenizer_file).map_err(|e| anyhow::anyhow!("tokenizer: {e}"))?;
         let _ = tokenizer.with_padding(None).with_truncation(None);
 
         let vb = match weights {
@@ -39,12 +43,20 @@ impl LocalEmbedder {
             }
         };
         let model = BertModel::load(vb, &config)?;
-        Ok(LocalEmbedder { model, tokenizer, device, device_kind })
+        Ok(LocalEmbedder {
+            model,
+            tokenizer,
+            device,
+            device_kind,
+        })
     }
 
     /// Embed a single text into an L2-normalized vector (mean-pooled BERT).
     pub fn embed(&self, text: &str) -> Result<Vec<f32>> {
-        let tokens = self.tokenizer.encode(text, true).map_err(|e| anyhow::anyhow!("encode: {e}"))?;
+        let tokens = self
+            .tokenizer
+            .encode(text, true)
+            .map_err(|e| anyhow::anyhow!("encode: {e}"))?;
         let ids = Tensor::new(tokens.get_ids(), &self.device)?.unsqueeze(0)?;
         let type_ids = ids.zeros_like()?;
         let out = self.model.forward(&ids, &type_ids, None)?; // [1, seq, hidden]

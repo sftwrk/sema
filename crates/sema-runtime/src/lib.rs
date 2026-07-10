@@ -15,7 +15,10 @@ mod circuit_store;
 mod config;
 mod construct;
 mod dap;
+mod debug_snapshot;
+mod debug_web;
 mod decorator;
+mod dict;
 mod engine;
 mod env;
 mod errors;
@@ -64,8 +67,22 @@ pub use worktree::{WorkStatus, WorkTree, WorkUnit};
 
 pub use assure::{run_assure, AssureReport};
 pub use dap::run_dap;
+pub use debug_web::{latest_debug_run, serve_debug_run};
+pub use dict::{
+    DictKeyError, DictVal, MAX_DICT_ENTRIES, MAX_DICT_KEY_BYTES, MAX_DICT_KEY_DEPTH,
+    MAX_DICT_KEY_NODES, MAX_DICT_KEY_STRING_BYTES, MAX_DICT_RETAINED_KEY_BYTES,
+    MAX_DICT_RETAINED_KEY_NODES,
+};
+pub use json::{
+    parse as parse_json, parse_with_limits as parse_json_with_limits, try_to_json as encode_json,
+    try_to_json_with_limits as encode_json_with_limits, JsonEncodeError, JsonLimits,
+};
 pub use loader::{run_project, run_project_vm, RunOutcome, Session, SessionCall};
 pub use repl::run_repl;
+pub use value::{
+    IntegerLimitError, RationalError, Value, MAX_EXACT_INTEGER_BITS,
+    MAX_EXACT_INTEGER_DECIMAL_DIGITS,
+};
 
 // Re-export so downstream (CLI) can reach the interpreter and diagnostics.
 pub use check::Diagnostic;

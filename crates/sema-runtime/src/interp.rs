@@ -6,9 +6,13 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 
+use num_bigint::{BigInt, Sign};
+use num_rational::BigRational;
+use num_traits::{One, Signed, ToPrimitive, Zero};
 use sema_core::ast::*;
 use sema_core::span::{SourceMap, Span};
 
+use crate::dict::{DictKeyError, DictVal};
 use crate::engine::MockEngine;
 use crate::env::Env;
 use crate::errors::{rt_err, ExecResult, Flow, RtError};
@@ -96,6 +100,7 @@ pub struct Interp {
     pub root: PathBuf,
     pub pkg: String,
     pub sources: BTreeMap<String, String>,
+    pub source_paths: BTreeMap<String, PathBuf>,
     pub module_envs: BTreeMap<String, Env>,
     pub structs: BTreeMap<String, StructInfo>,
     pub enums: BTreeMap<String, EnumInfo>,
@@ -194,6 +199,10 @@ pub struct Interp {
     /// Debug session state when running under the DAP server (§5.48): breakpoints,
     /// the live frame stack, and stepping mode. `None` in normal runs (zero cost).
     pub dbg: Option<crate::dap::DebugState>,
+    /// Pre-session DAP guard used while project loading evaluates decorators and
+    /// module-level statements. It buffers protocol output until `DebugState` is
+    /// installed and keeps debug-only restrictions active throughout loading.
+    pub(crate) debug_bootstrap: Option<crate::dap::DebugBootstrap>,
     /// >0 while evaluating a contract (`require`/`ensure`/`check`). A function
     /// called during contract evaluation runs its body but skips its *own*
     /// contracts, so a self-referential property like `ensure f(x) == f(y)` does
@@ -285,7 +294,7 @@ impl Interp {
         match &e.kind {
             ExprKind::Lit(l) => Ok(lit_value(l)),
             ExprKind::Name(n) => self.lookup(ctx, n, e.span),
-            ExprKind::FString(parts) => self.eval_fstring(ctx, parts),
+            ExprKind::FString(parts) => self.eval_fstring(ctx, parts, e.span),
             ExprKind::SqlString(s) => Ok(Value::str(s.clone())),
             ExprKind::List(items) => Ok(Value::list(self.eval_seq(ctx, items)?)),
             ExprKind::Tuple(items) => {
@@ -316,10 +325,13 @@ impl Interp {
                 self.semantic_op(ctx, "select", subject, q, Vec::new(), e.span)
             }
             ExprKind::Dict(pairs) => {
-                let mut map = BTreeMap::new();
+                let mut map = DictVal::new();
                 for (k, v) in pairs {
-                    let key = self.eval(ctx, k)?.display();
-                    map.insert(key, self.eval(ctx, v)?);
+                    let key = self.eval(ctx, k)?;
+                    let value = self.eval(ctx, v)?;
+                    if let Err(error) = map.try_insert(key, value) {
+                        return self.dict_key_error(ctx, k.span, error);
+                    }
                 }
                 Ok(Value::Dict(Rc::new(std::cell::RefCell::new(map))))
             }
@@ -363,6 +375,7 @@ impl Interp {
                     }
                     UnaryOp::BitNot => match v {
                         Value::Int(i) => Ok(Value::Int(!i)),
+                        Value::BigInt(i) => exact_integer_result(self, ctx, e.span, !(*i).clone()),
                         Value::Bool(b) => Ok(Value::Bool(!b)),
                         other => self.err_at(
                             ctx,
@@ -372,7 +385,14 @@ impl Interp {
                         ),
                     },
                     UnaryOp::Neg => match v {
-                        Value::Int(i) => Ok(Value::Int(-i)),
+                        Value::Int(i) => match i.checked_neg() {
+                            Some(value) => Ok(Value::Int(value)),
+                            None => exact_integer_result(self, ctx, e.span, -BigInt::from(i)),
+                        },
+                        Value::BigInt(i) => exact_integer_result(self, ctx, e.span, -(*i).clone()),
+                        Value::Rational(value) => {
+                            exact_rational_result(self, ctx, e.span, -(*value).clone())
+                        }
                         Value::Float(f) => Ok(Value::Float(-f)),
                         other => self.err_at(
                             ctx,
@@ -560,7 +580,9 @@ impl Interp {
     /// (transitively through supertraits) — the `is` operator's test (§3.9).
     pub fn value_conforms(&self, v: &Value, name: &str) -> bool {
         let tn = v.type_name();
-        tn == name || self.type_conforms(&tn, name)
+        tn == name
+            || tn == "rational" && matches!(name, "QQ" | "Rational")
+            || self.type_conforms(&tn, name)
     }
 
     /// Whether concrete type `ty` conforms to trait `trait_name`, following the
@@ -612,14 +634,27 @@ impl Interp {
         self.lookup(ctx, name, span)
     }
 
-    fn eval_fstring(&mut self, ctx: &Ctx, parts: &[FStringPart]) -> ExecResult<Value> {
+    fn eval_fstring(&mut self, ctx: &Ctx, parts: &[FStringPart], span: Span) -> ExecResult<Value> {
         let mut out = String::new();
         for part in parts {
             match part {
-                FStringPart::Lit(s) => out.push_str(s),
+                FStringPart::Lit(s) => {
+                    if let Err(message) = push_format_output(&mut out, s) {
+                        return self.err_at(ctx, span, "FormatError", &message);
+                    }
+                }
                 FStringPart::Expr { expr, format } => {
                     let v = self.eval(ctx, expr)?;
-                    out.push_str(&format_value(&v, format.as_deref()));
+                    match format_value(&v, format.as_deref()) {
+                        Ok(formatted) => {
+                            if let Err(message) = push_format_output(&mut out, &formatted) {
+                                return self.err_at(ctx, span, "FormatError", &message);
+                            }
+                        }
+                        Err(message) => {
+                            return self.err_at(ctx, span, "FormatError", &message);
+                        }
+                    }
                 }
             }
         }
@@ -694,19 +729,24 @@ impl Interp {
                 let found = match &r {
                     Value::List(items) => items.borrow().iter().any(|x| x.eq_val(&l)),
                     Value::Tuple(items) => items.iter().any(|x| x.eq_val(&l)),
-                    Value::Dict(map) => map.borrow().contains_key(&l.display()),
-                    Value::Str(s) => s.contains(&l.display()),
+                    Value::Dict(map) => match map.borrow().contains_value(&l) {
+                        Ok(found) => found,
+                        Err(error) => return self.dict_key_error(ctx, span, error),
+                    },
+                    Value::Str(s) => s.contains(&l.text()),
                     _ => false,
                 };
                 return Ok(Value::Bool(if matches!(op, In) { found } else { !found }));
             }
             Lt | LtEq | Gt | GtEq => {
-                if let (Some(a), Some(b)) = (l.as_f64(), r.as_f64()) {
-                    let res = match op {
-                        Lt => a < b,
-                        LtEq => a <= b,
-                        Gt => a > b,
-                        _ => a >= b,
+                if l.is_numeric_scalar() && r.is_numeric_scalar() {
+                    let ordering = l.numeric_cmp(&r);
+                    let res = match (op, ordering) {
+                        (Lt, Some(ordering)) => ordering.is_lt(),
+                        (LtEq, Some(ordering)) => !ordering.is_gt(),
+                        (Gt, Some(ordering)) => ordering.is_gt(),
+                        (GtEq, Some(ordering)) => !ordering.is_lt(),
+                        _ => false,
                     };
                     return Ok(Value::Bool(res));
                 }
@@ -742,63 +782,176 @@ impl Interp {
                 }
             }
         }
-        match (op, &l, &r) {
-            // Integer arithmetic is *checked*: overflow raises `OverflowError`
-            // rather than silently wrapping — Sema surfaces errors, never hides
-            // them (§5.40). Division-by-zero forms raise typed errors too.
-            (Add, Value::Int(a), Value::Int(b)) => match a.checked_add(*b) {
-                Some(v) => Ok(Value::Int(v)),
-                None => self.err_at(ctx, span, "OverflowError", "integer addition overflow"),
-            },
-            (Sub, Value::Int(a), Value::Int(b)) => match a.checked_sub(*b) {
-                Some(v) => Ok(Value::Int(v)),
-                None => self.err_at(ctx, span, "OverflowError", "integer subtraction overflow"),
-            },
-            (Mul, Value::Int(a), Value::Int(b)) => match a.checked_mul(*b) {
-                Some(v) => Ok(Value::Int(v)),
-                None => self.err_at(
-                    ctx,
-                    span,
-                    "OverflowError",
-                    "integer multiplication overflow",
-                ),
-            },
-            (Mod, Value::Int(a), Value::Int(b)) => {
-                if *b == 0 {
-                    self.err_at(ctx, span, "DivisionByZero", "modulo by zero")
-                } else {
-                    // Python-style floored modulo: the result takes the sign of
-                    // the divisor (`-7 % 3 == 2`), not the C/Rust remainder.
-                    let r = a % b;
-                    let r = if r != 0 && (r < 0) != (*b < 0) {
-                        r + b
-                    } else {
-                        r
-                    };
-                    Ok(Value::Int(r))
+        if matches!(l, Value::Rational(_)) || matches!(r, Value::Rational(_)) {
+            let approximate = matches!(l, Value::Float(_) | Value::Sim(_))
+                || matches!(r, Value::Float(_) | Value::Sim(_));
+            let result = if approximate {
+                approximate_rational_binary(op, &l, &r)
+            } else {
+                exact_rational_binary(op, &l, &r)
+            };
+            if let Some(result) = result {
+                return match result {
+                    Ok(value) => Ok(value),
+                    Err(RationalOpError::DivisionByZero) => {
+                        self.err_at(ctx, span, "DivisionByZero", "rational division by zero")
+                    }
+                    Err(RationalOpError::NonIntegerExponent) => self.err_at(
+                        ctx,
+                        span,
+                        "DomainError",
+                        "an exact rational power requires an integer exponent",
+                    ),
+                    Err(RationalOpError::NonFiniteOperand) => self.err_at(
+                        ctx,
+                        span,
+                        "DomainError",
+                        "rational arithmetic requires finite approximate operands",
+                    ),
+                    Err(RationalOpError::Domain) => self.err_at(
+                        ctx,
+                        span,
+                        "DomainError",
+                        "rational exponentiation has no result in the real domain",
+                    ),
+                    Err(RationalOpError::Overflow) => self.err_at(
+                        ctx,
+                        span,
+                        "OverflowError",
+                        "rational mixed arithmetic is outside the finite f64 range",
+                    ),
+                    Err(RationalOpError::Resource(error)) => {
+                        self.err_at(ctx, span, "ResourceLimit", &error.to_string())
+                    }
+                };
+            }
+        }
+        if matches!(op, Div) {
+            if let (Value::Int(left), Value::Int(right)) = (&l, &r) {
+                if *right == 0 {
+                    return self.err_at(ctx, span, "DivisionByZero", "division by zero");
+                }
+                const MAX_EXACT_F64_INTEGER: u64 = 1_u64 << 53;
+                if left.unsigned_abs() <= MAX_EXACT_F64_INTEGER
+                    && right.unsigned_abs() <= MAX_EXACT_F64_INTEGER
+                {
+                    return Ok(Value::Float(*left as f64 / *right as f64));
                 }
             }
-            // Exponentiation: integer power stays integer for non-negative
-            // exponents (checked — overflow / huge exponent raises), else float.
-            (Pow, Value::Int(a), Value::Int(b)) if *b >= 0 => {
-                match u32::try_from(*b).ok().and_then(|e| a.checked_pow(e)) {
-                    Some(v) => Ok(Value::Int(v)),
+            if let (Some(left), Some(right)) = (l.as_bigint(), r.as_bigint()) {
+                if right.is_zero() {
+                    return self.err_at(ctx, span, "DivisionByZero", "division by zero");
+                }
+                let quotient = BigRational::new(left, right).to_f64();
+                return match quotient.filter(|value| value.is_finite()) {
+                    Some(value) => Ok(Value::Float(value)),
                     None => self.err_at(
                         ctx,
                         span,
                         "OverflowError",
-                        "integer exponentiation overflow",
+                        "exact integer quotient is outside the finite f64 range",
                     ),
+                };
+            }
+            let mixed_bigint_overflow = match (&l, &r) {
+                (Value::BigInt(value), Value::Float(_))
+                | (Value::Float(_), Value::BigInt(value)) => {
+                    value.to_f64().is_none_or(|value| !value.is_finite())
+                }
+                _ => false,
+            };
+            if mixed_bigint_overflow {
+                return self.err_at(
+                    ctx,
+                    span,
+                    "OverflowError",
+                    "exact integer operand is outside the finite f64 range",
+                );
+            }
+        }
+        if l.as_bigint().is_some() && r.as_bigint().is_some() && !matches!(op, Div) {
+            if let Some(result) = exact_integer_binary(op, &l, &r) {
+                return match result {
+                    Ok(value) => Ok(value),
+                    Err(ExactIntegerError::DivisionByZero) => {
+                        self.err_at(ctx, span, "DivisionByZero", "integer division by zero")
+                    }
+                    Err(ExactIntegerError::InvalidShift) => self.err_at(
+                        ctx,
+                        span,
+                        "ValueError",
+                        "shift amount must be a non-negative bounded integer",
+                    ),
+                    Err(ExactIntegerError::Resource(error)) => {
+                        self.err_at(ctx, span, "ResourceLimit", &error.to_string())
+                    }
+                };
+            }
+        }
+        match (op, &l, &r) {
+            (Pow, _, _) => {
+                let (a, b) = match (l.as_f64(), r.as_f64()) {
+                    (Some(a), Some(b)) => (a, b),
+                    _ if l.is_numeric_scalar() && r.is_numeric_scalar() => {
+                        return self.err_at(
+                            ctx,
+                            span,
+                            "OverflowError",
+                            "integer operand is outside the finite f64 exponentiation range",
+                        )
+                    }
+                    _ => return self.err_at(ctx, span, "TypeError", "non-numeric exponentiation"),
+                };
+                if a == 0.0 && b < 0.0 {
+                    return self.err_at(
+                        ctx,
+                        span,
+                        "DivisionByZero",
+                        "zero cannot be raised to a negative power",
+                    );
+                }
+                let value = a.powf(b);
+                if value.is_nan() {
+                    self.err_at(
+                        ctx,
+                        span,
+                        "DomainError",
+                        "real exponentiation has no result in the real domain",
+                    )
+                } else if !value.is_finite() {
+                    self.err_at(
+                        ctx,
+                        span,
+                        "OverflowError",
+                        "exponentiation result is outside the finite f64 range",
+                    )
+                } else {
+                    Ok(Value::Float(value))
                 }
             }
-            (Pow, _, _) => match (l.as_f64(), r.as_f64()) {
-                (Some(a), Some(b)) => Ok(Value::Float(a.powf(b))),
-                _ => self.err_at(ctx, span, "TypeError", "non-numeric exponentiation"),
-            },
             (Add, Value::Str(a), Value::Str(b)) => Ok(Value::str(format!("{a}{b}"))),
             (Add, Value::List(a), Value::List(b)) => {
-                let mut out = a.borrow().clone();
-                out.extend(b.borrow().iter().cloned());
+                let left = a.borrow();
+                let right = b.borrow();
+                let Some(output_len) = left.len().checked_add(right.len()) else {
+                    return self.err_at(
+                        ctx,
+                        span,
+                        "ResourceLimit",
+                        "list concatenation size overflow",
+                    );
+                };
+                if output_len > MAX_LIST_ELEMENTS {
+                    return self.err_at(
+                        ctx,
+                        span,
+                        "ResourceLimit",
+                        "list concatenation exceeds the 1000000-item limit",
+                    );
+                }
+                let mut out = Vec::with_capacity(output_len);
+                out.extend(left.iter().cloned());
+                out.extend(right.iter().cloned());
                 Ok(Value::list(out))
             }
             // Sequence repetition (`[x] * n`, `n * [x]`, `"ab" * n`) — Pythonic
@@ -806,15 +959,85 @@ impl Interp {
             (Mul, Value::List(a), Value::Int(n)) | (Mul, Value::Int(n), Value::List(a)) => {
                 let src = a.borrow();
                 let count = (*n).max(0) as usize;
-                let mut out = Vec::with_capacity(src.len() * count);
+                let Some(output_len) = src.len().checked_mul(count) else {
+                    return self.err_at(
+                        ctx,
+                        span,
+                        "ResourceLimit",
+                        "list repetition size overflow",
+                    );
+                };
+                if output_len > MAX_LIST_ELEMENTS {
+                    return self.err_at(
+                        ctx,
+                        span,
+                        "ResourceLimit",
+                        "list repetition exceeds the 1000000-item limit",
+                    );
+                }
+                let mut out = Vec::with_capacity(output_len);
                 for _ in 0..count {
                     out.extend(src.iter().cloned());
                 }
                 Ok(Value::list(out))
             }
-            (Mul, Value::Str(s), Value::Int(n)) | (Mul, Value::Int(n), Value::Str(s)) => {
-                Ok(Value::str(s.repeat((*n).max(0) as usize)))
+            (Mul, Value::List(_), Value::BigInt(n)) | (Mul, Value::BigInt(n), Value::List(_))
+                if n.sign() == Sign::Minus =>
+            {
+                Ok(Value::list(Vec::new()))
             }
+            (Mul, Value::List(values), Value::BigInt(_))
+            | (Mul, Value::BigInt(_), Value::List(values))
+                if values.borrow().is_empty() =>
+            {
+                Ok(Value::list(Vec::new()))
+            }
+            (Mul, Value::List(_), Value::BigInt(_)) | (Mul, Value::BigInt(_), Value::List(_)) => {
+                self.err_at(
+                    ctx,
+                    span,
+                    "ResourceLimit",
+                    "list repetition count exceeds the materialization limit",
+                )
+            }
+            (Mul, Value::Str(s), Value::Int(n)) | (Mul, Value::Int(n), Value::Str(s)) => {
+                let count = (*n).max(0) as usize;
+                let Some(bytes) = s.len().checked_mul(count) else {
+                    return self.err_at(
+                        ctx,
+                        span,
+                        "ResourceLimit",
+                        "string repetition size overflow",
+                    );
+                };
+                if bytes > 8 * 1024 * 1024 {
+                    return self.err_at(
+                        ctx,
+                        span,
+                        "ResourceLimit",
+                        "string repetition exceeds the 8388608-byte limit",
+                    );
+                }
+                Ok(Value::str(s.repeat(count)))
+            }
+            (Mul, Value::Str(_), Value::BigInt(n)) | (Mul, Value::BigInt(n), Value::Str(_))
+                if n.sign() == Sign::Minus =>
+            {
+                Ok(Value::str(""))
+            }
+            (Mul, Value::Str(value), Value::BigInt(_))
+            | (Mul, Value::BigInt(_), Value::Str(value))
+                if value.is_empty() =>
+            {
+                Ok(Value::str(""))
+            }
+            (Mul, Value::Str(_), Value::BigInt(_)) | (Mul, Value::BigInt(_), Value::Str(_)) => self
+                .err_at(
+                    ctx,
+                    span,
+                    "ResourceLimit",
+                    "string repetition count exceeds the materialization limit",
+                ),
             (Div, _, _) => {
                 let (a, b) = (l.as_f64(), r.as_f64());
                 match (a, b) {
@@ -823,6 +1046,16 @@ impl Interp {
                     }
                     (Some(a0), Some(b0)) => Ok(Value::Float(a0 / b0)),
                     _ => self.err_at(ctx, span, "TypeError", "non-numeric division"),
+                }
+            }
+            (FloorDiv, _, _) => {
+                let (a, b) = (l.as_f64(), r.as_f64());
+                match (a, b) {
+                    (Some(_), Some(0.0)) => {
+                        self.err_at(ctx, span, "DivisionByZero", "floor division by zero")
+                    }
+                    (Some(a), Some(b)) => Ok(Value::Float(sema_math::python_float_divmod(a, b).0)),
+                    _ => self.err_at(ctx, span, "TypeError", "non-numeric floor division"),
                 }
             }
             (Add | Sub | Mul | Mod, _, _) => match (l.as_f64(), r.as_f64()) {
@@ -834,15 +1067,7 @@ impl Interp {
                         Add => a + b,
                         Sub => a - b,
                         Mul => a * b,
-                        _ => {
-                            // Floored modulo (Python-style), sign of the divisor.
-                            let r = a % b;
-                            if r != 0.0 && (r < 0.0) != (b < 0.0) {
-                                r + b
-                            } else {
-                                r
-                            }
-                        }
+                        _ => sema_math::python_float_divmod(a, b).1,
                     }))
                 }
                 _ => self.err_at(
@@ -856,28 +1081,6 @@ impl Interp {
                     ),
                 ),
             },
-            (BitOr | BitXor | BitAnd, Value::Int(a), Value::Int(b)) => Ok(Value::Int(match op {
-                BitOr => a | b,
-                BitXor => a ^ b,
-                _ => a & b,
-            })),
-            // Shifts guard the shift amount (0..64): a negative or too-large shift
-            // raises rather than panicking (debug) / masking silently (release).
-            (Shl | Shr, Value::Int(a), Value::Int(b)) => {
-                let shifted = u32::try_from(*b).ok().and_then(|s| {
-                    if matches!(op, Shl) {
-                        a.checked_shl(s)
-                    } else {
-                        a.checked_shr(s)
-                    }
-                });
-                match shifted {
-                    Some(v) => Ok(Value::Int(v)),
-                    None => {
-                        self.err_at(ctx, span, "ValueError", "shift amount out of range (0..64)")
-                    }
-                }
-            }
             _ => self.err_at(
                 ctx,
                 span,
@@ -1127,18 +1330,27 @@ impl Interp {
         Ok(names)
     }
 
-    /// Install a patch into the running program and, in `persistent` mode, write
-    /// it to the durable ledger (survives restarts). Returns the count installed.
+    /// Install a patch into the running program. Persistent mode validates and
+    /// commits the durable record first, so a storage failure cannot leave an
+    /// unrecorded in-memory rewrite. Returns the count installed.
     pub(crate) fn apply_live_patch(
         &mut self,
         module: &str,
         source: &str,
         reason: &str,
     ) -> Result<i64, String> {
-        let names = self.install_patch_source(module, source)?;
-        if !names.is_empty() && self.persist_enabled() {
-            self.persist_patch(module, &names, source, reason);
+        if self.persist_enabled() {
+            let names = crate::ledger::patch_definition_names(source)?;
+            self.persist_patch(module, &names, source, reason)?;
+            let installed = self.install_patch_source(module, source)?;
+            if installed != names {
+                return Err(format!(
+                    "persisted patch installed unexpected definitions: expected {names:?}, got {installed:?}"
+                ));
+            }
+            return Ok(installed.len() as i64);
         }
+        let names = self.install_patch_source(module, source)?;
         Ok(names.len() as i64)
     }
 
@@ -1329,9 +1541,8 @@ impl Interp {
     }
 
     /// Record a recoverable degradation. It is ALWAYS surfaced — journaled and
-    /// printed to stderr — so nothing is ever silently swallowed. In strict mode
-    /// it becomes a hard error instead, for debugging (§5.40). Returns Ok(()) in
-    /// lenient mode (caller then applies its safe fallback), Err in strict mode.
+    /// emitted through the active debugger or stderr — so nothing is silently
+    /// swallowed. In strict mode it becomes a hard error instead (§5.40).
     pub(crate) fn degrade(
         &mut self,
         ctx: &Ctx,
@@ -1353,7 +1564,11 @@ impl Interp {
                 &format!("{kind}: {msg} (SEMA_STRICT)"),
             );
         }
-        eprintln!("[sema:warn] {kind}: {msg} (recovered; set SEMA_STRICT=1 to fail hard)");
+        let warning =
+            format!("[sema:warn] {kind}: {msg} (recovered; set SEMA_STRICT=1 to fail hard)\n");
+        if !self.dbg_output("stderr", &warning) {
+            eprint!("{warning}");
+        }
         Ok(())
     }
 
@@ -1388,7 +1603,7 @@ impl Interp {
         match v {
             Value::List(items) => Ok(items.borrow().clone()),
             Value::Tuple(items) => Ok(items.to_vec()),
-            Value::Dict(map) => Ok(map.borrow().keys().map(|k| Value::str(k.clone())).collect()),
+            Value::Dict(map) => Ok(map.borrow().keys().cloned().collect()),
             Value::Str(s) => Ok(s.chars().map(|c| Value::str(c.to_string())).collect()),
             Value::Tensor(t) => Ok(t.data.iter().map(|x| Value::Float(*x)).collect()),
             _ => self.err_at(
@@ -1398,6 +1613,28 @@ impl Interp {
                 &format!("{} is not iterable", v.type_name()),
             ),
         }
+    }
+
+    pub(crate) fn ensure_acyclic_mutation(
+        &mut self,
+        ctx: &Ctx,
+        span: Span,
+        destination: &Value,
+        candidate: &Value,
+    ) -> ExecResult<()> {
+        match Value::ensure_acyclic_child(destination, candidate) {
+            Ok(()) => Ok(()),
+            Err(message) => self.err_at(ctx, span, "CycleError", message),
+        }
+    }
+
+    pub(crate) fn dict_key_error<T>(
+        &mut self,
+        ctx: &Ctx,
+        span: Span,
+        error: DictKeyError,
+    ) -> ExecResult<T> {
+        self.err_at(ctx, span, error.error_kind(), &error.to_string())
     }
 
     /// `obj[idx] = val` for the VM's `StoreIndex` — the same semantics as the
@@ -1412,6 +1649,7 @@ impl Interp {
     ) -> ExecResult<()> {
         match (base, idx) {
             (Value::List(items), Value::Int(i)) => {
+                self.ensure_acyclic_mutation(ctx, span, base, &val)?;
                 let mut items = items.borrow_mut();
                 let n = items.len() as i64;
                 let real = if *i < 0 { n + i } else { *i };
@@ -1422,8 +1660,11 @@ impl Interp {
                 Ok(())
             }
             (Value::Dict(map), key) => {
-                map.borrow_mut().insert(key.display(), val);
-                Ok(())
+                self.ensure_acyclic_mutation(ctx, span, base, &val)?;
+                match map.borrow_mut().try_insert(key.clone(), val) {
+                    Ok(_) => Ok(()),
+                    Err(error) => self.dict_key_error(ctx, span, error),
+                }
             }
             _ => self.err_at(ctx, span, "TypeError", "unsupported index assignment"),
         }
@@ -1572,12 +1813,18 @@ impl Interp {
                 })
             }
             (Value::Dict(map), key) => {
-                let k = key.display();
-                map.borrow()
-                    .get(&k)
-                    .cloned()
-                    .ok_or(())
-                    .or_else(|_| self.err_at(ctx, span, "KeyError", &format!("missing key '{k}'")))
+                let value = match map.borrow().get_value(key) {
+                    Ok(value) => value.cloned(),
+                    Err(error) => return self.dict_key_error(ctx, span, error),
+                };
+                value.ok_or(()).or_else(|_| {
+                    self.err_at(
+                        ctx,
+                        span,
+                        "KeyError",
+                        &format!("missing key {}", key.repr()),
+                    )
+                })
             }
             (Value::Str(s), Value::Int(i)) => {
                 let chars: Vec<char> = s.chars().collect();
@@ -1687,7 +1934,7 @@ impl Interp {
             env: ctx.env.child(),
         };
         let mut list_out = Vec::new();
-        let mut dict_out = BTreeMap::new();
+        let mut dict_out = DictVal::new();
         for it in items {
             if !self.bind_pattern(&scope, pattern, &it)? {
                 continue;
@@ -1699,12 +1946,14 @@ impl Interp {
             }
             match kind {
                 ComprehensionKind::Dict => {
-                    let k = self.eval(&scope, key)?.display();
+                    let k = self.eval(&scope, key)?;
                     let v = match value {
                         Some(v) => self.eval(&scope, v)?,
                         None => Value::None,
                     };
-                    dict_out.insert(k, v);
+                    if let Err(error) = dict_out.try_insert(k, v) {
+                        return self.dict_key_error(ctx, key.span, error);
+                    }
                 }
                 _ => {
                     let v = self.eval(&scope, key)?;
@@ -1742,7 +1991,7 @@ impl Interp {
         match &v {
             Value::List(items) => Ok(items.borrow().clone()),
             Value::Tuple(items) => Ok(items.to_vec()),
-            Value::Dict(map) => Ok(map.borrow().keys().map(|k| Value::str(k.clone())).collect()),
+            Value::Dict(map) => Ok(map.borrow().keys().cloned().collect()),
             Value::Str(s) => Ok(s.chars().map(|c| Value::str(c.to_string())).collect()),
             // A tensor iterates over its (flattened) elements as floats.
             Value::Tensor(t) => Ok(t.data.iter().map(|x| Value::Float(*x)).collect()),
@@ -1802,7 +2051,7 @@ impl Interp {
         for (i, a) in args.args.iter().enumerate() {
             let v = self.eval(ctx, a)?;
             if i == 0 {
-                claim = v.display();
+                claim = v.text();
             } else {
                 vals.push(v);
             }
@@ -1896,9 +2145,9 @@ impl Interp {
 
     pub fn exec_stmt(&mut self, ctx: &Ctx, stmt: &Stmt) -> ExecResult<()> {
         // Debugger step hook (§5.48): pauses on a breakpoint or step target. The
-        // `is_some` guard keeps normal runs at zero cost.
-        if self.dbg.is_some() {
-            self.dbg_step(&ctx.module, stmt.span);
+        // The bootstrap guard is also active while decorators/top-level code load.
+        if self.debug_protocol_active() {
+            self.dbg_step(&ctx.module, stmt.span)?;
         }
         match &stmt.kind {
             StmtKind::Expr(e) => {
@@ -1921,6 +2170,8 @@ impl Interp {
                 // list bound to the reserved name __yields.
                 let v = self.eval(ctx, e)?;
                 if let Some(Value::List(items)) = ctx.env.get("__yields") {
+                    let destination = Value::List(items.clone());
+                    self.ensure_acyclic_mutation(ctx, stmt.span, &destination, &v)?;
                     items.borrow_mut().push(v);
                 }
                 Ok(())
@@ -2097,7 +2348,7 @@ impl Interp {
                 let bound = if f.decorators.is_empty() {
                     fv
                 } else {
-                    self.build_decorated(fv, &f.decorators, ctx)
+                    self.build_decorated(fv, &f.decorators, ctx)?
                 };
                 ctx.env.declare(&f.name, bound);
                 Ok(())
@@ -2156,6 +2407,7 @@ impl Interp {
                     let idx = self.eval(ctx, index)?;
                     match (&base, &idx) {
                         (Value::List(items), Value::Int(i)) => {
+                            self.ensure_acyclic_mutation(ctx, span, &base, &v)?;
                             let mut items = items.borrow_mut();
                             let n = items.len() as i64;
                             let real = if *i < 0 { n + i } else { *i };
@@ -2171,8 +2423,11 @@ impl Interp {
                             Ok(())
                         }
                         (Value::Dict(map), key) => {
-                            map.borrow_mut().insert(key.display(), v);
-                            Ok(())
+                            self.ensure_acyclic_mutation(ctx, span, &base, &v)?;
+                            match map.borrow_mut().try_insert(key.clone(), v) {
+                                Ok(_) => Ok(()),
+                                Err(error) => self.dict_key_error(ctx, span, error),
+                            }
                         }
                         _ => self.err_at(ctx, span, "TypeError", "unsupported index assignment"),
                     }
@@ -2181,6 +2436,7 @@ impl Interp {
                     let base = self.eval(ctx, obj)?;
                     match &base {
                         Value::Struct(s) => {
+                            self.ensure_acyclic_mutation(ctx, span, &base, &v)?;
                             s.fields.borrow_mut().insert(name.clone(), v);
                             Ok(())
                         }
@@ -2227,6 +2483,9 @@ impl Interp {
                             )
                         }
                     };
+                    for value in &repl {
+                        self.ensure_acyclic_mutation(ctx, span, &base, value)?;
+                    }
                     let s = match start {
                         Some(e) => Some(self.eval(ctx, e)?),
                         None => None,
@@ -2271,7 +2530,7 @@ impl Interp {
             PatternKind::Regex(pat) => {
                 let text = match v {
                     Value::Str(s) => s.to_string(),
-                    other => other.display(),
+                    other => other.text(),
                 };
                 let re = match rex::compile(pat) {
                     Ok(re) => re,
@@ -2281,7 +2540,17 @@ impl Interp {
                     Some(caps) => {
                         for cap in caps {
                             let val = match cap.conv {
-                                rex::Conv::Int => Value::Int(cap.text.parse::<i64>().unwrap_or(0)),
+                                rex::Conv::Int => match Value::parse_integer(&cap.text) {
+                                    Ok(value) => value,
+                                    Err(error) => {
+                                        return self.err_at(
+                                            ctx,
+                                            pattern.span,
+                                            "ValueError",
+                                            &format!("invalid integer regex capture: {error}"),
+                                        )
+                                    }
+                                },
                                 rex::Conv::Str => Value::str(cap.text),
                             };
                             ctx.env.declare(&cap.name, val);
@@ -2390,11 +2659,347 @@ impl Interp {
 pub fn lit_value(l: &Lit) -> Value {
     match l {
         Lit::Int(i) => Value::Int(*i),
+        Lit::BigInt(i) => Value::parse_integer(i).expect("lexer-validated exact integer literal"),
         Lit::Float(f) => Value::Float(*f),
         Lit::Str(s) => Value::str(s.clone()),
         Lit::Bool(b) => Value::Bool(*b),
         Lit::NoneLit => Value::None,
     }
+}
+
+#[derive(Debug)]
+enum ExactIntegerError {
+    DivisionByZero,
+    InvalidShift,
+    Resource(IntegerLimitError),
+}
+
+fn exact_integer_result(
+    interp: &Interp,
+    ctx: &Ctx,
+    span: Span,
+    value: BigInt,
+) -> ExecResult<Value> {
+    match Value::integer(value) {
+        Ok(value) => Ok(value),
+        Err(error) => interp.err_at(ctx, span, "ResourceLimit", &error.to_string()),
+    }
+}
+
+#[derive(Debug)]
+enum RationalOpError {
+    DivisionByZero,
+    NonIntegerExponent,
+    NonFiniteOperand,
+    Domain,
+    Overflow,
+    Resource(RationalError),
+}
+
+fn exact_rational_result(
+    interp: &Interp,
+    ctx: &Ctx,
+    span: Span,
+    value: BigRational,
+) -> ExecResult<Value> {
+    match Value::rational_value(value) {
+        Ok(value) => Ok(value),
+        Err(error) => interp.err_at(ctx, span, "ResourceLimit", &error.to_string()),
+    }
+}
+
+fn exact_rational_operand(value: &Value) -> Option<BigRational> {
+    match value {
+        Value::Int(value) => Some(BigRational::from_integer(BigInt::from(*value))),
+        Value::BigInt(value) => Some(BigRational::from_integer((**value).clone())),
+        Value::Rational(value) => Some((**value).clone()),
+        _ => None,
+    }
+}
+
+fn exact_rational_binary(
+    op: BinOp,
+    left: &Value,
+    right: &Value,
+) -> Option<Result<Value, RationalOpError>> {
+    use BinOp::*;
+
+    let left = exact_rational_operand(left)?;
+    let right = exact_rational_operand(right)?;
+    let finish = |value| Value::rational_value(value).map_err(RationalOpError::Resource);
+    Some(match op {
+        Add => finish(left + right),
+        Sub => finish(left - right),
+        Mul => finish(left * right),
+        Div if right.is_zero() => Err(RationalOpError::DivisionByZero),
+        Div => finish(left / right),
+        FloorDiv | Mod if right.is_zero() => Err(RationalOpError::DivisionByZero),
+        FloorDiv | Mod => {
+            let quotient_value = &left / &right;
+            let quotient = floor_rational(&quotient_value);
+            if matches!(op, FloorDiv) {
+                Value::integer(quotient).map_err(|error| {
+                    RationalOpError::Resource(RationalError::Resource {
+                        component: "quotient",
+                        bits: error.bits,
+                        limit: error.limit,
+                    })
+                })
+            } else {
+                finish(left - BigRational::from_integer(quotient) * right)
+            }
+        }
+        Pow => {
+            if !right.denom().is_one() {
+                Err(RationalOpError::NonIntegerExponent)
+            } else {
+                checked_rational_pow(&left, right.numer()).and_then(|value| finish(value))
+            }
+        }
+        _ => return None,
+    })
+}
+
+fn approximate_rational_binary(
+    op: BinOp,
+    left: &Value,
+    right: &Value,
+) -> Option<Result<Value, RationalOpError>> {
+    use BinOp::*;
+
+    if !matches!(op, Add | Sub | Mul | Div | FloorDiv | Mod | Pow) {
+        return None;
+    }
+    if !left.is_numeric_scalar() || !right.is_numeric_scalar() {
+        return None;
+    }
+    let Some(left) = left.as_f64() else {
+        return Some(Err(RationalOpError::Overflow));
+    };
+    let Some(right) = right.as_f64() else {
+        return Some(Err(RationalOpError::Overflow));
+    };
+    if !left.is_finite() || !right.is_finite() {
+        return Some(Err(RationalOpError::NonFiniteOperand));
+    }
+    if matches!(op, Div | FloorDiv | Mod) && right == 0.0 {
+        return Some(Err(RationalOpError::DivisionByZero));
+    }
+    if matches!(op, Pow) && left == 0.0 && right < 0.0 {
+        return Some(Err(RationalOpError::DivisionByZero));
+    }
+    let value = match op {
+        Add => left + right,
+        Sub => left - right,
+        Mul => left * right,
+        Div => left / right,
+        FloorDiv => sema_math::python_float_divmod(left, right).0,
+        Mod => sema_math::python_float_divmod(left, right).1,
+        Pow => left.powf(right),
+        _ => unreachable!("rational approximate operator was validated"),
+    };
+    Some(if value.is_nan() {
+        Err(RationalOpError::Domain)
+    } else if !value.is_finite() {
+        Err(RationalOpError::Overflow)
+    } else {
+        Ok(Value::Float(value))
+    })
+}
+
+fn floor_rational(value: &BigRational) -> BigInt {
+    let quotient = value.numer() / value.denom();
+    let remainder = value.numer() % value.denom();
+    if value.is_negative() && !remainder.is_zero() {
+        quotient - 1
+    } else {
+        quotient
+    }
+}
+
+fn checked_rational_pow(
+    base: &BigRational,
+    exponent: &BigInt,
+) -> Result<BigRational, RationalOpError> {
+    if exponent.is_zero() {
+        return Ok(BigRational::one());
+    }
+    if base.is_zero() && exponent.is_negative() {
+        return Err(RationalOpError::DivisionByZero);
+    }
+    if base.is_zero() {
+        return Ok(BigRational::zero());
+    }
+    if base.is_one() {
+        return Ok(BigRational::one());
+    }
+    if base == &BigRational::from_integer(BigInt::from(-1)) {
+        return Ok(if (exponent & BigInt::one()).is_zero() {
+            BigRational::one()
+        } else {
+            -BigRational::one()
+        });
+    }
+    let negative = exponent.is_negative();
+    let magnitude = exponent.abs();
+    let exponent = magnitude.to_u32().ok_or_else(rational_pow_resource_error)?;
+    let component_pow = |component: &BigInt| -> Result<BigInt, RationalOpError> {
+        if component.is_zero() || component.abs().is_one() {
+            return Ok(component.pow(exponent));
+        }
+        let minimum_bits = component
+            .bits()
+            .saturating_sub(1)
+            .saturating_mul(u64::from(exponent))
+            .saturating_add(1);
+        if minimum_bits > MAX_EXACT_INTEGER_BITS {
+            return Err(RationalOpError::Resource(RationalError::Resource {
+                component: "power component",
+                bits: minimum_bits,
+                limit: MAX_EXACT_INTEGER_BITS,
+            }));
+        }
+        Ok(component.pow(exponent))
+    };
+    let numerator = component_pow(base.numer())?;
+    let denominator = component_pow(base.denom())?;
+    Ok(if negative {
+        BigRational::new(denominator, numerator)
+    } else {
+        BigRational::new(numerator, denominator)
+    })
+}
+
+fn rational_pow_resource_error() -> RationalOpError {
+    RationalOpError::Resource(RationalError::Resource {
+        component: "power exponent",
+        bits: MAX_EXACT_INTEGER_BITS + 1,
+        limit: MAX_EXACT_INTEGER_BITS,
+    })
+}
+
+fn exact_integer_binary(
+    op: BinOp,
+    left: &Value,
+    right: &Value,
+) -> Option<Result<Value, ExactIntegerError>> {
+    use BinOp::*;
+
+    if let (Value::Int(left), Value::Int(right)) = (left, right) {
+        let fast = match op {
+            Add => left.checked_add(*right),
+            Sub => left.checked_sub(*right),
+            Mul => left.checked_mul(*right),
+            Mod if *right != 0 => {
+                return Some(Ok(Value::Int(
+                    sema_math::python_i64_divmod(*left, *right)
+                        .expect("non-zero divisor")
+                        .1,
+                )))
+            }
+            FloorDiv if *right != 0 => {
+                if let Some((Some(quotient), _)) = sema_math::python_i64_divmod(*left, *right) {
+                    return Some(Ok(Value::Int(quotient)));
+                }
+                None
+            }
+            Pow if *right >= 0 => u32::try_from(*right)
+                .ok()
+                .and_then(|exponent| left.checked_pow(exponent)),
+            BitOr => return Some(Ok(Value::Int(*left | *right))),
+            BitXor => return Some(Ok(Value::Int(*left ^ *right))),
+            BitAnd => return Some(Ok(Value::Int(*left & *right))),
+            Shr if (0..64).contains(right) => return Some(Ok(Value::Int(*left >> *right))),
+            _ => None,
+        };
+        if let Some(value) = fast {
+            return Some(Ok(Value::Int(value)));
+        }
+    }
+
+    let left = left.as_bigint()?;
+    let right = right.as_bigint()?;
+    let finish = |value| Value::integer(value).map_err(ExactIntegerError::Resource);
+    Some(match op {
+        Add => finish(left + right),
+        Sub => finish(left - right),
+        Mul => finish(left * right),
+        Mod | FloorDiv if right.is_zero() => Err(ExactIntegerError::DivisionByZero),
+        Mod | FloorDiv => {
+            let mut quotient = &left / &right;
+            let mut remainder = &left % &right;
+            if !remainder.is_zero() && remainder.sign() != right.sign() {
+                quotient -= 1;
+                remainder += &right;
+            }
+            finish(if matches!(op, Mod) {
+                remainder
+            } else {
+                quotient
+            })
+        }
+        Pow if right.is_negative() => return None,
+        Pow => {
+            if right.is_zero() || left.is_one() {
+                return Some(Ok(Value::Int(1)));
+            }
+            if left.is_zero() {
+                return Some(Ok(Value::Int(0)));
+            }
+            if left == -BigInt::one() {
+                let odd = !(&right & BigInt::one()).is_zero();
+                return Some(Ok(Value::Int(if odd { -1 } else { 1 })));
+            }
+            let exponent = match right.to_u32() {
+                Some(exponent) => exponent,
+                None => {
+                    return Some(Err(ExactIntegerError::Resource(IntegerLimitError {
+                        bits: MAX_EXACT_INTEGER_BITS + 1,
+                        limit: MAX_EXACT_INTEGER_BITS,
+                    })))
+                }
+            };
+            let minimum_bits = left
+                .bits()
+                .saturating_sub(1)
+                .saturating_mul(u64::from(exponent))
+                .saturating_add(1);
+            if minimum_bits > MAX_EXACT_INTEGER_BITS {
+                Err(ExactIntegerError::Resource(IntegerLimitError {
+                    bits: minimum_bits,
+                    limit: MAX_EXACT_INTEGER_BITS,
+                }))
+            } else {
+                finish(left.pow(exponent))
+            }
+        }
+        BitOr => finish(left | right),
+        BitXor => finish(left ^ right),
+        BitAnd => finish(left & right),
+        Shl | Shr if right.is_negative() => Err(ExactIntegerError::InvalidShift),
+        Shl if left.is_zero() => finish(BigInt::zero()),
+        Shl => {
+            let shift = match right.to_u64() {
+                Some(shift) => shift,
+                None => return Some(Err(ExactIntegerError::InvalidShift)),
+            };
+            let bits = left.bits().saturating_add(shift);
+            if bits > MAX_EXACT_INTEGER_BITS {
+                Err(ExactIntegerError::Resource(IntegerLimitError {
+                    bits,
+                    limit: MAX_EXACT_INTEGER_BITS,
+                }))
+            } else {
+                finish(left << shift as usize)
+            }
+        }
+        Shr => match right.to_u64() {
+            Some(shift) if shift <= left.bits() => finish(left >> shift as usize),
+            _ if left.sign() == Sign::Minus => finish(BigInt::from(-1)),
+            _ => finish(BigInt::zero()),
+        },
+        _ => return None,
+    })
 }
 
 pub fn op_symbol(op: BinOp) -> &'static str {
@@ -2403,6 +3008,7 @@ pub fn op_symbol(op: BinOp) -> &'static str {
         BinOp::Sub => "-",
         BinOp::Mul => "*",
         BinOp::Div => "/",
+        BinOp::FloorDiv => "//",
         _ => "",
     }
 }
@@ -2415,7 +3021,10 @@ pub fn type_name_matches(declared: &str, runtime: &str) -> bool {
     fn norm(t: &str) -> &str {
         match t {
             "f64" | "f32" | "f16" | "bf16" | "f8" | "float" => "float",
-            "i64" | "i32" | "i16" | "i8" | "u64" | "u32" | "u16" | "u8" | "int" => "int",
+            "i64" | "i32" | "i16" | "i8" | "u64" | "u32" | "u16" | "u8" | "int" | "Int" | "ZZ" => {
+                "int"
+            }
+            "QQ" | "Rational" | "rational" => "rational",
             other => other,
         }
     }
@@ -2432,105 +3041,229 @@ pub fn type_last_name(ty: &Type) -> String {
 /// Format a value under an f-string spec — a practical subset of Python's format
 /// mini-language: `[[fill]align][0][width][.precision][type]` with types
 /// `f/e/d/x/X/o/b/%/s`. Missing/empty spec → the value's plain display.
-pub fn format_value(v: &Value, spec: Option<&str>) -> String {
+pub fn format_value(v: &Value, spec: Option<&str>) -> Result<String, String> {
     let spec = match spec {
         Some(s) if !s.is_empty() => s,
-        _ => return v.display(),
+        _ => return bounded_format_text(v, None),
     };
-    let mut c: Vec<char> = spec.chars().collect();
+    if spec.len() > MAX_FORMATTED_VALUE_BYTES {
+        return Err(format!(
+            "format spec exceeds the {MAX_FORMATTED_VALUE_BYTES}-byte limit"
+        ));
+    }
+    let chars: Vec<char> = spec.chars().collect();
+    let mut cursor = 0_usize;
     // [fill]align
     let mut fill = ' ';
     let mut align: Option<char> = None;
-    if c.len() >= 2 && matches!(c[1], '<' | '>' | '^' | '=') {
-        fill = c[0];
-        align = Some(c[1]);
-        c.drain(0..2);
-    } else if matches!(c.first(), Some('<' | '>' | '^' | '=')) {
-        align = Some(c.remove(0));
+    if matches!(chars.get(cursor + 1), Some('=')) || matches!(chars.get(cursor), Some('=')) {
+        return Err("'=' format alignment is not implemented".into());
     }
-    // sign / '#' are accepted and ignored (no-op for our subset).
-    if matches!(c.first(), Some('+' | '-' | ' ')) {
-        c.remove(0);
+    if matches!(chars.get(cursor + 1), Some('<' | '>' | '^')) {
+        fill = chars[cursor];
+        align = Some(chars[cursor + 1]);
+        cursor += 2;
+    } else if matches!(chars.get(cursor), Some('<' | '>' | '^')) {
+        align = chars.get(cursor).copied();
+        cursor += 1;
     }
-    if c.first() == Some(&'#') {
-        c.remove(0);
+    // Unsupported mini-language flags fail loudly instead of looking accepted
+    // while changing no semantics.
+    if matches!(chars.get(cursor), Some('+' | '-' | ' ')) {
+        return Err("format sign flags are not implemented".into());
+    }
+    if chars.get(cursor) == Some(&'#') {
+        return Err("alternate ('#') formatting is not implemented".into());
     }
     // '0' → zero-pad (numeric).
-    if c.first() == Some(&'0') {
-        c.remove(0);
+    if chars.get(cursor) == Some(&'0') {
+        cursor += 1;
         fill = '0';
         if align.is_none() {
             align = Some('>');
         }
     }
-    let mut width = 0usize;
-    while let Some(d) = c.first().and_then(|c| c.to_digit(10)) {
-        width = width * 10 + d as usize;
-        c.remove(0);
-    }
-    if c.first() == Some(&',') {
-        c.remove(0);
+    let width = parse_format_size(&chars, &mut cursor, "width")?;
+    if chars.get(cursor) == Some(&',') {
+        return Err("format digit grouping is not implemented".into());
     }
     let mut precision: Option<usize> = None;
-    if c.first() == Some(&'.') {
-        c.remove(0);
-        let mut p = 0usize;
-        while let Some(d) = c.first().and_then(|c| c.to_digit(10)) {
-            p = p * 10 + d as usize;
-            c.remove(0);
+    if chars.get(cursor) == Some(&'.') {
+        cursor += 1;
+        let precision_start = cursor;
+        precision = Some(parse_format_size(&chars, &mut cursor, "precision")?);
+        if cursor == precision_start {
+            return Err("format precision requires at least one digit".into());
         }
-        precision = Some(p);
     }
-    let ty = c.first().copied();
+    let ty = chars.get(cursor).copied();
+    if ty.is_some() {
+        cursor += 1;
+    }
+    if cursor != chars.len() {
+        return Err("format spec has unsupported trailing characters".into());
+    }
+    if !matches!(
+        ty,
+        None | Some('f' | 'F' | 'e' | 'd' | 'x' | 'X' | 'o' | 'b' | '%' | 's')
+    ) {
+        return Err(format!(
+            "unsupported format type '{}'",
+            ty.expect("format type was checked as present")
+        ));
+    }
+    if precision.is_some() && matches!(ty, Some('d' | 'x' | 'X' | 'o' | 'b')) {
+        return Err("precision is not supported for integer formatting".into());
+    }
+    let kind = ty
+        .map(|value| format!("'{value}'"))
+        .unwrap_or_else(|| "string".to_string());
 
+    let numeric_float = || {
+        v.as_f64().ok_or_else(|| {
+            if v.is_numeric_scalar() {
+                format!(
+                    "{kind} formatting cannot represent {} as finite f64",
+                    v.type_name()
+                )
+            } else {
+                format!(
+                    "{kind} formatting requires a numeric value, got {}",
+                    v.type_name()
+                )
+            }
+        })
+    };
+    let exact_integer = || match v {
+        Value::Int(value) => Ok(BigInt::from(*value)),
+        Value::BigInt(value) => Ok((**value).clone()),
+        Value::Rational(value) if value.denom().is_one() => Ok(value.numer().clone()),
+        _ => Err(format!(
+            "{kind} formatting requires an exact integer, got {}",
+            v.type_name()
+        )),
+    };
     let (body, numeric) = match ty {
         Some('f') | Some('F') => (
-            format!("{:.*}", precision.unwrap_or(6), v.as_f64().unwrap_or(0.0)),
+            format!("{:.*}", precision.unwrap_or(6), numeric_float()?),
             true,
         ),
         Some('e') => (
-            format!("{:.*e}", precision.unwrap_or(6), v.as_f64().unwrap_or(0.0)),
+            format!("{:.*e}", precision.unwrap_or(6), numeric_float()?),
             true,
         ),
         Some('%') => (
-            format!(
-                "{:.*}%",
-                precision.unwrap_or(0),
-                v.as_f64().unwrap_or(0.0) * 100.0
-            ),
+            format!("{:.*}%", precision.unwrap_or(0), numeric_float()? * 100.0),
             true,
         ),
-        Some('d') => (format!("{}", v.as_f64().unwrap_or(0.0) as i64), true),
-        Some('x') => (format!("{:x}", v.as_f64().unwrap_or(0.0) as i64), true),
-        Some('X') => (format!("{:X}", v.as_f64().unwrap_or(0.0) as i64), true),
-        Some('o') => (format!("{:o}", v.as_f64().unwrap_or(0.0) as i64), true),
-        Some('b') => (format!("{:b}", v.as_f64().unwrap_or(0.0) as i64), true),
-        _ => {
-            // Default/`s`: plain display, honouring a string precision (truncate).
-            let mut s = v.display();
-            if let Some(p) = precision {
-                s = s.chars().take(p).collect();
-            }
-            (s, matches!(v, Value::Int(_) | Value::Float(_)))
+        Some('d') => (exact_integer()?.to_string(), true),
+        Some('x') => (format!("{:x}", exact_integer()?), true),
+        Some('X') => (format!("{:X}", exact_integer()?), true),
+        Some('o') => (format!("{:o}", exact_integer()?), true),
+        Some('b') => (format!("{:b}", exact_integer()?), true),
+        None | Some('s') => {
+            // Default/`s`: exact string text, honouring a precision (truncate).
+            let s = bounded_format_text(v, precision)?;
+            (
+                s,
+                matches!(
+                    v,
+                    Value::Int(_) | Value::BigInt(_) | Value::Rational(_) | Value::Float(_)
+                ),
+            )
         }
+        _ => unreachable!("format type was validated above"),
     };
 
+    if body.len() > MAX_FORMATTED_VALUE_BYTES {
+        return Err(format!(
+            "formatted value exceeds the {MAX_FORMATTED_VALUE_BYTES}-byte limit"
+        ));
+    }
     if body.chars().count() >= width {
-        return body;
+        return Ok(body);
     }
     let pad = width - body.chars().count();
+    let padding_bytes = pad.checked_mul(fill.len_utf8()).ok_or_else(|| {
+        format!("formatted value exceeds the {MAX_FORMATTED_VALUE_BYTES}-byte limit")
+    })?;
+    let output_bytes = body.len().checked_add(padding_bytes).ok_or_else(|| {
+        format!("formatted value exceeds the {MAX_FORMATTED_VALUE_BYTES}-byte limit")
+    })?;
+    if output_bytes > MAX_FORMATTED_VALUE_BYTES {
+        return Err(format!(
+            "formatted value exceeds the {MAX_FORMATTED_VALUE_BYTES}-byte limit"
+        ));
+    }
     // Default alignment: numbers right, everything else left.
     let a = align.unwrap_or(if numeric { '>' } else { '<' });
     let f: String = std::iter::repeat(fill).take(pad).collect();
-    match a {
+    Ok(match a {
         '<' => format!("{body}{f}"),
         '^' => {
             let l: String = std::iter::repeat(fill).take(pad / 2).collect();
             let r: String = std::iter::repeat(fill).take(pad - pad / 2).collect();
             format!("{l}{body}{r}")
         }
-        _ => format!("{f}{body}"), // '>' and '='
+        '>' if fill == '0' && numeric && matches!(body.as_bytes().first(), Some(b'-' | b'+')) => {
+            format!("{}{f}{}", &body[..1], &body[1..])
+        }
+        _ => format!("{f}{body}"),
+    })
+}
+
+/// Semantic strings may exceed the 64 KiB diagnostic renderer, but formatting
+/// still needs a hard allocation ceiling shared with the foreign JSON codecs.
+const MAX_FORMATTED_VALUE_BYTES: usize = 1024 * 1024;
+
+fn parse_format_size(chars: &[char], cursor: &mut usize, component: &str) -> Result<usize, String> {
+    let mut value = 0_usize;
+    while let Some(digit) = chars.get(*cursor).and_then(|value| value.to_digit(10)) {
+        value = value
+            .checked_mul(10)
+            .and_then(|value| value.checked_add(digit as usize))
+            .ok_or_else(|| format!("format {component} is too large"))?;
+        if value > MAX_FORMATTED_VALUE_BYTES {
+            return Err(format!(
+                "format {component} exceeds the {MAX_FORMATTED_VALUE_BYTES}-byte output limit"
+            ));
+        }
+        *cursor += 1;
     }
+    Ok(value)
+}
+
+fn bounded_format_text(value: &Value, precision: Option<usize>) -> Result<String, String> {
+    let text = match (value, precision) {
+        (Value::Str(value), None) if value.len() > MAX_FORMATTED_VALUE_BYTES => {
+            return Err(format!(
+                "formatted value exceeds the {MAX_FORMATTED_VALUE_BYTES}-byte limit"
+            ));
+        }
+        (Value::Str(value), None) => (**value).clone(),
+        (Value::Str(value), Some(limit)) => value.chars().take(limit).collect(),
+        (_, None) => value.text(),
+        (_, Some(limit)) => value.text().chars().take(limit).collect(),
+    };
+    if text.len() > MAX_FORMATTED_VALUE_BYTES {
+        return Err(format!(
+            "formatted value exceeds the {MAX_FORMATTED_VALUE_BYTES}-byte limit"
+        ));
+    }
+    Ok(text)
+}
+
+fn push_format_output(output: &mut String, value: &str) -> Result<(), String> {
+    let bytes = output.len().checked_add(value.len()).ok_or_else(|| {
+        format!("formatted value exceeds the {MAX_FORMATTED_VALUE_BYTES}-byte limit")
+    })?;
+    if bytes > MAX_FORMATTED_VALUE_BYTES {
+        return Err(format!(
+            "formatted value exceeds the {MAX_FORMATTED_VALUE_BYTES}-byte limit"
+        ));
+    }
+    output.push_str(value);
+    Ok(())
 }
 
 /// A bounded, single-line preview of `s` for the audit journal — whitespace

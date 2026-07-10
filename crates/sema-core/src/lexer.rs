@@ -5,6 +5,10 @@
 use crate::span::Span;
 use crate::token::{Kw, Tok, Token};
 
+const MAX_SOURCE_BYTES: usize = 8 * 1024 * 1024;
+const MAX_TOKENS: usize = 250_000;
+pub const MAX_INTEGER_DECIMAL_DIGITS: usize = 4_300;
+
 #[derive(Debug, Clone)]
 pub struct LexError {
     pub message: String,
@@ -12,6 +16,12 @@ pub struct LexError {
 }
 
 pub fn lex(src: &str) -> Result<Vec<Token>, LexError> {
+    if src.len() > MAX_SOURCE_BYTES {
+        return Err(LexError {
+            message: format!("source exceeds the {MAX_SOURCE_BYTES}-byte lexer limit"),
+            span: Span::new(0, 0),
+        });
+    }
     Lexer::new(src).run()
 }
 
@@ -81,6 +91,7 @@ impl<'a> Lexer<'a> {
                 None => break,
                 Some(b) => self.lex_one(b)?,
             }
+            self.ensure_token_limit()?;
         }
         // Close the final logical line and any open indentation.
         if self
@@ -96,10 +107,22 @@ impl<'a> Lexer<'a> {
             self.indents.pop();
             let p = self.pos;
             self.push(Tok::Dedent, p);
+            self.ensure_token_limit()?;
         }
         let p = self.pos;
         self.push(Tok::Eof, p);
+        self.ensure_token_limit()?;
         Ok(self.tokens)
+    }
+
+    fn ensure_token_limit(&self) -> Result<(), LexError> {
+        if self.tokens.len() > MAX_TOKENS {
+            return Err(self.err(
+                format!("source exceeds the {MAX_TOKENS}-token lexer limit"),
+                self.pos,
+            ));
+        }
+        Ok(())
     }
 
     /// Measures indentation at a fresh logical line, emitting INDENT/DEDENT.
@@ -470,10 +493,18 @@ impl<'a> Lexer<'a> {
                 .map_err(|_| self.err(format!("invalid float literal '{raw}'"), start))?;
             self.push(Tok::Float(v), start);
         } else {
-            let v: i64 = raw
-                .parse()
-                .map_err(|_| self.err(format!("invalid integer literal '{raw}'"), start))?;
-            self.push(Tok::Int(v), start);
+            if raw.len() > MAX_INTEGER_DECIMAL_DIGITS {
+                return Err(self.err(
+                    format!(
+                        "integer literal exceeds the {MAX_INTEGER_DECIMAL_DIGITS}-digit exact-integer limit"
+                    ),
+                    start,
+                ));
+            }
+            match raw.parse::<i64>() {
+                Ok(value) => self.push(Tok::Int(value), start),
+                Err(_) => self.push(Tok::BigInt(raw), start),
+            }
         }
         Ok(())
     }
@@ -548,6 +579,10 @@ impl<'a> Lexer<'a> {
             (b'*', Some(b'*')) => {
                 self.pos += 2;
                 Tok::StarStar
+            }
+            (b'/', Some(b'/')) => {
+                self.pos += 2;
+                Tok::SlashSlash
             }
             (b'-', Some(b'>')) => {
                 self.pos += 2;
@@ -643,12 +678,13 @@ mod tests {
 
     #[test]
     fn operators() {
-        let toks = kinds("a ~= b |> c => d -> e != f\n");
+        let toks = kinds("a ~= b |> c => d -> e != f // 2\n");
         assert!(toks.contains(&Tok::SimEq));
         assert!(toks.contains(&Tok::TapPipe));
         assert!(toks.contains(&Tok::FatArrow));
         assert!(toks.contains(&Tok::Arrow));
         assert!(toks.contains(&Tok::NotEq));
+        assert!(toks.contains(&Tok::SlashSlash));
     }
 
     #[test]
@@ -656,6 +692,17 @@ mod tests {
         let toks = kinds("x = 100_000 + 604800.0\n");
         assert!(toks.contains(&Tok::Int(100_000)));
         assert!(toks.contains(&Tok::Float(604800.0)));
+    }
+
+    #[test]
+    fn integers_promote_without_truncation_and_are_bounded() {
+        let toks = kinds("x = 9223372036854775808\n");
+        assert!(toks.contains(&Tok::BigInt("9223372036854775808".into())));
+        let oversized = format!("x = {}\n", "9".repeat(MAX_INTEGER_DECIMAL_DIGITS + 1));
+        assert!(lex(&oversized)
+            .unwrap_err()
+            .message
+            .contains("exact-integer limit"));
     }
 
     #[test]
@@ -679,5 +726,20 @@ mod tests {
         let toks = kinds("candidates[0].score\n");
         assert!(toks.contains(&Tok::Int(0)));
         assert!(toks.contains(&Tok::Dot));
+    }
+
+    #[test]
+    fn source_and_token_limits_fail_loudly() {
+        let oversized = "x".repeat(MAX_SOURCE_BYTES + 1);
+        assert!(lex(&oversized)
+            .unwrap_err()
+            .message
+            .contains("byte lexer limit"));
+
+        let token_heavy = "x ".repeat(MAX_TOKENS + 1);
+        assert!(lex(&token_heavy)
+            .unwrap_err()
+            .message
+            .contains("token lexer limit"));
     }
 }

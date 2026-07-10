@@ -1,0 +1,451 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use sema_runtime::loader::{
+    LOADER_MAX_AGGREGATE_SOURCE_BYTES, LOADER_MAX_DIRECTORIES, LOADER_MAX_DIRECTORY_DEPTH,
+    LOADER_MAX_ENTRIES, LOADER_MAX_MODULES, LOADER_MAX_SOURCE_BYTES,
+};
+
+static NEXT_PROJECT: AtomicU64 = AtomicU64::new(0);
+
+struct Project {
+    root: PathBuf,
+}
+
+impl Project {
+    fn new(label: &str) -> Self {
+        let unique = NEXT_PROJECT.fetch_add(1, Ordering::Relaxed);
+        let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+            .join(format!("loader-{label}-{}-{unique}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("src")).unwrap();
+        Self { root }
+    }
+
+    fn package_name(&self) -> String {
+        self.root
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .replace('-', "_")
+    }
+
+    fn write(&self, relative: impl AsRef<Path>, source: impl AsRef<[u8]>) {
+        let path = self.root.join(relative);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, source).unwrap();
+    }
+
+    fn check_error(&self) -> String {
+        match sema_runtime::check::check_project(&self.root) {
+            Err(error) => error,
+            Ok(_) => panic!("project check unexpectedly succeeded"),
+        }
+    }
+
+    fn run_error(&self) -> String {
+        match sema_runtime::run_project(&self.root) {
+            Err(error) => error,
+            Ok(_) => panic!("project run unexpectedly succeeded"),
+        }
+    }
+}
+
+impl Drop for Project {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+#[test]
+fn valid_nested_project_and_installed_package_sources_run() {
+    let project = Project::new("valid-nested");
+    let package = project.package_name();
+    project.write(
+        "src/deep/project_value.sema",
+        "def project_value() -> int !{}:\n    return 40\n",
+    );
+    project.write(
+        ".sema/packages/arithmetic-core/src/deeper/add.sema",
+        "def add(a: int, b: int) -> int !{}:\n    return a + b\n",
+    );
+    project.write(
+        "src/main.sema",
+        format!(
+            "from {package}.project_value import project_value\nfrom arithmetic_core.add import add\ndef main() -> int !{{}}:\n    return add(project_value(), 2)\n"
+        ),
+    );
+
+    let outcome = sema_runtime::run_project(&project.root).unwrap();
+    assert_eq!(outcome.main_result.display(), "42");
+}
+
+#[test]
+fn unimported_installed_syntax_and_top_level_failures_are_ignored() {
+    let project = Project::new("unreachable-package-code");
+    project.write("src/main.sema", "def main() -> int !{}:\n    return 7\n");
+    project.write(
+        ".sema/packages/broken/src/malformed.sema",
+        "def malformed(:\n",
+    );
+    project.write(
+        ".sema/packages/broken/src/effectful.sema",
+        "failure = 1 / 0\n",
+    );
+
+    let outcome = sema_runtime::run_project(&project.root).unwrap();
+    assert_eq!(outcome.main_result.display(), "7");
+}
+
+#[test]
+fn session_json_encoding_failure_is_typed_instead_of_panicking() {
+    let project = Project::new("session-json-error");
+    project.write(
+        "src/main.sema",
+        "import math\ndef return_module(value: any) -> any !{}:\n    return math\n",
+    );
+    let mut session = sema_runtime::Session::load(&project.root).unwrap();
+
+    let error = session
+        .call_json("main", "return_module", "null")
+        .unwrap_err();
+    assert!(error.contains("output JSON encoding failed"), "{error}");
+    assert!(error.contains("module"), "{error}");
+}
+
+#[test]
+fn direct_and_transitive_package_imports_execute_each_module_once() {
+    let project = Project::new("transitive-package");
+    project.write(
+        ".sema/packages/chain/src/leaf.sema",
+        "leaf_runs = 0\nleaf_runs = leaf_runs + 1\ndef leaf_count() -> int !{}:\n    return leaf_runs\n",
+    );
+    project.write(
+        ".sema/packages/chain/src/mid.sema",
+        "from chain.leaf import leaf_count\nmid_runs = 0\nmid_runs = mid_runs + 1\ndef score() -> int !{}:\n    return mid_runs * 10 + leaf_count()\n",
+    );
+    project.write(
+        "src/main.sema",
+        "from chain.mid import score\nfrom chain.leaf import leaf_count\ndef main() -> int !{}:\n    return score() * 10 + leaf_count()\n",
+    );
+
+    let outcome = sema_runtime::run_project(&project.root).unwrap();
+    assert_eq!(outcome.main_result.display(), "111");
+}
+
+#[test]
+fn cyclic_package_imports_are_bounded_and_deterministic() {
+    let project = Project::new("package-cycle");
+    project.write(
+        ".sema/packages/cycle/src/a.sema",
+        "from cycle.b import b_count\na_runs = 0\na_runs = a_runs + 1\ndef a_count() -> int !{}:\n    return a_runs\ndef a_score() -> int !{}:\n    return a_runs * 10 + b_count()\n",
+    );
+    project.write(
+        ".sema/packages/cycle/src/b.sema",
+        "from cycle.a import a_count\nb_runs = 0\nb_runs = b_runs + 1\ndef b_count() -> int !{}:\n    return b_runs\ndef b_score() -> int !{}:\n    return b_runs * 10 + a_count()\n",
+    );
+    project.write(
+        "src/main.sema",
+        "from cycle.a import a_score\nfrom cycle.b import b_score\ndef main() -> int !{}:\n    return a_score() * 100 + b_score()\n",
+    );
+
+    for _ in 0..2 {
+        let outcome = sema_runtime::run_project(&project.root).unwrap();
+        assert_eq!(outcome.main_result.display(), "1111");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn outside_source_symlink_is_rejected() {
+    use std::os::unix::fs::symlink;
+
+    let project = Project::new("outside-symlink");
+    project.write("outside.sema", "def escaped() -> int !{}:\n    return 1\n");
+    symlink(
+        project.root.join("outside.sema"),
+        project.root.join("src/escaped.sema"),
+    )
+    .unwrap();
+
+    let error = project.check_error();
+    assert!(error.contains("symlink is forbidden"), "{error}");
+}
+
+#[cfg(unix)]
+#[test]
+fn symlink_cycle_is_rejected_without_recursing() {
+    use std::os::unix::fs::symlink;
+
+    let project = Project::new("symlink-cycle");
+    fs::create_dir_all(project.root.join("src/nested")).unwrap();
+    symlink(
+        project.root.join("src"),
+        project.root.join("src/nested/cycle"),
+    )
+    .unwrap();
+
+    let error = project.check_error();
+    assert!(error.contains("symlink is forbidden"), "{error}");
+}
+
+#[cfg(unix)]
+#[test]
+fn installed_package_symlink_is_rejected() {
+    use std::os::unix::fs::symlink;
+
+    let project = Project::new("package-symlink");
+    project.write("src/main.sema", "def main() -> int !{}:\n    return 0\n");
+    project.write(
+        "outside-package/src/escape.sema",
+        "def escape() -> int !{}:\n    return 1\n",
+    );
+    fs::create_dir_all(project.root.join(".sema/packages")).unwrap();
+    symlink(
+        project.root.join("outside-package"),
+        project.root.join(".sema/packages/escape"),
+    )
+    .unwrap();
+
+    let error = project.run_error();
+    assert!(
+        error.contains("installed-package symlink is forbidden"),
+        "{error}"
+    );
+}
+
+#[test]
+fn excessive_directory_depth_is_rejected() {
+    let project = Project::new("depth");
+    let mut dir = project.root.join("src");
+    for index in 0..=LOADER_MAX_DIRECTORY_DEPTH {
+        dir.push(format!("d{index}"));
+        fs::create_dir(&dir).unwrap();
+    }
+
+    let error = project.check_error();
+    assert!(error.contains("maximum directory depth"), "{error}");
+}
+
+#[test]
+fn excessive_module_count_is_rejected() {
+    let project = Project::new("module-count");
+    for index in 0..=LOADER_MAX_MODULES {
+        project.write(format!("src/m{index:04}.sema"), b"");
+    }
+
+    let error = project.check_error();
+    assert!(error.contains("maximum 1024 Sema modules"), "{error}");
+}
+
+#[test]
+fn irrelevant_entries_are_bounded_before_collection() {
+    let project = Project::new("entry-count");
+    for index in 0..=LOADER_MAX_ENTRIES {
+        project.write(format!("src/irrelevant-{index:05}.txt"), b"");
+    }
+
+    let error = project.check_error();
+    assert!(error.contains("filesystem entries"), "{error}");
+}
+
+#[test]
+fn empty_directory_breadth_is_bounded() {
+    let project = Project::new("directory-count");
+    for index in 0..=LOADER_MAX_DIRECTORIES {
+        fs::create_dir(project.root.join(format!("src/d{index:04}"))).unwrap();
+    }
+
+    let error = project.check_error();
+    assert!(error.contains("maximum 2048 directories"), "{error}");
+}
+
+#[test]
+fn oversized_source_is_rejected() {
+    let project = Project::new("source-size");
+    project.write(
+        "src/main.sema",
+        vec![b' '; LOADER_MAX_SOURCE_BYTES as usize + 1],
+    );
+
+    let error = project.check_error();
+    assert!(error.contains("source exceeds maximum"), "{error}");
+}
+
+#[test]
+fn aggregate_source_size_is_rejected() {
+    let project = Project::new("aggregate-size");
+    let module_bytes = LOADER_MAX_SOURCE_BYTES as usize;
+    let module_count = LOADER_MAX_AGGREGATE_SOURCE_BYTES as usize / module_bytes + 1;
+    for index in 0..module_count {
+        project.write(format!("src/m{index}.sema"), vec![b' '; module_bytes]);
+    }
+
+    let error = project.check_error();
+    assert!(error.contains("aggregate source bytes"), "{error}");
+}
+
+#[test]
+fn repeated_file_identity_is_rejected() {
+    let project = Project::new("hard-link");
+    project.write("src/first.sema", "def first() -> int !{}:\n    return 1\n");
+    fs::hard_link(
+        project.root.join("src/first.sema"),
+        project.root.join("src/second.sema"),
+    )
+    .unwrap();
+
+    let error = project.check_error();
+    assert!(
+        error.contains("filesystem identity visited twice"),
+        "{error}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn non_regular_source_entry_is_rejected() {
+    use std::os::unix::net::UnixListener;
+
+    let project = Project::new("non-regular");
+    let _socket = match UnixListener::bind(project.root.join("src/channel.sema")) {
+        Ok(socket) => socket,
+        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => return,
+        Err(error) => panic!("cannot create Unix socket fixture: {error}"),
+    };
+
+    let error = project.check_error();
+    assert!(error.contains("not a regular file"), "{error}");
+}
+
+#[cfg(unix)]
+#[test]
+fn unreadable_directory_error_is_propagated_when_permissions_apply() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let project = Project::new("unreadable");
+    let unreadable = project.root.join("src/private");
+    fs::create_dir(&unreadable).unwrap();
+    fs::set_permissions(&unreadable, fs::Permissions::from_mode(0o000)).unwrap();
+    let operating_system_denied_read = fs::read_dir(&unreadable).is_err();
+    let result = sema_runtime::check::check_project(&project.root);
+    fs::set_permissions(&unreadable, fs::Permissions::from_mode(0o700)).unwrap();
+
+    if operating_system_denied_read {
+        let error = match result {
+            Err(error) => error,
+            Ok(_) => panic!("loader ignored an unreadable directory"),
+        };
+        assert!(error.contains("cannot read directory"), "{error}");
+    }
+}
+
+#[test]
+fn duplicate_project_stems_remain_a_loud_error() {
+    let project = Project::new("duplicate-stem");
+    project.write("src/a/shared.sema", "");
+    project.write("src/z/shared.sema", "");
+
+    let error = project.check_error();
+    assert!(error.contains("duplicate module 'shared'"), "{error}");
+    assert!(error.find("src/a/shared.sema") < error.find("src/z/shared.sema"));
+}
+
+#[test]
+fn project_and_dependency_namespaces_keep_equal_stems_distinct() {
+    let project = Project::new("project-shadow");
+    let package = project.package_name();
+    project.write(
+        ".sema/packages/dependency/src/value.sema",
+        "def value() -> int !{}:\n    return 1\n",
+    );
+    project.write(
+        "src/nested/value.sema",
+        "def value() -> int !{}:\n    return 2\n",
+    );
+    project.write(
+        "src/main.sema",
+        format!(
+            "from {package}.value import value as project_value\nfrom dependency.value import value as dependency_value\ndef main() -> int !{{}}:\n    return project_value() * 10 + dependency_value()\n"
+        ),
+    );
+
+    let outcome = sema_runtime::run_project(&project.root).unwrap();
+    assert_eq!(outcome.main_result.display(), "21");
+}
+
+#[test]
+fn ambiguous_package_stem_import_is_rejected_with_sorted_candidates() {
+    let project = Project::new("package-duplicate");
+    project.write(
+        ".sema/packages/alpha/src/left/value.sema",
+        "def value() -> int !{}:\n    return 1\n",
+    );
+    project.write(
+        ".sema/packages/alpha/src/right/value.sema",
+        "def value() -> int !{}:\n    return 2\n",
+    );
+    project.write(
+        "src/main.sema",
+        "from alpha.value import value\ndef main() -> int !{}:\n    return value()\n",
+    );
+
+    let error = project.run_error();
+    assert!(
+        error.contains("ambiguous installed import 'alpha.value'"),
+        "{error}"
+    );
+    assert!(error.find("left/value.sema") < error.find("right/value.sema"));
+}
+
+#[test]
+fn physical_package_paths_disambiguate_equal_stems() {
+    let project = Project::new("package-qualified");
+    project.write(
+        ".sema/packages/alpha/src/left/value.sema",
+        "def value() -> int !{}:\n    return 1\n",
+    );
+    project.write(
+        ".sema/packages/alpha/src/right/value.sema",
+        "def value() -> int !{}:\n    return 2\n",
+    );
+    project.write(
+        "src/main.sema",
+        "from alpha.left.value import value as left_value\nfrom alpha.right.value import value as right_value\ndef main() -> int !{}:\n    return left_value() * 10 + right_value()\n",
+    );
+
+    let outcome = sema_runtime::run_project(&project.root).unwrap();
+    assert_eq!(outcome.main_result.display(), "12");
+}
+
+#[test]
+fn plain_package_import_exposes_a_module_namespace() {
+    let project = Project::new("plain-package-import");
+    project.write(
+        ".sema/packages/alpha/src/nested/value.sema",
+        "def answer() -> int !{}:\n    return 9\n",
+    );
+    project.write(
+        "src/main.sema",
+        "import alpha.value as value_module\ndef main() -> int !{}:\n    return value_module.answer()\n",
+    );
+
+    let outcome = sema_runtime::run_project(&project.root).unwrap();
+    assert_eq!(outcome.main_result.display(), "9");
+}
+
+#[test]
+fn unknown_qualified_import_is_a_load_error() {
+    let project = Project::new("unknown-package-import");
+    project.write(
+        "src/main.sema",
+        "import absent.module as missing\ndef main() -> int !{}:\n    return 0\n",
+    );
+
+    let error = project.run_error();
+    assert!(
+        error.contains("unresolved import 'absent.module'"),
+        "{error}"
+    );
+}

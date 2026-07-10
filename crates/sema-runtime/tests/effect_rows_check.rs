@@ -49,7 +49,11 @@ fn bronze_allows_omitted_row() {
         "erow_bronze_omitted",
         "assure bronze\n\ndef f(x: int) -> int:\n    return x\n",
     );
-    assert!(errors(&diags).is_empty(), "bronze infers the row: {:?}", errors(&diags));
+    assert!(
+        errors(&diags).is_empty(),
+        "bronze infers the row: {:?}",
+        errors(&diags)
+    );
     assert!(warnings(&diags).is_empty());
 }
 
@@ -66,7 +70,10 @@ fn wildcard_warns_at_bronze_errors_above() {
         "erow_wild_bronze",
         "assure bronze\n\ndef f(x: int) -> int !{*}:\n    return x\n",
     );
-    assert!(errors(&bronze).is_empty(), "bronze wildcard is only a warning");
+    assert!(
+        errors(&bronze).is_empty(),
+        "bronze wildcard is only a warning"
+    );
     let warns = warnings(&bronze);
     assert_eq!(warns.len(), 1);
     assert!(warns[0].contains("!{*}"));
@@ -91,7 +98,11 @@ fn explicit_rows_pass_at_gold() {
             "ported def lev(a: str, b: str) -> int from \"vendor/lev.py\":\n    ensure result >= 0\n",
         ),
     );
-    assert!(errors(&diags).is_empty(), "clean gold module: {:?}", errors(&diags));
+    assert!(
+        errors(&diags).is_empty(),
+        "clean gold module: {:?}",
+        errors(&diags)
+    );
     assert!(warnings(&diags).is_empty());
 }
 
@@ -102,5 +113,9 @@ fn simulate_def_is_exempt_at_gold() {
         "erow_simulate",
         "assure gold\n\nsimulate def summarize(a: str) -> str by writer:\n    sem \"summarize\"\n",
     );
-    assert!(errors(&diags).is_empty(), "simulate is exempt: {:?}", errors(&diags));
+    assert!(
+        errors(&diags).is_empty(),
+        "simulate is exempt: {:?}",
+        errors(&diags)
+    );
 }

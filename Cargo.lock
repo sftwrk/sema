@@ -2078,6 +2078,10 @@ dependencies = [
 name = "sema-math"
 version = "0.1.0"
 dependencies = [
+ "libm",
+ "num-bigint",
+ "num-rational",
+ "num-traits",
  "sema-core",
 ]
 
@@ -2102,6 +2106,10 @@ name = "sema-runtime"
 version = "0.1.0"
 dependencies = [
  "libloading",
+ "libm",
+ "num-bigint",
+ "num-rational",
+ "num-traits",
  "rusqlite",
  "sema-core",
  "sema-math",

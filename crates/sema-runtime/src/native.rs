@@ -58,7 +58,11 @@ fn builtin_kernel(name: &str, params: &[Value]) -> Option<Value> {
             let dot: f64 = a.iter().zip(&b).map(|(x, y)| x * y).sum();
             let na: f64 = a.iter().map(|x| x * x).sum::<f64>().sqrt();
             let nb: f64 = b.iter().map(|x| x * x).sum::<f64>().sqrt();
-            let cos = if na > 0.0 && nb > 0.0 { dot / (na * nb) } else { 0.0 };
+            let cos = if na > 0.0 && nb > 0.0 {
+                dot / (na * nb)
+            } else {
+                0.0
+            };
             Some(Value::Float((1.0 - cos).clamp(0.0, 2.0)))
         }
         "haversine_km" => {
@@ -73,12 +77,19 @@ fn builtin_kernel(name: &str, params: &[Value]) -> Option<Value> {
         }
         "normalize_title" => {
             let raw = params.first().map(|v| v.display()).unwrap_or_default();
-            Some(Value::str(raw.split_whitespace().collect::<Vec<_>>().join(" ")))
+            Some(Value::str(
+                raw.split_whitespace().collect::<Vec<_>>().join(" "),
+            ))
         }
         "trapezoid_profile" => {
             // Minimal nonnegative motion time-profile: [0, cruise, 0].
             let dist = params.first().and_then(Value::as_f64).unwrap_or(0.0).abs();
-            let vmax = params.get(1).and_then(Value::as_f64).unwrap_or(1.0).abs().max(1.0);
+            let vmax = params
+                .get(1)
+                .and_then(Value::as_f64)
+                .unwrap_or(1.0)
+                .abs()
+                .max(1.0);
             Some(Value::list(vec![
                 Value::Float(0.0),
                 Value::Float(dist / vmax),

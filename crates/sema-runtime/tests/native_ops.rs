@@ -27,11 +27,26 @@ fn run_cfg(src: &str, toml: Option<&str>) -> Result<String, String> {
 #[test]
 fn path_is_real_not_true() {
     // Was `path._ => true`; now real path algebra.
-    assert_eq!(run("def main() -> str !{}:\n    return path.join(\"a\", \"b\", \"c.txt\")\n").unwrap(), "a/b/c.txt");
-    assert_eq!(run("def main() -> str !{}:\n    return path.extension(\"a/b/c.txt\")\n").unwrap(), "txt");
-    assert_eq!(run("def main() -> str !{}:\n    return path.basename(\"a/b/c.txt\")\n").unwrap(), "c.txt");
-    assert_eq!(run("def main() -> str !{}:\n    return path.dirname(\"a/b/c.txt\")\n").unwrap(), "a/b");
-    assert_eq!(run("def main() -> str !{}:\n    return path.normalize(\"a/./b/../c\")\n").unwrap(), "a/c");
+    assert_eq!(
+        run("def main() -> str !{}:\n    return path.join(\"a\", \"b\", \"c.txt\")\n").unwrap(),
+        "a/b/c.txt"
+    );
+    assert_eq!(
+        run("def main() -> str !{}:\n    return path.extension(\"a/b/c.txt\")\n").unwrap(),
+        "txt"
+    );
+    assert_eq!(
+        run("def main() -> str !{}:\n    return path.basename(\"a/b/c.txt\")\n").unwrap(),
+        "c.txt"
+    );
+    assert_eq!(
+        run("def main() -> str !{}:\n    return path.dirname(\"a/b/c.txt\")\n").unwrap(),
+        "a/b"
+    );
+    assert_eq!(
+        run("def main() -> str !{}:\n    return path.normalize(\"a/./b/../c\")\n").unwrap(),
+        "a/c"
+    );
 }
 
 #[test]
@@ -41,6 +56,15 @@ fn fs_write_then_read_roundtrips() {
     )
     .unwrap();
     assert_eq!(out, "hello");
+}
+
+#[test]
+fn fs_roundtrips_text_beyond_diagnostic_render_limit() {
+    let out = run(
+        "def main() -> int !{fs.write, fs.read}:\n    s = \"abcdef\".repeat(12000)\n    fs.write(\"d/long.txt\", s)\n    return len(fs.read(\"d/long.txt\"))\n",
+    )
+    .unwrap();
+    assert_eq!(out, "72000");
 }
 
 #[test]
@@ -78,6 +102,38 @@ fn db_real_sqlite_roundtrip() {
     )
     .unwrap();
     assert_eq!(out, "2/bob");
+}
+
+#[test]
+fn sqlite_and_http_reject_typed_maps_instead_of_stringifying_keys() {
+    let db_error =
+        run("def main() -> None !{db.write}:\n    db.insert(\"users\", {1: \"value\"})\n")
+            .unwrap_err();
+    assert!(
+        db_error.contains("DbError") && db_error.contains("string column keys"),
+        "{db_error}"
+    );
+
+    for params in [r#"[{1: "value"}]"#, r#"[{"nested": {1: "value"}}]"#] {
+        let source = format!(
+            "def main() -> None !{{db.write}}:\n    db.exec(\"create table values_(value text)\")\n    db.exec(\"insert into values_ values (?)\", {params})\n"
+        );
+        let error = run(&source).unwrap_err();
+        assert!(
+            error.contains("DbError")
+                && error.contains("SQLite bind parameter accepts only string-keyed objects"),
+            "{error}"
+        );
+    }
+
+    let net_error = run(
+        "def main() -> None !{net.connect}:\n    net.post(\"http://127.0.0.1:9\", {1: \"value\"})\n",
+    )
+    .unwrap_err();
+    assert!(
+        net_error.contains("NetTypeError") && net_error.contains("string-keyed"),
+        "{net_error}"
+    );
 }
 
 #[test]
@@ -125,6 +181,12 @@ fn clock_now_deterministic_wall_real() {
 #[test]
 fn unknown_op_errors_not_stubs() {
     // path/fs/memory typos now error instead of returning true/None.
-    assert!(run("def main() -> None !{}:\n    x = path.jion(\"a\")\n").unwrap_err().contains("NameError"));
-    assert!(run("def main() -> None !{fs.read}:\n    x = fs.raed(\"a\")\n").unwrap_err().contains("NameError"));
+    assert!(run("def main() -> None !{}:\n    x = path.jion(\"a\")\n")
+        .unwrap_err()
+        .contains("NameError"));
+    assert!(
+        run("def main() -> None !{fs.read}:\n    x = fs.raed(\"a\")\n")
+            .unwrap_err()
+            .contains("NameError")
+    );
 }

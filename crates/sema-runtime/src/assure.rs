@@ -327,7 +327,9 @@ fn param_gens(f: &FnDef) -> Option<Vec<Gen>> {
         };
         let name = path.last().map(|s| s.as_str()).unwrap_or("");
         gens.push(match name {
-            "int" | "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64" => Gen::Int,
+            "int" | "Int" | "ZZ" | "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64" => {
+                Gen::Int
+            }
             "float" | "f8" | "f16" | "bf16" | "f32" | "f64" => Gen::Float,
             "bool" => Gen::Bool,
             "str" => Gen::Str,
@@ -579,6 +581,7 @@ fn mutate_binop(op: BinOp) -> Option<BinOp> {
         Sub => Add,
         Mul => Div,
         Div => Mul,
+        FloorDiv => Div,
         Lt => GtEq,
         Gt => LtEq,
         LtEq => Gt,

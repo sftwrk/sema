@@ -8,6 +8,9 @@
 mod expr;
 mod math;
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use crate::ast::*;
 use crate::lexer;
 use crate::span::Span;
@@ -65,15 +68,49 @@ const BLOCK_DIRECTIVES: &[&str] = &[
 pub(crate) struct Parser {
     toks: Vec<Token>,
     pos: usize,
+    depth: Rc<Cell<usize>>,
+}
+
+const MAX_PARSE_DEPTH: usize = 256;
+
+pub(crate) struct ParseDepth {
+    depth: Rc<Cell<usize>>,
+}
+
+impl Drop for ParseDepth {
+    fn drop(&mut self) {
+        self.depth.set(self.depth.get().saturating_sub(1));
+    }
 }
 
 impl Parser {
     fn new(toks: Vec<Token>) -> Self {
-        Parser { toks, pos: 0 }
+        Parser {
+            toks,
+            pos: 0,
+            depth: Rc::new(Cell::new(0)),
+        }
     }
 
-    pub(crate) fn new_embedded(toks: Vec<Token>) -> Self {
-        Parser { toks, pos: 0 }
+    pub(crate) fn new_embedded(toks: Vec<Token>, depth: Rc<Cell<usize>>) -> Self {
+        Parser {
+            toks,
+            pos: 0,
+            depth,
+        }
+    }
+
+    pub(crate) fn enter_parse_frame(&self) -> Result<ParseDepth, ParseError> {
+        let depth = self.depth.get();
+        if depth >= MAX_PARSE_DEPTH {
+            return Err(self.err(format!(
+                "parse nesting exceeds the {MAX_PARSE_DEPTH}-frame limit"
+            )));
+        }
+        self.depth.set(depth + 1);
+        Ok(ParseDepth {
+            depth: self.depth.clone(),
+        })
     }
 
     pub(crate) fn pos_get(&self) -> usize {
@@ -499,11 +536,17 @@ impl Parser {
                 let span = start.merge(self.prev_span());
                 kwargs.push((
                     head.join("."),
-                    Expr { span, kind: ExprKind::Name(ty.last().cloned().unwrap_or_default()) },
+                    Expr {
+                        span,
+                        kind: ExprKind::Name(ty.last().cloned().unwrap_or_default()),
+                    },
                 ));
             } else {
                 let span = start.merge(self.prev_span());
-                args.push(Expr { span, kind: ExprKind::Name(head.last().cloned().unwrap_or_default()) });
+                args.push(Expr {
+                    span,
+                    kind: ExprKind::Name(head.last().cloned().unwrap_or_default()),
+                });
             }
             self.eat_newlines_in_brackets();
             if !self.eat(&Tok::Comma) {
@@ -942,6 +985,7 @@ impl Parser {
             Tok::Minus => "-".to_string(),
             Tok::Star => "*".to_string(),
             Tok::Slash => "/".to_string(),
+            Tok::SlashSlash => "//".to_string(),
             Tok::Percent => "%".to_string(),
             Tok::Amp => "&".to_string(),
             Tok::Pipe => "|".to_string(),
@@ -1124,6 +1168,7 @@ impl Parser {
     // ---- blocks and statements ----------------------------------------
 
     pub(crate) fn block(&mut self) -> Result<Block, ParseError> {
+        let _depth = self.enter_parse_frame()?;
         // Inline suite: simple statements on the same line.
         if !matches!(self.peek(), Tok::Newline) {
             let mut stmts = vec![self.stmt()?];
@@ -1150,6 +1195,7 @@ impl Parser {
     }
 
     pub(crate) fn stmt(&mut self) -> Result<Stmt, ParseError> {
+        let _depth = self.enter_parse_frame()?;
         let start = self.span();
         let kind = self.stmt_kind()?;
         Ok(Stmt {
@@ -1553,6 +1599,7 @@ impl Parser {
             self.peek_at(n),
             Tok::Ident(_)
                 | Tok::Int(_)
+                | Tok::BigInt(_)
                 | Tok::Float(_)
                 | Tok::Str(_)
                 | Tok::FStr(_)
@@ -1575,6 +1622,7 @@ impl Parser {
                 | Tok::Str(_)
                 | Tok::FStr(_)
                 | Tok::Int(_)
+                | Tok::BigInt(_)
                 | Tok::Float(_)
                 | Tok::Kw(Kw::True)
                 | Tok::Kw(Kw::False)
@@ -1674,7 +1722,13 @@ impl Parser {
                     self.bump();
                     let alias = self.ident("source alias")?;
                     let span = self.prev_span();
-                    kwargs.push(("as".to_string(), Expr { span, kind: ExprKind::Name(alias) }));
+                    kwargs.push((
+                        "as".to_string(),
+                        Expr {
+                            span,
+                            kind: ExprKind::Name(alias),
+                        },
+                    ));
                 }
                 Tok::Ident(w) if w == "on" && matches!(self.peek_at(1), Tok::Ident(_)) => {
                     // `transition a -> b on integrate(book: Book, ...)` —

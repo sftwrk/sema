@@ -39,12 +39,22 @@ impl Interp {
         self.config
             .values
             .get("scheduler.endpoints")
-            .map(|s| s.split(',').map(|e| e.trim().to_string()).filter(|e| !e.is_empty()).collect())
+            .map(|s| {
+                s.split(',')
+                    .map(|e| e.trim().to_string())
+                    .filter(|e| !e.is_empty())
+                    .collect()
+            })
             .unwrap_or_default()
     }
 
     fn max_batch(&self) -> usize {
-        self.config.values.get("scheduler.max_batch").and_then(|s| s.parse().ok()).filter(|&n: &usize| n > 0).unwrap_or(usize::MAX)
+        self.config
+            .values
+            .get("scheduler.max_batch")
+            .and_then(|s| s.parse().ok())
+            .filter(|&n: &usize| n > 0)
+            .unwrap_or(usize::MAX)
     }
 
     /// Generate completions for a batch of prompts, distributing across resources
@@ -71,10 +81,15 @@ impl Interp {
             let mut handles = Vec::new();
             for (r, ep) in endpoints.iter().enumerate() {
                 let bucket = &buckets[r + 1];
-                let jobs: Vec<(usize, String)> = bucket.iter().map(|&bi| (idxs[bi], prompts[idxs[bi]].clone())).collect();
+                let jobs: Vec<(usize, String)> = bucket
+                    .iter()
+                    .map(|&bi| (idxs[bi], prompts[idxs[bi]].clone()))
+                    .collect();
                 let ep = ep.clone();
                 handles.push(thread::spawn(move || {
-                    jobs.into_iter().map(|(gi, p)| (gi, remote_generate(&ep, &p, max_tokens))).collect::<Vec<_>>()
+                    jobs.into_iter()
+                        .map(|(gi, p)| (gi, remote_generate(&ep, &p, max_tokens)))
+                        .collect::<Vec<_>>()
                 }));
             }
 
@@ -82,7 +97,9 @@ impl Interp {
             for &bi in &buckets[0] {
                 let gi = idxs[bi];
                 let prompt = prompts[gi].clone();
-                out[gi] = self.agent_generate(&prompt, max_tokens, || crate::prelude::mock_completion(&prompt));
+                out[gi] = self.agent_generate(&prompt, max_tokens, || {
+                    crate::prelude::mock_completion(&prompt)
+                });
             }
 
             // Collect remote results.
@@ -102,7 +119,10 @@ impl Interp {
 /// `curl` (no HTTP dependency). Returns the assistant message text, or a labelled
 /// error string on failure (never panics — §5.40). This runs off the main thread.
 fn remote_generate(endpoint: &str, prompt: &str, max_tokens: usize) -> String {
-    let esc = prompt.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n");
+    let esc = prompt
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('\n', "\\n");
     let body = format!(
         "{{\"messages\":[{{\"role\":\"user\",\"content\":\"{esc}\"}}],\"max_tokens\":{max_tokens}}}"
     );
@@ -121,7 +141,8 @@ fn remote_generate(endpoint: &str, prompt: &str, max_tokens: usize) -> String {
     match out {
         Ok(o) if o.status.success() => {
             let resp = String::from_utf8_lossy(&o.stdout);
-            extract_content(&resp).unwrap_or_else(|| format!("[remote {endpoint}: unparseable response]"))
+            extract_content(&resp)
+                .unwrap_or_else(|| format!("[remote {endpoint}: unparseable response]"))
         }
         _ => format!("[remote {endpoint}: request failed]"),
     }

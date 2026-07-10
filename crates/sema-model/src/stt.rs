@@ -24,18 +24,35 @@ impl LocalTranscriber {
     pub fn load(repo_id: &str) -> Result<LocalTranscriber> {
         let (device, device_kind) = crate::best_device();
         let api = hf_hub::api::sync::Api::new()?;
-        let repo = api.repo(hf_hub::Repo::new(repo_id.to_string(), hf_hub::RepoType::Model));
-        let config: Config = serde_json::from_str(&std::fs::read_to_string(repo.get("config.json")?)?)?;
-        let tokenizer = Tokenizer::from_file(repo.get("tokenizer.json")?).map_err(|e| anyhow::anyhow!("tokenizer: {e}"))?;
+        let repo = api.repo(hf_hub::Repo::new(
+            repo_id.to_string(),
+            hf_hub::RepoType::Model,
+        ));
+        let config: Config =
+            serde_json::from_str(&std::fs::read_to_string(repo.get("config.json")?)?)?;
+        let tokenizer = Tokenizer::from_file(repo.get("tokenizer.json")?)
+            .map_err(|e| anyhow::anyhow!("tokenizer: {e}"))?;
         let weights = repo.get("model.safetensors").context("model.safetensors")?;
         let vb = unsafe { VarBuilder::from_mmaped_safetensors(&[weights], m::DTYPE, &device)? };
         let model = Whisper::load(&vb, config.clone())?;
-        let mel_filters: Vec<f32> = MEL_FILTERS.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
-        Ok(LocalTranscriber { model, tokenizer, config, mel_filters, device, device_kind })
+        let mel_filters: Vec<f32> = MEL_FILTERS
+            .chunks_exact(4)
+            .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+            .collect();
+        Ok(LocalTranscriber {
+            model,
+            tokenizer,
+            config,
+            mel_filters,
+            device,
+            device_kind,
+        })
     }
 
     fn token(&self, s: &str) -> Result<u32> {
-        self.tokenizer.token_to_id(s).ok_or_else(|| anyhow::anyhow!("missing token {s}"))
+        self.tokenizer
+            .token_to_id(s)
+            .ok_or_else(|| anyhow::anyhow!("missing token {s}"))
     }
 
     /// Transcribe a 16 kHz mono WAV file (English, greedy). Windows audio longer
@@ -51,7 +68,11 @@ impl LocalTranscriber {
     /// `on_segment` as it is decoded — so a long recording transcribes
     /// progressively (and a live feed would push windows the same way), and the
     /// caller can start the next stage before the whole file is done.
-    pub fn transcribe_stream(&mut self, wav_path: &str, mut on_segment: impl FnMut(&str)) -> Result<String> {
+    pub fn transcribe_stream(
+        &mut self,
+        wav_path: &str,
+        mut on_segment: impl FnMut(&str),
+    ) -> Result<String> {
         let pcm = read_wav_16k_mono(wav_path)?;
         let window = m::N_SAMPLES; // 30 s at 16 kHz
         let mut all: Vec<String> = Vec::new();
@@ -113,7 +134,10 @@ impl LocalTranscriber {
             }
             tokens.push(next);
         }
-        let text = self.tokenizer.decode(&tokens[4..], true).map_err(|e| anyhow::anyhow!("decode: {e}"))?;
+        let text = self
+            .tokenizer
+            .decode(&tokens[4..], true)
+            .map_err(|e| anyhow::anyhow!("decode: {e}"))?;
         Ok(text.trim().to_string())
     }
 }
@@ -128,14 +152,20 @@ fn read_wav_16k_mono(path: &str) -> Result<Vec<f32>> {
         hound::SampleFormat::Float => reader.samples::<f32>().filter_map(|s| s.ok()).collect(),
         hound::SampleFormat::Int => {
             let max = (1i64 << (spec.bits_per_sample - 1)) as f32;
-            reader.samples::<i32>().filter_map(|s| s.ok()).map(|v| v as f32 / max).collect()
+            reader
+                .samples::<i32>()
+                .filter_map(|s| s.ok())
+                .map(|v| v as f32 / max)
+                .collect()
         }
     };
     // Downmix to mono.
     let mono: Vec<f32> = if ch <= 1 {
         raw
     } else {
-        raw.chunks(ch).map(|c| c.iter().sum::<f32>() / ch as f32).collect()
+        raw.chunks(ch)
+            .map(|c| c.iter().sum::<f32>() / ch as f32)
+            .collect()
     };
     // Resample to 16 kHz if needed (nearest-neighbour — fine for STT).
     if spec.sample_rate == m::SAMPLE_RATE as u32 {
@@ -143,5 +173,7 @@ fn read_wav_16k_mono(path: &str) -> Result<Vec<f32>> {
     }
     let ratio = m::SAMPLE_RATE as f32 / spec.sample_rate as f32;
     let out_len = (mono.len() as f32 * ratio) as usize;
-    Ok((0..out_len).map(|i| mono[((i as f32) / ratio) as usize % mono.len().max(1)]).collect())
+    Ok((0..out_len)
+        .map(|i| mono[((i as f32) / ratio) as usize % mono.len().max(1)])
+        .collect())
 }

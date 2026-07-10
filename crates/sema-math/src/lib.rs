@@ -8,25 +8,131 @@
 //! method + convergence provenance; atlas operators without a kernel surface a
 //! typed `MathError::NotImplemented`.
 
+mod approx_domains;
 mod diff;
 mod eval;
+mod interval;
 mod matrix;
+mod proof;
+mod proof_checker;
+mod proof_producer;
 mod solvers;
 mod symbolic;
 mod value;
 
+pub use approx_domains::{ApproxDomainError, Complex64, Quaternion64};
 pub use eval::{EvalCtx, ItemOutcome};
+pub use interval::{checked_next_down, checked_next_up, Interval64, IntervalError};
+pub use proof::{PolynomialCertificate, PolynomialTerm, ProofResult};
+pub use proof_checker::check_polynomial_certificate;
+pub use proof_producer::produce_polynomial_certificate;
 pub use symbolic::Sym;
 pub use value::{FuncBody, FuncVal, MathError, MathValue};
 
 use sema_core::math_ast::EquationDef;
 
+/// Produce and independently replay an exact `ZZ` polynomial-identity
+/// certificate. Unsupported domains and bounded-search incompleteness remain
+/// `Unknown`; only the checker constructs `Proved`.
+pub fn prove_polynomial_identity(
+    lhs: &sema_core::math_ast::MathExpr,
+    rhs: &sema_core::math_ast::MathExpr,
+) -> ProofResult {
+    let certificate = match produce_polynomial_certificate(lhs, rhs) {
+        Ok(certificate) => certificate,
+        Err(reason) => return ProofResult::Unknown { reason },
+    };
+    check_polynomial_certificate(lhs, rhs, &certificate).unwrap_or_else(|reason| {
+        ProofResult::Unknown {
+            reason: format!("certificate rejected: {reason}"),
+        }
+    })
+}
+
+/// Python-compatible checked `i64` quotient/remainder. `None` means a zero
+/// divisor; an absent quotient means the mathematical quotient does not fit in
+/// `i64` (`i64::MIN // -1`), while the remainder remains exactly representable.
+pub fn python_i64_divmod(dividend: i64, divisor: i64) -> Option<(Option<i64>, i64)> {
+    if divisor == 0 {
+        return None;
+    }
+    let remainder = dividend.checked_rem(divisor).unwrap_or(0);
+    let adjust = remainder != 0 && (remainder < 0) != (divisor < 0);
+    let quotient = dividend.checked_div(divisor).and_then(|value| {
+        if adjust {
+            value.checked_sub(1)
+        } else {
+            Some(value)
+        }
+    });
+    Some((
+        quotient,
+        if adjust {
+            remainder + divisor
+        } else {
+            remainder
+        },
+    ))
+}
+
+/// Python-compatible floating quotient and remainder. This follows CPython's
+/// `_float_div_mod`, including quotient snapping and signed zero behavior.
+pub fn python_float_divmod(dividend: f64, divisor: f64) -> (f64, f64) {
+    debug_assert!(divisor != 0.0);
+    let mut remainder = dividend % divisor;
+    let mut quotient = (dividend - remainder) / divisor;
+    if remainder != 0.0 {
+        if (divisor < 0.0) != (remainder < 0.0) {
+            remainder += divisor;
+            quotient -= 1.0;
+        }
+    } else {
+        remainder = 0.0_f64.copysign(divisor);
+    }
+    let floored = if quotient != 0.0 {
+        let floor = quotient.floor();
+        floor + if quotient - floor > 0.5 { 1.0 } else { 0.0 }
+    } else {
+        0.0_f64.copysign(dividend / divisor)
+    };
+    (floored, remainder)
+}
+
 /// Register `def` (plus any `others` it may call) and invoke it with `args`.
-pub fn run_equation(def: &EquationDef, args: Vec<MathValue>, others: &[EquationDef]) -> Result<MathValue, MathError> {
+pub fn run_equation(
+    def: &EquationDef,
+    args: Vec<MathValue>,
+    others: &[EquationDef],
+) -> Result<MathValue, MathError> {
     let mut ctx = EvalCtx::new();
     for o in others {
         ctx.register(o);
     }
     ctx.register(def);
     ctx.call(&def.name, args)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{python_float_divmod, python_i64_divmod};
+
+    #[test]
+    fn integer_divmod_preserves_overflow_remainder() {
+        assert_eq!(python_i64_divmod(i64::MIN, -1), Some((None, 0)));
+        assert_eq!(python_i64_divmod(-7, 3), Some((Some(-3), 2)));
+        assert_eq!(python_i64_divmod(7, -3), Some((Some(-3), -2)));
+        assert_eq!(python_i64_divmod(1, 0), None);
+    }
+
+    #[test]
+    fn float_divmod_matches_python_special_values() {
+        let (quotient, remainder) = python_float_divmod(f64::INFINITY, 2.0);
+        assert!(quotient.is_nan() && remainder.is_nan());
+        let (quotient, remainder) = python_float_divmod(1.0, f64::INFINITY);
+        assert_eq!(quotient, 0.0);
+        assert_eq!(remainder, 1.0);
+        let (quotient, remainder) = python_float_divmod(-0.0, 3.0);
+        assert!(quotient.is_sign_negative());
+        assert!(remainder.is_sign_positive());
+    }
 }

@@ -14,9 +14,11 @@
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
+use num_bigint::BigInt;
 use sema_core::ast::*;
 use sema_core::span::Span;
 
+use crate::dict::DictVal;
 use crate::errors::ExecResult;
 use crate::interp::{lit_value, Ctx, Interp};
 use crate::value::{BoundVal, Value};
@@ -46,6 +48,7 @@ enum Op {
     Bin(BinOp),
     BuildList(u32),
     BuildTuple(u32),
+    BuildDict(u32),
     Index,
     StoreIndex,
     GetAttr(u32),
@@ -134,7 +137,10 @@ pub fn try_compile(def: &FnDef, is_global: &dyn Fn(&str) -> bool) -> Option<Chun
 
 fn collect_assigned(s: &Stmt, out: &mut HashSet<String>) {
     match &s.kind {
-        StmtKind::Assign { target: AssignTarget::Name(n), .. } => {
+        StmtKind::Assign {
+            target: AssignTarget::Name(n),
+            ..
+        } => {
             out.insert(n.clone());
         }
         StmtKind::For { pattern, body, .. } => {
@@ -266,7 +272,10 @@ impl Compiler {
                 let top = self.code.len();
                 self.expr(cond)?;
                 let jf = self.emit_jump(Op::JumpIfFalse(0));
-                self.loops.push(LoopCtx { break_jumps: Vec::new(), continue_jumps: Vec::new() });
+                self.loops.push(LoopCtx {
+                    break_jumps: Vec::new(),
+                    continue_jumps: Vec::new(),
+                });
                 self.block(body)?;
                 let lc = self.loops.pop().unwrap();
                 for j in lc.continue_jumps {
@@ -279,7 +288,11 @@ impl Compiler {
                 }
                 Ok(())
             }
-            StmtKind::For { pattern, iter, body } => {
+            StmtKind::For {
+                pattern,
+                iter,
+                body,
+            } => {
                 let var = match &pattern.kind {
                     PatternKind::Bind(n) => n.clone(),
                     PatternKind::Wildcard => "_".to_string(),
@@ -306,7 +319,10 @@ impl Compiler {
                 self.code.push(Op::Index);
                 let var_slot = self.local_slot(&var);
                 self.code.push(Op::StoreSlot(var_slot));
-                self.loops.push(LoopCtx { break_jumps: Vec::new(), continue_jumps: Vec::new() });
+                self.loops.push(LoopCtx {
+                    break_jumps: Vec::new(),
+                    continue_jumps: Vec::new(),
+                });
                 self.block(body)?;
                 let lc = self.loops.pop().unwrap();
                 // continue target = increment
@@ -328,12 +344,20 @@ impl Compiler {
             }
             StmtKind::Break => {
                 let j = self.emit_jump(Op::Jump(0));
-                self.loops.last_mut().ok_or(Unsupported)?.break_jumps.push(j);
+                self.loops
+                    .last_mut()
+                    .ok_or(Unsupported)?
+                    .break_jumps
+                    .push(j);
                 Ok(())
             }
             StmtKind::Continue => {
                 let j = self.emit_jump(Op::Jump(0));
-                self.loops.last_mut().ok_or(Unsupported)?.continue_jumps.push(j);
+                self.loops
+                    .last_mut()
+                    .ok_or(Unsupported)?
+                    .continue_jumps
+                    .push(j);
                 Ok(())
             }
             _ => Err(Unsupported),
@@ -375,6 +399,14 @@ impl Compiler {
                     self.expr(it)?;
                 }
                 self.code.push(Op::BuildTuple(items.len() as u32));
+                Ok(())
+            }
+            ExprKind::Dict(pairs) => {
+                for (key, value) in pairs {
+                    self.expr(key)?;
+                    self.expr(value)?;
+                }
+                self.code.push(Op::BuildDict(pairs.len() as u32));
                 Ok(())
             }
             ExprKind::Unary { op, expr } => {
@@ -447,13 +479,21 @@ impl Compiler {
 
     fn call(&mut self, func: &Expr, args: &CallArgs) -> CR<()> {
         // Reject spreads (variadic call flattening) — VM doesn't model them.
-        if args.args.iter().any(|a| matches!(a.kind, ExprKind::Spread(_))) {
+        if args
+            .args
+            .iter()
+            .any(|a| matches!(a.kind, ExprKind::Spread(_)))
+        {
             return Err(Unsupported);
         }
         let argc = args.args.len() as u16;
         let has_kw = !args.kwargs.is_empty();
         let kw_const = if has_kw {
-            let names: Vec<Value> = args.kwargs.iter().map(|(k, _)| Value::str(k.clone())).collect();
+            let names: Vec<Value> = args
+                .kwargs
+                .iter()
+                .map(|(k, _)| Value::str(k.clone()))
+                .collect();
             Some(self.konst(Value::Tuple(Rc::new(names))))
         } else {
             None
@@ -567,9 +607,41 @@ impl Interp {
                 Op::Neg => {
                     let v = stack.pop().unwrap();
                     let r = match v {
-                        Value::Int(i) => Value::Int(-i),
+                        Value::Int(i) => match i.checked_neg() {
+                            Some(value) => Value::Int(value),
+                            None => match Value::integer(-BigInt::from(i)) {
+                                Ok(value) => value,
+                                Err(error) => {
+                                    return self.err_at(
+                                        ctx,
+                                        span,
+                                        "ResourceLimit",
+                                        &error.to_string(),
+                                    )
+                                }
+                            },
+                        },
+                        Value::BigInt(i) => match Value::integer(-(*i).clone()) {
+                            Ok(value) => value,
+                            Err(error) => {
+                                return self.err_at(ctx, span, "ResourceLimit", &error.to_string())
+                            }
+                        },
+                        Value::Rational(value) => match Value::rational_value(-(*value).clone()) {
+                            Ok(value) => value,
+                            Err(error) => {
+                                return self.err_at(ctx, span, "ResourceLimit", &error.to_string())
+                            }
+                        },
                         Value::Float(f) => Value::Float(-f),
-                        other => return self.err_at(ctx, span, "TypeError", &format!("cannot negate {}", other.type_name())),
+                        other => {
+                            return self.err_at(
+                                ctx,
+                                span,
+                                "TypeError",
+                                &format!("cannot negate {}", other.type_name()),
+                            )
+                        }
                     };
                     stack.push(r);
                 }
@@ -595,6 +667,17 @@ impl Interp {
                     let items = stack.split_off(at);
                     stack.push(Value::tuple(items));
                 }
+                Op::BuildDict(n) => {
+                    let at = stack.len() - (*n as usize * 2);
+                    let items = stack.split_off(at);
+                    let mut map = DictVal::new();
+                    for pair in items.chunks_exact(2) {
+                        if let Err(error) = map.try_insert(pair[0].clone(), pair[1].clone()) {
+                            return self.dict_key_error(ctx, span, error);
+                        }
+                    }
+                    stack.push(Value::Dict(Rc::new(std::cell::RefCell::new(map))));
+                }
                 Op::Index => {
                     let idx = stack.pop().unwrap();
                     let base = stack.pop().unwrap();
@@ -619,7 +702,8 @@ impl Interp {
                     stack.push(v);
                 }
                 Op::CallKw(argc, kc) => {
-                    let (args, kwargs) = pop_args_kw(&mut stack, *argc as usize, &chunk.consts[*kc as usize]);
+                    let (args, kwargs) =
+                        pop_args_kw(&mut stack, *argc as usize, &chunk.consts[*kc as usize]);
                     let callee = stack.pop().unwrap();
                     let v = self.call_value(ctx, &callee, args, kwargs, span)?;
                     stack.push(v);
@@ -627,13 +711,28 @@ impl Interp {
                 Op::CallMethod(nidx, argc) => {
                     let args = pop_args(&mut stack, *argc as usize);
                     let recv = stack.pop().unwrap();
-                    let v = self.vm_call_method(ctx, recv, &chunk.names[*nidx as usize], args, Vec::new(), span)?;
+                    let v = self.vm_call_method(
+                        ctx,
+                        recv,
+                        &chunk.names[*nidx as usize],
+                        args,
+                        Vec::new(),
+                        span,
+                    )?;
                     stack.push(v);
                 }
                 Op::CallMethodKw(nidx, argc, kc) => {
-                    let (args, kwargs) = pop_args_kw(&mut stack, *argc as usize, &chunk.consts[*kc as usize]);
+                    let (args, kwargs) =
+                        pop_args_kw(&mut stack, *argc as usize, &chunk.consts[*kc as usize]);
                     let recv = stack.pop().unwrap();
-                    let v = self.vm_call_method(ctx, recv, &chunk.names[*nidx as usize], args, kwargs, span)?;
+                    let v = self.vm_call_method(
+                        ctx,
+                        recv,
+                        &chunk.names[*nidx as usize],
+                        args,
+                        kwargs,
+                        span,
+                    )?;
                     stack.push(v);
                 }
                 Op::Jump(t) => ip = *t as usize,
@@ -668,11 +767,33 @@ impl Interp {
     /// Dispatch `recv.method(args)`: a module namespace goes straight to the
     /// namespaced builtin (no "ns.method" string), everything else through the
     /// normal bound-method path.
-    fn vm_call_method(&mut self, ctx: &Ctx, recv: Value, method: &str, args: Vec<Value>, kwargs: Vec<(String, Value)>, span: Span) -> ExecResult<Value> {
-        if let Value::Module(ns) = &recv {
-            return crate::prelude::call_namespaced(self, ctx, ns, method, args, kwargs, span);
+    fn vm_call_method(
+        &mut self,
+        ctx: &Ctx,
+        recv: Value,
+        method: &str,
+        args: Vec<Value>,
+        kwargs: Vec<(String, Value)>,
+        span: Span,
+    ) -> ExecResult<Value> {
+        match &recv {
+            Value::Module(ns) => {
+                return crate::prelude::call_namespaced(self, ctx, ns, method, args, kwargs, span);
+            }
+            // The tree evaluator resolves a bridge attribute to its exposed
+            // function before calling it.  Preserve that route in the VM so the
+            // foreign bridge dispatch (and its exact codecs) is not mistaken for
+            // an ordinary bound method on the bridge object.
+            Value::Bridge(_) => {
+                let callee = self.eval_attr(ctx, &recv, method, span)?;
+                return self.call_value(ctx, &callee, args, kwargs, span);
+            }
+            _ => {}
         }
-        let b = Rc::new(BoundVal { recv, method: method.to_string() });
+        let b = Rc::new(BoundVal {
+            recv,
+            method: method.to_string(),
+        });
         self.call_bound(ctx, &b, args, kwargs, span)
     }
 }
@@ -693,14 +814,12 @@ fn fast_bin(op: BinOp, l: &Value, r: &Value) -> Option<Value> {
             Mul => a.checked_mul(*b).map(Value::Int),
             Mod if *b != 0 => {
                 // Floored modulo — parity with binary_values (§5.40).
-                let r = a % b;
-                Some(Value::Int(if r != 0 && (r < 0) != (*b < 0) { r + b } else { r }))
+                sema_math::python_i64_divmod(*a, *b).map(|(_, remainder)| Value::Int(remainder))
             }
-            // Comparisons: binary_values compares via as_f64, so match that.
-            Lt => Some(Value::Bool((*a as f64) < (*b as f64))),
-            LtEq => Some(Value::Bool((*a as f64) <= (*b as f64))),
-            Gt => Some(Value::Bool((*a as f64) > (*b as f64))),
-            GtEq => Some(Value::Bool((*a as f64) >= (*b as f64))),
+            Lt => Some(Value::Bool(a < b)),
+            LtEq => Some(Value::Bool(a <= b)),
+            Gt => Some(Value::Bool(a > b)),
+            GtEq => Some(Value::Bool(a >= b)),
             _ => None, // Eq/NotEq (eq_val), Div, Pow, Mod-by-zero → full dispatch
         },
         (Value::Float(a), Value::Float(b)) => Some(match op {
@@ -722,7 +841,11 @@ fn pop_args(stack: &mut Vec<Value>, argc: usize) -> Vec<Value> {
     stack.split_off(at)
 }
 
-fn pop_args_kw(stack: &mut Vec<Value>, argc: usize, kwnames: &Value) -> (Vec<Value>, Vec<(String, Value)>) {
+fn pop_args_kw(
+    stack: &mut Vec<Value>,
+    argc: usize,
+    kwnames: &Value,
+) -> (Vec<Value>, Vec<(String, Value)>) {
     let names: Vec<String> = match kwnames {
         Value::Tuple(t) => t.iter().map(|v| v.display()).collect(),
         _ => Vec::new(),

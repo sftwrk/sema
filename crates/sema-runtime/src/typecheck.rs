@@ -22,6 +22,7 @@ use sema_core::ast::*;
 #[derive(Clone, PartialEq, Debug)]
 enum Base {
     Int,
+    Rational,
     Float,
     Str,
     Bool,
@@ -38,7 +39,8 @@ enum Base {
 }
 
 impl Base {
-    /// Do two base types clearly conflict? Only unambiguous mismatches count;
+    /// Does an evident value type conflict with an expected slot? Only
+    /// unambiguous mismatches count;
     /// `Any` never conflicts, and int/float are mutually acceptable (numeric).
     /// Trait slots are conformance-checked separately (see `check_slot`), so they
     /// never participate in scalar conflict.
@@ -49,9 +51,15 @@ impl Base {
         {
             return false;
         }
-        // Numbers interoperate (no implicit-widening error at the literal level).
+        // An exact rational slot accepts integers by lossless widening, but a
+        // float never becomes QQ implicitly. The explicit QQ(...) constructor
+        // remains the deliberate float-to-exact-binary-rational conversion.
+        if matches!(other, Rational) && matches!(self, Float) {
+            return true;
+        }
+        // Other numeric annotations retain the existing interoperability rule.
         let norm = |b: &Base| match b {
-            Int | Float => Float,
+            Int | Rational | Float => Float,
             x => x.clone(),
         };
         norm(self) != norm(other)
@@ -59,7 +67,7 @@ impl Base {
 }
 
 struct FnSig {
-    params: Vec<(Base, bool, ParamKind)>, // (type, has_default, kind)
+    params: Vec<(String, Base, bool, ParamKind)>, // (name, type, has_default, kind)
     ret: Base,
 }
 
@@ -192,6 +200,7 @@ fn build_registry(modules: &[&Module]) -> Registry {
                     .enumerate()
                     .map(|(i, p)| {
                         (
+                            p.name.clone(),
                             p.ty.as_ref()
                                 .map(|t| param_base(t, &bounds, &types, &traits))
                                 .unwrap_or(Base::Any),
@@ -238,7 +247,9 @@ fn base_of(t: &Type, types: &NameSet, traits: &NameSet) -> Base {
         TypeKind::Named { path, args } => {
             let name = path.last().map(|s| s.as_str()).unwrap_or("");
             match name {
-                "int" | "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64" => Base::Int,
+                "int" | "Int" | "ZZ" | "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32"
+                | "u64" => Base::Int,
+                "QQ" | "Rational" | "rational" => Base::Rational,
                 "float" | "f8" | "f16" | "bf16" | "f32" | "f64" => Base::Float,
                 "str" => Base::Str,
                 "bool" => Base::Bool,
@@ -342,7 +353,7 @@ fn check_slot(e: &Expr, slot: &Base, reg: &Registry, where_: &str, out: &mut Vec
 
 fn base_of_lit(l: &Lit) -> Base {
     match l {
-        Lit::Int(_) => Base::Int,
+        Lit::Int(_) | Lit::BigInt(_) => Base::Int,
         Lit::Float(_) => Base::Float,
         Lit::Str(_) => Base::Str,
         Lit::Bool(_) => Base::Bool,
@@ -358,6 +369,9 @@ fn base_of_expr(e: &Expr) -> Base {
         ExprKind::List(_) => Base::List,
         ExprKind::Tuple(_) => Base::Tuple,
         ExprKind::Dict(_) => Base::Dict,
+        ExprKind::Call { func, .. } if matches!(&func.kind, ExprKind::Name(name) if matches!(name.as_str(), "QQ" | "Rational" | "rational")) => {
+            Base::Rational
+        }
         _ => Base::Any,
     }
 }
@@ -543,6 +557,39 @@ fn check_call(func: &Expr, args: &CallArgs, reg: &Registry, out: &mut Vec<Findin
         return;
     };
 
+    if matches!(name.as_str(), "QQ" | "Rational" | "rational") {
+        if !matches!(args.args.len(), 1 | 2) || !args.kwargs.is_empty() {
+            out.push((
+                func.span,
+                format!("`{name}` expects one numeric value or two positional integer arguments"),
+            ));
+        }
+        for (index, argument) in args.args.iter().take(2).enumerate() {
+            let base = base_of_expr(argument);
+            let accepted = if args.args.len() == 1 {
+                matches!(base, Base::Int | Base::Rational | Base::Float | Base::Any)
+            } else {
+                matches!(base, Base::Int | Base::Any)
+            };
+            if !accepted {
+                out.push((
+                    argument.span,
+                    format!(
+                        "argument {} of `{name}` expects {}, got `{}`",
+                        index + 1,
+                        if args.args.len() == 1 {
+                            "a numeric value"
+                        } else {
+                            "`int`"
+                        },
+                        show(&base)
+                    ),
+                ));
+            }
+        }
+        return;
+    }
+
     // Struct construction — check field names.
     if let Some(fields) = reg.structs.get(name) {
         for (k, _) in &args.kwargs {
@@ -558,27 +605,29 @@ fn check_call(func: &Expr, args: &CallArgs, reg: &Registry, out: &mut Vec<Findin
     }
     let Some(sig) = reg.fns.get(name) else { return };
 
-    // Skip arity if the fn is variadic (*args/**kwargs) — anything goes.
-    let variadic = sig
+    let has_varargs = sig
         .params
         .iter()
-        .any(|(_, _, k)| matches!(k, ParamKind::VarArgs | ParamKind::KwArgs));
-    let normal: Vec<&(Base, bool, ParamKind)> = sig
+        .any(|(_, _, _, kind)| matches!(kind, ParamKind::VarArgs));
+    let has_kwargs = sig
         .params
         .iter()
-        .filter(|(_, _, k)| matches!(k, ParamKind::Normal))
-        .collect();
+        .any(|(_, _, _, kind)| matches!(kind, ParamKind::KwArgs));
+    let normal = sig
+        .params
+        .iter()
+        .filter(|(_, _, _, kind)| matches!(kind, ParamKind::Normal))
+        .collect::<Vec<_>>();
     // `self` is an implicit receiver in methods; a free call won't pass it, so
     // discount a leading `self`-less mismatch is handled by only checking free
     // functions (methods are called as `x.m(...)` → func is Attr, not Name).
     let required = normal
         .iter()
-        .filter(|(_, has_default, _)| !has_default)
+        .filter(|(_, _, has_default, _)| !has_default)
         .count();
     let positional = args.args.len();
-    let named = args.kwargs.len();
 
-    if !variadic && positional > normal.len() {
+    if !has_varargs && positional > normal.len() {
         out.push((
             func.span,
             format!(
@@ -586,51 +635,105 @@ fn check_call(func: &Expr, args: &CallArgs, reg: &Registry, out: &mut Vec<Findin
                 normal.len()
             ),
         ));
-    } else if positional + named < required {
+    }
+
+    let mut seen_keywords = std::collections::BTreeSet::new();
+    for (keyword, argument) in &args.kwargs {
+        if !seen_keywords.insert(keyword.as_str()) {
+            out.push((
+                argument.span,
+                format!("`{name}` received keyword `{keyword}` more than once"),
+            ));
+            continue;
+        }
+        match normal
+            .iter()
+            .enumerate()
+            .find(|(_, (param, _, _, _))| param == keyword)
+        {
+            Some((index, (_, expected, _, _))) => {
+                if index < positional {
+                    out.push((
+                        argument.span,
+                        format!("`{name}` got multiple values for argument `{keyword}`"),
+                    ));
+                }
+                check_call_argument(
+                    argument,
+                    expected,
+                    reg,
+                    &format!("argument `{keyword}` of `{name}`"),
+                    out,
+                );
+            }
+            None if !has_kwargs => out.push((
+                argument.span,
+                format!("`{name}` has no keyword parameter `{keyword}`"),
+            )),
+            None => {}
+        }
+    }
+
+    let supplied_required = normal
+        .iter()
+        .enumerate()
+        .filter(|(index, (param, _, has_default, _))| {
+            !*has_default
+                && (*index < positional || args.kwargs.iter().any(|(keyword, _)| keyword == param))
+        })
+        .count();
+    if supplied_required < required {
         out.push((
             func.span,
             format!(
-                "`{name}` needs {required} argument(s) but {} were given",
-                positional + named
+                "`{name}` needs {required} required argument(s) but {supplied_required} were supplied"
             ),
         ));
     }
 
     // Argument checks against declared positional parameters: trait-object slots
     // are conformance-checked (§3.9), other slots by literal base mismatch.
-    if !variadic {
-        for (i, arg) in args.args.iter().enumerate() {
-            if let Some((pty, _, _)) = normal.get(i) {
-                if matches!(pty, Base::Trait(_) | Base::TraitList(_)) {
-                    check_slot(
-                        arg,
-                        pty,
-                        reg,
-                        &format!("parameter {} of `{name}`", i + 1),
-                        out,
-                    );
-                } else {
-                    let ab = base_of_expr(arg);
-                    if ab.conflicts(pty) {
-                        out.push((
-                            arg.span,
-                            format!(
-                                "argument {} of `{name}` expects `{}`, got `{}`",
-                                i + 1,
-                                show(pty),
-                                show(&ab)
-                            ),
-                        ));
-                    }
-                }
-            }
+    for (index, argument) in args.args.iter().enumerate() {
+        if let Some((_, expected, _, _)) = normal.get(index) {
+            check_call_argument(
+                argument,
+                expected,
+                reg,
+                &format!("argument {} of `{name}`", index + 1),
+                out,
+            );
         }
+    }
+}
+
+fn check_call_argument(
+    argument: &Expr,
+    expected: &Base,
+    registry: &Registry,
+    position: &str,
+    findings: &mut Vec<Finding>,
+) {
+    if matches!(expected, Base::Trait(_) | Base::TraitList(_)) {
+        check_slot(argument, expected, registry, position, findings);
+        return;
+    }
+    let actual = base_of_expr(argument);
+    if actual.conflicts(expected) {
+        findings.push((
+            argument.span,
+            format!(
+                "{position} expects `{}`, got `{}`",
+                show(expected),
+                show(&actual)
+            ),
+        ));
     }
 }
 
 fn show(b: &Base) -> String {
     match b {
         Base::Int => "int".into(),
+        Base::Rational => "rational".into(),
         Base::Float => "float".into(),
         Base::Str => "str".into(),
         Base::Bool => "bool".into(),
@@ -641,5 +744,73 @@ fn show(b: &Base) -> String {
         Base::Trait(n) => n.clone(),
         Base::TraitList(n) => format!("list[{n}]"),
         Base::Any => "any".into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn messages(source: &str) -> Vec<String> {
+        let module = sema_core::parser::parse(source).unwrap();
+        check(&[&module])
+            .into_iter()
+            .flatten()
+            .map(|(_, message)| message)
+            .collect()
+    }
+
+    #[test]
+    fn rational_constructor_and_annotations_are_checked() {
+        assert!(messages("def f() -> QQ !{}:\n    a = QQ(0.1)\n    return QQ(1, 2)\n").is_empty());
+
+        let constructor_messages = messages(
+            "def bad() -> QQ !{}:\n    x = QQ()\n    y = Rational(1.0, 2)\n    z = rational(\"1/2\")\n    return \"not rational\"\n",
+        );
+        assert!(constructor_messages
+            .iter()
+            .any(|message| message.contains("one numeric value or two")));
+        assert!(constructor_messages
+            .iter()
+            .any(|message| message.contains("expects `int`, got `float`")));
+        assert!(constructor_messages
+            .iter()
+            .any(|message| message.contains("expects a numeric value, got `str`")));
+        assert!(constructor_messages
+            .iter()
+            .any(|message| message.contains("return type is `rational`")));
+
+        let annotation_messages = messages(
+            "def identity(value: QQ) -> QQ !{}:\n    return value\n\ndef wrong() -> QQ !{}:\n    return 0.5\n\ndef main() -> QQ !{}:\n    return identity(0.5)\n",
+        );
+        assert!(annotation_messages.iter().any(|message| {
+            message.contains("argument 1 of `identity` expects `rational`, got `float`")
+        }));
+        assert!(annotation_messages.iter().any(|message| {
+            message.contains("returns `float` but the function's return type is `rational`")
+        }));
+        assert!(messages(
+            "def identity(value: QQ) -> QQ !{}:\n    return value\n\ndef main() -> QQ !{}:\n    return identity(1)\n"
+        )
+        .is_empty());
+    }
+
+    #[test]
+    fn keyword_arguments_are_resolved_by_name_and_type() {
+        let prefix = "def identity(value: QQ) -> QQ !{}:\n    return value\n\n";
+        let findings = messages(&format!(
+            "{prefix}def main() -> any !{{}}:\n    a = identity(value=0.5)\n    b = identity(typo=QQ(1, 2))\n    c = identity(QQ(1, 2), value=QQ(1, 3))\n    return identity(value=QQ(1, 2), value=QQ(1, 3))\n"
+        ));
+        for expected in [
+            "argument `value` of `identity` expects `rational`, got `float`",
+            "`identity` has no keyword parameter `typo`",
+            "`identity` got multiple values for argument `value`",
+            "`identity` received keyword `value` more than once",
+        ] {
+            assert!(
+                findings.iter().any(|message| message.contains(expected)),
+                "missing {expected:?} in {findings:?}"
+            );
+        }
     }
 }

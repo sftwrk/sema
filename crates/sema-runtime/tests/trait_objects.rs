@@ -13,7 +13,9 @@ use sema_runtime::check::{check_project, Diagnostic, Severity};
 fn run(src: &str) -> Result<String, String> {
     let mut h = DefaultHasher::new();
     src.hash(&mut h);
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("traitobj").join(format!("r{:x}", h.finish()));
+    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("traitobj")
+        .join(format!("r{:x}", h.finish()));
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(root.join("src/main.sema"), src).unwrap();
@@ -23,7 +25,9 @@ fn run(src: &str) -> Result<String, String> {
 fn check(src: &str) -> Vec<Diagnostic> {
     let mut h = DefaultHasher::new();
     src.hash(&mut h);
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("traitobj-chk").join(format!("c{:x}", h.finish()));
+    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("traitobj-chk")
+        .join(format!("c{:x}", h.finish()));
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(root.join("src/main.sema"), src).unwrap();
@@ -31,7 +35,10 @@ fn check(src: &str) -> Vec<Diagnostic> {
 }
 
 fn errors(d: &[Diagnostic]) -> Vec<&str> {
-    d.iter().filter(|x| x.severity == Severity::Error).map(|x| x.message.as_str()).collect()
+    d.iter()
+        .filter(|x| x.severity == Severity::Error)
+        .map(|x| x.message.as_str())
+        .collect()
 }
 
 const SHAPES: &str = "\
@@ -86,8 +93,14 @@ fn is_not_negates() {
 
 #[test]
 fn is_on_primitives_and_nonconformer() {
-    assert_eq!(run("def main() -> bool !{}:\n    return 3 is int\n").unwrap(), "true");
-    assert_eq!(run("def main() -> bool !{}:\n    return 3 is str\n").unwrap(), "false");
+    assert_eq!(
+        run("def main() -> bool !{}:\n    return 3 is int\n").unwrap(),
+        "true"
+    );
+    assert_eq!(
+        run("def main() -> bool !{}:\n    return 3 is str\n").unwrap(),
+        "false"
+    );
 }
 
 #[test]
@@ -112,7 +125,11 @@ fn capitalized_boolean_errors_with_fixit_at_runtime() {
 fn capitalized_boolean_flagged_by_check() {
     let diags = check("def main() -> bool !{}:\n    return False\n");
     let errs = errors(&diags);
-    assert!(errs.iter().any(|e| e.contains("lowercase") && e.contains("`false`")), "got: {errs:?}");
+    assert!(
+        errs.iter()
+            .any(|e| e.contains("lowercase") && e.contains("`false`")),
+        "got: {errs:?}"
+    );
 }
 
 #[test]
@@ -123,6 +140,12 @@ fn null_suggests_none() {
 
 #[test]
 fn lowercase_booleans_are_fine() {
-    assert_eq!(run("def main() -> bool !{}:\n    return true\n").unwrap(), "true");
-    assert_eq!(run("def main() -> bool !{}:\n    return false\n").unwrap(), "false");
+    assert_eq!(
+        run("def main() -> bool !{}:\n    return true\n").unwrap(),
+        "true"
+    );
+    assert_eq!(
+        run("def main() -> bool !{}:\n    return false\n").unwrap(),
+        "false"
+    );
 }

@@ -20,7 +20,8 @@ def main() -> None !{observe.record}:
         g := ∇sq_dist(start, [3.0, 4.0])
         area := ∫_{0.0}^{1.0} x^2 dx
     log.info("gradient", grad=g)
-    log.info("integral", area=area)
-    log.info("argmin", w=best_fit([3.0, 4.0]))
+    log.info("integral", area=area.value, residual=area.residual, method=area.method, converged=area.converged)
+    optimum = best_fit([3.0, 4.0])
+    log.info("argmin", w=optimum.value, residual=optimum.residual, method=optimum.method, converged=optimum.converged)
     log.info("symbolic diff", d=d_poly())
     log.info("symbolic solve", roots=quad_roots())

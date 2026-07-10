@@ -7,7 +7,7 @@ Exercises, in one deterministic program (no external models required):
 - LLM token streaming and batched/distributed generation (§5.25, §5.50)
 - reduced-precision numeric widths and operator overloading (§3.1)
 
-Run it, then inspect `.sema/journal.jsonl` to see every template render (with its
+Run it, then inspect `.sema/runs/<run-id>/journal.jsonl` to see every template render (with its
 roles + token estimate + composition warnings) and model call recorded.
 """
 

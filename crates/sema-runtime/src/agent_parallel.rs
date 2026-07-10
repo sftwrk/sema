@@ -20,7 +20,10 @@ impl Interp {
         inner: &Expr,
         span: Span,
     ) -> Option<ExecResult<Value>> {
-        if self.circuit_stack.is_empty() || self.policies.len() != self.sealed_policies {
+        if self.debug_protocol_active()
+            || self.circuit_stack.is_empty()
+            || self.policies.len() != self.sealed_policies
+        {
             return None;
         }
         let ExprKind::Comprehension {
@@ -134,14 +137,20 @@ impl Interp {
             match leaf {
                 LeafStart::Memo(key, value) => {
                     frontier.push(key);
-                    results[index] = Some(match &def.ret {
-                        Some(ty) => self.coerce_to_type(value, ty),
+                    let value = match &def.ret {
+                        Some(ty) => self.coerce_to_type(value, ty).map_err(|reason| {
+                            Flow::Error(RtError::new("AgentDecodeError", reason))
+                        })?,
                         None => value,
-                    });
+                    };
+                    results[index] = Some(value);
                 }
                 LeafStart::Execute(key) => {
                     frontier.push(key.clone());
-                    jobs.push((index, key, crate::json::to_json(&input)));
+                    let input_json = crate::json::try_to_json(&input).map_err(|error| {
+                        Flow::Error(RtError::new("JsonError", error.to_string()))
+                    })?;
+                    jobs.push((index, key, input_json));
                 }
             }
         }
@@ -157,6 +166,7 @@ impl Interp {
                     .unwrap_or(2)
             })
             .clamp(1, 64);
+        let parent_run_id = self.journal.run_id().to_string();
         let mut completed = Vec::new();
         while !jobs.is_empty() {
             let take = jobs.len().min(parallelism);
@@ -166,12 +176,17 @@ impl Interp {
                 let root = self.root.clone();
                 let module = agent.module.clone();
                 let name = def.name.clone();
+                let child_parent_run_id = parent_run_id.clone();
+                let track_id = key.clone();
                 handles.push((
                     index,
                     key,
                     thread::spawn(move || {
-                        let mut session = Session::load(&root)?;
-                        session.call_json(&module, &name, &input_json)
+                        let mut session =
+                            Session::load_child(&root, &child_parent_run_id, &track_id)?;
+                        let result = session.call_json(&module, &name, &input_json);
+                        session.close()?;
+                        result
                     }),
                 ));
             }
@@ -191,7 +206,16 @@ impl Interp {
                     match crate::json::parse(&call.value_json) {
                         Ok(value) => {
                             let value = match &def.ret {
-                                Some(ty) => self.coerce_to_type(value, ty),
+                                Some(ty) => match self.coerce_to_type(value, ty) {
+                                    Ok(value) => value,
+                                    Err(reason) => {
+                                        errors.push((
+                                            key,
+                                            format!("invalid isolated result type: {reason}"),
+                                        ));
+                                        continue;
+                                    }
+                                },
                                 None => value,
                             };
                             self.circuit_stack

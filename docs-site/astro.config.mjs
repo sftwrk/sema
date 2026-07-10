@@ -130,7 +130,10 @@ export default defineConfig({
             { label: 'std.agent_loop', link: '/stdlib/agent_loop/' },
             { label: 'std.usage', link: '/stdlib/usage/' },
             { label: 'std.provenance', link: '/stdlib/provenance/' },
-            { label: 'API Reference (generated)', autogenerate: { directory: 'reference/stdlib-api' } },
+            {
+              label: 'API Reference (generated)',
+              items: [{ autogenerate: { directory: 'reference/stdlib-api' } }],
+            },
           ],
         },
         {
@@ -152,7 +155,10 @@ export default defineConfig({
           label: 'Examples',
           items: [
             { label: 'Overview', link: '/examples/overview/' },
-            { label: 'Gallery (generated)', autogenerate: { directory: 'reference/examples-api' } },
+            {
+              label: 'Gallery (generated)',
+              items: [{ autogenerate: { directory: 'reference/examples-api' } }],
+            },
           ],
         },
         {
@@ -162,7 +168,10 @@ export default defineConfig({
             { label: 'Grammar (EBNF)', link: '/reference/grammar/' },
             { label: 'Effects Catalog', link: '/reference/effects-catalog/' },
             { label: 'Decision Log', link: '/reference/decision-log/' },
-            { label: 'Language Spec (generated)', autogenerate: { directory: 'reference/language-spec' } },
+            {
+              label: 'Language Spec (generated)',
+              items: [{ autogenerate: { directory: 'reference/language-spec' } }],
+            },
           ],
         },
       ],

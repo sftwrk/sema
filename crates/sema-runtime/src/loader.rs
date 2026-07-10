@@ -1,26 +1,36 @@
-//! Project loader + program entry. Discovers `src/*.sema` under a project
-//! root, parses every module, registers all declarations into one `Interp`,
-//! wires imports across module scopes, runs module-level statements, then calls
+//! Project loader + program entry. Eagerly loads project `src/*.sema`, follows
+//! installed-package imports transitively, registers the reachable declarations
+//! into one `Interp`, wires module scopes, runs top-level statements, then calls
 //! `main()` in `main.sema`.
 //!
-//! Module identity is the file stem (`domain`, `reconcile`, `main`); the
-//! package name is the project directory with `-` mapped to `_`, matching the
-//! `from <pkg>.<module> import ...` convention in the corpus.
+//! Project module identity remains its globally unique file stem. Installed
+//! modules use package-qualified physical identities; `package.stem` is a
+//! compatibility alias only when it resolves to exactly one installed source.
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs::{self, File, Metadata};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use sema_core::ast::*;
 use sema_core::parser;
 
+use crate::debug_snapshot::{PatchMode, SourceSnapshotRequest};
 use crate::engine::MockEngine;
 use crate::env::Env;
 use crate::errors::Flow;
 use crate::interp::*;
-use crate::journal::Journal;
+use crate::journal::{Journal, JournalLevel, RunContext};
 use crate::value::*;
+
+#[derive(Clone, Copy)]
+enum SourceCapture {
+    Disabled,
+    Configured,
+    Debugger,
+}
 
 pub struct RunOutcome {
     pub project: String,
@@ -39,6 +49,8 @@ pub fn run_project(root: &Path) -> Result<RunOutcome, String> {
 /// `call` invokes exported functions across many host calls.
 pub struct Session {
     interp: Interp,
+    calls: u64,
+    failed: bool,
 }
 
 #[derive(Debug)]
@@ -52,33 +64,79 @@ impl Session {
     pub fn load(root: &Path) -> Result<Session, String> {
         Ok(Session {
             interp: Interp::load(root)?,
+            calls: 0,
+            failed: false,
         })
+    }
+
+    pub(crate) fn load_child(
+        root: &Path,
+        parent_run_id: &str,
+        track_id: &str,
+    ) -> Result<Session, String> {
+        Ok(Session {
+            interp: Interp::load_with_run_context(
+                root,
+                RunContext::child(parent_run_id, track_id),
+            )?,
+            calls: 0,
+            failed: false,
+        })
+    }
+
+    pub fn close(mut self) -> Result<(), String> {
+        let outcome = if self.failed {
+            "error"
+        } else if self.calls == 0 {
+            "session.unused"
+        } else {
+            "ok"
+        };
+        self.interp.journal.finish(outcome)
     }
 
     /// Call an exported Sema function `module.func(arg)` where `arg` and the
     /// return value are strings (JSON is carried as a string across the
     /// boundary, so no internal value types are exposed to the host language).
     pub fn call_str(&mut self, module: &str, func: &str, arg: &str) -> Result<String, String> {
-        let env = self
-            .interp
-            .module_envs
-            .get(module)
-            .cloned()
-            .ok_or_else(|| format!("no module '{module}'"))?;
-        let f = env
-            .get(func)
-            .ok_or_else(|| format!("no function '{func}' in module '{module}'"))?;
+        self.calls += 1;
+        let Some(env) = self.interp.module_envs.get(module).cloned() else {
+            self.failed = true;
+            return Err(format!("no module '{module}'"));
+        };
+        let Some(f) = env.get(func) else {
+            self.failed = true;
+            return Err(format!("no function '{func}' in module '{module}'"));
+        };
         let ctx = self.interp.ctx(module);
-        match self.interp.call_value(
+        let result = self.interp.call_value(
             &ctx,
             &f,
             vec![Value::str(arg)],
             Vec::new(),
             sema_core::span::Span::dummy(),
-        ) {
-            Ok(v) => Ok(v.display()),
-            Err(Flow::Error(e)) => Err(format!("{}: {}", e.kind(), e.message())),
-            Err(_) => Ok(String::new()),
+        );
+        if let Err(error) = self.interp.journal.check() {
+            self.failed = true;
+            return Err(error);
+        }
+        match result {
+            Ok(Value::Str(value)) => Ok((*value).clone()),
+            Ok(value) => {
+                self.failed = true;
+                Err(format!(
+                    "isolated string call returned {}, expected str",
+                    value.type_name()
+                ))
+            }
+            Err(Flow::Error(e)) => {
+                self.failed = true;
+                Err(format!("{}: {}", e.kind(), e.message()))
+            }
+            Err(_) => {
+                self.failed = true;
+                Err("isolated call terminated with non-local control flow".to_string())
+            }
         }
     }
 
@@ -91,16 +149,22 @@ impl Session {
         func: &str,
         input_json: &str,
     ) -> Result<SessionCall, String> {
-        let env = self
-            .interp
-            .module_envs
-            .get(module)
-            .cloned()
-            .ok_or_else(|| format!("no module '{module}'"))?;
-        let callable = env
-            .get(func)
-            .ok_or_else(|| format!("no function '{func}' in module '{module}'"))?;
-        let mut input = crate::json::parse(input_json)?;
+        self.calls += 1;
+        let Some(env) = self.interp.module_envs.get(module).cloned() else {
+            self.failed = true;
+            return Err(format!("no module '{module}'"));
+        };
+        let Some(callable) = env.get(func) else {
+            self.failed = true;
+            return Err(format!("no function '{func}' in module '{module}'"));
+        };
+        let mut input = match crate::json::parse(input_json) {
+            Ok(input) => input,
+            Err(error) => {
+                self.failed = true;
+                return Err(error);
+            }
+        };
         let param_type = match &callable {
             Value::Agent(agent) => agent
                 .decl
@@ -116,7 +180,13 @@ impl Session {
             _ => None,
         };
         if let Some(ty) = param_type {
-            input = self.interp.coerce_to_type(input, ty);
+            input = match self.interp.coerce_to_type(input, ty) {
+                Ok(input) => input,
+                Err(error) => {
+                    self.failed = true;
+                    return Err(format!("input type error: {error}"));
+                }
+            };
         }
         let usage = Interp::new_usage_acc();
         self.interp.meter_stack.push(usage.clone());
@@ -129,6 +199,10 @@ impl Session {
             sema_core::span::Span::dummy(),
         );
         self.interp.meter_stack.pop();
+        if let Err(error) = self.interp.journal.check() {
+            self.failed = true;
+            return Err(error);
+        }
         let fields = usage.fields.borrow();
         let model_calls = fields
             .get("total_calls")
@@ -139,13 +213,40 @@ impl Session {
             .and_then(Value::as_f64)
             .unwrap_or(0.0) as i64;
         match result {
-            Ok(value) => Ok(SessionCall {
-                value_json: crate::json::to_json(&value),
-                model_calls,
-                total_tokens,
-            }),
-            Err(Flow::Error(error)) => Err(format!("{}: {}", error.kind(), error.message())),
-            Err(_) => Err("isolated call terminated with non-local control flow".to_string()),
+            Ok(value) => match crate::json::try_to_json(&value) {
+                Ok(value_json) => Ok(SessionCall {
+                    value_json,
+                    model_calls,
+                    total_tokens,
+                }),
+                Err(error) => {
+                    self.failed = true;
+                    Err(format!("output JSON encoding failed: {error}"))
+                }
+            },
+            Err(Flow::Error(error)) => {
+                self.failed = true;
+                Err(format!("{}: {}", error.kind(), error.message()))
+            }
+            Err(_) => {
+                self.failed = true;
+                Err("isolated call terminated with non-local control flow".to_string())
+            }
+        }
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        let outcome = if self.failed {
+            "error"
+        } else if self.calls == 0 {
+            "session.unused"
+        } else {
+            "ok"
+        };
+        if let Err(error) = self.interp.journal.finish(outcome) {
+            eprintln!("[sema] session journal finalization failed: {error}");
         }
     }
 }
@@ -181,7 +282,7 @@ fn run_project_impl(mut interp: Interp) -> Result<RunOutcome, String> {
             // same trace a program gets from the `trace` keyword — to stderr, so
             // both a human and an LLM have interfaces + docs + frames to self-fix.
             interp.capture_error(&e);
-            interp.journal.run_end(&format!("error: {}", e.kind()));
+            interp.journal.finish(&format!("error: {}", e.kind()))?;
             if let Value::Struct(t) = interp.build_trace() {
                 if let Some(Value::Str(md)) = t.fields.borrow().get("markdown") {
                     eprintln!("\n[sema] uncaught error — self-repair packet:\n\n{md}");
@@ -203,7 +304,7 @@ fn run_project_impl(mut interp: Interp) -> Result<RunOutcome, String> {
     // Flush collector buffers to `.sema/collectors/` (§5.16), then close the
     // period of use (EU AI Act Art. 12 — start/end of each use).
     interp.flush_collectors();
-    interp.journal.run_end("ok");
+    interp.journal.finish("ok")?;
     Ok(RunOutcome {
         project: interp.pkg.clone(),
         journal_path: interp.journal.path.clone(),
@@ -211,23 +312,730 @@ fn run_project_impl(mut interp: Interp) -> Result<RunOutcome, String> {
     })
 }
 
-/// Collect every `*.sema` file under `dir` (recursively) as `(stem, path)`.
-/// Subfolders are PHYSICAL grouping only — the module id is the file stem, so
-/// imports (`from <pkg>.<stem>`) are location-independent. Callers dedup stems.
-fn collect_sema_files(dir: &Path, out: &mut Vec<(String, PathBuf)>) -> std::io::Result<()> {
-    let mut entries: Vec<PathBuf> = std::fs::read_dir(dir)?
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .collect();
-    entries.sort();
-    for path in entries {
-        if path.is_dir() {
-            collect_sema_files(&path, out)?;
-        } else if path.extension().map(|e| e == "sema").unwrap_or(false) {
-            let stem = path.file_stem().unwrap().to_string_lossy().to_string();
-            out.push((stem, path));
+/// Hard loader ceilings. A load applies them across project + installed-package
+/// sources; check/assure applies them across project + test sources.
+pub const LOADER_MAX_DIRECTORY_DEPTH: usize = 32;
+pub const LOADER_MAX_DIRECTORIES: usize = 2_048;
+pub const LOADER_MAX_ENTRIES: usize = 16_384;
+pub const LOADER_MAX_PATH_BYTES: usize = 2 * 1024 * 1024;
+pub const LOADER_MAX_PACKAGES: usize = 256;
+pub const LOADER_MAX_MODULES: usize = 1_024;
+pub const LOADER_MAX_SOURCE_BYTES: u64 = 1_048_576;
+pub const LOADER_MAX_AGGREGATE_SOURCE_BYTES: u64 = 8_388_608;
+
+#[cfg(unix)]
+type FileIdentity = (u64, u64);
+#[cfg(windows)]
+type FileIdentity = (u64, u64);
+#[cfg(not(any(unix, windows)))]
+type FileIdentity = PathBuf;
+
+#[cfg(unix)]
+fn file_identity(_path: &Path, metadata: &Metadata) -> Result<FileIdentity, String> {
+    use std::os::unix::fs::MetadataExt;
+
+    Ok((metadata.dev(), metadata.ino()))
+}
+
+#[cfg(windows)]
+fn file_identity(path: &Path, metadata: &Metadata) -> Result<FileIdentity, String> {
+    use std::os::windows::fs::MetadataExt;
+
+    let volume = metadata
+        .volume_serial_number()
+        .ok_or_else(|| format!("cannot identify filesystem volume for {}", path.display()))?;
+    let index = metadata
+        .file_index()
+        .ok_or_else(|| format!("cannot identify filesystem entry {}", path.display()))?;
+    Ok((u64::from(volume), index))
+}
+
+#[cfg(not(any(unix, windows)))]
+fn file_identity(path: &Path, _metadata: &Metadata) -> Result<FileIdentity, String> {
+    fs::canonicalize(path).map_err(|error| format!("cannot identify {}: {error}", path.display()))
+}
+
+#[cfg(windows)]
+fn is_link(metadata: &Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+    metadata.file_type().is_symlink()
+        || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+}
+
+#[cfg(not(windows))]
+fn is_link(metadata: &Metadata) -> bool {
+    metadata.file_type().is_symlink()
+}
+
+#[derive(Clone)]
+struct DiscoveredSource {
+    stem: String,
+    module_id: String,
+    short_import: Option<String>,
+    path: PathBuf,
+    source_root: PathBuf,
+    bytes: u64,
+    identity: FileIdentity,
+}
+
+#[derive(Default)]
+struct Discovery {
+    visited: BTreeMap<FileIdentity, PathBuf>,
+    directory_count: usize,
+    entry_count: usize,
+    path_bytes: usize,
+    module_count: usize,
+    aggregate_bytes: u64,
+}
+
+impl Discovery {
+    fn record_directory(&mut self, path: &Path) -> Result<(), String> {
+        self.directory_count += 1;
+        if self.directory_count > LOADER_MAX_DIRECTORIES {
+            return Err(format!(
+                "source tree exceeds maximum {LOADER_MAX_DIRECTORIES} directories at {}",
+                path.display()
+            ));
+        }
+        Ok(())
+    }
+
+    fn record_entry(&mut self, path: &Path) -> Result<(), String> {
+        self.entry_count += 1;
+        if self.entry_count > LOADER_MAX_ENTRIES {
+            return Err(format!(
+                "source tree exceeds maximum {LOADER_MAX_ENTRIES} filesystem entries"
+            ));
+        }
+        self.path_bytes = self
+            .path_bytes
+            .checked_add(path.to_string_lossy().len())
+            .ok_or_else(|| "source path byte count overflow".to_string())?;
+        if self.path_bytes > LOADER_MAX_PATH_BYTES {
+            return Err(format!(
+                "source tree exceeds maximum {LOADER_MAX_PATH_BYTES} aggregate path bytes"
+            ));
+        }
+        Ok(())
+    }
+
+    fn record_identity(
+        &mut self,
+        path: &Path,
+        metadata: &Metadata,
+    ) -> Result<FileIdentity, String> {
+        let identity = file_identity(path, metadata)?;
+        if let Some(previous) = self.visited.insert(identity.clone(), path.to_path_buf()) {
+            return Err(format!(
+                "filesystem identity visited twice: {} and {}",
+                previous.display(),
+                path.display()
+            ));
+        }
+        Ok(identity)
+    }
+
+    fn collect(
+        &mut self,
+        dir: &Path,
+        source_root: &Path,
+        package: Option<&str>,
+        depth: usize,
+        out: &mut Vec<DiscoveredSource>,
+    ) -> Result<(), String> {
+        if depth > LOADER_MAX_DIRECTORY_DEPTH {
+            return Err(format!(
+                "source tree exceeds maximum directory depth {LOADER_MAX_DIRECTORY_DEPTH}: {}",
+                dir.display()
+            ));
+        }
+        self.record_directory(dir)?;
+        let metadata = safe_metadata(dir)?;
+        if is_link(&metadata) {
+            return Err(format!(
+                "source tree symlink is forbidden: {}",
+                dir.display()
+            ));
+        }
+        if !metadata.is_dir() {
+            return Err(format!(
+                "source directory is not a directory: {}",
+                dir.display()
+            ));
+        }
+        let dir = canonical_within(dir, source_root, "source directory")?;
+        self.record_identity(&dir, &metadata)?;
+
+        let mut entries = Vec::new();
+        for entry in fs::read_dir(&dir)
+            .map_err(|error| format!("cannot read directory {}: {error}", dir.display()))?
+        {
+            let path = entry
+                .map_err(|error| format!("cannot read entry in {}: {error}", dir.display()))?
+                .path();
+            self.record_entry(&path)?;
+            entries.push(path);
+        }
+        entries.sort();
+
+        for path in entries {
+            let metadata = safe_metadata(&path)?;
+            if is_link(&metadata) {
+                return Err(format!(
+                    "source tree symlink is forbidden: {}",
+                    path.display()
+                ));
+            }
+            if metadata.is_dir() {
+                self.collect(&path, source_root, package, depth + 1, out)?;
+                continue;
+            }
+            if !metadata.is_file() {
+                return Err(format!(
+                    "source tree entry is not a regular file: {}",
+                    path.display()
+                ));
+            }
+            if path.extension().is_none_or(|extension| extension != "sema") {
+                continue;
+            }
+            if metadata.len() > LOADER_MAX_SOURCE_BYTES {
+                return Err(format!(
+                    "source exceeds maximum {LOADER_MAX_SOURCE_BYTES} bytes: {} ({} bytes)",
+                    path.display(),
+                    metadata.len()
+                ));
+            }
+            if self.module_count == LOADER_MAX_MODULES {
+                return Err(format!(
+                    "project exceeds maximum {LOADER_MAX_MODULES} Sema modules"
+                ));
+            }
+            let aggregate_bytes = self
+                .aggregate_bytes
+                .checked_add(metadata.len())
+                .ok_or_else(|| "aggregate source byte count overflow".to_string())?;
+            if aggregate_bytes > LOADER_MAX_AGGREGATE_SOURCE_BYTES {
+                return Err(format!(
+                    "project exceeds maximum {LOADER_MAX_AGGREGATE_SOURCE_BYTES} aggregate source bytes"
+                ));
+            }
+            let canonical = canonical_within(&path, source_root, "source file")?;
+            let identity = self.record_identity(&canonical, &metadata)?;
+            let stem = canonical
+                .file_stem()
+                .ok_or_else(|| format!("source has no file stem: {}", canonical.display()))?
+                .to_str()
+                .ok_or_else(|| {
+                    format!(
+                        "source file stem is not valid UTF-8: {}",
+                        canonical.display()
+                    )
+                })?
+                .to_string();
+            let (module_id, short_import) = if let Some(package) = package {
+                let relative = canonical.strip_prefix(source_root).map_err(|_| {
+                    format!(
+                        "installed source is outside its source root: {}",
+                        canonical.display()
+                    )
+                })?;
+                let mut segments = Vec::new();
+                for component in relative.parent().into_iter().flat_map(Path::components) {
+                    let segment = component.as_os_str().to_str().ok_or_else(|| {
+                        format!(
+                            "installed module path is not valid UTF-8: {}",
+                            canonical.display()
+                        )
+                    })?;
+                    segments.push(segment.to_string());
+                }
+                segments.push(stem.clone());
+                (
+                    format!("{package}.{}", segments.join(".")),
+                    Some(format!("{package}.{stem}")),
+                )
+            } else {
+                (stem.clone(), None)
+            };
+            self.module_count += 1;
+            self.aggregate_bytes = aggregate_bytes;
+            out.push(DiscoveredSource {
+                stem,
+                module_id,
+                short_import,
+                path: canonical,
+                source_root: source_root.to_path_buf(),
+                bytes: metadata.len(),
+                identity,
+            });
+        }
+        Ok(())
+    }
+}
+
+fn safe_metadata(path: &Path) -> Result<Metadata, String> {
+    fs::symlink_metadata(path)
+        .map_err(|error| format!("cannot inspect {}: {error}", path.display()))
+}
+
+fn canonical_within(path: &Path, boundary: &Path, kind: &str) -> Result<PathBuf, String> {
+    let canonical = fs::canonicalize(path)
+        .map_err(|error| format!("cannot canonicalize {}: {error}", path.display()))?;
+    if !canonical.starts_with(boundary) {
+        return Err(format!(
+            "{kind} escapes its intended root: {} is outside {}",
+            canonical.display(),
+            boundary.display()
+        ));
+    }
+    Ok(canonical)
+}
+
+fn canonical_project_root(root: &Path) -> Result<PathBuf, String> {
+    let metadata = safe_metadata(root)?;
+    if is_link(&metadata) {
+        return Err(format!(
+            "project root symlink is forbidden: {}",
+            root.display()
+        ));
+    }
+    if !metadata.is_dir() {
+        return Err(format!(
+            "project root is not a directory: {}",
+            root.display()
+        ));
+    }
+    fs::canonicalize(root).map_err(|error| {
+        format!(
+            "cannot canonicalize project root {}: {error}",
+            root.display()
+        )
+    })
+}
+
+fn optional_directory(path: &Path, boundary: &Path, kind: &str) -> Result<Option<PathBuf>, String> {
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(format!("cannot inspect {}: {error}", path.display())),
+    };
+    if is_link(&metadata) {
+        return Err(format!("{kind} symlink is forbidden: {}", path.display()));
+    }
+    if !metadata.is_dir() {
+        return Err(format!("{kind} is not a directory: {}", path.display()));
+    }
+    canonical_within(path, boundary, kind).map(Some)
+}
+
+fn sort_sources(files: &mut [DiscoveredSource]) {
+    files
+        .sort_by(|left, right| (&left.module_id, &left.path).cmp(&(&right.module_id, &right.path)));
+}
+
+fn reject_duplicate_project_stems(
+    files: &[DiscoveredSource],
+    include_tests: bool,
+) -> Result<(), String> {
+    let mut seen = BTreeMap::new();
+    for source in files {
+        if let Some(previous) = seen.insert(source.stem.clone(), source.path.clone()) {
+            return Err(format!(
+                "duplicate module '{}': {} and {} — module ids are file stems, globally unique across src/ subfolders{}",
+                source.stem,
+                previous.display(),
+                source.path.display(),
+                if include_tests { " and tests/" } else { "" }
+            ));
         }
     }
     Ok(())
+}
+
+fn discover_project_sources(
+    root: &Path,
+    include_tests: bool,
+) -> Result<(PathBuf, Discovery, Vec<DiscoveredSource>), String> {
+    let project_root = canonical_project_root(root)?;
+    let mut discovery = Discovery::default();
+    discovery.record_identity(&project_root, &safe_metadata(&project_root)?)?;
+    let src_dir = optional_directory(&root.join("src"), &project_root, "project source root")?
+        .ok_or_else(|| {
+            format!(
+                "project source root does not exist: {}",
+                root.join("src").display()
+            )
+        })?;
+    let mut files = Vec::new();
+    discovery.collect(&src_dir, &src_dir, None, 0, &mut files)?;
+    if include_tests {
+        if let Some(tests_dir) =
+            optional_directory(&root.join("tests"), &project_root, "project tests root")?
+        {
+            discovery.collect(&tests_dir, &tests_dir, None, 0, &mut files)?;
+        }
+    }
+    sort_sources(&mut files);
+    reject_duplicate_project_stems(&files, include_tests)?;
+    Ok((project_root, discovery, files))
+}
+
+fn discover_installed_sources(
+    root: &Path,
+    project_root: &Path,
+    discovery: &mut Discovery,
+    out: &mut Vec<DiscoveredSource>,
+) -> Result<(), String> {
+    let Some(sema_dir) = optional_directory(&root.join(".sema"), project_root, ".sema root")?
+    else {
+        return Ok(());
+    };
+    discovery.record_identity(&sema_dir, &safe_metadata(&sema_dir)?)?;
+    let Some(packages_dir) = optional_directory(
+        &sema_dir.join("packages"),
+        &sema_dir,
+        "installed-package root",
+    )?
+    else {
+        return Ok(());
+    };
+    discovery.record_identity(&packages_dir, &safe_metadata(&packages_dir)?)?;
+
+    let mut packages = Vec::new();
+    for entry in fs::read_dir(&packages_dir)
+        .map_err(|error| format!("cannot read directory {}: {error}", packages_dir.display()))?
+    {
+        let path = entry
+            .map_err(|error| format!("cannot read entry in {}: {error}", packages_dir.display()))?
+            .path();
+        discovery.record_entry(&path)?;
+        packages.push(path);
+    }
+    packages.sort();
+
+    if packages.len() > LOADER_MAX_PACKAGES {
+        return Err(format!(
+            "installed package store exceeds maximum {LOADER_MAX_PACKAGES} packages"
+        ));
+    }
+
+    for package in packages {
+        let metadata = safe_metadata(&package)?;
+        if is_link(&metadata) {
+            return Err(format!(
+                "installed-package symlink is forbidden: {}",
+                package.display()
+            ));
+        }
+        if metadata.is_file() {
+            continue;
+        }
+        if !metadata.is_dir() {
+            return Err(format!(
+                "installed-package entry is not a regular file or directory: {}",
+                package.display()
+            ));
+        }
+        let package = canonical_within(&package, &packages_dir, "installed package")?;
+        discovery.record_identity(&package, &metadata)?;
+        let package_name = package
+            .file_name()
+            .and_then(|name| name.to_str())
+            .filter(|name| !name.is_empty())
+            .ok_or_else(|| {
+                format!(
+                    "installed package name is not valid UTF-8: {}",
+                    package.display()
+                )
+            })?
+            .replace('-', "_");
+        let Some(source_root) = optional_directory(
+            &package.join("src"),
+            &package,
+            "installed-package source root",
+        )?
+        else {
+            continue;
+        };
+        discovery.collect(&source_root, &source_root, Some(&package_name), 0, out)?;
+    }
+    Ok(())
+}
+
+struct InstalledCatalog {
+    sources: Vec<DiscoveredSource>,
+    exact: BTreeMap<String, Vec<usize>>,
+    short: BTreeMap<String, Vec<usize>>,
+}
+
+fn discover_load_sources(root: &Path) -> Result<(Vec<DiscoveredSource>, InstalledCatalog), String> {
+    let (project_root, mut discovery, project) = discover_project_sources(root, false)?;
+    let mut installed = Vec::new();
+    discover_installed_sources(root, &project_root, &mut discovery, &mut installed)?;
+    sort_sources(&mut installed);
+    let mut exact: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+    let mut short: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+    for (index, source) in installed.iter().enumerate() {
+        exact
+            .entry(source.module_id.clone())
+            .or_default()
+            .push(index);
+        if let Some(alias) = &source.short_import {
+            short.entry(alias.clone()).or_default().push(index);
+        }
+    }
+    Ok((
+        project,
+        InstalledCatalog {
+            sources: installed,
+            exact,
+            short,
+        },
+    ))
+}
+
+fn ambiguous_installed_import(
+    requested: &str,
+    origin: &str,
+    indices: &[usize],
+    catalog: &InstalledCatalog,
+) -> String {
+    let candidates = indices
+        .iter()
+        .map(|index| catalog.sources[*index].path.display().to_string())
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        "ambiguous installed import '{requested}' in {origin}: {candidates}; use the package-qualified physical module path"
+    )
+}
+
+fn installed_import(
+    path: &[String],
+    project_package: &str,
+    origin: &str,
+    catalog: &InstalledCatalog,
+) -> Result<Option<(usize, String)>, String> {
+    let Some(package) = path.first() else {
+        return Ok(None);
+    };
+    if path.len() < 2 || package == "std" || package == project_package {
+        return Ok(None);
+    }
+    let requested = path.join(".");
+    let candidates = if path.len() == 2 {
+        catalog.short.get(&requested)
+    } else {
+        catalog.exact.get(&requested)
+    };
+    let Some(candidates) = candidates else {
+        return Ok(None);
+    };
+    match candidates.as_slice() {
+        [index] => Ok(Some((*index, requested))),
+        _ => Err(ambiguous_installed_import(
+            &requested, origin, candidates, catalog,
+        )),
+    }
+}
+
+fn enqueue_installed_imports(
+    module: &Module,
+    origin: &str,
+    project_package: &str,
+    catalog: &InstalledCatalog,
+    pending: &mut BTreeSet<usize>,
+    aliases: &mut BTreeMap<String, String>,
+) -> Result<(), String> {
+    for decl in &module.decls {
+        let DeclKind::Import {
+            module: path,
+            membrane,
+            ..
+        } = &decl.kind
+        else {
+            continue;
+        };
+        if !membrane.is_empty() {
+            continue;
+        }
+        let Some((index, requested)) = installed_import(path, project_package, origin, catalog)?
+        else {
+            continue;
+        };
+        let target = catalog.sources[index].module_id.clone();
+        if let Some(previous) = aliases.insert(requested.clone(), target.clone()) {
+            if previous != target {
+                return Err(format!(
+                    "installed import alias '{requested}' resolves to both '{previous}' and '{target}'"
+                ));
+            }
+        }
+        pending.insert(index);
+    }
+    Ok(())
+}
+
+fn read_discovered_source(
+    source: &DiscoveredSource,
+    aggregate_bytes: &mut u64,
+) -> Result<String, String> {
+    let metadata = safe_metadata(&source.path)?;
+    if is_link(&metadata) || !metadata.is_file() {
+        return Err(format!(
+            "source is no longer a regular file: {}",
+            source.path.display()
+        ));
+    }
+    let canonical = canonical_within(&source.path, &source.source_root, "source file")?;
+    let identity = file_identity(&canonical, &metadata)?;
+    if identity != source.identity || metadata.len() != source.bytes {
+        return Err(format!(
+            "source changed during project loading: {}",
+            source.path.display()
+        ));
+    }
+
+    let mut file = File::open(&canonical)
+        .map_err(|error| format!("cannot open source {}: {error}", canonical.display()))?;
+    let open_metadata = file.metadata().map_err(|error| {
+        format!(
+            "cannot inspect open source {}: {error}",
+            canonical.display()
+        )
+    })?;
+    if !open_metadata.is_file()
+        || file_identity(&canonical, &open_metadata)? != source.identity
+        || open_metadata.len() != source.bytes
+    {
+        return Err(format!(
+            "source changed while it was opened: {}",
+            canonical.display()
+        ));
+    }
+    let mut bytes =
+        Vec::with_capacity((source.bytes as usize).min(LOADER_MAX_SOURCE_BYTES as usize));
+    file.by_ref()
+        .take(LOADER_MAX_SOURCE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| format!("cannot read source {}: {error}", canonical.display()))?;
+    if bytes.len() as u64 > LOADER_MAX_SOURCE_BYTES {
+        return Err(format!(
+            "source exceeds maximum {LOADER_MAX_SOURCE_BYTES} bytes while reading: {}",
+            canonical.display()
+        ));
+    }
+    let final_metadata = file
+        .metadata()
+        .map_err(|error| format!("cannot re-inspect source {}: {error}", canonical.display()))?;
+    if file_identity(&canonical, &final_metadata)? != source.identity
+        || final_metadata.len() != source.bytes
+        || bytes.len() as u64 != source.bytes
+    {
+        return Err(format!(
+            "source changed while it was read: {}",
+            canonical.display()
+        ));
+    }
+    *aggregate_bytes = aggregate_bytes
+        .checked_add(bytes.len() as u64)
+        .ok_or_else(|| "aggregate source byte count overflow".to_string())?;
+    if *aggregate_bytes > LOADER_MAX_AGGREGATE_SOURCE_BYTES {
+        return Err(format!(
+            "project exceeds maximum {LOADER_MAX_AGGREGATE_SOURCE_BYTES} aggregate source bytes while reading"
+        ));
+    }
+    String::from_utf8(bytes).map_err(|error| {
+        format!(
+            "source is not valid UTF-8 ({}): {error}",
+            canonical.display()
+        )
+    })
+}
+
+fn parse_discovered_source(
+    source: &DiscoveredSource,
+    aggregate_bytes: &mut u64,
+) -> Result<(String, String, Module), String> {
+    let text = read_discovered_source(source, aggregate_bytes)?;
+    let module = parser::parse(&text).map_err(|error| {
+        let map = sema_core::span::SourceMap::new(&text);
+        let (line, column) = map.locate(error.span.start);
+        format!(
+            "{}:{line}:{column}: parse error: {}",
+            source.path.display(),
+            error.message
+        )
+    })?;
+    Ok((source.module_id.clone(), text, module))
+}
+
+type LoadedSources = (
+    Vec<(String, String, Module)>,
+    BTreeMap<String, PathBuf>,
+    BTreeMap<String, String>,
+);
+
+fn load_reachable_sources(root: &Path, project_package: &str) -> Result<LoadedSources, String> {
+    let (project_sources, catalog) = discover_load_sources(root)?;
+    let mut aggregate_bytes = 0;
+    let mut parsed = Vec::new();
+    let mut source_paths = BTreeMap::new();
+    let mut aliases = BTreeMap::new();
+    let mut pending = BTreeSet::new();
+
+    for source in &project_sources {
+        let loaded = parse_discovered_source(source, &mut aggregate_bytes)?;
+        enqueue_installed_imports(
+            &loaded.2,
+            &source.module_id,
+            project_package,
+            &catalog,
+            &mut pending,
+            &mut aliases,
+        )?;
+        if source_paths
+            .insert(source.module_id.clone(), source.path.clone())
+            .is_some()
+        {
+            return Err(format!(
+                "duplicate runtime module identity '{}'",
+                source.module_id
+            ));
+        }
+        parsed.push(loaded);
+    }
+
+    let mut loaded_installed = BTreeSet::new();
+    while let Some(index) = pending.pop_first() {
+        if !loaded_installed.insert(index) {
+            continue;
+        }
+        let source = &catalog.sources[index];
+        let loaded = parse_discovered_source(source, &mut aggregate_bytes)?;
+        enqueue_installed_imports(
+            &loaded.2,
+            &source.module_id,
+            project_package,
+            &catalog,
+            &mut pending,
+            &mut aliases,
+        )?;
+        if let Some(previous) = source_paths.insert(source.module_id.clone(), source.path.clone()) {
+            return Err(format!(
+                "ambiguous installed module identity '{}': {} and {}",
+                source.module_id,
+                previous.display(),
+                source.path.display()
+            ));
+        }
+        parsed.push(loaded);
+    }
+    parsed.sort_by(|left, right| left.0.cmp(&right.0));
+    Ok((parsed, source_paths, aliases))
 }
 
 /// Discover project modules as `(stem, path)`: `src/` recursively, plus `tests/`
@@ -237,92 +1045,70 @@ pub(crate) fn discover_project_modules(
     root: &Path,
     include_tests: bool,
 ) -> Result<Vec<(String, PathBuf)>, String> {
-    let src_dir = root.join("src");
-    let mut files: Vec<(String, PathBuf)> = Vec::new();
-    collect_sema_files(&src_dir, &mut files)
-        .map_err(|e| format!("cannot read {}: {e}", src_dir.display()))?;
-    if include_tests {
-        let tests_dir = root.join("tests");
-        if tests_dir.is_dir() {
-            collect_sema_files(&tests_dir, &mut files)
-                .map_err(|e| format!("cannot read {}: {e}", tests_dir.display()))?;
-        }
-    }
-    // Deterministic, location-independent load order: sort by stem (the module
-    // id) so subfolder grouping never changes module/test order — parity with
-    // the previous flat `paths.sort()` and with `run`'s `files.sort()`.
-    files.sort();
-    // A duplicate stem makes `from <pkg>.<stem>` ambiguous — fail loudly.
-    let mut seen: std::collections::BTreeMap<String, PathBuf> = std::collections::BTreeMap::new();
-    for (stem, path) in &files {
-        if let Some(prev) = seen.insert(stem.clone(), path.clone()) {
-            return Err(format!(
-                "duplicate module '{stem}': {} and {} — module ids are file stems, globally unique across src/ subfolders{}",
-                prev.display(),
-                path.display(),
-                if include_tests { " and tests/" } else { "" }
-            ));
-        }
-    }
-    Ok(files)
+    let (_, _, files) = discover_project_sources(root, include_tests)?;
+    Ok(files
+        .into_iter()
+        .map(|source| (source.stem, source.path))
+        .collect())
+}
+
+fn invalid_provider(module: &str, function: &str) -> String {
+    format!("@provides on {module}.{function} requires exactly one non-empty string literal")
 }
 
 impl Interp {
     /// Construct an interpreter and load every module of a project.
     pub fn load(root: &Path) -> Result<Interp, String> {
+        Self::load_with_run_context(root, RunContext::default())
+    }
+
+    /// Load a project while DAP owns the process protocol. Decorators and
+    /// module-level statements execute during loading, before the live debugger
+    /// state exists, so this installs an early output/restriction guard.
+    pub(crate) fn load_for_debug(
+        root: &Path,
+        bootstrap: crate::dap::DebugBootstrap,
+    ) -> Result<Interp, String> {
+        Self::load_with_options(root, RunContext::default(), Some(bootstrap))
+    }
+
+    fn load_with_run_context(root: &Path, run_context: RunContext) -> Result<Interp, String> {
+        Self::load_with_options(root, run_context, None)
+    }
+
+    fn load_with_options(
+        root: &Path,
+        run_context: RunContext,
+        debug_bootstrap: Option<crate::dap::DebugBootstrap>,
+    ) -> Result<Interp, String> {
         let pkg = root
             .file_name()
             .and_then(|s| s.to_str())
             .unwrap_or("app")
             .replace('-', "_");
-        let mut files = discover_project_modules(root, false)?;
-        // Installed Sema packages (§5.46): modules under `.sema/packages/*/src/`
-        // are loaded so `from <pkg>.<module> import ...` resolves. Project src
-        // wins on a name clash (loaded last below via de-dup by stem).
-        let mut pkg_files: Vec<(String, PathBuf)> = Vec::new();
-        let pkgs_dir = root.join(".sema/packages");
-        if let Ok(pkgs) = std::fs::read_dir(&pkgs_dir) {
-            for pkg_entry in pkgs.flatten() {
-                let pkg_src = pkg_entry.path().join("src");
-                if let Ok(mods) = std::fs::read_dir(&pkg_src) {
-                    for m in mods.flatten() {
-                        let path = m.path();
-                        if path.extension().map(|e| e == "sema").unwrap_or(false) {
-                            let stem = path.file_stem().unwrap().to_string_lossy().to_string();
-                            pkg_files.push((stem, path));
-                        }
-                    }
-                }
-            }
-        }
-        // Package modules first; a project module with the same stem overrides.
-        for (stem, path) in pkg_files {
-            if !files.iter().any(|(s, _)| s == &stem) {
-                files.push((stem, path));
-            }
-        }
-        files.sort();
-
-        // Read + parse every module from disk, then build from them. Splitting
-        // parse from build lets tools (e.g. `sema assure` mutation testing) build
-        // an interpreter from mutated in-memory ASTs without touching the disk.
-        let mut parsed: Vec<(String, String, Module)> = Vec::new();
-        for (name, path) in &files {
-            let src = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
-            let module = parser::parse(&src).map_err(|e| {
-                let map = sema_core::span::SourceMap::new(&src);
-                let (line, col) = map.locate(e.span.start);
-                format!(
-                    "{}:{}:{}: parse error: {}",
-                    path.display(),
-                    line,
-                    col,
-                    e.message
-                )
-            })?;
-            parsed.push((name.clone(), src, module));
-        }
-        Interp::build_from_modules(root, &pkg, parsed)
+        // Project modules are eager. Installed-package modules are only read,
+        // parsed, registered, and executed when transitively reachable from a
+        // project import. The discovery pass still enforces filesystem quotas
+        // and confinement across the complete installed store.
+        let (parsed, source_paths, module_aliases) = load_reachable_sources(root, &pkg)?;
+        let source_capture = if run_context.is_child() {
+            SourceCapture::Disabled
+        } else if debug_bootstrap.is_some() {
+            SourceCapture::Debugger
+        } else {
+            SourceCapture::Configured
+        };
+        let mut interp = Interp::build_from_modules_with_run_context(
+            root,
+            &pkg,
+            parsed,
+            run_context,
+            debug_bootstrap,
+            module_aliases,
+            source_capture,
+        )?;
+        interp.source_paths = source_paths;
+        Ok(interp)
     }
 
     /// Build an interpreter from already-parsed modules (LANGUAGE §5.36). Shared
@@ -332,14 +1118,76 @@ impl Interp {
         pkg: &str,
         parsed: Vec<(String, String, Module)>,
     ) -> Result<Interp, String> {
+        Self::build_from_modules_with_run_context(
+            root,
+            pkg,
+            parsed,
+            RunContext::default(),
+            None,
+            BTreeMap::new(),
+            SourceCapture::Disabled,
+        )
+    }
+
+    fn build_from_modules_with_run_context(
+        root: &Path,
+        pkg: &str,
+        parsed: Vec<(String, String, Module)>,
+        run_context: RunContext,
+        debug_bootstrap: Option<crate::dap::DebugBootstrap>,
+        module_aliases: BTreeMap<String, String>,
+        source_capture: SourceCapture,
+    ) -> Result<Interp, String> {
         let pkg = pkg.to_string();
         // Load project config + smart defaults (§5.38); missing file ⇒ defaults.
-        let config = crate::config::Config::load(root);
+        let config = crate::config::Config::load(root)?;
+        let capture_sources = config.journal_level != JournalLevel::Off
+            && match source_capture {
+                SourceCapture::Disabled => false,
+                SourceCapture::Configured => config.source_snapshot,
+                SourceCapture::Debugger => true,
+            };
+
+        // Build the effective base module set before any snapshot work. Embedded
+        // stdlib text is captured alongside project/package text; a user shadow
+        // is classified explicitly rather than silently omitted from provenance.
+        let user_stems = parsed
+            .iter()
+            .map(|(name, _, _)| name.as_str())
+            .collect::<BTreeSet<_>>();
+        let mut embedded_stdlib = Vec::new();
+        let mut shadowed_stdlib = Vec::new();
+        let mut all_parsed = Vec::new();
+        for (stem, source) in crate::stdlib::STDLIB {
+            if user_stems.contains(stem) {
+                let user_source = parsed
+                    .iter()
+                    .find(|(name, _, _)| name == stem)
+                    .map(|(_, source, _)| source.as_str())
+                    .ok_or_else(|| format!("stdlib shadow {stem:?} disappeared during loading"))?;
+                if user_source == *source {
+                    embedded_stdlib.push(stem.to_string());
+                } else {
+                    shadowed_stdlib.push(stem.to_string());
+                }
+                continue;
+            }
+            let module = parser::parse(source).map_err(|error| {
+                format!("stdlib module '{stem}': parse error: {}", error.message)
+            })?;
+            embedded_stdlib.push(stem.to_string());
+            all_parsed.push((stem.to_string(), source.to_string(), module));
+        }
+        all_parsed.extend(parsed);
+        let parsed = all_parsed;
+        let snapshot_modules = capture_sources.then(|| parsed.clone());
+        let journal = Journal::new_pending(root, &pkg, run_context)?;
 
         let mut interp = Interp {
             root: root.to_path_buf(),
             pkg,
             sources: BTreeMap::new(),
+            source_paths: BTreeMap::new(),
             module_envs: BTreeMap::new(),
             structs: BTreeMap::new(),
             enums: BTreeMap::new(),
@@ -354,7 +1202,7 @@ impl Interp {
             protocols: BTreeMap::new(),
             equations: Vec::new(),
             methods: BTreeMap::new(),
-            journal: Journal::new(root),
+            journal,
             engine: MockEngine::new(config.seed),
             config,
             // Strict mode surfaces recoverable degradations as errors (§5.40).
@@ -384,6 +1232,7 @@ impl Interp {
             c_libs: BTreeMap::new(),
             last_error: None,
             dbg: None,
+            debug_bootstrap,
             contract_depth: 0,
             capability_providers: BTreeMap::new(),
             active_providers: std::collections::BTreeSet::new(),
@@ -413,23 +1262,6 @@ impl Interp {
             .journal
             .run_start(&pkg_name, env!("CARGO_PKG_VERSION"));
 
-        // Inject the embedded Sema standard library (§stdlib): parse each `std.*`
-        // module and prepend it, unless a user module of the same stem shadows it.
-        // Stdlib modules register first so project modules override on a clash.
-        let user_stems: std::collections::BTreeSet<&str> =
-            parsed.iter().map(|(n, _, _)| n.as_str()).collect();
-        let mut all_parsed: Vec<(String, String, Module)> = Vec::new();
-        for (stem, src) in crate::stdlib::STDLIB {
-            if user_stems.contains(stem) {
-                continue;
-            }
-            let module = parser::parse(src)
-                .map_err(|e| format!("stdlib module '{stem}': parse error: {}", e.message))?;
-            all_parsed.push((stem.to_string(), src.to_string(), module));
-        }
-        all_parsed.extend(parsed);
-        let parsed = all_parsed;
-
         // Register the pre-parsed modules.
         let mut modules: Vec<(String, Module)> = Vec::new();
         for (name, src, module) in parsed {
@@ -438,57 +1270,114 @@ impl Interp {
             modules.push((name, module));
         }
 
-        // Pass 1: register declarations and bind own-module names.
-        for (name, module) in &modules {
-            interp.register_module(name, module);
-        }
-        // Pass 1.5: graft trait default methods onto conforming types (§3.9).
-        // Runs after every module is registered so a type can conform to a
-        // trait declared in another module, and defaults resolve transitively
-        // through supertraits.
-        interp.apply_trait_defaults();
-        // Pass 1.7: verify each policy's `examples:` against the policy itself —
-        // allow-examples must be admitted, deny-examples denied (§5.8). A
-        // contradictory example is a real spec error, caught at load, not silently
-        // ignored.
-        for env in interp.module_envs.values() {
-            for (_, value) in env.locals() {
-                if let Value::Policy(p) = &value {
-                    verify_policy_examples(p).map_err(|e| format!("policy example check: {e}"))?;
+        let mut load_stage = "declaration_registration";
+        let load_result = (|| -> Result<(), String> {
+            // Pass 1: register declarations and bind own-module names.
+            for (name, module) in &modules {
+                interp.register_module(name, module)?;
+            }
+            // Pass 1.5: graft trait default methods onto conforming types (§3.9).
+            // Runs after every module is registered so a type can conform to a
+            // trait declared in another module, and defaults resolve transitively
+            // through supertraits.
+            interp.apply_trait_defaults();
+            // Seal the Cortex root before any pass can evaluate user AST. Decorator
+            // arguments and persistent patch replay happen before top-level code and
+            // must never observe an ungoverned interpreter.
+            interp.seed_governance();
+            // Pass 1.7: verify each policy's `examples:` against the policy itself —
+            // allow-examples must be admitted, deny-examples denied (§5.8). A
+            // contradictory example is a real spec error, caught at load, not silently
+            // ignored.
+            load_stage = "policy_verification";
+            for env in interp.module_envs.values() {
+                for (_, value) in env.locals() {
+                    if let Value::Policy(p) = &value {
+                        verify_policy_examples(p)
+                            .map_err(|e| format!("policy example check: {e}"))?;
+                    }
                 }
             }
-        }
-        // Pass 2a: resolve imports so an *imported* decorator (e.g.
-        // `from std.cache import memoize`) is in scope when decorators are applied.
-        for (name, module) in &modules {
-            interp.resolve_imports(name, module)?;
-        }
-        // Pass 2b: wrap functions carrying user-defined decorators (§5.53) into
-        // decorator chains, now that every function AND imported decorator is bound.
-        for (name, module) in &modules {
-            interp.apply_decorators(name, module);
-        }
-        // Pass 2c: re-resolve imports so a module importing an already-decorated
-        // function picks up the decorated value (idempotent for plain names).
-        for (name, module) in &modules {
-            interp.resolve_imports(name, module)?;
-        }
-        // Pass 2d: replay the durable patch ledger (§5.11 `persistent` mode) so
-        // persisted self-heal patches are in force before any code runs — the
-        // base source + versioned patch overlay. No-op unless `apply = persistent`
-        // and a ledger exists.
-        interp.replay_patches();
-        // Seed the sealed Cortex root policy (governor.rs) BEFORE any top-level
-        // statement runs, so module-level code is governed and cannot widen past it.
-        interp.seed_governance();
-        // Pass 3: run module-level statements.
-        for (name, module) in &modules {
-            interp.run_module_top_level(name, module)?;
+            // Pass 2a: resolve imports so an *imported* decorator (e.g.
+            // `from std.cache import memoize`) is in scope when decorators are applied.
+            load_stage = "import_resolution";
+            for (name, module) in &modules {
+                interp.resolve_imports(name, module, &module_aliases)?;
+            }
+            // Pass 2b: wrap functions carrying user-defined decorators (§5.53) into
+            // decorator chains, now that every function AND imported decorator is bound.
+            load_stage = "decorator_application";
+            for (name, module) in &modules {
+                interp
+                    .apply_decorators(name, module)
+                    .map_err(|flow| match flow {
+                        Flow::Error(error) => format!(
+                            "decorator argument failed: {}: {}",
+                            error.kind(),
+                            error.message()
+                        ),
+                        _ => "decorator argument attempted control flow".to_string(),
+                    })?;
+                interp.check_debug_bootstrap()?;
+            }
+            // Pass 2c: re-resolve imports so a module importing an already-decorated
+            // function picks up the decorated value (idempotent for plain names).
+            for (name, module) in &modules {
+                interp.resolve_imports(name, module, &module_aliases)?;
+            }
+            // Pass 2d: replay the durable patch ledger (§5.11 `persistent` mode) so
+            // persisted self-heal patches are in force before any code runs — the
+            // base source + versioned patch overlay. No-op unless `apply = persistent`
+            // and a ledger exists.
+            load_stage = "persistent_patch_replay";
+            interp
+                .replay_patches()
+                .map_err(|error| format!("persistent patch replay failed: {error}"))?;
+            interp.check_debug_bootstrap()?;
+            let active_patch_ids =
+                if snapshot_modules.is_some() && interp.config.heal_apply.persists() {
+                    interp.active_patch_ids()?
+                } else {
+                    Vec::new()
+                };
+            let patch_mode = match interp.config.heal_apply {
+                crate::config::HealApply::Staged => PatchMode::Staged,
+                crate::config::HealApply::Live => PatchMode::Live,
+                crate::config::HealApply::Persistent => PatchMode::Persistent,
+            };
+            let snapshot_request =
+                snapshot_modules
+                    .as_deref()
+                    .map(|modules| SourceSnapshotRequest {
+                        modules,
+                        embedded_stdlib: &embedded_stdlib,
+                        shadowed_stdlib: &shadowed_stdlib,
+                        active_patch_ids: &active_patch_ids,
+                        patch_mode,
+                    });
+            load_stage = "run_publication";
+            interp.journal.publish(snapshot_request.as_ref())?;
+            // Pass 3: run module-level statements.
+            load_stage = "module_top_level";
+            for (name, module) in &modules {
+                interp.run_module_top_level(name, module)?;
+                interp.check_debug_bootstrap()?;
+            }
+            interp.journal.check()?;
+            Ok(())
+        })();
+        if let Err(error) = load_result {
+            if let Err(evidence_error) = interp.journal.publish_load_failure(load_stage, &error) {
+                return Err(format!(
+                    "{error}; failed to publish load-failure evidence: {evidence_error}"
+                ));
+            }
+            return Err(error);
         }
         Ok(interp)
     }
 
-    fn register_module(&mut self, module_name: &str, module: &Module) {
+    fn register_module(&mut self, module_name: &str, module: &Module) -> Result<(), String> {
         let env = self
             .module_envs
             .get(module_name)
@@ -497,6 +1386,7 @@ impl Interp {
         for decl in &module.decls {
             match &decl.kind {
                 DeclKind::Def(def) => {
+                    crate::decorator::inject_targets(def)?;
                     env.declare(
                         &def.name,
                         Value::Fn(Rc::new(FnVal {
@@ -506,23 +1396,32 @@ impl Interp {
                         })),
                     );
                     // A `@provides("cap")` decorator registers this function as the
-                    // capability's backend (§5.52), overriding the default seam.
+                    // unique capability backend (§5.52). Load order is never an
+                    // authority-precedence rule.
                     for dec in &def.decorators {
-                        if dec.name.last().map(|s| s == "provides").unwrap_or(false) {
-                            if let Some(cap) =
-                                dec.args.as_ref().and_then(|a| a.args.first()).and_then(
-                                    |e| match &e.kind {
-                                        sema_core::ast::ExprKind::Lit(
-                                            sema_core::ast::Lit::Str(s),
-                                        ) => Some(s.clone()),
-                                        _ => None,
-                                    },
-                                )
-                            {
-                                self.capability_providers
-                                    .insert(cap, (def.name.clone(), module_name.to_string()));
-                            }
+                        if dec.name.as_slice() != ["provides"] {
+                            continue;
                         }
+                        let cap = match dec.args.as_ref() {
+                            Some(args) if args.kwargs.is_empty() => match args.args.as_slice() {
+                                [arg] => match &arg.kind {
+                                    ExprKind::Lit(Lit::Str(cap)) if !cap.is_empty() => cap.clone(),
+                                    _ => return Err(invalid_provider(module_name, &def.name)),
+                                },
+                                _ => return Err(invalid_provider(module_name, &def.name)),
+                            },
+                            _ => return Err(invalid_provider(module_name, &def.name)),
+                        };
+                        if let Some((existing_fn, existing_module)) =
+                            self.capability_providers.get(&cap)
+                        {
+                            return Err(format!(
+                                "duplicate @provides(\"{cap}\") registration: {existing_module}.{existing_fn} and {module_name}.{}",
+                                def.name
+                            ));
+                        }
+                        self.capability_providers
+                            .insert(cap, (def.name.clone(), module_name.to_string()));
                     }
                 }
                 DeclKind::Agent(agent) => {
@@ -705,6 +1604,7 @@ impl Interp {
             }
         }
         self.module_envs.insert(module_name.to_string(), env);
+        Ok(())
     }
 
     pub(crate) fn register_method(&mut self, ty: &str, def: &FnDef, module_name: &str) {
@@ -821,7 +1721,12 @@ impl Interp {
         }
     }
 
-    fn resolve_imports(&mut self, module_name: &str, module: &Module) -> Result<(), String> {
+    fn resolve_imports(
+        &mut self,
+        module_name: &str,
+        module: &Module,
+        module_aliases: &BTreeMap<String, String>,
+    ) -> Result<(), String> {
         let env = self
             .module_envs
             .get(module_name)
@@ -838,28 +1743,60 @@ impl Interp {
             else {
                 continue;
             };
-            let source_mod = path.last().cloned().unwrap_or_default();
-            // `import math [as m]` / `native import x.y.z as a`: bind the (aliased)
-            // name to a handle for the *source* module, so members dispatch to it
-            // (e.g. `import math as m` → `m.sqrt` runs math, §5.35).
-            if !membrane.is_empty() || names.is_none() {
-                let bind = alias.clone().unwrap_or_else(|| source_mod.clone());
-                env.declare(&bind, Value::Module(Rc::from(source_mod.as_str())));
+            let leaf = path.last().cloned().unwrap_or_default();
+            let qualified = path.join(".");
+            let source_mod = if matches!(path.first().map(String::as_str), Some("std"))
+                || path.first().map(String::as_str) == Some(self.pkg.as_str())
+            {
+                leaf.clone()
+            } else if let Some(target) = module_aliases.get(&qualified) {
+                target.clone()
+            } else if self.module_envs.contains_key(&qualified) {
+                qualified.clone()
+            } else if path.len() == 1 {
+                leaf.clone()
+            } else {
+                qualified.clone()
+            };
+            // Foreign and builtin namespaces retain module-handle dispatch.
+            if !membrane.is_empty() {
+                let bind = alias.clone().unwrap_or_else(|| leaf.clone());
+                env.declare(&bind, Value::Module(Rc::from(leaf.as_str())));
+                continue;
+            }
+            // A plain import of a loaded Sema module exposes its current exports
+            // as a namespace. Pass 2c refreshes decorated function values.
+            if names.is_none() {
+                let bind = alias.clone().unwrap_or_else(|| leaf.clone());
+                if let Some(source) = self.module_envs.get(&source_mod) {
+                    env.declare(
+                        &bind,
+                        Value::Struct(Rc::new(StructVal {
+                            ty: format!("module<{source_mod}>"),
+                            fields: RefCell::new(source.locals().into_iter().collect()),
+                        })),
+                    );
+                } else if path.len() == 1 {
+                    env.declare(&bind, Value::Module(Rc::from(leaf.as_str())));
+                } else {
+                    return Err(format!(
+                        "unresolved import '{qualified}' in module '{module_name}'"
+                    ));
+                }
                 continue;
             }
             let Some(names) = names else { continue };
-            let src_env = match self.module_envs.get(&source_mod) {
-                Some(e) => e.clone(),
-                None => {
-                    // Unknown sibling module: skip (native/std packages).
-                    continue;
-                }
-            };
+            let src_env = self.module_envs.get(&source_mod).cloned().ok_or_else(|| {
+                format!("unresolved import '{qualified}' in module '{module_name}'")
+            })?;
             for (n, a) in names {
                 let bind = a.clone().unwrap_or_else(|| n.clone());
-                if let Some(v) = src_env.get(n) {
-                    env.declare(&bind, v);
-                }
+                let value = src_env.get(n).ok_or_else(|| {
+                    format!(
+                        "module '{qualified}' has no exported name '{n}' (imported by '{module_name}')"
+                    )
+                })?;
+                env.declare(&bind, value);
             }
         }
         Ok(())
@@ -1168,6 +2105,7 @@ fn expr_str(e: &Expr) -> String {
     match &e.kind {
         ExprKind::Lit(Lit::Str(s)) => s.clone(),
         ExprKind::Lit(Lit::Int(i)) => i.to_string(),
+        ExprKind::Lit(Lit::BigInt(i)) => i.clone(),
         ExprKind::Lit(Lit::Float(f)) => f.to_string(),
         ExprKind::Name(n) => n.clone(),
         ExprKind::Attr { .. } => dotted(e).unwrap_or_default(),

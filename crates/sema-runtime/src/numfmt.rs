@@ -121,7 +121,8 @@ pub fn to_f8_e4m3(x: f64) -> f64 {
 
 /// Wrap an i64 to a signed integer of `bits` width (two's-complement truncation),
 /// matching a systems `as iN` cast: `i8(200) == -56`.
-pub fn wrap_signed(x: i64, bits: u32) -> i64 {
+#[cfg(test)]
+fn wrap_signed(x: i64, bits: u32) -> i64 {
     if bits >= 64 {
         return x;
     }
@@ -130,7 +131,8 @@ pub fn wrap_signed(x: i64, bits: u32) -> i64 {
 }
 
 /// Wrap an i64 to an unsigned integer of `bits` width: `u8(300) == 44`.
-pub fn wrap_unsigned(x: i64, bits: u32) -> i64 {
+#[cfg(test)]
+fn wrap_unsigned(x: i64, bits: u32) -> i64 {
     if bits >= 64 {
         return x;
     }

@@ -37,13 +37,18 @@ pub struct LocalModel {
 /// `~/.cache/sema/models/<repo>/`.
 pub fn hf_file(repo_id: &str, file: &str) -> Result<std::path::PathBuf> {
     let api = hf_hub::api::sync::Api::new()?;
-    let repo = api.repo(hf_hub::Repo::new(repo_id.to_string(), hf_hub::RepoType::Model));
+    let repo = api.repo(hf_hub::Repo::new(
+        repo_id.to_string(),
+        hf_hub::RepoType::Model,
+    ));
     if let Ok(p) = repo.get(file) {
         return Ok(p);
     }
     // Fallback: curl the resolve URL (follows the LFS redirect).
     let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
-    let dir = std::path::Path::new(&home).join(".cache/sema/models").join(repo_id.replace('/', "_"));
+    let dir = std::path::Path::new(&home)
+        .join(".cache/sema/models")
+        .join(repo_id.replace('/', "_"));
     std::fs::create_dir_all(&dir).ok();
     let dest = dir.join(file.rsplit('/').next().unwrap_or(file));
     if !dest.exists() {
@@ -72,18 +77,36 @@ impl LocalModel {
     /// Load a llama-architecture GGUF plus its tokenizer.
     pub fn load(gguf_path: &str, tokenizer_path: &str) -> Result<LocalModel> {
         let (device, device_kind) = best_device();
-        let mut file = std::fs::File::open(gguf_path).with_context(|| format!("open {gguf_path}"))?;
-        let content = gguf_file::Content::read(&mut file).with_context(|| format!("read gguf {gguf_path}"))?;
-        let model = ModelWeights::from_gguf(content, &mut file, &device).context("build model from gguf")?;
+        let mut file =
+            std::fs::File::open(gguf_path).with_context(|| format!("open {gguf_path}"))?;
+        let content = gguf_file::Content::read(&mut file)
+            .with_context(|| format!("read gguf {gguf_path}"))?;
+        let model = ModelWeights::from_gguf(content, &mut file, &device)
+            .context("build model from gguf")?;
         let tokenizer = Tokenizer::from_file(tokenizer_path)
             .map_err(|e| anyhow::anyhow!("load tokenizer {tokenizer_path}: {e}"))?;
-        let eos = tokenizer.token_to_id("</s>").or_else(|| tokenizer.token_to_id("<|endoftext|>")).unwrap_or(2);
-        Ok(LocalModel { model, tokenizer, device, eos, device_kind })
+        let eos = tokenizer
+            .token_to_id("</s>")
+            .or_else(|| tokenizer.token_to_id("<|endoftext|>"))
+            .unwrap_or(2);
+        Ok(LocalModel {
+            model,
+            tokenizer,
+            device,
+            eos,
+            device_kind,
+        })
     }
 
     /// Generate up to `max_tokens` of continuation for `prompt` (greedy by
     /// default; `temperature > 0` samples). Deterministic given a fixed seed.
-    pub fn generate(&mut self, prompt: &str, max_tokens: usize, temperature: f64, seed: u64) -> Result<String> {
+    pub fn generate(
+        &mut self,
+        prompt: &str,
+        max_tokens: usize,
+        temperature: f64,
+        seed: u64,
+    ) -> Result<String> {
         self.generate_stream(prompt, max_tokens, temperature, seed, |_| {})
     }
 

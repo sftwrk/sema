@@ -16,8 +16,17 @@ fn trace_packet_has_reflection() {
     .unwrap();
     let out = sema_runtime::run_project(&root).expect("project runs");
     let md = out.main_result.display();
-    assert!(md.contains("ContractViolation"), "packet names the error: {md}");
-    assert!(md.contains("Interfaces (reflected)"), "packet has reflection: {md}");
+    assert!(
+        md.contains("ContractViolation"),
+        "packet names the error: {md}"
+    );
+    assert!(
+        md.contains("Interfaces (reflected)"),
+        "packet has reflection: {md}"
+    );
     assert!(md.contains("parse_port"), "packet reflects the frame: {md}");
-    assert!(md.contains("Parse a TCP port"), "packet includes the docstring: {md}");
+    assert!(
+        md.contains("Parse a TCP port"),
+        "packet includes the docstring: {md}"
+    );
 }

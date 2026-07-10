@@ -112,10 +112,13 @@ impl Interp {
             None => None,
         };
         if let Some(crate::circuit::LeafStart::Memo(_, value)) = leaf {
-            return Ok(match &def.ret {
-                Some(ty) => self.coerce_to_type(value, ty),
+            let value = match &def.ret {
+                Some(ty) => self
+                    .coerce_to_type(value, ty)
+                    .map_err(|reason| Flow::Error(RtError::new("AgentDecodeError", reason)))?,
                 None => value,
-            });
+            };
+            return Ok(value);
         }
         let key = match leaf {
             Some(crate::circuit::LeafStart::Execute(key)) => Some(key),

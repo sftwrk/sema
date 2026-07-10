@@ -53,19 +53,18 @@ fn net_endpoint_policy_is_enforced() {
 #[test]
 fn unknown_effect_op_errors() {
     // A call to a typo'd effect op (fs.raed) must error, not silently return None.
-    let err = run(
-        "def main() -> None !{fs.write}:\n    fs.raed(\"x\")\n",
-    )
-    .unwrap_err();
-    assert!(err.contains("NameError") && err.contains("fs.raed"), "{err}");
+    let err = run("def main() -> None !{fs.write}:\n    fs.raed(\"x\")\n").unwrap_err();
+    assert!(
+        err.contains("NameError") && err.contains("fs.raed"),
+        "{err}"
+    );
 }
 
 #[test]
 fn known_effect_op_still_works() {
-    let out = run(
-        "def main() -> str !{fs.write}:\n    fs.write(\"o.txt\", \"hi\")\n    return \"ok\"\n",
-    )
-    .unwrap();
+    let out =
+        run("def main() -> str !{fs.write}:\n    fs.write(\"o.txt\", \"hi\")\n    return \"ok\"\n")
+            .unwrap();
     assert_eq!(out, "ok");
 }
 
@@ -74,7 +73,10 @@ fn unknown_library_op_errors() {
     // A typo on a fixed-op library namespace (json/csv) errors too, not just
     // effect namespaces.
     let err = run("def main() -> None !{}:\n    x = json.pares(\"{}\")\n").unwrap_err();
-    assert!(err.contains("NameError") && err.contains("json.pares"), "{err}");
+    assert!(
+        err.contains("NameError") && err.contains("json.pares"),
+        "{err}"
+    );
 }
 
 #[test]

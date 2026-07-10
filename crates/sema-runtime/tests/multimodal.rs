@@ -16,7 +16,10 @@ fn compose_resolves_parts_to_prompt() {
         "def main() -> str !{model.invoke, fs.read}:\n    msgs = [\n        message(\"system\", [\"sys prompt\"]),\n        message(\"user\", [\"look:\", image(\"a.png\"), audio(\"b.wav\"), attachment(\"notes.txt\")]),\n    ]\n    p = compose(msgs)\n    return p.text\n",
     )
     .unwrap();
-    let out = sema_runtime::run_project(&root).unwrap().main_result.display();
+    let out = sema_runtime::run_project(&root)
+        .unwrap()
+        .main_result
+        .display();
     assert!(out.contains("[system] sys prompt"), "{out}");
     assert!(out.contains("[user] look:"), "{out}");
     // Image/audio become labelled placeholders (no models configured).
@@ -36,5 +39,11 @@ fn content_builders_are_typed() {
         "def main() -> str !{}:\n    c = image(\"x.png\")\n    return c.kind + \":\" + c.src\n",
     )
     .unwrap();
-    assert_eq!(sema_runtime::run_project(&root).unwrap().main_result.display(), "image:x.png");
+    assert_eq!(
+        sema_runtime::run_project(&root)
+            .unwrap()
+            .main_result
+            .display(),
+        "image:x.png"
+    );
 }

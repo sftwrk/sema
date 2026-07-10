@@ -27,13 +27,22 @@ fn content(kind: &str, src: &str, text: &str) -> Value {
     ]
     .into_iter()
     .collect();
-    Value::Struct(Rc::new(StructVal { ty: "Content".to_string(), fields: RefCell::new(fields) }))
+    Value::Struct(Rc::new(StructVal {
+        ty: "Content".to_string(),
+        fields: RefCell::new(fields),
+    }))
 }
 
 impl Interp {
     /// Multimodal builtins (§5.49). Returns None for names it doesn't handle so
     /// the caller can continue dispatch.
-    pub(crate) fn multimodal_builtin(&mut self, ctx: &Ctx, name: &str, args: &[Value], span: Span) -> Option<ExecResult<Value>> {
+    pub(crate) fn multimodal_builtin(
+        &mut self,
+        ctx: &Ctx,
+        name: &str,
+        args: &[Value],
+        span: Span,
+    ) -> Option<ExecResult<Value>> {
         match name {
             // Content constructors.
             "image" => Some(Ok(content("image", &arg_str(args, 0), ""))),
@@ -48,9 +57,16 @@ impl Interp {
                     Some(v) => Value::list(vec![v.clone()]),
                     None => Value::list(Vec::new()),
                 };
-                let fields: BTreeMap<String, Value> =
-                    [("role".to_string(), Value::str(role)), ("parts".to_string(), parts)].into_iter().collect();
-                Some(Ok(Value::Struct(Rc::new(StructVal { ty: "Message".to_string(), fields: RefCell::new(fields) }))))
+                let fields: BTreeMap<String, Value> = [
+                    ("role".to_string(), Value::str(role)),
+                    ("parts".to_string(), parts),
+                ]
+                .into_iter()
+                .collect();
+                Some(Ok(Value::Struct(Rc::new(StructVal {
+                    ty: "Message".to_string(),
+                    fields: RefCell::new(fields),
+                }))))
             }
             // Resolve a list of messages into a text `Prompt` (§5.14), transcribing
             // audio and captioning/OCR-ing images along the way.
@@ -61,7 +77,12 @@ impl Interp {
 
     /// Turn a list of `Message`s (or a bare string) into a composed `Prompt`,
     /// resolving every non-text modality to text via the config seams.
-    fn compose_messages(&mut self, ctx: &Ctx, arg: Option<&Value>, span: Span) -> ExecResult<Value> {
+    fn compose_messages(
+        &mut self,
+        ctx: &Ctx,
+        arg: Option<&Value>,
+        span: Span,
+    ) -> ExecResult<Value> {
         let mut lines: Vec<(String, String)> = Vec::new();
         match arg {
             Some(Value::List(msgs)) => {
@@ -74,8 +95,18 @@ impl Interp {
                     }
                     if let Value::Struct(s) = m {
                         if s.ty == "Message" {
-                            let role = s.fields.borrow().get("role").map(|v| v.display()).unwrap_or_else(|| "user".into());
-                            let parts = s.fields.borrow().get("parts").cloned().unwrap_or(Value::None);
+                            let role = s
+                                .fields
+                                .borrow()
+                                .get("role")
+                                .map(Value::text)
+                                .unwrap_or_else(|| "user".into());
+                            let parts = s
+                                .fields
+                                .borrow()
+                                .get("parts")
+                                .cloned()
+                                .unwrap_or(Value::None);
                             if let Value::List(ps) = parts {
                                 for part in ps.borrow().iter() {
                                     let text = self.resolve_part(part)?;
@@ -88,11 +119,11 @@ impl Interp {
                         }
                     }
                     // A non-Message element is treated as a user text line.
-                    lines.push(("user".to_string(), m.display()));
+                    lines.push(("user".to_string(), m.text()));
                 }
             }
             Some(Value::Str(s)) => lines.push(("user".to_string(), (**s).clone())),
-            Some(other) => lines.push(("user".to_string(), other.display())),
+            Some(other) => lines.push(("user".to_string(), other.text())),
             None => {}
         }
         let _ = span;
@@ -108,9 +139,24 @@ impl Interp {
         match part {
             Value::Str(s) => Ok((**s).clone()),
             Value::Struct(s) if s.ty == "Content" => {
-                let kind = s.fields.borrow().get("kind").map(|v| v.display()).unwrap_or_default();
-                let src = s.fields.borrow().get("src").map(|v| v.display()).unwrap_or_default();
-                let text = s.fields.borrow().get("text").map(|v| v.display()).unwrap_or_default();
+                let kind = s
+                    .fields
+                    .borrow()
+                    .get("kind")
+                    .map(Value::text)
+                    .unwrap_or_default();
+                let src = s
+                    .fields
+                    .borrow()
+                    .get("src")
+                    .map(Value::text)
+                    .unwrap_or_default();
+                let text = s
+                    .fields
+                    .borrow()
+                    .get("text")
+                    .map(Value::text)
+                    .unwrap_or_default();
                 match kind.as_str() {
                     "text" => Ok(text),
                     "audio" => {
@@ -138,11 +184,11 @@ impl Interp {
                     other => Ok(format!("[{other}: {src}]")),
                 }
             }
-            other => Ok(other.display()),
+            other => Ok(other.text()),
         }
     }
 }
 
 fn arg_str(args: &[Value], i: usize) -> String {
-    args.get(i).map(|v| v.display()).unwrap_or_default()
+    args.get(i).map(Value::text).unwrap_or_default()
 }

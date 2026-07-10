@@ -20,9 +20,7 @@
 //! The value model is identical to `json::parse`, so `source yaml`/`source json`
 //! feed the same config overlay and `decode`/typed access behave the same.
 
-use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::rc::Rc;
 
 use crate::value::Value;
 
@@ -178,7 +176,8 @@ fn parse_mapping(lines: &[Line], mut i: usize, indent: usize) -> Result<(Value, 
         };
         map.insert(key, val);
     }
-    Ok((Value::Dict(Rc::new(RefCell::new(map))), i))
+    let value = Value::try_dict(map).map_err(|error| format!("yaml: {error}"))?;
+    Ok((value, i))
 }
 
 fn parse_sequence(lines: &[Line], mut i: usize, indent: usize) -> Result<(Value, usize), String> {
@@ -393,9 +392,10 @@ fn scalar(s: &str) -> Value {
         _ => {}
     }
     if is_int(t) {
-        if let Ok(n) = t.parse::<i64>() {
-            return Value::Int(n);
+        if let Ok(value) = Value::parse_integer(t) {
+            return value;
         }
+        return Value::str(t.to_string());
     }
     if is_float(t) {
         if let Ok(f) = t.parse::<f64>() {
@@ -529,7 +529,7 @@ impl Flow {
         self.ws();
         if self.peek() == Some('}') {
             self.i += 1;
-            return Ok(Value::Dict(Rc::new(RefCell::new(m))));
+            return Value::try_dict(m).map_err(|error| format!("yaml: {error}"));
         }
         loop {
             self.ws();
@@ -551,12 +551,12 @@ impl Flow {
                     self.ws();
                     if self.peek() == Some('}') {
                         self.i += 1;
-                        return Ok(Value::Dict(Rc::new(RefCell::new(m))));
+                        return Value::try_dict(m).map_err(|error| format!("yaml: {error}"));
                     }
                 }
                 Some('}') => {
                     self.i += 1;
-                    return Ok(Value::Dict(Rc::new(RefCell::new(m))));
+                    return Value::try_dict(m).map_err(|error| format!("yaml: {error}"));
                 }
                 other => {
                     return Err(format!(
@@ -615,7 +615,13 @@ mod tests {
 
     fn dict(v: &Value) -> BTreeMap<String, Value> {
         match v {
-            Value::Dict(d) => d.borrow().clone(),
+            Value::Dict(d) => d
+                .borrow()
+                .string_entries()
+                .unwrap()
+                .into_iter()
+                .map(|(key, value)| (key.to_string(), value.clone()))
+                .collect(),
             _ => panic!("not a dict: {}", v.display()),
         }
     }

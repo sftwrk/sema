@@ -4,15 +4,19 @@
 //! (log/path/sql/db/clock/csv/json + the effect roots). Namespace roots resolve
 //! to `Value::Module`; their members arrive here as `Value::Builtin("ns.op")`.
 
-use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
+use num_bigint::BigInt;
+use num_rational::BigRational;
+use num_traits::{FromPrimitive, One, Signed, ToPrimitive, Zero};
 use sema_core::span::Span;
 
+use crate::dict::{DictKey, DictVal};
 use crate::errors::ExecResult;
 use crate::interp::{Ctx, Interp};
 use crate::json;
+use crate::tensor::{MAX_TENSOR_ELEMENTS, MAX_TENSOR_RANK, MAX_TENSOR_REDUCTION_WORK};
 use crate::util;
 use crate::value::*;
 
@@ -57,6 +61,11 @@ const BUILTINS: &[&str] = &[
     "tokens",
     "words",
     "int",
+    "Int",
+    "ZZ",
+    "QQ",
+    "Rational",
+    "rational",
     "i64",
     "i32",
     "f32",
@@ -191,73 +200,87 @@ pub fn call_builtin(
                 "len() takes exactly one argument (0 given)",
             ),
         },
-        "abs" => Ok(num1(&args, |x| x.abs(), |i| i.abs())),
+        "abs" => match args.first() {
+            Some(Value::Int(value)) => match value.checked_abs() {
+                Some(value) => Ok(Value::Int(value)),
+                None => Ok(Value::integer(BigInt::from(*value).abs())
+                    .expect("i64 absolute value fits the exact-integer ceiling")),
+            },
+            Some(Value::BigInt(value)) => match Value::integer(value.abs()) {
+                Ok(value) => Ok(value),
+                Err(error) => interp.err_at(ctx, span, "ResourceLimit", &error.to_string()),
+            },
+            Some(Value::Rational(value)) => match Value::rational_value(value.abs()) {
+                Ok(value) => Ok(value),
+                Err(error) => interp.err_at(ctx, span, "ResourceLimit", &error.to_string()),
+            },
+            Some(Value::Float(value)) => Ok(Value::Float(value.abs())),
+            Some(value) => interp.err_at(
+                ctx,
+                span,
+                "TypeError",
+                &format!("abs expects a number, got {}", value.type_name()),
+            ),
+            None => interp.err_at(ctx, span, "TypeError", "abs expects one argument"),
+        },
         "min" => min_max(interp, ctx, &args, span, false),
         "max" => min_max(interp, ctx, &args, span, true),
-        "max_abs" => Ok(Value::Float(
-            args.iter()
-                .filter_map(|v| v.as_f64())
-                .map(f64::abs)
-                .fold(0.0, f64::max),
-        )),
-        "clamp" => {
-            let x = args.first().and_then(|v| v.as_f64()).unwrap_or(0.0);
-            let lo = args.get(1).and_then(|v| v.as_f64()).unwrap_or(0.0);
-            let hi = args.get(2).and_then(|v| v.as_f64()).unwrap_or(1.0);
-            Ok(Value::Float(x.clamp(lo, hi)))
-        }
-        "sum" => {
-            let items = as_list(args.first());
-            let mut acc = 0.0;
-            let mut is_float = false;
-            for v in &items {
-                if matches!(v, Value::Float(_)) {
-                    is_float = true;
-                }
-                acc += v.as_f64().unwrap_or(0.0);
-            }
-            Ok(if is_float {
-                Value::Float(acc)
-            } else {
-                Value::Int(acc as i64)
-            })
-        }
+        "max_abs" => max_abs_values(interp, ctx, &args, &kwargs, span),
+        "clamp" => clamp_value(interp, ctx, &args, &kwargs, span),
+        "sum" => sum_builtin(interp, ctx, &args, &kwargs, span),
         "range" => {
             let (lo, hi) = match args.len() {
                 0 => (0, 0),
-                1 => (0, args[0].as_f64().unwrap_or(0.0) as i64),
-                _ => (
-                    args[0].as_f64().unwrap_or(0.0) as i64,
-                    args[1].as_f64().unwrap_or(0.0) as i64,
-                ),
+                1 => match args[0].as_i64_exact() {
+                    Some(value) => (0, value),
+                    None => {
+                        return interp.err_at(ctx, span, "ValueError", "range bound must fit i64")
+                    }
+                },
+                _ => match (args[0].as_i64_exact(), args[1].as_i64_exact()) {
+                    (Some(left), Some(right)) => (left, right),
+                    _ => {
+                        return interp.err_at(ctx, span, "ValueError", "range bounds must fit i64")
+                    }
+                },
             };
+            if hi > lo && hi.saturating_sub(lo) as u64 > 1_000_000 {
+                return interp.err_at(
+                    ctx,
+                    span,
+                    "ResourceLimit",
+                    "range exceeds the 1000000-item materialization limit",
+                );
+            }
             Ok(Value::list((lo..hi).map(Value::Int).collect()))
         }
-        "round" => Ok(Value::Int(
-            args.first().and_then(|v| v.as_f64()).unwrap_or(0.0).round() as i64,
-        )),
-        // Stable non-negative content hash of a value's text (fnv1a) — for cache
-        // keys, bucketing, filenames. Deterministic across runs.
+        "round" => call_integer_round(interp, ctx, "round", &args, kwargs.len(), span),
+        // Stable non-negative hash under the same identity relation dictionaries use.
         "hash" => {
-            let s = args.first().map(|v| v.display()).unwrap_or_default();
-            Ok(Value::Int((crate::util::fnv1a(s.as_bytes()) >> 1) as i64))
+            if args.len() != 1 || !kwargs.is_empty() {
+                return interp.err_at(
+                    ctx,
+                    span,
+                    "TypeError",
+                    "hash() expects exactly one positional argument and no keyword arguments",
+                );
+            }
+            let hash = match DictKey::stable_hash_value(&args[0]) {
+                Ok(hash) => hash,
+                Err(error) => return interp.dict_key_error(ctx, span, error),
+            };
+            Ok(Value::Int((hash >> 1) as i64))
         }
-        "floor" => Ok(Value::Int(
-            args.first().and_then(|v| v.as_f64()).unwrap_or(0.0).floor() as i64,
-        )),
-        "ceil" => Ok(Value::Int(
-            args.first().and_then(|v| v.as_f64()).unwrap_or(0.0).ceil() as i64,
-        )),
+        "floor" => call_integer_round(interp, ctx, "floor", &args, kwargs.len(), span),
+        "ceil" => call_integer_round(interp, ctx, "ceil", &args, kwargs.len(), span),
         "sorted" => {
             let mut items = as_list(args.first());
             match classify_order(&items) {
                 Ok(OrdKind::Text) => items.sort_by(|a, b| str_ref(a).cmp(&str_ref(b))),
-                Ok(_) => items.sort_by(|a, b| {
-                    a.as_f64()
-                        .unwrap_or(0.0)
-                        .partial_cmp(&b.as_f64().unwrap_or(0.0))
-                        .unwrap_or(std::cmp::Ordering::Equal)
-                }),
+                Ok(OrdKind::Bool) => items.sort_by_key(Value::truthy),
+                Ok(_) => {
+                    items.sort_by(|a, b| a.numeric_cmp(b).unwrap_or(std::cmp::Ordering::Equal))
+                }
                 Err((x, y)) => {
                     return interp.err_at(
                         ctx,
@@ -304,7 +327,7 @@ pub fn call_builtin(
         "tokens" => {
             // Token *count* (matches the `.tokens` attribute and `tokens(x) <= N`
             // budget checks across the corpus), a ~4-chars-per-token estimate.
-            let s = args.first().map(|v| v.display()).unwrap_or_default();
+            let s = args.first().map(Value::text).unwrap_or_default();
             Ok(Value::Int((s.len() as i64) / 4 + 1))
         }
         "enumerate" => {
@@ -363,70 +386,149 @@ pub fn call_builtin(
         "compile" => interp.compile_staged(ctx, args, kwargs, span),
         // Native tensors (§5.32).
         "tensor" => {
-            match crate::tensor::from_value(&args.first().cloned().unwrap_or(Value::None)) {
-                Some(t) => Ok(t),
-                None => interp.err_at(
+            if !kwargs.is_empty() || args.len() != 1 {
+                return interp.err_at(
                     ctx,
                     span,
-                    "ShapeError",
-                    "tensor(...) expects a rectangular nested list of numbers",
-                ),
+                    "TypeError",
+                    &format!(
+                        "tensor expects exactly one positional argument, got {}",
+                        args.len()
+                    ),
+                );
+            }
+            match crate::tensor::from_value(&args[0]) {
+                Ok(tensor) => Ok(tensor),
+                Err(crate::tensor::TensorBuildError::Shape(error)) => {
+                    interp.err_at(ctx, span, "ShapeError", &error)
+                }
+                Err(crate::tensor::TensorBuildError::Resource(error)) => {
+                    interp.err_at(ctx, span, "ResourceLimit", &error)
+                }
+                Err(crate::tensor::TensorBuildError::Overflow(error)) => {
+                    interp.err_at(ctx, span, "OverflowError", &error)
+                }
             }
         }
-        "matmul" => interp.tensor_matmul(
-            ctx,
-            &args.first().cloned().unwrap_or(Value::None),
-            &args.get(1).cloned().unwrap_or(Value::None),
-            span,
-        ),
+        "matmul" => {
+            if !kwargs.is_empty() || args.len() != 2 {
+                return interp.err_at(
+                    ctx,
+                    span,
+                    "TypeError",
+                    &format!(
+                        "matmul expects exactly two positional arguments, got {}",
+                        args.len()
+                    ),
+                );
+            }
+            interp.tensor_matmul(ctx, &args[0], &args[1], span)
+        }
         "dot" => {
-            let a = crate::tensor::as_tensor(&args.first().cloned().unwrap_or(Value::None));
-            let b = crate::tensor::as_tensor(&args.get(1).cloned().unwrap_or(Value::None));
-            match (a, b) {
-                (Some(a), Some(b)) if a.data.len() == b.data.len() => Ok(Value::Float(
-                    a.data.iter().zip(b.data.iter()).map(|(x, y)| x * y).sum(),
-                )),
-                _ => interp.err_at(
+            if !kwargs.is_empty() || args.len() != 2 {
+                return interp.err_at(
+                    ctx,
+                    span,
+                    "TypeError",
+                    &format!(
+                        "dot expects exactly two positional arguments, got {}",
+                        args.len()
+                    ),
+                );
+            }
+            let a = match crate::tensor::coerce_tensor(&args[0]) {
+                Ok(tensor) => tensor,
+                Err(error) => return interp.tensor_build_error(ctx, span, error),
+            };
+            let b = match crate::tensor::coerce_tensor(&args[1]) {
+                Ok(tensor) => tensor,
+                Err(error) => return interp.tensor_build_error(ctx, span, error),
+            };
+            if a.shape.len() == 1 && a.shape == b.shape {
+                if a.data.len() > MAX_TENSOR_REDUCTION_WORK {
+                    return interp.err_at(
+                        ctx,
+                        span,
+                        "ResourceLimit",
+                        &format!(
+                            "dot() requires {} reductions, exceeding the {MAX_TENSOR_REDUCTION_WORK}-operation limit",
+                            a.data.len()
+                        ),
+                    );
+                }
+                let sum = match crate::tensor::checked_dot_sum(
+                    &a.data,
+                    &b.data,
+                    a.data.len(),
+                    |index| index,
+                    |index| index,
+                ) {
+                    Ok(value) => value,
+                    Err(error) => {
+                        let (kind, message) = crate::tensor::tensor_op_error_parts(error);
+                        return interp.err_at(ctx, span, kind, &format!("dot() {message}"));
+                    }
+                };
+                Ok(Value::Float(sum))
+            } else {
+                interp.err_at(
                     ctx,
                     span,
                     "ShapeError",
                     "dot() needs two equal-length vectors",
-                ),
+                )
             }
         }
-        "zeros" => Ok(fill_tensor(&args, 0.0)),
-        "ones" => Ok(fill_tensor(&args, 1.0)),
-        "eye" => {
-            let n = args.first().and_then(|v| v.as_f64()).unwrap_or(0.0) as usize;
-            let mut data = vec![0.0; n * n];
-            for i in 0..n {
-                data[i * n + i] = 1.0;
+        "zeros" => fill_tensor(interp, ctx, &args, &kwargs, 0.0, span),
+        "ones" => fill_tensor(interp, ctx, &args, &kwargs, 1.0, span),
+        "eye" => eye_tensor(interp, ctx, &args, &kwargs, span),
+        "arange" => arange_tensor(interp, ctx, &args, &kwargs, span),
+        "shape" => {
+            if !kwargs.is_empty() || args.len() != 1 {
+                return interp.err_at(
+                    ctx,
+                    span,
+                    "TypeError",
+                    &format!(
+                        "shape expects exactly one positional argument, got {}",
+                        args.len()
+                    ),
+                );
             }
-            Ok(crate::tensor::tensor(vec![n, n], data))
-        }
-        "arange" => {
-            let n = args.first().and_then(|v| v.as_f64()).unwrap_or(0.0) as i64;
-            Ok(crate::tensor::tensor(
-                vec![n.max(0) as usize],
-                (0..n).map(|i| i as f64).collect(),
+            let shape = match &args[0] {
+                Value::Int(_)
+                | Value::BigInt(_)
+                | Value::Rational(_)
+                | Value::Float(_)
+                | Value::Sim(_) => Vec::new(),
+                value => match crate::tensor::coerce_tensor(value) {
+                    Ok(tensor) => tensor.shape.clone(),
+                    Err(error) => return interp.tensor_build_error(ctx, span, error),
+                },
+            };
+            Ok(Value::list(
+                shape
+                    .into_iter()
+                    .map(|dimension| {
+                        Value::integer(BigInt::from(dimension))
+                            .expect("bounded tensor dimensions fit the exact integer domain")
+                    })
+                    .collect(),
             ))
         }
-        "shape" => match crate::tensor::as_tensor(&args.first().cloned().unwrap_or(Value::None)) {
-            Some(t) => Ok(Value::list(
-                t.shape.iter().map(|d| Value::Int(*d as i64)).collect(),
-            )),
-            None => Ok(Value::list(Vec::new())),
-        },
         "embed" => {
-            let s = args.first().map(|v| v.display()).unwrap_or_default();
+            let s = args.first().map(Value::text).unwrap_or_default();
             let v = interp.embed_seam(&s);
             let n = v.len();
-            Ok(crate::tensor::tensor(vec![n], v))
+            match crate::tensor::try_tensor(vec![n], v) {
+                Ok(value) => Ok(value),
+                Err(error) => interp.tensor_build_error(ctx, span, error),
+            }
         }
         // Native speech-to-text (candle Whisper) when [models] stt is configured
         // (§5.43). Falls back to a typed error so callers can use the SDK path.
         "transcribe" => {
-            let path = args.first().map(|v| v.display()).unwrap_or_default();
+            let path = args.first().map(Value::text).unwrap_or_default();
             match interp.transcribe_seam(&path) {
                 Some(text) => Ok(Value::str(text)),
                 None => interp.err_at(ctx, span, "SttError", "no native STT model configured ([models] stt) — use the SDK python path or set sema.toml"),
@@ -436,16 +538,29 @@ pub fn call_builtin(
         // the list of segments — a long recording transcribes progressively.
         "transcribe_stream" => {
             use std::io::Write;
-            let path = args.first().map(|v| v.display()).unwrap_or_default();
+            let path = args.first().map(Value::text).unwrap_or_default();
             let mut segs: Vec<Value> = Vec::new();
+            let debug = interp.debug_protocol_active();
+            let mut streamed = String::new();
             let full = interp.transcribe_stream_seam(&path, |seg| {
-                print!("{seg} ");
-                let _ = std::io::stdout().flush();
+                if debug {
+                    streamed.push_str(seg);
+                    streamed.push(' ');
+                } else {
+                    print!("{seg} ");
+                    let _ = std::io::stdout().flush();
+                }
                 segs.push(Value::str(seg.to_string()));
             });
+            if debug && !streamed.is_empty() {
+                streamed.push('\n');
+                interp.dbg_output("stdout", &streamed);
+            }
             match full {
                 Some(_) => {
-                    println!();
+                    if !debug {
+                        println!();
+                    }
                     Ok(Value::list(segs))
                 }
                 None => interp.err_at(
@@ -461,7 +576,7 @@ pub fn call_builtin(
         // whole completion; `generate_stream` streams it (§5.25) — printing each
         // piece live and returning the list of streamed chunks.
         "generate" => {
-            let prompt = args.first().map(|v| v.display()).unwrap_or_default();
+            let prompt = args.first().map(Value::text).unwrap_or_default();
             let max = args
                 .get(1)
                 .and_then(|v| v.as_f64())
@@ -479,8 +594,8 @@ pub fn call_builtin(
         // resources, distributed + order-preserving, managed automatically.
         "generate_batch" => {
             let prompts: Vec<String> = match args.first() {
-                Some(Value::List(l)) => l.borrow().iter().map(|v| v.display()).collect(),
-                Some(v) => vec![v.display()],
+                Some(Value::List(l)) => l.borrow().iter().map(Value::text).collect(),
+                Some(v) => vec![v.text()],
                 None => Vec::new(),
             };
             let max = args
@@ -493,24 +608,35 @@ pub fn call_builtin(
         }
         "generate_stream" => {
             use std::io::Write;
-            let prompt = args.first().map(|v| v.display()).unwrap_or_default();
+            let prompt = args.first().map(Value::text).unwrap_or_default();
             let max = args
                 .get(1)
                 .and_then(|v| v.as_f64())
                 .map(|x| x as usize)
                 .unwrap_or(128);
             let mut chunks: Vec<Value> = Vec::new();
+            let debug = interp.debug_protocol_active();
+            let mut streamed = String::new();
             interp.agent_generate_stream(
                 &prompt,
                 max,
                 || mock_completion(&prompt),
                 |piece| {
-                    print!("{piece}");
-                    let _ = std::io::stdout().flush();
+                    if debug {
+                        streamed.push_str(piece);
+                    } else {
+                        print!("{piece}");
+                        let _ = std::io::stdout().flush();
+                    }
                     chunks.push(Value::str(piece.to_string()));
                 },
             );
-            println!();
+            if debug {
+                streamed.push('\n');
+                interp.dbg_output("stdout", &streamed);
+            } else {
+                println!();
+            }
             Ok(Value::list(chunks))
         }
         // `call(fn, args)` — invoke a callable with a list of positional args
@@ -546,8 +672,8 @@ pub fn call_builtin(
         }
         // Native VQA (candle moondream) when [models] vqa is set (§5.43).
         "vqa" => {
-            let path = args.first().map(|v| v.display()).unwrap_or_default();
-            let q = args.get(1).map(|v| v.display()).unwrap_or_default();
+            let path = args.first().map(Value::text).unwrap_or_default();
+            let q = args.get(1).map(Value::text).unwrap_or_default();
             match interp.vqa_seam(&path, &q) {
                 Some(text) => Ok(Value::str(text)),
                 None => interp.err_at(ctx, span, "VqaError", "no native VQA model configured ([models] vqa) — use the SDK python path or set sema.toml"),
@@ -555,7 +681,7 @@ pub fn call_builtin(
         }
         // Native OCR (candle TrOCR) when [models] ocr is set (§5.43).
         "ocr" => {
-            let path = args.first().map(|v| v.display()).unwrap_or_default();
+            let path = args.first().map(Value::text).unwrap_or_default();
             match interp.ocr_seam(&path) {
                 Some(text) => Ok(Value::str(text)),
                 None => interp.err_at(ctx, span, "OcrError", "no native OCR model configured ([models] ocr) — use the SDK python path or set sema.toml"),
@@ -563,27 +689,22 @@ pub fn call_builtin(
         }
         // Native image captioning (candle BLIP) when [models] vision is set (§5.43).
         "caption" => {
-            let path = args.first().map(|v| v.display()).unwrap_or_default();
+            let path = args.first().map(Value::text).unwrap_or_default();
             match interp.caption_seam(&path) {
                 Some(text) => Ok(Value::str(text)),
                 None => interp.err_at(ctx, span, "VisionError", "no native vision model configured ([models] vision) — use the SDK python path or set sema.toml"),
             }
         }
-        "mean" => {
-            let d = tensor_data(args.first());
-            Ok(Value::Float(if d.is_empty() {
-                0.0
-            } else {
-                d.iter().sum::<f64>() / d.len() as f64
-            }))
-        }
+        "mean" => mean_builtin(interp, ctx, &args, &kwargs, span),
         "print" => {
             let parts: Vec<String> = args.iter().map(|v| v.display()).collect();
-            println!("{}", parts.join(" "));
-            interp.journal.record(
-                "print",
-                &[("text", parts.join(" ").chars().take(200).collect())],
-            );
+            let text = parts.join(" ");
+            if !interp.dbg_output("stdout", &format!("{text}\n")) {
+                println!("{text}");
+            }
+            interp
+                .journal
+                .record("print", &[("text", text.chars().take(200).collect())]);
             Ok(Value::None)
         }
         "list" => Ok(Value::list(as_list(args.first()))),
@@ -597,61 +718,119 @@ pub fn call_builtin(
             Ok(Value::list(out))
         }
         "dict" => {
+            if args.len() > 1 || !kwargs.is_empty() {
+                return interp.err_at(
+                    ctx,
+                    span,
+                    "TypeError",
+                    "dict() expects at most one positional argument and no keyword arguments",
+                );
+            }
             // dict([(k, v), ...]) or dict() -> empty.
-            let mut map = BTreeMap::new();
+            let mut map = DictVal::new();
             for pair in as_list(args.first()) {
-                if let Value::Tuple(kv) = &pair {
-                    if kv.len() == 2 {
-                        map.insert(kv[0].display(), kv[1].clone());
-                    }
+                let Value::Tuple(kv) = &pair else {
+                    return interp.err_at(ctx, span, "TypeError", "dict entries must be pairs");
+                };
+                if kv.len() != 2 {
+                    return interp.err_at(ctx, span, "TypeError", "dict entries must be pairs");
+                }
+                if let Err(error) = map.try_insert(kv[0].clone(), kv[1].clone()) {
+                    return interp.dict_key_error(ctx, span, error);
                 }
             }
-            Ok(Value::Dict(Rc::new(RefCell::new(map))))
+            Ok(Value::Dict(Rc::new(std::cell::RefCell::new(map))))
         }
-        "int" | "i64" | "u64" => Ok(Value::Int(cast_int(args.first()))),
-        "f64" | "float" => Ok(Value::Float(cast_float(args.first()))),
+        "int" | "Int" | "ZZ" => match cast_integer(args.first())
+            .and_then(|value| Value::integer(value).map_err(|error| error.to_string()))
+        {
+            Ok(value) => Ok(value),
+            Err(error) => interp.err_at(ctx, span, "ValueError", &error),
+        },
+        "QQ" | "Rational" | "rational" => {
+            if !kwargs.is_empty() || !matches!(args.len(), 1 | 2) {
+                return interp.err_at(
+                    ctx,
+                    span,
+                    "TypeError",
+                    &format!(
+                        "{name} expects one numeric value or two positional integer arguments"
+                    ),
+                );
+            }
+            if args.len() == 1 {
+                let rational = match &args[0] {
+                    Value::Int(value) => BigRational::from_integer(BigInt::from(*value)),
+                    Value::BigInt(value) => BigRational::from_integer((**value).clone()),
+                    Value::Rational(value) => (**value).clone(),
+                    Value::Float(value) | Value::Sim(value) if value.is_finite() => {
+                        BigRational::from_float(*value)
+                            .expect("finite IEEE-754 values have an exact binary rational")
+                    }
+                    Value::Float(_) | Value::Sim(_) => {
+                        return interp.err_at(
+                            ctx,
+                            span,
+                            "DomainError",
+                            "cannot convert a non-finite value to rational",
+                        )
+                    }
+                    value => {
+                        return interp.err_at(
+                            ctx,
+                            span,
+                            "TypeError",
+                            &format!("cannot convert {} to rational", value.type_name()),
+                        )
+                    }
+                };
+                return match Value::rational_value(rational) {
+                    Ok(value) => Ok(value),
+                    Err(error) => interp.err_at(ctx, span, "ResourceLimit", &error.to_string()),
+                };
+            }
+            let Some(numerator) = args[0].as_bigint() else {
+                return interp.err_at(ctx, span, "TypeError", "rational numerator must be int");
+            };
+            let Some(denominator) = args[1].as_bigint() else {
+                return interp.err_at(ctx, span, "TypeError", "rational denominator must be int");
+            };
+            match Value::rational(numerator, denominator) {
+                Ok(value) => Ok(value),
+                Err(RationalError::DivisionByZero) => interp.err_at(
+                    ctx,
+                    span,
+                    "DivisionByZero",
+                    "rational denominator cannot be zero",
+                ),
+                Err(error) => interp.err_at(ctx, span, "ResourceLimit", &error.to_string()),
+            }
+        }
         // Reduced-precision float widths (§3.1): round through the real format so
         // the width is observable (f16(0.1) != 0.1, f8 saturates at ±448).
-        "f32" => Ok(Value::Float(crate::numfmt::to_f32(cast_float(
-            args.first(),
-        )))),
-        "f16" => Ok(Value::Float(crate::numfmt::to_f16(cast_float(
-            args.first(),
-        )))),
-        "bf16" => Ok(Value::Float(crate::numfmt::to_bf16(cast_float(
-            args.first(),
-        )))),
-        "f8" => Ok(Value::Float(crate::numfmt::to_f8_e4m3(cast_float(
-            args.first(),
-        )))),
+        "f64" | "float" | "f32" | "f16" | "bf16" | "f8" => {
+            call_float_cast(interp, ctx, name, args.first(), span)
+        }
         // Sized integer widths (§3.1): two's-complement wrap, like `as iN`/`as uN`
         // (i8(200) == -56, u8(300) == 44).
-        "i8" => Ok(Value::Int(crate::numfmt::wrap_signed(
-            cast_int(args.first()),
-            8,
-        ))),
-        "i16" => Ok(Value::Int(crate::numfmt::wrap_signed(
-            cast_int(args.first()),
-            16,
-        ))),
-        "i32" => Ok(Value::Int(crate::numfmt::wrap_signed(
-            cast_int(args.first()),
-            32,
-        ))),
-        "u8" => Ok(Value::Int(crate::numfmt::wrap_unsigned(
-            cast_int(args.first()),
-            8,
-        ))),
-        "u16" => Ok(Value::Int(crate::numfmt::wrap_unsigned(
-            cast_int(args.first()),
-            16,
-        ))),
-        "u32" => Ok(Value::Int(crate::numfmt::wrap_unsigned(
-            cast_int(args.first()),
-            32,
-        ))),
+        "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64" => {
+            let (signed, bits) = match name {
+                "i8" => (true, 8),
+                "i16" => (true, 16),
+                "i32" => (true, 32),
+                "i64" => (true, 64),
+                "u8" => (false, 8),
+                "u16" => (false, 16),
+                "u32" => (false, 32),
+                _ => (false, 64),
+            };
+            match cast_integer(args.first()) {
+                Ok(value) => Ok(narrow_integer(value, bits, signed)),
+                Err(error) => interp.err_at(ctx, span, "ValueError", &error),
+            }
+        }
         "str" => Ok(Value::str(
-            args.first().map(|v| v.display()).unwrap_or_default(),
+            args.first().map(Value::text).unwrap_or_default(),
         )),
         "bool" => Ok(Value::Bool(
             args.first().map(|v| v.truthy()).unwrap_or(false),
@@ -669,7 +848,7 @@ pub fn call_builtin(
             .unwrap_or(Value::None)),
         "flag" => Ok(Value::Bool(false)),
         "file_sha256" => {
-            let p = args.first().map(|v| v.display()).unwrap_or_default();
+            let p = args.first().map(Value::text).unwrap_or_default();
             let path = interp.root.join(&p);
             let hex = match std::fs::read(&path) {
                 Ok(bytes) => util::sha256_hex(&bytes),
@@ -680,24 +859,24 @@ pub fn call_builtin(
         // Word tokenization (lowercased maximal [a-z0-9_-] runs) as a list —
         // matches Python `re.findall(r"[a-z0-9_-]+", text.lower())` for parity.
         "words" => {
-            let s = args.first().map(|v| v.display()).unwrap_or_default();
+            let s = args.first().map(Value::text).unwrap_or_default();
             Ok(Value::list(
                 util::tokens(&s).into_iter().map(Value::str).collect(),
             ))
         }
         "hash_text" => Ok(Value::str(util::hash_hex6(
-            &args.first().map(|v| v.display()).unwrap_or_default(),
+            &args.first().map(Value::text).unwrap_or_default(),
         ))),
         // Non-negative FNV-1a of the string as an int, so `hash_int(tok) % dim`
         // is a stable bucket across languages (§5.32 feature-hash embeddings).
         "hash_int" => {
-            let s = args.first().map(|v| v.display()).unwrap_or_default();
+            let s = args.first().map(Value::text).unwrap_or_default();
             Ok(Value::Int(
                 (util::fnv1a(s.as_bytes()) & (i64::MAX as u64)) as i64,
             ))
         }
         "slug" => {
-            let s = args.first().map(|v| v.display()).unwrap_or_default();
+            let s = args.first().map(Value::text).unwrap_or_default();
             Ok(Value::str(util::tokens(&s).join("-")))
         }
         // Verification / monitor DSL markers: inert typed values.
@@ -705,7 +884,7 @@ pub fn call_builtin(
         "conformal_martingale" => Ok(Value::str("conformal_martingale")),
         // Journaled action verbs.
         "alert" | "quarantine" | "publish" | "replay" | "degrade" | "sample" | "ring" => {
-            let detail = args.first().map(|v| v.display()).unwrap_or_default();
+            let detail = args.first().map(Value::text).unwrap_or_default();
             interp
                 .journal
                 .record(name, &[("detail", detail.chars().take(160).collect())]);
@@ -801,7 +980,10 @@ pub(crate) fn call_namespaced(
             for (k, v) in &kwargs {
                 fields.push_str(&format!(" {k}={}", v.repr()));
             }
-            println!("[{level}] {msg}{fields}");
+            let text = format!("[{level}] {msg}{fields}");
+            if !interp.dbg_output("stdout", &format!("{text}\n")) {
+                println!("{text}");
+            }
             interp
                 .journal
                 .record("log", &[("level", level.to_string()), ("msg", msg)]);
@@ -819,15 +1001,15 @@ pub(crate) fn call_namespaced(
         // net_op enforces the per-endpoint policy (§5.8) on the resolved URL.
         ("net", op) => interp.net_op(ctx, op, args, span),
         ("sql", "read_only") => {
-            let q = args.first().map(|v| v.display()).unwrap_or_default();
+            let q = args.first().map(Value::text).unwrap_or_default();
             let head = q.trim_start().to_lowercase();
             Ok(Value::Bool(
                 head.starts_with("select") || head.starts_with("with"),
             ))
         }
         ("sql", "has_parameter") => {
-            let q = args.first().map(|v| v.display()).unwrap_or_default();
-            let param = args.get(1).map(|v| v.display()).unwrap_or_default();
+            let q = args.first().map(Value::text).unwrap_or_default();
+            let param = args.get(1).map(Value::text).unwrap_or_default();
             Ok(Value::Bool(q.contains(&format!("{{{param}}}"))))
         }
         ("db", op) => interp.db_op(ctx, op, args, span),
@@ -907,34 +1089,105 @@ pub(crate) fn call_namespaced(
         }
         // Rust std math, elementwise over scalars and tensors (§5.32).
         ("math", func) => {
+            let scientific = math_fn(func).is_some()
+                || math_binary_fn(func).is_some()
+                || is_integer_math_fn(func)
+                || is_integer_round_fn(func);
+            if scientific && !kwargs.is_empty() {
+                return interp.err_at(
+                    ctx,
+                    span,
+                    "TypeError",
+                    &format!("math.{func} does not accept keyword arguments"),
+                );
+            }
+            if is_integer_math_fn(func) {
+                return call_integer_math(interp, ctx, func, &args, span);
+            }
+            if is_integer_round_fn(func) {
+                return call_integer_round(interp, ctx, func, &args, kwargs.len(), span);
+            }
+            if func == "log" && args.len() != 1 {
+                if args.len() == 2 {
+                    return call_binary_math(interp, ctx, func, &args, span);
+                }
+                return interp.err_at(
+                    ctx,
+                    span,
+                    "TypeError",
+                    &format!("math.log expects one or two arguments, got {}", args.len()),
+                );
+            }
+            if func != "log" && math_binary_fn(func).is_some() {
+                return call_binary_math(interp, ctx, func, &args, span);
+            }
             if let Some(f) = math_fn(func) {
+                if args.len() != 1 {
+                    return interp.err_at(
+                        ctx,
+                        span,
+                        "TypeError",
+                        &format!(
+                            "math.{func} expects exactly one argument, got {}",
+                            args.len()
+                        ),
+                    );
+                }
                 let v = args.first().cloned().unwrap_or(Value::None);
                 // Scalar domain check: a finite input yielding NaN/±inf is a
                 // domain error (sqrt of a negative, log of a non-positive, asin
                 // out of range, exp overflow). Surface it rather than propagate
                 // NaN silently (§5.40) — matching Python's math domain errors.
-                if matches!(v, Value::Int(_) | Value::Float(_)) {
+                if v.is_numeric_scalar() {
                     if let Some(x) = v.as_f64() {
                         let y = f(x);
-                        if x.is_finite() && !y.is_finite() {
+                        if (x.is_finite() && !y.is_finite()) || (!x.is_nan() && y.is_nan()) {
                             return interp.err_at(
                                 ctx,
                                 span,
-                                "ValueError",
+                                "DomainError",
                                 &format!("math domain error: math.{func}({x})"),
                             );
                         }
                         return Ok(Value::Float(y));
                     }
-                }
-                return interp.tensor_map(&v, f).ok_or(()).or_else(|_| {
-                    interp.err_at(
+                    return interp.err_at(
                         ctx,
                         span,
-                        "TypeError",
-                        &format!("math.{func} expects a number or tensor"),
-                    )
-                });
+                        "OverflowError",
+                        &format!("math.{func} operand is outside the finite f64 range"),
+                    );
+                }
+                if matches!(v, Value::Tensor(_) | Value::Embedding(_)) {
+                    let tensor = match crate::tensor::coerce_tensor(&v) {
+                        Ok(tensor) => tensor,
+                        Err(error) => return interp.tensor_build_error(ctx, span, error),
+                    };
+                    let mut output = Vec::with_capacity(tensor.data.len());
+                    for (index, input) in tensor.data.iter().copied().enumerate() {
+                        let result = f(input);
+                        if (input.is_finite() && !result.is_finite())
+                            || (!input.is_nan() && result.is_nan())
+                        {
+                            return interp.err_at(
+                                ctx,
+                                span,
+                                "DomainError",
+                                &format!(
+                                    "math domain error: math.{func} tensor element {index} ({input})"
+                                ),
+                            );
+                        }
+                        output.push(result);
+                    }
+                    return Ok(crate::tensor::tensor(tensor.shape.clone(), output));
+                }
+                return interp.err_at(
+                    ctx,
+                    span,
+                    "TypeError",
+                    &format!("math.{func} expects a number or tensor"),
+                );
             }
             match func {
                 "matmul" | "zeros" | "ones" | "eye" | "arange" | "tensor" | "dot" | "mean"
@@ -954,7 +1207,7 @@ pub(crate) fn call_namespaced(
         // Project config + smart defaults (§5.38): `config.get("section.key")`,
         // `config.model("embed")` (which model backs a capability).
         ("config", "get") => {
-            let key = args.first().map(|v| v.display()).unwrap_or_default();
+            let key = args.first().map(Value::text).unwrap_or_default();
             Ok(interp
                 .config
                 .values
@@ -963,7 +1216,7 @@ pub(crate) fn call_namespaced(
                 .unwrap_or(Value::None))
         }
         ("config", "model") => {
-            let cap = args.first().map(|v| v.display()).unwrap_or_default();
+            let cap = args.first().map(Value::text).unwrap_or_default();
             Ok(interp
                 .config
                 .models
@@ -985,7 +1238,11 @@ pub(crate) fn call_namespaced(
             // pass "0.0.0.0" to serve inside a container). A plain argument, so the
             // CALLER owns any config/env read that chose it — this native op reads
             // no env, keeping effect governance honest.
-            let host = args.get(2).map(|v| v.display()).filter(|s| !s.is_empty()).unwrap_or_else(|| "127.0.0.1".to_string());
+            let host = args
+                .get(2)
+                .map(Value::text)
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| "127.0.0.1".to_string());
             let listener = match std::net::TcpListener::bind((host.as_str(), port)) {
                 Ok(l) => l,
                 Err(e) => {
@@ -1002,11 +1259,8 @@ pub(crate) fn call_namespaced(
                 map.insert("path".into(), Value::str(path));
                 map.insert("query".into(), Value::str(query));
                 map.insert("body".into(), Value::str(body));
-                map.insert(
-                    "headers".into(),
-                    Value::Dict(Rc::new(std::cell::RefCell::new(headers))),
-                );
-                let req = Value::Dict(Rc::new(std::cell::RefCell::new(map)));
+                map.insert("headers".into(), Value::dict(headers));
+                let req = Value::dict(map);
                 let (status, content_type, extra_headers, resp_body) =
                     match interp.call_value(ctx, &handler, vec![req], Vec::new(), span) {
                         Ok(Value::Dict(d)) => {
@@ -1018,23 +1272,29 @@ pub(crate) fn call_namespaced(
                                 .unwrap_or(200);
                             let content_type = d
                                 .get("content_type")
-                                .map(|v| v.display())
+                                .map(Value::text)
                                 .unwrap_or_else(|| "application/json".to_string());
-                            let rb = d.get("body").map(|v| v.display()).unwrap_or_default();
+                            let rb = d.get("body").map(Value::text).unwrap_or_default();
                             let mut hs: Vec<(String, String)> = Vec::new();
                             if let Some(Value::Dict(h)) = d.get("headers") {
-                                for (k, v) in h.borrow().iter() {
-                                    hs.push((k.clone(), v.display()));
+                                let header_map = h.borrow();
+                                let headers =
+                                    match header_map.string_entries() {
+                                        Ok(headers) => headers,
+                                        Err(_) => return interp.err_at(
+                                            ctx,
+                                            span,
+                                            "TypeError",
+                                            "HTTP response headers require string dictionary keys",
+                                        ),
+                                    };
+                                for (k, v) in headers {
+                                    hs.push((k.to_string(), v.text()));
                                 }
                             }
                             (status, content_type, hs, rb)
                         }
-                        Ok(v) => (
-                            200u16,
-                            "application/json".to_string(),
-                            Vec::new(),
-                            v.display(),
-                        ),
+                        Ok(v) => (200u16, "application/json".to_string(), Vec::new(), v.text()),
                         Err(_) => (
                             500u16,
                             "application/json".to_string(),
@@ -1060,7 +1320,7 @@ pub(crate) fn call_namespaced(
         // IO stdlib binding (§5.32): a thin, honest surface over Rust std::fs /
         // std::io. Paths resolve relative to the project root.
         ("io", op) => {
-            let path = args.first().map(|v| v.display()).unwrap_or_default();
+            let path = args.first().map(Value::text).unwrap_or_default();
             let full = match interp.project_path(&path) {
                 Ok(path) => path,
                 Err(e) => return interp.err_at(ctx, span, "Denied", &e),
@@ -1074,7 +1334,10 @@ pub(crate) fn call_namespaced(
                     ))),
                 },
                 "write_file" | "write" => {
-                    let content = args.get(1).map(|v| v.display()).unwrap_or_default();
+                    if let Some(reason) = interp.protected_write_reason(&full) {
+                        return interp.err_at(ctx, span, "Denied", &reason);
+                    }
+                    let content = args.get(1).map(Value::text).unwrap_or_default();
                     if let Some(p) = full.parent() {
                         let _ = std::fs::create_dir_all(p);
                     }
@@ -1092,33 +1355,36 @@ pub(crate) fn call_namespaced(
                 },
                 "exists" => Ok(Value::Bool(full.exists())),
                 "print" => {
-                    print!(
-                        "{}",
-                        args.iter()
-                            .map(|v| v.display())
-                            .collect::<Vec<_>>()
-                            .join(" ")
-                    );
+                    let text = args
+                        .iter()
+                        .map(|v| v.display())
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    if !interp.dbg_output("stdout", &text) {
+                        print!("{text}");
+                    }
                     Ok(Value::None)
                 }
                 "println" | "print_line" => {
-                    println!(
-                        "{}",
-                        args.iter()
-                            .map(|v| v.display())
-                            .collect::<Vec<_>>()
-                            .join(" ")
-                    );
+                    let text = args
+                        .iter()
+                        .map(|v| v.display())
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    if !interp.dbg_output("stdout", &format!("{text}\n")) {
+                        println!("{text}");
+                    }
                     Ok(Value::None)
                 }
                 "eprint" | "error" => {
-                    eprintln!(
-                        "{}",
-                        args.iter()
-                            .map(|v| v.display())
-                            .collect::<Vec<_>>()
-                            .join(" ")
-                    );
+                    let text = args
+                        .iter()
+                        .map(|v| v.display())
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    if !interp.dbg_output("stderr", &format!("{text}\n")) {
+                        eprintln!("{text}");
+                    }
                     Ok(Value::None)
                 }
                 _ => interp.err_at(ctx, span, "NameError", &format!("unknown io.{op}")),
@@ -1128,34 +1394,53 @@ pub(crate) fn call_namespaced(
         // `clock.wall_*`/`clock.mono_ms` read the real wall clock (§3.6).
         ("clock", op) => interp.clock_op(ctx, op, span),
         ("csv", "read_rows") => {
-            let p = args.first().map(|v| v.display()).unwrap_or_default();
+            let p = args.first().map(Value::text).unwrap_or_default();
             read_csv(interp, &p)
         }
         ("json", "parse") | ("json", "read") | ("json", "items") => {
-            let p = args.first().map(|v| v.display()).unwrap_or_default();
+            let p = args.first().map(Value::text).unwrap_or_default();
             let path = match interp.project_path(&p) {
                 Ok(path) => path,
                 Err(e) => return interp.err_at(ctx, span, "Denied", &e),
             };
             match std::fs::read_to_string(&path) {
-                Ok(text) => Ok(json::parse(&text).unwrap_or(Value::None)),
-                Err(_) => Ok(Value::None),
+                Ok(text) => match json::parse(&text) {
+                    Ok(value) => Ok(value),
+                    Err(error) => interp.err_at(
+                        ctx,
+                        span,
+                        "JsonError",
+                        &format!("json {}: {error}", path.display()),
+                    ),
+                },
+                Err(error) => interp.err_at(
+                    ctx,
+                    span,
+                    "IoError",
+                    &format!("json source not readable: {} ({error})", path.display()),
+                ),
             }
         }
         // Serialize a value to a JSON string; `decode` parses a JSON string back
         // (the string counterparts of `parse`, which reads a file).
-        ("json", "stringify") | ("json", "dumps") | ("json", "encode") => Ok(Value::str(
-            json::to_json(&args.first().cloned().unwrap_or(Value::None)),
-        )),
+        ("json", "stringify") | ("json", "dumps") | ("json", "encode") => {
+            match json::try_to_json(&args.first().cloned().unwrap_or(Value::None)) {
+                Ok(encoded) => Ok(Value::str(encoded)),
+                Err(error) => interp.err_at(ctx, span, "JsonError", &error.to_string()),
+            }
+        }
         ("json", "decode") | ("json", "loads") => {
-            let s = args.first().map(|v| v.display()).unwrap_or_default();
-            Ok(json::parse(&s).unwrap_or(Value::None))
+            let s = args.first().map(Value::text).unwrap_or_default();
+            match json::parse(&s) {
+                Ok(value) => Ok(value),
+                Err(error) => interp.err_at(ctx, span, "JsonError", &format!("json: {error}")),
+            }
         }
         // YAML config surface (LANGUAGE §5.15): `parse`/`read` load a file,
         // `decode`/`loads` parse a string — same value model as `json`, so both
         // feed the config overlay identically. Malformed YAML errors loudly.
         ("yaml", "parse") | ("yaml", "read") => {
-            let p = args.first().map(|v| v.display()).unwrap_or_default();
+            let p = args.first().map(Value::text).unwrap_or_default();
             let path = match interp.project_path(&p) {
                 Ok(path) => path,
                 Err(e) => return interp.err_at(ctx, span, "Denied", &e),
@@ -1179,7 +1464,7 @@ pub(crate) fn call_namespaced(
             }
         }
         ("yaml", "decode") | ("yaml", "loads") => {
-            let s = args.first().map(|v| v.display()).unwrap_or_default();
+            let s = args.first().map(Value::text).unwrap_or_default();
             match crate::yaml::parse(&s) {
                 Ok(v) => Ok(v),
                 Err(e) => interp.err_at(ctx, span, "ConfigError", &format!("yaml: {e}")),
@@ -1443,7 +1728,7 @@ fn read_csv(interp: &Interp, rel: &str) -> ExecResult<Value> {
             let raw = cells.get(i).map(|s| s.trim()).unwrap_or("");
             map.insert(key.clone(), scalarize(raw));
         }
-        rows.push(Value::Dict(Rc::new(RefCell::new(map))));
+        rows.push(Value::dict(map));
     }
     Ok(Value::list(rows))
 }
@@ -1582,33 +1867,601 @@ fn url_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// Build a filled tensor from a shape list argument (`zeros([2,3])`).
-fn fill_tensor(args: &[Value], v: f64) -> Value {
-    let shape: Vec<usize> = match args.first() {
-        Some(Value::List(items)) => items
-            .borrow()
-            .iter()
-            .filter_map(|x| x.as_f64())
-            .map(|n| n as usize)
-            .collect(),
-        Some(other) => match other.as_f64() {
-            Some(n) => vec![n as usize],
-            None => Vec::new(),
-        },
-        None => Vec::new(),
-    };
-    let n: usize = shape
-        .iter()
-        .product::<usize>()
-        .max(if shape.is_empty() { 1 } else { 0 });
-    crate::tensor::tensor(shape, vec![v; n])
+fn max_abs_values(
+    interp: &Interp,
+    ctx: &Ctx,
+    args: &[Value],
+    kwargs: &[(String, Value)],
+    span: Span,
+) -> ExecResult<Value> {
+    if !kwargs.is_empty() || args.is_empty() {
+        return interp.err_at(
+            ctx,
+            span,
+            "TypeError",
+            "max_abs expects one or more positional numeric arguments",
+        );
+    }
+    let mut best = None;
+    let mut reduction_work = 0_usize;
+    for value in args {
+        if matches!(value, Value::Tensor(_) | Value::Embedding(_)) {
+            let tensor = match crate::tensor::coerce_tensor(value) {
+                Ok(tensor) => tensor,
+                Err(error) => return interp.tensor_build_error(ctx, span, error),
+            };
+            if tensor.data.is_empty() {
+                return interp.err_at(
+                    ctx,
+                    span,
+                    "DomainError",
+                    "max_abs is undefined for an empty tensor",
+                );
+            }
+            reduction_work = match reduction_work.checked_add(tensor.data.len()) {
+                Some(work) => work,
+                None => {
+                    return interp.err_at(
+                        ctx,
+                        span,
+                        "ResourceLimit",
+                        "max_abs reduction work overflows usize",
+                    )
+                }
+            };
+            if reduction_work > MAX_TENSOR_REDUCTION_WORK {
+                return interp.err_at(
+                    ctx,
+                    span,
+                    "ResourceLimit",
+                    &format!(
+                        "max_abs requires {reduction_work} reductions, exceeding the {MAX_TENSOR_REDUCTION_WORK}-operation limit",
+                    ),
+                );
+            }
+            for (index, value) in tensor.data.iter().copied().enumerate() {
+                if value.is_nan() {
+                    return interp.err_at(
+                        ctx,
+                        span,
+                        "DomainError",
+                        &format!("max_abs cannot order NaN at tensor element {index}"),
+                    );
+                }
+                update_max_abs(&mut best, Value::Float(value.abs()));
+            }
+            continue;
+        }
+        let absolute: Result<Value, String> = match value {
+            Value::Int(value) => {
+                Value::integer(BigInt::from(*value).abs()).map_err(|error| error.to_string())
+            }
+            Value::BigInt(value) => Value::integer(value.abs()).map_err(|error| error.to_string()),
+            Value::Rational(value) => {
+                Value::rational_value(value.abs()).map_err(|error| error.to_string())
+            }
+            Value::Float(value) | Value::Sim(value) => Ok(Value::Float(value.abs())),
+            other => {
+                return interp.err_at(
+                    ctx,
+                    span,
+                    "TypeError",
+                    &format!("max_abs expects numbers, got {}", other.type_name()),
+                )
+            }
+        };
+        let absolute = match absolute {
+            Ok(value) => value,
+            Err(error) => return interp.err_at(ctx, span, "ResourceLimit", &error.to_string()),
+        };
+        if absolute.numeric_cmp(&absolute).is_none() {
+            return interp.err_at(ctx, span, "DomainError", "max_abs cannot order NaN");
+        }
+        update_max_abs(&mut best, absolute);
+    }
+    Ok(best.expect("non-empty max_abs arguments have a result"))
 }
 
-/// Flatten a tensor / vector-ish value to its element data (for reductions).
-fn tensor_data(v: Option<&Value>) -> Vec<f64> {
-    match v.and_then(crate::tensor::as_tensor) {
-        Some(t) => t.data.clone(),
-        None => as_list(v).iter().filter_map(|x| x.as_f64()).collect(),
+fn update_max_abs(best: &mut Option<Value>, candidate: Value) {
+    if best.as_ref().map_or(true, |current| {
+        candidate.numeric_cmp(current).is_some_and(|order| {
+            order.is_gt()
+                || order.is_eq() && numeric_domain_rank(&candidate) > numeric_domain_rank(current)
+        })
+    }) {
+        *best = Some(candidate);
+    }
+}
+
+fn numeric_domain_rank(value: &Value) -> u8 {
+    match value {
+        Value::Int(_) => 1,
+        Value::BigInt(_) => 2,
+        Value::Rational(_) => 3,
+        Value::Float(_) | Value::Sim(_) => 4,
+        _ => 0,
+    }
+}
+
+fn clamp_value(
+    interp: &Interp,
+    ctx: &Ctx,
+    args: &[Value],
+    kwargs: &[(String, Value)],
+    span: Span,
+) -> ExecResult<Value> {
+    if !kwargs.is_empty() || args.len() != 3 {
+        return interp.err_at(
+            ctx,
+            span,
+            "TypeError",
+            &format!(
+                "clamp expects exactly three positional arguments, got {}",
+                args.len()
+            ),
+        );
+    }
+    let [value, lower, upper] = args else {
+        unreachable!("clamp arity was validated")
+    };
+    if matches!(value, Value::Tensor(_) | Value::Embedding(_)) {
+        if !lower.is_numeric_scalar() || !upper.is_numeric_scalar() {
+            return interp.err_at(
+                ctx,
+                span,
+                "TypeError",
+                "clamp tensor bounds must be numeric scalars",
+            );
+        }
+        let Some(bounds) = lower.numeric_cmp(upper) else {
+            return interp.err_at(ctx, span, "DomainError", "clamp bounds cannot be NaN");
+        };
+        if bounds.is_gt() {
+            return interp.err_at(
+                ctx,
+                span,
+                "DomainError",
+                "clamp lower bound exceeds upper bound",
+            );
+        }
+        let (Some(lower), Some(upper)) = (lower.as_f64(), upper.as_f64()) else {
+            return interp.err_at(
+                ctx,
+                span,
+                "OverflowError",
+                "clamp tensor bounds are outside the finite f64 range",
+            );
+        };
+        if !lower.is_finite() || !upper.is_finite() {
+            return interp.err_at(
+                ctx,
+                span,
+                "OverflowError",
+                "clamp tensor bounds are outside the finite f64 range",
+            );
+        }
+        let tensor = match crate::tensor::coerce_tensor(value) {
+            Ok(tensor) => tensor,
+            Err(error) => return interp.tensor_build_error(ctx, span, error),
+        };
+        return Ok(crate::tensor::tensor(
+            tensor.shape.clone(),
+            tensor
+                .data
+                .iter()
+                .map(|value| {
+                    if value.is_nan() {
+                        *value
+                    } else {
+                        value.max(lower).min(upper)
+                    }
+                })
+                .collect(),
+        ));
+    }
+    let Some(bounds) = lower.numeric_cmp(upper) else {
+        let error = if lower.is_numeric_scalar() && upper.is_numeric_scalar() {
+            "DomainError"
+        } else {
+            "TypeError"
+        };
+        return interp.err_at(ctx, span, error, "clamp expects ordered numeric bounds");
+    };
+    if bounds.is_gt() {
+        return interp.err_at(
+            ctx,
+            span,
+            "DomainError",
+            "clamp lower bound exceeds upper bound",
+        );
+    }
+    if matches!(value, Value::Float(value) | Value::Sim(value) if value.is_nan()) {
+        return Ok(value.clone());
+    }
+    let Some(lower_order) = value.numeric_cmp(lower) else {
+        return interp.err_at(ctx, span, "TypeError", "clamp expects numeric values");
+    };
+    let Some(upper_order) = value.numeric_cmp(upper) else {
+        return interp.err_at(ctx, span, "TypeError", "clamp expects numeric values");
+    };
+    Ok(if lower_order.is_lt() {
+        lower.clone()
+    } else if upper_order.is_gt() {
+        upper.clone()
+    } else {
+        value.clone()
+    })
+}
+
+fn iterable_values(value: &Value, name: &str) -> Result<Vec<Value>, String> {
+    match value {
+        Value::List(values) => Ok(values.borrow().clone()),
+        Value::Tuple(values) => Ok(values.to_vec()),
+        Value::Tensor(values) => Ok(values.data.iter().copied().map(Value::Float).collect()),
+        Value::Embedding(values) => Ok(values.iter().copied().map(Value::Float).collect()),
+        other => Err(format!(
+            "{name} expects an iterable, got {}",
+            other.type_name()
+        )),
+    }
+}
+
+fn sum_builtin(
+    interp: &mut Interp,
+    ctx: &Ctx,
+    args: &[Value],
+    kwargs: &[(String, Value)],
+    span: Span,
+) -> ExecResult<Value> {
+    if !matches!(args.len(), 1 | 2) {
+        return interp.err_at(
+            ctx,
+            span,
+            "TypeError",
+            &format!(
+                "sum expects an iterable and optional start, got {} arguments",
+                args.len()
+            ),
+        );
+    }
+    if kwargs.iter().any(|(name, _)| name != "start") || kwargs.len() > 1 {
+        return interp.err_at(
+            ctx,
+            span,
+            "TypeError",
+            "sum accepts only the `start` keyword",
+        );
+    }
+    if args.len() == 2 && !kwargs.is_empty() {
+        return interp.err_at(ctx, span, "TypeError", "sum received start more than once");
+    }
+    let items = match iterable_values(&args[0], "sum") {
+        Ok(values) => values,
+        Err(error) => return interp.err_at(ctx, span, "TypeError", &error),
+    };
+    let start = args
+        .get(1)
+        .cloned()
+        .or_else(|| kwargs.first().map(|(_, value)| value.clone()))
+        .unwrap_or(Value::Int(0));
+    sum_numeric(interp, ctx, &items, start, span)
+}
+
+fn sum_numeric(
+    interp: &mut Interp,
+    ctx: &Ctx,
+    items: &[Value],
+    start: Value,
+    span: Span,
+) -> ExecResult<Value> {
+    let mut exact = BigRational::zero();
+    let mut approximate = None;
+    let mut saw_rational = false;
+    for value in std::iter::once(&start).chain(items) {
+        match value {
+            Value::Int(value) => {
+                if let Some(sum) = &mut approximate {
+                    *sum += *value as f64;
+                } else {
+                    exact += BigInt::from(*value);
+                    check_exact_sum_limit(interp, ctx, span, &exact)?;
+                }
+            }
+            Value::BigInt(value) => {
+                if let Some(sum) = &mut approximate {
+                    let Some(value) = value.to_f64().filter(|value| value.is_finite()) else {
+                        return interp.err_at(
+                            ctx,
+                            span,
+                            "OverflowError",
+                            "sum cannot convert exact int to finite float",
+                        );
+                    };
+                    *sum += value;
+                } else {
+                    exact += BigRational::from_integer((**value).clone());
+                    check_exact_sum_limit(interp, ctx, span, &exact)?;
+                }
+            }
+            Value::Rational(value) => {
+                saw_rational = true;
+                if let Some(sum) = &mut approximate {
+                    let Some(value) = value.to_f64().filter(|value| value.is_finite()) else {
+                        return interp.err_at(
+                            ctx,
+                            span,
+                            "OverflowError",
+                            "sum cannot convert exact rational to finite float",
+                        );
+                    };
+                    *sum += value;
+                } else {
+                    exact += &**value;
+                    check_exact_sum_limit(interp, ctx, span, &exact)?;
+                }
+            }
+            Value::Float(value) | Value::Sim(value) => {
+                if !value.is_finite() {
+                    return interp.err_at(ctx, span, "DomainError", "sum requires finite values");
+                }
+                if approximate.is_none() {
+                    let Some(value) = exact.to_f64().filter(|value| value.is_finite()) else {
+                        return interp.err_at(
+                            ctx,
+                            span,
+                            "OverflowError",
+                            "sum cannot convert exact accumulator to finite float",
+                        );
+                    };
+                    approximate = Some(value);
+                }
+                *approximate
+                    .as_mut()
+                    .expect("approximate sum is initialized") += value;
+            }
+            other => {
+                return interp.err_at(
+                    ctx,
+                    span,
+                    "TypeError",
+                    &format!("sum expects numbers, got {}", other.type_name()),
+                )
+            }
+        }
+    }
+    if let Some(value) = approximate {
+        if value.is_finite() {
+            Ok(Value::Float(value))
+        } else {
+            interp.err_at(
+                ctx,
+                span,
+                "OverflowError",
+                "sum result is outside finite f64",
+            )
+        }
+    } else if saw_rational {
+        Value::rational_value(exact)
+            .map_err(|error| interp.flow_err(ctx, span, "ResourceLimit", &error.to_string()))
+    } else {
+        Value::integer(exact.to_integer())
+            .map_err(|error| interp.flow_err(ctx, span, "ResourceLimit", &error.to_string()))
+    }
+}
+
+fn mean_builtin(
+    interp: &mut Interp,
+    ctx: &Ctx,
+    args: &[Value],
+    kwargs: &[(String, Value)],
+    span: Span,
+) -> ExecResult<Value> {
+    if !kwargs.is_empty() || args.len() != 1 {
+        return interp.err_at(ctx, span, "TypeError", "mean expects exactly one iterable");
+    }
+    let items = match iterable_values(&args[0], "mean") {
+        Ok(values) => values,
+        Err(error) => return interp.err_at(ctx, span, "TypeError", &error),
+    };
+    if items.is_empty() {
+        return interp.err_at(ctx, span, "DomainError", "mean of an empty iterable");
+    }
+    match sum_numeric(interp, ctx, &items, Value::Int(0), span)? {
+        Value::Int(value) => Value::rational(BigInt::from(value), BigInt::from(items.len()))
+            .map_err(|error| interp.flow_err(ctx, span, "ResourceLimit", &error.to_string())),
+        Value::BigInt(value) => Value::rational((*value).clone(), BigInt::from(items.len()))
+            .map_err(|error| interp.flow_err(ctx, span, "ResourceLimit", &error.to_string())),
+        Value::Rational(value) => {
+            Value::rational_value((*value).clone() / BigInt::from(items.len()))
+                .map_err(|error| interp.flow_err(ctx, span, "ResourceLimit", &error.to_string()))
+        }
+        Value::Float(value) => {
+            let mean = value / items.len() as f64;
+            if mean.is_finite() {
+                Ok(Value::Float(mean))
+            } else {
+                interp.err_at(
+                    ctx,
+                    span,
+                    "OverflowError",
+                    "mean result is outside finite f64",
+                )
+            }
+        }
+        _ => unreachable!("sum_numeric returns a numeric scalar"),
+    }
+}
+
+/// Build a filled tensor from one exact nonnegative shape argument.
+fn fill_tensor(
+    interp: &mut Interp,
+    ctx: &Ctx,
+    args: &[Value],
+    kwargs: &[(String, Value)],
+    value: f64,
+    span: Span,
+) -> ExecResult<Value> {
+    if !kwargs.is_empty() || args.len() != 1 {
+        return interp.err_at(
+            ctx,
+            span,
+            "TypeError",
+            "tensor fill expects exactly one shape",
+        );
+    }
+    let (shape, elements) = parse_tensor_shape(interp, ctx, &args[0], span)?;
+    Ok(crate::tensor::tensor(shape, vec![value; elements]))
+}
+
+fn eye_tensor(
+    interp: &mut Interp,
+    ctx: &Ctx,
+    args: &[Value],
+    kwargs: &[(String, Value)],
+    span: Span,
+) -> ExecResult<Value> {
+    if !kwargs.is_empty() || args.len() != 1 {
+        return interp.err_at(ctx, span, "TypeError", "eye expects exactly one dimension");
+    }
+    let size = exact_dimension(interp, ctx, &args[0], 0, span)?;
+    let elements = checked_tensor_elements(interp, ctx, &[size, size], span)?;
+    let mut data = vec![0.0; elements];
+    for index in 0..size {
+        data[index * size + index] = 1.0;
+    }
+    Ok(crate::tensor::tensor(vec![size, size], data))
+}
+
+fn arange_tensor(
+    interp: &mut Interp,
+    ctx: &Ctx,
+    args: &[Value],
+    kwargs: &[(String, Value)],
+    span: Span,
+) -> ExecResult<Value> {
+    if !kwargs.is_empty() || args.len() != 1 {
+        return interp.err_at(
+            ctx,
+            span,
+            "TypeError",
+            "arange expects exactly one integer stop",
+        );
+    }
+    let stop = match &args[0] {
+        Value::Int(value) => BigInt::from(*value),
+        Value::BigInt(value) => (**value).clone(),
+        Value::Rational(value) if value.denom().is_one() => value.numer().clone(),
+        other => {
+            return interp.err_at(
+                ctx,
+                span,
+                "TypeError",
+                &format!(
+                    "arange stop must be an exact integer, got {}",
+                    other.type_name()
+                ),
+            )
+        }
+    };
+    let length = if stop.is_negative() {
+        0
+    } else {
+        let Some(length) = stop.to_usize() else {
+            return interp.err_at(ctx, span, "ResourceLimit", "arange stop exceeds usize");
+        };
+        if length > MAX_TENSOR_ELEMENTS {
+            return interp.err_at(
+                ctx,
+                span,
+                "ResourceLimit",
+                &format!("arange exceeds the {MAX_TENSOR_ELEMENTS}-element limit"),
+            );
+        }
+        length
+    };
+    Ok(crate::tensor::tensor(
+        vec![length],
+        (0..length).map(|value| value as f64).collect(),
+    ))
+}
+
+fn parse_tensor_shape(
+    interp: &mut Interp,
+    ctx: &Ctx,
+    value: &Value,
+    span: Span,
+) -> ExecResult<(Vec<usize>, usize)> {
+    let values = match value {
+        Value::List(values) => values.borrow().clone(),
+        Value::Tuple(values) => values.to_vec(),
+        scalar => vec![scalar.clone()],
+    };
+    if values.len() > MAX_TENSOR_RANK {
+        return interp.err_at(
+            ctx,
+            span,
+            "ResourceLimit",
+            &format!("tensor rank exceeds the {MAX_TENSOR_RANK}-dimension limit"),
+        );
+    }
+    let mut shape = Vec::with_capacity(values.len());
+    for (index, value) in values.iter().enumerate() {
+        shape.push(exact_dimension(interp, ctx, value, index, span)?);
+    }
+    let elements = checked_tensor_elements(interp, ctx, &shape, span)?;
+    Ok((shape, elements))
+}
+
+fn exact_dimension(
+    interp: &mut Interp,
+    ctx: &Ctx,
+    value: &Value,
+    index: usize,
+    span: Span,
+) -> ExecResult<usize> {
+    let integer = match value {
+        Value::Int(value) => BigInt::from(*value),
+        Value::BigInt(value) => (**value).clone(),
+        Value::Rational(value) if value.denom().is_one() => value.numer().clone(),
+        other => {
+            return interp.err_at(
+                ctx,
+                span,
+                "ShapeError",
+                &format!(
+                    "tensor dimension {index} must be an exact integer, got {}",
+                    other.type_name()
+                ),
+            )
+        }
+    };
+    if integer.is_negative() {
+        return interp.err_at(
+            ctx,
+            span,
+            "ShapeError",
+            &format!("tensor dimension {index} cannot be negative"),
+        );
+    }
+    integer.to_usize().ok_or_else(|| {
+        interp.flow_err(
+            ctx,
+            span,
+            "ResourceLimit",
+            &format!("tensor dimension {index} exceeds usize"),
+        )
+    })
+}
+
+fn checked_tensor_elements(
+    interp: &mut Interp,
+    ctx: &Ctx,
+    shape: &[usize],
+    span: Span,
+) -> ExecResult<usize> {
+    match crate::tensor::checked_numel(shape) {
+        Ok(elements) => Ok(elements),
+        Err(error) => interp.err_at(ctx, span, "ResourceLimit", &error),
     }
 }
 
@@ -1621,19 +2474,535 @@ fn math_fn(name: &str) -> Option<fn(f64) -> f64> {
         "acos" => f64::acos,
         "asin" => f64::asin,
         "atan" => f64::atan,
+        "cosh" => f64::cosh,
+        "sinh" => f64::sinh,
+        "tanh" => f64::tanh,
+        "acosh" => f64::acosh,
+        "asinh" => f64::asinh,
+        "atanh" => f64::atanh,
         "exp" => f64::exp,
+        "exp2" => f64::exp2,
+        "expm1" => f64::exp_m1,
         "ln" | "log" => f64::ln,
         "log2" => f64::log2,
         "log10" => f64::log10,
+        "log1p" => f64::ln_1p,
         "sqrt" => f64::sqrt,
-        "abs" => f64::abs,
-        "floor" => f64::floor,
-        "ceil" => f64::ceil,
-        "round" => f64::round,
-        "tanh" => f64::tanh,
+        "cbrt" => f64::cbrt,
+        "abs" | "fabs" => f64::abs,
+        "fract" => f64::fract,
+        "degrees" | "rad2deg" => f64::to_degrees,
+        "radians" | "deg2rad" => f64::to_radians,
+        "recip" => f64::recip,
         "sign" | "sgn" => f64::signum,
+        "erf" => libm::erf,
+        "erfc" => libm::erfc,
+        "gamma" => libm::tgamma,
+        "lgamma" => libm::lgamma,
         _ => return None,
     })
+}
+
+/// Binary scientific functions use scalar broadcast and otherwise require
+/// identical tensor shapes. The dispatcher owns domain checks.
+fn math_binary_fn(name: &str) -> Option<fn(f64, f64) -> f64> {
+    Some(match name {
+        "atan2" => f64::atan2,
+        "hypot" => f64::hypot,
+        "copysign" => f64::copysign,
+        "pow" => f64::powf,
+        "fmod" => libm::fmod,
+        "remainder" => libm::remainder,
+        "nextafter" => libm::nextafter,
+        "log" => f64::log,
+        _ => return None,
+    })
+}
+
+fn is_integer_round_fn(name: &str) -> bool {
+    matches!(name, "floor" | "ceil" | "trunc" | "round")
+}
+
+fn call_integer_round(
+    interp: &Interp,
+    ctx: &Ctx,
+    name: &str,
+    args: &[Value],
+    keyword_count: usize,
+    span: Span,
+) -> ExecResult<Value> {
+    if keyword_count != 0 {
+        return interp.err_at(
+            ctx,
+            span,
+            "TypeError",
+            &format!("{name} does not accept keyword arguments"),
+        );
+    }
+    if args.len() != 1 {
+        return interp.err_at(
+            ctx,
+            span,
+            "TypeError",
+            &format!("{name} expects exactly one argument, got {}", args.len()),
+        );
+    }
+    let round = match name {
+        "floor" => f64::floor,
+        "ceil" => f64::ceil,
+        "trunc" => f64::trunc,
+        "round" => f64::round_ties_even,
+        _ => unreachable!("integer rounding dispatcher checked the function name"),
+    };
+    match &args[0] {
+        Value::Int(value) => Ok(Value::Int(*value)),
+        Value::BigInt(value) => Ok(Value::BigInt(value.clone())),
+        Value::Rational(value) => {
+            let rounded = round_rational_integer(value, name);
+            match Value::integer(rounded) {
+                Ok(value) => Ok(value),
+                Err(error) => interp.err_at(ctx, span, "ResourceLimit", &error.to_string()),
+            }
+        }
+        Value::Float(value) => {
+            if value.is_nan() {
+                return interp.err_at(ctx, span, "DomainError", "cannot convert NaN to integer");
+            }
+            if !value.is_finite() {
+                return interp.err_at(
+                    ctx,
+                    span,
+                    "OverflowError",
+                    "cannot convert infinity to integer",
+                );
+            }
+            let rounded = round(*value);
+            const I64_UPPER_EXCLUSIVE: f64 = 9_223_372_036_854_775_808.0;
+            if rounded < i64::MIN as f64 || rounded >= I64_UPPER_EXCLUSIVE {
+                return interp.err_at(
+                    ctx,
+                    span,
+                    "OverflowError",
+                    &format!("{name} result is outside the i64 domain"),
+                );
+            }
+            Ok(Value::Int(rounded as i64))
+        }
+        Value::Tensor(_) | Value::Embedding(_) => {
+            let tensor = match crate::tensor::coerce_tensor(&args[0]) {
+                Ok(tensor) => tensor,
+                Err(error) => return interp.tensor_build_error(ctx, span, error),
+            };
+            Ok(crate::tensor::tensor(
+                tensor.shape.clone(),
+                tensor.data.iter().copied().map(round).collect(),
+            ))
+        }
+        value => interp.err_at(
+            ctx,
+            span,
+            "TypeError",
+            &format!(
+                "{name} expects a number or tensor, got {}",
+                value.type_name()
+            ),
+        ),
+    }
+}
+
+fn round_rational_integer(value: &BigRational, name: &str) -> BigInt {
+    let numerator = value.numer();
+    let denominator = value.denom();
+    let truncated = numerator / denominator;
+    let remainder = numerator % denominator;
+    match name {
+        "floor" if numerator.is_negative() && !remainder.is_zero() => truncated - 1,
+        "ceil" if numerator.is_positive() && !remainder.is_zero() => truncated + 1,
+        "round" => {
+            let floor = if numerator.is_negative() && !remainder.is_zero() {
+                truncated - 1
+            } else {
+                truncated
+            };
+            let distance = numerator - &floor * denominator;
+            match (&distance * BigInt::from(2)).cmp(denominator) {
+                std::cmp::Ordering::Less => floor,
+                std::cmp::Ordering::Greater => floor + 1,
+                std::cmp::Ordering::Equal if (&floor & BigInt::one()).is_zero() => floor,
+                std::cmp::Ordering::Equal => floor + 1,
+            }
+        }
+        _ => truncated,
+    }
+}
+
+fn call_binary_math(
+    interp: &Interp,
+    ctx: &Ctx,
+    name: &str,
+    args: &[Value],
+    span: Span,
+) -> ExecResult<Value> {
+    if args.len() != 2 {
+        return interp.err_at(
+            ctx,
+            span,
+            "TypeError",
+            &format!(
+                "math.{name} expects exactly two arguments, got {}",
+                args.len()
+            ),
+        );
+    }
+    let function = math_binary_fn(name).unwrap();
+    let left_tensor = match math_tensor(&args[0]) {
+        Ok(tensor) => tensor,
+        Err(error) => return interp.tensor_build_error(ctx, span, error),
+    };
+    let right_tensor = match math_tensor(&args[1]) {
+        Ok(tensor) => tensor,
+        Err(error) => return interp.tensor_build_error(ctx, span, error),
+    };
+    match (left_tensor, right_tensor) {
+        (Some(left), Some(right)) => {
+            if left.shape != right.shape {
+                return interp.err_at(
+                    ctx,
+                    span,
+                    "ShapeError",
+                    &format!(
+                        "math.{name} requires equal tensor shapes, got {} and {}",
+                        left.shape_str(),
+                        right.shape_str()
+                    ),
+                );
+            }
+            let mut output = Vec::with_capacity(left.data.len());
+            for (index, (a, b)) in left.data.iter().zip(&right.data).enumerate() {
+                output.push(checked_binary_math(
+                    interp,
+                    ctx,
+                    name,
+                    *a,
+                    *b,
+                    function,
+                    Some(index),
+                    span,
+                )?);
+            }
+            Ok(crate::tensor::tensor(left.shape.clone(), output))
+        }
+        (Some(tensor), None) => {
+            let Some(scalar) = args[1].as_f64() else {
+                return binary_math_type_error(interp, ctx, name, &args[1], span);
+            };
+            let mut output = Vec::with_capacity(tensor.data.len());
+            for (index, value) in tensor.data.iter().copied().enumerate() {
+                output.push(checked_binary_math(
+                    interp,
+                    ctx,
+                    name,
+                    value,
+                    scalar,
+                    function,
+                    Some(index),
+                    span,
+                )?);
+            }
+            Ok(crate::tensor::tensor(tensor.shape.clone(), output))
+        }
+        (None, Some(tensor)) => {
+            let Some(scalar) = args[0].as_f64() else {
+                return binary_math_type_error(interp, ctx, name, &args[0], span);
+            };
+            let mut output = Vec::with_capacity(tensor.data.len());
+            for (index, value) in tensor.data.iter().copied().enumerate() {
+                output.push(checked_binary_math(
+                    interp,
+                    ctx,
+                    name,
+                    scalar,
+                    value,
+                    function,
+                    Some(index),
+                    span,
+                )?);
+            }
+            Ok(crate::tensor::tensor(tensor.shape.clone(), output))
+        }
+        (None, None) => {
+            let (Some(left), Some(right)) = (args[0].as_f64(), args[1].as_f64()) else {
+                let invalid = if args[0].as_f64().is_none() {
+                    &args[0]
+                } else {
+                    &args[1]
+                };
+                return binary_math_type_error(interp, ctx, name, invalid, span);
+            };
+            checked_binary_math(interp, ctx, name, left, right, function, None, span)
+                .map(Value::Float)
+        }
+    }
+}
+
+fn math_tensor(value: &Value) -> Result<Option<Rc<TensorVal>>, crate::tensor::TensorBuildError> {
+    matches!(value, Value::Tensor(_) | Value::Embedding(_))
+        .then(|| crate::tensor::coerce_tensor(value))
+        .transpose()
+}
+
+fn binary_math_type_error<T>(
+    interp: &Interp,
+    ctx: &Ctx,
+    name: &str,
+    value: &Value,
+    span: Span,
+) -> ExecResult<T> {
+    interp.err_at(
+        ctx,
+        span,
+        "TypeError",
+        &format!(
+            "math.{name} expects numbers or tensors, got {}",
+            value.type_name()
+        ),
+    )
+}
+
+fn checked_binary_math(
+    interp: &Interp,
+    ctx: &Ctx,
+    name: &str,
+    left: f64,
+    right: f64,
+    function: fn(f64, f64) -> f64,
+    index: Option<usize>,
+    span: Span,
+) -> ExecResult<f64> {
+    if matches!(name, "fmod" | "remainder") && right == 0.0 {
+        let location = index
+            .map(|index| format!(" at tensor element {index}"))
+            .unwrap_or_default();
+        return interp.err_at(
+            ctx,
+            span,
+            "DivisionByZero",
+            &format!("math.{name} divisor is zero{location}"),
+        );
+    }
+    if name == "log" && (left <= 0.0 || right <= 0.0 || right == 1.0) {
+        return binary_math_domain_error(interp, ctx, name, left, right, index, span);
+    }
+    let result = function(left, right);
+    if (left.is_finite() && right.is_finite() && !result.is_finite())
+        || (!left.is_nan() && !right.is_nan() && result.is_nan())
+    {
+        return binary_math_domain_error(interp, ctx, name, left, right, index, span);
+    }
+    Ok(result)
+}
+
+fn binary_math_domain_error<T>(
+    interp: &Interp,
+    ctx: &Ctx,
+    name: &str,
+    left: f64,
+    right: f64,
+    index: Option<usize>,
+    span: Span,
+) -> ExecResult<T> {
+    let location = index
+        .map(|index| format!(" tensor element {index}"))
+        .unwrap_or_default();
+    interp.err_at(
+        ctx,
+        span,
+        "DomainError",
+        &format!("math domain error: math.{name}{location} ({left}, {right})"),
+    )
+}
+
+fn is_integer_math_fn(name: &str) -> bool {
+    matches!(
+        name,
+        "factorial" | "comb" | "perm" | "gcd" | "lcm" | "isqrt"
+    )
+}
+
+fn call_integer_math(
+    interp: &Interp,
+    ctx: &Ctx,
+    name: &str,
+    args: &[Value],
+    span: Span,
+) -> ExecResult<Value> {
+    let expected = match name {
+        "factorial" | "isqrt" => Some((1, 1, "exactly one argument")),
+        "comb" => Some((2, 2, "exactly two arguments")),
+        "perm" => Some((1, 2, "one or two arguments")),
+        "gcd" | "lcm" => None,
+        _ => unreachable!("integer math dispatcher checked the function name"),
+    };
+    if let Some((min, max, wording)) = expected {
+        if args.len() < min || args.len() > max {
+            return interp.err_at(
+                ctx,
+                span,
+                "TypeError",
+                &format!("math.{name} expects {wording}, got {}", args.len()),
+            );
+        }
+    }
+    let mut integers = Vec::with_capacity(args.len());
+    for (index, value) in args.iter().enumerate() {
+        let Value::Int(value) = value else {
+            return interp.err_at(
+                ctx,
+                span,
+                "TypeError",
+                &format!(
+                    "math.{name} argument {index} must be int, got {}",
+                    value.type_name()
+                ),
+            );
+        };
+        integers.push(*value);
+    }
+    let result = match name {
+        "factorial" => checked_factorial(integers[0]),
+        "comb" => checked_comb(integers[0], integers[1]),
+        "perm" => checked_perm(integers[0], integers.get(1).copied()),
+        "gcd" => checked_gcd(&integers),
+        "lcm" => checked_lcm(&integers),
+        "isqrt" => checked_isqrt(integers[0]),
+        _ => unreachable!("integer math dispatcher checked the function name"),
+    };
+    match result {
+        Ok(value) => Ok(Value::Int(value)),
+        Err(IntegerMathError::Domain) => interp.err_at(
+            ctx,
+            span,
+            "DomainError",
+            &format!("math domain error: math.{name}"),
+        ),
+        Err(IntegerMathError::Overflow) => interp.err_at(
+            ctx,
+            span,
+            "OverflowError",
+            &format!("math.{name} result is outside the i64 domain"),
+        ),
+    }
+}
+
+#[derive(Clone, Copy)]
+enum IntegerMathError {
+    Domain,
+    Overflow,
+}
+
+fn checked_factorial(value: i64) -> Result<i64, IntegerMathError> {
+    if value < 0 {
+        return Err(IntegerMathError::Domain);
+    }
+    if value > 20 {
+        return Err(IntegerMathError::Overflow);
+    }
+    (2..=value).try_fold(1_i64, |result, factor| {
+        result.checked_mul(factor).ok_or(IntegerMathError::Overflow)
+    })
+}
+
+fn checked_comb(n: i64, k: i64) -> Result<i64, IntegerMathError> {
+    if n < 0 || k < 0 {
+        return Err(IntegerMathError::Domain);
+    }
+    if k > n {
+        return Ok(0);
+    }
+    let k = k.min(n - k);
+    if k > 33 {
+        return Err(IntegerMathError::Overflow);
+    }
+    let mut result = 1_u64;
+    for divisor in 1..=k as u64 {
+        let numerator = (n - k) as u64 + divisor;
+        let common = gcd_u64(result, divisor);
+        let reduced_divisor = divisor / common;
+        assert_eq!(numerator % reduced_divisor, 0);
+        let factor = numerator / reduced_divisor;
+        result = (result / common)
+            .checked_mul(factor)
+            .filter(|value| *value <= i64::MAX as u64)
+            .ok_or(IntegerMathError::Overflow)?;
+    }
+    Ok(result as i64)
+}
+
+fn checked_perm(n: i64, k: Option<i64>) -> Result<i64, IntegerMathError> {
+    let k = k.unwrap_or(n);
+    if n < 0 || k < 0 {
+        return Err(IntegerMathError::Domain);
+    }
+    if k > n {
+        return Ok(0);
+    }
+    if k > 20 {
+        return Err(IntegerMathError::Overflow);
+    }
+    (0..k).try_fold(1_i64, |result, offset| {
+        result
+            .checked_mul(n - offset)
+            .ok_or(IntegerMathError::Overflow)
+    })
+}
+
+fn checked_gcd(values: &[i64]) -> Result<i64, IntegerMathError> {
+    let result = values
+        .iter()
+        .fold(0_u64, |result, value| gcd_u64(result, value.unsigned_abs()));
+    i64::try_from(result).map_err(|_| IntegerMathError::Overflow)
+}
+
+fn checked_lcm(values: &[i64]) -> Result<i64, IntegerMathError> {
+    if values.iter().any(|value| *value == 0) {
+        return Ok(0);
+    }
+    let mut result = 1_u64;
+    for value in values {
+        let value = value.unsigned_abs();
+        result = (result / gcd_u64(result, value))
+            .checked_mul(value)
+            .filter(|value| *value <= i64::MAX as u64)
+            .ok_or(IntegerMathError::Overflow)?;
+    }
+    Ok(result as i64)
+}
+
+fn checked_isqrt(value: i64) -> Result<i64, IntegerMathError> {
+    if value < 0 {
+        return Err(IntegerMathError::Domain);
+    }
+    let value = value as u64;
+    let mut low = 0_u64;
+    let mut high = value.min(3_037_000_499);
+    let mut root = 0_u64;
+    while low <= high {
+        let middle = low + (high - low) / 2;
+        if middle == 0 || middle <= value / middle {
+            root = middle;
+            low = middle + 1;
+        } else {
+            high = middle - 1;
+        }
+    }
+    Ok(root as i64)
+}
+
+fn gcd_u64(mut left: u64, mut right: u64) -> u64 {
+    while right != 0 {
+        (left, right) = (right, left % right);
+    }
+    left
 }
 
 fn seq_len(v: Option<&Value>) -> usize {
@@ -1656,19 +3025,12 @@ fn as_list(v: Option<&Value>) -> Vec<Value> {
     }
 }
 
-fn num1(args: &[Value], ff: fn(f64) -> f64, fi: fn(i64) -> i64) -> Value {
-    match args.first() {
-        Some(Value::Int(i)) => Value::Int(fi(*i)),
-        Some(v) => Value::Float(ff(v.as_f64().unwrap_or(0.0))),
-        None => Value::Int(0),
-    }
-}
-
 /// The orderable kind of a homogeneous sequence, for `sorted`/`min`/`max`.
 #[derive(PartialEq, Clone, Copy)]
 enum OrdKind {
     Empty,
     Numeric,
+    Bool,
     Text,
 }
 
@@ -1678,7 +3040,12 @@ fn classify_order(items: &[Value]) -> Result<OrdKind, (String, String)> {
     let mut kind: Option<OrdKind> = None;
     for v in items {
         let k = match v {
-            Value::Int(_) | Value::Float(_) | Value::Bool(_) => OrdKind::Numeric,
+            Value::Int(_)
+            | Value::BigInt(_)
+            | Value::Rational(_)
+            | Value::Float(_)
+            | Value::Sim(_) => OrdKind::Numeric,
+            Value::Bool(_) => OrdKind::Bool,
             Value::Str(_) => OrdKind::Text,
             other => return Err(("orderable value".into(), other.type_name())),
         };
@@ -1696,6 +3063,7 @@ fn classify_order(items: &[Value]) -> Result<OrdKind, (String, String)> {
 fn kind_name(k: OrdKind) -> String {
     match k {
         OrdKind::Numeric => "number".into(),
+        OrdKind::Bool => "bool".into(),
         OrdKind::Text => "str".into(),
         OrdKind::Empty => "empty".into(),
     }
@@ -1747,40 +3115,38 @@ fn min_max(
             });
             Ok(best.unwrap_or(Value::None))
         }
-        Ok(OrdKind::Numeric) => Ok(fold_num(args, if want_max { f64::max } else { f64::min })),
+        Ok(OrdKind::Bool) => {
+            let best = items.iter().cloned().reduce(|left, right| {
+                let take_right = right.truthy() == want_max && left.truthy() != want_max;
+                if take_right {
+                    right
+                } else {
+                    left
+                }
+            });
+            Ok(best.unwrap_or(Value::None))
+        }
+        Ok(OrdKind::Numeric) => {
+            let best = items.iter().cloned().reduce(|left, right| {
+                let take_right = match right.numeric_cmp(&left) {
+                    Some(ordering) if want_max => ordering.is_gt(),
+                    Some(ordering) => ordering.is_lt(),
+                    None => false,
+                };
+                if take_right {
+                    right
+                } else {
+                    left
+                }
+            });
+            Ok(best.unwrap_or(Value::None))
+        }
         Err((x, y)) => interp.err_at(
             ctx,
             span,
             "TypeError",
             &format!("'<' not supported between instances of '{x}' and '{y}'"),
         ),
-    }
-}
-
-fn fold_num(args: &[Value], f: fn(f64, f64) -> f64) -> Value {
-    // min/max over either explicit args or a single list argument.
-    let items: Vec<Value> = if args.len() == 1 {
-        as_list(args.first())
-    } else {
-        args.to_vec()
-    };
-    let mut any_float = false;
-    let mut acc: Option<f64> = None;
-    for v in &items {
-        if matches!(v, Value::Float(_)) {
-            any_float = true;
-        }
-        if let Some(x) = v.as_f64() {
-            acc = Some(match acc {
-                Some(a) => f(a, x),
-                None => x,
-            });
-        }
-    }
-    match acc {
-        Some(a) if any_float => Value::Float(a),
-        Some(a) => Value::Int(a as i64),
-        None => Value::None,
     }
 }
 
@@ -1792,27 +3158,82 @@ pub(crate) fn mock_completion(prompt: &str) -> String {
     format!("(mock) Acknowledged: {}", head.join(" "))
 }
 
-fn cast_float(v: Option<&Value>) -> f64 {
-    match v {
-        // A string converts by trimming + parsing (`float("3.14")` == 3.14) —
-        // the raw `as_f64` on a Str returns None and used to silently give 0.0.
-        Some(Value::Str(s)) => s.trim().parse::<f64>().unwrap_or(0.0),
-        Some(other) => other.as_f64().unwrap_or(0.0),
-        None => 0.0,
+fn check_exact_sum_limit(
+    interp: &Interp,
+    ctx: &Ctx,
+    span: Span,
+    value: &BigRational,
+) -> ExecResult<()> {
+    match Value::check_rational(value) {
+        Ok(()) => Ok(()),
+        Err(error) => interp.err_at(ctx, span, "ResourceLimit", &error.to_string()),
     }
 }
 
-fn cast_int(v: Option<&Value>) -> i64 {
+fn cast_float(v: Option<&Value>) -> Result<f64, String> {
     match v {
-        Some(Value::Int(i)) => *i,
-        Some(Value::Float(f)) => *f as i64,
-        Some(Value::Bool(b)) => *b as i64,
+        // A string converts by trimming + parsing (`float("3.14")` == 3.14) —
+        // the raw `as_f64` on a Str returns None and must never silently give 0.
         Some(Value::Str(s)) => s
             .trim()
-            .parse::<i64>()
-            .unwrap_or_else(|_| util::longest_int(s).unwrap_or(0)),
-        _ => 0,
+            .parse::<f64>()
+            .map_err(|_| format!("invalid float literal '{}'", s.trim())),
+        Some(other) => other
+            .as_f64()
+            .filter(|value| value.is_finite())
+            .ok_or_else(|| format!("cannot convert {} to finite float", other.type_name())),
+        None => Ok(0.0),
     }
+}
+
+fn call_float_cast(
+    interp: &Interp,
+    ctx: &Ctx,
+    name: &str,
+    value: Option<&Value>,
+    span: Span,
+) -> ExecResult<Value> {
+    let value = match cast_float(value) {
+        Ok(value) => value,
+        Err(error) => return interp.err_at(ctx, span, "ValueError", &error),
+    };
+    let value = match name {
+        "f32" => crate::numfmt::to_f32(value),
+        "f16" => crate::numfmt::to_f16(value),
+        "bf16" => crate::numfmt::to_bf16(value),
+        "f8" => crate::numfmt::to_f8_e4m3(value),
+        _ => value,
+    };
+    Ok(Value::Float(value))
+}
+
+fn cast_integer(v: Option<&Value>) -> Result<BigInt, String> {
+    match v {
+        Some(Value::Int(value)) => Ok(BigInt::from(*value)),
+        Some(Value::BigInt(value)) => Ok((**value).clone()),
+        Some(Value::Rational(value)) => Ok(value.numer() / value.denom()),
+        Some(Value::Float(value)) if value.is_finite() => BigInt::from_f64(value.trunc())
+            .ok_or_else(|| "float is outside the exact-integer resource domain".to_string()),
+        Some(Value::Float(_)) => Err("cannot convert a non-finite float to int".into()),
+        Some(Value::Bool(value)) => Ok(BigInt::from(*value)),
+        Some(Value::Str(value)) => Value::parse_integer(value.trim())?
+            .as_bigint()
+            .ok_or_else(|| "integer parser produced a non-integer".to_string()),
+        Some(value) => Err(format!("cannot convert {} to int", value.type_name())),
+        None => Ok(BigInt::from(0)),
+    }
+}
+
+fn narrow_integer(value: BigInt, bits: u32, signed: bool) -> Value {
+    let modulus = BigInt::one() << bits;
+    let mut narrowed = ((value % &modulus) + &modulus) % &modulus;
+    if signed {
+        let sign_bit = BigInt::one() << (bits - 1);
+        if narrowed >= sign_bit {
+            narrowed -= modulus;
+        }
+    }
+    Value::integer(narrowed).expect("a fixed-width integer fits the exact-integer ceiling")
 }
 
 fn score_of(v: &Value) -> f64 {

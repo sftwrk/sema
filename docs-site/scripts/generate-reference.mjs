@@ -187,7 +187,10 @@ function genLanguageSpec() {
   ]);
   for (const s of sections) {
     const slug = `${String(s.num).padStart(2, '0')}-${slugify(s.title)}`;
-    const body = sanitizeProse(demoteHeadings(s.body.join('\n').trim()));
+    const body = sanitizeProse(demoteHeadings(s.body.join('\n').trim())).replaceAll(
+      '```ebnf',
+      '```text',
+    );
     const fm = frontmatter({
       title: `§${s.num}. ${s.title}`,
       description: `Sema language specification — §${s.num} ${s.title}.`,
@@ -367,7 +370,7 @@ function genGrammar() {
   write(
     'reference/grammar.md',
     `${fm}> Generated from \`grammar/sema.ebnf\`, the single source of truth kept in sync with the ` +
-      `spec by \`grammar/check-drift.sh\`.\n\n\`\`\`ebnf\n${ebnf}\n\`\`\`\n`,
+      `spec by \`grammar/check-drift.sh\`.\n\n\`\`\`text\n${ebnf}\n\`\`\`\n`,
   );
   console.log('  grammar: 1 file');
 }

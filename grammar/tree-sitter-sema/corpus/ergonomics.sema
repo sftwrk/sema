@@ -31,5 +31,6 @@ def build() -> int !{}:
     merged = [1, ...base, 4]
     all_args = total(...merged, 5)
     doubled = map(merged, lambda x: x * 2)
+    floored = -7 // 3
     zipped = zip(base, merged)
-    return all_args
+    return all_args + floored

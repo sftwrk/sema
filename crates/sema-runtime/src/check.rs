@@ -82,6 +82,7 @@ pub fn check_file(path: &Path) -> Vec<Diagnostic> {
     duplicate_defs(&file, &src, &module, &mut diags);
     effect_rows(&file, &src, &module, &mut diags);
     agentic_declarations(&file, &src, &module, &mut diags);
+    decorator_contracts(&file, &src, &module, &mut diags);
     // Single-file view: check conformance/bounds against what this file can see
     // (no cross-module traits), so unknown-name warnings are suppressed.
     let mods = [&module];
@@ -110,6 +111,7 @@ pub fn check_project(root: &Path) -> Result<Vec<Diagnostic>, String> {
                 duplicate_defs(&file, &src, &module, &mut diags);
                 effect_rows(&file, &src, &module, &mut diags);
                 agentic_declarations(&file, &src, &module, &mut diags);
+                decorator_contracts(&file, &src, &module, &mut diags);
                 unrecognized_directives(&file, &src, &module, &mut diags);
                 modules.push((name, file, src, module));
             }
@@ -141,6 +143,8 @@ pub fn check_project(root: &Path) -> Result<Vec<Diagnostic>, String> {
             diags.push(Diagnostic::new(file, src, span, msg));
         }
     }
+
+    provider_collisions(&modules, &mut diags);
 
     // Exported names per module.
     let mut exports: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
@@ -417,6 +421,213 @@ fn duplicate_defs(file: &str, src: &str, module: &Module, diags: &mut Vec<Diagno
                 seen.insert(name, span);
             }
         }
+    }
+}
+
+fn decorator_contracts(file: &str, src: &str, module: &Module, diags: &mut Vec<Diagnostic>) {
+    let mut valid = BTreeSet::from(["inject".to_string(), "provides".to_string()]);
+    let mut declared = BTreeSet::new();
+    let mut qualified = BTreeSet::new();
+    for decl in &module.decls {
+        match &decl.kind {
+            DeclKind::Import {
+                module,
+                names,
+                alias,
+                ..
+            } => match names {
+                Some(names) => valid.extend(
+                    names
+                        .iter()
+                        .map(|(name, alias)| alias.clone().unwrap_or_else(|| name.clone())),
+                ),
+                None => {
+                    qualified.insert(
+                        alias
+                            .clone()
+                            .or_else(|| module.last().cloned())
+                            .unwrap_or_default(),
+                    );
+                }
+            },
+            DeclKind::Def(def) | DeclKind::Provide(def) => {
+                valid.insert(def.name.clone());
+                declared.insert(def.name.clone());
+            }
+            DeclKind::Suite(suite) if matches!(suite.kw.as_str(), "policy" | "container") => {
+                valid.insert(suite.name.clone());
+                declared.insert(suite.name.clone());
+            }
+            _ => {
+                if let Some((name, _)) = decl_name_span(decl) {
+                    declared.insert(name);
+                }
+            }
+        }
+    }
+    visit_decorated_defs(module, &mut |def, top_level| {
+        let mut native_seen = BTreeSet::new();
+        for decorator in &def.decorators {
+            let name = decorator.name.join(".");
+            let head = decorator.name.first().cloned().unwrap_or_default();
+            if matches!(name.as_str(), "inject" | "provides") {
+                if !native_seen.insert(name.clone()) {
+                    diags.push(Diagnostic::new(
+                        file,
+                        src,
+                        decorator.span,
+                        format!("duplicate native decorator `@{name}` on `{}`", def.name),
+                    ));
+                    continue;
+                }
+                if name == "provides" {
+                    let valid_args = decorator.args.as_ref().is_some_and(|args| {
+                        args.kwargs.is_empty()
+                            && args.args.len() == 1
+                            && matches!(&args.args[0].kind, ExprKind::Lit(Lit::Str(cap)) if !cap.is_empty())
+                    });
+                    if !top_level || !valid_args {
+                        diags.push(Diagnostic::new(
+                            file,
+                            src,
+                            decorator.span,
+                            "@provides is top-level only and requires exactly one non-empty string literal"
+                                .to_string(),
+                        ));
+                    }
+                }
+                continue;
+            }
+            let resolves = if decorator.name.len() > 1 {
+                qualified.contains(&head)
+            } else {
+                valid.contains(&head)
+            };
+            if !resolves {
+                let message = if declared.contains(&head) {
+                    format!("`@{name}` is not a function, policy, or container decorator")
+                } else {
+                    format!("unknown decorator `@{name}`")
+                };
+                diags.push(Diagnostic::new(file, src, decorator.span, message));
+            }
+        }
+        if def
+            .decorators
+            .iter()
+            .any(|decorator| decorator.name.as_slice() == ["inject"])
+        {
+            if let Err(error) = crate::decorator::inject_targets(def) {
+                diags.push(Diagnostic::new(file, src, def.span, error));
+            }
+        }
+    });
+}
+
+fn visit_decorated_defs(module: &Module, visit: &mut impl FnMut(&FnDef, bool)) {
+    for decl in &module.decls {
+        match &decl.kind {
+            DeclKind::Def(def) | DeclKind::Provide(def) => {
+                visit(def, true);
+                visit_decorated_block(&def.body, visit);
+            }
+            DeclKind::Agent(agent) => {
+                visit(&agent.callable, true);
+                visit_decorated_block(&agent.callable.body, visit);
+            }
+            DeclKind::Circuit(circuit) => {
+                visit(&circuit.callable, true);
+                visit_decorated_block(&circuit.callable.body, visit);
+            }
+            DeclKind::Struct(value) => visit_decorated_block(&value.items, visit),
+            DeclKind::Enum(value) => visit_decorated_block(&value.items, visit),
+            DeclKind::Trait(value) | DeclKind::Suite(value) => {
+                visit_decorated_block(&value.body, visit)
+            }
+            DeclKind::Impl(value) => visit_decorated_block(&value.items, visit),
+            DeclKind::Bridge(value) => visit_decorated_block(&value.items, visit),
+            DeclKind::Test { body, .. } => visit_decorated_block(body, visit),
+            _ => {}
+        }
+    }
+}
+
+fn visit_decorated_block(block: &[Stmt], visit: &mut impl FnMut(&FnDef, bool)) {
+    for statement in block {
+        match &statement.kind {
+            StmtKind::Def(def) => {
+                visit(def, false);
+                visit_decorated_block(&def.body, visit);
+            }
+            StmtKind::If { arms, else_ } => {
+                for (_, block) in arms {
+                    visit_decorated_block(block, visit);
+                }
+                if let Some(block) = else_ {
+                    visit_decorated_block(block, visit);
+                }
+            }
+            StmtKind::While { body, .. }
+            | StmtKind::LoopUntil { body, .. }
+            | StmtKind::For { body, .. }
+            | StmtKind::With { body, .. } => visit_decorated_block(body, visit),
+            StmtKind::Match { arms, .. } => {
+                for arm in arms {
+                    visit_decorated_block(&arm.body, visit);
+                }
+            }
+            StmtKind::Expect { body, excepts, .. } => {
+                visit_decorated_block(body, visit);
+                for arm in excepts {
+                    visit_decorated_block(&arm.body, visit);
+                }
+            }
+            StmtKind::Directive {
+                body: Some(body), ..
+            } => visit_decorated_block(body, visit),
+            _ => {}
+        }
+    }
+}
+
+fn provider_collisions(modules: &[(String, String, String, Module)], diags: &mut Vec<Diagnostic>) {
+    let mut providers = BTreeMap::new();
+    for (_, file, src, module) in modules {
+        visit_decorated_defs(module, &mut |def, top_level| {
+            if !top_level {
+                return;
+            }
+            for decorator in &def.decorators {
+                if decorator.name.as_slice() != ["provides"] {
+                    continue;
+                }
+                let Some(capability) = decorator.args.as_ref().and_then(|args| {
+                    if args.kwargs.is_empty() && args.args.len() == 1 {
+                        match &args.args[0].kind {
+                            ExprKind::Lit(Lit::Str(capability)) if !capability.is_empty() => {
+                                Some(capability.clone())
+                            }
+                            _ => None,
+                        }
+                    } else {
+                        None
+                    }
+                }) else {
+                    continue;
+                };
+                if let Some(first) = providers.insert(capability.clone(), def.name.clone()) {
+                    diags.push(Diagnostic::new(
+                        file,
+                        src,
+                        decorator.span,
+                        format!(
+                            "duplicate @provides(\"{capability}\") registration on `{}`; already provided by `{first}`",
+                            def.name
+                        ),
+                    ));
+                }
+            }
+        });
     }
 }
 
@@ -879,4 +1090,52 @@ fn has_budget(def: &FnDef, key: &str) -> bool {
                 if name == "budget" && kwargs.iter().any(|(name, _)| name == key)
         )
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn diagnostics(source: &str) -> Vec<Diagnostic> {
+        let path = std::env::temp_dir().join(format!(
+            "sema-decorator-check-{}-{}.sema",
+            std::process::id(),
+            source.len()
+        ));
+        std::fs::write(&path, source).unwrap();
+        let diagnostics = check_file(&path);
+        let _ = std::fs::remove_file(path);
+        diagnostics
+    }
+
+    #[test]
+    fn unknown_decorator_is_a_static_error() {
+        let diagnostics = diagnostics("@MissingGuard\ndef main() -> int !{}:\n    return 1\n");
+        assert!(diagnostics.iter().any(|diagnostic| diagnostic
+            .message
+            .contains("unknown decorator `@MissingGuard`")));
+    }
+
+    #[test]
+    fn malformed_provides_is_a_static_error() {
+        for decorator in [
+            "@provides",
+            "@provides()",
+            "@provides(1)",
+            "@provides(\"a\", \"b\")",
+        ] {
+            let source = format!("{decorator}\ndef main() -> int !{{}}:\n    return 1\n");
+            assert!(diagnostics(&source)
+                .iter()
+                .any(|diagnostic| diagnostic.message.contains("requires exactly one")));
+        }
+    }
+
+    #[test]
+    fn declared_and_imported_decorators_are_accepted_statically() {
+        let source = "from std.cache import memoize\n\ndef local(fn, args) -> any !{}:\n    return call(fn, args)\n\n@memoize\n@local\ndef main() -> int !{}:\n    return 1\n";
+        assert!(!diagnostics(source)
+            .iter()
+            .any(|diagnostic| diagnostic.message.contains("decorator")));
+    }
 }

@@ -9,17 +9,25 @@ use std::path::PathBuf;
 fn eval(ret: &str, body: &str) -> Result<String, String> {
     let mut h = DefaultHasher::new();
     body.hash(&mut h);
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("prim").join(format!("c{:x}", h.finish()));
+    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("prim")
+        .join(format!("c{:x}", h.finish()));
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).unwrap();
-    fs::write(root.join("src/main.sema"), format!("def main() -> {ret} !{{}}:\n    return {body}\n")).unwrap();
+    fs::write(
+        root.join("src/main.sema"),
+        format!("def main() -> {ret} !{{}}:\n    return {body}\n"),
+    )
+    .unwrap();
     sema_runtime::run_project(&root).map(|o| o.main_result.display())
 }
 
 fn run(src: &str) -> Result<String, String> {
     let mut h = DefaultHasher::new();
     src.hash(&mut h);
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("prim").join(format!("p{:x}", h.finish()));
+    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("prim")
+        .join(format!("p{:x}", h.finish()));
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(root.join("src/main.sema"), src).unwrap();
@@ -78,4 +86,33 @@ fn complex_arithmetic() {
     assert_eq!(eval("f64", "7 / 2").unwrap(), "3.5");
     assert_eq!(eval("f64", "3 + 0.5").unwrap(), "3.5");
     assert_eq!(eval("int", "((1 + 2) * (3 + 4)) % 5").unwrap(), "1");
+}
+
+#[test]
+fn long_strings_remain_exact_in_semantic_text_operations() {
+    let src = r#"def main() -> bool !{}:
+    s = "abcdef".repeat(12000)
+    decoded = json.decode("{\"payload\":\"" + s + "\"}")
+    list_joined = ["left", s, "right"].join("|")
+    str_joined = ",".join([s, s])
+    formatted = f"{s}"
+    before = s + "a"
+    after = s + "b"
+    ordered = [after, before]
+    ordered.sort()
+    return str(s) == s and decoded["payload"] == s and len(list_joined) == len(s) + 11 and len(str_joined) == len(s) * 2 + 1 and formatted == s and ordered[0] == before and hash(before) != hash(after)
+"#;
+    assert_eq!(run(src).unwrap(), "true");
+}
+
+#[test]
+fn string_operations_reject_non_string_operands() {
+    for body in [
+        r#""-".join(["a", 1])"#,
+        r#"["a", 1].join("-")"#,
+        r#""abc".replace(1, "x")"#,
+    ] {
+        let error = eval("str", body).unwrap_err();
+        assert!(error.contains("TypeError"), "{body}: {error}");
+    }
 }

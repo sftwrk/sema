@@ -1,58 +1,232 @@
-//! A small computer-algebra system for `equation` blocks (LANGUAGE §5.28/§5.31):
-//! symbolic expressions that simplify, expand, differentiate symbolically,
-//! substitute, factor simple forms, and solve linear/quadratic equations —
-//! returning results in *symbolic* form, not just numbers. Not Lean/Sympy-
-//! complete, but a real, deterministic algebra kernel over +,-,*,/,^ and the
-//! elementary functions.
+//! Bounded symbolic algebra for equation blocks (LANGUAGE §5.31).
+//!
+//! Integer and rational constants stay exact through simplification,
+//! differentiation, expansion, solving, and rational factorization. Decimal
+//! inputs and evaluated elementary functions use a separate approximate lane.
+//! This is deliberately not a general CAS: expansion, differentiation, degree,
+//! and exact-power work are bounded and fail explicitly when a bound is hit.
 
 use std::collections::BTreeMap;
 
-/// A symbolic expression. Numbers are always `Const`; `Add`/`Mul` are flat
+use num_bigint::BigInt;
+use num_rational::BigRational;
+use num_traits::{One, Signed, ToPrimitive, Zero};
+
+use crate::value::MathError;
+
+const MAX_DEPTH: usize = 128;
+const MAX_DIFF_WORK: usize = 32_768;
+const MAX_EXPAND_POWER: usize = 64;
+const MAX_EXPAND_TERMS: usize = 4_096;
+const MAX_EXPAND_WORK: usize = 32_768;
+const MAX_EXACT_POWER: i64 = 1_024;
+const MAX_EXACT_SCALAR_BITS: u64 = 16_384;
+const MAX_POLY_DEGREE: usize = 64;
+
+/// A symbolic expression. `Exact` is an arbitrary-precision rational;
+/// `Approx` is an explicitly inexact IEEE-754 value. `Add`/`Mul` are flat
 /// n-ary bags kept canonical by `simplify`.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Sym {
-    Const(f64),
+    Exact(BigRational),
+    Approx(f64),
     Var(String),
     Add(Vec<Sym>),
     Mul(Vec<Sym>),
     Pow(Box<Sym>, Box<Sym>),
-    /// Elementary unary function: sin, cos, exp, ln, sqrt, tan.
+    /// Checked formal unary function from the equation scientific slice.
     Fun(String, Box<Sym>),
 }
 
-impl Sym {
-    pub fn int(n: i64) -> Sym {
-        Sym::Const(n as f64)
+#[derive(Clone)]
+enum Scalar {
+    Exact(BigRational),
+    Approx(f64),
+}
+
+impl Scalar {
+    fn from_sym(value: &Sym) -> Option<Self> {
+        match value {
+            Sym::Exact(value) => Some(Self::Exact(value.clone())),
+            Sym::Approx(value) => Some(Self::Approx(*value)),
+            _ => None,
+        }
     }
+
+    fn as_f64(&self) -> f64 {
+        match self {
+            Self::Exact(value) => rational_to_f64(value),
+            Self::Approx(value) => *value,
+        }
+    }
+
+    fn add(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Exact(a), Self::Exact(b)) => Self::Exact(a + b),
+            (a, b) => Self::Approx(a.as_f64() + b.as_f64()),
+        }
+    }
+
+    fn mul(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Exact(a), Self::Exact(b)) => Self::Exact(a * b),
+            (a, b) => Self::Approx(a.as_f64() * b.as_f64()),
+        }
+    }
+
+    fn is_zero(&self) -> bool {
+        match self {
+            Self::Exact(value) => value.is_zero(),
+            Self::Approx(value) => *value == 0.0,
+        }
+    }
+
+    fn is_one(&self) -> bool {
+        match self {
+            Self::Exact(value) => value.is_one(),
+            Self::Approx(value) => *value == 1.0,
+        }
+    }
+
+    fn into_sym(self) -> Sym {
+        match self {
+            Self::Exact(value) => Sym::Exact(value),
+            Self::Approx(value) => Sym::Approx(value),
+        }
+    }
+}
+
+impl Sym {
+    pub fn int(value: i64) -> Sym {
+        Sym::Exact(BigRational::from_integer(BigInt::from(value)))
+    }
+
+    pub fn bigint(value: BigInt) -> Sym {
+        Sym::Exact(BigRational::from_integer(value))
+    }
+
+    pub fn rational(numerator: BigInt, denominator: BigInt) -> Result<Sym, String> {
+        if denominator.is_zero() {
+            return Err("division by zero in exact rational constant".into());
+        }
+        Ok(Sym::Exact(BigRational::new(numerator, denominator)))
+    }
+
+    pub fn ratio(numerator: i64, denominator: i64) -> Result<Sym, String> {
+        Self::rational(BigInt::from(numerator), BigInt::from(denominator))
+    }
+
+    pub fn approx(value: f64) -> Sym {
+        Sym::Approx(value)
+    }
+
     pub fn var(name: &str) -> Sym {
         Sym::Var(name.to_string())
     }
+
     pub fn add(a: Sym, b: Sym) -> Sym {
         Sym::Add(vec![a, b]).simplify()
     }
-    pub fn sub(a: Sym, b: Sym) -> Sym {
-        Sym::Add(vec![a, Sym::Mul(vec![Sym::Const(-1.0), b])]).simplify()
+
+    /// Runtime arithmetic with bounded exact intermediates. Public CAS callers
+    /// may still use `add` to construct formal expressions; equation execution
+    /// uses this checked path so a computation cannot grow rationals past the
+    /// scalar resource limit or turn a non-finite approximation into a symbol.
+    pub fn checked_add(a: Sym, b: Sym) -> Result<Sym, MathError> {
+        checked_binary(a, b, ExactBinary::Add)
     }
+
+    pub fn sub(a: Sym, b: Sym) -> Sym {
+        Sym::Add(vec![a, Sym::Mul(vec![Sym::int(-1), b])]).simplify()
+    }
+
+    pub fn checked_sub(a: Sym, b: Sym) -> Result<Sym, MathError> {
+        checked_binary(a, b, ExactBinary::Sub)
+    }
+
     pub fn mul(a: Sym, b: Sym) -> Sym {
         Sym::Mul(vec![a, b]).simplify()
     }
-    pub fn div(a: Sym, b: Sym) -> Sym {
-        Sym::Mul(vec![a, Sym::Pow(Box::new(b), Box::new(Sym::Const(-1.0)))]).simplify()
-    }
-    pub fn pow(a: Sym, b: Sym) -> Sym {
-        Sym::Pow(Box::new(a), Box::new(b)).simplify()
-    }
-    pub fn neg(a: Sym) -> Sym {
-        Sym::Mul(vec![Sym::Const(-1.0), a]).simplify()
-    }
-    pub fn func(name: &str, a: Sym) -> Sym {
-        Sym::Fun(name.to_string(), Box::new(a)).simplify()
+
+    pub fn checked_mul(a: Sym, b: Sym) -> Result<Sym, MathError> {
+        checked_binary(a, b, ExactBinary::Mul)
     }
 
-    fn as_const(&self) -> Option<f64> {
+    pub fn div(a: Sym, b: Sym) -> Result<Sym, String> {
+        let a = a.simplify();
+        let b = b.simplify();
+        if b.is_zero() {
+            return Err("symbolic division by zero".into());
+        }
+        if let (Some(a), Some(b)) = (Scalar::from_sym(&a), Scalar::from_sym(&b)) {
+            return Ok(match (a, b) {
+                (Scalar::Exact(a), Scalar::Exact(b)) => Sym::Exact(a / b),
+                (a, b) => Sym::Approx(a.as_f64() / b.as_f64()),
+            });
+        }
+        Ok(Sym::Mul(vec![a, Sym::Pow(Box::new(b), Box::new(Sym::int(-1)))]).simplify())
+    }
+
+    pub fn checked_div(a: Sym, b: Sym) -> Result<Sym, MathError> {
+        checked_binary(a, b, ExactBinary::Div)
+    }
+
+    pub fn pow(a: Sym, b: Sym) -> Sym {
+        simplify_pow(a.simplify(), b.simplify())
+    }
+
+    pub fn checked_pow(a: Sym, b: Sym) -> Result<Sym, MathError> {
+        validate_runtime_sym(&a)?;
+        validate_runtime_sym(&b)?;
+        let a = a.simplify();
+        let b = b.simplify();
+        if let (Sym::Exact(base), Sym::Exact(exponent)) = (&a, &b) {
+            if exponent.denom().is_one() {
+                return checked_exact_pow(base, exponent.numer()).map(Sym::Exact);
+            }
+        }
+        if a.is_zero() && b.is_negative() {
+            return Err(MathError::DomainError {
+                msg: "zero cannot be raised to a negative power".into(),
+            });
+        }
+        let result = simplify_pow(a, b);
+        validate_runtime_sym(&result)?;
+        Ok(result)
+    }
+
+    pub fn neg(a: Sym) -> Sym {
+        Sym::Mul(vec![Sym::int(-1), a]).simplify()
+    }
+
+    pub fn func(name: &str, a: Sym) -> Sym {
+        simplify_fun(name, a.simplify()).unwrap_or_else(|_| Sym::Fun(name.to_string(), Box::new(a)))
+    }
+
+    pub fn checked_func(name: &str, a: Sym) -> Result<Sym, String> {
+        simplify_fun(name, a.simplify())
+    }
+
+    pub fn exact_value(&self) -> Option<&BigRational> {
         match self {
-            Sym::Const(c) => Some(*c),
+            Sym::Exact(value) => Some(value),
             _ => None,
+        }
+    }
+
+    fn scalar(&self) -> Option<Scalar> {
+        Scalar::from_sym(self)
+    }
+
+    fn is_zero(&self) -> bool {
+        self.scalar().is_some_and(|value| value.is_zero())
+    }
+
+    fn is_negative(&self) -> bool {
+        match self {
+            Sym::Exact(value) => value.is_negative(),
+            Sym::Approx(value) => *value < 0.0,
+            _ => false,
         }
     }
 
@@ -60,17 +234,13 @@ impl Sym {
 
     pub fn simplify(&self) -> Sym {
         match self {
-            Sym::Const(_) | Sym::Var(_) => self.clone(),
+            Sym::Exact(_) | Sym::Approx(_) | Sym::Var(_) => self.clone(),
             Sym::Fun(name, a) => {
                 let a = a.simplify();
-                if let Some(c) = a.as_const() {
-                    if let Some(v) = eval_fun(name, c) {
-                        return Sym::Const(v);
-                    }
-                }
-                Sym::Fun(name.clone(), Box::new(a))
+                simplify_fun(name, a.clone())
+                    .unwrap_or_else(|_| Sym::Fun(name.clone(), Box::new(a)))
             }
-            Sym::Pow(b, e) => simplify_pow(b.simplify(), e.simplify()),
+            Sym::Pow(base, exponent) => simplify_pow(base.simplify(), exponent.simplify()),
             Sym::Add(terms) => simplify_add(terms),
             Sym::Mul(factors) => simplify_mul(factors),
         }
@@ -78,475 +248,1199 @@ impl Sym {
 
     // ---- calculus ---------------------------------------------------------
 
-    /// Symbolic derivative w.r.t. `var`, simplified.
-    pub fn diff(&self, var: &str) -> Sym {
-        let d = match self {
-            Sym::Const(_) => Sym::Const(0.0),
-            Sym::Var(v) => Sym::Const(if v == var { 1.0 } else { 0.0 }),
-            Sym::Add(terms) => Sym::Add(terms.iter().map(|t| t.diff(var)).collect()),
-            Sym::Mul(factors) => {
-                // product rule: sum over i of (d f_i) * prod_{j!=i} f_j
-                let mut sum = Vec::new();
-                for i in 0..factors.len() {
-                    let mut prod = vec![factors[i].diff(var)];
-                    for (j, f) in factors.iter().enumerate() {
-                        if j != i {
-                            prod.push(f.clone());
-                        }
-                    }
-                    sum.push(Sym::Mul(prod));
-                }
-                Sym::Add(sum)
-            }
-            Sym::Pow(b, e) => {
-                match (e.as_const(), b.as_const()) {
-                    // d/dx b^n = n * b^(n-1) * b'   (constant exponent)
-                    (Some(n), _) => Sym::Mul(vec![
-                        Sym::Const(n),
-                        Sym::Pow(b.clone(), Box::new(Sym::Const(n - 1.0))),
-                        b.diff(var),
-                    ]),
-                    // d/dx a^g = a^g * ln(a) * g'   (constant base)
-                    (None, Some(a)) => Sym::Mul(vec![
-                        Sym::Pow(b.clone(), e.clone()),
-                        Sym::Const(a.ln()),
-                        e.diff(var),
-                    ]),
-                    // general: b^e * (e' ln b + e b'/b)
-                    _ => Sym::Mul(vec![
-                        Sym::Pow(b.clone(), e.clone()),
-                        Sym::Add(vec![
-                            Sym::Mul(vec![e.diff(var), Sym::Fun("ln".into(), b.clone())]),
-                            Sym::Mul(vec![
-                                (**e).clone(),
-                                b.diff(var),
-                                Sym::Pow(b.clone(), Box::new(Sym::Const(-1.0))),
-                            ]),
-                        ]),
-                    ]),
-                }
-            }
-            Sym::Fun(name, a) => {
-                let inner = a.diff(var);
-                let outer = match name.as_str() {
-                    "sin" => Sym::Fun("cos".into(), a.clone()),
-                    "cos" => Sym::Mul(vec![Sym::Const(-1.0), Sym::Fun("sin".into(), a.clone())]),
-                    "exp" => Sym::Fun("exp".into(), a.clone()),
-                    "ln" => Sym::Pow(a.clone(), Box::new(Sym::Const(-1.0))),
-                    "sqrt" => Sym::Mul(vec![
-                        Sym::Const(0.5),
-                        Sym::Pow(a.clone(), Box::new(Sym::Const(-0.5))),
-                    ]),
-                    "tan" => Sym::Pow(
-                        Box::new(Sym::Fun("cos".into(), a.clone())),
-                        Box::new(Sym::Const(-2.0)),
-                    ),
-                    _ => Sym::Const(0.0),
-                };
-                Sym::Mul(vec![outer, inner])
-            }
-        };
-        d.simplify()
+    /// Symbolic derivative w.r.t. `var`. Work and recursion are bounded; an
+    /// unsupported function is an error rather than an unsound zero derivative.
+    pub fn diff(&self, var: &str) -> Result<Sym, String> {
+        let mut work = 0;
+        Ok(diff(self, var, 0, &mut work)?.simplify())
     }
 
     // ---- algebra ----------------------------------------------------------
 
-    /// Distribute products over sums, then simplify.
-    pub fn expand(&self) -> Sym {
-        expand(self).simplify()
+    /// Distribute products over sums within the documented expression budget.
+    pub fn expand(&self) -> Result<Sym, String> {
+        let mut work = 0;
+        Ok(expand(self, 0, &mut work)?.simplify())
     }
 
     /// Substitute `var := value`.
     pub fn subst(&self, var: &str, value: &Sym) -> Sym {
-        let r = match self {
-            Sym::Var(v) if v == var => value.clone(),
-            Sym::Const(_) | Sym::Var(_) => self.clone(),
-            Sym::Add(t) => Sym::Add(t.iter().map(|x| x.subst(var, value)).collect()),
-            Sym::Mul(f) => Sym::Mul(f.iter().map(|x| x.subst(var, value)).collect()),
-            Sym::Pow(b, e) => Sym::Pow(Box::new(b.subst(var, value)), Box::new(e.subst(var, value))),
-            Sym::Fun(n, a) => Sym::Fun(n.clone(), Box::new(a.subst(var, value))),
+        let result = match self {
+            Sym::Var(name) if name == var => value.clone(),
+            Sym::Exact(_) | Sym::Approx(_) | Sym::Var(_) => self.clone(),
+            Sym::Add(terms) => Sym::Add(terms.iter().map(|term| term.subst(var, value)).collect()),
+            Sym::Mul(factors) => Sym::Mul(
+                factors
+                    .iter()
+                    .map(|factor| factor.subst(var, value))
+                    .collect(),
+            ),
+            Sym::Pow(base, exponent) => Sym::Pow(
+                Box::new(base.subst(var, value)),
+                Box::new(exponent.subst(var, value)),
+            ),
+            Sym::Fun(name, a) => Sym::Fun(name.clone(), Box::new(a.subst(var, value))),
         };
-        r.simplify()
+        result.simplify()
     }
 
-    /// Numeric evaluation given variable bindings.
+    /// Numeric evaluation given variable bindings. This is the explicit
+    /// exact-to-f64 boundary used by numeric equation consumers.
     pub fn eval(&self, env: &BTreeMap<String, f64>) -> Option<f64> {
         match self {
-            Sym::Const(c) => Some(*c),
-            Sym::Var(v) => env.get(v).copied(),
-            Sym::Add(t) => t.iter().map(|x| x.eval(env)).sum(),
-            Sym::Mul(f) => f.iter().map(|x| x.eval(env)).product(),
-            Sym::Pow(b, e) => Some(b.eval(env)?.powf(e.eval(env)?)),
-            Sym::Fun(n, a) => eval_fun(n, a.eval(env)?),
+            Sym::Exact(value) => Some(rational_to_f64(value)),
+            Sym::Approx(value) => Some(*value),
+            Sym::Var(name) => env.get(name).copied(),
+            Sym::Add(terms) => terms.iter().map(|term| term.eval(env)).sum(),
+            Sym::Mul(factors) => factors.iter().map(|factor| factor.eval(env)).product(),
+            Sym::Pow(base, exponent) => Some(base.eval(env)?.powf(exponent.eval(env)?)),
+            Sym::Fun(name, a) => eval_fun(name, a.eval(env)?),
         }
     }
 
-    /// Coefficients [c0, c1, c2, ...] if `self` is a polynomial in `var`, else None.
-    pub fn poly_coeffs(&self, var: &str) -> Option<Vec<f64>> {
-        let e = self.expand();
-        let mut coeffs = vec![0.0];
-        collect_poly(&e, var, 1.0, &mut coeffs)?;
-        while coeffs.len() > 1 && coeffs.last() == Some(&0.0) {
-            coeffs.pop();
+    /// Exact coefficients `[c0, c1, ...]` for a bounded polynomial in `var`.
+    pub fn exact_poly_coeffs(&self, var: &str) -> Result<Vec<BigRational>, String> {
+        let expanded = self.expand()?;
+        let mut coefficients = vec![BigRational::zero()];
+        collect_poly(&expanded, var, &mut coefficients)?;
+        while coefficients.len() > 1 && coefficients.last().is_some_and(Zero::is_zero) {
+            coefficients.pop();
         }
-        Some(coeffs)
+        Ok(coefficients)
     }
 
-    /// Solve `self = 0` for `var` (linear or quadratic), returning symbolic roots.
+    /// Solve `self = 0` over the reals for a bounded exact linear/quadratic.
+    /// Irrational quadratic roots remain exact `sqrt` expressions.
     pub fn solve(&self, var: &str) -> Result<Vec<Sym>, String> {
-        let c = self
-            .poly_coeffs(var)
-            .ok_or_else(|| "not a polynomial in the target variable".to_string())?;
-        match c.len() {
+        let coefficients = self.exact_poly_coeffs(var)?;
+        match coefficients.len() {
             0 | 1 => {
-                if c.first().copied().unwrap_or(0.0) == 0.0 {
+                if coefficients.first().is_none_or(Zero::is_zero) {
                     Err("identically zero: infinitely many solutions".into())
                 } else {
-                    Ok(Vec::new()) // no solution
+                    Ok(Vec::new())
                 }
             }
-            2 => Ok(vec![Sym::Const(-c[0] / c[1]).simplify()]), // linear a1 x + a0 = 0
-            3 => {
-                let (a, b, cc) = (c[2], c[1], c[0]);
-                let disc = b * b - 4.0 * a * cc;
-                if disc < 0.0 {
-                    return Err("no real roots (negative discriminant)".into());
-                }
-                let s = disc.sqrt();
-                let r1 = (-b + s) / (2.0 * a);
-                let r2 = (-b - s) / (2.0 * a);
-                let mut roots = vec![Sym::Const(r1), Sym::Const(r2)];
-                roots.dedup();
-                Ok(roots)
-            }
-            _ => Err("only linear and quadratic solving is supported (§5.31)".into()),
+            2 => Ok(vec![Sym::Exact(
+                -coefficients[0].clone() / coefficients[1].clone(),
+            )]),
+            3 => solve_quadratic(&coefficients),
+            _ => Err("only exact linear and quadratic solving is supported (§5.31)".into()),
         }
     }
 
-    /// Best-effort factoring: pull a common numeric/variable factor and, for a
-    /// monic-friendly quadratic with rational roots, render `(x - r1)(x - r2)`.
-    pub fn factor(&self, var: &str) -> Sym {
-        if let Some(c) = self.poly_coeffs(var) {
-            if c.len() == 3 {
-                let (a, b, cc) = (c[2], c[1], c[0]);
-                let disc = b * b - 4.0 * a * cc;
-                if disc >= 0.0 {
-                    let s = disc.sqrt();
-                    let r1 = (-b + s) / (2.0 * a);
-                    let r2 = (-b - s) / (2.0 * a);
-                    // a (x - r1)(x - r2)
-                    let factor1 = Sym::sub(Sym::var(var), Sym::Const(r1));
-                    let factor2 = Sym::sub(Sym::var(var), Sym::Const(r2));
-                    let mut factors = vec![factor1, factor2];
-                    if (a - 1.0).abs() > 1e-12 {
-                        factors.insert(0, Sym::Const(a));
-                    }
-                    return Sym::Mul(factors).simplify();
-                }
-            }
+    /// Factor a bounded exact univariate quadratic over the rationals. A
+    /// quadratic without rational roots is returned in canonical expanded form.
+    pub fn factor(&self, var: &str) -> Result<Sym, String> {
+        let coefficients = self.exact_poly_coeffs(var)?;
+        if coefficients.len() != 3 {
+            return Ok(self.simplify());
         }
-        self.simplify()
+        let (a, b, c) = (&coefficients[2], &coefficients[1], &coefficients[0]);
+        let discriminant = b * b - BigRational::from_integer(BigInt::from(4)) * a * c;
+        let Some(root_discriminant) = exact_sqrt(&discriminant) else {
+            return self.expand();
+        };
+        let denominator = BigRational::from_integer(BigInt::from(2)) * a;
+        let root_a = (-b + &root_discriminant) / &denominator;
+        let root_b = (-b - root_discriminant) / denominator;
+        let mut factors = vec![
+            Sym::sub(Sym::var(var), Sym::Exact(root_a)),
+            Sym::sub(Sym::var(var), Sym::Exact(root_b)),
+        ];
+        if !a.is_one() {
+            factors.push(Sym::Exact(a.clone()));
+        }
+        Ok(Sym::Mul(factors).simplify())
     }
 
-    /// Render to a human-readable string.
+    /// Render to a deterministic human-readable string.
     pub fn render(&self) -> String {
         render(self, 0)
     }
 }
 
-// ---- simplification helpers ----------------------------------------------
+// ---- differentiation -----------------------------------------------------
 
-fn simplify_pow(b: Sym, e: Sym) -> Sym {
-    if let (Some(bc), Some(ec)) = (b.as_const(), e.as_const()) {
-        return Sym::Const(bc.powf(ec));
+fn diff(value: &Sym, var: &str, depth: usize, work: &mut usize) -> Result<Sym, String> {
+    charge(work, 1, MAX_DIFF_WORK, "differentiation")?;
+    if depth > MAX_DEPTH {
+        return Err("symbolic differentiation recursion bound exceeded".into());
     }
-    match e.as_const() {
-        Some(0.0) => Sym::Const(1.0),
-        Some(1.0) => b,
-        _ => Sym::Pow(Box::new(b), Box::new(e)),
+    let result = match value {
+        Sym::Exact(_) | Sym::Approx(_) => Sym::int(0),
+        Sym::Var(name) => Sym::int(i64::from(name == var)),
+        Sym::Add(terms) => Sym::Add(
+            terms
+                .iter()
+                .map(|term| diff(term, var, depth + 1, work))
+                .collect::<Result<_, _>>()?,
+        ),
+        Sym::Mul(factors) => {
+            charge(
+                work,
+                factors.len().saturating_mul(factors.len()),
+                MAX_DIFF_WORK,
+                "differentiation",
+            )?;
+            let mut terms = Vec::with_capacity(factors.len());
+            for (index, factor) in factors.iter().enumerate() {
+                let mut product = Vec::with_capacity(factors.len());
+                product.push(diff(factor, var, depth + 1, work)?);
+                product.extend(
+                    factors
+                        .iter()
+                        .enumerate()
+                        .filter(|(other, _)| *other != index)
+                        .map(|(_, value)| value.clone()),
+                );
+                terms.push(Sym::Mul(product));
+            }
+            Sym::Add(terms)
+        }
+        Sym::Pow(base, exponent) => {
+            if let Some(exponent_value) = exponent.scalar() {
+                Sym::Mul(vec![
+                    exponent_value.clone().into_sym(),
+                    Sym::Pow(
+                        base.clone(),
+                        Box::new(
+                            exponent_value
+                                .add(Scalar::Exact(-BigRational::one()))
+                                .into_sym(),
+                        ),
+                    ),
+                    diff(base, var, depth + 1, work)?,
+                ])
+            } else if let Some(base_value) = base.scalar() {
+                let logarithm = Sym::checked_func("ln", base_value.into_sym())?;
+                Sym::Mul(vec![
+                    Sym::Pow(base.clone(), exponent.clone()),
+                    logarithm,
+                    diff(exponent, var, depth + 1, work)?,
+                ])
+            } else {
+                Sym::Mul(vec![
+                    Sym::Pow(base.clone(), exponent.clone()),
+                    Sym::Add(vec![
+                        Sym::Mul(vec![
+                            diff(exponent, var, depth + 1, work)?,
+                            Sym::Fun("ln".into(), base.clone()),
+                        ]),
+                        Sym::Mul(vec![
+                            (**exponent).clone(),
+                            diff(base, var, depth + 1, work)?,
+                            Sym::Pow(base.clone(), Box::new(Sym::int(-1))),
+                        ]),
+                    ]),
+                ])
+            }
+        }
+        Sym::Fun(name, a) => {
+            let outer = match name.as_str() {
+                "sin" => Sym::Fun("cos".into(), a.clone()),
+                "cos" => Sym::Mul(vec![Sym::int(-1), Sym::Fun("sin".into(), a.clone())]),
+                "tan" => Sym::Pow(
+                    Box::new(Sym::Fun("cos".into(), a.clone())),
+                    Box::new(Sym::int(-2)),
+                ),
+                "asin" => Sym::Pow(
+                    Box::new(Sym::sub(Sym::int(1), Sym::pow((**a).clone(), Sym::int(2)))),
+                    Box::new(Sym::ratio(-1, 2)?),
+                ),
+                "acos" => Sym::neg(Sym::Pow(
+                    Box::new(Sym::sub(Sym::int(1), Sym::pow((**a).clone(), Sym::int(2)))),
+                    Box::new(Sym::ratio(-1, 2)?),
+                )),
+                "atan" => Sym::Pow(
+                    Box::new(Sym::add(Sym::int(1), Sym::pow((**a).clone(), Sym::int(2)))),
+                    Box::new(Sym::int(-1)),
+                ),
+                "sinh" => Sym::Fun("cosh".into(), a.clone()),
+                "cosh" => Sym::Fun("sinh".into(), a.clone()),
+                "tanh" => Sym::Pow(
+                    Box::new(Sym::Fun("cosh".into(), a.clone())),
+                    Box::new(Sym::int(-2)),
+                ),
+                "asinh" => Sym::Pow(
+                    Box::new(Sym::add(Sym::int(1), Sym::pow((**a).clone(), Sym::int(2)))),
+                    Box::new(Sym::ratio(-1, 2)?),
+                ),
+                "acosh" => Sym::Mul(vec![
+                    Sym::Pow(
+                        Box::new(Sym::sub((**a).clone(), Sym::int(1))),
+                        Box::new(Sym::ratio(-1, 2)?),
+                    ),
+                    Sym::Pow(
+                        Box::new(Sym::add((**a).clone(), Sym::int(1))),
+                        Box::new(Sym::ratio(-1, 2)?),
+                    ),
+                ]),
+                "atanh" => Sym::Pow(
+                    Box::new(Sym::sub(Sym::int(1), Sym::pow((**a).clone(), Sym::int(2)))),
+                    Box::new(Sym::int(-1)),
+                ),
+                "exp" => Sym::Fun("exp".into(), a.clone()),
+                "exp2" => Sym::Mul(vec![
+                    Sym::Fun("ln".into(), Box::new(Sym::int(2))),
+                    Sym::Fun("exp2".into(), a.clone()),
+                ]),
+                "expm1" => Sym::Fun("exp".into(), a.clone()),
+                "ln" => Sym::Pow(a.clone(), Box::new(Sym::int(-1))),
+                "log2" => Sym::Pow(
+                    Box::new(Sym::Mul(vec![
+                        (**a).clone(),
+                        Sym::Fun("ln".into(), Box::new(Sym::int(2))),
+                    ])),
+                    Box::new(Sym::int(-1)),
+                ),
+                "log10" => Sym::Pow(
+                    Box::new(Sym::Mul(vec![
+                        (**a).clone(),
+                        Sym::Fun("ln".into(), Box::new(Sym::int(10))),
+                    ])),
+                    Box::new(Sym::int(-1)),
+                ),
+                "log1p" => Sym::Pow(
+                    Box::new(Sym::add(Sym::int(1), (**a).clone())),
+                    Box::new(Sym::int(-1)),
+                ),
+                "sqrt" => Sym::Mul(vec![
+                    Sym::ratio(1, 2)?,
+                    Sym::Pow(a.clone(), Box::new(Sym::ratio(-1, 2)?)),
+                ]),
+                "cbrt" => Sym::Mul(vec![
+                    Sym::ratio(1, 3)?,
+                    Sym::Pow(
+                        Box::new(Sym::Fun("cbrt".into(), a.clone())),
+                        Box::new(Sym::int(-2)),
+                    ),
+                ]),
+                "recip" => Sym::neg(Sym::Pow(a.clone(), Box::new(Sym::int(-2)))),
+                _ => return Err(format!("unsupported symbolic derivative for `{name}`")),
+            };
+            Sym::Mul(vec![outer, diff(a, var, depth + 1, work)?])
+        }
+    };
+    Ok(result)
+}
+
+// ---- simplification helpers ---------------------------------------------
+
+fn simplify_fun(name: &str, argument: Sym) -> Result<Sym, String> {
+    let name = canonical_fun(name);
+    match argument {
+        Sym::Approx(value) => {
+            let result = eval_fun(name, value)
+                .ok_or_else(|| format!("unsupported elementary function `{name}`"))?;
+            if !result.is_finite() {
+                return Err(format!(
+                    "{name} is outside the finite real domain at {value}"
+                ));
+            }
+            Ok(Sym::Approx(result))
+        }
+        Sym::Exact(value) => simplify_exact_fun(name, value),
+        other => Ok(Sym::Fun(name.to_string(), Box::new(other))),
+    }
+}
+
+fn simplify_exact_fun(name: &str, value: BigRational) -> Result<Sym, String> {
+    let one = BigRational::one();
+    let minus_one = -one.clone();
+    match name {
+        "sqrt" if value.is_negative() => Err("sqrt is undefined for negative real values".into()),
+        "ln" | "log2" | "log10" if value <= BigRational::zero() => {
+            Err(format!("{name} is undefined for non-positive real values"))
+        }
+        "log1p" if value <= minus_one => Err("log1p is undefined for values at or below -1".into()),
+        "asin" | "acos" if value < minus_one || value > one => {
+            Err(format!("{name} is undefined outside [-1, 1]"))
+        }
+        "acosh" if value < one => Err("acosh is undefined below 1".into()),
+        "atanh" if value <= minus_one || value >= one => {
+            Err("atanh is undefined outside (-1, 1)".into())
+        }
+        "recip" if value.is_zero() => Err("recip is undefined at zero".into()),
+        "gamma" | "lgamma" if value.denom().is_one() && value <= BigRational::zero() => {
+            Err(format!("{name} has a pole at non-positive integers"))
+        }
+        "sqrt" => Ok(exact_sqrt(&value).map_or_else(
+            || Sym::Fun(name.into(), Box::new(Sym::Exact(value.clone()))),
+            Sym::Exact,
+        )),
+        "abs" => Ok(Sym::Exact(value.abs())),
+        "sign" => Ok(Sym::Exact(value.signum())),
+        "recip" => Ok(Sym::Exact(value.recip())),
+        "sin" | "tan" | "asin" | "atan" | "sinh" | "tanh" | "asinh" | "atanh" | "expm1"
+        | "log1p" | "cbrt" | "degrees" | "radians" | "erf"
+            if value.is_zero() =>
+        {
+            Ok(Sym::int(0))
+        }
+        "cos" | "cosh" | "exp" | "exp2" | "erfc" if value.is_zero() => Ok(Sym::int(1)),
+        "acosh" if value.is_one() => Ok(Sym::int(0)),
+        "ln" | "log2" | "log10" if value.is_one() => Ok(Sym::int(0)),
+        "gamma" if value.is_one() => Ok(Sym::int(1)),
+        "lgamma" if value.is_one() => Ok(Sym::int(0)),
+        "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "sinh" | "cosh" | "tanh" | "asinh"
+        | "acosh" | "atanh" | "exp" | "exp2" | "expm1" | "ln" | "log2" | "log10" | "log1p"
+        | "cbrt" | "degrees" | "radians" | "erf" | "erfc" | "gamma" | "lgamma" => {
+            Ok(Sym::Fun(name.into(), Box::new(Sym::Exact(value))))
+        }
+        _ => Err(format!("unsupported elementary function `{name}`")),
+    }
+}
+
+fn simplify_pow(base: Sym, exponent: Sym) -> Sym {
+    if let Some(exponent_value) = exponent.scalar() {
+        if exponent_value.is_zero() && !potentially_undefined(&base) {
+            return Sym::int(1);
+        }
+        if exponent_value.is_one() {
+            return base;
+        }
+    }
+    if let (Some(base_value), Some(exponent_value)) = (base.scalar(), exponent.scalar()) {
+        if let Some(value) = scalar_pow(&base_value, &exponent_value) {
+            return value.into_sym();
+        }
+    }
+    Sym::Pow(Box::new(base), Box::new(exponent))
+}
+
+fn scalar_pow(base: &Scalar, exponent: &Scalar) -> Option<Scalar> {
+    match (base, exponent) {
+        (Scalar::Exact(base), Scalar::Exact(exponent)) => {
+            if exponent.denom().is_one() {
+                return checked_exact_pow(base, exponent.numer())
+                    .ok()
+                    .map(Scalar::Exact);
+            }
+            if exponent == &BigRational::new(BigInt::one(), BigInt::from(2)) {
+                return exact_sqrt(base).map(Scalar::Exact);
+            }
+            None
+        }
+        _ => {
+            let result = base.as_f64().powf(exponent.as_f64());
+            result.is_finite().then_some(Scalar::Approx(result))
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum ExactBinary {
+    Add,
+    Sub,
+    Mul,
+    Div,
+}
+
+impl ExactBinary {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Add => "addition",
+            Self::Sub => "subtraction",
+            Self::Mul => "multiplication",
+            Self::Div => "division",
+        }
+    }
+}
+
+fn checked_binary(left: Sym, right: Sym, operation: ExactBinary) -> Result<Sym, MathError> {
+    validate_runtime_sym(&left)?;
+    validate_runtime_sym(&right)?;
+    if let (Some(left_scalar), Some(right_scalar)) =
+        (Scalar::from_sym(&left), Scalar::from_sym(&right))
+    {
+        return checked_scalar_binary(left_scalar, right_scalar, operation);
+    }
+    let result = match operation {
+        ExactBinary::Add => Sym::add(left, right),
+        ExactBinary::Sub => Sym::sub(left, right),
+        ExactBinary::Mul => Sym::mul(left, right),
+        ExactBinary::Div => Sym::div(left, right).map_err(|msg| MathError::DomainError { msg })?,
+    };
+    validate_runtime_sym(&result)?;
+    Ok(result)
+}
+
+fn checked_scalar_binary(
+    left: Scalar,
+    right: Scalar,
+    operation: ExactBinary,
+) -> Result<Sym, MathError> {
+    if let (Scalar::Exact(left), Scalar::Exact(right)) = (&left, &right) {
+        let result = match operation {
+            ExactBinary::Add => checked_exact_add(left, right, operation.name())?,
+            ExactBinary::Sub => checked_exact_add(left, &-right, operation.name())?,
+            ExactBinary::Mul => checked_exact_mul(left, right, operation.name())?,
+            ExactBinary::Div => checked_exact_div(left, right, operation.name())?,
+        };
+        return Ok(Sym::Exact(result));
+    }
+    let left = checked_approx_operand(&left, operation.name())?;
+    let right = checked_approx_operand(&right, operation.name())?;
+    if matches!(operation, ExactBinary::Div) && right == 0.0 {
+        return Err(MathError::DomainError {
+            msg: "symbolic division by zero".into(),
+        });
+    }
+    let result = match operation {
+        ExactBinary::Add => left + right,
+        ExactBinary::Sub => left - right,
+        ExactBinary::Mul => left * right,
+        ExactBinary::Div => left / right,
+    };
+    if !result.is_finite() {
+        return Err(MathError::DomainError {
+            msg: format!(
+                "symbolic {} produced a non-finite approximate result",
+                operation.name()
+            ),
+        });
+    }
+    Ok(Sym::Approx(result))
+}
+
+fn checked_approx_operand(value: &Scalar, operation: &str) -> Result<f64, MathError> {
+    let value = value.as_f64();
+    if value.is_finite() {
+        Ok(value)
+    } else {
+        Err(MathError::DomainError {
+            msg: format!("symbolic {operation} rejects non-finite approximate operands"),
+        })
+    }
+}
+
+fn checked_exact_add(
+    left: &BigRational,
+    right: &BigRational,
+    operation: &str,
+) -> Result<BigRational, MathError> {
+    validate_exact(left, operation)?;
+    validate_exact(right, operation)?;
+    if left.is_zero() {
+        return Ok(right.clone());
+    }
+    if right.is_zero() {
+        return Ok(left.clone());
+    }
+    if left == &-right {
+        return Ok(BigRational::zero());
+    }
+    let denominator_gcd = bigint_gcd(left.denom(), right.denom());
+    let left_denominator = left.denom() / &denominator_gcd;
+    let right_denominator = right.denom() / &denominator_gcd;
+    let left_numerator =
+        checked_component_mul(left.numer(), &right_denominator, "numerator", operation)?;
+    let right_numerator =
+        checked_component_mul(right.numer(), &left_denominator, "numerator", operation)?;
+    let numerator = checked_component_add(&left_numerator, &right_numerator, operation)?;
+    let reduction = bigint_gcd(&numerator, &denominator_gcd);
+    let numerator = numerator / &reduction;
+    let reduced_right_denominator = right.denom() / reduction;
+    let denominator = checked_component_mul(
+        &left_denominator,
+        &reduced_right_denominator,
+        "denominator",
+        operation,
+    )?;
+    checked_exact_result(BigRational::new_raw(numerator, denominator), operation)
+}
+
+fn checked_exact_mul(
+    left: &BigRational,
+    right: &BigRational,
+    operation: &str,
+) -> Result<BigRational, MathError> {
+    validate_exact(left, operation)?;
+    validate_exact(right, operation)?;
+    if left.is_zero() || right.is_zero() {
+        return Ok(BigRational::zero());
+    }
+    let left_reduction = bigint_gcd(left.numer(), right.denom());
+    let right_reduction = bigint_gcd(right.numer(), left.denom());
+    let left_numerator = left.numer() / &left_reduction;
+    let right_denominator = right.denom() / left_reduction;
+    let right_numerator = right.numer() / &right_reduction;
+    let left_denominator = left.denom() / right_reduction;
+    let numerator =
+        checked_component_mul(&left_numerator, &right_numerator, "numerator", operation)?;
+    let denominator = checked_component_mul(
+        &left_denominator,
+        &right_denominator,
+        "denominator",
+        operation,
+    )?;
+    checked_exact_result(BigRational::new(numerator, denominator), operation)
+}
+
+fn checked_exact_div(
+    left: &BigRational,
+    right: &BigRational,
+    operation: &str,
+) -> Result<BigRational, MathError> {
+    validate_exact(left, operation)?;
+    validate_exact(right, operation)?;
+    if right.is_zero() {
+        return Err(MathError::DomainError {
+            msg: "symbolic division by zero".into(),
+        });
+    }
+    if left.is_zero() {
+        return Ok(BigRational::zero());
+    }
+    let numerator_reduction = bigint_gcd(left.numer(), right.numer());
+    let denominator_reduction = bigint_gcd(right.denom(), left.denom());
+    let left_numerator = left.numer() / &numerator_reduction;
+    let right_denominator = right.denom() / &denominator_reduction;
+    let right_numerator = right.numer() / numerator_reduction;
+    let left_denominator = left.denom() / denominator_reduction;
+    let numerator =
+        checked_component_mul(&left_numerator, &right_denominator, "numerator", operation)?;
+    let denominator = checked_component_mul(
+        &left_denominator,
+        &right_numerator,
+        "denominator",
+        operation,
+    )?;
+    checked_exact_result(BigRational::new(numerator, denominator), operation)
+}
+
+fn checked_component_add(
+    left: &BigInt,
+    right: &BigInt,
+    operation: &str,
+) -> Result<BigInt, MathError> {
+    let result = left + right;
+    if result.bits() > MAX_EXACT_SCALAR_BITS {
+        return Err(exact_component_limit(operation, "numerator", result.bits()));
+    }
+    Ok(result)
+}
+
+fn bigint_gcd(left: &BigInt, right: &BigInt) -> BigInt {
+    let mut left = left.abs();
+    let mut right = right.abs();
+    while !right.is_zero() {
+        let remainder = &left % &right;
+        left = right;
+        right = remainder;
+    }
+    left
+}
+
+fn checked_exact_result(result: BigRational, operation: &str) -> Result<BigRational, MathError> {
+    validate_exact(&result, operation)?;
+    Ok(result)
+}
+
+fn validate_exact(value: &BigRational, operation: &str) -> Result<(), MathError> {
+    for (component, bits) in [
+        ("numerator", value.numer().bits()),
+        ("denominator", value.denom().bits()),
+    ] {
+        if bits > MAX_EXACT_SCALAR_BITS {
+            return Err(exact_component_limit(operation, component, bits));
+        }
+    }
+    Ok(())
+}
+
+fn validate_runtime_sym(value: &Sym) -> Result<(), MathError> {
+    match value {
+        Sym::Exact(value) => validate_exact(value, "operation"),
+        Sym::Approx(value) if !value.is_finite() => Err(MathError::DomainError {
+            msg: "symbolic arithmetic rejects non-finite approximate operands".into(),
+        }),
+        Sym::Approx(_) | Sym::Var(_) => Ok(()),
+        Sym::Add(values) | Sym::Mul(values) => values.iter().try_for_each(validate_runtime_sym),
+        Sym::Pow(base, exponent) => {
+            validate_runtime_sym(base)?;
+            validate_runtime_sym(exponent)
+        }
+        Sym::Fun(_, argument) => validate_runtime_sym(argument),
+    }
+}
+
+fn checked_exact_pow(base: &BigRational, exponent: &BigInt) -> Result<BigRational, MathError> {
+    if exponent.is_zero() {
+        return Ok(BigRational::one());
+    }
+    if base.is_zero() {
+        return if exponent.is_negative() {
+            Err(MathError::DomainError {
+                msg: "zero cannot be raised to a negative power".into(),
+            })
+        } else {
+            Ok(BigRational::zero())
+        };
+    }
+    if base.is_one() {
+        return Ok(BigRational::one());
+    }
+    if base == &BigRational::from_integer(BigInt::from(-1)) {
+        return Ok(if (exponent & BigInt::one()).is_zero() {
+            BigRational::one()
+        } else {
+            -BigRational::one()
+        });
+    }
+    let power = exponent.to_i64().ok_or_else(|| MathError::ResourceLimit {
+        msg: format!("exact power exponent exceeds the bounded magnitude {MAX_EXACT_POWER}"),
+    })?;
+    let magnitude = power.unsigned_abs();
+    if magnitude > MAX_EXACT_POWER as u64 {
+        return Err(MathError::ResourceLimit {
+            msg: format!("exact power exponent {power} exceeds {MAX_EXACT_POWER}"),
+        });
+    }
+    let numerator = checked_component_pow(base.numer(), magnitude, "numerator")?;
+    let denominator = checked_component_pow(base.denom(), magnitude, "denominator")?;
+    Ok(if power.is_negative() {
+        BigRational::new(denominator, numerator)
+    } else {
+        BigRational::new(numerator, denominator)
+    })
+}
+
+fn checked_component_pow(
+    base: &BigInt,
+    mut exponent: u64,
+    component: &str,
+) -> Result<BigInt, MathError> {
+    if base.bits() > MAX_EXACT_SCALAR_BITS {
+        return Err(exact_component_limit("power", component, base.bits()));
+    }
+    let mut result = BigInt::one();
+    let mut factor = base.clone();
+    while exponent > 0 {
+        if exponent & 1 == 1 {
+            result = checked_component_mul(&result, &factor, component, "power")?;
+        }
+        exponent >>= 1;
+        if exponent > 0 {
+            factor = checked_component_mul(&factor, &factor, component, "power")?;
+        }
+    }
+    Ok(result)
+}
+
+fn checked_component_mul(
+    left: &BigInt,
+    right: &BigInt,
+    component: &str,
+    operation: &str,
+) -> Result<BigInt, MathError> {
+    if left.is_zero() || right.is_zero() {
+        return Ok(BigInt::zero());
+    }
+    let minimum_bits = left.bits().saturating_add(right.bits()).saturating_sub(1);
+    if minimum_bits > MAX_EXACT_SCALAR_BITS {
+        return Err(exact_component_limit(operation, component, minimum_bits));
+    }
+    let result = left * right;
+    if result.bits() > MAX_EXACT_SCALAR_BITS {
+        return Err(exact_component_limit(operation, component, result.bits()));
+    }
+    Ok(result)
+}
+
+fn exact_component_limit(operation: &str, component: &str, bits: u64) -> MathError {
+    MathError::ResourceLimit {
+        msg: format!(
+            "exact {operation} {component} requires at least {bits} bits, exceeding the {MAX_EXACT_SCALAR_BITS}-bit resource limit"
+        ),
     }
 }
 
 fn simplify_add(terms: &[Sym]) -> Sym {
-    // Flatten, simplify, fold constants, combine like terms by symbolic key.
     let mut flat = Vec::new();
-    let mut konst = 0.0;
-    let acc = |t: Sym, flat: &mut Vec<Sym>, konst: &mut f64| {
-        match t {
-            Sym::Const(c) => *konst += c,
-            Sym::Add(inner) => flat.extend(inner),
+    let mut constant = Scalar::Exact(BigRational::zero());
+    let mut worklist: Vec<Sym> = terms.iter().map(Sym::simplify).collect();
+    while let Some(term) = worklist.pop() {
+        match term {
+            Sym::Exact(value) => constant = constant.add(Scalar::Exact(value)),
+            Sym::Approx(value) => constant = constant.add(Scalar::Approx(value)),
+            Sym::Add(inner) => worklist.extend(inner),
             other => flat.push(other),
         }
-    };
-    for t in terms {
-        acc(t.simplify(), &mut flat, &mut konst);
     }
-    // Re-flatten any Add produced by simplify.
-    let mut worklist = flat;
-    let mut terms2 = Vec::new();
-    while let Some(t) = worklist.pop() {
-        match t {
-            Sym::Const(c) => konst += c,
-            Sym::Add(inner) => worklist.extend(inner),
-            other => terms2.push(other),
-        }
+    let mut groups: BTreeMap<String, (Scalar, Sym)> = BTreeMap::new();
+    for term in flat {
+        let (coefficient, rest) = split_coefficient(&term);
+        let key = structural_key(&rest);
+        groups
+            .entry(key)
+            .and_modify(|group| group.0 = group.0.clone().add(coefficient.clone()))
+            .or_insert((coefficient, rest));
     }
-    // Combine like terms: split each into (coeff, rest-key).
-    let mut groups: BTreeMap<String, (f64, Sym)> = BTreeMap::new();
-    for t in terms2 {
-        let (coeff, rest) = split_coeff(&t);
-        let key = rest.render();
-        groups.entry(key).and_modify(|g| g.0 += coeff).or_insert((coeff, rest));
-    }
-    let mut out: Vec<Sym> = Vec::new();
-    for (_, (coeff, rest)) in groups {
-        if coeff == 0.0 {
+    let mut output = Vec::new();
+    for (_, (coefficient, rest)) in groups {
+        if coefficient.is_zero() {
             continue;
         }
-        if matches!(rest, Sym::Const(c) if c == 1.0) {
-            out.push(Sym::Const(coeff));
-        } else if coeff == 1.0 {
-            out.push(rest);
+        if rest.scalar().is_some_and(|value| value.is_one()) {
+            output.push(coefficient.into_sym());
+        } else if coefficient.is_one() {
+            output.push(rest);
         } else {
-            out.push(Sym::Mul(vec![Sym::Const(coeff), rest]).simplify());
+            output.push(Sym::Mul(vec![coefficient.into_sym(), rest]).simplify());
         }
     }
-    if konst != 0.0 {
-        out.push(Sym::Const(konst));
+    if !constant.is_zero() {
+        output.push(constant.into_sym());
     }
-    finalize(out, 0.0, Sym::Add)
+    finalize(output, Sym::int(0), Sym::Add)
 }
 
 fn simplify_mul(factors: &[Sym]) -> Sym {
-    let mut konst = 1.0;
-    let mut worklist: Vec<Sym> = factors.iter().map(|f| f.simplify()).collect();
-    let mut atoms: Vec<Sym> = Vec::new();
-    while let Some(f) = worklist.pop() {
-        match f {
-            Sym::Const(c) => konst *= c,
+    let mut constant = Scalar::Exact(BigRational::one());
+    let mut worklist: Vec<Sym> = factors.iter().map(Sym::simplify).collect();
+    let mut atoms = Vec::new();
+    while let Some(factor) = worklist.pop() {
+        match factor {
+            Sym::Exact(value) => constant = constant.mul(Scalar::Exact(value)),
+            Sym::Approx(value) => constant = constant.mul(Scalar::Approx(value)),
             Sym::Mul(inner) => worklist.extend(inner),
             other => atoms.push(other),
         }
     }
-    if konst == 0.0 {
-        return Sym::Const(0.0);
+    if constant.is_zero() && !atoms.iter().any(potentially_undefined) {
+        return constant.into_sym();
     }
-    // Combine powers of the same base.
-    let mut bases: BTreeMap<String, (Sym, Sym)> = BTreeMap::new(); // key -> (base, exp-sum)
-    for a in atoms {
-        let (base, exp) = match a {
-            Sym::Pow(b, e) => ((*b).clone(), (*e).clone()),
-            other => (other.clone(), Sym::Const(1.0)),
+    let mut bases: BTreeMap<String, (Sym, Sym)> = BTreeMap::new();
+    let mut domain_sensitive = Vec::new();
+    for atom in atoms {
+        let (base, exponent) = match atom {
+            Sym::Pow(base, exponent) => (*base, *exponent),
+            other => (other, Sym::int(1)),
         };
-        let key = base.render();
+        if exact_integer(&exponent).is_none_or(|value| value < 0) {
+            domain_sensitive.push(Sym::Pow(Box::new(base), Box::new(exponent)));
+            continue;
+        }
+        let key = structural_key(&base);
         bases
             .entry(key)
-            .and_modify(|(_, e)| *e = Sym::Add(vec![e.clone(), exp.clone()]).simplify())
-            .or_insert((base, exp));
+            .and_modify(|(_, current)| {
+                *current = Sym::Add(vec![current.clone(), exponent.clone()]).simplify()
+            })
+            .or_insert((base, exponent));
     }
-    let mut out: Vec<Sym> = Vec::new();
-    for (_, (base, exp)) in bases {
-        let p = simplify_pow(base, exp);
-        if !matches!(p, Sym::Const(c) if c == 1.0) {
-            out.push(p);
+    let mut output = domain_sensitive;
+    for (_, (base, exponent)) in bases {
+        let power = simplify_pow(base, exponent);
+        if !power.scalar().is_some_and(|value| value.is_one()) {
+            output.push(power);
         }
     }
-    if konst != 1.0 {
-        out.insert(0, Sym::Const(konst));
+    if !constant.is_one() {
+        output.push(constant.into_sym());
     }
-    finalize(out, 1.0, Sym::Mul)
+    finalize(output, Sym::int(1), Sym::Mul)
 }
 
-fn finalize(mut out: Vec<Sym>, identity: f64, ctor: fn(Vec<Sym>) -> Sym) -> Sym {
-    // Sums render in descending polynomial degree (constant last); products put
-    // the numeric coefficient first — canonical, readable, deterministic.
-    let is_add = matches!(ctor(Vec::new()), Sym::Add(_));
+fn finalize(mut output: Vec<Sym>, identity: Sym, constructor: fn(Vec<Sym>) -> Sym) -> Sym {
+    let is_add = matches!(constructor(Vec::new()), Sym::Add(_));
     if is_add {
-        out.sort_by(|a, b| total_degree(b).cmp(&total_degree(a)).then(a.render().cmp(&b.render())));
+        output.sort_by(|a, b| {
+            total_degree(b)
+                .cmp(&total_degree(a))
+                .then(a.render().cmp(&b.render()))
+        });
     } else {
-        out.sort_by(|a, b| {
-            let ka = if matches!(a, Sym::Const(_)) { 0 } else { 1 };
-            let kb = if matches!(b, Sym::Const(_)) { 0 } else { 1 };
-            ka.cmp(&kb).then(a.render().cmp(&b.render()))
+        output.sort_by(|a, b| {
+            let left = usize::from(a.scalar().is_none());
+            let right = usize::from(b.scalar().is_none());
+            left.cmp(&right).then(a.render().cmp(&b.render()))
         });
     }
-    match out.len() {
-        0 => Sym::Const(identity),
-        1 => out.pop().unwrap(),
-        _ => ctor(out),
+    match output.len() {
+        0 => identity,
+        1 => output.pop().expect("length checked"),
+        _ => constructor(output),
     }
 }
 
-/// Total polynomial degree of a term (sum of variable exponents).
-fn total_degree(s: &Sym) -> i64 {
-    match s {
-        Sym::Const(_) => 0,
-        Sym::Var(_) => 1,
-        Sym::Fun(_, _) => 1,
-        Sym::Pow(b, e) => match (total_degree(b), e.as_const()) {
-            (bd, Some(n)) if n.fract() == 0.0 => bd * (n as i64),
-            _ => 1,
-        },
-        Sym::Mul(f) => f.iter().map(total_degree).sum(),
-        Sym::Add(t) => t.iter().map(total_degree).max().unwrap_or(0),
+fn total_degree(value: &Sym) -> i64 {
+    match value {
+        Sym::Exact(_) | Sym::Approx(_) => 0,
+        Sym::Var(_) | Sym::Fun(_, _) => 1,
+        Sym::Pow(base, exponent) => exact_integer(exponent)
+            .and_then(|power| power.checked_mul(total_degree(base)))
+            .unwrap_or(1),
+        Sym::Mul(factors) => factors.iter().fold(0_i64, |degree, factor| {
+            degree.saturating_add(total_degree(factor))
+        }),
+        Sym::Add(terms) => terms.iter().map(total_degree).max().unwrap_or(0),
     }
 }
 
-/// Split a term into (numeric coefficient, remaining symbolic part).
-fn split_coeff(t: &Sym) -> (f64, Sym) {
-    match t {
-        Sym::Const(c) => (*c, Sym::Const(1.0)),
+/// True when discarding this factor can erase a real-domain singularity.
+/// Total elementary functions may still collapse under multiplication by zero;
+/// partial functions and negative/fractional powers must remain observable.
+fn potentially_undefined(value: &Sym) -> bool {
+    match value {
+        Sym::Exact(_) | Sym::Approx(_) | Sym::Var(_) => false,
+        Sym::Add(terms) => terms.iter().any(potentially_undefined),
+        Sym::Mul(factors) => factors.iter().any(potentially_undefined),
+        Sym::Pow(base, exponent) => {
+            potentially_undefined(base) || exact_integer(exponent).is_none_or(|power| power < 0)
+        }
+        Sym::Fun(name, argument) => {
+            potentially_undefined(argument)
+                || !matches!(
+                    name.as_str(),
+                    "sin"
+                        | "cos"
+                        | "atan"
+                        | "sinh"
+                        | "cosh"
+                        | "tanh"
+                        | "asinh"
+                        | "exp"
+                        | "exp2"
+                        | "expm1"
+                        | "cbrt"
+                        | "abs"
+                        | "sign"
+                        | "degrees"
+                        | "radians"
+                        | "erf"
+                        | "erfc"
+                )
+        }
+    }
+}
+
+fn split_coefficient(value: &Sym) -> (Scalar, Sym) {
+    match value {
+        Sym::Exact(value) => (Scalar::Exact(value.clone()), Sym::int(1)),
+        Sym::Approx(value) => (Scalar::Approx(*value), Sym::int(1)),
         Sym::Mul(factors) => {
-            let mut coeff = 1.0;
+            let mut coefficient = Scalar::Exact(BigRational::one());
             let mut rest = Vec::new();
-            for f in factors {
-                match f {
-                    Sym::Const(c) => coeff *= c,
-                    other => rest.push(other.clone()),
+            for factor in factors {
+                if let Some(value) = factor.scalar() {
+                    coefficient = coefficient.mul(value);
+                } else {
+                    rest.push(factor.clone());
                 }
             }
-            (coeff, finalize(rest, 1.0, Sym::Mul))
+            (coefficient, finalize(rest, Sym::int(1), Sym::Mul))
         }
-        other => (1.0, other.clone()),
+        other => (Scalar::Exact(BigRational::one()), other.clone()),
     }
 }
 
-fn expand(s: &Sym) -> Sym {
-    match s {
-        Sym::Add(t) => Sym::Add(t.iter().map(expand).collect()),
+// ---- bounded expansion and exact polynomials ----------------------------
+
+fn expand(value: &Sym, depth: usize, work: &mut usize) -> Result<Sym, String> {
+    charge(work, 1, MAX_EXPAND_WORK, "expansion")?;
+    if depth > MAX_DEPTH {
+        return Err("symbolic expansion recursion bound exceeded".into());
+    }
+    match value {
+        Sym::Add(terms) => Ok(Sym::Add(
+            terms
+                .iter()
+                .map(|term| expand(term, depth + 1, work))
+                .collect::<Result<_, _>>()?,
+        )),
         Sym::Mul(factors) => {
-            // Multiply out: fold factors, distributing over any Add.
-            let mut acc = vec![Sym::Const(1.0)];
-            for f in factors {
-                let ef = expand(f);
-                let terms = match &ef {
-                    Sym::Add(t) => t.clone(),
-                    other => vec![other.clone()],
+            let mut product = vec![Sym::int(1)];
+            for factor in factors {
+                let expanded = expand(factor, depth + 1, work)?;
+                let terms = match expanded {
+                    Sym::Add(terms) => terms,
+                    other => vec![other],
                 };
-                let mut next = Vec::new();
-                for a in &acc {
-                    for t in &terms {
-                        next.push(Sym::Mul(vec![a.clone(), t.clone()]));
-                    }
-                }
-                acc = next;
+                product = distribute(product, terms, work)?;
             }
-            Sym::Add(acc)
+            Ok(Sym::Add(product))
         }
-        Sym::Pow(b, e) => {
-            // Expand integer powers of a sum: (…)^n
-            if let (Sym::Add(_), Some(n)) = (&**b, e.as_const()) {
-                if n.fract() == 0.0 && n >= 0.0 && n <= 6.0 {
-                    let mut acc = Sym::Const(1.0);
-                    for _ in 0..(n as usize) {
-                        acc = expand(&Sym::Mul(vec![acc, (**b).clone()]));
-                    }
-                    return acc;
+        Sym::Pow(base, exponent) => {
+            let base = expand(base, depth + 1, work)?;
+            let exponent = expand(exponent, depth + 1, work)?;
+            if let (Sym::Add(terms), Some(power)) = (&base, exact_nonnegative_usize(&exponent)) {
+                if power > MAX_EXPAND_POWER {
+                    return Err(format!(
+                        "symbolic expansion exponent {power} exceeds {MAX_EXPAND_POWER}"
+                    ));
                 }
+                let mut product = vec![Sym::int(1)];
+                for _ in 0..power {
+                    product = distribute(product, terms.clone(), work)?;
+                }
+                return Ok(Sym::Add(product));
             }
-            Sym::Pow(Box::new(expand(b)), Box::new(expand(e)))
+            Ok(Sym::Pow(Box::new(base), Box::new(exponent)))
         }
-        other => other.clone(),
+        other => Ok(other.clone()),
     }
 }
 
-/// Accumulate polynomial coefficients of `s` (scaled by `scale`) in `var`.
-fn collect_poly(s: &Sym, var: &str, scale: f64, coeffs: &mut Vec<f64>) -> Option<()> {
-    match s {
-        Sym::Add(terms) => {
-            for t in terms {
-                collect_poly(t, var, scale, coeffs)?;
-            }
-            Some(())
-        }
-        _ => {
-            let (deg, coeff) = monomial_degree(s, var)?;
-            while coeffs.len() <= deg {
-                coeffs.push(0.0);
-            }
-            coeffs[deg] += scale * coeff;
-            Some(())
+fn distribute(left: Vec<Sym>, right: Vec<Sym>, work: &mut usize) -> Result<Vec<Sym>, String> {
+    let terms = left
+        .len()
+        .checked_mul(right.len())
+        .ok_or_else(|| "symbolic expansion term count overflow".to_string())?;
+    if terms > MAX_EXPAND_TERMS {
+        return Err(format!(
+            "symbolic expansion would create {terms} terms; limit is {MAX_EXPAND_TERMS}"
+        ));
+    }
+    charge(work, terms, MAX_EXPAND_WORK, "expansion")?;
+    let mut output = Vec::with_capacity(terms);
+    for a in left {
+        for b in &right {
+            output.push(Sym::Mul(vec![a.clone(), b.clone()]));
         }
     }
+    Ok(output)
 }
 
-/// (degree-in-var, numeric-coefficient) for a single monomial, else None.
-fn monomial_degree(s: &Sym, var: &str) -> Option<(usize, f64)> {
-    match s {
-        Sym::Const(c) => Some((0, *c)),
-        Sym::Var(v) => {
-            if v == var {
-                Some((1, 1.0))
+fn collect_poly(value: &Sym, var: &str, coefficients: &mut Vec<BigRational>) -> Result<(), String> {
+    if let Sym::Add(terms) = value {
+        for term in terms {
+            collect_poly(term, var, coefficients)?;
+        }
+        return Ok(());
+    }
+    let (degree, coefficient) = monomial(value, var)?;
+    if degree > MAX_POLY_DEGREE {
+        return Err(format!(
+            "polynomial degree {degree} exceeds exact CAS limit {MAX_POLY_DEGREE}"
+        ));
+    }
+    if coefficients.len() <= degree {
+        coefficients.resize(degree + 1, BigRational::zero());
+    }
+    coefficients[degree] += coefficient;
+    Ok(())
+}
+
+fn monomial(value: &Sym, var: &str) -> Result<(usize, BigRational), String> {
+    match value {
+        Sym::Exact(value) => Ok((0, value.clone())),
+        Sym::Approx(_) => Err("exact polynomial operation rejects approximate coefficients".into()),
+        Sym::Var(name) if name == var => Ok((1, BigRational::one())),
+        Sym::Var(name) => Err(format!("`{name}` is not the target variable `{var}`")),
+        Sym::Pow(base, exponent) => {
+            if matches!(&**base, Sym::Var(name) if name == var) {
+                let degree = exact_nonnegative_usize(exponent).ok_or_else(|| {
+                    "polynomial exponent must be a non-negative integer".to_string()
+                })?;
+                Ok((degree, BigRational::one()))
             } else {
-                None // another free variable → not a univariate polynomial
+                Err("non-monomial power in exact polynomial".into())
             }
-        }
-        Sym::Pow(b, e) => {
-            if let (Sym::Var(v), Some(n)) = (&**b, e.as_const()) {
-                if v == var && n.fract() == 0.0 && n >= 0.0 {
-                    return Some((n as usize, 1.0));
-                }
-            }
-            None
         }
         Sym::Mul(factors) => {
-            let mut deg = 0;
-            let mut coeff = 1.0;
-            for f in factors {
-                let (d, c) = monomial_degree(f, var)?;
-                deg += d;
-                coeff *= c;
+            let mut degree = 0usize;
+            let mut coefficient = BigRational::one();
+            for factor in factors {
+                let (factor_degree, factor_coefficient) = monomial(factor, var)?;
+                degree = degree
+                    .checked_add(factor_degree)
+                    .ok_or_else(|| "polynomial degree overflow".to_string())?;
+                coefficient *= factor_coefficient;
             }
-            Some((deg, coeff))
+            Ok((degree, coefficient))
         }
+        _ => Err("expression is not an exact univariate polynomial".into()),
+    }
+}
+
+fn solve_quadratic(coefficients: &[BigRational]) -> Result<Vec<Sym>, String> {
+    let (a, b, c) = (&coefficients[2], &coefficients[1], &coefficients[0]);
+    let discriminant = b * b - BigRational::from_integer(BigInt::from(4)) * a * c;
+    if discriminant.is_negative() {
+        return Err("no real roots (negative discriminant)".into());
+    }
+    let square_root = Sym::checked_func("sqrt", Sym::Exact(discriminant))?;
+    let denominator = Sym::Exact(BigRational::from_integer(BigInt::from(2)) * a);
+    let minus_b = Sym::Exact(-b.clone());
+    let mut roots = vec![
+        Sym::div(
+            Sym::add(minus_b.clone(), square_root.clone()),
+            denominator.clone(),
+        )?,
+        Sym::div(Sym::sub(minus_b, square_root), denominator)?,
+    ];
+    roots.sort_by_key(Sym::render);
+    roots.dedup();
+    Ok(roots)
+}
+
+fn exact_sqrt(value: &BigRational) -> Option<BigRational> {
+    if value.is_negative() {
+        return None;
+    }
+    let numerator = value.numer().sqrt();
+    let denominator = value.denom().sqrt();
+    (&numerator * &numerator == *value.numer() && &denominator * &denominator == *value.denom())
+        .then(|| BigRational::new(numerator, denominator))
+}
+
+fn exact_integer(value: &Sym) -> Option<i64> {
+    match value {
+        Sym::Exact(value) if value.denom().is_one() => value.numer().to_i64(),
         _ => None,
     }
 }
 
-fn eval_fun(name: &str, x: f64) -> Option<f64> {
-    Some(match name {
-        "sin" => x.sin(),
-        "cos" => x.cos(),
-        "tan" => x.tan(),
-        "exp" => x.exp(),
-        "ln" => x.ln(),
-        "sqrt" => x.sqrt(),
+fn exact_nonnegative_usize(value: &Sym) -> Option<usize> {
+    exact_integer(value).and_then(|value| usize::try_from(value).ok())
+}
+
+fn charge(work: &mut usize, amount: usize, limit: usize, operation: &str) -> Result<(), String> {
+    *work = work
+        .checked_add(amount)
+        .ok_or_else(|| format!("symbolic {operation} work counter overflow"))?;
+    if *work > limit {
+        return Err(format!(
+            "symbolic {operation} work limit exceeded ({limit})"
+        ));
+    }
+    Ok(())
+}
+
+fn rational_to_f64(value: &BigRational) -> f64 {
+    value.to_f64().unwrap_or_else(|| {
+        if value.is_negative() {
+            f64::NEG_INFINITY
+        } else {
+            f64::INFINITY
+        }
+    })
+}
+
+fn eval_fun(name: &str, value: f64) -> Option<f64> {
+    Some(match canonical_fun(name) {
+        "sin" => value.sin(),
+        "cos" => value.cos(),
+        "tan" => value.tan(),
+        "asin" => value.asin(),
+        "acos" => value.acos(),
+        "atan" => value.atan(),
+        "sinh" => value.sinh(),
+        "cosh" => value.cosh(),
+        "tanh" => value.tanh(),
+        "asinh" => value.asinh(),
+        "acosh" => value.acosh(),
+        "atanh" => value.atanh(),
+        "exp" => value.exp(),
+        "exp2" => value.exp2(),
+        "expm1" => value.exp_m1(),
+        "ln" => value.ln(),
+        "log2" => value.log2(),
+        "log10" => value.log10(),
+        "log1p" => value.ln_1p(),
+        "sqrt" => value.sqrt(),
+        "cbrt" => value.cbrt(),
+        "abs" => value.abs(),
+        "sign" => value.signum(),
+        "recip" => value.recip(),
+        "degrees" => value.to_degrees(),
+        "radians" => value.to_radians(),
+        "erf" => libm::erf(value),
+        "erfc" => libm::erfc(value),
+        "gamma" => libm::tgamma(value),
+        "lgamma" => libm::lgamma(value),
         _ => return None,
     })
 }
 
-// ---- rendering ------------------------------------------------------------
+fn canonical_fun(name: &str) -> &str {
+    match name {
+        "log" => "ln",
+        "fabs" => "abs",
+        "sgn" => "sign",
+        "rad2deg" => "degrees",
+        "deg2rad" => "radians",
+        other => other,
+    }
+}
 
-fn render(s: &Sym, prec: u8) -> String {
-    match s {
-        Sym::Const(c) => {
-            if c.fract() == 0.0 && c.abs() < 1e15 {
-                format!("{c:.0}")
-            } else {
-                format!("{c}")
-            }
+/// Unambiguous canonical key for algebraic grouping. Rendered source is not a
+/// valid identity key because arbitrary symbol names may contain operators.
+fn structural_key(value: &Sym) -> String {
+    match value {
+        Sym::Exact(value) => format!("E{}:{}", value.numer(), value.denom()),
+        Sym::Approx(value) => format!("A{:016x}", value.to_bits()),
+        Sym::Var(name) => format!("V{}:{name}", name.len()),
+        Sym::Add(terms) => format!(
+            "S{}:{}",
+            terms.len(),
+            terms
+                .iter()
+                .map(structural_key)
+                .collect::<Vec<_>>()
+                .join(";")
+        ),
+        Sym::Mul(factors) => format!(
+            "M{}:{}",
+            factors.len(),
+            factors
+                .iter()
+                .map(structural_key)
+                .collect::<Vec<_>>()
+                .join(";")
+        ),
+        Sym::Pow(base, exponent) => {
+            format!("P{}:{}", structural_key(base), structural_key(exponent))
         }
-        Sym::Var(v) => v.clone(),
-        Sym::Fun(n, a) => format!("{n}({})", render(a, 0)),
-        Sym::Pow(b, e) => {
-            let s = format!("{}^{}", render(b, 3), render(e, 3));
-            paren(s, prec, 2)
-        }
-        Sym::Mul(factors) => {
-            let parts: Vec<String> = factors.iter().map(|f| render(f, 2)).collect();
-            paren(parts.join("*"), prec, 1)
-        }
-        Sym::Add(terms) => {
-            let parts: Vec<String> = terms.iter().map(|t| render(t, 1)).collect();
-            paren(parts.join(" + "), prec, 0)
+        Sym::Fun(name, argument) => {
+            format!("F{}:{name}:{}", name.len(), structural_key(argument))
         }
     }
 }
 
-fn paren(s: String, outer: u8, inner: u8) -> String {
-    if outer > inner {
-        format!("({s})")
+// ---- rendering -----------------------------------------------------------
+
+fn render(value: &Sym, precedence: u8) -> String {
+    match value {
+        Sym::Exact(value) => render_exact(value, precedence),
+        Sym::Approx(value) => format!("{value}"),
+        Sym::Var(name) => name.clone(),
+        Sym::Fun(name, a) => format!("{name}({})", render(a, 0)),
+        Sym::Pow(base, exponent) => {
+            let value = format!("{}^{}", render(base, 3), render(exponent, 3));
+            parenthesize(value, precedence, 2)
+        }
+        Sym::Mul(factors) => {
+            let parts: Vec<String> = factors.iter().map(|factor| render(factor, 2)).collect();
+            parenthesize(parts.join("*"), precedence, 1)
+        }
+        Sym::Add(terms) => {
+            let parts: Vec<String> = terms.iter().map(|term| render(term, 1)).collect();
+            parenthesize(parts.join(" + "), precedence, 0)
+        }
+    }
+}
+
+fn render_exact(value: &BigRational, precedence: u8) -> String {
+    let rendered = if value.denom().is_one() {
+        value.numer().to_string()
     } else {
-        s
+        format!("{}/{}", value.numer(), value.denom())
+    };
+    if precedence > 1 && (!value.denom().is_one() || value.is_negative()) {
+        format!("({rendered})")
+    } else {
+        rendered
+    }
+}
+
+fn parenthesize(value: String, outer: u8, inner: u8) -> String {
+    if outer > inner {
+        format!("({value})")
+    } else {
+        value
     }
 }

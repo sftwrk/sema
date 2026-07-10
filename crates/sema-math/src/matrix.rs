@@ -4,34 +4,118 @@
 
 use sema_core::math_ast::MathBin;
 
-use crate::value::MathValue;
 use crate::value::MathError;
+use crate::value::MathValue;
 
 type R<T> = Result<T, MathError>;
 
-/// (rows, cols, row-major data) if `v` is a matrix or a list-of-rows.
-pub fn to_matrix(v: &MathValue) -> Option<(usize, usize, Vec<f64>)> {
+const MAX_MATRIX_DIMENSION: usize = 1_000_000;
+const MAX_MATRIX_ELEMENTS: usize = 1_000_000;
+const MAX_MATRIX_WORK: usize = 10_000_000;
+
+fn resource_limit(operation: &str, metric: &str, limit: usize) -> MathError {
+    MathError::ResourceLimit {
+        msg: format!("{operation} exceeds matrix {metric} limit ({limit})"),
+    }
+}
+
+fn checked_product(factors: &[usize], limit: usize, operation: &str, metric: &str) -> R<usize> {
+    let value = factors
+        .iter()
+        .try_fold(1usize, |value, factor| value.checked_mul(*factor))
+        .ok_or_else(|| resource_limit(operation, metric, limit))?;
+    if value > limit {
+        return Err(resource_limit(operation, metric, limit));
+    }
+    Ok(value)
+}
+
+fn checked_dimension(value: usize, operation: &str) -> R<()> {
+    if value > MAX_MATRIX_DIMENSION {
+        return Err(resource_limit(operation, "dimension", MAX_MATRIX_DIMENSION));
+    }
+    Ok(())
+}
+
+fn checked_elements(operation: &str, factors: &[usize]) -> R<usize> {
+    checked_product(factors, MAX_MATRIX_ELEMENTS, operation, "element")
+}
+
+fn checked_shape(rows: usize, cols: usize, operation: &str) -> R<usize> {
+    checked_dimension(rows, operation)?;
+    checked_dimension(cols, operation)?;
+    checked_elements(operation, &[rows, cols])
+}
+
+fn checked_work(operation: &str, factors: &[usize]) -> R<()> {
+    checked_product(factors, MAX_MATRIX_WORK, operation, "work")?;
+    Ok(())
+}
+
+fn vector_shape(v: &MathValue) -> Option<usize> {
     match v {
-        MathValue::Matrix { rows, cols, data } => Some((*rows, *cols, data.clone())),
+        MathValue::Vector(values) => Some(values.len()),
+        MathValue::List(values) => Some(values.len()),
+        MathValue::Approx { value, .. } => vector_shape(value),
+        _ => None,
+    }
+}
+
+/// Whether `v` has the structural shape accepted by the matrix kernels.
+pub fn is_matrix(v: &MathValue) -> bool {
+    match v {
+        MathValue::Matrix { .. } => true,
+        MathValue::List(rows) => rows
+            .first()
+            .and_then(vector_shape)
+            .is_some_and(|cols| cols != 0),
+        _ => false,
+    }
+}
+
+fn checked_vector(v: &MathValue, operation: &str) -> R<Option<Vec<f64>>> {
+    let Some(len) = vector_shape(v) else {
+        return Ok(None);
+    };
+    checked_dimension(len, operation)?;
+    Ok(v.as_vector())
+}
+
+/// Checked `(rows, cols, row-major data)` conversion for matrix kernels.
+fn checked_matrix(v: &MathValue, operation: &str) -> R<Option<(usize, usize, Vec<f64>)>> {
+    match v {
+        MathValue::Matrix { rows, cols, data } => {
+            let elements = checked_shape(*rows, *cols, operation)?;
+            if data.len() != elements {
+                return Err(MathError::ShapeError {
+                    expected: format!("{elements} row-major matrix elements"),
+                    got: format!("{} elements", data.len()),
+                });
+            }
+            Ok(Some((*rows, *cols, data.clone())))
+        }
         MathValue::List(rows) => {
-            let mut data = Vec::new();
-            let mut ncols = None;
+            checked_dimension(rows.len(), operation)?;
+            let Some(cols) = rows.first().and_then(vector_shape) else {
+                return Ok(None);
+            };
+            if cols == 0 {
+                return Ok(None);
+            }
+            let elements = checked_shape(rows.len(), cols, operation)?;
+            if rows.iter().any(|row| vector_shape(row) != Some(cols)) {
+                return Ok(None);
+            }
+            let mut data = Vec::with_capacity(elements);
             for row in rows {
-                let rv = row.as_vector()?;
-                match ncols {
-                    None => ncols = Some(rv.len()),
-                    Some(c) if c != rv.len() => return None,
-                    _ => {}
-                }
+                let Some(rv) = row.as_vector() else {
+                    return Ok(None);
+                };
                 data.extend(rv);
             }
-            let c = ncols?;
-            if c == 0 {
-                return None;
-            }
-            Some((rows.len(), c, data))
+            Ok(Some((rows.len(), cols, data)))
         }
-        _ => None,
+        _ => Ok(None),
     }
 }
 
@@ -40,12 +124,16 @@ fn mat(rows: usize, cols: usize, data: Vec<f64>) -> MathValue {
 }
 
 fn shape_err(what: &str) -> MathError {
-    MathError::ShapeError { expected: what.into(), got: "incompatible".into() }
+    MathError::ShapeError {
+        expected: what.into(),
+        got: "incompatible".into(),
+    }
 }
 
 pub fn transpose(v: &MathValue) -> R<MathValue> {
-    if let Some((rows, cols, data)) = to_matrix(v) {
-        let mut out = vec![0.0; rows * cols];
+    if let Some((rows, cols, data)) = checked_matrix(v, "transpose")? {
+        let elements = checked_shape(cols, rows, "transpose")?;
+        let mut out = vec![0.0; elements];
         for r in 0..rows {
             for c in 0..cols {
                 out[c * rows + r] = data[r * cols + c];
@@ -54,7 +142,7 @@ pub fn transpose(v: &MathValue) -> R<MathValue> {
         return Ok(mat(cols, rows, out));
     }
     // A vector transpose is itself for our 1-D purposes.
-    if let Some(x) = v.as_vector() {
+    if let Some(x) = checked_vector(v, "transpose")? {
         return Ok(MathValue::Vector(x));
     }
     Err(shape_err("matrix or vector"))
@@ -62,67 +150,124 @@ pub fn transpose(v: &MathValue) -> R<MathValue> {
 
 pub fn matrix_binop(op: MathBin, l: &MathValue, r: &MathValue) -> R<MathValue> {
     use MathBin::*;
-    // scalar * matrix / matrix * scalar / matrix / scalar
-    if let (Some(s), Some((rr, cc, d))) = (l.as_f64(), to_matrix(r)) {
-        if matches!(op, Mul) {
-            return Ok(mat(rr, cc, d.iter().map(|x| s * x).collect()));
+    let operation = match op {
+        Mul => "matrix multiplication",
+        Kron => "Kronecker product",
+        _ => "matrix element-wise operation",
+    };
+    let lm = checked_matrix(l, operation)?;
+    let rm = checked_matrix(r, operation)?;
+    // Scalar/matrix broadcasting.
+    if let (Some(s), Some((rr, cc, d))) = (l.as_f64(), rm.as_ref()) {
+        if matches!(op, Div | FloorDiv | Mod) && d.iter().any(|value| *value == 0.0) {
+            return Err(MathError::DomainError {
+                msg: "matrix division by zero".into(),
+            });
+        }
+        let f: Option<fn(f64, f64) -> f64> = match op {
+            Add => Some(|a, b| a + b),
+            Sub => Some(|a, b| a - b),
+            Mul => Some(|a, b| a * b),
+            Div => Some(|a, b| a / b),
+            FloorDiv => Some(|a, b| crate::python_float_divmod(a, b).0),
+            Mod => Some(|a, b| crate::python_float_divmod(a, b).1),
+            Pow => Some(|a, b| a.powf(b)),
+            _ => None,
+        };
+        if let Some(f) = f {
+            return Ok(mat(*rr, *cc, d.iter().map(|value| f(s, *value)).collect()));
         }
     }
-    if let (Some((rr, cc, d)), Some(s)) = (to_matrix(l), r.as_f64()) {
-        if matches!(op, Mul | Div) {
-            let f = if matches!(op, Mul) { s } else { 1.0 / s };
-            return Ok(mat(rr, cc, d.iter().map(|x| x * f).collect()));
+    if let (Some((rr, cc, d)), Some(s)) = (lm.as_ref(), r.as_f64()) {
+        if matches!(op, Div | FloorDiv | Mod) && s == 0.0 {
+            return Err(MathError::DomainError {
+                msg: "matrix division by zero".into(),
+            });
+        }
+        let f: Option<fn(f64, f64) -> f64> = match op {
+            Add => Some(|a, b| a + b),
+            Sub => Some(|a, b| a - b),
+            Mul => Some(|a, b| a * b),
+            Div => Some(|a, b| a / b),
+            FloorDiv => Some(|a, b| crate::python_float_divmod(a, b).0),
+            Mod => Some(|a, b| crate::python_float_divmod(a, b).1),
+            Pow => Some(|a, b| a.powf(b)),
+            _ => None,
+        };
+        if let Some(f) = f {
+            return Ok(mat(*rr, *cc, d.iter().map(|value| f(*value, s)).collect()));
         }
     }
     // matrix * vector
-    if let (Some((rr, cc, d)), Some(x)) = (to_matrix(l), r.as_vector()) {
+    if let (Some((rr, cc, d)), Some(x)) = (lm.as_ref(), checked_vector(r, "matrix-vector product")?)
+    {
         if matches!(op, Mul) {
-            if cc != x.len() {
-                return Err(shape_err(&format!("matrix cols {cc} == vector len {}", x.len())));
+            if *cc != x.len() {
+                return Err(shape_err(&format!(
+                    "matrix cols {cc} == vector len {}",
+                    x.len()
+                )));
             }
-            let mut out = vec![0.0; rr];
-            for i in 0..rr {
-                out[i] = (0..cc).map(|j| d[i * cc + j] * x[j]).sum();
+            checked_work("matrix-vector product", &[*rr, *cc])?;
+            let mut out = vec![0.0; *rr];
+            for i in 0..*rr {
+                out[i] = (0..*cc).map(|j| d[i * *cc + j] * x[j]).sum();
             }
             return Ok(MathValue::Vector(out));
         }
     }
     // matrix OP matrix
-    if let (Some((r1, c1, a)), Some((r2, c2, b))) = (to_matrix(l), to_matrix(r)) {
+    if let (Some((r1, c1, a)), Some((r2, c2, b))) = (lm.as_ref(), rm.as_ref()) {
         match op {
             Mul => {
                 if c1 != r2 {
                     return Err(shape_err(&format!("({r1}x{c1}) * ({r2}x{c2})")));
                 }
-                let mut out = vec![0.0; r1 * c2];
-                for i in 0..r1 {
-                    for j in 0..c2 {
-                        out[i * c2 + j] = (0..c1).map(|k| a[i * c1 + k] * b[k * c2 + j]).sum();
+                let elements = checked_shape(*r1, *c2, operation)?;
+                checked_work(operation, &[*r1, *c1, *c2])?;
+                let mut out = vec![0.0; elements];
+                for i in 0..*r1 {
+                    for j in 0..*c2 {
+                        out[i * *c2 + j] = (0..*c1).map(|k| a[i * *c1 + k] * b[k * *c2 + j]).sum();
                     }
                 }
-                return Ok(mat(r1, c2, out));
+                return Ok(mat(*r1, *c2, out));
             }
-            Add | Sub | Hadamard => {
+            Add | Sub | Hadamard | Div | FloorDiv | Mod => {
                 if (r1, c1) != (r2, c2) {
                     return Err(shape_err("same-shape matrices"));
+                }
+                if matches!(op, Div | FloorDiv | Mod) && b.iter().any(|value| *value == 0.0) {
+                    return Err(MathError::DomainError {
+                        msg: "matrix division by zero".into(),
+                    });
                 }
                 let f: fn(f64, f64) -> f64 = match op {
                     Add => |x, y| x + y,
                     Sub => |x, y| x - y,
-                    _ => |x, y| x * y,
+                    Hadamard => |x, y| x * y,
+                    Div => |x, y| x / y,
+                    FloorDiv => |x, y| crate::python_float_divmod(x, y).0,
+                    Mod => |x, y| crate::python_float_divmod(x, y).1,
+                    _ => unreachable!(),
                 };
-                let out = a.iter().zip(&b).map(|(x, y)| f(*x, *y)).collect();
-                return Ok(mat(r1, c1, out));
+                let out = a.iter().zip(b).map(|(x, y)| f(*x, *y)).collect();
+                return Ok(mat(*r1, *c1, out));
             }
             Kron => {
-                let mut out = vec![0.0; r1 * c1 * r2 * c2];
-                let (rows, cols) = (r1 * r2, c1 * c2);
-                for i in 0..r1 {
-                    for j in 0..c1 {
-                        for p in 0..r2 {
-                            for q in 0..c2 {
-                                let rr = i * r2 + p;
-                                let cq = j * c2 + q;
+                let rows =
+                    checked_product(&[*r1, *r2], MAX_MATRIX_DIMENSION, operation, "dimension")?;
+                let cols =
+                    checked_product(&[*c1, *c2], MAX_MATRIX_DIMENSION, operation, "dimension")?;
+                let elements = checked_shape(rows, cols, operation)?;
+                checked_work(operation, &[elements])?;
+                let mut out = vec![0.0; elements];
+                for i in 0..*r1 {
+                    for j in 0..*c1 {
+                        for p in 0..*r2 {
+                            for q in 0..*c2 {
+                                let rr = i * *r2 + p;
+                                let cq = j * *c2 + q;
                                 out[rr * cols + cq] = a[i * c1 + j] * b[p * c2 + q];
                             }
                         }
@@ -136,8 +281,8 @@ pub fn matrix_binop(op: MathBin, l: &MathValue, r: &MathValue) -> R<MathValue> {
     Err(shape_err("matrix-compatible operands"))
 }
 
-fn square(v: &MathValue) -> R<(usize, Vec<f64>)> {
-    let (r, c, d) = to_matrix(v).ok_or(shape_err("matrix"))?;
+fn square(v: &MathValue, operation: &str) -> R<(usize, Vec<f64>)> {
+    let (r, c, d) = checked_matrix(v, operation)?.ok_or(shape_err("matrix"))?;
     if r != c {
         return Err(shape_err("square matrix"));
     }
@@ -145,7 +290,8 @@ fn square(v: &MathValue) -> R<(usize, Vec<f64>)> {
 }
 
 pub fn determinant(v: &MathValue) -> R<f64> {
-    let (n, mut a) = square(v)?;
+    let (n, mut a) = square(v, "determinant")?;
+    checked_work("determinant", &[n, n, n])?;
     let mut det = 1.0;
     for col in 0..n {
         // partial pivot
@@ -176,12 +322,13 @@ pub fn determinant(v: &MathValue) -> R<f64> {
 }
 
 pub fn trace(v: &MathValue) -> R<f64> {
-    let (n, d) = square(v)?;
+    let (n, d) = square(v, "trace")?;
     Ok((0..n).map(|i| d[i * n + i]).sum())
 }
 
 pub fn matrix_rank(v: &MathValue) -> R<usize> {
-    let (rows, cols, mut a) = to_matrix(v).ok_or(shape_err("matrix"))?;
+    let (rows, cols, mut a) = checked_matrix(v, "matrix rank")?.ok_or(shape_err("matrix"))?;
+    checked_work("matrix rank", &[rows, cols, rows.min(cols)])?;
     let mut rank = 0;
     let mut row = 0;
     for col in 0..cols {
@@ -217,8 +364,9 @@ pub fn matrix_rank(v: &MathValue) -> R<usize> {
 
 /// Solve `A x = b` by Gauss-Jordan with partial pivoting.
 pub fn solve(a: &MathValue, b: &MathValue) -> R<MathValue> {
-    let (n, mut m) = square(a)?;
-    let mut rhs = b.as_vector().ok_or(shape_err("vector b"))?;
+    let (n, mut m) = square(a, "linear solve")?;
+    checked_work("linear solve", &[n, n, n])?;
+    let mut rhs = checked_vector(b, "linear solve")?.ok_or(shape_err("vector b"))?;
     if rhs.len() != n {
         return Err(shape_err(&format!("b length {n}")));
     }
@@ -230,7 +378,9 @@ pub fn solve(a: &MathValue, b: &MathValue) -> R<MathValue> {
             }
         }
         if m[piv * n + col].abs() < 1e-14 {
-            return Err(MathError::DomainError { msg: "singular matrix in solve".into() });
+            return Err(MathError::DomainError {
+                msg: "singular matrix in solve".into(),
+            });
         }
         for k in 0..n {
             m.swap(piv * n + k, col * n + k);
@@ -254,23 +404,58 @@ pub fn solve(a: &MathValue, b: &MathValue) -> R<MathValue> {
 }
 
 pub fn inverse(a: &MathValue) -> R<MathValue> {
-    let (n, m) = square(a)?;
-    let mut out = vec![0.0; n * n];
-    for j in 0..n {
-        let mut e = vec![0.0; n];
-        e[j] = 1.0;
-        let col = solve(&MathValue::Matrix { rows: n, cols: n, data: m.clone() }, &MathValue::Vector(e))?;
-        let cv = col.as_vector().unwrap();
-        for i in 0..n {
-            out[i * n + j] = cv[i];
+    let (n, mut m) = square(a, "matrix inverse")?;
+    let elements = checked_shape(n, n, "matrix inverse")?;
+    checked_work("matrix inverse", &[2, n, n, n])?;
+    let mut out = vec![0.0; elements];
+    for i in 0..n {
+        out[i * n + i] = 1.0;
+    }
+    for col in 0..n {
+        let mut piv = col;
+        for r in (col + 1)..n {
+            if m[r * n + col].abs() > m[piv * n + col].abs() {
+                piv = r;
+            }
+        }
+        if m[piv * n + col].abs() < 1e-14 {
+            return Err(MathError::DomainError {
+                msg: "singular matrix in inverse".into(),
+            });
+        }
+        if piv != col {
+            for k in 0..n {
+                m.swap(piv * n + k, col * n + k);
+                out.swap(piv * n + k, col * n + k);
+            }
+        }
+        let pivval = m[col * n + col];
+        for k in 0..n {
+            m[col * n + k] /= pivval;
+            out[col * n + k] /= pivval;
+        }
+        for r in 0..n {
+            if r == col {
+                continue;
+            }
+            let factor = m[r * n + col];
+            for k in 0..n {
+                m[r * n + k] -= factor * m[col * n + k];
+                out[r * n + k] -= factor * out[col * n + k];
+            }
         }
     }
     Ok(mat(n, n, out))
 }
 
 pub fn outer(a: &MathValue, b: &MathValue) -> R<MathValue> {
-    let (x, y) = (a.as_vector().ok_or(shape_err("vector"))?, b.as_vector().ok_or(shape_err("vector"))?);
-    let mut out = vec![0.0; x.len() * y.len()];
+    let (x, y) = (
+        checked_vector(a, "outer product")?.ok_or(shape_err("vector"))?,
+        checked_vector(b, "outer product")?.ok_or(shape_err("vector"))?,
+    );
+    let elements = checked_shape(x.len(), y.len(), "outer product")?;
+    checked_work("outer product", &[elements])?;
+    let mut out = vec![0.0; elements];
     for i in 0..x.len() {
         for j in 0..y.len() {
             out[i * y.len() + j] = x[i] * y[j];
@@ -281,25 +466,45 @@ pub fn outer(a: &MathValue, b: &MathValue) -> R<MathValue> {
 
 /// Projection of v onto u: (⟨v,u⟩/⟨u,u⟩) u.
 pub fn projection(v: &MathValue, u: &MathValue) -> R<MathValue> {
-    let (v, u) = (v.as_vector().ok_or(shape_err("vector"))?, u.as_vector().ok_or(shape_err("vector"))?);
+    let operation = "projection";
+    let (v, u) = (
+        checked_vector(v, operation)?.ok_or(shape_err("vector"))?,
+        checked_vector(u, operation)?.ok_or(shape_err("vector"))?,
+    );
     if v.len() != u.len() {
         return Err(shape_err("equal-length vectors"));
     }
+    checked_elements(operation, &[u.len()])?;
+    checked_work(operation, &[3, u.len()])?;
     let dot: f64 = v.iter().zip(&u).map(|(a, b)| a * b).sum();
     let uu: f64 = u.iter().map(|x| x * x).sum();
     if uu == 0.0 {
-        return Err(MathError::DomainError { msg: "projection onto the zero vector".into() });
+        return Err(MathError::DomainError {
+            msg: "projection onto the zero vector".into(),
+        });
     }
     let s = dot / uu;
     Ok(MathValue::Vector(u.iter().map(|x| s * x).collect()))
 }
 
 pub fn convolution(a: &MathValue, b: &MathValue) -> R<MathValue> {
-    let (x, y) = (a.as_vector().ok_or(shape_err("vector"))?, b.as_vector().ok_or(shape_err("vector"))?);
+    let operation = "convolution";
+    let (x, y) = (
+        checked_vector(a, operation)?.ok_or(shape_err("vector"))?,
+        checked_vector(b, operation)?.ok_or(shape_err("vector"))?,
+    );
     if x.is_empty() || y.is_empty() {
         return Ok(MathValue::Vector(Vec::new()));
     }
-    let mut out = vec![0.0; x.len() + y.len() - 1];
+    let output_len = x
+        .len()
+        .checked_add(y.len())
+        .and_then(|length| length.checked_sub(1))
+        .ok_or_else(|| resource_limit(operation, "element", MAX_MATRIX_ELEMENTS))?;
+    checked_dimension(output_len, operation)?;
+    let elements = checked_elements(operation, &[output_len])?;
+    checked_work(operation, &[x.len(), y.len()])?;
+    let mut out = vec![0.0; elements];
     for (i, xi) in x.iter().enumerate() {
         for (j, yj) in y.iter().enumerate() {
             out[i + j] += xi * yj;

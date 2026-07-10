@@ -208,7 +208,7 @@ impl CircuitFrame {
     }
 
     pub fn complete_leaf(&mut self, key: &str, value: &Value) -> Result<(), String> {
-        let encoded = json::to_json(value);
+        let encoded = json::try_to_json(value).map_err(|error| error.to_string())?;
         let memo = self.dir.join("memos").join(format!("{key}.json"));
         atomic_write(&memo, &encoded)?;
         let digest = format!("{:016x}", util::fnv1a(encoded.as_bytes()));

@@ -71,21 +71,37 @@ impl Interp {
                     let line = self.span_text(module, f.span);
                     let mode = word_after(&line, "mode").unwrap_or_else(|| "series".to_string());
                     let cap = retention_cap(&line);
-                    fields.insert(f.name.clone(), CollectorField { mode, cap, values: Vec::new() });
+                    fields.insert(
+                        f.name.clone(),
+                        CollectorField {
+                            mode,
+                            cap,
+                            values: Vec::new(),
+                        },
+                    );
                 }
-                StmtKind::Directive { name, args, kwargs, .. } if name == "export" => {
+                StmtKind::Directive {
+                    name, args, kwargs, ..
+                } if name == "export" => {
                     export_dest = args.first().and_then(|a| match &a.kind {
                         ExprKind::Name(n) => Some(n.clone()),
                         _ => None,
                     });
-                    export_path = kwargs.iter().find(|(k, _)| k == "path").map(|(_, e)| self.span_text(module, e.span).trim_matches('"').to_string());
+                    export_path = kwargs
+                        .iter()
+                        .find(|(k, _)| k == "path")
+                        .map(|(_, e)| self.span_text(module, e.span).trim_matches('"').to_string());
                 }
                 _ => {}
             }
         }
         self.collectors.insert(
             decl.name.clone(),
-            CollectorState { fields, export_dest, export_path },
+            CollectorState {
+                fields,
+                export_dest,
+                export_path,
+            },
         );
     }
 
@@ -95,12 +111,19 @@ impl Interp {
         let mut transitions: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
         let mut initial: Option<String> = None;
         for stmt in &decl.body {
-            if let StmtKind::Directive { name, args, kwargs, .. } = &stmt.kind {
+            if let StmtKind::Directive {
+                name, args, kwargs, ..
+            } = &stmt.kind
+            {
                 if name != "transition" {
                     continue;
                 }
                 let from = args.first().and_then(name_of);
-                let tos: Vec<String> = kwargs.iter().filter(|(k, _)| k == "to").filter_map(|(_, e)| name_of(e)).collect();
+                let tos: Vec<String> = kwargs
+                    .iter()
+                    .filter(|(k, _)| k == "to")
+                    .filter_map(|(_, e)| name_of(e))
+                    .collect();
                 if let Some(from) = from {
                     if initial.is_none() {
                         initial = Some(from.clone());
@@ -111,7 +134,10 @@ impl Interp {
         }
         self.protocols.insert(
             decl.name.clone(),
-            ProtocolDef { initial: initial.unwrap_or_default(), transitions },
+            ProtocolDef {
+                initial: initial.unwrap_or_default(),
+                transitions,
+            },
         );
     }
 
@@ -144,25 +170,47 @@ impl Interp {
         let dir = self.root.join(".sema/collectors");
         let _ = std::fs::create_dir_all(&dir);
         for (name, cs) in &self.collectors {
-            let mut fields_json: Vec<String> = Vec::new();
+            let mut fields = BTreeMap::new();
             for (fname, cf) in &cs.fields {
-                let items: Vec<String> = cf.values.iter().map(crate::json::to_json).collect();
-                fields_json.push(format!(
-                    "\"{}\":{{\"mode\":\"{}\",\"count\":{},\"values\":[{}]}}",
-                    fname,
-                    cf.mode,
-                    cf.values.len(),
-                    items.join(",")
-                ));
+                let field = BTreeMap::from([
+                    ("mode".to_string(), Value::str(&cf.mode)),
+                    ("count".to_string(), Value::Int(cf.values.len() as i64)),
+                    ("values".to_string(), Value::list(cf.values.clone())),
+                ]);
+                fields.insert(fname.clone(), Value::dict(field));
             }
-            let dest = cs.export_dest.clone().unwrap_or_else(|| "local".to_string());
+            let dest = cs
+                .export_dest
+                .clone()
+                .unwrap_or_else(|| "local".to_string());
             let path = cs.export_path.clone().unwrap_or_default();
-            let doc = format!(
-                "{{\"collector\":\"{name}\",\"export\":\"{dest}\",\"export_path\":\"{path}\",\"fields\":{{{}}}}}",
-                fields_json.join(",")
+            let document = Value::dict(BTreeMap::from([
+                ("collector".to_string(), Value::str(name)),
+                ("export".to_string(), Value::str(&dest)),
+                ("export_path".to_string(), Value::str(&path)),
+                ("fields".to_string(), Value::dict(fields)),
+            ]));
+            let doc = match crate::json::try_to_json(&document) {
+                Ok(encoded) => encoded,
+                Err(error) => {
+                    self.journal.record(
+                        "collector.export_failed",
+                        &[("collector", name.clone()), ("error", error.to_string())],
+                    );
+                    continue;
+                }
+            };
+            if let Err(error) = std::fs::write(dir.join(format!("{name}.json")), doc) {
+                self.journal.record(
+                    "collector.export_failed",
+                    &[("collector", name.clone()), ("error", error.to_string())],
+                );
+                continue;
+            }
+            self.journal.record(
+                "collector.export",
+                &[("collector", name.clone()), ("dest", dest)],
             );
-            let _ = std::fs::write(dir.join(format!("{name}.json")), doc);
-            self.journal.record("collector.export", &[("collector", name.clone()), ("dest", dest)]);
         }
     }
 
@@ -175,18 +223,25 @@ impl Interp {
             return Ok(());
         };
         for m in names {
-            self.journal.record("monitor.observe", &[("monitor", m.clone()), ("fn", fn_name.to_string())]);
+            self.journal.record(
+                "monitor.observe",
+                &[("monitor", m.clone()), ("fn", fn_name.to_string())],
+            );
             let alpha = self.monitor_alpha(&m);
             match scalarize(result) {
                 None => {
                     // Unscoreable observation → the test can't decide.
-                    self.journal.record("monitor.undecided", &[("monitor", m.clone())]);
+                    self.journal
+                        .record("monitor.undecided", &[("monitor", m.clone())]);
                     self.run_monitor_reaction(&m, "undecided")?;
                 }
                 Some(x) => {
                     let drifted = self.update_martingale(&m, x, alpha);
                     if drifted {
-                        self.journal.decision("monitor.drift", &[("monitor", m.clone()), ("verdict", "drifted".to_string())]);
+                        self.journal.decision(
+                            "monitor.drift",
+                            &[("monitor", m.clone()), ("verdict", "drifted".to_string())],
+                        );
                         self.run_monitor_reaction(&m, "drifted")?;
                     }
                 }
@@ -198,7 +253,14 @@ impl Interp {
     /// Update monitor `m`'s power martingale with a new score `x`. Returns true on
     /// the first crossing of the Ville threshold `1/alpha` (drift detected).
     fn update_martingale(&mut self, m: &str, x: f64, alpha: f64) -> bool {
-        let run = self.monitor_state.entry(m.to_string()).or_insert_with(|| MonitorRun { scores: Vec::new(), m: 1.0, fired: false });
+        let run = self
+            .monitor_state
+            .entry(m.to_string())
+            .or_insert_with(|| MonitorRun {
+                scores: Vec::new(),
+                m: 1.0,
+                fired: false,
+            });
         let n = run.scores.len();
         if n >= WARMUP {
             // Randomized conformal p-value over the stream's own history (no
@@ -208,7 +270,11 @@ impl Interp {
             // null, so a stable stream does not systematically decay the
             // martingale, while a surprising value (p ≈ 0) grows it fast.
             let gt = run.scores.iter().filter(|&&s| s > x).count() as f64;
-            let eq = run.scores.iter().filter(|&&s| (s - x).abs() < f64::EPSILON).count() as f64;
+            let eq = run
+                .scores
+                .iter()
+                .filter(|&&s| (s - x).abs() < f64::EPSILON)
+                .count() as f64;
             let u = crate::util::hash_unit(&format!("{n}|{x}"));
             let p = ((gt + u * eq) / n as f64).clamp(1e-9, 1.0);
             // Power martingale, betting parameter EPSILON: M *= ε · p^(ε−1).
@@ -229,7 +295,10 @@ impl Interp {
             return 0.01;
         };
         for stmt in &info.decl.body {
-            if let StmtKind::Directive { name, args, kwargs, .. } = &stmt.kind {
+            if let StmtKind::Directive {
+                name, args, kwargs, ..
+            } = &stmt.kind
+            {
                 if name == "test" {
                     // `test conformal_martingale(alpha=0.01)` → the call's kwarg.
                     if let Some(ExprKind::Call { args: ca, .. }) = args.first().map(|a| &a.kind) {
@@ -255,7 +324,13 @@ impl Interp {
         };
         let ctx = self.ctx(&info.module);
         for stmt in &info.decl.body {
-            if let StmtKind::Directive { name, args, body: Some(body), .. } = &stmt.kind {
+            if let StmtKind::Directive {
+                name,
+                args,
+                body: Some(body),
+                ..
+            } = &stmt.kind
+            {
                 if name == "on" && args.first().and_then(name_of).as_deref() == Some(which) {
                     self.exec_block(&ctx, body)?;
                 }
@@ -267,12 +342,23 @@ impl Interp {
     // === protocol: session-type transition checking =========================
 
     /// `protocol.<op>(...)`: open a session, step it (checked), or query it.
-    pub(crate) fn protocol_op(&mut self, ctx: &Ctx, op: &str, args: Vec<Value>, span: Span) -> ExecResult<Value> {
+    pub(crate) fn protocol_op(
+        &mut self,
+        ctx: &Ctx,
+        op: &str,
+        args: Vec<Value>,
+        span: Span,
+    ) -> ExecResult<Value> {
         match op {
             "open" => {
                 let name = args.first().map(|v| v.display()).unwrap_or_default();
                 let Some(def) = self.protocols.get(&name) else {
-                    return self.err_at(ctx, span, "NameError", &format!("unknown protocol '{name}'"));
+                    return self.err_at(
+                        ctx,
+                        span,
+                        "NameError",
+                        &format!("unknown protocol '{name}'"),
+                    );
                 };
                 Ok(session(&name, &def.initial))
             }
@@ -280,9 +366,18 @@ impl Interp {
                 let (proto, state) = session_parts(args.first());
                 let to = args.get(1).map(|v| v.display()).unwrap_or_default();
                 let Some(def) = self.protocols.get(&proto) else {
-                    return self.err_at(ctx, span, "NameError", &format!("unknown protocol '{proto}'"));
+                    return self.err_at(
+                        ctx,
+                        span,
+                        "NameError",
+                        &format!("unknown protocol '{proto}'"),
+                    );
                 };
-                let ok = def.transitions.get(&state).map(|s| s.contains(&to)).unwrap_or(false);
+                let ok = def
+                    .transitions
+                    .get(&state)
+                    .map(|s| s.contains(&to))
+                    .unwrap_or(false);
                 if !ok {
                     return self.err_at(
                         ctx,
@@ -291,7 +386,14 @@ impl Interp {
                         &format!("protocol {proto}: no transition {state} -> {to}"),
                     );
                 }
-                self.journal.record("protocol.step", &[("protocol", proto.clone()), ("from", state), ("to", to.clone())]);
+                self.journal.record(
+                    "protocol.step",
+                    &[
+                        ("protocol", proto.clone()),
+                        ("from", state),
+                        ("to", to.clone()),
+                    ],
+                );
                 Ok(session(&proto, &to))
             }
             "state" => {
@@ -309,7 +411,12 @@ impl Interp {
                     .unwrap_or(false);
                 Ok(Value::Bool(ok))
             }
-            _ => self.err_at(ctx, span, "NameError", &format!("unknown operation 'protocol.{op}'")),
+            _ => self.err_at(
+                ctx,
+                span,
+                "NameError",
+                &format!("unknown operation 'protocol.{op}'"),
+            ),
         }
     }
 }
@@ -346,7 +453,13 @@ fn scalarize(v: &Value) -> Option<f64> {
 /// The word following `key` in a collector field's source line (`mode series`).
 fn word_after(line: &str, key: &str) -> Option<String> {
     let toks: Vec<&str> = line.split_whitespace().collect();
-    toks.iter().position(|t| *t == key).and_then(|i| toks.get(i + 1)).map(|s| s.trim_matches(|c: char| !c.is_alphanumeric() && c != '_').to_string())
+    toks.iter()
+        .position(|t| *t == key)
+        .and_then(|i| toks.get(i + 1))
+        .map(|s| {
+            s.trim_matches(|c: char| !c.is_alphanumeric() && c != '_')
+                .to_string()
+        })
 }
 
 /// Parse the ring/limit retention cap from `retention ring(100_000)`.
@@ -364,7 +477,10 @@ fn session(proto: &str, state: &str) -> Value {
     let mut m = BTreeMap::new();
     m.insert("protocol".to_string(), Value::str(proto));
     m.insert("state".to_string(), Value::str(state));
-    Value::Struct(Rc::new(StructVal { ty: "Session".to_string(), fields: RefCell::new(m) }))
+    Value::Struct(Rc::new(StructVal {
+        ty: "Session".to_string(),
+        fields: RefCell::new(m),
+    }))
 }
 
 fn session_parts(v: Option<&Value>) -> (String, String) {

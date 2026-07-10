@@ -24,20 +24,32 @@ impl LocalVqa {
     pub fn load(repo_id: &str) -> Result<LocalVqa> {
         let (device, device_kind) = crate::best_device();
         let gguf = crate::hf_file(repo_id, "model-q4_0.gguf").context("model-q4_0.gguf")?;
-        let tok_path = crate::hf_file(repo_id, "tokenizer.json").or_else(|_| crate::hf_file("vikhyatk/moondream2", "tokenizer.json"))?;
-        let tokenizer = Tokenizer::from_file(tok_path).map_err(|e| anyhow::anyhow!("tokenizer: {e}"))?;
+        let tok_path = crate::hf_file(repo_id, "tokenizer.json")
+            .or_else(|_| crate::hf_file("vikhyatk/moondream2", "tokenizer.json"))?;
+        let tokenizer =
+            Tokenizer::from_file(tok_path).map_err(|e| anyhow::anyhow!("tokenizer: {e}"))?;
         let vb = VarBuilder::from_gguf(&gguf, &device)?;
         let model = quantized_moondream::Model::new(&moondream::Config::v2(), vb)?;
-        Ok(LocalVqa { model, tokenizer, device, device_kind })
+        Ok(LocalVqa {
+            model,
+            tokenizer,
+            device,
+            device_kind,
+        })
     }
 
     /// Answer `question` about the image at `image_path` (greedy decode).
     pub fn answer(&mut self, image_path: &str, question: &str) -> Result<String> {
-        let image = load_image_378(image_path, &self.device)?.unsqueeze(0)?.to_dtype(DType::F32)?;
+        let image = load_image_378(image_path, &self.device)?
+            .unsqueeze(0)?
+            .to_dtype(DType::F32)?;
         let img_embed = image.apply(self.model.vision_encoder())?;
 
         let prompt = format!("\n\nQuestion: {question}\n\nAnswer:");
-        let tokens = self.tokenizer.encode(prompt, true).map_err(|e| anyhow::anyhow!("encode: {e}"))?;
+        let tokens = self
+            .tokenizer
+            .encode(prompt, true)
+            .map_err(|e| anyhow::anyhow!("encode: {e}"))?;
         let tokens = tokens.get_ids();
         let bos = self.tokenizer.token_to_id("<|endoftext|>").unwrap_or(50256);
         let eos = bos; // moondream ends on <|endoftext|>
@@ -48,7 +60,10 @@ impl LocalVqa {
         // First step: bos + image tokens + the question prompt.
         let bos_t = Tensor::new(&[bos], &self.device)?.unsqueeze(0)?;
         let prompt_t = Tensor::new(tokens, &self.device)?.unsqueeze(0)?;
-        let mut logits = self.model.text_model.forward_with_img(&bos_t, &prompt_t, &img_embed)?;
+        let mut logits = self
+            .model
+            .text_model
+            .forward_with_img(&bos_t, &prompt_t, &img_embed)?;
         for _ in 0..128 {
             let next = logits.squeeze(0)?.argmax(0)?.to_scalar::<u32>()?;
             if next == eos {
@@ -58,7 +73,10 @@ impl LocalVqa {
             let t = Tensor::new(&[next], &self.device)?.unsqueeze(0)?;
             logits = self.model.text_model.forward(&t)?;
         }
-        let text = self.tokenizer.decode(&out, true).map_err(|e| anyhow::anyhow!("decode: {e}"))?;
+        let text = self
+            .tokenizer
+            .decode(&out, true)
+            .map_err(|e| anyhow::anyhow!("decode: {e}"))?;
         Ok(text.trim().to_string())
     }
 }

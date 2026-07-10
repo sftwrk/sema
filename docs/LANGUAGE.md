@@ -115,20 +115,28 @@ combinators, or by `?`/`unwrap` (§5.20), not by identity tests. Static typing t
 with local inference; the Codon divergence list applies (no monkey-patching, no dynamic
 member addition).
 
-**Numerics.** Arithmetic on the default `int`/`float` is checked: overflow is a typed
-`OverflowError`, never a silent wrap (§5.40), and division/modulo by zero and math-domain
-errors raise (`DivisionByZero`, `ValueError`) instead of returning `NaN`/`inf`. Conversions
-are explicit constructor calls; there is no implicit widening between the integer and float
-families.
+**Numerics.** The default `int`/`Int`/`ZZ` domain is a signed arbitrary-precision integer
+with an `i64` fast representation and automatic promotion. Exact work is governed by a
+16,384-bit resource ceiling; exceeding it is `ResourceLimit`, not machine overflow or a
+silent wrap. Source literals admit at most 4,300 decimal digits, while the tagged wire path
+admits the derived 4,933 digits needed to round-trip every runtime value. Integer
+`+`/`-`/`*`/powers/shifts/bitwise operations remain exact. Integer `/` computes the exact
+rational quotient before one checked rounding to finite `f64`; `//` is floor division (toward negative infinity)
+and `%` uses the divisor's sign, so for every nonzero integer `b`,
+`a == (a // b) * b + (a % b)` as in Python. Division/modulo by zero, non-real powers, and
+non-finite results raise typed errors rather than returning `NaN`/`inf`. Mixed finite
+integer/float comparisons use exact binary-rational comparison instead of rounding the
+integer through `f64`; conversions and fixed-width narrowing remain explicit constructors.
 
 **Width casts round through the real format**, so a sized type is observable, not cosmetic:
 - Floats: `f32(x)`, `f16(x)`, `bf16(x)`, `f8(x)` round `x` through IEEE binary32 / binary16 /
   bfloat16 / FP8-E4M3 respectively — `f16(0.1) != 0.1`, `f8(1000.0) == 448.0` (saturates),
   `bf16` keeps f32's range but 7 mantissa bits. This is the quantization behavior ML code
   needs, native.
-- Integers: `i8(x)`, `i16(x)`, `i32(x)`, `u8(x)`, `u16(x)`, `u32(x)` are explicit narrowing
+- Integers: `i8(x)`, `i16(x)`, `i32(x)`, `i64(x)`, `u8(x)`, `u16(x)`, `u32(x)`, and `u64(x)` are explicit narrowing
   conversions with two's-complement wrap (like a systems `as iN`): `i8(200) == -56`,
-  `u8(300) == 44`. `int`/`i64`/`u64` are the full-width forms.
+  `u8(300) == 44`. `int`/`Int`/`ZZ` construct the arbitrary-precision domain; fixed-width
+  annotations are not yet retained as distinct runtime value types.
 
 **String methods** (a `str.method()` surface): `upper`/`lower`/`strip`/`lstrip`/`rstrip`,
 `split`/`join`/`replace`, `startswith`/`endswith`/`contains`, `find`/`rfind` (char index or
@@ -2802,6 +2810,20 @@ on the first sentence while later ones render. Together they make speech-to-spee
 transcribe-while-speaking → generate (streaming) → speak-per-sentence.
 ### 5.26 Debugging — `breakpoint`, time travel, and pipeline probes
 
+**Implementation status (2026-07-10).** This section defines the target debug
+semantics; only a bounded observation slice is implemented. Every interpreter
+now owns `.sema/runs/<run-id>/{manifest.json,journal.jsonl}`, and oversized
+events or quota exhaustion become explicit `journal.gap` records. `sema debug
+serve <run-dir|project-dir> [--latest] [--port N]` exposes a token-protected,
+loopback-only, read-only manifest/event API and a TypeScript graph/timeline/
+statistics viewer. The DAP server has request-driven initialization/launch,
+bounded strict framing and JSON, routed program output, and deterministic
+cancellation/output-close tests. The unified observation ABI, `sema debug run`,
+source/AST panes and stable node ids, deterministic replay/backwards stepping,
+debug-tainted forks, governed remote attach, and measured trace overhead remain
+production-readiness work; the prose below must not be read as evidence that
+those parts have shipped.
+
 The premise is that Sema already records what a debugger needs: the journal (RUNTIME §6)
 captures every model call (prompt, seed, model hash, output), contract check, policy
 decision, and effect, in deterministic order — TOOLCHAIN §6.1's "one substrate, four
@@ -2968,6 +2990,39 @@ internal representation (spans carry string attributes, not journal references �
 regex-only masking sold as sound (two tiers, honestly labeled).
 
 ### 5.28 Equations — native mathematical formalism
+
+**Implementation status (2026-07-10).** Iterative equation results now cross
+the runtime boundary as first-class `Approx` values with `.value`, `.residual`,
+`.converged`, `.method`, and `.iterations`; callers must extract `.value`
+explicitly. Non-finite JSON/foreign values use tagged encodings instead of
+silently becoming `null`, and integration, limits, fixed points, and local
+optimization have bounded truth checks for convergence. `prove_identity(lhs,
+rhs)` is a separate bounded integer-polynomial slice: it normalizes the original
+equation AST, replays a full certificate in an independent checker, and returns
+`ProofResult` as proved, disproved with a checked counterexample, or unknown.
+`Sym` now separates arbitrary-precision exact rationals from approximate `f64`
+and implements a bounded QQ polynomial slice (expand/factor/linear-quadratic
+solve/substitute/differentiate); exact integers above $2^{53}$ survive promotion,
+irrational roots remain formal, and `x/x` is not unsafely simplified to `1`.
+Parser/runtime `Int` remains `i64`, exact rational source syntax requires
+explicit symbolic promotion, while exact rational/large-integer equality and
+set membership no longer coerce through `f64`; membership is order-independent,
+and singular `0/x`/`0*ln(x)` retain undefined factors. Ordinary numeric
+functions still contain floating paths. Equation calls now share one exact-arity
+scientific-unary table for trig/inverse/hyperbolic, exp/log, sqrt/cbrt,
+abs/sign/recip/angles, and erf/erfc/gamma/lgamma. It maps scalars, vectors, and
+matrices with indexed `DomainError`; symbolic inputs remain formal/exact.
+Forward AD implements the corresponding formulas including erf/erfc, while
+gamma/lgamma return typed `NotDifferentiable`. Equation rounding/`fract`,
+complex/dtype/device domains, and wider AD remain open. Assumptions, symbolic
+integration, complex/interval domains, wider factorization, CSP/SMT
+certificates, and the release-scale differential corpora are not implemented.
+Production completeness is governed by
+[SCIENTIFIC-COMPUTING.md](./SCIENTIFIC-COMPUTING.md), the release-blocking matrix
+for number domains, functions/symbolics, shape/dtype/device dispatch, linalg/
+solvers/numerics/statistics, oracle/performance gates, and sound external formal
+adapters. The kernels below are partial implementation evidence, not that
+completion claim.
 
 One construct, not two hundred keywords: **`equation` opens a block in which
 mathematical notation *is* the syntax**, and the compiler lowers it to typed,
@@ -3381,6 +3436,20 @@ libraries under namespaces, adapted to its syntax:
 - **`math`** — constants `math.pi`/`math.e`/`math.tau`/`math.inf` and elementwise
   functions `cos`/`sin`/`tan`/`exp`/`ln`/`log`/`sqrt`/`abs`/`floor`/`ceil`/`tanh`/…
   that apply to a scalar *or* a whole tensor (`math.cos(t)`).
+  The verified first unary expansion adds `sinh`/`cosh`/`asinh`/`acosh`/`atanh`,
+  `exp2`/`expm1`/`log1p`, `cbrt`, `trunc`/`fract`, `degrees`/`rad2deg`,
+  `radians`/`deg2rad`, `recip`, and libm-backed `erf`/`erfc`/`gamma`/`lgamma`.
+  Runtime calls require exactly one argument and apply elementwise to Tensor
+  and Embedding without changing shape; finite-to-non-finite results raise
+  `DomainError`, including the failing tensor index. Shape-aware binary
+  `atan2`/`hypot`/`copysign`/`pow`/`fmod`/IEEE `remainder`/`nextafter`/
+  `log(x, base)` accept scalar broadcast or exact tensor shapes only and raise
+  typed shape/domain/division errors. Checked-i64 `factorial`/`comb`/`perm`/
+  `gcd`/`lcm`/`isqrt` and scalar floor/ceil/trunc/ties-even round fail loudly on
+  overflow; tensor rounding remains `f64`. Complex/bool-tensor/reduction/dtype/
+  device/NumPy-broadcast/equation/AD coverage remains pending under the W3
+  matrix, as does the generated compiler/typechecker/docs/LSP native-signature
+  registry.
 - **`io`** — `io.read_file`/`io.write_file`/`io.lines`/`io.exists`/`io.print`/
   `io.println`/`io.eprint`, a thin honest surface over `std::fs`/`std::io`
   (paths relative to the project root; read/write return `Result` for
@@ -3392,8 +3461,8 @@ libraries under namespaces, adapted to its syntax:
   `enumerate`/`zip`/`map`/`filter`/`sorted`/`reversed`/`sum`/`min`/`max`/`mean`.
 
 **Arithmetic completeness (§5.29).** The runtime has the full operator set:
-`+` `-` `*` `/` `%` and `**` (exponentiation, right-associative, tighter than
-`*`), over Int (integer power stays Int) and Float, with the same operators
+`+` `-` `*` `/` `//` `%` and `**` (exponentiation, right-associative, tighter than
+`*`), over Int (integer power stays Int; integer `//` stays Int) and Float, with the same operators
 elementwise on tensors. Logarithms/roots/trig come from the `math` binding.
 
 *Rejected alternatives:* tensors as a bridged third-party type (loses dimension
@@ -3972,6 +4041,14 @@ reflected docs can't); docs that only humans read (the `--skills` loop makes the
 model context too).
 
 ### 5.48 `trace` — debugging as a first-class, LLM-consumable concept
+
+**Current boundary.** `trace`, the REPL, and the DAP adapter are implemented,
+and the adapter now enforces bounded framing/JSON and the DAP launch handshake.
+The richer `DebugSnapshot`, pure/redacted evaluation policy, project-based
+attach, statement-boundary termination, replay, and source/AST observation
+described in §5.26 remain partial or pending. Use `sema debug serve` for the
+implemented read-only post-mortem viewer; there is no implemented `debug run` or
+time-travel fork yet.
 
 Debugging is not an afterthought either. When an error is caught (`except`) or
 reaches the top level, the runtime captures it with its **call frames**; the
@@ -4623,7 +4700,7 @@ sem_op          = "~<" | "~>" | "~<=" | "~>=" | "~!="               (* ordering 
 sem_unop        = "~" "not" expr ;                                  (* semantic negation *)
 logic_op        = expr ( "and" | "or" | "xor" ) expr | "not" expr ; (* strict boolean *)
 bit_op          = expr ( "&" | "|" | "^" | "<<" | ">>" ) expr | "bitnot" expr ;
-arith_op        = expr ( "+" | "-" | "*" | "/" | "%" ) expr        (* §5.29 *)
+arith_op        = expr ( "+" | "-" | "*" | "/" | "//" | "%" ) expr (* §5.29 *)
                 | expr "**" expr ;                                  (* power, right-assoc, tighter than * *)
 semantics_pred  = "semantics" "(" STRING { "," expr } [ "," kwargs ] ")" ;
 (* `~` is the semantic sigil: `xs ~[q]`, `a ~< b`, `a ~+ b`, `a ~in b`, `a ~and
@@ -4868,6 +4945,17 @@ structurally valid `Summary` (constrained decoding — deterministic) with a gro
 
 | # | Decision | Rationale (evidence) | Rejected alternatives |
 |---|---|---|---|
+| D93 | Equation ASCII calculus calls `jacobian(expr)` and `hessian(expr)` are first-class parser spellings for `MathKind::Diff { Jacobian | Hessian }` and require exactly one target expression. The Unicode/operator surface and ASCII calls lower to the same formal node; extra arguments fail at parse time rather than being ignored. | Jacobian/Hessian were advertised as part of the mathematical surface, but the ASCII call forms could parse as ordinary calls instead of the intended formal differential operators. The parser AST tests, negative arity test, and sema-math kernel tests pin the one-expression contract. | Treating `jacobian(x, y)` as a partially supported multivariate API before the semantics exist; leaving ASCII calls as generic function calls; silently dropping extra arguments. |
+| D92 | Runtime structural annotations are enforceable but must preserve mutable identity when validation does not change representation. Ordinary function/decorator parameters and returns now enforce exact `QQ` and supported structural annotations (`list`, `dict`, tuple, `Option`, structs/enums, and `Tensor`) while skipping erased generic type variables such as `T` and `list[T]`. `Tensor` annotations accept existing tensors and numeric list/tuple values; concrete list contracts such as `list[f64]` can materialize rank-positive tensors into nested lists. Mutable list/dict/struct parameters return the original object when every member already satisfies the annotation. | Enforcing annotations exposed real bugs: typed dict/list returns were previously unchecked, but naive coercion cloned mutable arguments, so functions like `add_unique(out: list[int])` mutated a copy and GraphRAG retrieval returned empty candidates. Tensor-backed numeric kernels also need to expose public `list[f64]` contracts without forcing every caller to know the internal tensor representation. Focused regressions cover typed dict rejection, Tensor/list conversion, generic erasure, list-of-struct sort/take, mutable argument identity, external Tensor JSON, and the full example suite. | Leaving annotations as comments; cloning every mutable parameter during validation; treating concrete unknown types as erased generics; forcing all tensor-using examples to expose internal Tensor types; accepting unsupported annotations by manufacturing default values. |
+| D91 | Public `int`/`Int`/`ZZ` is one arbitrary-precision signed domain with a canonical `i64` fast path and automatic BigInt promotion. Literal parsing is capped at 4,300 decimal digits; runtime results at 16,384 bits; and tagged decimal interchange at the derived 4,933 digits. Exact arithmetic, floor/mod, powers, shifts, bitwise operations, equality/order/membership/sort/sum/abs, and equal-numeric hashing share the promoted semantics in the tree-walker and VM. Integer true division forms an exact rational before finite-`f64` rounding; zero-negative/non-real/non-finite powers fail with typed errors. JSON and Python/JavaScript bridges preserve BigInts, while C `i64` and SQLite integer boundaries reject out-of-range values. | Fixed `i64` contradicted the public type contract, lost values above $2^{63}-1$, and made exact CAS/proof work depend on accidental symbolic promotion. Python differential cases, near-ceiling JSON/Python round trips, and 416/416 runtime tests pin arithmetic, resource, and boundary behavior. Keeping source, runtime, and wire ceilings distinct prevents denial-of-service without making a computed value impossible to serialize. | Silent `i64` wrap; float-backed large integers; an unbounded allocation surface; independently converting huge division operands to `f64`; a 4,300-digit wire cap that cannot round-trip a legal runtime value; coercing BigInts through C/SQLite; claiming exact `QQ`, equation-BigInt, typed dictionary keys, or fixed-width runtime identity from this slice. |
+| D90 | Equation scientific unary calls use one exact-arity canonical table spanning trig/inverse/hyperbolic, exp/log, sqrt/cbrt, abs/sign/recip/angles, and erf/erfc/gamma/lgamma. Numeric evaluation maps scalars, vectors, and matrices without changing shape and reports indexed finite-to-non-finite `DomainError`; symbolic inputs remain formal/exact. Forward AD uses checked formulas, including erf/erfc, while gamma/lgamma return typed `NotDifferentiable` until a checked digamma kernel exists. | A separate ad-hoc equation path had inconsistent function coverage, error spelling, shape handling, symbolic names, and derivatives. One table plus the seven-case scientific equation suite keeps numeric, formal, and AD semantics aligned; the expanded `sema-math` suite is 88 tests green and runtime equation integration passes. | Reusing ordinary runtime dispatch without equation/Sym/AD semantics; returning `ValueError` or tensor NaN; flattening shape; finite-difference derivatives as the language contract; guessing gamma derivatives; claiming equation rounding/complex/dtype/device or general AD completion. |
+| D89 | Ordinary `math` extends D87 with shape-aware binary and checked-integer dispatch. `atan2`/`hypot`/`copysign`/`pow`/`fmod`/IEEE `remainder`/`nextafter`/`log(x, base)` accept scalars, scalar-to-tensor broadcast, or equal tensor shapes only; mismatches/domain/zero errors are typed and keywords/extra args are rejected. `factorial`/`comb`/`perm`/`gcd`/`lcm`/`isqrt` use checked `i64`; scalar floor/ceil/trunc/ties-even round return checked integers while tensor forms stay elementwise `f64`. | Python scalar/tensor oracle fixtures require distinct remainder semantics, exact integer helpers, explicit broadcasting, and loud overflow/domain/shape behavior. One binary dispatch law prevents accidental NumPy broadcasting or per-function tensor drift. | Implicit NumPy broadcasting; float-backed combinatorics; wrapping integer overflow; silently accepting keywords/extras; forcing tensor rounding into integer tensors before dtype semantics exist; claiming complex/dtype/device/equation/AD completion. |
+| D88 | Symbolic values distinguish arbitrary-precision `Exact(BigRational)` from `Approx(f64)`. The bounded exact QQ slice preserves rational arithmetic and integers above $2^{53}$ through expand/substitute/differentiate, rational factorization, and linear/quadratic solve; irrational roots remain formal `sqrt` expressions, structural identities—not rendered text—key canonical grouping, and unsupported derivatives/domains fail loudly. D91 subsequently made ordinary runtime `Int` arbitrary precision; equation `MathKind::Int` remains `i64`, exact rational source syntax still requires explicit promotion, and assumptions/integration/complex/wider factorization remain open. | `1/3 + 1/6`, large-integer promotion, symbol-name/render collisions, irrational roots, and `x/x` exposed that a float-only CAS or render-keyed canonicalizer cannot support exact algebra or sound proof inputs. Python `Fraction` and equation-level QQ fixtures pin the narrow domain. | `f64` coefficients labeled exact; decimal pretty-print equality; simplifying `x/x` to `1`; approximating irrational roots in symbolic results; unbounded expression growth; claiming public QQ or a general CAS from the bounded slice. |
+| D87 | Ordinary `math` begins scientific completion with an explicit runtime unary dispatch contract. `sinh`/`cosh`/`asinh`/`acosh`/`atanh`, `exp2`/`expm1`/`log1p`, `cbrt`, `trunc`/`fract`, angle conversions, `recip`, and libm-backed `erf`/`erfc`/`gamma`/`lgamma` require exactly one runtime argument and apply elementwise to scalar, Tensor, and Embedding values while preserving shape. A finite input producing a non-finite result is `DomainError`; tensor errors identify the element index. The generated compiler/typechecker/docs/LSP signature registry is still missing, so this is a unary runtime slice, not scientific completion. | Python-oracle and nested-expression tests exposed two cross-surface requirements: function arity must fail loudly rather than ignore extras, and scalar domain rules must apply to every tensor element rather than silently retain `NaN`. One dispatch helper keeps scalar/tensor behavior coherent; the pending generated registry must make the same contract statically visible. | Scalar-only scientific functions; silently ignoring extra arguments; returning tensor `NaN` where the scalar call errors; claiming static or binary/complex/reduction/dtype/device/equation/AD completeness from the runtime unary slice. |
+| D86 | Simulation/world-model semantics remain expressible with existing `struct`, pure transition functions, invariants, `test`/`assure`, and bounded `loop_until`; no simulation keyword is added from one port. `examples/os-simulator-world-model` is the first executable slice: a deterministic fail-closed shell model with five advancing transitions through six states, exact Python/tree-walker/VM parity, bounded convergence, and an absorbing fixed point. | The port required no new syntax to make state, action, validity, transition trace, invariants, bound, and terminal condition explicit. The production contract requires two independent workloads to reveal recurring language-level debt before vocabulary grows. | A `simulation` keyword justified by one example; host filesystem calls that make the world nondeterministic; model-driven implicit transitions; claiming a general world-model framework from one parity fixture. |
+| D85 | Numerical and proof evidence remain explicit at the runtime boundary. Iterative math returns a first-class `Approx` record; non-finite wire values use tagged encodings; hardened solvers only set convergence after finite residual/stationarity/settling checks. `prove_identity` is a bounded checked-`i128` integer-polynomial fragment over the original equation AST with separate producer/checker modules and `ProofResult` outcomes: proved with a replayed certificate, disproved with a checked counterexample, or unknown. | Stripping approximation metadata let callers confuse a candidate with an answer; serializing non-finite values as `null` destroyed the result; heuristic simplification before proof could make the false domain-sensitive claim `x/x = 1` appear true. A small independently replayed fragment is a sound first theorem boundary. | Bare solver values; `NaN`/infinity as `null`; CAS equality or successful tests labeled as proof; a universal theorem keyword before exact domains and an SMT/certificate boundary exist. |
+| D84 | Run evidence is session-owned and bounded: each interpreter creates an exclusive `.sema/runs/<run-id>/` manifest/journal, children carry parent/track ids, over-limit events become typed gaps, and explicit close/sync is available to Rust/Python/Node owners. Exact appended bytes are SHA-256 hashed in memory and verified by re-read at finalization; audit records additionally form a per-record SHA-256 chain. Ordinary events batch to a bounded 64 KiB buffer, while lifecycle/decision/error events flush immediately and check/end flush+sync. The implemented web surface is post-mortem `sema debug serve`, bound to loopback with a fresh 256-bit URL token and bounded read-only API feeding the TypeScript graph/timeline/statistics MVP. DAP is request-driven with bounded strict framing and routed output. This is an observation-spine slice, not the final unified trace/replay ABI or an externally anchored audit store. | A shared truncating `.sema/journal.jsonl` lost exactly the parent/child evidence agent fan-out needs. A debugger needs a race-free bounded source before a rich UI, and DAP program output must never share protocol bytes. In-process SHA-256 readback catches same-length mutation while the trusted digest exists; a self-contained chain can still be rewritten after exit and needs an immutable/signing anchor for durable authenticity. Bounded batching removes per-event file writes without delaying high-value lifecycle/error evidence. | Shared append/truncate journals; flushing every ordinary event; an unauthenticated local HTTP port; treating an unanchored hash chain as durable post-process authenticity; UI-owned event semantics; claiming replay/source/AST/time travel before the versioned observation ABI implements them. |
+| D83 | Python-compatible floor division `//` is a first-class multiplicative operator in ordinary code and equation blocks. Integer results round toward negative infinity, floating results remain floating, tensors apply the operation elementwise, zero divisors raise `DivisionByZero`/`DomainError`, and signed modulo retains the invariant `a == (a // b) * b + a % b`. Lexer, ASTs, parsers, runtime/VM fallback, math engine, EBNFs, tree-sitter (which already advertised `//`), TextMate, and tests are one surface. The C bridge no longer publishes or trusts a persistent `.sema/native` cache: supported declaration-derived signatures compile verified bytes through a unique private artifact, load and unlink it, and reuse the handle only within that interpreter. Governed execution rejects this in-process ABI until an isolated native worker exists. | A user-supplied example identified `//` as a basic missing operator; the audit then proved the editor grammar accepted syntax the reference compiler rejected. The full Python quotient/remainder law removes ambiguity for negative operands. The full-suite baseline also exposed a real cross-architecture cache collision in `hybrid-interop`, and follow-up review showed that even a content-addressed pathname leaves a verification-to-`dlopen` race and that in-process native code cannot honor a governed isolation boundary. | A `math.floor(a / b)` library spelling (wrong integer/error semantics and loses operator parity); truncation toward zero (breaks Python parity and the signed-modulo identity); basename/mtime, architecture-addressed, or even digest-addressed persistent native caches on the unsafe load path; pretending an in-process dynamic library is policy-confined. |
 | D82 | Native `@inject(...)` dependency injection (§5.53) + `source ... as <alias>` config sub-namespacing (§5.15). `@inject(name: Type, ...)` (or the shorthand `@inject(Type, ...)`) on a `def` fills the named/trailing parameters from the runtime-managed singleton (`suite_instance`, cached — the SAME instance across all call sites, Spring-style); callers omit those args (`run_deep("q")`), so a config/component threads through a pipeline without appearing in every signature. `inject_trailing` supplies each omitted dep as a keyword arg by parameter name (robust across positional/keyword calls); an explicit argument overrides it; injected params must be TRAILING (a loud `sema check` + runtime error otherwise); the checker marks them optional so public arity drops. Injection resolves under the config/DI boundary, so the decorated fn's effect row need not gain `fs.read`/`env.read`. `@inject` is a native (lowercase) decorator resolved by the runtime, distinct from user (PascalCase-by-convention) `def` decorators (D70). `source <kind> ... as <alias>` nests that source's overlay under `<alias>` (`cfg.<alias>.a.b`), so multiple sources/configs never collide at the root. | sema-search review: even with dynamic dotted config, threading `cfg: SearchConfig` through every `run_*`/`write*` step (and passing it at every call) is exactly the parameter plumbing DI exists to remove — the caller of `run_deep` should not know about `cfg`. Managed-singleton injection at the signature (Java Spring `@Inject`/`@Autowired`) is the requested ergonomic; sub-aliasing avoids root-key collisions when several configs inject into one scope. | A hidden env/global read for the dependency (untracked, untyped); a user-library `@inject` (the runtime must own singleton lifecycle + boundary effects); injecting non-trailing params by silent reordering (chosen: require trailing + loud error); tree-sitter as grammar source-of-truth (the hand-parser + EBNF sketch are — tree-sitter regen for the `@inject(name: Type)` arg form is a pending build step). |
 | D81 | §5.34 `http.serve(port, handler, host?)` gains an optional explicit bind **host** (default `127.0.0.1`; pass `"0.0.0.0"` to serve in a container behind a gateway), and `std.web` adds `serve_on(app, host, port)` (`serve(app, port)` delegates with the default). The host is a plain argument the caller supplies (typically from config), so the native op reads no env. | Containerized Sema web apps were unreachable through Docker port-forwarding because `http.serve` hard-bound `127.0.0.1`. Reading `SEMA_HTTP_HOST` inside the native op was rejected: a `!{net.listen}` row would then observe process env without declaring `env.read`, breaking the effect model — the bind host must be caller-supplied, keeping the only env read at the declared config boundary (sema-search sets `cfg.server.host=0.0.0.0` via its config env source). | Reading env inside the native op (hidden, ungoverned env read); adding `env.read` to `http.serve`'s effect mapping (breaks every existing caller). |
 | D80 | §5.18 project module discovery walks `src/` **recursively** — files may be grouped in subfolders (PHYSICAL grouping only: the module id stays the file *stem*, globally unique, so a duplicate stem is a loud error) — and a sibling `tests/` directory is discovered for `check`/`assure` only, never for a plain `run`. One shared `loader::discover_project_modules(root, include_tests)` backs the run loader, `check_project`, and `assure`'s `parse_project`, with deterministic stem-sorted order. Imports resolve by last path segment, so `from <pkg>.<stem>` and the folder-qualified `from <pkg>.<sub>.<stem>` both resolve to the same stem (the folder segment self-documents location). | The sema-search review wanted a growing flat `src/` grouped into logical subfolders + an end-to-end test in `tests/`; the loader read only `root/src/*.sema` non-recursively and discovery was triplicated. Physical-only grouping (unique stems) avoids the churn/collision risk of true dotted module identities; keeping `tests/` out of `run` stops a deployed program parsing test-only modules. | True nested module identities (`resolve_imports` uses `path.last()` — a larger rework); loading `tests/` in the general `run`/deploy path. |

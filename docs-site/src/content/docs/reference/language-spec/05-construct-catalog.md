@@ -1115,6 +1115,17 @@ overrides have higher precedence only at declared paths. Every config leaf has t
 descriptor, validation, provenance, and redaction metadata. A value that fails validation never
 enters the dependency graph.
 
+**Sub-namespacing sources (`as`) and schemaless config.** `source &lt;kind&gt; ... as
+&lt;alias&gt;` nests that source's overlay under `&lt;alias&gt;`, so `source yaml "a.yaml" as
+default` is read as `cfg.default.…` rather than merged at the root — the way to
+combine several sources (or configs injected into one scope) without root-key
+collisions. Omit `as` and the source's keys land at the root. A `config` that
+declares ONLY `source` directives (no typed fields) is **schemaless/dynamic**: the
+merged YAML/JSON is materialized as-is into a dot-accessible record with types
+inferred from the values (no compile-time field typing; editors complete fields by
+reading the source file). Declare fields to regain compile-time typing +
+unknown-key checking.
+
 `container` is a lexical dependency graph, not a process-global service locator. Every
 `inject` expression or injected component field must resolve to exactly one binding by
 `(type, qualifier)` in the active container. Ambiguity is a compile error unless the injection
@@ -2040,6 +2051,20 @@ on the first sentence while later ones render. Together they make speech-to-spee
 transcribe-while-speaking → generate (streaming) → speak-per-sentence.
 ## 5.26 Debugging — `breakpoint`, time travel, and pipeline probes
 
+**Implementation status (2026-07-10).** This section defines the target debug
+semantics; only a bounded observation slice is implemented. Every interpreter
+now owns `.sema/runs/<run-id>/{manifest.json,journal.jsonl}`, and oversized
+events or quota exhaustion become explicit `journal.gap` records. `sema debug
+serve &lt;run-dir|project-dir&gt; [--latest] [--port N]` exposes a token-protected,
+loopback-only, read-only manifest/event API and a TypeScript graph/timeline/
+statistics viewer. The DAP server has request-driven initialization/launch,
+bounded strict framing and JSON, routed program output, and deterministic
+cancellation/output-close tests. The unified observation ABI, `sema debug run`,
+source/AST panes and stable node ids, deterministic replay/backwards stepping,
+debug-tainted forks, governed remote attach, and measured trace overhead remain
+production-readiness work; the prose below must not be read as evidence that
+those parts have shipped.
+
 The premise is that Sema already records what a debugger needs: the journal (RUNTIME §6)
 captures every model call (prompt, seed, model hash, output), contract check, policy
 decision, and effect, in deterministic order — TOOLCHAIN §6.1's "one substrate, four
@@ -2206,6 +2231,39 @@ internal representation (spans carry string attributes, not journal references �
 regex-only masking sold as sound (two tiers, honestly labeled).
 
 ## 5.28 Equations — native mathematical formalism
+
+**Implementation status (2026-07-10).** Iterative equation results now cross
+the runtime boundary as first-class `Approx` values with `.value`, `.residual`,
+`.converged`, `.method`, and `.iterations`; callers must extract `.value`
+explicitly. Non-finite JSON/foreign values use tagged encodings instead of
+silently becoming `null`, and integration, limits, fixed points, and local
+optimization have bounded truth checks for convergence. `prove_identity(lhs,
+rhs)` is a separate bounded integer-polynomial slice: it normalizes the original
+equation AST, replays a full certificate in an independent checker, and returns
+`ProofResult` as proved, disproved with a checked counterexample, or unknown.
+`Sym` now separates arbitrary-precision exact rationals from approximate `f64`
+and implements a bounded QQ polynomial slice (expand/factor/linear-quadratic
+solve/substitute/differentiate); exact integers above $2^{53}$ survive promotion,
+irrational roots remain formal, and `x/x` is not unsafely simplified to `1`.
+Parser/runtime `Int` remains `i64`, exact rational source syntax requires
+explicit symbolic promotion, while exact rational/large-integer equality and
+set membership no longer coerce through `f64`; membership is order-independent,
+and singular `0/x`/`0*ln(x)` retain undefined factors. Ordinary numeric
+functions still contain floating paths. Equation calls now share one exact-arity
+scientific-unary table for trig/inverse/hyperbolic, exp/log, sqrt/cbrt,
+abs/sign/recip/angles, and erf/erfc/gamma/lgamma. It maps scalars, vectors, and
+matrices with indexed `DomainError`; symbolic inputs remain formal/exact.
+Forward AD implements the corresponding formulas including erf/erfc, while
+gamma/lgamma return typed `NotDifferentiable`. Equation rounding/`fract`,
+complex/dtype/device domains, and wider AD remain open. Assumptions, symbolic
+integration, complex/interval domains, wider factorization, CSP/SMT
+certificates, and the release-scale differential corpora are not implemented.
+Production completeness is governed by
+[SCIENTIFIC-COMPUTING.md](./SCIENTIFIC-COMPUTING.md), the release-blocking matrix
+for number domains, functions/symbolics, shape/dtype/device dispatch, linalg/
+solvers/numerics/statistics, oracle/performance gates, and sound external formal
+adapters. The kernels below are partial implementation evidence, not that
+completion claim.
 
 One construct, not two hundred keywords: **`equation` opens a block in which
 mathematical notation *is* the syntax**, and the compiler lowers it to typed,
@@ -2619,6 +2677,20 @@ libraries under namespaces, adapted to its syntax:
 - **`math`** — constants `math.pi`/`math.e`/`math.tau`/`math.inf` and elementwise
   functions `cos`/`sin`/`tan`/`exp`/`ln`/`log`/`sqrt`/`abs`/`floor`/`ceil`/`tanh`/…
   that apply to a scalar *or* a whole tensor (`math.cos(t)`).
+  The verified first unary expansion adds `sinh`/`cosh`/`asinh`/`acosh`/`atanh`,
+  `exp2`/`expm1`/`log1p`, `cbrt`, `trunc`/`fract`, `degrees`/`rad2deg`,
+  `radians`/`deg2rad`, `recip`, and libm-backed `erf`/`erfc`/`gamma`/`lgamma`.
+  Runtime calls require exactly one argument and apply elementwise to Tensor
+  and Embedding without changing shape; finite-to-non-finite results raise
+  `DomainError`, including the failing tensor index. Shape-aware binary
+  `atan2`/`hypot`/`copysign`/`pow`/`fmod`/IEEE `remainder`/`nextafter`/
+  `log(x, base)` accept scalar broadcast or exact tensor shapes only and raise
+  typed shape/domain/division errors. Checked-i64 `factorial`/`comb`/`perm`/
+  `gcd`/`lcm`/`isqrt` and scalar floor/ceil/trunc/ties-even round fail loudly on
+  overflow; tensor rounding remains `f64`. Complex/bool-tensor/reduction/dtype/
+  device/NumPy-broadcast/equation/AD coverage remains pending under the W3
+  matrix, as does the generated compiler/typechecker/docs/LSP native-signature
+  registry.
 - **`io`** — `io.read_file`/`io.write_file`/`io.lines`/`io.exists`/`io.print`/
   `io.println`/`io.eprint`, a thin honest surface over `std::fs`/`std::io`
   (paths relative to the project root; read/write return `Result` for
@@ -2630,8 +2702,8 @@ libraries under namespaces, adapted to its syntax:
   `enumerate`/`zip`/`map`/`filter`/`sorted`/`reversed`/`sum`/`min`/`max`/`mean`.
 
 **Arithmetic completeness (§5.29).** The runtime has the full operator set:
-`+` `-` `*` `/` `%` and `**` (exponentiation, right-associative, tighter than
-`*`), over Int (integer power stays Int) and Float, with the same operators
+`+` `-` `*` `/` `//` `%` and `**` (exponentiation, right-associative, tighter than
+`*`), over Int (integer power stays Int; integer `//` stays Int) and Float, with the same operators
 elementwise on tensors. Logarithms/roots/trig come from the `math` binding.
 
 *Rejected alternatives:* tensors as a bridged third-party type (loses dimension
@@ -3211,6 +3283,14 @@ model context too).
 
 ## 5.48 `trace` — debugging as a first-class, LLM-consumable concept
 
+**Current boundary.** `trace`, the REPL, and the DAP adapter are implemented,
+and the adapter now enforces bounded framing/JSON and the DAP launch handshake.
+The richer `DebugSnapshot`, pure/redacted evaluation policy, project-based
+attach, statement-boundary termination, replay, and source/AST observation
+described in §5.26 remain partial or pending. Use `sema debug serve` for the
+implemented read-only post-mortem viewer; there is no implemented `debug run` or
+time-travel fork yet.
+
 Debugging is not an afterthought either. When an error is caught (`except`) or
 reaches the top level, the runtime captures it with its **call frames**; the
 `trace` keyword then assembles a self-describing packet by reflecting the
@@ -3499,6 +3579,28 @@ to `sema check`/reflection and to importers), and calls are transparent — a ca
 still writes `fetch(url)` with the original arity, which the type checker verifies
 against the *undecorated* signature. `call(fn, args)` is also a general
 dynamic-dispatch builtin (invoke any callable with a computed argument list).
+
+**Native decorators (`@inject`).** Lowercase decorator names are reserved for
+built-in, runtime-handled decorators (`@inject`, `@provides`); user decorators are
+`def`s (PascalCase by convention). `@inject(name: Type, ...)` — or the shorthand
+`@inject(Type, ...)` — fills the named (or trailing) parameters of a `def` from the
+runtime-managed singleton for each `Type` (the same instance every call, the value
+`inject Type` resolves; §5.15), so the caller omits them and a `config`/`component`
+threads through a whole pipeline without appearing in any call site:
+
+```sema
+@inject(cfg: SearchConfig)
+def run_deep(query: str, cfg: SearchConfig) -> Outcome !{model.invoke, net.connect}:
+    ...
+run_deep("what is HRV?")          # cfg is injected; the caller never passes it
+```
+
+Injected values are supplied by parameter name, so positional and keyword calls
+both work, and an explicit argument overrides the singleton. Injected parameters
+must be the trailing ones (a loud `sema check` + runtime error otherwise), and the
+checker marks them optional so the public arity drops. Injection resolves under the
+DI/config boundary, so an injected `config` adds no `fs.read`/`env.read` to the
+decorated function's own effect row.
 
 Decorators apply to **top-level functions, nested functions, and struct/enum/
 component methods** alike. On a method the decorator receives the *explicit* arguments

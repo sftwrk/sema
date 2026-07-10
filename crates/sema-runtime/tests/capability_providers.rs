@@ -43,7 +43,10 @@ fn similarity_routes_through_custom_embed() {
         "@provides(\"embed\")\ndef e(text: str) -> list[f64] !{}:\n    return [len(text) * 1.0, 1.0]\n\ndef main() -> str !{model.embed}:\n    eq = (\"ab\" ~= \"cd\").score\n    diff = (\"ab\" ~= \"cde\").score\n    return \"routed:\" + str(eq > diff)\n",
     )
     .unwrap();
-    assert_eq!(out, "routed:true", "custom embed should make equal-length strings more similar");
+    assert_eq!(
+        out, "routed:true",
+        "custom embed should make equal-length strings more similar"
+    );
 }
 
 #[test]

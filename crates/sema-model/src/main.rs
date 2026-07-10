@@ -5,7 +5,11 @@
 use std::process::ExitCode;
 
 fn arg(args: &[String], flag: &str, default: &str) -> String {
-    args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1)).cloned().unwrap_or_else(|| default.to_string())
+    args.iter()
+        .position(|a| a == flag)
+        .and_then(|i| args.get(i + 1))
+        .cloned()
+        .unwrap_or_else(|| default.to_string())
 }
 
 fn main() -> ExitCode {
@@ -30,14 +34,23 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    eprintln!("[sema-model] loaded on {} in {:.1}s", model.device_kind, t0.elapsed().as_secs_f64());
+    eprintln!(
+        "[sema-model] loaded on {} in {:.1}s",
+        model.device_kind,
+        t0.elapsed().as_secs_f64()
+    );
 
     let g0 = std::time::Instant::now();
     match model.generate(&prompt, max, temp, seed) {
         Ok(text) => {
             let secs = g0.elapsed().as_secs_f64();
             println!("{text}");
-            eprintln!("[sema-model] generated ~{} tokens in {:.2}s ({:.1} tok/s)", max, secs, max as f64 / secs.max(1e-6));
+            eprintln!(
+                "[sema-model] generated ~{} tokens in {:.2}s ({:.1} tok/s)",
+                max,
+                secs,
+                max as f64 / secs.max(1e-6)
+            );
             ExitCode::SUCCESS
         }
         Err(e) => {

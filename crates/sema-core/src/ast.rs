@@ -484,6 +484,7 @@ impl CallArgs {
 #[derive(Debug, Clone)]
 pub enum Lit {
     Int(i64),
+    BigInt(String),
     Float(f64),
     Str(String),
     Bool(bool),
@@ -662,6 +663,7 @@ pub enum BinOp {
     Sub,
     Mul,
     Div,
+    FloorDiv,
     Mod,
     /// `**` — exponentiation (§5.29).
     Pow,

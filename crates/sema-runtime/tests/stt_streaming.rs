@@ -15,6 +15,8 @@ fn transcribe_stream_errors_gracefully_without_model() {
         "def main() -> list[str] !{model.invoke, fs.read}:\n    return transcribe_stream(\"nope.wav\")\n",
     )
     .unwrap();
-    let err = sema_runtime::run_project(&root).map(|o| o.main_result.display()).unwrap_err();
+    let err = sema_runtime::run_project(&root)
+        .map(|o| o.main_result.display())
+        .unwrap_err();
     assert!(err.contains("SttError"), "{err}");
 }

@@ -32,21 +32,44 @@ impl Interp {
     /// Execute a `solve` block: gather `var`/`constraint` directives, search, and
     /// bind the result into `ctx` — the first solution's variables, or (with
     /// `all`) a `solutions` list of dicts. Raises `Unsatisfiable` if none.
-    pub(crate) fn exec_solve(&mut self, ctx: &Ctx, body: &Block, all: bool, span: Span) -> ExecResult<()> {
+    pub(crate) fn exec_solve(
+        &mut self,
+        ctx: &Ctx,
+        body: &Block,
+        all: bool,
+        span: Span,
+    ) -> ExecResult<()> {
         // Collect variable domains and constraint expressions.
         let mut vars: Vec<(String, Vec<Value>)> = Vec::new();
         let mut constraints: Vec<Expr> = Vec::new();
         for stmt in body {
-            let StmtKind::Directive { name, args, .. } = &stmt.kind else { continue };
+            let StmtKind::Directive { name, args, .. } = &stmt.kind else {
+                continue;
+            };
             match name.as_str() {
                 "var" => {
                     // `var x in <domain>` parses as `Binary{In, Name(x), domain}`.
                     let Some(arg) = args.first() else { continue };
-                    let ExprKind::Binary { op: BinOp::In, left, right } = &arg.kind else {
-                        return self.err_at(ctx, arg.span, "SolveError", "expected `var <name> in <domain>`");
+                    let ExprKind::Binary {
+                        op: BinOp::In,
+                        left,
+                        right,
+                    } = &arg.kind
+                    else {
+                        return self.err_at(
+                            ctx,
+                            arg.span,
+                            "SolveError",
+                            "expected `var <name> in <domain>`",
+                        );
                     };
                     let ExprKind::Name(vname) = &left.kind else {
-                        return self.err_at(ctx, left.span, "SolveError", "solve variable must be a name");
+                        return self.err_at(
+                            ctx,
+                            left.span,
+                            "SolveError",
+                            "solve variable must be a name",
+                        );
                     };
                     // `iter_values` evaluates the domain expr (list / range / tuple)
                     // into a Vec of candidate values.
@@ -85,19 +108,36 @@ impl Interp {
 
         let mut assignment: Vec<Value> = vec![Value::None; vars.len()];
         let mut solutions: Vec<Value> = Vec::new();
-        self.backtrack(ctx, &vars, &checkpoints, 0, &mut assignment, all, &mut solutions)?;
+        self.backtrack(
+            ctx,
+            &vars,
+            &checkpoints,
+            0,
+            &mut assignment,
+            all,
+            &mut solutions,
+        )?;
 
         if all {
             ctx.env.set("solutions", Value::list(solutions));
             Ok(())
         } else if let Some(Value::Dict(d)) = solutions.into_iter().next() {
             // Bind each solved variable into the enclosing scope.
-            for (k, v) in d.borrow().iter() {
+            for (k, v) in d
+                .borrow()
+                .string_entries()
+                .expect("solver assignments use string variable names")
+            {
                 ctx.env.set(k, v.clone());
             }
             Ok(())
         } else {
-            self.err_at(ctx, span, "Unsatisfiable", "no assignment satisfies the constraints")
+            self.err_at(
+                ctx,
+                span,
+                "Unsatisfiable",
+                "no assignment satisfies the constraints",
+            )
         }
     }
 
@@ -120,7 +160,7 @@ impl Interp {
             for (j, (name, _)) in vars.iter().enumerate() {
                 map.insert(name.clone(), assignment[j].clone());
             }
-            solutions.push(Value::Dict(std::rc::Rc::new(std::cell::RefCell::new(map))));
+            solutions.push(Value::dict(map));
             return Ok(!all); // stop if we only want the first
         }
         let (name, domain) = &vars[i];
@@ -131,7 +171,10 @@ impl Interp {
             for (last, expr) in checkpoints {
                 if *last == i {
                     // Evaluate the constraint in a scope with the bound vars.
-                    let scope = Ctx { module: ctx.module.clone(), env: ctx.env.child() };
+                    let scope = Ctx {
+                        module: ctx.module.clone(),
+                        env: ctx.env.child(),
+                    };
                     for (j, (vn, _)) in vars.iter().enumerate().take(i + 1) {
                         scope.env.declare(vn, assignment[j].clone());
                     }

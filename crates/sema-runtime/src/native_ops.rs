@@ -12,12 +12,16 @@ use std::rc::Rc;
 
 use sema_core::span::Span;
 
+use crate::dict::DictVal;
 use crate::errors::ExecResult;
 use crate::interp::{Ctx, Interp};
+use crate::pybridge::process_limits::{
+    run_bounded, ChildError, ChildErrorKind, DEFAULT_COMMAND_LIMITS,
+};
 use crate::value::Value;
 
 fn s(args: &[Value], i: usize) -> String {
-    args.get(i).map(|v| v.display()).unwrap_or_default()
+    args.get(i).map(Value::text).unwrap_or_default()
 }
 
 fn dict(pairs: Vec<(&str, Value)>) -> Value {
@@ -25,11 +29,22 @@ fn dict(pairs: Vec<(&str, Value)>) -> Value {
     for (k, v) in pairs {
         m.insert(k.to_string(), v);
     }
-    Value::Dict(Rc::new(RefCell::new(m)))
+    Value::dict(m)
+}
+
+fn subprocess_error_class(error: &ChildError, proc_namespace: bool) -> &'static str {
+    match (proc_namespace, error.kind) {
+        (true, ChildErrorKind::Timeout) => "ProcTimeout",
+        (false, ChildErrorKind::Timeout) => "CodeTimeout",
+        (true, ChildErrorKind::OutputTooLarge(_)) => "ProcOutputTooLarge",
+        (false, ChildErrorKind::OutputTooLarge(_)) => "CodeOutputTooLarge",
+        (true, _) => "ProcError",
+        (false, _) => "CodeError",
+    }
 }
 
 /// The dict at argument `i`, if present (for HTTP option bags).
-fn dict_at(args: &[Value], i: usize) -> Option<Rc<RefCell<BTreeMap<String, Value>>>> {
+fn dict_at(args: &[Value], i: usize) -> Option<Rc<RefCell<DictVal>>> {
     match args.get(i) {
         Some(Value::Dict(d)) => Some(d.clone()),
         _ => None,
@@ -45,15 +60,24 @@ fn list_at(args: &[Value], i: usize) -> Vec<Value> {
 }
 
 /// Map a Sema value to a SQLite bind value.
-fn to_sql(v: &Value) -> rusqlite::types::Value {
+fn to_sql(v: &Value) -> Result<rusqlite::types::Value, String> {
     use rusqlite::types::Value as Sv;
-    match v {
+    crate::value::reject_typed_map_boundary(v, "SQLite bind parameter")?;
+    Ok(match v {
         Value::None => Sv::Null,
         Value::Bool(b) => Sv::Integer(*b as i64),
         Value::Int(i) => Sv::Integer(*i),
+        Value::BigInt(_) => return Err(
+            "SQLite INTEGER is signed 64-bit; convert an arbitrary-precision int to str explicitly"
+                .into(),
+        ),
+        Value::Rational(_) => return Err(
+            "SQLite has no exact rational storage class; convert QQ to an explicit record or str"
+                .into(),
+        ),
         Value::Float(f) => Sv::Real(*f),
-        other => Sv::Text(other.display()),
-    }
+        other => Sv::Text(other.text()),
+    })
 }
 
 /// Map a SQLite column value back to a Sema value.
@@ -82,7 +106,7 @@ fn query_rows(
             for (i, name) in cols.iter().enumerate() {
                 m.insert(name.clone(), from_sql(row.get_ref(i)?));
             }
-            Ok(Value::Dict(Rc::new(RefCell::new(m))))
+            Ok(Value::dict(m))
         })
         .map_err(|e| e.to_string())?;
     let mut out = Vec::new();
@@ -114,12 +138,42 @@ fn jail_path(root: &Path, rel: &str) -> Result<PathBuf, String> {
     if rel_path.is_absolute() {
         return Err(format!("absolute path is outside the project root: {rel}"));
     }
-    let root = normalize(root);
+    let root = std::fs::canonicalize(root)
+        .map_err(|error| format!("cannot resolve project root {}: {error}", root.display()))?;
     let full = normalize(&root.join(rel_path));
     if !full.starts_with(&root) {
         return Err(format!("path escapes the project root: {rel}"));
     }
-    Ok(full)
+    let mut prefix = full.clone();
+    let mut missing = Vec::new();
+    loop {
+        match std::fs::symlink_metadata(&prefix) {
+            Ok(_) => break,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                let name = prefix
+                    .file_name()
+                    .ok_or_else(|| format!("cannot resolve project path: {rel}"))?
+                    .to_os_string();
+                missing.push(name);
+                if !prefix.pop() {
+                    return Err(format!("cannot resolve project path: {rel}"));
+                }
+            }
+            Err(error) => return Err(format!("cannot inspect project path {rel}: {error}")),
+        }
+    }
+    let mut resolved = std::fs::canonicalize(&prefix)
+        .map_err(|error| format!("cannot resolve project path {rel}: {error}"))?;
+    for name in missing.into_iter().rev() {
+        resolved.push(name);
+    }
+    let resolved = normalize(&resolved);
+    if !resolved.starts_with(&root) {
+        return Err(format!(
+            "path escapes the project root through a symlink: {rel}"
+        ));
+    }
+    Ok(resolved)
 }
 
 /// Last path segment of a command / executable path (both separators).
@@ -130,18 +184,25 @@ fn cmd_basename(s: &str) -> String {
 /// Danger-floor: writes to governance/audit state are forbidden under any posture
 /// (agent-harness/sema-governance-integration.md §3A). Matches a project-relative
 /// path against protected prefixes.
-fn protected_write_reason(rel: &str) -> Option<String> {
-    let norm = rel.replace('\\', "/");
-    let norm = norm.trim_start_matches("./");
-    for prot in [
-        ".git",
-        ".agents",
-        ".codex",
-        ".claude",
-        ".sema/journal.jsonl",
-        ".sema/.policy-version-floor",
-    ] {
-        if norm == prot
+fn protected_write_reason(root: &Path, path: &Path) -> Option<String> {
+    let root = std::fs::canonicalize(root).ok()?;
+    let norm = path
+        .strip_prefix(root)
+        .ok()?
+        .to_string_lossy()
+        .replace('\\', "/");
+    // `std.cache.memoize_disk` is the one language-level writer admitted under
+    // `.sema`: it owns only this disposable data namespace. Governance,
+    // journals, ledgers, packages, collectors, and database state remain
+    // inaccessible through generic fs/code operations.
+    let cache_path = norm == ".sema/cache" || norm.starts_with(".sema/cache/");
+    for prot in [".git", ".agents", ".codex", ".claude", ".sema", "sema.toml"] {
+        if prot == ".sema" && cache_path {
+            continue;
+        }
+        let removes_protected_parent =
+            norm.is_empty() || prot == norm || prot.starts_with(&format!("{norm}/"));
+        if removes_protected_parent
             || norm.starts_with(&format!("{prot}/"))
             || norm.contains(&format!("/{prot}/"))
             || norm.ends_with(&format!("/{prot}"))
@@ -154,9 +215,20 @@ fn protected_write_reason(rel: &str) -> Option<String> {
     None
 }
 
+fn is_builtin_db_path(root: &Path, path: &Path) -> bool {
+    let Ok(root) = std::fs::canonicalize(root) else {
+        return false;
+    };
+    normalize(path) == root.join(".sema/db.sqlite")
+}
+
 impl Interp {
     pub(crate) fn project_path(&self, rel: &str) -> Result<PathBuf, String> {
         jail_path(&self.root, rel)
+    }
+
+    pub(crate) fn protected_write_reason(&self, path: &Path) -> Option<String> {
+        protected_write_reason(&self.root, path)
     }
 
     /// Deny a subprocess whose program (or `sh -c` first token) is on the active
@@ -200,7 +272,7 @@ impl Interp {
             "join" => {
                 let mut p = PathBuf::new();
                 for a in &args {
-                    p.push(a.display());
+                    p.push(a.text());
                 }
                 Ok(Value::str(p.to_string_lossy().to_string()))
             }
@@ -306,29 +378,22 @@ impl Interp {
             Ok(path) => path,
             Err(e) => return self.err_at(ctx, span, "Denied", &e),
         };
-        if self.governed() {
-            let is_write = matches!(
-                op,
-                "write"
-                    | "write_text"
-                    | "write_bytes"
-                    | "append"
-                    | "remove"
-                    | "delete"
-                    | "mkdir"
-                    | "copy"
-                    | "move"
-                    | "rename"
-                    | "touch"
-            );
-            let target = match op {
-                "copy" | "move" | "rename" => s(&args, 1),
-                _ => rel.clone(),
-            };
-            if is_write {
-                if let Some(reason) = protected_write_reason(&target) {
-                    return self.err_at(ctx, span, "Denied", &reason);
-                }
+        let protected_paths = match op {
+            "write" | "write_text" | "write_bytes" | "append" | "remove" | "delete" | "mkdir"
+            | "touch" => vec![full.clone()],
+            "copy" => match self.project_path(&s(&args, 1)) {
+                Ok(path) => vec![path],
+                Err(error) => return self.err_at(ctx, span, "Denied", &error),
+            },
+            "move" | "rename" => match self.project_path(&s(&args, 1)) {
+                Ok(path) => vec![full.clone(), path],
+                Err(error) => return self.err_at(ctx, span, "Denied", &error),
+            },
+            _ => Vec::new(),
+        };
+        for path in protected_paths {
+            if let Some(reason) = protected_write_reason(&self.root, &path) {
+                return self.err_at(ctx, span, "Denied", &reason);
             }
         }
         match op {
@@ -440,7 +505,13 @@ impl Interp {
                 }
             }
             "read_json" => match std::fs::read_to_string(&full) {
-                Ok(t) => Ok(crate::json::parse(&t).unwrap_or(Value::None)),
+                Ok(text) => match crate::json::parse(&text) {
+                    Ok(value) => Ok(value),
+                    Err(error) => Ok(Value::err(Value::error(
+                        "JsonError",
+                        format!("fs.read_json {rel}: {error}"),
+                    ))),
+                },
                 Err(e) => Ok(Value::err(Value::error(
                     "IoError",
                     format!("fs.read_json {rel}: {e}"),
@@ -535,7 +606,7 @@ impl Interp {
                     .iter()
                     .filter(|(k, v)| {
                         k.to_lowercase().contains(&needle)
-                            || v.display().to_lowercase().contains(&needle)
+                            || v.text().to_lowercase().contains(&needle)
                     })
                     .map(|(k, _)| Value::str(k.clone()))
                     .collect();
@@ -564,8 +635,8 @@ impl Interp {
             "run" | "spawn" | "exec" => {
                 let prog = s(&args, 0);
                 let argv = match args.get(1) {
-                    Some(Value::List(l)) => l.borrow().iter().map(|v| v.display()).collect(),
-                    Some(other) => vec![other.display()],
+                    Some(Value::List(l)) => l.borrow().iter().map(Value::text).collect(),
+                    Some(other) => vec![other.text()],
                     None => Vec::new(),
                 };
                 (prog, argv)
@@ -583,8 +654,17 @@ impl Interp {
         if let Some(reason) = self.denied_command_reason(&program, &argv) {
             return self.err_at(ctx, span, "Denied", &reason);
         }
-        let (program, argv) = self.sandbox_command(program, argv);
-        match std::process::Command::new(&program).args(&argv).output() {
+        let (program, argv) = match self.sandbox_command(program, argv) {
+            Ok(command) => command,
+            Err(reason) => return self.err_at(ctx, span, "Denied", &reason),
+        };
+        let mut command = std::process::Command::new(&program);
+        command.args(&argv);
+        match run_bounded(
+            &mut command,
+            &format!("proc.{op} '{program}'"),
+            DEFAULT_COMMAND_LIMITS,
+        ) {
             Ok(out) => Ok(dict(vec![
                 (
                     "stdout",
@@ -596,11 +676,11 @@ impl Interp {
                 ),
                 ("code", Value::Int(out.status.code().unwrap_or(-1) as i64)),
             ])),
-            Err(e) => self.err_at(
+            Err(error) => self.err_at(
                 ctx,
                 span,
-                "ProcError",
-                &format!("proc.{op} '{program}': {e}"),
+                subprocess_error_class(&error, true),
+                &format!("proc.{op} '{program}': {error}"),
             ),
         }
     }
@@ -660,6 +740,18 @@ impl Interp {
             "post" | "put" | "patch" => {
                 let url = s(&args, 0);
                 self.check_endpoint(ctx, &url, span)?;
+                if let Some(value) = args.get(1) {
+                    if let Err(reason) =
+                        crate::value::reject_typed_map_boundary(value, "HTTP request")
+                    {
+                        return self.err_at(ctx, span, "NetTypeError", &reason);
+                    }
+                    if let Err(reason) =
+                        crate::value::reject_rational_boundary(value, "HTTP request")
+                    {
+                        return self.err_at(ctx, span, "NetTypeError", &reason);
+                    }
+                }
                 self.http(
                     ctx,
                     &op.to_uppercase(),
@@ -677,7 +769,7 @@ impl Interp {
                     let opts = dict_at(&args, 0);
                     let url = opts
                         .as_ref()
-                        .and_then(|o| o.borrow().get("url").map(|v| v.display()))
+                        .and_then(|o| o.borrow().get("url").map(Value::text))
                         .unwrap_or_default();
                     (url, opts)
                 } else {
@@ -685,7 +777,7 @@ impl Interp {
                 };
                 let method = opts
                     .as_ref()
-                    .and_then(|o| o.borrow().get("method").map(|v| v.display().to_uppercase()))
+                    .and_then(|o| o.borrow().get("method").map(|v| v.text().to_uppercase()))
                     .unwrap_or_else(|| "GET".to_string());
                 self.check_endpoint(ctx, &url, span)?;
                 self.http(ctx, &method, &url, None, opts, true, span)
@@ -710,11 +802,20 @@ impl Interp {
         method: &str,
         url: &str,
         mut body: Option<String>,
-        opts: Option<Rc<RefCell<BTreeMap<String, Value>>>>,
+        opts: Option<Rc<RefCell<DictVal>>>,
         full: bool,
         span: Span,
     ) -> ExecResult<Value> {
-        // Connection-level knobs (retries/backoff/redirect limit) are read once;
+        if let Some(options) = &opts {
+            let options = Value::Dict(options.clone());
+            if let Err(reason) = crate::value::reject_typed_map_boundary(&options, "HTTP request") {
+                return self.err_at(ctx, span, "NetTypeError", &reason);
+            }
+            if let Err(reason) = crate::value::reject_rational_boundary(&options, "HTTP request") {
+                return self.err_at(ctx, span, "NetTypeError", &reason);
+            }
+        }
+        // Connection-level knobs are read once;
         // per-request headers/query are re-applied on each attempt below.
         let (retries, backoff_ms, redirects) = match &opts {
             Some(o) => {
@@ -723,21 +824,27 @@ impl Interp {
                 (
                     num("retries").unwrap_or(0.0) as u32,
                     num("retry_backoff_ms").unwrap_or(0.0) as u64,
-                    num("redirects").map(|n| n as u32),
+                    num("redirects"),
                 )
             }
             None => (0, 0, None),
         };
+        if redirects.is_some_and(|count| count != 0.0) {
+            return self.err_at(
+                ctx,
+                span,
+                "RedirectPolicyError",
+                "automatic redirects are disabled until every hop is re-authorized; use redirects=0",
+            );
+        }
         if body.is_none() {
             if let Some(o) = &opts {
-                body = o.borrow().get("body").map(|v| v.display());
+                body = o.borrow().get("body").map(Value::text);
             }
         }
-        // A per-call agent carries the redirect policy (default: follow up to 5).
-        let agent = match redirects {
-            Some(n) => ureq::builder().redirects(n).build(),
-            None => ureq::builder().build(),
-        };
+        // Never let a 3xx response reach a destination that check_endpoint did
+        // not authorize. Per-hop validation can later replace this hard zero.
+        let agent = ureq::builder().redirects(0).build();
         let mut attempt = 0u32;
         let r = loop {
             let mut req = agent
@@ -746,19 +853,43 @@ impl Interp {
             if let Some(o) = &opts {
                 let o = o.borrow();
                 if let Some(Value::Dict(h)) = o.get("headers") {
-                    for (k, v) in h.borrow().iter() {
-                        req = req.set(k, &v.display());
+                    let header_map = h.borrow();
+                    let headers = match header_map.string_entries() {
+                        Ok(headers) => headers,
+                        Err(_) => {
+                            return self.err_at(
+                                ctx,
+                                span,
+                                "NetTypeError",
+                                "HTTP headers require string dictionary keys",
+                            )
+                        }
+                    };
+                    for (k, v) in headers {
+                        req = req.set(k, &v.text());
                     }
                 }
                 if let Some(b) = o.get("bearer") {
-                    req = req.set("Authorization", &format!("Bearer {}", b.display()));
+                    req = req.set("Authorization", &format!("Bearer {}", b.text()));
                 }
                 if let Some(a) = o.get("auth") {
-                    req = req.set("Authorization", &a.display());
+                    req = req.set("Authorization", &a.text());
                 }
                 if let Some(Value::Dict(q)) = o.get("query") {
-                    for (k, v) in q.borrow().iter() {
-                        req = req.query(k, &v.display());
+                    let query_map = q.borrow();
+                    let query = match query_map.string_entries() {
+                        Ok(query) => query,
+                        Err(_) => {
+                            return self.err_at(
+                                ctx,
+                                span,
+                                "NetTypeError",
+                                "HTTP query parameters require string dictionary keys",
+                            )
+                        }
+                    };
+                    for (k, v) in query {
+                        req = req.query(k, &v.text());
                     }
                 }
                 if let Some(ms) = o.get("timeout_ms").and_then(|v| v.as_f64()) {
@@ -807,7 +938,7 @@ impl Interp {
         let body_str = r.into_string().unwrap_or_default();
         Ok(dict(vec![
             ("status", Value::Int(status)),
-            ("headers", Value::Dict(Rc::new(RefCell::new(headers)))),
+            ("headers", Value::dict(headers)),
             ("body", Value::str(body_str)),
         ]))
     }
@@ -831,9 +962,15 @@ impl Interp {
                 {
                     return self.err_at(ctx, span, "Denied", &reason);
                 }
-                let (shprog, shargv) =
-                    self.sandbox_command("sh".to_string(), vec!["-c".to_string(), cmdline.clone()]);
-                match std::process::Command::new(&shprog).args(&shargv).output() {
+                let (shprog, shargv) = match self
+                    .sandbox_command("sh".to_string(), vec!["-c".to_string(), cmdline.clone()])
+                {
+                    Ok(command) => command,
+                    Err(reason) => return self.err_at(ctx, span, "Denied", &reason),
+                };
+                let mut command = std::process::Command::new(&shprog);
+                command.args(&shargv);
+                match run_bounded(&mut command, "code.exec", DEFAULT_COMMAND_LIMITS) {
                     Ok(out) => Ok(dict(vec![
                         (
                             "stdout",
@@ -845,23 +982,26 @@ impl Interp {
                         ),
                         ("code", Value::Int(out.status.code().unwrap_or(-1) as i64)),
                     ])),
-                    Err(e) => self.err_at(ctx, span, "CodeError", &format!("code.exec: {e}")),
+                    Err(error) => self.err_at(
+                        ctx,
+                        span,
+                        subprocess_error_class(&error, false),
+                        &format!("code.exec: {error}"),
+                    ),
                 }
             }
             // Patch a file by literal find/replace: `code.patch(path, find, replace)`.
             "patch" => {
                 let rel = s(&args, 0);
-                if self.governed() {
-                    if let Some(reason) = protected_write_reason(&rel) {
-                        return self.err_at(ctx, span, "Denied", &reason);
-                    }
-                }
                 let find = s(&args, 1);
                 let replace = s(&args, 2);
                 let full = match self.project_path(&rel) {
                     Ok(path) => path,
                     Err(e) => return self.err_at(ctx, span, "Denied", &e),
                 };
+                if let Some(reason) = protected_write_reason(&self.root, &full) {
+                    return self.err_at(ctx, span, "Denied", &reason);
+                }
                 match std::fs::read_to_string(&full) {
                     Ok(text) => {
                         let n = text.matches(&find).count();
@@ -941,15 +1081,20 @@ impl Interp {
                         "live patching is disabled; nothing to revert",
                     );
                 }
-                Ok(Value::Int(self.revert_patches()))
+                match self.revert_patches() {
+                    Ok(reverted) => Ok(Value::Int(reverted)),
+                    Err(error) => {
+                        self.err_at(ctx, span, "CodeError", &format!("code.revert: {error}"))
+                    }
+                }
             }
             // The active durable patch ids (`code.patches()` — inspection).
-            "patches" => Ok(Value::list(
-                self.active_patch_ids()
-                    .into_iter()
-                    .map(Value::str)
-                    .collect(),
-            )),
+            "patches" => match self.active_patch_ids() {
+                Ok(ids) => Ok(Value::list(ids.into_iter().map(Value::str).collect())),
+                Err(error) => {
+                    self.err_at(ctx, span, "CodeError", &format!("code.patches: {error}"))
+                }
+            },
             _ => self.err_at(
                 ctx,
                 span,
@@ -1011,7 +1156,21 @@ impl Interp {
             "insert" => match args.get(1) {
                 Some(Value::Dict(d)) => {
                     let d = d.borrow();
-                    let cols: Vec<String> = d.keys().cloned().collect();
+                    let entries = match d.string_entries() {
+                        Ok(entries) => entries,
+                        Err(_) => {
+                            return self.err_at(
+                                ctx,
+                                span,
+                                "DbError",
+                                "db.insert row requires string column keys",
+                            )
+                        }
+                    };
+                    let cols: Vec<String> = entries
+                        .iter()
+                        .map(|(column, _)| (*column).to_string())
+                        .collect();
                     let placeholders = vec!["?"; cols.len()].join(", ");
                     let sql = format!(
                         "INSERT INTO {} ({}) VALUES ({})",
@@ -1019,7 +1178,13 @@ impl Interp {
                         cols.join(", "),
                         placeholders
                     );
-                    (sql, d.values().cloned().collect())
+                    (
+                        sql,
+                        entries
+                            .into_iter()
+                            .map(|(_, value)| value.clone())
+                            .collect(),
+                    )
                 }
                 _ => {
                     return self.err_at(
@@ -1056,7 +1221,10 @@ impl Interp {
         if let Err(e) = self.ensure_db() {
             return self.err_at(ctx, span, "DbError", &format!("open db: {e}"));
         }
-        let binds: Vec<rusqlite::types::Value> = params.iter().map(to_sql).collect();
+        let binds = match params.iter().map(to_sql).collect::<Result<Vec<_>, _>>() {
+            Ok(binds) => binds,
+            Err(error) => return self.err_at(ctx, span, "DbError", &error),
+        };
         let conn = self.db_conn.as_ref().unwrap();
         let out: Result<Value, String> = match op {
             "query" | "read" | "select" => query_rows(conn, &sql, &binds),
@@ -1108,6 +1276,11 @@ impl Interp {
             rusqlite::Connection::open_in_memory().map_err(|e| e.to_string())?
         } else {
             let pb = jail_path(&self.root, &target)?;
+            if !is_builtin_db_path(&self.root, &pb) {
+                if let Some(reason) = protected_write_reason(&self.root, &pb) {
+                    return Err(reason);
+                }
+            }
             if let Some(dir) = pb.parent() {
                 std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
             }
@@ -1132,14 +1305,26 @@ impl Interp {
             .join(" ");
         match op {
             "render" | "show" | "print" | "display" | "update" => {
-                println!("{text}");
+                if !self.dbg_output("stdout", &format!("{text}\n")) {
+                    println!("{text}");
+                }
                 Ok(Value::None)
             }
             "notify" | "alert" => {
-                eprintln!("{text}");
+                if !self.dbg_output("stderr", &format!("{text}\n")) {
+                    eprintln!("{text}");
+                }
                 Ok(Value::None)
             }
             "prompt" | "input" => {
+                if self.debug_protocol_active() {
+                    return self.err_at(
+                        ctx,
+                        span,
+                        "DebugInputUnavailable",
+                        "interactive input is unavailable while DAP owns stdin",
+                    );
+                }
                 use std::io::Write as _;
                 print!("{text}");
                 let _ = std::io::stdout().flush();
@@ -1154,5 +1339,72 @@ impl Interp {
                 &format!("unknown operation 'ui.{op}'"),
             ),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn root(name: &str) -> PathBuf {
+        let root =
+            std::env::temp_dir().join(format!("sema-native-path-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join(".sema/runs")).unwrap();
+        root
+    }
+
+    #[test]
+    fn protected_path_check_uses_resolved_path() {
+        let root = root("traversal");
+        let path = jail_path(&root, ".sema/x/../runs/forged/manifest.json").unwrap();
+        assert!(protected_write_reason(&root, &path).is_some());
+        assert!(protected_write_reason(&root, &jail_path(&root, ".sema").unwrap()).is_some());
+        assert!(protected_write_reason(&root, &jail_path(&root, "sema.toml").unwrap()).is_some());
+        assert!(protected_write_reason(&root, &jail_path(&root, ".").unwrap()).is_some());
+        assert!(
+            protected_write_reason(&root, &jail_path(&root, ".sema/cache/key.json").unwrap())
+                .is_none()
+        );
+        assert!(
+            protected_write_reason(&root, &jail_path(&root, ".sema/db.sqlite").unwrap()).is_some()
+        );
+        assert!(is_builtin_db_path(
+            &root,
+            &jail_path(&root, ".sema/db.sqlite").unwrap()
+        ));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn sqlite_requires_explicit_text_for_arbitrary_precision_ints() {
+        let value = Value::parse_integer("9223372036854775808").unwrap();
+        assert!(to_sql(&value).unwrap_err().contains("signed 64-bit"));
+    }
+
+    #[test]
+    fn sqlite_requires_explicit_records_or_text_for_rationals() {
+        let value = Value::rational(1.into(), 3.into()).unwrap();
+        let error = to_sql(&value).unwrap_err();
+        assert!(error.contains("no exact rational storage class"), "{error}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlink_aliases_cannot_bypass_jail_or_protection() {
+        use std::os::unix::fs::symlink;
+
+        let root = root("symlink");
+        symlink(root.join(".sema/runs"), root.join("audit-alias")).unwrap();
+        let path = jail_path(&root, "audit-alias/forged.json").unwrap();
+        assert!(protected_write_reason(&root, &path).is_some());
+
+        let outside = root.with_extension("outside");
+        let _ = std::fs::remove_dir_all(&outside);
+        std::fs::create_dir_all(&outside).unwrap();
+        symlink(&outside, root.join("outside-alias")).unwrap();
+        assert!(jail_path(&root, "outside-alias/escaped.txt").is_err());
+        std::fs::remove_dir_all(root).unwrap();
+        std::fs::remove_dir_all(outside).unwrap();
     }
 }

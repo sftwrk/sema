@@ -37,10 +37,18 @@ fn check(src: &str) -> Vec<Diagnostic> {
 }
 
 fn errors(diags: &[Diagnostic]) -> Vec<&str> {
-    diags.iter().filter(|d| d.severity == Severity::Error).map(|d| d.message.as_str()).collect()
+    diags
+        .iter()
+        .filter(|d| d.severity == Severity::Error)
+        .map(|d| d.message.as_str())
+        .collect()
 }
 fn warnings(diags: &[Diagnostic]) -> Vec<&str> {
-    diags.iter().filter(|d| d.severity == Severity::Warning).map(|d| d.message.as_str()).collect()
+    diags
+        .iter()
+        .filter(|d| d.severity == Severity::Warning)
+        .map(|d| d.message.as_str())
+        .collect()
 }
 
 const ORD: &str = "\
@@ -65,7 +73,8 @@ struct Ver (Ord):
 #[test]
 fn default_method_dispatches() {
     // `less` is a default method derived from the required `compare`.
-    let src = format!("{ORD}\ndef main() -> bool !{{}}:\n    return Ver(major=2).less(Ver(major=5))\n");
+    let src =
+        format!("{ORD}\ndef main() -> bool !{{}}:\n    return Ver(major=2).less(Ver(major=5))\n");
     assert_eq!(run(&src).unwrap(), "true");
 }
 
@@ -75,13 +84,19 @@ fn own_method_overrides_default() {
     let src = format!(
         "{ORD}\nstruct Rev (Ord):\n    n: int\n    def compare(self, other: Rev) -> int:\n        return self.n - other.n\n    def less(self, other: Rev) -> bool:\n        return false\n\ndef main() -> bool !{{}}:\n    return Rev(n=1).less(Rev(n=9))\n"
     );
-    assert_eq!(run(&src).unwrap(), "false", "overridden `less` returns False");
+    assert_eq!(
+        run(&src).unwrap(),
+        "false",
+        "overridden `less` returns False"
+    );
 }
 
 #[test]
 fn default_calls_default() {
     // `max2` (default) calls `less` (default) which calls `compare` (required).
-    let src = format!("{ORD}\ndef main() -> int !{{}}:\n    return Ver(major=2).max2(Ver(major=7)).major\n");
+    let src = format!(
+        "{ORD}\ndef main() -> int !{{}}:\n    return Ver(major=2).max2(Ver(major=7)).major\n"
+    );
     assert_eq!(run(&src).unwrap(), "7");
 }
 
@@ -89,7 +104,8 @@ fn default_calls_default() {
 fn supertrait_default_is_grafted() {
     // `eq` is required by supertrait Eq but defaulted in Ord — Ver never
     // defines it, yet the default is grafted through the supertrait chain.
-    let src = format!("{ORD}\ndef main() -> bool !{{}}:\n    return Ver(major=4).eq(Ver(major=4))\n");
+    let src =
+        format!("{ORD}\ndef main() -> bool !{{}}:\n    return Ver(major=4).eq(Ver(major=4))\n");
     assert_eq!(run(&src).unwrap(), "true");
 }
 
@@ -145,8 +161,14 @@ def main() -> bool !{}:
 
 #[test]
 fn conditional_expression_evaluates_one_branch() {
-    assert_eq!(run("def main() -> int !{}:\n    return 1 if true else 2\n").unwrap(), "1");
-    assert_eq!(run("def main() -> int !{}:\n    return 1 if false else 2\n").unwrap(), "2");
+    assert_eq!(
+        run("def main() -> int !{}:\n    return 1 if true else 2\n").unwrap(),
+        "1"
+    );
+    assert_eq!(
+        run("def main() -> int !{}:\n    return 1 if false else 2\n").unwrap(),
+        "2"
+    );
     // Chained (right-associative) conditional.
     assert_eq!(
         run("def main() -> str !{}:\n    x = 5\n    return \"lo\" if x < 0 else \"mid\" if x < 10 else \"hi\"\n").unwrap(),
@@ -172,8 +194,14 @@ def main() -> None:
     let errs = errors(&diags);
     assert_eq!(errs.len(), 1, "one conformance error, got {errs:?}");
     assert!(errs[0].contains("does not implement trait `Ord`"));
-    assert!(errs[0].contains("compare"), "names the missing required method");
-    assert!(!errs[0].contains("less"), "defaulted method is not required");
+    assert!(
+        errs[0].contains("compare"),
+        "names the missing required method"
+    );
+    assert!(
+        !errs[0].contains("less"),
+        "defaulted method is not required"
+    );
 }
 
 #[test]
@@ -193,7 +221,10 @@ def main() -> None:
 ";
     let errs_owned: Vec<String> = errors(&check(src)).iter().map(|s| s.to_string()).collect();
     assert_eq!(errs_owned.len(), 1, "got {errs_owned:?}");
-    assert!(errs_owned[0].contains("`eq`"), "supertrait requirement surfaces: {errs_owned:?}");
+    assert!(
+        errs_owned[0].contains("`eq`"),
+        "supertrait requirement surfaces: {errs_owned:?}"
+    );
 }
 
 #[test]
@@ -228,6 +259,14 @@ def main() -> None:
     print(\"ok\")
 ";
     let diags = check(src);
-    assert!(errors(&diags).is_empty(), "prelude conformance clean: {:?}", errors(&diags));
-    assert!(warnings(&diags).is_empty(), "no unknown-trait warning: {:?}", warnings(&diags));
+    assert!(
+        errors(&diags).is_empty(),
+        "prelude conformance clean: {:?}",
+        errors(&diags)
+    );
+    assert!(
+        warnings(&diags).is_empty(),
+        "no unknown-trait warning: {:?}",
+        warnings(&diags)
+    );
 }

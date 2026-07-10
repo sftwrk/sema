@@ -23,7 +23,9 @@ member addition).
 `OverflowError`, never a silent wrap (§5.40), and division/modulo by zero and math-domain
 errors raise (`DivisionByZero`, `ValueError`) instead of returning `NaN`/`inf`. Conversions
 are explicit constructor calls; there is no implicit widening between the integer and float
-families.
+families. `/` is true division, `//` is floor division (toward negative infinity), and `%`
+uses the divisor's sign, so for every nonzero integer `b`,
+`a == (a // b) * b + (a % b)` as in Python.
 
 **Width casts round through the real format**, so a sized type is observable, not cosmetic:
 - Floats: `f32(x)`, `f16(x)`, `bf16(x)`, `f8(x)` round `x` through IEEE binary32 / binary16 /

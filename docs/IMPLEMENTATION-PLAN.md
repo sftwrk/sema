@@ -1,9 +1,13 @@
 # Sema Implementation Plan
 
-> Status: build program derived from [ROADMAP.md](./ROADMAP.md) and the
+> Status: original build program derived from [ROADMAP.md](./ROADMAP.md) and the
 > review-gate rulings in [OPEN-QUESTIONS.md](./OPEN-QUESTIONS.md), 2026-07-07.
 > It is criteria-gated, not calendar-gated.
-> Recorded deviations from ROADMAP: none — [ROADMAP §0.1](./ROADMAP.md) is the
+> Substantial implementation now exists. Current productionization work and
+> release gates are governed by
+> [PRODUCTION-READINESS.md](./PRODUCTION-READINESS.md); this file remains the
+> detailed historical build sequence.
+> Recorded design-phase deviations from ROADMAP: none — [ROADMAP §0.1](./ROADMAP.md) is the
 > arbiter for phase placement, and any future divergence between this plan and
 > ROADMAP must be recorded here and reconciled in ROADMAP's favor.
 

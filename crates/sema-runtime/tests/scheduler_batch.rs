@@ -15,7 +15,10 @@ fn generate_batch_is_order_preserving() {
         "def main() -> str !{model.invoke}:\n    r = generate_batch([\"alpha\", \"beta\", \"gamma\"], 8)\n    return str(len(r)) + \"|\" + r[0] + \"|\" + r[2]\n",
     )
     .unwrap();
-    let out = sema_runtime::run_project(&root).unwrap().main_result.display();
+    let out = sema_runtime::run_project(&root)
+        .unwrap()
+        .main_result
+        .display();
     assert!(out.starts_with("3|"), "{out}");
     assert!(out.contains("alpha"), "{out}");
     assert!(out.contains("gamma"), "{out}");

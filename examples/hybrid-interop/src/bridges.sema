@@ -19,9 +19,9 @@ bridge js.component web_risk from "foreign/ts/web_risk.ts":
         check semantics("risk reasons cite signals present in the document", doc, result, alpha=0.02)
 
 bridge c.abi simd_distance from "foreign/c/simd_distance.c":
-    # The runtime compiles this C source to a cached shared library (under
-    # .sema/native/) with the system C compiler and dlopen's it. A `link` to a
-    # prebuilt dynamic library with `sha256="…"` is verified instead when present.
+    # The runtime compiles one preprocessed snapshot with the system C compiler,
+    # loads a private per-run artifact, and reuses it only in memory. A prebuilt
+    # dynamic-library `link` requires SHA-256 and is loaded from verified bytes.
     expose def cosine_distance(left: Embedding, right: Embedding) -> f32 !{ffi.call}:
         symbol "sema_cosine_distance_f32"
         sem "Call a C ABI cosine-distance kernel over validated embeddings"

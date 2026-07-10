@@ -114,6 +114,9 @@ pub enum Tok {
     Kw(Kw),
     Ident(String),
     Int(i64),
+    /// Decimal integer outside the i64 fast path. Kept as canonical decimal
+    /// text until runtime construction so the parser never truncates it.
+    BigInt(String),
     Float(f64),
     Str(String),
     /// f"..." — raw body with escapes resolved except `{`/`}` interpolation,
@@ -139,39 +142,40 @@ pub enum Tok {
     Semi,
     Dot,
     At,
-    Assign,      // =
-    Eq,          // ==
-    NotEq,       // !=
-    Lt,          // <
-    LtEq,        // <=
-    Gt,          // >
-    GtEq,        // >=
+    Assign, // =
+    Eq,     // ==
+    NotEq,  // !=
+    Lt,     // <
+    LtEq,   // <=
+    Gt,     // >
+    GtEq,   // >=
     Plus,
     Minus,
     Star,
-    StarStar,    // ** (power; also `**kwargs` marker in params)
+    StarStar, // ** (power; also `**kwargs` marker in params)
     Slash,
+    SlashSlash, // // (floor division)
     Percent,
-    Amp,         // &
-    Pipe,        // |
-    Caret,       // ^
-    Shl,         // <<
-    Shr,         // >>
-    SimEq,       // ~=
-    Tilde,       // ~ (semantic sigil, e.g. `~[ query ]`, `~in`)
-    SemLt,       // ~< (semantic ordering)
-    SemGt,       // ~>
-    SemLe,       // ~<=
-    SemGe,       // ~>=
-    SemNe,       // ~!=
-    SemAdd,      // ~+ (semantic combine)
-    SemSub,      // ~- (semantic remove)
-    TapPipe,     // |>
-    FatArrow,    // =>
-    Arrow,       // ->
-    Bang,        // !
-    Question,    // ?
-    Ellipsis,    // ...
+    Amp,      // &
+    Pipe,     // |
+    Caret,    // ^
+    Shl,      // <<
+    Shr,      // >>
+    SimEq,    // ~=
+    Tilde,    // ~ (semantic sigil, e.g. `~[ query ]`, `~in`)
+    SemLt,    // ~< (semantic ordering)
+    SemGt,    // ~>
+    SemLe,    // ~<=
+    SemGe,    // ~>=
+    SemNe,    // ~!=
+    SemAdd,   // ~+ (semantic combine)
+    SemSub,   // ~- (semantic remove)
+    TapPipe,  // |>
+    FatArrow, // =>
+    Arrow,    // ->
+    Bang,     // !
+    Question, // ?
+    Ellipsis, // ...
     /// Unicode mathematical symbol (equation blocks, LANGUAGE §5.28).
     /// Normalized: ∑→Σ, ∏→Π. ≤/≥/≠ lex as LtEq/GtEq/NotEq instead.
     Math(char),

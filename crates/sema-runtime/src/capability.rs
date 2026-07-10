@@ -41,8 +41,17 @@ impl Interp {
             Ok(v) => Some(v),
             Err(Flow::Error(e)) => {
                 // A provider that faults degrades to the default backend, loudly.
-                self.journal.record("capability.provider_failed", &[("cap", cap.to_string()), ("error", format!("{}: {}", e.kind(), e.message()))]);
-                eprintln!("[sema:warn] capability provider for '{cap}' failed ({}: {}); using the default backend", e.kind(), e.message());
+                self.journal.record(
+                    "capability.provider_failed",
+                    &[
+                        ("cap", cap.to_string()),
+                        ("error", format!("{}: {}", e.kind(), e.message())),
+                    ],
+                );
+                let warning = format!("[sema:warn] capability provider for '{cap}' failed ({}: {}); using the default backend\n", e.kind(), e.message());
+                if !self.dbg_output("stderr", &warning) {
+                    eprint!("{warning}");
+                }
                 None
             }
             Err(_) => None,
@@ -52,15 +61,12 @@ impl Interp {
     /// Provider result → embedding vector (accepts list/tensor of numbers).
     pub(crate) fn provider_embed(&mut self, text: &str) -> Option<Vec<f64>> {
         let v = self.dispatch_provider("embed", vec![Value::str(text)])?;
-        match v {
-            Value::List(l) => Some(l.borrow().iter().filter_map(|x| x.as_f64()).collect()),
-            Value::Tensor(t) => Some(t.data.clone()),
-            _ => None,
-        }
+        let tensor = crate::tensor::coerce_tensor(&v).ok()?;
+        (tensor.shape.len() == 1).then(|| tensor.data.clone())
     }
 
     /// Provider result → text (for generate/transcribe/caption/ocr/vqa).
     pub(crate) fn provider_text(&mut self, cap: &str, args: Vec<Value>) -> Option<String> {
-        self.dispatch_provider(cap, args).map(|v| v.display())
+        self.dispatch_provider(cap, args).map(|v| v.text())
     }
 }

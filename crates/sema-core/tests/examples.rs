@@ -22,7 +22,11 @@ fn collect_sema_files(dir: &PathBuf, out: &mut Vec<PathBuf>) {
 fn all_examples_lex() {
     let mut files = Vec::new();
     collect_sema_files(&examples_root(), &mut files);
-    assert!(files.len() >= 47, "expected the full example corpus, found {}", files.len());
+    assert!(
+        files.len() >= 47,
+        "expected the full example corpus, found {}",
+        files.len()
+    );
     let mut failures = Vec::new();
     for f in &files {
         let src = std::fs::read_to_string(f).unwrap();
@@ -30,7 +34,11 @@ fn all_examples_lex() {
             failures.push(format!("{}: {}", f.display(), e.message));
         }
     }
-    assert!(failures.is_empty(), "lex failures:\n{}", failures.join("\n"));
+    assert!(
+        failures.is_empty(),
+        "lex failures:\n{}",
+        failures.join("\n")
+    );
 }
 
 #[test]
@@ -44,5 +52,9 @@ fn all_examples_parse() {
             failures.push(format!("{}: {}", f.display(), e.message));
         }
     }
-    assert!(failures.is_empty(), "parse failures:\n{}", failures.join("\n"));
+    assert!(
+        failures.is_empty(),
+        "parse failures:\n{}",
+        failures.join("\n")
+    );
 }

@@ -33,59 +33,126 @@ use std::rc::Rc;
 
 use sema_core::ast::*;
 
+use crate::errors::ExecResult;
 use crate::interp::{Ctx, Interp};
 use crate::value::{DecoratedVal, Value};
 
 impl Interp {
     /// Wrap a callable `base` in a decorator chain for every `@name`/`@name(args)`
-    /// decorator that resolves (in `ctx`) to a *function* — aspect decorators
-    /// (policy/container/@provides) are left for their own handlers. Decorators
-    /// nest bottom-up (last-listed is innermost). Shared by top-level, nested, and
-    /// method definitions (§5.53).
-    pub(crate) fn build_decorated(&mut self, mut base: Value, decorators: &[Decorator], ctx: &Ctx) -> Value {
+    /// decorator that resolves (in `ctx`) to a *function*. Native aspects are
+    /// left for their own handlers; every other unresolved/wrong-kind decorator
+    /// is a loud load error, because silently dropping a guard changes authority.
+    /// Decorators nest bottom-up (last-listed is innermost). Shared by top-level,
+    /// nested, and method definitions (§5.53).
+    pub(crate) fn build_decorated(
+        &mut self,
+        mut base: Value,
+        decorators: &[Decorator],
+        ctx: &Ctx,
+    ) -> ExecResult<Value> {
         for dec in decorators.iter().rev() {
             let dname = dec.name.last().cloned().unwrap_or_default();
-            let decorator = match ctx.env.get(&dname) {
-                Some(v @ Value::Fn(_)) | Some(v @ Value::Decorated(_)) => v,
-                _ => continue,
+            if dec.name.len() == 1 && matches!(dname.as_str(), "inject" | "provides") {
+                continue;
+            }
+            let Some(mut decorator) = dec.name.first().and_then(|name| ctx.env.get(name)) else {
+                return self.err_at(
+                    ctx,
+                    dec.span,
+                    "DecoratorError",
+                    &format!("unknown decorator '@{}'", dec.name.join(".")),
+                );
             };
+            for attr in dec.name.iter().skip(1) {
+                decorator = self.eval_attr(ctx, &decorator, attr, dec.span)?;
+            }
+            match &decorator {
+                Value::Policy(_) => {
+                    if dec.args.is_some() {
+                        return self.err_at(
+                            ctx,
+                            dec.span,
+                            "DecoratorError",
+                            &format!(
+                                "policy decorator '@{}' takes no arguments",
+                                dec.name.join(".")
+                            ),
+                        );
+                    }
+                    continue;
+                }
+                Value::Suite(suite) if suite.kw == "container" => {
+                    if dec.args.is_some() {
+                        return self.err_at(
+                            ctx,
+                            dec.span,
+                            "DecoratorError",
+                            &format!(
+                                "container decorator '@{}' takes no arguments",
+                                dec.name.join(".")
+                            ),
+                        );
+                    }
+                    continue;
+                }
+                Value::Fn(_) | Value::Decorated(_) => {}
+                _ => {
+                    return self.err_at(
+                        ctx,
+                        dec.span,
+                        "DecoratorError",
+                        &format!(
+                            "'@{}' resolves to {}, not a function, policy, or container",
+                            dec.name.join("."),
+                            decorator.type_name()
+                        ),
+                    )
+                }
+            }
             // Evaluate the decorator's own arguments (`@retry(3)`), if any.
-            let dec_args: Vec<Value> = dec
-                .args
-                .as_ref()
-                .map(|a| a.args.iter().filter_map(|e| self.eval(ctx, e).ok()).collect())
-                .unwrap_or_default();
-            base = Value::Decorated(Rc::new(DecoratedVal { inner: base, decorator, dec_args }));
+            let dec_args = match &dec.args {
+                Some(args) => args
+                    .args
+                    .iter()
+                    .map(|expr| self.eval(ctx, expr))
+                    .collect::<ExecResult<Vec<_>>>()?,
+                None => Vec::new(),
+            };
+            base = Value::Decorated(Rc::new(DecoratedVal {
+                inner: base,
+                decorator,
+                dec_args,
+            }));
         }
-        base
-    }
-
-    /// True if any of `decorators` resolves to a user function in `ctx` (a
-    /// wrapping decorator, not an aspect). Lets hot dispatch paths skip the work.
-    pub(crate) fn has_user_decorator(&self, decorators: &[Decorator], ctx: &Ctx) -> bool {
-        decorators.iter().any(|d| {
-            let n = d.name.last().cloned().unwrap_or_default();
-            matches!(ctx.env.get(&n), Some(Value::Fn(_)) | Some(Value::Decorated(_)))
-        })
+        Ok(base)
     }
 
     /// Rewrite each top-level function that carries user-defined decorators into a
     /// decorator chain, rebinding the name in the module env (§5.53).
-    pub(crate) fn apply_decorators(&mut self, module_name: &str, module: &Module) {
+    pub(crate) fn apply_decorators(
+        &mut self,
+        module_name: &str,
+        module: &Module,
+    ) -> ExecResult<()> {
         let env = self.menv(module_name);
         let ctx = self.ctx(module_name);
         for decl in &module.decls {
-            let DeclKind::Def(def) = &decl.kind else { continue };
+            let DeclKind::Def(def) = &decl.kind else {
+                continue;
+            };
             if def.decorators.is_empty() {
                 continue;
             }
-            let Some(value) = env.get(&def.name) else { continue };
-            let wrapped = self.build_decorated(value, &def.decorators, &ctx);
+            let Some(value) = env.get(&def.name) else {
+                continue;
+            };
+            let wrapped = self.build_decorated(value, &def.decorators, &ctx)?;
             // Only rebind when a wrapping decorator actually applied.
             if matches!(wrapped, Value::Decorated(_)) {
                 env.set(&def.name, wrapped);
             }
         }
+        Ok(())
     }
 }
 
@@ -96,31 +163,69 @@ impl Interp {
 /// anything else is a loud error. Returns an empty vec when `def` has no
 /// `@inject`. (§5.53)
 pub(crate) fn inject_targets(def: &FnDef) -> Result<Vec<(usize, String)>, String> {
-    let Some(dec) = def
+    let decorators: Vec<_> = def
         .decorators
         .iter()
-        .find(|d| d.name.last().map(|s| s == "inject").unwrap_or(false))
-    else {
+        .filter(|decorator| decorator.name.as_slice() == ["inject"])
+        .collect();
+    if decorators.is_empty() {
         return Ok(Vec::new());
-    };
+    }
+    if decorators.len() > 1 {
+        return Err(format!("duplicate @inject on '{}'", def.name));
+    }
+    let dec = decorators[0];
     let Some(spec) = &dec.args else {
-        return Err(format!("@inject on '{}' needs at least one parameter or type", def.name));
+        return Err(format!(
+            "@inject on '{}' needs at least one parameter or type",
+            def.name
+        ));
     };
+    if spec.args.is_empty() && spec.kwargs.is_empty() {
+        return Err(format!(
+            "@inject on '{}' needs at least one parameter or type",
+            def.name
+        ));
+    }
     let mut out: Vec<(usize, String)> = Vec::new();
     for (pname, tyexpr) in &spec.kwargs {
         let idx = def
             .params
             .iter()
             .position(|p| &p.name == pname)
-            .ok_or_else(|| format!("@inject names unknown parameter '{pname}' of '{}'", def.name))?;
-        let ty = inject_type_name(tyexpr)
-            .ok_or_else(|| format!("@inject('{pname}: ...') on '{}' needs a type name", def.name))?;
+            .ok_or_else(|| {
+                format!(
+                    "@inject names unknown parameter '{pname}' of '{}'",
+                    def.name
+                )
+            })?;
+        let ty = inject_type_name(tyexpr).ok_or_else(|| {
+            format!(
+                "@inject('{pname}: ...') on '{}' needs a type name",
+                def.name
+            )
+        })?;
         out.push((idx, ty));
     }
-    let pos: Vec<String> = spec.args.iter().filter_map(inject_type_name).collect();
+    let pos = spec
+        .args
+        .iter()
+        .map(|expr| {
+            inject_type_name(expr)
+                .ok_or_else(|| format!("@inject on '{}' needs type names", def.name))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     if !pos.is_empty() {
         let named: std::collections::BTreeSet<usize> = out.iter().map(|(i, _)| *i).collect();
-        let free: Vec<usize> = (0..def.params.len()).filter(|i| !named.contains(i)).collect();
+        let free: Vec<usize> = (0..def.params.len())
+            .filter(|i| !named.contains(i))
+            .collect();
+        if pos.len() > free.len() {
+            return Err(format!(
+                "@inject on '{}' names more targets than the function has parameters",
+                def.name
+            ));
+        }
         let start = free.len().saturating_sub(pos.len());
         for (slot, ty) in free[start..].iter().zip(pos) {
             out.push((*slot, ty));

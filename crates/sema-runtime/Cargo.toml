@@ -16,6 +16,11 @@ rusqlite = { version = "0.32", features = ["bundled"] }
 # call its symbols; `sha2` verifies a linked artifact's declared sha256.
 libloading = "0.8"
 sha2 = "0.10"
+# Portable special functions used by the native scientific stdlib.
+libm = "0.2"
+num-bigint = "0.4.8"
+num-rational = "0.4.2"
+num-traits = "0.2.19"
 # Real local GGUF inference (candle + Metal GPU). Optional: default builds link
 # no ML stack; `--features real-model` wires a real model behind the config
 # registry (§5.43) for the agent loop, compaction, and embeddings.

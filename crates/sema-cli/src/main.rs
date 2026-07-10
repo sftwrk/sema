@@ -21,6 +21,7 @@ fn main() -> ExitCode {
         Some("doc") => doc::cmd_doc(&args[1..]),
         Some("assure") => cmd_assure(&args[1..]),
         Some("circuit") => cmd_circuit(&args[1..]),
+        Some("debug") => cmd_debug(&args[1..]),
         Some("dap") => {
             // The debug adapter (semad) — VS Code / any DAP client speaks to this
             // over stdio.
@@ -55,8 +56,74 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         _ => {
-            eprintln!("usage: sema <tokens|parse|check|run|circuit|infer|doc|assure|repl|dap|add|remove|list|lsp> <args>");
+            eprintln!("usage: sema <tokens|parse|check|run|circuit|debug|infer|doc|assure|repl|dap|add|remove|list|lsp> <args>");
             ExitCode::from(2)
+        }
+    }
+}
+
+/// Serve one completed or active run's manifest and journal over loopback.
+fn cmd_debug(args: &[String]) -> ExitCode {
+    if args.first().map(String::as_str) != Some("serve") {
+        eprintln!("usage: sema debug serve <run-dir|project-dir> [--latest] [--port N]");
+        return ExitCode::from(2);
+    }
+    let mut run_dir = None;
+    let mut latest = false;
+    let mut port = 0;
+    let mut index = 1;
+    while index < args.len() {
+        match args[index].as_str() {
+            "--latest" => {
+                latest = true;
+                index += 1;
+            }
+            "--port" => {
+                let Some(value) = args.get(index + 1) else {
+                    eprintln!("[sema] debug: --port requires an integer from 0 to 65535");
+                    return ExitCode::from(2);
+                };
+                let Ok(value) = value.parse::<u16>() else {
+                    eprintln!("[sema] debug: invalid port {value:?}");
+                    return ExitCode::from(2);
+                };
+                port = value;
+                index += 2;
+            }
+            value if value.starts_with("--") => {
+                eprintln!("[sema] debug: unsupported option {value:?}");
+                return ExitCode::from(2);
+            }
+            value if run_dir.is_none() => {
+                run_dir = Some(value);
+                index += 1;
+            }
+            value => {
+                eprintln!("[sema] debug: unexpected argument {value:?}");
+                return ExitCode::from(2);
+            }
+        }
+    }
+    let Some(run_dir) = run_dir else {
+        eprintln!("usage: sema debug serve <run-dir|project-dir> [--latest] [--port N]");
+        return ExitCode::from(2);
+    };
+    let run_dir = if latest {
+        match sema_runtime::latest_debug_run(Path::new(run_dir)) {
+            Ok(run_dir) => run_dir,
+            Err(error) => {
+                eprintln!("[sema] debug: {error}");
+                return ExitCode::FAILURE;
+            }
+        }
+    } else {
+        Path::new(run_dir).to_path_buf()
+    };
+    match sema_runtime::serve_debug_run(&run_dir, port) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("[sema] debug: {error}");
+            ExitCode::FAILURE
         }
     }
 }

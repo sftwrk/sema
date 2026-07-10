@@ -2,7 +2,7 @@
 title: "robotics-cell"
 description: "A robotics work-cell controller with protocols, supervision, and self-healing."
 sidebar:
-  order: 20
+  order: 23
 ---
 
 > A robotics work-cell controller with protocols, supervision, and self-healing.

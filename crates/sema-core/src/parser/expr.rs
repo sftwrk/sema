@@ -11,10 +11,12 @@ use crate::token::{Kw, Tok};
 
 impl Parser {
     pub(crate) fn expr(&mut self) -> Result<Expr, ParseError> {
+        let _depth = self.enter_parse_frame()?;
         self.lambda_expr()
     }
 
     fn lambda_expr(&mut self) -> Result<Expr, ParseError> {
+        let _depth = self.enter_parse_frame()?;
         let start = self.span();
         // Python-style `lambda x, y: body` (soft keyword).
         if self.at_ident("lambda")
@@ -95,6 +97,7 @@ impl Parser {
     /// value parses first; a trailing `if` turns it into a `Cond`. Right-
     /// associative in the `else` branch so `a if p else b if q else c` chains.
     fn cond_expr(&mut self) -> Result<Expr, ParseError> {
+        let _depth = self.enter_parse_frame()?;
         let then = self.tap_expr()?;
         if self.at(&Tok::Kw(Kw::If)) {
             self.bump(); // `if`
@@ -275,6 +278,10 @@ impl Parser {
 
     fn comparison(&mut self) -> Result<Expr, ParseError> {
         let mut left = self.bitor_expr()?;
+        // Track only comparisons consumed by this invocation. Inspecting
+        // `left.kind` mistakes a parenthesized comparison for the first leg of
+        // a chain: `(a < b) == expected` must compare the boolean result.
+        let mut previous_comparison_right = None;
         loop {
             let op = match self.peek() {
                 Tok::Eq => BinOp::Eq,
@@ -295,6 +302,7 @@ impl Parser {
                     self.bump();
                     let right = self.bitor_expr()?;
                     left = bin(BinOp::SemIn, left, right);
+                    previous_comparison_right = None;
                     continue;
                 }
                 Tok::SimEq => {
@@ -322,6 +330,7 @@ impl Parser {
                             with,
                         },
                     };
+                    previous_comparison_right = None;
                     continue;
                 }
                 Tok::Kw(Kw::Not) if matches!(self.peek_at(1), Tok::Kw(Kw::In)) => {
@@ -329,6 +338,7 @@ impl Parser {
                     self.bump();
                     let right = self.bitor_expr()?;
                     left = bin(BinOp::NotIn, left, right);
+                    previous_comparison_right = None;
                     continue;
                 }
                 // `value is Type` / `value is not Type` — type/trait-conformance
@@ -348,6 +358,7 @@ impl Parser {
                             negated,
                         },
                     };
+                    previous_comparison_right = None;
                     continue;
                 }
                 _ => break,
@@ -355,19 +366,17 @@ impl Parser {
             self.bump();
             let right = self.bitor_expr()?;
             // Chained comparisons `0.0 <= s <= 1.0` desugar to `and`.
-            left = match (&left.kind, op) {
-                (
-                    ExprKind::Binary {
-                        op: prev,
-                        right: prev_r,
-                        ..
-                    },
-                    cur,
-                ) if is_cmp(*prev) && is_cmp(cur) => {
-                    let chained = bin(cur, (**prev_r).clone(), right);
-                    bin(BinOp::And, left, chained)
-                }
-                _ => bin(op, left, right),
+            left = if is_cmp(op) {
+                let next_middle = right.clone();
+                let result = match previous_comparison_right.take() {
+                    Some(middle) => bin(BinOp::And, left, bin(op, middle, right)),
+                    None => bin(op, left, right),
+                };
+                previous_comparison_right = Some(next_middle);
+                result
+            } else {
+                previous_comparison_right = None;
+                bin(op, left, right)
             };
         }
         Ok(left)
@@ -441,6 +450,7 @@ impl Parser {
             let op = match self.peek() {
                 Tok::Star => BinOp::Mul,
                 Tok::Slash => BinOp::Div,
+                Tok::SlashSlash => BinOp::FloorDiv,
                 Tok::Percent => BinOp::Mod,
                 _ => break,
             };
@@ -454,6 +464,7 @@ impl Parser {
     /// `**` exponentiation — binds tighter than `*`/`/`, right-associative
     /// (`2 ** 3 ** 2` = `2 ** (3 ** 2)`), §5.29.
     fn pow_expr(&mut self) -> Result<Expr, ParseError> {
+        let _depth = self.enter_parse_frame()?;
         let base = self.unary_expr()?;
         if self.at(&Tok::StarStar) {
             self.bump();
@@ -464,6 +475,7 @@ impl Parser {
     }
 
     fn unary_expr(&mut self) -> Result<Expr, ParseError> {
+        let _depth = self.enter_parse_frame()?;
         if self.at(&Tok::Minus) {
             let start = self.span();
             self.bump();
@@ -647,6 +659,10 @@ impl Parser {
             Tok::Int(v) => {
                 self.bump();
                 ExprKind::Lit(Lit::Int(v))
+            }
+            Tok::BigInt(v) => {
+                self.bump();
+                ExprKind::Lit(Lit::BigInt(v))
             }
             Tok::Float(v) => {
                 self.bump();
@@ -1003,7 +1019,7 @@ impl Parser {
                         Some(k) => (&raw[expr_start..k], Some(raw[k + 1..j].to_string())),
                         None => (&raw[expr_start..j], None),
                     };
-                    let expr = parse_embedded_expr(expr_src, span)?;
+                    let expr = parse_embedded_expr(expr_src, span, self.depth.clone())?;
                     parts.push(FStringPart::Expr {
                         expr: Box::new(expr),
                         format,
@@ -1080,6 +1096,7 @@ impl Parser {
     // ---- patterns ------------------------------------------------------
 
     pub(crate) fn pattern(&mut self) -> Result<Pattern, ParseError> {
+        let _depth = self.enter_parse_frame()?;
         let mut first = self.base_pattern()?;
         if self.at(&Tok::Pipe) {
             let mut pats = vec![first.clone()];
@@ -1105,6 +1122,10 @@ impl Parser {
                 self.bump();
                 PatternKind::Literal(Lit::Int(v))
             }
+            Tok::BigInt(v) => {
+                self.bump();
+                PatternKind::Literal(Lit::BigInt(v))
+            }
             Tok::Float(v) => {
                 self.bump();
                 PatternKind::Literal(Lit::Float(v))
@@ -1129,6 +1150,7 @@ impl Parser {
                 self.bump();
                 match self.bump() {
                     Tok::Int(v) => PatternKind::Literal(Lit::Int(-v)),
+                    Tok::BigInt(v) => PatternKind::Literal(Lit::BigInt(format!("-{v}"))),
                     Tok::Float(v) => PatternKind::Literal(Lit::Float(-v)),
                     _ => return Err(self.err("expected number after '-' in pattern")),
                 }
@@ -1196,6 +1218,7 @@ impl Parser {
     // ---- types ---------------------------------------------------------
 
     pub(crate) fn type_(&mut self) -> Result<Type, ParseError> {
+        let _depth = self.enter_parse_frame()?;
         let start = self.span();
         // `(T, U)` tuple or `(T, U) -> R` function type.
         if self.at(&Tok::LParen) {
@@ -1279,12 +1302,16 @@ fn is_cmp(op: BinOp) -> bool {
 }
 
 /// Parses one embedded expression (f-string interpolation) standalone.
-fn parse_embedded_expr(src: &str, outer: Span) -> Result<Expr, ParseError> {
+fn parse_embedded_expr(
+    src: &str,
+    outer: Span,
+    depth: std::rc::Rc<std::cell::Cell<usize>>,
+) -> Result<Expr, ParseError> {
     let toks = lexer::lex(&format!("{src}\n")).map_err(|e| ParseError {
         message: format!("invalid interpolation: {}", e.message),
         span: outer,
     })?;
-    let mut p = Parser::new_embedded(toks);
+    let mut p = Parser::new_embedded(toks, depth);
     let e = p.expr().map_err(|e| ParseError {
         message: format!("invalid interpolation: {}", e.message),
         span: outer,

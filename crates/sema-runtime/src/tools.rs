@@ -46,18 +46,14 @@ fn tool_of(v: &Value) -> Option<(String, Rc<FnVal>, Value)> {
             let mut m: BTreeMap<String, Value> = BTreeMap::new();
             m.insert("name".into(), Value::str(p.name.clone()));
             m.insert("type".into(), Value::str(type_name(&p.ty)));
-            Value::Dict(Rc::new(std::cell::RefCell::new(m)))
+            Value::dict(m)
         })
         .collect();
     let mut schema: BTreeMap<String, Value> = BTreeMap::new();
     schema.insert("name".into(), Value::str(def.name.clone()));
     schema.insert("description".into(), Value::str(fn_doc(&f)));
     schema.insert("parameters".into(), Value::list(params));
-    Some((
-        def.name.clone(),
-        f,
-        Value::Dict(Rc::new(std::cell::RefCell::new(schema))),
-    ))
+    Some((def.name.clone(), f, Value::dict(schema)))
 }
 
 /// A function's description = a leading `sem "..."` descriptor if present.
@@ -81,25 +77,61 @@ fn system_prompt(schemas: &[Value]) -> String {
     for sc in schemas {
         if let Value::Dict(d) = sc {
             let d = d.borrow();
-            let name = d.get("name").map(|v| v.display()).unwrap_or_default();
-            let desc = d
-                .get("description")
-                .map(|v| v.display())
-                .unwrap_or_default();
-            let params = d.get("parameters").map(|v| v.display()).unwrap_or_default();
+            let name = d.get("name").map(Value::text).unwrap_or_default();
+            let desc = d.get("description").map(Value::text).unwrap_or_default();
+            let params = d.get("parameters").map(Value::text).unwrap_or_default();
             s.push_str(&format!("- {name}({params}): {desc}\n"));
         }
     }
     s
 }
 
-/// Extract the first `<tool_call>{...}</tool_call>` object, or None (final answer).
-fn parse_tool_call(text: &str) -> Option<Value> {
-    let start = text.find("<tool_call>")? + "<tool_call>".len();
-    let rest = &text[start..];
-    let end = rest.find("</tool_call>")?;
-    let json = rest[..end].trim();
-    crate::json::parse(json).ok()
+/// Parse the exact tool-call wire form. An answer with no protocol marker is a
+/// final answer; once either marker appears, malformed framing/JSON/schema is a
+/// protocol error and must never be laundered into a successful final answer.
+fn parse_tool_call(text: &str) -> Result<Option<Value>, String> {
+    const OPEN: &str = "<tool_call>";
+    const CLOSE: &str = "</tool_call>";
+
+    let text = text.trim();
+    if !text.contains(OPEN) && !text.contains(CLOSE) {
+        return Ok(None);
+    }
+    let body = text
+        .strip_prefix(OPEN)
+        .and_then(|rest| rest.strip_suffix(CLOSE))
+        .ok_or_else(|| {
+            "tool call must contain exactly one complete protocol envelope".to_string()
+        })?;
+    if body.contains(OPEN) || body.contains(CLOSE) {
+        return Err("nested or repeated tool-call envelopes are invalid".to_string());
+    }
+    let call = crate::json::parse(body.trim())
+        .map_err(|error| format!("tool call contains invalid JSON: {error}"))?;
+    let Value::Dict(fields) = &call else {
+        return Err("tool call payload must be an object".to_string());
+    };
+    let fields = fields.borrow();
+    if fields.len() != 2 || !fields.contains_key("name") || !fields.contains_key("arguments") {
+        return Err("tool call must contain exactly `name` and `arguments`".to_string());
+    }
+    match fields.get("name") {
+        Some(Value::Str(name)) if !name.trim().is_empty() => {}
+        _ => return Err("tool call `name` must be a non-empty string".to_string()),
+    }
+    if !matches!(fields.get("arguments"), Some(Value::Dict(_))) {
+        return Err("tool call `arguments` must be an object".to_string());
+    }
+    crate::value::reject_rational_boundary(
+        fields.get("arguments").expect("validated arguments field"),
+        "model tool protocol",
+    )?;
+    crate::value::reject_typed_map_boundary(
+        fields.get("arguments").expect("validated arguments field"),
+        "model tool protocol",
+    )?;
+    drop(fields);
+    Ok(Some(call))
 }
 
 fn dict_get(d: &Value, key: &str) -> Option<Value> {
@@ -134,7 +166,7 @@ impl Interp {
                 Ok(Value::list(schemas))
             }
             "run" => {
-                let request = args.first().map(|v| v.display()).unwrap_or_default();
+                let request = args.first().map(Value::text).unwrap_or_default();
                 let list = as_list(args.get(1));
                 let max_steps = kw("max_steps")
                     .and_then(|v| v.as_f64())
@@ -190,10 +222,15 @@ impl Interp {
                 return self.err_at(ctx, span, "BudgetExceeded", &reason);
             }
             match parse_tool_call(&reply) {
-                None => return Ok(agent_result(reply, step, trace, "final")),
-                Some(call) => {
+                Ok(None) => return Ok(agent_result(reply, step, trace, "final")),
+                Err(reason) => {
+                    self.journal
+                        .record("tools.protocol_error", &[("reason", reason.clone())]);
+                    return self.err_at(ctx, span, "ToolProtocolError", &reason);
+                }
+                Ok(Some(call)) => {
                     let name = dict_get(&call, "name")
-                        .map(|v| v.display())
+                        .map(|v| v.text())
                         .unwrap_or_default();
                     let arg_obj = dict_get(&call, "arguments").unwrap_or(Value::None);
                     // Loop guard: identical tool+args twice in a row means the model
@@ -227,9 +264,47 @@ impl Interp {
                             format!("error: unknown tool '{name}'")
                         }
                         Some(f) => {
-                            let call_args = order_args(&f, &arg_obj);
+                            let call_args = match order_args(&f, &arg_obj) {
+                                Ok(args) => args,
+                                Err(reason) => {
+                                    self.journal.record(
+                                        "tools.arguments_error",
+                                        &[("tool", name.clone()), ("reason", reason.clone())],
+                                    );
+                                    return self.err_at(
+                                        ctx,
+                                        span,
+                                        "ToolArgumentsError",
+                                        &format!("tool '{name}': {reason}"),
+                                    );
+                                }
+                            };
                             match self.call_fn(&f, call_args, Vec::new(), Vec::new()) {
-                                Ok(v) => v.display(),
+                                Ok(v) => {
+                                    if let Err(reason) = crate::value::reject_rational_boundary(
+                                        &v,
+                                        "model tool protocol",
+                                    ) {
+                                        return self.err_at(
+                                            ctx,
+                                            span,
+                                            "ToolResultTypeError",
+                                            &format!("tool '{name}': {reason}"),
+                                        );
+                                    }
+                                    if let Err(reason) = crate::value::reject_typed_map_boundary(
+                                        &v,
+                                        "model tool protocol",
+                                    ) {
+                                        return self.err_at(
+                                            ctx,
+                                            span,
+                                            "ToolResultTypeError",
+                                            &format!("tool '{name}': {reason}"),
+                                        );
+                                    }
+                                    v.text()
+                                }
                                 Err(Flow::Error(e)) => {
                                     self.degrade(
                                         ctx,
@@ -262,7 +337,7 @@ impl Interp {
                     t.insert("arguments".into(), arg_obj);
                     t.insert("result".into(), Value::str(result_text.clone()));
                     t.insert("truncated".into(), Value::Bool(truncated));
-                    trace.push(Value::Dict(Rc::new(std::cell::RefCell::new(t))));
+                    trace.push(Value::dict(t));
                     messages.push((
                         "user".into(),
                         format!("<tool_result>\n{result_text}\n</tool_result>"),
@@ -288,16 +363,39 @@ fn agent_result(answer: String, steps: usize, trace: Vec<Value>, status: &str) -
     m.insert("steps".into(), Value::Int(steps as i64));
     m.insert("status".into(), Value::str(status.to_string()));
     m.insert("trace".into(), Value::list(trace));
-    Value::Dict(Rc::new(std::cell::RefCell::new(m)))
+    Value::dict(m)
 }
 
-/// Map a JSON arguments object onto a function's positional parameters by name.
-fn order_args(f: &Rc<FnVal>, arg_obj: &Value) -> Vec<Value> {
-    f.def
+/// Map a JSON arguments object onto positional parameters without inventing
+/// missing values or silently ignoring misspelled/extra keys.
+fn order_args(f: &Rc<FnVal>, arg_obj: &Value) -> Result<Vec<Value>, String> {
+    let Value::Dict(values) = arg_obj else {
+        return Err("arguments must be an object".to_string());
+    };
+    let values = values.borrow();
+    let params: Vec<_> = f
+        .def
         .params
         .iter()
-        .filter(|p| matches!(p.kind, ParamKind::Normal) && p.name != "self")
-        .map(|p| dict_get(arg_obj, &p.name).unwrap_or(Value::None))
+        .filter(|param| matches!(param.kind, ParamKind::Normal) && param.name != "self")
+        .collect();
+    let entries = values
+        .string_entries()
+        .map_err(|_| "tool arguments require string dictionary keys".to_string())?;
+    if let Some((key, _)) = entries
+        .iter()
+        .find(|(key, _)| !params.iter().any(|param| param.name == *key))
+    {
+        return Err(format!("unknown argument `{key}`"));
+    }
+    params
+        .iter()
+        .map(|param| {
+            values
+                .get(&param.name)
+                .cloned()
+                .ok_or_else(|| format!("missing required argument `{}`", param.name))
+        })
         .collect()
 }
 
@@ -351,13 +449,13 @@ fn mock_agent_step(messages: &[(String, String)], schemas: &[Value], _seed: u64)
         .iter()
         .find(|sc| {
             dict_get(sc, "name")
-                .map(|n| req_lower.contains(&n.display().to_lowercase()))
+                .map(|n| req_lower.contains(&n.text().to_lowercase()))
                 .unwrap_or(false)
         })
         .or_else(|| schemas.first())
         .unwrap();
     let name = dict_get(chosen, "name")
-        .map(|v| v.display())
+        .map(|v| v.text())
         .unwrap_or_default();
     // Fill string params with a salient token (last Capitalized word), numeric
     // with 0 — a deterministic proxy for a model's argument extraction.
@@ -370,8 +468,8 @@ fn mock_agent_step(messages: &[(String, String)], schemas: &[Value], _seed: u64)
     let mut args = String::from("{");
     if let Some(Value::List(params)) = dict_get(chosen, "parameters") {
         for (i, p) in params.borrow().iter().enumerate() {
-            let pname = dict_get(p, "name").map(|v| v.display()).unwrap_or_default();
-            let ptype = dict_get(p, "type").map(|v| v.display()).unwrap_or_default();
+            let pname = dict_get(p, "name").map(|v| v.text()).unwrap_or_default();
+            let ptype = dict_get(p, "type").map(|v| v.text()).unwrap_or_default();
             if i > 0 {
                 args.push(',');
             }
@@ -385,4 +483,49 @@ fn mock_agent_step(messages: &[(String, String)], schemas: &[Value], _seed: u64)
     }
     args.push('}');
     format!("<tool_call>{{\"name\":\"{name}\",\"arguments\":{args}}}</tool_call>")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tool_protocol_distinguishes_final_answers_from_valid_calls() {
+        assert!(parse_tool_call("ordinary final answer").unwrap().is_none());
+        let call =
+            parse_tool_call(r#"<tool_call>{"name":"lookup","arguments":{"key":"x"}}</tool_call>"#)
+                .unwrap()
+                .unwrap();
+        assert_eq!(dict_get(&call, "name").unwrap().display(), "lookup");
+    }
+
+    #[test]
+    fn malformed_tool_protocol_never_becomes_a_final_answer() {
+        for invalid in [
+            r#"<tool_call>{"name":"lookup","arguments":{}}"#,
+            r#"prefix <tool_call>{"name":"lookup","arguments":{}}</tool_call>"#,
+            r#"<tool_call>{bad}</tool_call>"#,
+            r#"<tool_call>[]</tool_call>"#,
+            r#"<tool_call>{"name":"","arguments":{}}</tool_call>"#,
+            r#"<tool_call>{"name":"lookup","arguments":[]}</tool_call>"#,
+            r#"<tool_call>{"name":"lookup","arguments":{},"extra":1}</tool_call>"#,
+            r#"</tool_call>"#,
+        ] {
+            assert!(parse_tool_call(invalid).is_err(), "accepted {invalid}");
+        }
+    }
+
+    #[test]
+    fn model_tool_protocol_rejects_sema_only_rational_envelopes() {
+        let input = r#"<tool_call>{"name":"lookup","arguments":{"value":{"$sema.codec":1,"$sema.type":"rational","$sema.value":{"numerator":"1","denominator":"2"}}}}</tool_call>"#;
+        let error = parse_tool_call(input).unwrap_err();
+        assert!(
+            error.contains("does not understand exact rational"),
+            "{error}"
+        );
+
+        let input = r#"<tool_call>{"name":"lookup","arguments":{"$sema.codec":2,"$sema.type":"map","$sema.value":[[["int",1],"value"]]}}</tool_call>"#;
+        let error = parse_tool_call(input).unwrap_err();
+        assert!(error.contains("string-keyed"), "{error}");
+    }
 }

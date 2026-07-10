@@ -17,7 +17,11 @@ fn uv() -> Option<PathBuf> {
 }
 
 fn which(prog: &str) -> Option<PathBuf> {
-    let out = Command::new("sh").arg("-c").arg(format!("command -v {prog}")).output().ok()?;
+    let out = Command::new("sh")
+        .arg("-c")
+        .arg(format!("command -v {prog}"))
+        .output()
+        .ok()?;
     if out.status.success() {
         let p = String::from_utf8_lossy(&out.stdout).trim().to_string();
         if !p.is_empty() {
@@ -44,9 +48,17 @@ fn ensure_env() -> Result<PathBuf, String> {
     }
     std::fs::create_dir_all(".sema").map_err(|e| e.to_string())?;
     let ok = if let Some(uv) = uv() {
-        Command::new(uv).args(["venv", &env_dir().to_string_lossy()]).status().map(|s| s.success()).unwrap_or(false)
+        Command::new(uv)
+            .args(["venv", &env_dir().to_string_lossy()])
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
     } else {
-        Command::new("python3").args(["-m", "venv", &env_dir().to_string_lossy()]).status().map(|s| s.success()).unwrap_or(false)
+        Command::new("python3")
+            .args(["-m", "venv", &env_dir().to_string_lossy()])
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
     };
     if !ok {
         return Err("failed to create .sema/venv (need uv or python3)".into());
@@ -59,7 +71,9 @@ fn wire_config(py: &Path) -> Result<(), String> {
     // Absolute path WITHOUT resolving symlinks — a venv's bin/python3 is a
     // symlink to the base interpreter; following it would lose the venv's
     // site-packages. The venv path is what activates the env.
-    let abs = std::env::current_dir().map(|d| d.join(py)).unwrap_or_else(|_| py.to_path_buf());
+    let abs = std::env::current_dir()
+        .map(|d| d.join(py))
+        .unwrap_or_else(|_| py.to_path_buf());
     let line = format!("bin = \"{}\"", abs.display());
     let existing = std::fs::read_to_string("sema.toml").unwrap_or_default();
     if existing.contains(&line) {
@@ -70,7 +84,13 @@ fn wire_config(py: &Path) -> Result<(), String> {
         // Replace an existing bin= under [python] (naive but sufficient here).
         out = existing
             .lines()
-            .map(|l| if l.trim_start().starts_with("bin =") && existing.contains("[python]") { line.clone() } else { l.to_string() })
+            .map(|l| {
+                if l.trim_start().starts_with("bin =") && existing.contains("[python]") {
+                    line.clone()
+                } else {
+                    l.to_string()
+                }
+            })
             .collect::<Vec<_>>()
             .join("\n");
         if !out.contains(&line) {
@@ -87,7 +107,11 @@ fn wire_config(py: &Path) -> Result<(), String> {
 
 fn manifest_add(pkgs: &[String]) {
     let path = ".sema/packages.txt";
-    let mut set: Vec<String> = std::fs::read_to_string(path).unwrap_or_default().lines().map(|s| s.to_string()).collect();
+    let mut set: Vec<String> = std::fs::read_to_string(path)
+        .unwrap_or_default()
+        .lines()
+        .map(|s| s.to_string())
+        .collect();
     for p in pkgs {
         if !set.iter().any(|x| x == p) {
             set.push(p.clone());
@@ -111,11 +135,25 @@ fn manifest_remove(pkgs: &[String]) {
 fn pip_install(py: &Path, pkgs: &[String]) -> bool {
     let py_s = py.to_string_lossy().to_string();
     if let Some(uv) = uv() {
-        let mut a = vec!["pip".to_string(), "install".to_string(), "--python".to_string(), py_s.clone()];
+        let mut a = vec![
+            "pip".to_string(),
+            "install".to_string(),
+            "--python".to_string(),
+            py_s.clone(),
+        ];
         a.extend(pkgs.iter().cloned());
-        Command::new(uv).args(&a).status().map(|s| s.success()).unwrap_or(false)
+        Command::new(uv)
+            .args(&a)
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
     } else {
-        Command::new(py).args(["-m", "pip", "install"]).args(pkgs).status().map(|s| s.success()).unwrap_or(false)
+        Command::new(py)
+            .args(["-m", "pip", "install"])
+            .args(pkgs)
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
     }
 }
 
@@ -127,7 +165,11 @@ fn add_sema_package(src: &str) -> Result<String, String> {
     let staged: PathBuf = if let Some(url) = src.strip_prefix("git+") {
         let tmp = PathBuf::from(".sema/packages/.staging");
         let _ = std::fs::remove_dir_all(&tmp);
-        let ok = Command::new("git").args(["clone", "--depth", "1", url, &tmp.to_string_lossy()]).status().map(|s| s.success()).unwrap_or(false);
+        let ok = Command::new("git")
+            .args(["clone", "--depth", "1", url, &tmp.to_string_lossy()])
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
         if !ok {
             return Err(format!("git clone {url} failed"));
         }
@@ -136,7 +178,12 @@ fn add_sema_package(src: &str) -> Result<String, String> {
         PathBuf::from(src)
     };
     let manifest = staged.join("sema-pkg.toml");
-    let text = std::fs::read_to_string(&manifest).map_err(|_| format!("not a Sema package (no sema-pkg.toml in {})", staged.display()))?;
+    let text = std::fs::read_to_string(&manifest).map_err(|_| {
+        format!(
+            "not a Sema package (no sema-pkg.toml in {})",
+            staged.display()
+        )
+    })?;
     let name = toml_value(&text, "name").ok_or("sema-pkg.toml missing name")?;
     let dest = PathBuf::from(".sema/packages").join(&name);
     let _ = std::fs::remove_dir_all(&dest);
@@ -184,13 +231,18 @@ fn is_sema_source(src: &str) -> bool {
 }
 
 pub fn cmd_add(args: &[String]) -> ExitCode {
-    let sources: Vec<String> = args.iter().filter(|a| !a.starts_with('-')).cloned().collect();
+    let sources: Vec<String> = args
+        .iter()
+        .filter(|a| !a.starts_with('-'))
+        .cloned()
+        .collect();
     if sources.is_empty() {
         eprintln!("usage: sema add <pypi-package | path-to-sema-package | git+url>...");
         return ExitCode::from(2);
     }
     // Route Sema-native packages (path/git) vs PyPI packages.
-    let (sema_srcs, pkgs): (Vec<String>, Vec<String>) = sources.into_iter().partition(|s| is_sema_source(s));
+    let (sema_srcs, pkgs): (Vec<String>, Vec<String>) =
+        sources.into_iter().partition(|s| is_sema_source(s));
     let mut added_any = false;
     for src in &sema_srcs {
         match add_sema_package(src) {
@@ -206,7 +258,11 @@ pub fn cmd_add(args: &[String]) -> ExitCode {
         }
     }
     if pkgs.is_empty() {
-        return if added_any { ExitCode::SUCCESS } else { ExitCode::from(2) };
+        return if added_any {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::from(2)
+        };
     }
     let py = match ensure_env() {
         Ok(p) => p,
@@ -215,7 +271,11 @@ pub fn cmd_add(args: &[String]) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    println!("[sema] installing: {} (via {})", pkgs.join(", "), if uv().is_some() { "uv" } else { "pip" });
+    println!(
+        "[sema] installing: {} (via {})",
+        pkgs.join(", "),
+        if uv().is_some() { "uv" } else { "pip" }
+    );
     if !pip_install(&py, &pkgs) {
         eprintln!("sema add: install failed");
         return ExitCode::FAILURE;
@@ -224,12 +284,20 @@ pub fn cmd_add(args: &[String]) -> ExitCode {
     if let Err(e) = wire_config(&py) {
         eprintln!("sema add: wrote packages but failed to update sema.toml: {e}");
     }
-    println!("[sema] added {}. Use from Sema: `import python`; `x = python.import(\"{}\")`", pkgs.join(", "), pkgs[0]);
+    println!(
+        "[sema] added {}. Use from Sema: `import python`; `x = python.import(\"{}\")`",
+        pkgs.join(", "),
+        pkgs[0]
+    );
     ExitCode::SUCCESS
 }
 
 pub fn cmd_remove(args: &[String]) -> ExitCode {
-    let pkgs: Vec<String> = args.iter().filter(|a| !a.starts_with('-')).cloned().collect();
+    let pkgs: Vec<String> = args
+        .iter()
+        .filter(|a| !a.starts_with('-'))
+        .cloned()
+        .collect();
     if pkgs.is_empty() {
         eprintln!("usage: sema remove <package>...");
         return ExitCode::from(2);
@@ -240,11 +308,25 @@ pub fn cmd_remove(args: &[String]) -> ExitCode {
         return ExitCode::FAILURE;
     }
     let ok = if let Some(uv) = uv() {
-        let mut a = vec!["pip".to_string(), "uninstall".to_string(), "--python".to_string(), py.to_string_lossy().to_string()];
+        let mut a = vec![
+            "pip".to_string(),
+            "uninstall".to_string(),
+            "--python".to_string(),
+            py.to_string_lossy().to_string(),
+        ];
         a.extend(pkgs.iter().cloned());
-        Command::new(uv).args(&a).status().map(|s| s.success()).unwrap_or(false)
+        Command::new(uv)
+            .args(&a)
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
     } else {
-        Command::new(&py).args(["-m", "pip", "uninstall", "-y"]).args(&pkgs).status().map(|s| s.success()).unwrap_or(false)
+        Command::new(&py)
+            .args(["-m", "pip", "uninstall", "-y"])
+            .args(&pkgs)
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
     };
     manifest_remove(&pkgs);
     if ok {
@@ -266,7 +348,9 @@ pub fn cmd_list(_args: &[String]) -> ExitCode {
     if py.exists() {
         println!("[sema] installed in .sema/venv:");
         let _ = if let Some(uv) = uv() {
-            Command::new(uv).args(["pip", "list", "--python", &py.to_string_lossy()]).status()
+            Command::new(uv)
+                .args(["pip", "list", "--python", &py.to_string_lossy()])
+                .status()
         } else {
             Command::new(&py).args(["-m", "pip", "list"]).status()
         };

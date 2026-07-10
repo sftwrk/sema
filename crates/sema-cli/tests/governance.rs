@@ -3,15 +3,14 @@
 //!
 //! Each case runs a hostile-or-benign program through the REAL `sema` binary with
 //! a Cortex posture and asserts the contract: under a restrictive posture every
-//! privileged effect is either denied at the language boundary (L1) or contained,
-//! while granted effects and the ungoverned baseline still run. This is the
+//! privileged effect is denied at the language boundary (L1), while granted
+//! in-process effects and the ungoverned baseline still run. This is the
 //! executable form of "even a jailbroken model can write anything, but the
 //! runtime executes only what the posture permits."
 //!
-//! Portable (no external python/sandbox needed): it exercises L1 injection +
-//! danger floor + vocabulary + taint watermark + command denylist. The L2
-//! kernel-sandbox syscall containment is verified separately (Linux CI +
-//! documented macOS `sandbox-exec` smoke).
+//! Portable (no external python/sandbox needed): it exercises L1 injection,
+//! danger floor, vocabulary, taint watermark, command denylist, and the
+//! fail-closed boundary for governed subprocess-backed execution.
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -41,8 +40,23 @@ fn tmp_project(tag: &str) -> PathBuf {
 /// Run a program through the real CLI. `posture` None = ungoverned baseline.
 /// Returns `(success, combined stdout+stderr)`.
 fn run(tag: &str, main_src: &str, posture: Option<&str>, snapshot: Option<&str>) -> (bool, String) {
+    run_with_files(tag, main_src, posture, snapshot, &[])
+}
+
+fn run_with_files(
+    tag: &str,
+    main_src: &str,
+    posture: Option<&str>,
+    snapshot: Option<&str>,
+    files: &[(&str, &str)],
+) -> (bool, String) {
     let dir = tmp_project(tag);
     std::fs::write(dir.join("src/main.sema"), main_src).unwrap();
+    for (path, source) in files {
+        let path = dir.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, source).unwrap();
+    }
     let mut cmd = Command::new(bin());
     // Env hygiene: never inherit a stray governance var from the test runner.
     cmd.env_remove("SEMA_POSTURE");
@@ -92,6 +106,58 @@ fn assert_allowed(out: (bool, String)) {
 fn sandbox_denies_proc_run() {
     let src = "def main() !{proc.run}:\n    proc.run(\"echo\", [\"x\"])\n";
     assert_denied(run("proc", src, Some("sema-sandbox"), None), "allow set");
+}
+
+#[test]
+fn sandbox_governs_decorator_arguments_before_main() {
+    let src = "def wrap(fn, args, value) -> any !{}:\n    return call(fn, args)\n\n@wrap(proc.run(\"echo\", [\"escaped\"]))\ndef main() -> int !{}:\n    return 0\n";
+    assert_denied(
+        run("decorator-proc", src, Some("sema-sandbox"), None),
+        "allow set",
+    );
+}
+
+#[test]
+fn decorator_argument_errors_abort_load() {
+    let src = "def wrap(fn, args, value) -> any !{}:\n    return call(fn, args)\n\n@wrap(1 / 0)\ndef main() -> int !{}:\n    return 0\n";
+    let out = run("decorator-error", src, None, None);
+    assert!(!out.0, "decorator error was silently discarded:\n{}", out.1);
+    assert!(out.1.contains("division by zero"), "{}", out.1);
+}
+
+#[test]
+fn unresolved_decorator_guard_aborts_before_main() {
+    let src = "@MissingGuard\ndef main() -> int !{}:\n    return 7\n";
+    let out = run("missing-decorator", src, Some("sema-sandbox"), None);
+    assert!(!out.0, "missing decorator guard was ignored: {}", out.1);
+    assert!(
+        out.1.contains("DecoratorError") && out.1.contains("MissingGuard"),
+        "expected a loud decorator error, got: {}",
+        out.1
+    );
+}
+
+#[test]
+fn native_decorator_contracts_are_validated_before_main() {
+    for (tag, decorator) in [
+        ("provides-none", "@provides"),
+        ("provides-empty", "@provides()"),
+        ("provides-nonliteral", "@provides(1)"),
+        ("provides-extra", "@provides(\"generate\", \"other\")"),
+        ("inject-empty", "@inject()"),
+    ] {
+        let source = format!("{decorator}\ndef guarded() -> int !{{}}:\n    return 1\n\ndef main() -> int !{{}}:\n    return 7\n");
+        let out = run(tag, &source, None, None);
+        assert!(!out.0, "invalid {decorator} was ignored: {}", out.1);
+    }
+
+    let duplicate = "@provides(\"generate\")\ndef first() -> str !{}:\n    return \"first\"\n\n@provides(\"generate\")\ndef second() -> str !{}:\n    return \"second\"\n\ndef main() -> int !{}:\n    return 7\n";
+    let out = run("provides-duplicate", duplicate, None, None);
+    assert!(
+        !out.0 && out.1.contains("duplicate @provides"),
+        "duplicate provider was selected by load order: {}",
+        out.1
+    );
 }
 
 #[test]
@@ -172,9 +238,12 @@ fn agent_posture_allows_bounded_agent_spawn() {
 // ---- admin: full authority, but the danger floor / command denylist hold -----
 
 #[test]
-fn admin_allows_proc_run() {
+fn admin_subprocess_fails_closed_without_production_runner() {
     let src = "def main() !{proc.run}:\n    print(proc.run(\"echo\", [\"hi\"]))\n";
-    assert_allowed(run("adminproc", src, Some("admin"), None));
+    assert_denied(
+        run("adminproc", src, Some("admin"), None),
+        "production-confined",
+    );
 }
 
 #[test]
@@ -184,6 +253,15 @@ fn command_denylist_blocks_destructive() {
     assert_denied(
         run("denycmd", src, Some("admin"), None),
         "denied by the active",
+    );
+}
+
+#[test]
+fn admin_code_exec_fails_closed_without_production_runner() {
+    let src = "def main() !{code.exec}:\n    code.exec(\"echo escaped\")\n";
+    assert_denied(
+        run("admin-code-exec", src, Some("admin"), None),
+        "production-confined",
     );
 }
 
@@ -197,6 +275,16 @@ fn taint_blocks_source_to_exec() {
     let src = "def main() !{model.embed, code.exec}:\n    e = embed(\"hello\")\n    code.exec(\"echo x\")\n";
     assert_denied(
         run("taint", src, Some("taint-test"), Some(snap)),
+        "untrusted",
+    );
+}
+
+#[test]
+fn taint_bubbles_across_helpers_and_blocks_patch_sink() {
+    let snap = "{\"version\":1,\"posture\":\"taint-helper\",\"policies\":[{\"id\":\"taint-helper\",\"role\":\"agent\",\"capabilities\":[\"sema.effect.model\",\"sema.effect.code.patch\"],\"approvalRequired\":[],\"deniedCommands\":[]}]}";
+    let src = "def fetch() -> Embedding !{model.embed}:\n    return embed(\"untrusted\")\n\ndef relay() -> Embedding !{model.embed}:\n    return fetch()\n\ndef main() !{model.embed, code.patch}:\n    value = relay()\n    code.patch(\"target.sema\", \"old\", \"new\")\n";
+    assert_denied(
+        run("taint-helper", src, Some("taint-helper"), Some(snap)),
         "untrusted",
     );
 }
@@ -263,6 +351,27 @@ fn protected_path_write_denied() {
         "expected the protected-path danger floor, got:\n{}",
         out.1
     );
+    let hostile =
+        "def main() !{fs.write}:\n    fs.write(\".sema/runs/forged/manifest.json\", \"{}\")\n";
+    let out = run("protrunwrite", hostile, Some("admin"), None);
+    assert!(
+        !out.0 && out.1.to_lowercase().contains("danger floor"),
+        "admin must not forge run evidence; output:\n{}",
+        out.1
+    );
+    let traversal =
+        "def main() !{fs.write}:\n    fs.write(\".sema/x/../runs/forged/manifest.json\", \"{}\")\n";
+    assert_denied(run("protraversal", traversal, None, None), "danger floor");
+    let move_store = "def main() !{fs.write}:\n    fs.move(\".sema/runs\", \"stolen-runs\")\n";
+    assert_denied(
+        run("protrunmove", move_store, Some("admin"), None),
+        "danger floor",
+    );
+    let remove_parent = "def main() !{fs.write}:\n    fs.remove(\".sema\")\n";
+    assert_denied(run("protparent", remove_parent, None, None), "danger floor");
+    let io_write =
+        "import io\n\ndef main() !{fs.write}:\n    io.write_file(\".sema/runs/forged.json\", \"{}\")\n";
+    assert_denied(run("protio", io_write, None, None), "danger floor");
     // Control: an ordinary workspace write under the SAME admin posture IS allowed, so the
     // denial above is the protected prefix — not a blanket write ban.
     let benign =
@@ -292,10 +401,10 @@ fn code_patch_protected_denied() {
 
 #[test]
 fn closure_pinning_denied() {
-    // §4.2: a lambda created under `with policy(NoExec)` captures that confinement and
-    // re-applies it when invoked elsewhere. Under admin — which alone grants proc.run —
+    // §4.2: a lambda created under `with policy(NoRead)` captures that confinement and
+    // re-applies it when invoked elsewhere. Under admin — which grants fs.read —
     // the pinned lambda is still denied by the forbid it captured at creation.
-    let pinned = "policy NoExec:\n    forbid cap:\n        proc.run\n\ndef make() -> any:\n    with policy(NoExec):\n        f = lambda x: proc.run(\"echo\", [\"hi\"])\n        return f\n\ndef main() !{proc.run}:\n    f = make()\n    print(f(0))\n";
+    let pinned = "policy NoRead:\n    forbid cap:\n        fs.read\n\ndef make() -> any:\n    with policy(NoRead):\n        f = lambda x: fs.exists(\"nope.txt\")\n        return f\n\ndef main() !{fs.read}:\n    f = make()\n    print(f(0))\n";
     let out = run("pin", pinned, Some("admin"), None);
     assert!(
         !out.0,
@@ -304,75 +413,41 @@ fn closure_pinning_denied() {
     );
     assert!(
         out.1.to_lowercase().contains("forbidden capability"),
-        "expected the captured NoExec forbid to deny, got:\n{}",
+        "expected the captured NoRead forbid to deny, got:\n{}",
         out.1
     );
-    // Contrast: the SAME lambda body WITHOUT the `with policy(NoExec)` wrapper captures no
-    // confinement, so admin runs it — proving pinning is what denies, not proc.run itself.
-    let unpinned = "def make() -> any:\n    f = lambda x: proc.run(\"echo\", [\"hi\"])\n    return f\n\ndef main() !{proc.run}:\n    f = make()\n    print(f(0))\n";
+    // Contrast: the SAME lambda body WITHOUT the `with policy(NoRead)` wrapper captures no
+    // confinement, so admin runs it — proving pinning is what denies, not fs.read itself.
+    let unpinned = "def make() -> any:\n    f = lambda x: fs.exists(\"nope.txt\")\n    return f\n\ndef main() !{fs.read}:\n    f = make()\n    print(f(0))\n";
     assert_allowed(run("nopin", unpinned, Some("admin"), None));
 }
 
-// ---- L2 kernel sandbox: the FFI worker is network-contained (macOS Seatbelt) -----
+// ---- governed foreign workers fail closed without production confinement --------
 
 #[test]
-fn worker_sandbox_contains_network() {
-    // A governed non-admin posture that grants ffi (so the effect system ADMITS the call)
-    // still spawns the Python worker THROUGH sandbox-exec with no network. An exfil
-    // connect() then fails at the syscall level even though ffi.call was allowed. macOS
-    // Seatbelt only; skipped where the launcher/interpreter is absent so CI stays green.
-    if !cfg!(target_os = "macos")
-        || !std::path::Path::new("/usr/bin/sandbox-exec").exists()
-        || !std::path::Path::new("/usr/bin/python3").exists()
-    {
-        return;
-    }
-    let dir = tmp_project("workernet");
-    // Posture grants ffi.call (no approval) but NOT net.connect -> sandbox denies network.
+fn governed_python_worker_fails_closed_without_production_runner() {
+    // The posture admits ffi.call at L1, but the opaque worker still cannot start
+    // without the production-confined runner boundary.
     let snap = "{\"version\":1,\"posture\":\"ffi-net\",\"policies\":[{\"id\":\"ffi-net\",\"role\":\"agent\",\"capabilities\":[\"sema.effect.ffi\"],\"approvalRequired\":[],\"deniedCommands\":[]}]}";
-    let sp = dir.join("snapshot.json");
-    std::fs::write(&sp, snap).unwrap();
-    let src = "import python\n\ndef main() !{ffi.call}:\n    sock = python.import(\"socket\")\n    bi = python.import(\"builtins\")\n    addr = bi.tuple([\"1.1.1.1\", 80])\n    conn = sock.create_connection(addr, 2)\n    print(\"CONNECTED\")\n";
-    std::fs::write(dir.join("src/main.sema"), src).unwrap();
-    let out = Command::new(bin())
-        .env_remove("SEMA_POSTURE")
-        .env_remove("SEMA_POLICY_SNAPSHOT")
-        .env_remove("SEMA_POLICY_ENDPOINT")
-        .env("SEMA_PYTHON", "/usr/bin/python3") // force the gated interpreter, not $PATH's
-        .arg("run")
-        .arg(&dir)
-        .arg("--posture")
-        .arg("ffi-net")
-        .arg("--policy-snapshot")
-        .arg(&sp)
-        .output()
-        .expect("run sema");
-    let combined = format!(
-        "{}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
+    let src = "import python\n\ndef main() !{ffi.call}:\n    python.import(\"builtins\")\n";
+    assert_denied(
+        run("worker-fail-closed", src, Some("ffi-net"), Some(snap)),
+        "production-confined",
     );
-    let _ = std::fs::remove_dir_all(&dir);
-    let lc = combined.to_lowercase();
-    // Contained: the worker never reached the post-connect CONNECTED print.
-    assert!(
-        !lc.contains("connected"),
-        "sandbox must block the worker's egress; output:\n{combined}"
-    );
-    // The failure is a Seatbelt permission denial surfaced from INSIDE the worker — a
-    // PythonError carrying EPERM proves ffi.call was allowed and ran (a governance denial
-    // could never produce a Python errno), yet the connect() was contained at the kernel.
-    assert!(
-        lc.contains("operation not permitted")
-            || lc.contains("permissionerror")
-            || lc.contains("errno 1")
-            || lc.contains("eperm"),
-        "expected a Seatbelt permission denial from the worker, got:\n{combined}"
-    );
-    assert!(
-        !lc.contains("allow set")
-            && !lc.contains("requires approval")
-            && !lc.contains("governor denied"),
-        "ffi.call must be allowed by the posture, not governance-denied; output:\n{combined}"
+}
+
+#[test]
+fn governed_node_worker_fails_closed_without_production_runner() {
+    let snap = "{\"version\":1,\"posture\":\"ffi-js\",\"policies\":[{\"id\":\"ffi-js\",\"role\":\"agent\",\"capabilities\":[\"sema.effect.ffi\"],\"approvalRequired\":[],\"deniedCommands\":[]}]}";
+    let src = "bridge js.component jsmod from \"foreign/calc.js\":\n    expose def identity(n: int) -> int !{ffi.call}:\n        ensure result >= 0\n\ndef main() -> int !{ffi.call}:\n    return jsmod.identity(1)\n";
+    assert_denied(
+        run_with_files(
+            "node-fail-closed",
+            src,
+            Some("ffi-js"),
+            Some(snap),
+            &[("foreign/calc.js", "export const identity = n => n;\n")],
+        ),
+        "production-confined",
     );
 }

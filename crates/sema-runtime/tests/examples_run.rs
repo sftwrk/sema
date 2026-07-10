@@ -34,7 +34,11 @@ fn all_examples_run_to_completion() {
             Err(e) => failures.push(format!("{proj}: {e}")),
         }
     }
-    assert!(failures.is_empty(), "example run failures:\n{}", failures.join("\n"));
+    assert!(
+        failures.is_empty(),
+        "example run failures:\n{}",
+        failures.join("\n")
+    );
 }
 
 #[test]
