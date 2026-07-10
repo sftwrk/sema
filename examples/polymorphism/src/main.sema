@@ -21,7 +21,7 @@ struct Version (Ord):
     """Ordered by major, then minor."""
     major: int
     minor: int
-    def compare(self, other: Version) -> int:
+    def compare(self, other: Version) -> int !{}:
         return (self.major - other.major) if self.major != other.major else (self.minor - other.minor)
 
 # Out-of-line conformance: `Money` is declared plainly, then retrofitted to
@@ -30,7 +30,7 @@ struct Money:
     minor_units: int
 
 impl Ord for Money:
-    def compare(self, other: Money) -> int:
+    def compare(self, other: Money) -> int !{}:
         return self.minor_units - other.minor_units
 
 # An enum conforms to the very same trait; `less`/`max2`/`clamp` graft onto it.
@@ -38,9 +38,9 @@ enum Severity (Ord):
     low
     medium
     high
-    def rank(self) -> int:
+    def rank(self) -> int !{}:
         return 0 if self == Severity.low else (1 if self == Severity.medium else 2)
-    def compare(self, other: Severity) -> int:
+    def compare(self, other: Severity) -> int !{}:
         return self.rank() - other.rank()
 
 def main() -> str !{}:

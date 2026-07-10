@@ -426,12 +426,15 @@ impl Parser {
                 self.bump();
                 Ok(mk(start, MathKind::Int(v)))
             }
-            Tok::BigInt(_) => Err(self.err(
-                "equation integer literal exceeds the current i64 equation domain; use ordinary exact-int code",
-            )),
-            Tok::Float(v) => {
+            Tok::BigInt(text) => {
                 self.bump();
-                Ok(mk(start, MathKind::Num(v)))
+                Ok(mk(start, MathKind::BigInt(text)))
+            }
+            // Equation decimal/scientific literals are exact rationals
+            // (§5.28): keep the canonical source text, not the rounded f64.
+            Tok::Float(_, raw) => {
+                self.bump();
+                Ok(mk(start, MathKind::Decimal(raw)))
             }
             Tok::Str(s) => {
                 self.bump();

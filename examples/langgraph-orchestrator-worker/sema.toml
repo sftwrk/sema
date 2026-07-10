@@ -7,4 +7,4 @@ version = "0.1.0"
 default = "silver"
 
 [scheduler]
-max_agent_parallel = 3
+max_agent_parallel = 64

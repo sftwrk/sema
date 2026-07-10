@@ -7,10 +7,14 @@
 
 use std::collections::BTreeMap;
 
+use num_rational::BigRational;
+
 use sema_core::math_ast::*;
 
 use crate::eval::{EvalCtx, R};
-use crate::value::{FuncBody, MathError, MathValue};
+use crate::value::{
+    exact_decimal_literal, exact_integer_literal, FuncBody, MathError, MathValue,
+};
 
 const MAX_AUTODIFF_DIMENSION: usize = 1_000_000;
 const MAX_AUTODIFF_ELEMENTS: usize = 1_000_000;
@@ -424,7 +428,24 @@ impl EvalCtx {
         }
         match &e.kind {
             MathKind::Int(i) => Ok(DVal::S(Dual::cst(*i as f64, dim))),
-            MathKind::Num(n) => Ok(DVal::S(Dual::cst(*n, dim))),
+            // Exact literals enter the (inherently approximate) dual path
+            // through one checked exact→f64 boundary: a constant without a
+            // finite f64 image fails typed instead of seeding ±inf partials.
+            MathKind::BigInt(text) => {
+                let value =
+                    MathValue::exact(BigRational::from_integer(exact_integer_literal(text)?));
+                Ok(DVal::S(Dual::cst(
+                    exact_safe_f64(&value, "constant in diff")?,
+                    dim,
+                )))
+            }
+            MathKind::Decimal(text) => {
+                let value = MathValue::exact(exact_decimal_literal(text)?);
+                Ok(DVal::S(Dual::cst(
+                    exact_safe_f64(&value, "constant in diff")?,
+                    dim,
+                )))
+            }
             MathKind::Name(n) => {
                 if let Some(dv) = denv.get(n) {
                     return Ok(dv.clone());
@@ -436,7 +457,8 @@ impl EvalCtx {
             }
             MathKind::Index { obj, index } => {
                 let base = self.eval_dual(obj, denv, dim)?;
-                let i = self.eval(index)?.as_f64().ok_or(nd("non-numeric index"))? as usize;
+                let i = usize::try_from(self.eval_int(index)?)
+                    .map_err(|_| nd("negative index"))?;
                 match base {
                     DVal::V(items) => items
                         .get(i)
@@ -556,7 +578,11 @@ impl EvalCtx {
         use MathBin::*;
         // Pow with a constant exponent is the common differentiable case.
         if matches!(op, Pow) {
-            let exp = self.eval(re)?.as_f64().ok_or(nd("non-constant exponent"))?;
+            let exp_value = self.eval(re)?;
+            if exp_value.as_f64().is_none() {
+                return Err(nd("non-constant exponent"));
+            }
+            let exp = exact_safe_f64(&exp_value, "exponent")?;
             // `‖x‖_2^2` is smooth everywhere (= ⟨x,x⟩) even though `‖x‖` alone
             // has a cone singularity at 0; evaluate it directly as Σ xᵢ².
             if (exp - 2.0).abs() < 1e-12 {
@@ -824,20 +850,18 @@ fn seed_var(v: &MathValue, dim: usize, operation: &str) -> R<DVal> {
             return seed_vector(values.iter().copied(), values.len(), dim, operation);
         }
         MathValue::List(values) if values.iter().all(|value| value.as_f64().is_some()) => {
-            return seed_vector(
-                values
-                    .iter()
-                    .map(|value| value.as_f64().expect("numeric list checked")),
-                values.len(),
-                dim,
-                operation,
-            );
+            let mut converted = Vec::with_capacity(values.len());
+            for value in values {
+                converted.push(exact_safe_f64(value, "differentiation seed")?);
+            }
+            let lanes = converted.len();
+            return seed_vector(converted.into_iter(), lanes, dim, operation);
         }
         MathValue::Approx { value, .. } => return seed_var(value, dim, operation),
         _ => {}
     }
     checked_shape(1, dim, operation)?;
-    let x = v.as_f64().ok_or(nd("non-numeric differentiation seed"))?;
+    let x = exact_safe_f64(v, "differentiation seed")?;
     let mut d = vec![0.0; dim];
     if dim > 0 {
         d[0] = 1.0;
@@ -877,6 +901,26 @@ fn numeric_vector_len(value: &MathValue) -> Option<usize> {
     }
 }
 
+/// One checked exact→f64 boundary for the dual (forward-AD) path. Forward AD
+/// is the approximate lane by construction, but an exact value with no finite
+/// f64 image must fail typed rather than silently seed ±inf partials.
+fn exact_safe_f64(value: &MathValue, context: &str) -> R<f64> {
+    if let Some(exact) = value.exact_rational() {
+        let converted = crate::symbolic::rational_to_f64(&exact);
+        if !converted.is_finite() {
+            return Err(MathError::DomainError {
+                msg: format!(
+                    "exact {context} exceeds the finite f64 range of forward differentiation"
+                ),
+            });
+        }
+        return Ok(converted);
+    }
+    value
+        .as_f64()
+        .ok_or_else(|| nd(&format!("non-numeric {context}")))
+}
+
 fn const_dval(v: &MathValue, dim: usize) -> R<DVal> {
     match v {
         MathValue::Vector(xs) => {
@@ -888,7 +932,7 @@ fn const_dval(v: &MathValue, dim: usize) -> R<DVal> {
             let mut out = Vec::with_capacity(items.len());
             for it in items {
                 out.push(Dual::cst(
-                    it.as_f64().ok_or(nd("non-numeric list in diff"))?,
+                    exact_safe_f64(it, "list in diff")?,
                     dim,
                 ));
             }
@@ -897,7 +941,7 @@ fn const_dval(v: &MathValue, dim: usize) -> R<DVal> {
         other => {
             checked_shape(1, dim, "forward differentiation")?;
             Ok(DVal::S(Dual::cst(
-                other.as_f64().ok_or(nd("non-numeric constant in diff"))?,
+                exact_safe_f64(other, "constant in diff")?,
                 dim,
             )))
         }

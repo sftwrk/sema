@@ -51,8 +51,19 @@ pub struct Binder {
 
 #[derive(Debug, Clone)]
 pub enum MathKind {
+    /// Integer literal on the `i64` fast path. Literals outside `i64` lower to
+    /// `BigInt`; the two constructors are canonical and never overlap.
     Int(i64),
-    Num(f64),
+    /// Integer literal outside the `i64` fast path. The canonical decimal text
+    /// (underscores stripped, ≤ 4,300 source digits by the lexer) is preserved
+    /// so the parser never truncates; the equation engine constructs the
+    /// arbitrary-precision value under the 16,384-bit resource ceiling.
+    BigInt(String),
+    /// Decimal or scientific-notation source literal (`0.1`, `1.5e3`).
+    /// Equation number literals are exact rationals (LANGUAGE §5.28), so the
+    /// canonical source text is preserved and lowered to an exact rational at
+    /// evaluation; ordinary (non-equation) floats remain IEEE f64.
+    Decimal(String),
     Bool(bool),
     /// A string literal in an equation — a symbolic variable name (§5.31).
     Str(String),

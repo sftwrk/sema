@@ -491,7 +491,7 @@ impl<'a> Lexer<'a> {
             let v: f64 = raw
                 .parse()
                 .map_err(|_| self.err(format!("invalid float literal '{raw}'"), start))?;
-            self.push(Tok::Float(v), start);
+            self.push(Tok::Float(v, raw), start);
         } else {
             if raw.len() > MAX_INTEGER_DECIMAL_DIGITS {
                 return Err(self.err(
@@ -691,7 +691,7 @@ mod tests {
     fn numbers_with_separators() {
         let toks = kinds("x = 100_000 + 604800.0\n");
         assert!(toks.contains(&Tok::Int(100_000)));
-        assert!(toks.contains(&Tok::Float(604800.0)));
+        assert!(toks.contains(&Tok::Float(604800.0, "604800.0".into())));
     }
 
     #[test]

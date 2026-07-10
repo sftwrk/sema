@@ -7,6 +7,7 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashSet};
 use std::fmt;
+use std::fmt::Write as _;
 use std::rc::Rc;
 
 use num_traits::Signed;
@@ -820,6 +821,32 @@ pub fn escape(value: &str) -> String {
         }
     }
     output
+}
+
+/// Append the JSON string escape of `value` to `output` without allocating.
+/// Clean inputs (the overwhelmingly common journal case) take one scan plus
+/// one `push_str`; only inputs containing escapable bytes walk char-by-char.
+pub fn escape_into(output: &mut String, value: &str) {
+    let clean = value
+        .bytes()
+        .all(|byte| byte >= 0x20 && byte != b'"' && byte != b'\\');
+    if clean {
+        output.push_str(value);
+        return;
+    }
+    for character in value.chars() {
+        match character {
+            '"' => output.push_str("\\\""),
+            '\\' => output.push_str("\\\\"),
+            '\n' => output.push_str("\\n"),
+            '\t' => output.push_str("\\t"),
+            '\r' => output.push_str("\\r"),
+            character if (character as u32) < 0x20 => {
+                let _ = write!(output, "\\u{:04x}", character as u32);
+            }
+            character => output.push(character),
+        }
+    }
 }
 
 pub fn float_to_json(value: f64) -> String {

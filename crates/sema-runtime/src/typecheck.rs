@@ -79,6 +79,11 @@ struct Registry {
     traits: std::collections::BTreeSet<String>,     // known trait names
     supertraits: BTreeMap<String, Vec<String>>,     // trait -> its supertraits
     conformances: BTreeMap<String, Vec<String>>,    // type -> traits it declares
+    /// Whether `math.<member>` native-signature checking applies at the point
+    /// currently being walked. Set per module by `check` (the module must
+    /// import `math` unaliased and keep the name unbound at top level);
+    /// suppressed per function body that locally rebinds `math`.
+    native_math: std::cell::Cell<bool>,
 }
 
 impl Registry {
@@ -115,6 +120,7 @@ pub fn check(modules: &[&Module]) -> Vec<Vec<Finding>> {
     modules
         .iter()
         .map(|m| {
+            reg.native_math.set(native_math_active(m));
             let mut out = Vec::new();
             for decl in &m.decls {
                 check_decl(decl, &reg, &mut out);
@@ -237,6 +243,7 @@ fn build_registry(modules: &[&Module]) -> Registry {
         traits,
         supertraits,
         conformances,
+        native_math: std::cell::Cell::new(false),
     }
 }
 
@@ -386,11 +393,11 @@ fn check_decl(decl: &Decl, reg: &Registry, out: &mut Vec<Finding>) {
                 out.push((f.span, e));
             }
             let ret = reg.fns.get(&f.name).map(|s| &s.ret);
-            check_block(&f.body, reg, ret, out);
+            check_fn_body(f, &f.body, reg, ret, out);
         }
         DeclKind::Circuit(c) => {
             let ret = reg.fns.get(&c.callable.name).map(|s| &s.ret);
-            check_block(&c.callable.body, reg, ret, out);
+            check_fn_body(&c.callable, &c.callable.body, reg, ret, out);
         }
         DeclKind::Struct(s) => check_block(&s.items, reg, None, out),
         DeclKind::Enum(e) => check_block(&e.items, reg, None, out),
@@ -399,6 +406,24 @@ fn check_decl(decl: &Decl, reg: &Registry, out: &mut Vec<Finding>) {
         DeclKind::Stmt(s) => check_stmt(s, reg, None, out),
         _ => {}
     }
+}
+
+/// Walk a function body with native `math.` checking suppressed while the
+/// body (or its parameters) locally rebinds the name — a rebound `math` is a
+/// plain value there, so member checks would false-positive.
+fn check_fn_body(
+    f: &FnDef,
+    body: &Block,
+    reg: &Registry,
+    ret: Option<&Base>,
+    out: &mut Vec<Finding>,
+) {
+    let active = reg.native_math.get();
+    if active && fn_binds_math(f) {
+        reg.native_math.set(false);
+    }
+    check_block(body, reg, ret, out);
+    reg.native_math.set(active);
 }
 
 fn check_block(block: &Block, reg: &Registry, ret: Option<&Base>, out: &mut Vec<Finding>) {
@@ -492,7 +517,7 @@ fn check_stmt(stmt: &Stmt, reg: &Registry, ret: Option<&Base>, out: &mut Vec<Fin
         | StmtKind::Check(e) => check_expr(e, reg, out),
         StmtKind::Def(f) => {
             if !(f.simulate || f.from.is_some() || f.sig_only) {
-                check_block(&f.body, reg, None, out);
+                check_fn_body(f, &f.body, reg, None, out);
             }
         }
         _ => {}
@@ -519,7 +544,19 @@ fn check_expr(e: &Expr, reg: &Registry, out: &mut Vec<Finding>) {
         ExprKind::Unary { expr, .. }
         | ExprKind::Try(expr)
         | ExprKind::ParallelComprehension(expr) => check_expr(expr, reg, out),
-        ExprKind::Attr { obj, .. } => check_expr(obj, reg, out),
+        ExprKind::Attr { obj, name } => {
+            // A `math.<member>` read (call or value position): an unknown
+            // member is certain to fail at runtime, so flag it here once —
+            // `check_call` only validates the shape of known members.
+            if reg.native_math.get() {
+                if let ExprKind::Name(ns) = &obj.kind {
+                    if ns == "math" && crate::native_registry::math_member(name).is_none() {
+                        out.push((e.span, unknown_math_member_message(name)));
+                    }
+                }
+            }
+            check_expr(obj, reg, out);
+        }
         ExprKind::Index { obj, index } => {
             check_expr(obj, reg, out);
             check_expr(index, reg, out);
@@ -553,6 +590,19 @@ fn check_expr(e: &Expr, reg: &Registry, out: &mut Vec<Finding>) {
 }
 
 fn check_call(func: &Expr, args: &CallArgs, reg: &Registry, out: &mut Vec<Finding>) {
+    if let ExprKind::Attr { obj, name } = &func.kind {
+        // Native-module member call (`math.sqrt(...)`): validated against the
+        // native signature registry. Unknown members were already flagged by
+        // the `Attr` arm of `check_expr`.
+        if reg.native_math.get() {
+            if let ExprKind::Name(ns) = &obj.kind {
+                if ns == "math" {
+                    check_native_math_call(func.span, name, args, out);
+                }
+            }
+        }
+        return;
+    }
     let ExprKind::Name(name) = &func.kind else {
         return;
     };
@@ -747,6 +797,246 @@ fn show(b: &Base) -> String {
     }
 }
 
+// ----------------------------------------------------------------------------
+// Native-module signature checking (§5.32; release contract §W3)
+//
+// `math.<member>` calls are validated against the declarative registry in
+// `native_registry.rs`: unknown members, wrong arity, rejected keywords,
+// constants called as functions, and literal arguments outside the declared
+// domain are all certain errors. The gate is conservative but scoped: checks
+// require an unaliased `import math` and an unshadowed top-level name in the
+// SAME module, and are suppressed only inside function bodies that locally
+// rebind `math` (see `check_fn_body`) — never for the whole project.
+// ----------------------------------------------------------------------------
+
+/// Whether native `math.` checking applies to this module.
+fn native_math_active(module: &Module) -> bool {
+    let mut imported = false;
+    for decl in &module.decls {
+        match &decl.kind {
+            DeclKind::Import {
+                module: path,
+                names,
+                alias,
+                ..
+            } => {
+                // `import x as math` / `from m import x [as math]` rebinds.
+                if alias.as_deref() == Some("math") {
+                    return false;
+                }
+                if let Some(names) = names {
+                    for (name, alias) in names {
+                        if alias.as_deref().unwrap_or(name) == "math" {
+                            return false;
+                        }
+                    }
+                }
+                if path.len() == 1 && path[0] == "math" && names.is_none() && alias.is_none() {
+                    imported = true;
+                }
+            }
+            // A top-level declaration named `math` shadows the module.
+            DeclKind::Def(f) if f.name == "math" => return false,
+            DeclKind::Agent(a) if a.callable.name == "math" => return false,
+            DeclKind::Circuit(c) if c.callable.name == "math" => return false,
+            DeclKind::Struct(s) if s.name == "math" => return false,
+            DeclKind::Enum(e) if e.name == "math" => return false,
+            DeclKind::Trait(t) if t.name == "math" => return false,
+            DeclKind::Model { name, .. } if name == "math" => return false,
+            // A module-level `math = ...` binding shadows it too.
+            DeclKind::Stmt(stmt) if stmt_binds_math(stmt) => return false,
+            _ => {}
+        }
+    }
+    imported
+}
+
+fn fn_binds_math(f: &FnDef) -> bool {
+    f.name == "math" || f.params.iter().any(|p| p.name == "math") || block_binds_math(&f.body)
+}
+
+fn block_binds_math(block: &Block) -> bool {
+    block.iter().any(stmt_binds_math)
+}
+
+fn stmt_binds_math(stmt: &Stmt) -> bool {
+    match &stmt.kind {
+        StmtKind::Assign { target, .. } => match target {
+            AssignTarget::Name(name) => name == "math",
+            AssignTarget::Tuple(patterns) => patterns.iter().any(pattern_binds_math),
+            AssignTarget::Expr(_) => false,
+        },
+        StmtKind::If { arms, else_ } => {
+            arms.iter().any(|(_, block)| block_binds_math(block))
+                || else_.as_ref().is_some_and(block_binds_math)
+        }
+        StmtKind::While { body, .. } | StmtKind::LoopUntil { body, .. } => block_binds_math(body),
+        StmtKind::For { pattern, body, .. } => {
+            pattern_binds_math(pattern) || block_binds_math(body)
+        }
+        StmtKind::Match { arms, .. } => arms.iter().any(|arm| {
+            pattern_binds_math(&arm.pattern) || block_binds_math(&arm.body)
+        }),
+        StmtKind::With { head, body } => {
+            let head_binds = match head {
+                WithHead::Bind { name, .. } => name.first().map(String::as_str) == Some("math"),
+                WithHead::Expr { as_, .. } => as_.as_deref() == Some("math"),
+                WithHead::Policy(_) => false,
+            };
+            head_binds || block_binds_math(body)
+        }
+        StmtKind::Expect {
+            head,
+            body,
+            excepts,
+        } => {
+            let head_binds = matches!(head, ExpectHead::Bind { name, .. } if name == "math");
+            head_binds
+                || block_binds_math(body)
+                || excepts.iter().any(|arm| {
+                    arm.as_.as_deref() == Some("math") || block_binds_math(&arm.body)
+                })
+        }
+        StmtKind::Def(f) => fn_binds_math(f),
+        StmtKind::Directive { body, .. } => body.as_ref().is_some_and(block_binds_math),
+        _ => false,
+    }
+}
+
+fn pattern_binds_math(pattern: &Pattern) -> bool {
+    match &pattern.kind {
+        PatternKind::Bind(name) => name == "math",
+        PatternKind::Ctor { args, fields, .. } => {
+            args.iter().any(pattern_binds_math)
+                || fields.iter().any(|(_, p)| pattern_binds_math(p))
+        }
+        PatternKind::Tuple(patterns) | PatternKind::Or(patterns) => {
+            patterns.iter().any(pattern_binds_math)
+        }
+        _ => false,
+    }
+}
+
+/// The fix-it message for an unknown `math.` member.
+fn unknown_math_member_message(attr: &str) -> String {
+    if let Some(row) = crate::native_registry::equation_member(attr) {
+        return format!(
+            "`{attr}` is an equation-block operator — use it inside `equation:` items, not as `math.{attr}` (signature: `{}`)",
+            row.signature()
+        );
+    }
+    match crate::native_registry::suggest_math_member(attr) {
+        Some(suggestion) => {
+            format!("`math` has no member `{attr}` — did you mean `math.{suggestion}`?")
+        }
+        None => format!("`math` has no member `{attr}`"),
+    }
+}
+
+/// Validate a call to a KNOWN `math.` member against its registry row.
+fn check_native_math_call(
+    span: sema_core::span::Span,
+    attr: &str,
+    args: &CallArgs,
+    out: &mut Vec<Finding>,
+) {
+    use crate::native_registry as registry;
+    let Some(row) = registry::math_member(attr) else {
+        return; // unknown members are reported by the Attr walker
+    };
+    if row.kind == registry::MemberKind::Constant {
+        out.push((
+            span,
+            format!("`math.{attr}` is a constant, not a function — drop the call parentheses"),
+        ));
+        return;
+    }
+    if !row.accepts_positional(args.args.len()) {
+        out.push((
+            span,
+            format!(
+                "`math.{attr}` expects {}, got {} — signature: `{}`",
+                row.arity_phrase(),
+                args.args.len(),
+                row.signature()
+            ),
+        ));
+    }
+    for (keyword, argument) in &args.kwargs {
+        if !row.accepts_keyword(keyword) {
+            let message = match row.keywords {
+                registry::KeywordPolicy::Rejected => {
+                    format!("`math.{attr}` does not accept keyword arguments")
+                }
+                registry::KeywordPolicy::Only(allowed) => format!(
+                    "`math.{attr}` accepts only the `{}` keyword, got `{keyword}`",
+                    allowed.join("`/`")
+                ),
+            };
+            out.push((argument.span, message));
+        }
+    }
+    for (index, argument) in args.args.iter().enumerate() {
+        let base = base_of_expr(argument);
+        if literal_outside_domain(row.param_domain(index), &base) {
+            out.push((
+                argument.span,
+                format!(
+                    "argument {} of `math.{attr}` expects {}, got `{}`",
+                    index + 1,
+                    domain_expectation(row.param_domain(index)),
+                    show(&base)
+                ),
+            ));
+        }
+    }
+}
+
+/// Whether a literal of evident base type cannot inhabit the declared domain.
+/// Sound: `Any` (unknown) never conflicts, and coercing domains accept what
+/// the runtime coerces.
+fn literal_outside_domain(domain: crate::native_registry::ArgDomain, base: &Base) -> bool {
+    use crate::native_registry::ArgDomain;
+    if matches!(base, Base::Any | Base::Named(_) | Base::Trait(_) | Base::TraitList(_)) {
+        return false;
+    }
+    match domain {
+        ArgDomain::Number | ArgDomain::NumberOrTensor => {
+            !matches!(base, Base::Int | Base::Rational | Base::Float)
+        }
+        // Exact rationals may canonicalize to integers, so only clearly
+        // non-integer literals are flagged.
+        ArgDomain::Int => !matches!(base, Base::Int | Base::Rational),
+        ArgDomain::TensorLike => !matches!(
+            base,
+            Base::Int | Base::Rational | Base::Float | Base::List | Base::Tuple
+        ),
+        ArgDomain::Shape => !matches!(
+            base,
+            Base::Int | Base::Rational | Base::List | Base::Tuple
+        ),
+        ArgDomain::NumericIterable => !matches!(base, Base::List | Base::Tuple),
+        // The runtime coerces any value to text at this boundary.
+        ArgDomain::Text => false,
+        ArgDomain::Any => false,
+    }
+}
+
+/// Human wording for a domain in argument-mismatch messages.
+fn domain_expectation(domain: crate::native_registry::ArgDomain) -> &'static str {
+    use crate::native_registry::ArgDomain;
+    match domain {
+        ArgDomain::Number => "a number",
+        ArgDomain::NumberOrTensor => "a number or tensor",
+        ArgDomain::Int => "`int`",
+        ArgDomain::TensorLike => "a tensor, numeric list, or number",
+        ArgDomain::Shape => "an exact int or list of ints",
+        ArgDomain::NumericIterable => "an iterable of numbers",
+        ArgDomain::Text => "`str`",
+        ArgDomain::Any => "any value",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -812,5 +1102,58 @@ mod tests {
                 "missing {expected:?} in {findings:?}"
             );
         }
+    }
+
+    #[test]
+    fn native_math_calls_are_checked_against_the_registry() {
+        let findings = messages(
+            "import math\n\ndef main() -> any !{}:\n    a = math.tna(1.0)\n    b = math.atan2(1.0)\n    c = math.sqrt(4.0, precision=8)\n    d = math.pi()\n    e = math.factorial(\"five\")\n    return a\n",
+        );
+        for expected in [
+            "`math` has no member `tna` — did you mean `math.tan`?",
+            "`math.atan2` expects exactly two arguments, got 1 — signature: `math.atan2(y, x) -> float | Tensor`",
+            "`math.sqrt` does not accept keyword arguments",
+            "`math.pi` is a constant, not a function",
+            "argument 1 of `math.factorial` expects `int`, got `str`",
+        ] {
+            assert!(
+                findings.iter().any(|message| message.contains(expected)),
+                "missing {expected:?} in {findings:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn native_math_checking_is_conservative() {
+        // No `import math` -> the member checks stay silent.
+        assert!(messages("def main() -> any !{}:\n    return math.tna(1.0)\n").is_empty());
+        // A rebound `math` local suppresses checks in that function only.
+        assert!(messages(
+            "import math\n\ndef main() -> any !{}:\n    math = 3\n    return math.tna(1.0)\n"
+        )
+        .is_empty());
+        // ... while a sibling function in the same module keeps its checks.
+        let sibling = messages(
+            "import math\n\ndef rebinding() -> any !{}:\n    math = 3\n    return math\n\ndef main() -> any !{}:\n    return math.tna(1.0)\n",
+        );
+        assert!(
+            sibling.iter().any(|m| m.contains("`math` has no member `tna`")),
+            "{sibling:?}"
+        );
+        // Valid calls, constant reads, and variadic/optional arities pass.
+        assert!(messages(
+            "import math\n\ndef main() -> any !{}:\n    a = math.sqrt(2.0)\n    b = math.atan2(1.0, 2.0)\n    c = math.log(8.0, 2.0)\n    d = math.gcd(12, 18, 30)\n    e = math.perm(5)\n    f = math.sum([1, 2], start=3)\n    g = math.pi\n    return math.mean([1.0, g, a, b, c, d, e, f])\n"
+        )
+        .is_empty());
+        // Equation-only operators get a targeted fix-it.
+        let equation = messages(
+            "import math\n\ndef main() -> any !{}:\n    return math.jacobian([1.0])\n",
+        );
+        assert!(
+            equation
+                .iter()
+                .any(|message| message.contains("equation-block operator")),
+            "{equation:?}"
+        );
     }
 }

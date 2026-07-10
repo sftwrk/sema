@@ -10,6 +10,7 @@ use std::rc::Rc;
 use num_bigint::BigInt;
 use num_rational::BigRational;
 use num_traits::{FromPrimitive, One, Signed, ToPrimitive, Zero};
+use sema_core::ast::BinOp;
 use sema_core::span::Span;
 
 use crate::dict::{DictKey, DictVal};
@@ -40,10 +41,32 @@ pub fn is_stdlib_module(name: &str) -> bool {
     STDLIB_MODULES.contains(&name)
 }
 
+/// Exact rational constructor spellings (§3.1): free builtins that build the
+/// public `QQ` value. Drives the `call_builtin` dispatch arm and is mirrored
+/// row-for-row by `native_registry`.
+pub(crate) const RATIONAL_CONSTRUCTOR_NAMES: &[&str] = &["QQ", "Rational", "rational"];
+
+/// Tensor/embedding builtins also reachable through the `math.` namespace
+/// (§5.32): `math.zeros(...)` forwards to the free builtin of the same name.
+pub(crate) const MATH_TENSOR_FORWARD_NAMES: &[&str] = &[
+    "matmul", "zeros", "ones", "eye", "arange", "tensor", "dot", "mean", "sum",
+];
+
+/// `math.` namespace constants (§5.32), resolved at attribute time — reading
+/// `math.pi` yields the float directly, so constants never enter call dispatch.
+pub(crate) const MATH_CONSTANTS: &[(&str, f64)] = &[
+    ("pi", std::f64::consts::PI),
+    ("e", std::f64::consts::E),
+    ("tau", std::f64::consts::TAU),
+    ("inf", f64::INFINITY),
+    ("nan", f64::NAN),
+];
+
 /// Curated free builtins.
 const BUILTINS: &[&str] = &[
     "len",
     "abs",
+    "divmod",
     "min",
     "max",
     "max_abs",
@@ -223,6 +246,33 @@ pub fn call_builtin(
             ),
             None => interp.err_at(ctx, span, "TypeError", "abs expects one argument"),
         },
+        "divmod" => {
+            if args.len() != 2 || !kwargs.is_empty() {
+                return interp.err_at(
+                    ctx,
+                    span,
+                    "TypeError",
+                    &format!("divmod expects exactly two positional numbers ({} given)", args.len()),
+                );
+            }
+            let (numerator, denominator) = (args[0].clone(), args[1].clone());
+            if !numerator.is_numeric_scalar() || !denominator.is_numeric_scalar() {
+                return interp.err_at(
+                    ctx,
+                    span,
+                    "TypeError",
+                    &format!(
+                        "divmod expects numbers, got {} and {}",
+                        numerator.type_name(),
+                        denominator.type_name()
+                    ),
+                );
+            }
+            let quotient =
+                interp.binary_values(ctx, BinOp::FloorDiv, numerator.clone(), denominator.clone(), span)?;
+            let remainder = interp.binary_values(ctx, BinOp::Mod, numerator, denominator, span)?;
+            Ok(Value::Tuple(std::rc::Rc::new(vec![quotient, remainder])))
+        }
         "min" => min_max(interp, ctx, &args, span, false),
         "max" => min_max(interp, ctx, &args, span, true),
         "max_abs" => max_abs_values(interp, ctx, &args, &kwargs, span),
@@ -747,7 +797,7 @@ pub fn call_builtin(
             Ok(value) => Ok(value),
             Err(error) => interp.err_at(ctx, span, "ValueError", &error),
         },
-        "QQ" | "Rational" | "rational" => {
+        name if RATIONAL_CONSTRUCTOR_NAMES.contains(&name) => {
             if !kwargs.is_empty() || !matches!(args.len(), 1 | 2) {
                 return interp.err_at(
                     ctx,
@@ -1189,11 +1239,12 @@ pub(crate) fn call_namespaced(
                     &format!("math.{func} expects a number or tensor"),
                 );
             }
-            match func {
-                "matmul" | "zeros" | "ones" | "eye" | "arange" | "tensor" | "dot" | "mean"
-                | "sum" => call_builtin(interp, ctx, func, args, kwargs, span),
-                _ => interp.err_at(ctx, span, "NameError", &format!("unknown math.{func}")),
+            if MATH_TENSOR_FORWARD_NAMES.contains(&func) {
+                return call_builtin(interp, ctx, func, args, kwargs, span);
             }
+            // `math.pi()` never reaches here: constants resolve to their value
+            // at attribute time (calls.rs), so the call fails as "not callable".
+            interp.err_at(ctx, span, "NameError", &format!("unknown math.{func}"))
         }
         // Native long-stream processing with compaction (§5.37).
         ("stream", op) => interp.stream_op(ctx, op, args, kwargs, span),
@@ -2465,62 +2516,86 @@ fn checked_tensor_elements(
     }
 }
 
+/// Unary elementwise kernels by public spelling — the authoritative runtime
+/// dispatch table for `math.<name>(x)` (§5.32). `native_registry` mirrors every
+/// spelling here; the registry consistency tests enforce both directions, so a
+/// new entry must land in BOTH tables (the test fails loudly otherwise).
+pub(crate) const UNARY_MATH_KERNELS: &[(&str, fn(f64) -> f64)] = &[
+    ("cos", f64::cos),
+    ("sin", f64::sin),
+    ("tan", f64::tan),
+    ("acos", f64::acos),
+    ("asin", f64::asin),
+    ("atan", f64::atan),
+    ("cosh", f64::cosh),
+    ("sinh", f64::sinh),
+    ("tanh", f64::tanh),
+    ("acosh", f64::acosh),
+    ("asinh", f64::asinh),
+    ("atanh", f64::atanh),
+    ("exp", f64::exp),
+    ("exp2", f64::exp2),
+    ("expm1", f64::exp_m1),
+    ("ln", f64::ln),
+    ("log", f64::ln),
+    ("log2", f64::log2),
+    ("log10", f64::log10),
+    ("log1p", f64::ln_1p),
+    ("sqrt", f64::sqrt),
+    ("cbrt", f64::cbrt),
+    ("abs", f64::abs),
+    ("fabs", f64::abs),
+    ("fract", f64::fract),
+    ("degrees", f64::to_degrees),
+    ("rad2deg", f64::to_degrees),
+    ("radians", f64::to_radians),
+    ("deg2rad", f64::to_radians),
+    ("recip", f64::recip),
+    ("sign", f64::signum),
+    ("sgn", f64::signum),
+    ("erf", libm::erf),
+    ("erfc", libm::erfc),
+    ("gamma", libm::tgamma),
+    ("lgamma", libm::lgamma),
+];
+
 /// Rust std elementwise math functions by name.
 fn math_fn(name: &str) -> Option<fn(f64) -> f64> {
-    Some(match name {
-        "cos" => f64::cos,
-        "sin" => f64::sin,
-        "tan" => f64::tan,
-        "acos" => f64::acos,
-        "asin" => f64::asin,
-        "atan" => f64::atan,
-        "cosh" => f64::cosh,
-        "sinh" => f64::sinh,
-        "tanh" => f64::tanh,
-        "acosh" => f64::acosh,
-        "asinh" => f64::asinh,
-        "atanh" => f64::atanh,
-        "exp" => f64::exp,
-        "exp2" => f64::exp2,
-        "expm1" => f64::exp_m1,
-        "ln" | "log" => f64::ln,
-        "log2" => f64::log2,
-        "log10" => f64::log10,
-        "log1p" => f64::ln_1p,
-        "sqrt" => f64::sqrt,
-        "cbrt" => f64::cbrt,
-        "abs" | "fabs" => f64::abs,
-        "fract" => f64::fract,
-        "degrees" | "rad2deg" => f64::to_degrees,
-        "radians" | "deg2rad" => f64::to_radians,
-        "recip" => f64::recip,
-        "sign" | "sgn" => f64::signum,
-        "erf" => libm::erf,
-        "erfc" => libm::erfc,
-        "gamma" => libm::tgamma,
-        "lgamma" => libm::lgamma,
-        _ => return None,
-    })
+    UNARY_MATH_KERNELS
+        .iter()
+        .find(|(spelling, _)| *spelling == name)
+        .map(|(_, kernel)| *kernel)
 }
+
+/// Binary scientific kernels by public spelling (scalar broadcast; identical
+/// tensor shapes otherwise). The dispatcher owns domain checks. `log` also
+/// appears in the unary table: one argument is `ln`, two are `log(x, base)`.
+pub(crate) const BINARY_MATH_KERNELS: &[(&str, fn(f64, f64) -> f64)] = &[
+    ("atan2", f64::atan2),
+    ("hypot", f64::hypot),
+    ("copysign", f64::copysign),
+    ("pow", f64::powf),
+    ("fmod", libm::fmod),
+    ("remainder", libm::remainder),
+    ("nextafter", libm::nextafter),
+    ("log", f64::log),
+];
 
 /// Binary scientific functions use scalar broadcast and otherwise require
 /// identical tensor shapes. The dispatcher owns domain checks.
 fn math_binary_fn(name: &str) -> Option<fn(f64, f64) -> f64> {
-    Some(match name {
-        "atan2" => f64::atan2,
-        "hypot" => f64::hypot,
-        "copysign" => f64::copysign,
-        "pow" => f64::powf,
-        "fmod" => libm::fmod,
-        "remainder" => libm::remainder,
-        "nextafter" => libm::nextafter,
-        "log" => f64::log,
-        _ => return None,
-    })
+    BINARY_MATH_KERNELS
+        .iter()
+        .find(|(spelling, _)| *spelling == name)
+        .map(|(_, kernel)| *kernel)
 }
 
+/// Scalar-exact integer rounding family (`math.floor(x)` returns a checked
+/// integer for scalar input and an elementwise f64 tensor for tensor input).
+pub(crate) const INTEGER_ROUND_NAMES: &[&str] = &["floor", "ceil", "trunc", "round"];
+
 fn is_integer_round_fn(name: &str) -> bool {
-    matches!(name, "floor" | "ceil" | "trunc" | "round")
+    INTEGER_ROUND_NAMES.contains(&name)
 }
 
 fn call_integer_round(
@@ -2822,11 +2897,13 @@ fn binary_math_domain_error<T>(
     )
 }
 
+/// Checked-i64 integer family (`math.factorial(n)`, …): loud domain/overflow
+/// failures, never silent wraparound.
+pub(crate) const INTEGER_MATH_NAMES: &[&str] =
+    &["factorial", "comb", "perm", "gcd", "lcm", "isqrt"];
+
 fn is_integer_math_fn(name: &str) -> bool {
-    matches!(
-        name,
-        "factorial" | "comb" | "perm" | "gcd" | "lcm" | "isqrt"
-    )
+    INTEGER_MATH_NAMES.contains(&name)
 }
 
 fn call_integer_math(

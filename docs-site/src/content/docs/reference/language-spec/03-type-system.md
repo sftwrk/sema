@@ -19,22 +19,28 @@ combinators, or by `?`/`unwrap` (§5.20), not by identity tests. Static typing t
 with local inference; the Codon divergence list applies (no monkey-patching, no dynamic
 member addition).
 
-**Numerics.** Arithmetic on the default `int`/`float` is checked: overflow is a typed
-`OverflowError`, never a silent wrap (§5.40), and division/modulo by zero and math-domain
-errors raise (`DivisionByZero`, `ValueError`) instead of returning `NaN`/`inf`. Conversions
-are explicit constructor calls; there is no implicit widening between the integer and float
-families. `/` is true division, `//` is floor division (toward negative infinity), and `%`
-uses the divisor's sign, so for every nonzero integer `b`,
-`a == (a // b) * b + (a % b)` as in Python.
+**Numerics.** The default `int`/`Int`/`ZZ` domain is a signed arbitrary-precision integer
+with an `i64` fast representation and automatic promotion. Exact work is governed by a
+16,384-bit resource ceiling; exceeding it is `ResourceLimit`, not machine overflow or a
+silent wrap. Source literals admit at most 4,300 decimal digits, while the tagged wire path
+admits the derived 4,933 digits needed to round-trip every runtime value. Integer
+`+`/`-`/`*`/powers/shifts/bitwise operations remain exact. Integer `/` computes the exact
+rational quotient before one checked rounding to finite `f64`; `//` is floor division (toward negative infinity)
+and `%` uses the divisor's sign, so for every nonzero integer `b`,
+`a == (a // b) * b + (a % b)` as in Python. Division/modulo by zero, non-real powers, and
+non-finite results raise typed errors rather than returning `NaN`/`inf`. Mixed finite
+integer/float comparisons use exact binary-rational comparison instead of rounding the
+integer through `f64`; conversions and fixed-width narrowing remain explicit constructors.
 
 **Width casts round through the real format**, so a sized type is observable, not cosmetic:
 - Floats: `f32(x)`, `f16(x)`, `bf16(x)`, `f8(x)` round `x` through IEEE binary32 / binary16 /
   bfloat16 / FP8-E4M3 respectively — `f16(0.1) != 0.1`, `f8(1000.0) == 448.0` (saturates),
   `bf16` keeps f32's range but 7 mantissa bits. This is the quantization behavior ML code
   needs, native.
-- Integers: `i8(x)`, `i16(x)`, `i32(x)`, `u8(x)`, `u16(x)`, `u32(x)` are explicit narrowing
+- Integers: `i8(x)`, `i16(x)`, `i32(x)`, `i64(x)`, `u8(x)`, `u16(x)`, `u32(x)`, and `u64(x)` are explicit narrowing
   conversions with two's-complement wrap (like a systems `as iN`): `i8(200) == -56`,
-  `u8(300) == 44`. `int`/`i64`/`u64` are the full-width forms.
+  `u8(300) == 44`. `int`/`Int`/`ZZ` construct the arbitrary-precision domain; fixed-width
+  annotations are not yet retained as distinct runtime value types.
 
 **String methods** (a `str.method()` surface): `upper`/`lower`/`strip`/`lstrip`/`rstrip`,
 `split`/`join`/`replace`, `startswith`/`endswith`/`contains`, `find`/`rfind` (char index or

@@ -1089,8 +1089,13 @@ impl Interp {
                 }
             }
             // The active durable patch ids (`code.patches()` — inspection).
-            "patches" => match self.active_patch_ids() {
-                Ok(ids) => Ok(Value::list(ids.into_iter().map(Value::str).collect())),
+            "patches" => match self.active_patches() {
+                Ok(patches) => Ok(Value::list(
+                    patches
+                        .into_iter()
+                        .map(|patch| Value::str(patch.id))
+                        .collect(),
+                )),
                 Err(error) => {
                     self.err_at(ctx, span, "CodeError", &format!("code.patches: {error}"))
                 }

@@ -39,6 +39,29 @@ fn env_python() -> PathBuf {
     env_dir().join("bin/python3")
 }
 
+/// Create `.sema` (and nested dirs) with owner-only permissions. The runtime
+/// fails closed on a group/other-accessible `.sema` (journal `secure_directory`
+/// verifies mode 0o700 and never chmods over it), so the package manager must
+/// never create the state directory wider than the runtime would.
+fn create_private_dir_all(path: &Path) -> Result<(), String> {
+    let mut cur = PathBuf::new();
+    for comp in path.components() {
+        cur.push(comp);
+        let mut b = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            b.mode(0o700);
+        }
+        match b.create(&cur) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(format!("create {}: {e}", cur.display())),
+        }
+    }
+    Ok(())
+}
+
 /// Create the project-local env if missing. Prefers `uv venv` (fast), falls back
 /// to the stdlib `venv`.
 fn ensure_env() -> Result<PathBuf, String> {
@@ -46,7 +69,7 @@ fn ensure_env() -> Result<PathBuf, String> {
     if py.exists() {
         return Ok(py);
     }
-    std::fs::create_dir_all(".sema").map_err(|e| e.to_string())?;
+    create_private_dir_all(Path::new(".sema"))?;
     let ok = if let Some(uv) = uv() {
         Command::new(uv)
             .args(["venv", &env_dir().to_string_lossy()])
@@ -157,40 +180,129 @@ fn pip_install(py: &Path, pkgs: &[String]) -> bool {
     }
 }
 
+/// Hard bounds on a native-package install (bounded execution, §W7): a package
+/// copy may not exceed the byte budget (`SEMA_PKG_MAX_BYTES` overrides the
+/// 64 MiB default), the entry count, or the directory depth — and it fails
+/// closed, never leaving a partial install behind.
+const PKG_MAX_BYTES_DEFAULT: u64 = 64 * 1024 * 1024;
+const PKG_MAX_ENTRIES: u64 = 4096;
+const PKG_MAX_DEPTH: u32 = 32;
+
+fn pkg_max_bytes() -> u64 {
+    std::env::var("SEMA_PKG_MAX_BYTES")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(PKG_MAX_BYTES_DEFAULT)
+}
+
+/// A package name becomes the install directory under `.sema/packages/`, so it
+/// MUST be a single plain path component. Anything else (`../x`, `a/b`, an
+/// absolute path, empty) is a path-escape attempt and fails closed — note
+/// `Path::join` with an absolute right-hand side *replaces* the base entirely.
+fn validate_pkg_name(name: &str) -> Result<(), String> {
+    let ok = !name.is_empty()
+        && name.len() <= 100
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    if ok {
+        Ok(())
+    } else {
+        Err(format!(
+            "invalid package name '{name}': must be 1-100 chars of [A-Za-z0-9_-] (a single path component)"
+        ))
+    }
+}
+
+/// Remaining copy allowance; decremented as the package tree is walked.
+struct CopyBudget {
+    bytes_left: u64,
+    entries_left: u64,
+}
+
 /// Install a Sema-native package (a dir with `sema-pkg.toml` + `src/*.sema`) from
 /// a local path or a `git+<url>` source into `.sema/packages/<name>` (§5.46).
 fn add_sema_package(src: &str) -> Result<String, String> {
-    std::fs::create_dir_all(".sema/packages").map_err(|e| e.to_string())?;
-    // Materialize the source into a temp/dest we can read the manifest from.
+    create_private_dir_all(Path::new(".sema/packages"))?;
+    // Materialize the source into a dir we can read the manifest from.
+    let clone = PathBuf::from(".sema/packages/.staging");
     let staged: PathBuf = if let Some(url) = src.strip_prefix("git+") {
-        let tmp = PathBuf::from(".sema/packages/.staging");
-        let _ = std::fs::remove_dir_all(&tmp);
+        let _ = std::fs::remove_dir_all(&clone);
         let ok = Command::new("git")
-            .args(["clone", "--depth", "1", url, &tmp.to_string_lossy()])
+            .args(["clone", "--depth", "1", url, &clone.to_string_lossy()])
             .status()
             .map(|s| s.success())
             .unwrap_or(false);
         if !ok {
             return Err(format!("git clone {url} failed"));
         }
-        tmp
+        clone.clone()
     } else {
         PathBuf::from(src)
     };
-    let manifest = staged.join("sema-pkg.toml");
-    let text = std::fs::read_to_string(&manifest).map_err(|_| {
-        format!(
-            "not a Sema package (no sema-pkg.toml in {})",
-            staged.display()
-        )
-    })?;
-    let name = toml_value(&text, "name").ok_or("sema-pkg.toml missing name")?;
-    let dest = PathBuf::from(".sema/packages").join(&name);
-    let _ = std::fs::remove_dir_all(&dest);
-    copy_dir(&staged, &dest).map_err(|e| e.to_string())?;
-    if staged.ends_with(".staging") {
-        let _ = std::fs::remove_dir_all(&staged);
+    let result = install_staged(&staged);
+    if staged == clone {
+        let _ = std::fs::remove_dir_all(&clone);
     }
+    result
+}
+
+/// Validate and copy a materialized package source into `.sema/packages/<name>`.
+/// The bounded copy lands in a stage directory first and only then replaces the
+/// destination, so a failed or oversized install never destroys a previously
+/// installed version (upgrade keeps working state; rollback is re-adding the
+/// old source).
+fn install_staged(staged: &Path) -> Result<String, String> {
+    let manifest = staged.join("sema-pkg.toml");
+    let text = match std::fs::read_to_string(&manifest) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Err(format!(
+                "not a Sema package (no sema-pkg.toml in {})",
+                staged.display()
+            ))
+        }
+        Err(e) => {
+            return Err(format!(
+                "unreadable sema-pkg.toml in {}: {e}",
+                staged.display()
+            ))
+        }
+    };
+    let name = toml_value(&text, "name").ok_or("sema-pkg.toml missing name")?;
+    validate_pkg_name(&name)?;
+    let stage = PathBuf::from(".sema/packages").join(format!(".stage-{name}"));
+    let _ = std::fs::remove_dir_all(&stage);
+    let mut budget = CopyBudget {
+        bytes_left: pkg_max_bytes(),
+        entries_left: PKG_MAX_ENTRIES,
+    };
+    if let Err(e) = copy_dir_bounded(staged, &stage, 0, &mut budget) {
+        // Fail closed: no partial install, and the previous version stays.
+        let _ = std::fs::remove_dir_all(&stage);
+        return Err(e);
+    }
+    // Swap with a same-directory backup rename so even a failed final rename
+    // cannot lose the previously installed version: dest → .old, stage → dest,
+    // drop .old; on failure the backup is renamed back.
+    let dest = PathBuf::from(".sema/packages").join(&name);
+    let backup = PathBuf::from(".sema/packages").join(format!(".old-{name}"));
+    let _ = std::fs::remove_dir_all(&backup);
+    let had_previous = dest.exists();
+    if had_previous {
+        if let Err(e) = std::fs::rename(&dest, &backup) {
+            let _ = std::fs::remove_dir_all(&stage);
+            return Err(format!("install {}: cannot set aside the previous version: {e}", dest.display()));
+        }
+    }
+    if let Err(e) = std::fs::rename(&stage, &dest) {
+        let _ = std::fs::remove_dir_all(&stage);
+        if had_previous {
+            let _ = std::fs::rename(&backup, &dest);
+        }
+        return Err(format!("install {}: {e}", dest.display()));
+    }
+    let _ = std::fs::remove_dir_all(&backup);
     Ok(name)
 }
 
@@ -207,19 +319,70 @@ fn toml_value(text: &str, key: &str) -> Option<String> {
     None
 }
 
-fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
-    std::fs::create_dir_all(to)?;
-    for entry in std::fs::read_dir(from)? {
-        let e = entry?;
+/// Depth-, entry-, and byte-bounded recursive copy. Symlinks are REJECTED, not
+/// dereferenced — following one would let a package smuggle content from
+/// outside its source tree into the install (the loader likewise forbids
+/// installed-package symlinks). Anything that is neither a regular file nor a
+/// directory (device, socket, fifo — an unbounded read risk) is a typed error.
+fn copy_dir_bounded(
+    from: &Path,
+    to: &Path,
+    depth: u32,
+    budget: &mut CopyBudget,
+) -> Result<(), String> {
+    if depth > PKG_MAX_DEPTH {
+        return Err(format!(
+            "package tree exceeds the {PKG_MAX_DEPTH}-level depth bound at {}",
+            from.display()
+        ));
+    }
+    std::fs::create_dir_all(to).map_err(|e| format!("create {}: {e}", to.display()))?;
+    let entries = std::fs::read_dir(from).map_err(|e| format!("read {}: {e}", from.display()))?;
+    for entry in entries {
+        let e = entry.map_err(|e| e.to_string())?;
         let name = e.file_name();
         if name == ".git" {
             continue;
         }
+        if budget.entries_left == 0 {
+            return Err(format!(
+                "package exceeds the {PKG_MAX_ENTRIES}-entry install bound"
+            ));
+        }
+        budget.entries_left -= 1;
         let (s, d) = (e.path(), to.join(&name));
-        if e.file_type()?.is_dir() {
-            copy_dir(&s, &d)?;
+        // `DirEntry::file_type` does NOT follow symlinks, so the check is on
+        // the entry itself, before any dereference.
+        let ft = e
+            .file_type()
+            .map_err(|e| format!("stat {}: {e}", s.display()))?;
+        if ft.is_symlink() {
+            return Err(format!(
+                "symlink at {} is forbidden in a package install",
+                s.display()
+            ));
+        }
+        if ft.is_dir() {
+            copy_dir_bounded(&s, &d, depth + 1, budget)?;
+        } else if ft.is_file() {
+            let len = e
+                .metadata()
+                .map_err(|e| format!("stat {}: {e}", s.display()))?
+                .len();
+            if len > budget.bytes_left {
+                return Err(format!(
+                    "package exceeds the {}-byte install budget at {} ({len} bytes; set SEMA_PKG_MAX_BYTES to raise it)",
+                    pkg_max_bytes(),
+                    s.display()
+                ));
+            }
+            budget.bytes_left -= len;
+            std::fs::copy(&s, &d).map_err(|e| format!("copy {}: {e}", s.display()))?;
         } else {
-            std::fs::copy(&s, &d)?;
+            return Err(format!(
+                "unsupported entry type at {} (only regular files and directories install)",
+                s.display()
+            ));
         }
     }
     Ok(())
@@ -302,38 +465,69 @@ pub fn cmd_remove(args: &[String]) -> ExitCode {
         eprintln!("usage: sema remove <package>...");
         return ExitCode::from(2);
     }
-    let py = env_python();
-    if !py.exists() {
-        eprintln!("sema remove: no .sema/venv");
-        return ExitCode::FAILURE;
+    // Route native Sema packages (an installed dir or a `sema:<name>` manifest
+    // entry) vs Python packages. Names are validated BEFORE any filesystem
+    // probe so `sema remove ../x` can never reach outside `.sema/packages/`.
+    let manifest = std::fs::read_to_string(".sema/packages.txt").unwrap_or_default();
+    let (native, py_pkgs): (Vec<String>, Vec<String>) = pkgs.into_iter().partition(|p| {
+        validate_pkg_name(p).is_ok()
+            && (Path::new(".sema/packages").join(p).is_dir()
+                || manifest.lines().any(|l| l == format!("sema:{p}")))
+    });
+    let mut failed = false;
+    for name in &native {
+        let dir = Path::new(".sema/packages").join(name);
+        if dir.is_dir() {
+            if let Err(e) = std::fs::remove_dir_all(&dir) {
+                eprintln!("sema remove: {}: {e}", dir.display());
+                failed = true;
+                continue;
+            }
+        }
+        manifest_remove(&[format!("sema:{name}")]);
+        println!("[sema] removed Sema package '{name}'");
     }
-    let ok = if let Some(uv) = uv() {
-        let mut a = vec![
-            "pip".to_string(),
-            "uninstall".to_string(),
-            "--python".to_string(),
-            py.to_string_lossy().to_string(),
-        ];
-        a.extend(pkgs.iter().cloned());
-        Command::new(uv)
-            .args(&a)
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false)
-    } else {
-        Command::new(&py)
-            .args(["-m", "pip", "uninstall", "-y"])
-            .args(&pkgs)
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false)
-    };
-    manifest_remove(&pkgs);
-    if ok {
-        println!("[sema] removed {}", pkgs.join(", "));
-        ExitCode::SUCCESS
-    } else {
+    if !py_pkgs.is_empty() {
+        let py = env_python();
+        if !py.exists() {
+            eprintln!(
+                "sema remove: {}: not installed (no .sema/venv and no .sema/packages entry)",
+                py_pkgs.join(", ")
+            );
+            return ExitCode::FAILURE;
+        }
+        let ok = if let Some(uv) = uv() {
+            let mut a = vec![
+                "pip".to_string(),
+                "uninstall".to_string(),
+                "--python".to_string(),
+                py.to_string_lossy().to_string(),
+            ];
+            a.extend(py_pkgs.iter().cloned());
+            Command::new(uv)
+                .args(&a)
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false)
+        } else {
+            Command::new(&py)
+                .args(["-m", "pip", "uninstall", "-y"])
+                .args(&py_pkgs)
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false)
+        };
+        manifest_remove(&py_pkgs);
+        if ok {
+            println!("[sema] removed {}", py_pkgs.join(", "));
+        } else {
+            failed = true;
+        }
+    }
+    if failed {
         ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
     }
 }
 

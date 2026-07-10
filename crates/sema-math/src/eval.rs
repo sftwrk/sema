@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use num_bigint::BigInt;
 use num_rational::BigRational;
-use num_traits::{Signed, ToPrimitive, Zero};
+use num_traits::{One, Signed, ToPrimitive, Zero};
 use sema_core::math_ast::*;
 
 use crate::matrix::*;
@@ -154,7 +154,13 @@ impl EvalCtx {
     pub fn eval(&mut self, e: &MathExpr) -> R<MathValue> {
         match &e.kind {
             MathKind::Int(i) => Ok(MathValue::Int(*i)),
-            MathKind::Num(n) => Ok(MathValue::Num(*n)),
+            // Oversized integer and decimal literals lower exactly: the only
+            // text→number constructors for equations live in `value.rs` and
+            // enforce the shared digit/bit ceilings (§5.28).
+            MathKind::BigInt(text) => Ok(MathValue::exact(BigRational::from_integer(
+                exact_integer_literal(text)?,
+            ))),
+            MathKind::Decimal(text) => Ok(MathValue::exact(exact_decimal_literal(text)?)),
             MathKind::Bool(b) => Ok(MathValue::Bool(*b)),
             // A string literal in an equation is a symbolic variable (§5.31).
             MathKind::Str(s) => Ok(MathValue::Sym(Rc::new(crate::symbolic::Sym::var(s)))),
@@ -238,13 +244,22 @@ impl EvalCtx {
                         msg: "factorial of a negative".into(),
                     });
                 }
-                let mut acc: i64 = 1;
+                // Exact arbitrary-precision factorial. The per-step bit check
+                // bounds the loop: growth is monotone, so at most ~1,754
+                // multiplications fit under the 16,384-bit ceiling.
+                let mut acc = BigInt::one();
                 for k in 2..=n {
-                    acc = acc.checked_mul(k).ok_or(MathError::DomainError {
-                        msg: "factorial overflow".into(),
-                    })?;
+                    acc *= k;
+                    if acc.bits() > crate::symbolic::MAX_EXACT_SCALAR_BITS {
+                        return Err(MathError::ResourceLimit {
+                            msg: format!(
+                                "factorial({n}) requires more than the {}-bit exact-integer ceiling",
+                                crate::symbolic::MAX_EXACT_SCALAR_BITS
+                            ),
+                        });
+                    }
                 }
-                Ok(MathValue::Int(acc))
+                Ok(MathValue::exact(BigRational::from_integer(acc)))
             }
             MathKind::SetBuilder { binder, pred } => {
                 let domain = self.eval_domain(&binder.domain)?;
@@ -267,8 +282,26 @@ impl EvalCtx {
         items.iter().map(|e| self.eval(e)).collect()
     }
 
-    fn eval_int(&mut self, e: &MathExpr) -> R<i64> {
-        self.eval(e)?
+    /// Evaluate to an `i64` index/range bound. Exact-lane values must be
+    /// integers that fit `i64` (typed errors otherwise — a 2^100 index must
+    /// never truncate through f64); floats keep their historical truncating
+    /// conversion in the approximate lane.
+    pub(crate) fn eval_int(&mut self, e: &MathExpr) -> R<i64> {
+        let value = self.eval(e)?;
+        if let Some(exact) = value.exact_rational() {
+            if !exact.denom().is_one() {
+                return Err(MathError::DomainError {
+                    msg: format!("expected an integer, got exact rational {}", value.display()),
+                });
+            }
+            return exact
+                .numer()
+                .to_i64()
+                .ok_or_else(|| MathError::ResourceLimit {
+                    msg: "exact integer exceeds the i64 index/range domain".into(),
+                });
+        }
+        value
             .as_f64()
             .map(|n| n as i64)
             .ok_or(MathError::ShapeError {
@@ -315,7 +348,14 @@ impl EvalCtx {
             MathUnary::Neg => {
                 let v = self.eval(e)?;
                 match v {
-                    MathValue::Int(i) => Ok(MathValue::Int(-i)),
+                    // `-i64::MIN` promotes exactly instead of wrapping.
+                    MathValue::Int(i) => Ok(i
+                        .checked_neg()
+                        .map(MathValue::Int)
+                        .unwrap_or_else(|| {
+                            MathValue::exact(-BigRational::from_integer(BigInt::from(i)))
+                        })),
+                    MathValue::Exact(q) => Ok(MathValue::exact(-q)),
                     MathValue::Vector(xs) => Ok(MathValue::Vector(xs.iter().map(|x| -x).collect())),
                     MathValue::Sym(s) => Ok(MathValue::Sym(Rc::new(crate::symbolic::Sym::neg(
                         (*s).clone(),
@@ -408,6 +448,23 @@ impl EvalCtx {
         // integers/rationals. Handle them before generic symbolic propagation,
         // which cannot represent `//` as an unevaluated algebraic operator.
         if matches!(op, FloorDiv | Mod) {
+            // i64 fast path first (mirrors the ordinary runtime), promoting
+            // exactly on the single overflowing case `i64::MIN // -1`.
+            if let (MathValue::Int(a), MathValue::Int(b)) = (l, r) {
+                let (quotient, remainder) =
+                    crate::python_i64_divmod(*a, *b).ok_or(MathError::DomainError {
+                        msg: "division by zero".into(),
+                    })?;
+                return Ok(Some(match op {
+                    FloorDiv => match quotient {
+                        Some(value) => MathValue::Int(value),
+                        None => MathValue::exact(BigRational::from_integer(
+                            -BigInt::from(i64::MIN),
+                        )),
+                    },
+                    _ => MathValue::Int(remainder),
+                }));
+            }
             if let (Some(left), Some(right)) = (l.exact_rational(), r.exact_rational()) {
                 if right.is_zero() {
                     return Err(MathError::DomainError {
@@ -420,7 +477,50 @@ impl EvalCtx {
                 } else {
                     left - BigRational::from_integer(quotient) * right
                 };
-                return Ok(Some(exact_math_value(value)));
+                return Ok(Some(MathValue::exact(value)));
+            }
+        }
+        // Exact scalar lane (§5.28): Int/Exact operand pairs never round-trip
+        // through f64. `Sym` operands keep the symbolic-propagation lane below
+        // so CAS behavior is unchanged.
+        if !matches!(l, MathValue::Sym(_)) && !matches!(r, MathValue::Sym(_)) {
+            // i64 fast path, mirroring the ordinary runtime's checked path.
+            if let (MathValue::Int(a), MathValue::Int(b)) = (l, r) {
+                let fast = match op {
+                    Add => a.checked_add(*b),
+                    Sub => a.checked_sub(*b),
+                    Mul => a.checked_mul(*b),
+                    _ => None,
+                };
+                if let Some(value) = fast {
+                    return Ok(Some(MathValue::Int(value)));
+                }
+            }
+            if let (Some(a), Some(b)) = (l.exact_rational(), r.exact_rational()) {
+                let integral_exponent = !matches!(op, Pow) || b.denom().is_one();
+                if matches!(op, Add | Sub | Mul | Div | Pow) && integral_exponent {
+                    let value = match op {
+                        Add => crate::symbolic::checked_exact_add(&a, &b, "addition")?,
+                        Sub => crate::symbolic::checked_exact_add(&a, &(-b), "subtraction")?,
+                        Mul => crate::symbolic::checked_exact_mul(&a, &b, "multiplication")?,
+                        Div => {
+                            if b.is_zero() {
+                                return Err(MathError::DomainError {
+                                    msg: "division by zero".into(),
+                                });
+                            }
+                            // Integer/integer true division forms an exact
+                            // rational — never an f64 quotient.
+                            crate::symbolic::checked_exact_div(&a, &b, "division")?
+                        }
+                        Pow => crate::symbolic::checked_exact_pow(&a, b.numer())?,
+                        _ => unreachable!("exact-lane operators were filtered"),
+                    };
+                    return Ok(Some(MathValue::exact(value)));
+                }
+                // A non-integer exact exponent falls through to the f64 lane:
+                // the explicit exact→approx boundary for radicals, mirroring
+                // the ordinary runtime's non-integer-exponent fallback.
             }
         }
         // Symbolic propagation (§5.31): if either operand is symbolic, build a
@@ -438,32 +538,12 @@ impl EvalCtx {
                 return Ok(Some(MathValue::Sym(Rc::new(res))));
             }
         }
-        // Scalar op Scalar.
+        // Scalar op Scalar in the approximate lane (any float operand).
         if let (Some(a), Some(b)) = (l.as_f64(), r.as_f64()) {
-            let both_int = matches!(l, MathValue::Int(_)) && matches!(r, MathValue::Int(_));
             if matches!(op, Div | FloorDiv | Mod) && b == 0.0 {
                 return Err(MathError::DomainError {
                     msg: "division by zero".into(),
                 });
-            }
-            if let (FloorDiv, MathValue::Int(a), MathValue::Int(b)) = (op, l, r) {
-                let (quotient, _) =
-                    crate::python_i64_divmod(*a, *b).ok_or(MathError::DomainError {
-                        msg: "division by zero".into(),
-                    })?;
-                return quotient
-                    .map(MathValue::Int)
-                    .map(Some)
-                    .ok_or(MathError::DomainError {
-                        msg: "integer floor division overflow".into(),
-                    });
-            }
-            if let (Mod, MathValue::Int(a), MathValue::Int(b)) = (op, l, r) {
-                let (_, remainder) =
-                    crate::python_i64_divmod(*a, *b).ok_or(MathError::DomainError {
-                        msg: "division by zero".into(),
-                    })?;
-                return Ok(Some(MathValue::Int(remainder)));
             }
             let val = match op {
                 Add => a + b,
@@ -475,11 +555,7 @@ impl EvalCtx {
                 Pow => a.powf(b),
                 _ => return Ok(None),
             };
-            return Ok(Some(if both_int && !matches!(op, Div) {
-                MathValue::Int(val as i64)
-            } else {
-                MathValue::Num(val)
-            }));
+            return Ok(Some(MathValue::Num(val)));
         }
         let lv = l.as_vector();
         let rv = r.as_vector();
@@ -578,30 +654,46 @@ impl EvalCtx {
         let domain = self.eval_domain(&binder.domain)?;
         match op {
             BigOpKind::Sum | BigOpKind::Prod => {
-                let mut acc = if matches!(op, BigOpKind::Sum) {
-                    0.0
+                let is_sum = matches!(op, BigOpKind::Sum);
+                // Exact accumulation while every term stays in the exact lane;
+                // the first approximate term switches the aggregate to f64 at
+                // an explicit boundary (never element-wise rounding).
+                let mut exact_acc: Option<BigRational> = Some(if is_sum {
+                    BigRational::zero()
                 } else {
-                    1.0
-                };
-                let mut all_int = true;
+                    BigRational::one()
+                });
+                let mut approx_acc = if is_sum { 0.0 } else { 1.0 };
                 for item in domain {
-                    if !matches!(item, MathValue::Int(_)) {
-                        all_int = false;
-                    }
-                    let term = self.with_var(&binder.var, item, |ctx| ctx.scalar(body))?;
-                    if !matches!(term.fract(), f if f == 0.0) {
-                        all_int = false;
-                    }
-                    if matches!(op, BigOpKind::Sum) {
-                        acc += term
-                    } else {
-                        acc *= term
+                    let term = self.with_var(&binder.var, item, |ctx| ctx.eval(body))?;
+                    let exact_term = term.exact_rational();
+                    match (&mut exact_acc, exact_term) {
+                        (Some(acc), Some(term)) => {
+                            *acc = if is_sum {
+                                crate::symbolic::checked_exact_add(acc, &term, "sum")?
+                            } else {
+                                crate::symbolic::checked_exact_mul(acc, &term, "product")?
+                            };
+                        }
+                        _ => {
+                            if let Some(acc) = exact_acc.take() {
+                                approx_acc = crate::symbolic::rational_to_f64(&acc);
+                            }
+                            let term = term.as_f64().ok_or(MathError::ShapeError {
+                                expected: "scalar".into(),
+                                got: "non-numeric".into(),
+                            })?;
+                            if is_sum {
+                                approx_acc += term;
+                            } else {
+                                approx_acc *= term;
+                            }
+                        }
                     }
                 }
-                Ok(if all_int {
-                    MathValue::Int(acc as i64)
-                } else {
-                    MathValue::Num(acc)
+                Ok(match exact_acc {
+                    Some(value) => MathValue::exact(value),
+                    None => MathValue::Num(approx_acc),
                 })
             }
             BigOpKind::UnionN | BigOpKind::InterN => {
@@ -698,17 +790,16 @@ impl EvalCtx {
         match name {
             "min" => Ok(MathValue::Num(fold_args(&a, f64::min)?)),
             "max" => Ok(MathValue::Num(fold_args(&a, f64::max)?)),
-            "floor" => Ok(MathValue::Int(s(0).ok_or(argerr("floor"))?.floor() as i64)),
-            "ceil" => Ok(MathValue::Int(s(0).ok_or(argerr("ceil"))?.ceil() as i64)),
-            "round" => Ok(MathValue::Int(s(0).ok_or(argerr("round"))?.round() as i64)),
+            "floor" => exact_rounding("floor", RoundMode::Floor, &a),
+            "ceil" => exact_rounding("ceil", RoundMode::Ceil, &a),
+            "round" => exact_rounding("round", RoundMode::HalfEven, &a),
+            "trunc" => exact_rounding("trunc", RoundMode::Trunc, &a),
+            "fract" => exact_rounding("fract", RoundMode::Fract, &a),
             "sgn" => Ok(MathValue::Int(s(0).ok_or(argerr("sgn"))?.signum() as i64)),
-            "C" => {
-                let (n, k) = (
-                    s(0).ok_or(argerr("C"))? as i64,
-                    s(1).ok_or(argerr("C"))? as i64,
-                );
-                Ok(MathValue::Int(binomial(n, k)))
-            }
+            "C" => checked_binomial(
+                exact_i64_arg("C", &a, 0)?,
+                exact_i64_arg("C", &a, 1)?,
+            ),
             // Linear algebra.
             "det" => Ok(MathValue::Num(determinant(&a[0])?)),
             "tr" | "trace" => Ok(MathValue::Num(trace(&a[0])?)),
@@ -845,9 +936,40 @@ pub(crate) fn checked_scientific_unary(
 
 fn map_scientific_unary(name: &str, function: fn(f64) -> f64, value: MathValue) -> R<MathValue> {
     match value {
-        MathValue::Int(input) => {
-            checked_scientific_unary(name, function, input as f64, None).map(MathValue::Num)
-        }
+        // Integer identities stay exact (Python parity); transcendental
+        // kernels use the explicit int→f64 boundary as before.
+        MathValue::Int(input) => match name {
+            "abs" => Ok(input.checked_abs().map(MathValue::Int).unwrap_or_else(|| {
+                MathValue::exact(-BigRational::from_integer(BigInt::from(input)))
+            })),
+            "sign" => Ok(MathValue::Int(input.signum())),
+            _ => checked_scientific_unary(name, function, input as f64, None).map(MathValue::Num),
+        },
+        // Exact scalars: total exact identities compute exactly; everything
+        // else crosses the explicit exact→f64 kernel boundary, failing typed
+        // when the value has no finite f64 image.
+        MathValue::Exact(exact) => match name {
+            "abs" => Ok(MathValue::exact(exact.abs())),
+            "sign" => Ok(MathValue::exact(exact.signum())),
+            "recip" => {
+                // Canonical `Exact` is never zero (zero fits i64), but stay total.
+                if exact.is_zero() {
+                    return Err(MathError::DomainError {
+                        msg: "recip is undefined at zero".into(),
+                    });
+                }
+                Ok(MathValue::exact(exact.recip()))
+            }
+            _ => {
+                let input = crate::symbolic::rational_to_f64(&exact);
+                if !input.is_finite() {
+                    return Err(MathError::DomainError {
+                        msg: format!("{name} of an exact value beyond the finite f64 kernel range"),
+                    });
+                }
+                checked_scientific_unary(name, function, input, None).map(MathValue::Num)
+            }
+        },
         MathValue::Num(input) => {
             checked_scientific_unary(name, function, input, None).map(MathValue::Num)
         }
@@ -892,6 +1014,7 @@ fn to_sym(v: &MathValue) -> Option<crate::symbolic::Sym> {
     match v {
         MathValue::Sym(s) => Some((**s).clone()),
         MathValue::Int(i) => Some(crate::symbolic::Sym::int(*i)),
+        MathValue::Exact(q) => Some(crate::symbolic::Sym::Exact(q.clone())),
         MathValue::Num(n) => Some(crate::symbolic::Sym::approx(*n)),
         _ => None,
     }
@@ -920,7 +1043,7 @@ fn coerce_equation_annotation(
         return Ok(value);
     }
     match &value {
-        MathValue::Int(_) => Ok(value),
+        MathValue::Int(_) | MathValue::Exact(_) => Ok(value),
         MathValue::Sym(symbol) if symbol.exact_value().is_some() => Ok(value),
         other => Err(MathError::ShapeError {
             expected: format!("exact rational {position}"),
@@ -957,13 +1080,118 @@ fn floor_rational(value: &BigRational) -> BigInt {
     }
 }
 
-fn exact_math_value(value: BigRational) -> MathValue {
-    if value.denom() == &BigInt::from(1) {
-        if let Some(integer) = value.numer().to_i64() {
-            return MathValue::Int(integer);
+/// Rounding modes for the equation-level rounding builtins (§5.28).
+#[derive(Clone, Copy)]
+enum RoundMode {
+    Floor,
+    Ceil,
+    Trunc,
+    HalfEven,
+    Fract,
+}
+
+/// Rounding with exact semantics for the exact lane and Python-parity floats:
+/// `round` is banker's (ties to even) in both lanes, integral float results
+/// are exact integers even past 2^53, and `fract` keeps the input's sign.
+fn exact_rounding(name: &str, mode: RoundMode, args: &[MathValue]) -> R<MathValue> {
+    if args.len() != 1 {
+        return Err(unary_arity_error(name, args.len()));
+    }
+    let value = &args[0];
+    if let Some(exact) = value.exact_rational() {
+        return Ok(match mode {
+            RoundMode::Floor => MathValue::exact(exact.floor()),
+            RoundMode::Ceil => MathValue::exact(exact.ceil()),
+            RoundMode::Trunc => MathValue::exact(exact.trunc()),
+            RoundMode::HalfEven => MathValue::exact(round_half_even(&exact)),
+            RoundMode::Fract => MathValue::exact(exact.fract()),
+        });
+    }
+    let input = value.as_f64().ok_or(argerr(name))?;
+    if let RoundMode::Fract = mode {
+        return Ok(MathValue::Num(input.fract()));
+    }
+    if !input.is_finite() {
+        return Err(MathError::DomainError {
+            msg: format!("{name} of a non-finite value"),
+        });
+    }
+    let rounded = match mode {
+        RoundMode::Floor => input.floor(),
+        RoundMode::Ceil => input.ceil(),
+        RoundMode::Trunc => input.trunc(),
+        RoundMode::HalfEven => input.round_ties_even(),
+        RoundMode::Fract => unreachable!("fract handled above"),
+    };
+    let exact = BigRational::from_float(rounded).ok_or_else(|| MathError::DomainError {
+        msg: format!("{name} produced a non-finite value"),
+    })?;
+    Ok(MathValue::exact(exact))
+}
+
+/// Banker's rounding (round half to even), matching Python `round`.
+fn round_half_even(value: &BigRational) -> BigRational {
+    let floor = value.floor();
+    let fraction = value - &floor;
+    let half = BigRational::new(BigInt::one(), BigInt::from(2));
+    let round_up = if fraction > half {
+        true
+    } else if fraction < half {
+        false
+    } else {
+        // Exactly half: round to the even neighbor.
+        !(floor.to_integer() % BigInt::from(2)).is_zero()
+    };
+    if round_up {
+        floor + BigRational::one()
+    } else {
+        floor
+    }
+}
+
+/// Exact `i64` argument for integer builtins: exact-lane values must be
+/// integers in the `i64` domain (typed errors otherwise); floats keep the
+/// historical truncating conversion.
+fn exact_i64_arg(name: &str, args: &[MathValue], index: usize) -> R<i64> {
+    let value = args.get(index).ok_or(argerr(name))?;
+    if let Some(exact) = value.exact_rational() {
+        if !exact.denom().is_one() {
+            return Err(MathError::DomainError {
+                msg: format!("{name} expects integers, got {}", value.display()),
+            });
+        }
+        return exact
+            .numer()
+            .to_i64()
+            .ok_or_else(|| MathError::ResourceLimit {
+                msg: format!("{name} argument exceeds the i64 domain"),
+            });
+    }
+    Ok(value.as_f64().ok_or(argerr(name))? as i64)
+}
+
+/// Exact binomial coefficient under the shared bit ceiling. The running
+/// value is the exact `C(n, i+1)` prefix, monotone over the loop, so the
+/// per-step check bounds the work for every admissible result.
+fn checked_binomial(n: i64, k: i64) -> R<MathValue> {
+    if k < 0 || k > n {
+        return Ok(MathValue::Int(0));
+    }
+    let k = k.min(n - k);
+    let mut result = BigInt::one();
+    for i in 0..k {
+        result *= n - i;
+        result /= i + 1;
+        if result.bits() > crate::symbolic::MAX_EXACT_SCALAR_BITS {
+            return Err(MathError::ResourceLimit {
+                msg: format!(
+                    "C({n}, {k}) requires more than the {}-bit exact-integer ceiling",
+                    crate::symbolic::MAX_EXACT_SCALAR_BITS
+                ),
+            });
         }
     }
-    MathValue::Sym(Rc::new(crate::symbolic::Sym::Exact(value)))
+    Ok(MathValue::exact(BigRational::from_integer(result)))
 }
 
 fn truthy(v: &MathValue) -> bool {
@@ -1098,17 +1326,6 @@ fn norm_p(v: &[f64], p: &MathValue) -> f64 {
     }
 }
 
-fn binomial(n: i64, k: i64) -> i64 {
-    if k < 0 || k > n {
-        return 0;
-    }
-    let k = k.min(n - k);
-    let mut num: i128 = 1;
-    for i in 0..k {
-        num = num * (n - i) as i128 / (i + 1) as i128;
-    }
-    num as i64
-}
 
 fn bin_sym(op: MathBin) -> &'static str {
     use MathBin::*;

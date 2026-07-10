@@ -39,11 +39,11 @@ fn missing_defaults_and_valid_config_are_regressions() {
 
     let valid = project(
         "valid",
-        "def main() -> str !{config.read}:\n    return config.get(\"journal.level\") + \"/\" + config.get(\"journal.source_snapshot\") + \"/\" + config.get(\"heal.apply\")\n",
+        "def main() -> str !{config.read}:\n    return config.get(\"journal.level\") + \"/\" + config.get(\"journal.source_capture\") + \"/\" + config.get(\"heal.apply\")\n",
     );
     fs::write(
         valid.join("sema.toml"),
-        "[package]\nname = \"valid\"\n[journal]\nlevel = \"audit\"\nsource_snapshot = true\nretention_days = 186\n[heal]\napply = \"staged\"\n[future]\nsetting = true\n",
+        "[package]\nname = \"valid\"\n[journal]\nlevel = \"audit\"\nsource_capture = true\nretention_days = 186\n[heal]\napply = \"staged\"\n[future]\nsetting = true\n",
     )
     .unwrap();
     let outcome = sema_runtime::run_project(&valid).unwrap();
@@ -112,8 +112,8 @@ fn malformed_duplicate_and_unknown_security_settings_fail_closed() {
             "must be a positive integer",
         ),
         (
-            "journal-source-snapshot-type",
-            "[journal]\nsource_snapshot = \"true\"\n",
+            "journal-source-capture-type",
+            "[journal]\nsource_capture = \"true\"\n",
             "must be a boolean",
         ),
         (

@@ -9,23 +9,23 @@ provides one. `maximum` is a *bounded generic*: it works for any `T` that is
 
 pub trait Eq:
     """Equality by value."""
-    def eq(self, other: Self) -> bool
+    def eq(self, other: Self) -> bool !{}
 
 pub trait Ord (Eq):
     """A total order. Supply `compare`; the rest is provided for free."""
-    def compare(self, other: Self) -> int
+    def compare(self, other: Self) -> int !{}
 
     # --- default (provided) methods: written once, reused by every conformer ---
-    def less(self, other: Self) -> bool:
+    def less(self, other: Self) -> bool !{}:
         return self.compare(other) < 0
 
-    def eq(self, other: Self) -> bool:
+    def eq(self, other: Self) -> bool !{}:
         return self.compare(other) == 0
 
-    def max2(self, other: Self) -> Self:
+    def max2(self, other: Self) -> Self !{}:
         return other if self.less(other) else self
 
-    def clamp(self, lo: Self, hi: Self) -> Self:
+    def clamp(self, lo: Self, hi: Self) -> Self !{}:
         return lo if self.less(lo) else (hi if hi.less(self) else self)
 
 # Bounded generic (§3.9): `[T: Ord]` is erased at runtime, but the bound is the

@@ -1,0 +1,28 @@
+{
+  "schema": "sema.runtime-tracing-gates/v1",
+  "contract": "sema/docs/PRODUCTION-READINESS.md §W7 + wave-1.5 performance brief",
+  "note": "Fixed contract gates. They are never derived from the run they grade.",
+  "gates": [
+    {
+      "name": "event_dense_audit_median",
+      "lane": "event_dense_audit",
+      "metric": "median_overhead_pct",
+      "max": 350.0,
+      "source": "calibrated audit ceiling (release build, this runner)"
+    },
+    {
+      "name": "event_dense_standard_p95",
+      "lane": "event_dense_standard",
+      "metric": "p95_overhead_pct",
+      "max": 5.0,
+      "source": "contract: standard <5% p95 on the release benchmark"
+    },
+    {
+      "name": "journal_off_vs_nojournal_binary",
+      "lane": "nojournal_binary_baseline",
+      "metric": "median_overhead_pct",
+      "max": 1.0,
+      "source": "contract: tracing disabled <1% vs a no-journal binary, if measurable"
+    }
+  ]
+}

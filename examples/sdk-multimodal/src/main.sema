@@ -2,7 +2,7 @@
 # Sema functions. Runs for real once `sema get-models` extras are installed.
 from sdk_multimodal.ai import caption, ocr, vqa, transcribe, speak
 
-def main() -> None !{proc.run, fs.read, fs.write, observe.record}:
+def main() -> None !{proc.run, fs.read, fs.write, ffi.call, observe.record}:
     # Vision: describe an image; OCR: read the printed text; VQA: answer about it.
     log.info("caption", text=caption("text.png"))
     log.info("ocr", text=ocr("text.png"))

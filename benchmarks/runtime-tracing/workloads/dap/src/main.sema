@@ -1,0 +1,28 @@
+"""Medium event-density workload for the DAP-attached lane.
+
+Same integer mix as the event-dense lane at 2,000 iterations, so a DAP
+session (statement hooks + framed transport active, no breakpoints) is
+compared against a plain run of the identical program.
+"""
+
+assure silver
+
+def mix(state: int, index: int) -> int !{}:
+    return (state * 31 + index * 17 + index // 3) % 1000003
+
+def kernel(iterations: int) -> int !{observe.record}:
+    mut state = 7
+    for index in range(iterations):
+        state = mix(state, index)
+        observe.record("kernel.step", index=index, state=state)
+    return state
+
+test "integer kernel remains deterministic":
+    check mix(7, 0) == 217
+    check mix(217, 1) == 6744
+
+def main() -> int !{observe.record}:
+    result = kernel(2000)
+    require result == 799406
+    print("dap.checksum", result)
+    return result

@@ -84,6 +84,23 @@ pub fn cmd_doc(args: &[String]) -> ExitCode {
             }
         }
     }
+    // Native modules (§5.32; release contract §W3): reflected from the same
+    // signature registry the checker and LSP consume, so `sema doc` documents
+    // the native surface a project can actually call.
+    index.push_str("\n## Native modules\n\n");
+    for (stem, title, markdown) in render_native_pages() {
+        let md_path = out.join(format!("{stem}.md"));
+        if std::fs::write(&md_path, &markdown).is_ok() {
+            index.push_str(&format!("- [{title}]({stem}.md)\n"));
+            count += 1;
+            if html {
+                let _ = std::fs::write(
+                    out.join(format!("{stem}.html")),
+                    render_html(&title, &markdown),
+                );
+            }
+        }
+    }
     let _ = std::fs::write(out.join("index.md"), index);
     println!("[sema] documented {count} module(s) → {}", out.display());
     ExitCode::SUCCESS
@@ -384,6 +401,84 @@ fn render_type(t: &Type) -> String {
 fn render_effects(effs: &[Effect]) -> String {
     let items: Vec<String> = effs.iter().map(|e| e.path.join(".")).collect();
     format!("!{{{}}}", items.join(", "))
+}
+
+// ---- native-module reflection (registry-driven) -----------------------------
+
+/// One documentation page per native namespace, rendered from the signature
+/// registry (`sema_runtime::native_registry`) — the authoritative table also
+/// consumed by `sema check` and the LSP. Returns (file stem, title, markdown).
+fn render_native_pages() -> Vec<(String, String, String)> {
+    use sema_runtime::native_registry::NativeModule;
+    [
+        (
+            NativeModule::Math,
+            "native-math",
+            "math (native)",
+            "Scientific stdlib namespace — bring it in with `import math` (LANGUAGE §5.32).",
+        ),
+        (
+            NativeModule::Builtin,
+            "native-builtins",
+            "native builtins",
+            "Ambient constructors and tensor/embedding builtins — no import required.",
+        ),
+        (
+            NativeModule::Equation,
+            "native-equation",
+            "equation operators",
+            "Differential operators available inside `equation:` blocks (LANGUAGE §5.28) — not `math.` members.",
+        ),
+    ]
+    .into_iter()
+    .map(|(module, stem, title, intro)| {
+        (
+            stem.to_string(),
+            title.to_string(),
+            render_native_page(module, title, intro),
+        )
+    })
+    .collect()
+}
+
+fn render_native_page(
+    module: sema_runtime::native_registry::NativeModule,
+    title: &str,
+    intro: &str,
+) -> String {
+    use sema_runtime::native_registry::{self, KeywordPolicy};
+    let mut out = format!("# {title}\n\n{intro}\n\n");
+    // Family sections in table order (first occurrence wins).
+    let mut families: Vec<&'static str> = Vec::new();
+    for signature in native_registry::members(module) {
+        if !families.contains(&signature.family) {
+            families.push(signature.family);
+        }
+    }
+    for family in families {
+        out.push_str(&format!("## {family}\n\n"));
+        for signature in
+            native_registry::members(module).filter(|signature| signature.family == family)
+        {
+            out.push_str(&format!("### `{}`\n\n", signature.signature()));
+            out.push_str(signature.doc);
+            out.push_str("\n\n");
+            out.push_str(&format!("- domain: {}\n", signature.domain));
+            out.push_str(&format!("- shape: {}\n", signature.shape.label()));
+            out.push_str(&format!("- returns: `{}`\n", signature.returns.display()));
+            match signature.keywords {
+                KeywordPolicy::Rejected => {}
+                KeywordPolicy::Only(allowed) => {
+                    out.push_str(&format!("- keywords: `{}`\n", allowed.join("`, `")));
+                }
+            }
+            if !signature.effects.is_empty() {
+                out.push_str(&format!("- effects: `{}`\n", signature.effects.join("`, `")));
+            }
+            out.push_str(&format!("- example: `{}`\n\n", signature.example));
+        }
+    }
+    out
 }
 
 /// A self-contained HTML page: renders the Markdown with marked + KaTeX (the

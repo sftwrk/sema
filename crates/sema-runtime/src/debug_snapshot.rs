@@ -12,7 +12,7 @@ use sha2::{Digest, Sha256};
 use crate::journal::{create_new_private_directory, secure_directory, secure_file};
 use crate::json;
 
-pub(crate) const SOURCE_SNAPSHOT_SCHEMA: &str = "sema.source-snapshot/v1";
+pub(crate) const SOURCE_SNAPSHOT_SCHEMA: &str = "sema.source-snapshot/v2";
 pub(crate) const EXECUTION_PROVENANCE_SCHEMA: &str = "sema.execution-provenance/v1";
 pub(crate) const SOURCE_SET_DIGEST_DOMAIN: &str = "sema.source-set/v1";
 pub(crate) const PATCH_LINEAGE_DIGEST_DOMAIN: &str = "sema.patch-lineage-ids/v1";
@@ -60,8 +60,37 @@ impl PatchMode {
     }
 }
 
+/// Where one captured source entry came from in the effective program:
+/// a project/package file, the canonical embedded standard library, or a
+/// verified persistent patch overlay (`patch:<id>`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SourceOrigin<'a> {
+    File,
+    Stdlib,
+    Patch(&'a str),
+}
+
+impl SourceOrigin<'_> {
+    fn label(&self) -> String {
+        match self {
+            SourceOrigin::File => "file".to_string(),
+            SourceOrigin::Stdlib => "stdlib".to_string(),
+            SourceOrigin::Patch(id) => format!("patch:{id}"),
+        }
+    }
+}
+
+/// One effective module to pin: borrowed views only, so the capture-off path
+/// never clones sources or ASTs and the capture-on path adds no copies.
+pub(crate) struct SnapshotModule<'a> {
+    pub(crate) module_id: &'a str,
+    pub(crate) source: &'a str,
+    pub(crate) module: &'a Module,
+    pub(crate) origin: SourceOrigin<'a>,
+}
+
 pub(crate) struct SourceSnapshotRequest<'a> {
-    pub(crate) modules: &'a [(String, String, Module)],
+    pub(crate) modules: &'a [SnapshotModule<'a>],
     pub(crate) embedded_stdlib: &'a [String],
     pub(crate) shadowed_stdlib: &'a [String],
     pub(crate) active_patch_ids: &'a [String],
@@ -87,6 +116,7 @@ struct SourceSummary<'a> {
     module_id: &'a str,
     source: &'a str,
     digest: String,
+    origin: String,
     declarations: Vec<DeclarationSummary>,
 }
 
@@ -109,9 +139,12 @@ pub(crate) fn write_source_snapshot_with_provenance(
     let mut module_ids = BTreeSet::new();
     let mut source_ids = BTreeSet::new();
     let mut summaries = Vec::with_capacity(modules.len());
-    for (module_id, source, module) in modules {
+    for entry in modules {
+        let module_id = entry.module_id;
+        let source = entry.source;
+        let module = entry.module;
         validate_label(module_id, MAX_MODULE_ID_CHARS, "module id")?;
-        if !module_ids.insert(module_id.as_str()) {
+        if !module_ids.insert(module_id) {
             return Err(format!(
                 "source snapshot contains duplicate module id {module_id:?}"
             ));
@@ -158,10 +191,12 @@ pub(crate) fn write_source_snapshot_with_provenance(
             module_id,
             source,
             digest,
+            origin: entry.origin.label(),
             declarations,
         });
     }
 
+    validate_origins(modules, request)?;
     validate_stdlib_sets(&summaries, request.embedded_stdlib, request.shadowed_stdlib)?;
     validate_patch_ids(request.active_patch_ids, request.patch_mode)?;
     let index_bytes = preflight_index_bytes(run_id, &summaries, total_bytes, declaration_count)?;
@@ -243,11 +278,24 @@ pub(crate) fn write_source_snapshot(
             ));
         }
     }
+    let entries = complete
+        .iter()
+        .map(|(module_id, source, module)| SnapshotModule {
+            module_id,
+            source,
+            module,
+            origin: if embedded.iter().any(|name| name == module_id) {
+                SourceOrigin::Stdlib
+            } else {
+                SourceOrigin::File
+            },
+        })
+        .collect::<Vec<_>>();
     write_source_snapshot_with_provenance(
         run_dir,
         run_id,
         &SourceSnapshotRequest {
-            modules: &complete,
+            modules: &entries,
             embedded_stdlib: &embedded,
             shadowed_stdlib: &shadowed,
             active_patch_ids: &[],
@@ -326,9 +374,10 @@ fn write_index(
         }
         write!(
             output,
-            "{{\"source_id\":\"{}\",\"module_id\":\"{}\",\"content_path\":\"sources/{}.sema\",\"sha256\":\"{}\",\"bytes\":{},\"declarations\":[",
+            "{{\"source_id\":\"{}\",\"module_id\":\"{}\",\"origin\":\"{}\",\"content_path\":\"sources/{}.sema\",\"sha256\":\"{}\",\"bytes\":{},\"declarations\":[",
             source.source_id,
             json::escape(source.module_id),
+            json::escape(&source.origin),
             source.source_id,
             source.digest,
             source.source.len(),
@@ -349,6 +398,63 @@ fn write_index(
         output.write_str("]}")?;
     }
     output.write_str("]}\n")
+}
+
+/// Origins must exactly describe the request lineage: every embedded-stdlib
+/// module carries `stdlib`, every verified active patch id appears as exactly
+/// one `patch:<id>` entry, and everything else (including explicit shadows)
+/// is a project/package `file`. A mismatch is a hard capture failure.
+fn validate_origins(
+    modules: &[SnapshotModule<'_>],
+    request: &SourceSnapshotRequest<'_>,
+) -> Result<(), String> {
+    let embedded = request
+        .embedded_stdlib
+        .iter()
+        .map(String::as_str)
+        .collect::<BTreeSet<_>>();
+    let mut patch_entries = BTreeSet::new();
+    for entry in modules {
+        match entry.origin {
+            SourceOrigin::Stdlib => {
+                if !embedded.contains(entry.module_id) {
+                    return Err(format!(
+                        "source snapshot marks {:?} as stdlib without an embedded classification",
+                        entry.module_id
+                    ));
+                }
+            }
+            SourceOrigin::File => {
+                if embedded.contains(entry.module_id) {
+                    return Err(format!(
+                        "source snapshot marks embedded stdlib module {:?} as a project file",
+                        entry.module_id
+                    ));
+                }
+            }
+            SourceOrigin::Patch(id) => {
+                validate_label(id, MAX_PATCH_LINEAGE_ID_CHARS, "patch origin id")?;
+                if !request.active_patch_ids.iter().any(|active| active == id) {
+                    return Err(format!(
+                        "source snapshot records patch origin {id:?} that is not an active patch"
+                    ));
+                }
+                if !patch_entries.insert(id) {
+                    return Err(format!(
+                        "source snapshot records duplicate patch origin {id:?}"
+                    ));
+                }
+            }
+        }
+    }
+    for id in request.active_patch_ids {
+        if !patch_entries.contains(id.as_str()) {
+            return Err(format!(
+                "source snapshot is missing the effective source for active patch {id:?}"
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn validate_stdlib_sets(

@@ -664,7 +664,7 @@ impl Parser {
                 self.bump();
                 ExprKind::Lit(Lit::BigInt(v))
             }
-            Tok::Float(v) => {
+            Tok::Float(v, _) => {
                 self.bump();
                 ExprKind::Lit(Lit::Float(v))
             }
@@ -1126,7 +1126,7 @@ impl Parser {
                 self.bump();
                 PatternKind::Literal(Lit::BigInt(v))
             }
-            Tok::Float(v) => {
+            Tok::Float(v, _) => {
                 self.bump();
                 PatternKind::Literal(Lit::Float(v))
             }
@@ -1151,7 +1151,7 @@ impl Parser {
                 match self.bump() {
                     Tok::Int(v) => PatternKind::Literal(Lit::Int(-v)),
                     Tok::BigInt(v) => PatternKind::Literal(Lit::BigInt(format!("-{v}"))),
-                    Tok::Float(v) => PatternKind::Literal(Lit::Float(-v)),
+                    Tok::Float(v, _) => PatternKind::Literal(Lit::Float(-v)),
                     _ => return Err(self.err("expected number after '-' in pattern")),
                 }
             }

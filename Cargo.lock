@@ -2071,6 +2071,7 @@ name = "sema-lsp"
 version = "0.1.0"
 dependencies = [
  "sema-core",
+ "sema-runtime",
  "serde_json",
 ]
 

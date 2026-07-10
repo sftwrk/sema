@@ -1,0 +1,10 @@
+[package]
+name = "model_seam_benchmark"
+edition = "2026"
+version = "0.1.0"
+
+[assurance]
+default = "silver"
+
+[journal]
+level = "off"

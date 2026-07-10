@@ -24,6 +24,21 @@ use std::collections::BTreeMap;
 
 use crate::value::Value;
 
+/// Nesting ceiling shared by block and flow structure (parity with the JSON
+/// decoder's depth limit): recursion is bounded, so adversarial documents
+/// (`[[[[…` or ever-deeper indentation) error loudly instead of exhausting
+/// the stack.
+const MAX_NESTING_DEPTH: usize = 128;
+
+fn check_depth(depth: usize, no: usize) -> Result<(), String> {
+    if depth > MAX_NESTING_DEPTH {
+        return Err(format!(
+            "yaml: nesting exceeds the {MAX_NESTING_DEPTH}-level limit (line {no})"
+        ));
+    }
+    Ok(())
+}
+
 /// Parse a YAML document (config subset) into a runtime `Value`.
 pub fn parse(src: &str) -> Result<Value, String> {
     let lines = preprocess(src)?;
@@ -31,7 +46,7 @@ pub fn parse(src: &str) -> Result<Value, String> {
         return Ok(Value::None);
     }
     let base = lines[0].indent;
-    let (v, next) = parse_block(&lines, 0, base)?;
+    let (v, next) = parse_block(&lines, 0, base, 0)?;
     if next != lines.len() {
         return Err(format!(
             "yaml: unexpected indentation at line {}",
@@ -134,24 +149,36 @@ fn is_seq_item(content: &str) -> bool {
 }
 
 /// Parse one block (mapping or sequence) whose sibling lines sit at `indent`,
-/// starting at `lines[i]`. Returns the value and the index just past the block.
-fn parse_block(lines: &[Line], i: usize, indent: usize) -> Result<(Value, usize), String> {
+/// starting at `lines[i]`. Returns the value and the index just past the
+/// block. `depth` counts structural nesting toward [`MAX_NESTING_DEPTH`].
+fn parse_block(
+    lines: &[Line],
+    i: usize,
+    indent: usize,
+    depth: usize,
+) -> Result<(Value, usize), String> {
     if i >= lines.len() {
         return Ok((Value::None, i));
     }
+    check_depth(depth, lines[i].no)?;
     let content = &lines[i].content;
     if is_seq_item(content) {
-        parse_sequence(lines, i, indent)
+        parse_sequence(lines, i, indent, depth)
     } else if content.starts_with('[') || content.starts_with('{') || colon_pos(content).is_none() {
         // A flow collection (`[...]`/`{...}`) or a bare scalar standing as the whole
         // value — e.g. a JSON document, or a scalar child on its own line.
-        Ok((scalar_or_flow(content, lines[i].no)?, i + 1))
+        Ok((scalar_or_flow(content, lines[i].no, depth)?, i + 1))
     } else {
-        parse_mapping(lines, i, indent)
+        parse_mapping(lines, i, indent, depth)
     }
 }
 
-fn parse_mapping(lines: &[Line], mut i: usize, indent: usize) -> Result<(Value, usize), String> {
+fn parse_mapping(
+    lines: &[Line],
+    mut i: usize,
+    indent: usize,
+    depth: usize,
+) -> Result<(Value, usize), String> {
     let mut map: BTreeMap<String, Value> = BTreeMap::new();
     while i < lines.len() && lines[i].indent == indent && !is_seq_item(&lines[i].content) {
         let no = lines[i].no;
@@ -161,7 +188,7 @@ fn parse_mapping(lines: &[Line], mut i: usize, indent: usize) -> Result<(Value, 
             // Nested block on the following, more-indented lines, or null.
             if i < lines.len() && lines[i].indent > indent {
                 let child = lines[i].indent;
-                let (v, ni) = parse_block(lines, i, child)?;
+                let (v, ni) = parse_block(lines, i, child, depth + 1)?;
                 i = ni;
                 v
             } else {
@@ -172,15 +199,23 @@ fn parse_mapping(lines: &[Line], mut i: usize, indent: usize) -> Result<(Value, 
             i = ni;
             v
         } else {
-            scalar_or_flow(&rest, no)?
+            scalar_or_flow(&rest, no, depth + 1)?
         };
+        if map.contains_key(&key) {
+            return Err(format!("yaml: duplicate mapping key {key:?} at line {no}"));
+        }
         map.insert(key, val);
     }
     let value = Value::try_dict(map).map_err(|error| format!("yaml: {error}"))?;
     Ok((value, i))
 }
 
-fn parse_sequence(lines: &[Line], mut i: usize, indent: usize) -> Result<(Value, usize), String> {
+fn parse_sequence(
+    lines: &[Line],
+    mut i: usize,
+    indent: usize,
+    depth: usize,
+) -> Result<(Value, usize), String> {
     let mut items: Vec<Value> = Vec::new();
     while i < lines.len() && lines[i].indent == indent && is_seq_item(&lines[i].content) {
         let no = lines[i].no;
@@ -197,7 +232,7 @@ fn parse_sequence(lines: &[Line], mut i: usize, indent: usize) -> Result<(Value,
         let has_children = j > i + 1;
         let val = if rest.is_empty() {
             if has_children {
-                let (v, _) = parse_block(lines, i + 1, lines[i + 1].indent)?;
+                let (v, _) = parse_block(lines, i + 1, lines[i + 1].indent, depth + 1)?;
                 v
             } else {
                 Value::None
@@ -212,10 +247,10 @@ fn parse_sequence(lines: &[Line], mut i: usize, indent: usize) -> Result<(Value,
                 no,
             });
             sub.extend_from_slice(&lines[i + 1..j]);
-            let (v, _) = parse_block(&sub, 0, item_indent)?;
+            let (v, _) = parse_block(&sub, 0, item_indent, depth + 1)?;
             v
         } else {
-            scalar_or_flow(&rest, no)?
+            scalar_or_flow(&rest, no, depth + 1)?
         };
         items.push(val);
         i = j;
@@ -228,6 +263,12 @@ fn split_key(content: &str, no: usize) -> Result<(String, String), String> {
     match colon_pos(content) {
         Some(p) => {
             let key = content[..p].trim();
+            // Unquoted keys carrying unsupported YAML constructs (anchors,
+            // aliases, tags, merge keys) reject as loudly as values do; a
+            // quoted key stays an ordinary string.
+            if !key.starts_with('"') && !key.starts_with('\'') {
+                reject_unsupported(key, no)?;
+            }
             let rest = content[p + 1..].trim();
             Ok((unquote_key(key), rest.to_string()))
         }
@@ -340,7 +381,7 @@ fn block_scalar(
 }
 
 /// A single scalar, or a flow collection (`[...]` / `{...}`).
-fn scalar_or_flow(s: &str, no: usize) -> Result<Value, String> {
+fn scalar_or_flow(s: &str, no: usize, depth: usize) -> Result<Value, String> {
     let t = s.trim();
     if t.starts_with('[') || t.starts_with('{') {
         let mut f = Flow {
@@ -349,7 +390,7 @@ fn scalar_or_flow(s: &str, no: usize) -> Result<Value, String> {
             no,
         };
         f.ws();
-        let v = f.value()?;
+        let v = f.value(depth)?;
         f.ws();
         if f.i != f.b.len() {
             return Err(format!("yaml: trailing flow content at line {no}: {s:?}"));
@@ -478,19 +519,20 @@ impl Flow {
     fn peek(&self) -> Option<char> {
         self.b.get(self.i).copied()
     }
-    fn value(&mut self) -> Result<Value, String> {
+    fn value(&mut self, depth: usize) -> Result<Value, String> {
+        check_depth(depth, self.no)?;
         self.ws();
         match self.peek() {
-            Some('[') => self.seq(),
-            Some('{') => self.map(),
+            Some('[') => self.seq(depth),
+            Some('{') => self.map(depth),
             Some(_) => {
                 let raw = self.raw_scalar(&[',', ']', '}']);
-                scalar_or_flow(&raw, self.no)
+                scalar_or_flow(&raw, self.no, depth)
             }
             None => Err(format!("yaml: unexpected end of flow at line {}", self.no)),
         }
     }
-    fn seq(&mut self) -> Result<Value, String> {
+    fn seq(&mut self, depth: usize) -> Result<Value, String> {
         self.i += 1; // '['
         let mut items = Vec::new();
         self.ws();
@@ -499,7 +541,7 @@ impl Flow {
             return Ok(Value::list(items));
         }
         loop {
-            items.push(self.value()?);
+            items.push(self.value(depth + 1)?);
             self.ws();
             match self.peek() {
                 Some(',') => {
@@ -523,7 +565,7 @@ impl Flow {
             }
         }
     }
-    fn map(&mut self) -> Result<Value, String> {
+    fn map(&mut self, depth: usize) -> Result<Value, String> {
         self.i += 1; // '{'
         let mut m: BTreeMap<String, Value> = BTreeMap::new();
         self.ws();
@@ -542,8 +584,15 @@ impl Flow {
                 ));
             }
             self.i += 1; // ':'
-            let val = self.value()?;
-            m.insert(unquote_key(key_raw.trim()), val);
+            let val = self.value(depth + 1)?;
+            let key = unquote_key(key_raw.trim());
+            if m.contains_key(&key) {
+                return Err(format!(
+                    "yaml: duplicate mapping key {key:?} at line {}",
+                    self.no
+                ));
+            }
+            m.insert(key, val);
             self.ws();
             match self.peek() {
                 Some(',') => {

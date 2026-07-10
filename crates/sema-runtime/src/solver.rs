@@ -18,6 +18,23 @@
 //!     constraint q != 3
 //! ```
 //!
+//! Every ACCEPTED solution emits a replayable certificate (per-variable domain
+//! bounds + the full assignment) that is verified before the solution is bound
+//! or collected: all constraints are re-evaluated in one fresh scope with the
+//! complete assignment overlaid on the enclosing environment — an independent
+//! full pass, distinct from the incremental forward checks of the search. A
+//! replay failure raises a typed `SolveError` (fail closed). The verified
+//! certificate is journaled as a `solve.certificate` record. Constraints are
+//! therefore evaluated a search-dependent number of times plus exactly once
+//! more per accepted solution: they must be deterministic in the bound
+//! variables (this was already required for backtracking correctness).
+//!
+//! ORDER KEY (documented contract): `solve all` enumerates depth-first with
+//! variables in DECLARATION order and each evaluated domain in its iteration
+//! order, so `solutions` is sorted lexicographically by the tuple of domain
+//! indices per variable, ascending; plain `solve` binds the first solution
+//! under that same key.
+//!
 //! No parser change was needed: `solve:`/`var`/`constraint` parse as statement
 //! directives (`var x in D` is `Binary{In, Name, D}`), interpreted here.
 
@@ -116,6 +133,7 @@ impl Interp {
             &mut assignment,
             all,
             &mut solutions,
+            span,
         )?;
 
         if all {
@@ -142,7 +160,8 @@ impl Interp {
     }
 
     /// Depth-first assignment with forward checking. Returns Ok; solutions are
-    /// collected. Stops after the first solution unless `all`.
+    /// collected. Stops after the first solution unless `all`. Every accepted
+    /// solution passes [`Interp::certify_solution`] before it is collected.
     #[allow(clippy::too_many_arguments)]
     fn backtrack(
         &mut self,
@@ -153,9 +172,11 @@ impl Interp {
         assignment: &mut [Value],
         all: bool,
         solutions: &mut Vec<Value>,
+        span: Span,
     ) -> ExecResult<bool> {
         if i == vars.len() {
-            // Complete assignment → record it as a dict.
+            // Complete assignment → certify by replay, then record as a dict.
+            self.certify_solution(ctx, vars, checkpoints, assignment, span)?;
             let mut map = std::collections::BTreeMap::new();
             for (j, (name, _)) in vars.iter().enumerate() {
                 map.insert(name.clone(), assignment[j].clone());
@@ -184,11 +205,91 @@ impl Interp {
                     }
                 }
             }
-            if ok && self.backtrack(ctx, vars, checkpoints, i + 1, assignment, all, solutions)? {
+            if ok
+                && self.backtrack(ctx, vars, checkpoints, i + 1, assignment, all, solutions, span)?
+            {
                 return Ok(true); // first solution found, unwind
             }
         }
         let _ = name;
         Ok(false)
     }
+    /// Replay one accepted solution as a certificate check: re-evaluate EVERY
+    /// constraint in a single fresh scope with the complete assignment
+    /// overlaid on the enclosing environment (the same scoping the search
+    /// uses, so constraints may still reference outer names). This is an
+    /// independent full pass — the search only checked each constraint at its
+    /// forward-checking checkpoint. On success the certificate (domain bounds
+    /// + assignment) is journaled; on failure the solve fails closed.
+    fn certify_solution(
+        &mut self,
+        ctx: &Ctx,
+        vars: &[(String, Vec<Value>)],
+        checkpoints: &[(usize, Expr)],
+        assignment: &[Value],
+        span: Span,
+    ) -> ExecResult<()> {
+        let scope = Ctx {
+            module: ctx.module.clone(),
+            env: ctx.env.child(),
+        };
+        for (j, (name, _)) in vars.iter().enumerate() {
+            scope.env.declare(name, assignment[j].clone());
+        }
+        for (_, expr) in checkpoints {
+            if !self.eval(&scope, expr)?.truthy() {
+                return self.err_at(
+                    ctx,
+                    span,
+                    "SolveError",
+                    "accepted solution failed certificate replay: a constraint did not hold \
+                     under re-evaluation (solve constraints must be deterministic in the bound \
+                     variables)",
+                );
+            }
+        }
+        // The record carries the FULL evaluated domain list while it fits the
+        // per-variable bound, making the certificate replayable by
+        // substitution; oversized domains are explicitly marked
+        // `replayable=false` rather than silently elided.
+        const MAX_JOURNALED_DOMAIN_VALUES: usize = 64;
+        let mut replayable = true;
+        let domains = vars
+            .iter()
+            .map(|(name, domain)| {
+                let mut rendered: Vec<String> = domain
+                    .iter()
+                    .take(MAX_JOURNALED_DOMAIN_VALUES)
+                    .map(clamp_display)
+                    .collect();
+                if domain.len() > MAX_JOURNALED_DOMAIN_VALUES {
+                    replayable = false;
+                    rendered.push(format!("…+{}", domain.len() - MAX_JOURNALED_DOMAIN_VALUES));
+                }
+                format!("{name}∈[{}]({})", rendered.join(" "), domain.len())
+            })
+            .collect::<Vec<_>>()
+            .join(";");
+        let bound = vars
+            .iter()
+            .zip(assignment.iter())
+            .map(|((name, _), value)| format!("{name}={}", clamp_display(value)))
+            .collect::<Vec<_>>()
+            .join(",");
+        self.journal.record(
+            "solve.certificate",
+            &[
+                ("domains", domains),
+                ("assignment", bound),
+                ("verified", "true".into()),
+                ("replayable", replayable.to_string()),
+            ],
+        );
+        Ok(())
+    }
+}
+
+/// Bounded single-value rendering for certificate journal fields.
+fn clamp_display(value: &Value) -> String {
+    value.display().chars().take(48).collect()
 }

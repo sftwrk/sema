@@ -284,17 +284,38 @@ impl Interp {
         i64::try_from(count).map_err(|_| "reverted patch count does not fit i64".to_string())
     }
 
-    /// Return active patch ids only after revalidating the durable overlay.
-    pub(crate) fn active_patch_ids(&self) -> Result<Vec<String>, String> {
+    /// Return the verified active overlay in ledger order — `(patch id,
+    /// target module, exact source text)` — only after revalidating the
+    /// durable ledger and every referenced source byte. This is the effective
+    /// post-replay lineage the immutable source snapshot records.
+    pub(crate) fn active_patches(&self) -> Result<Vec<ActivePatch>, String> {
         let dir = self.existing_patches_dir()?;
         let verified = load_verified_ledger(dir.as_deref())?;
-        Ok(verified
+        verified
             .state
             .active
             .into_iter()
-            .map(|patch| patch.id)
-            .collect())
+            .map(|patch| {
+                let source = verified
+                    .active_sources
+                    .get(&patch.id)
+                    .cloned()
+                    .ok_or_else(|| format!("verified patch source '{}' is missing", patch.id))?;
+                Ok(ActivePatch {
+                    id: patch.id,
+                    module: patch.module,
+                    source,
+                })
+            })
+            .collect()
     }
+}
+
+/// One verified, currently-active persistent patch: the effective overlay unit.
+pub(crate) struct ActivePatch {
+    pub(crate) id: String,
+    pub(crate) module: String,
+    pub(crate) source: String,
 }
 
 fn load_verified_ledger(dir: Option<&Path>) -> Result<VerifiedLedger, String> {

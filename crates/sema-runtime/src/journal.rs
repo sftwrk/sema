@@ -142,6 +142,9 @@ pub struct Journal {
     bytes_written: u64,
     max_bytes: u64,
     quota_exceeded: bool,
+    /// Reusable per-record line scratch — avoids one allocation per event on
+    /// the hot append path.
+    line_scratch: String,
     /// SHA-256 of the exact bytes successfully appended through this handle.
     /// Re-reading at finalization catches same-length in-place mutation while
     /// the trusted process still holds this expected digest in memory.
@@ -194,9 +197,24 @@ impl Journal {
                 ));
             }
         }
+        let entries = complete
+            .iter()
+            .map(
+                |(module_id, source, module)| crate::debug_snapshot::SnapshotModule {
+                    module_id,
+                    source,
+                    module,
+                    origin: if embedded.iter().any(|name| name == module_id) {
+                        crate::debug_snapshot::SourceOrigin::Stdlib
+                    } else {
+                        crate::debug_snapshot::SourceOrigin::File
+                    },
+                },
+            )
+            .collect::<Vec<_>>();
         let mut journal = Self::new_pending(project_root, project, context)?;
         journal.publish(Some(&SourceSnapshotRequest {
-            modules: &complete,
+            modules: &entries,
             embedded_stdlib: &embedded,
             shadowed_stdlib: &shadowed,
             active_patch_ids: &[],
@@ -244,6 +262,7 @@ impl Journal {
             quota_exceeded: false,
             content_digest: Sha256::new(),
             pending: Vec::with_capacity(WRITE_BUFFER_BYTES),
+            line_scratch: String::with_capacity(512),
             #[cfg(test)]
             full_readbacks: 0,
             #[cfg(test)]
@@ -365,15 +384,15 @@ impl Journal {
             return;
         }
         let mut body = String::with_capacity(kind.len() + fields.len() * 32 + 9);
-        write!(&mut body, "\"kind\":\"{}\"", json::escape(kind)).unwrap();
+        body.push_str("\"kind\":\"");
+        json::escape_into(&mut body, kind);
+        body.push('"');
         for (k, v) in fields {
-            write!(
-                &mut body,
-                ",\"{}\":\"{}\"",
-                json::escape(k),
-                json::escape(v)
-            )
-            .unwrap();
+            body.push_str(",\"");
+            json::escape_into(&mut body, k);
+            body.push_str("\":\"");
+            json::escape_into(&mut body, v);
+            body.push('"');
         }
         self.write(&body, record_needs_live_flush(kind, fields));
     }
@@ -555,11 +574,17 @@ impl Journal {
             body
         };
         let next_seq = self.seq + 1;
-        let mut line = String::with_capacity(body.len() + 190);
+        let mut line = std::mem::take(&mut self.line_scratch);
+        line.clear();
+        line.reserve(body.len() + 190);
+        // Millisecond timestamp formatted from integers — measurably cheaper
+        // than `{:.3}` float formatting on the per-event hot path.
+        let ts_millis = (Self::ts() * 1000.0) as u64;
         write!(
             &mut line,
-            "{{\"seq\":{next_seq},\"ts\":{:.3},{body}",
-            Self::ts()
+            "{{\"seq\":{next_seq},\"ts\":{}.{:03},{body}",
+            ts_millis / 1000,
+            ts_millis % 1000
         )
         .unwrap();
         // Tamper-evident chain: hash = sha256(prev_hash || line-so-far). Any
@@ -596,12 +621,14 @@ impl Journal {
                     self.prev_hash_hex = gap_hash_hex;
                 }
             }
+            self.line_scratch = line;
             return;
         }
         if self.append_line(&line, live || oversized) {
             self.prev_hash = next_hash;
             self.prev_hash_hex = next_hash_hex;
         }
+        self.line_scratch = line;
     }
 
     fn append_line(&mut self, line: &str, live: bool) -> bool {
@@ -901,9 +928,14 @@ fn write_manifest(
         })
 }
 
+/// Verify — never widen or re-apply — the private mode a run directory was
+/// created with. Permissions are set exclusively at creation time via
+/// `DirBuilderExt::mode(0o700)`; any group/other access afterwards means the
+/// directory is not the one this process created, so fail closed instead of
+/// chmodding over it.
 #[cfg(unix)]
 pub(crate) fn secure_directory(path: &Path) -> Result<(), String> {
-    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    use std::os::unix::fs::MetadataExt;
 
     let named = fs::symlink_metadata(path)
         .map_err(|error| format!("cannot inspect run directory {}: {error}", path.display()))?;
@@ -924,9 +956,14 @@ pub(crate) fn secure_directory(path: &Path) -> Result<(), String> {
             path.display()
         ));
     }
-    directory
-        .set_permissions(fs::Permissions::from_mode(0o700))
-        .map_err(|error| format!("cannot secure run directory {}: {error}", path.display()))
+    if opened.mode() & 0o077 != 0 {
+        return Err(format!(
+            "run directory {} is not private (mode {:o}); it was not created with owner-only permissions",
+            path.display(),
+            opened.mode() & 0o777
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(not(unix))]
@@ -936,12 +973,24 @@ pub(crate) fn secure_directory(_path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Verify — never re-apply — the private mode a run file was created with via
+/// `OpenOptionsExt::mode(0o600)`. Uses the open descriptor, so there is no
+/// pathname race between creation and verification.
 #[cfg(unix)]
 pub(crate) fn secure_file(file: &File, path: &Path) -> Result<(), String> {
-    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::fs::MetadataExt;
 
-    file.set_permissions(fs::Permissions::from_mode(0o600))
-        .map_err(|error| format!("cannot secure run file {}: {error}", path.display()))
+    let metadata = file
+        .metadata()
+        .map_err(|error| format!("cannot inspect run file {}: {error}", path.display()))?;
+    if metadata.mode() & 0o077 != 0 {
+        return Err(format!(
+            "run file {} is not private (mode {:o}); it was not created with owner-only permissions",
+            path.display(),
+            metadata.mode() & 0o777
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(not(unix))]
@@ -1242,14 +1291,16 @@ mod tests {
         assert!(latest_published_run(&root).is_none());
 
         let source = "x".repeat(crate::debug_snapshot::MAX_SNAPSHOT_SOURCE_BYTES as usize + 1);
-        let modules = vec![(
-            "main".to_string(),
-            source,
-            sema_core::ast::Module { decls: Vec::new() },
-        )];
+        let module = sema_core::ast::Module { decls: Vec::new() };
+        let entries = vec![crate::debug_snapshot::SnapshotModule {
+            module_id: "main",
+            source: &source,
+            module: &module,
+            origin: crate::debug_snapshot::SourceOrigin::File,
+        }];
         let error = journal
             .publish(Some(&SourceSnapshotRequest {
-                modules: &modules,
+                modules: &entries,
                 embedded_stdlib: &[],
                 shadowed_stdlib: &[],
                 active_patch_ids: &[],
@@ -1536,7 +1587,13 @@ mod tests {
         assert!(!outside.join("runs").exists());
 
         std::fs::remove_file(root.join(".sema")).unwrap();
-        std::fs::create_dir(root.join(".sema")).unwrap();
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            std::fs::DirBuilder::new()
+                .mode(0o700)
+                .create(root.join(".sema"))
+                .unwrap();
+        }
         symlink(&outside, root.join(".sema/runs")).unwrap();
         let error = Journal::new(&root, "test", RunContext::default())
             .err()

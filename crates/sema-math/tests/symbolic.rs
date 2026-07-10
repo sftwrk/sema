@@ -467,7 +467,12 @@ fn equation_exact_order_floor_division_and_modulo_do_not_round() {
     assert!(ctx.call("broken", vec![MathValue::Int(1)]).is_err());
     assert_eq!(ctx.get_var("outside").unwrap().display(), "7");
 
-    let bad_return = equation("equation bad_return() -> QQ:\n    return 0.5\n");
+    // Decimal literals are exact rationals (§5.28), so `0.5` now satisfies a
+    // QQ return exactly; a float-valued expression still fails closed.
+    let exact_return = equation("equation exact_return() -> QQ:\n    return 0.5\n");
+    ctx.register(&exact_return);
+    assert_eq!(ctx.call("exact_return", vec![]).unwrap().display(), "1/2");
+    let bad_return = equation("equation bad_return() -> QQ:\n    return pi\n");
     ctx.register(&bad_return);
     let error = ctx.call("bad_return", vec![]).unwrap_err();
     assert!(

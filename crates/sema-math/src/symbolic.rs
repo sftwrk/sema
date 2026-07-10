@@ -19,8 +19,10 @@ const MAX_DIFF_WORK: usize = 32_768;
 const MAX_EXPAND_POWER: usize = 64;
 const MAX_EXPAND_TERMS: usize = 4_096;
 const MAX_EXPAND_WORK: usize = 32_768;
-const MAX_EXACT_POWER: i64 = 1_024;
-const MAX_EXACT_SCALAR_BITS: u64 = 16_384;
+/// Shared per-component exact-scalar ceiling. Identical to the ordinary
+/// runtime's `MAX_EXACT_INTEGER_BITS` so equations and ordinary code enforce
+/// one resource contract (PRODUCTION-READINESS §2).
+pub(crate) const MAX_EXACT_SCALAR_BITS: u64 = 16_384;
 const MAX_POLY_DEGREE: usize = 64;
 
 /// A symbolic expression. `Exact` is an arbitrary-precision rational;
@@ -715,7 +717,7 @@ fn checked_approx_operand(value: &Scalar, operation: &str) -> Result<f64, MathEr
     }
 }
 
-fn checked_exact_add(
+pub(crate) fn checked_exact_add(
     left: &BigRational,
     right: &BigRational,
     operation: &str,
@@ -751,7 +753,7 @@ fn checked_exact_add(
     checked_exact_result(BigRational::new_raw(numerator, denominator), operation)
 }
 
-fn checked_exact_mul(
+pub(crate) fn checked_exact_mul(
     left: &BigRational,
     right: &BigRational,
     operation: &str,
@@ -778,7 +780,7 @@ fn checked_exact_mul(
     checked_exact_result(BigRational::new(numerator, denominator), operation)
 }
 
-fn checked_exact_div(
+pub(crate) fn checked_exact_div(
     left: &BigRational,
     right: &BigRational,
     operation: &str,
@@ -838,7 +840,7 @@ fn checked_exact_result(result: BigRational, operation: &str) -> Result<BigRatio
     Ok(result)
 }
 
-fn validate_exact(value: &BigRational, operation: &str) -> Result<(), MathError> {
+pub(crate) fn validate_exact(value: &BigRational, operation: &str) -> Result<(), MathError> {
     for (component, bits) in [
         ("numerator", value.numer().bits()),
         ("denominator", value.denom().bits()),
@@ -866,7 +868,15 @@ fn validate_runtime_sym(value: &Sym) -> Result<(), MathError> {
     }
 }
 
-fn checked_exact_pow(base: &BigRational, exponent: &BigInt) -> Result<BigRational, MathError> {
+/// Exact rational power under the shared runtime resource policy: any
+/// exponent whose magnitude fits `u32` is admitted when every component's
+/// provable minimum result width stays within the 16,384-bit ceiling. This
+/// mirrors `sema-runtime`'s `checked_rational_pow` so ordinary code and
+/// equations share one exact-power contract.
+pub(crate) fn checked_exact_pow(
+    base: &BigRational,
+    exponent: &BigInt,
+) -> Result<BigRational, MathError> {
     if exponent.is_zero() {
         return Ok(BigRational::one());
     }
@@ -889,44 +899,32 @@ fn checked_exact_pow(base: &BigRational, exponent: &BigInt) -> Result<BigRationa
             -BigRational::one()
         });
     }
-    let power = exponent.to_i64().ok_or_else(|| MathError::ResourceLimit {
-        msg: format!("exact power exponent exceeds the bounded magnitude {MAX_EXACT_POWER}"),
+    let power = exponent.abs().to_u32().ok_or_else(|| MathError::ResourceLimit {
+        msg: format!(
+            "exact power exponent does not fit u32, exceeding the {MAX_EXACT_SCALAR_BITS}-bit resource limit"
+        ),
     })?;
-    let magnitude = power.unsigned_abs();
-    if magnitude > MAX_EXACT_POWER as u64 {
-        return Err(MathError::ResourceLimit {
-            msg: format!("exact power exponent {power} exceeds {MAX_EXACT_POWER}"),
-        });
-    }
-    let numerator = checked_component_pow(base.numer(), magnitude, "numerator")?;
-    let denominator = checked_component_pow(base.denom(), magnitude, "denominator")?;
-    Ok(if power.is_negative() {
+    let component_pow = |component: &BigInt, name: &str| -> Result<BigInt, MathError> {
+        if component.is_zero() || component.abs().is_one() {
+            return Ok(component.pow(power));
+        }
+        let minimum_bits = component
+            .bits()
+            .saturating_sub(1)
+            .saturating_mul(u64::from(power))
+            .saturating_add(1);
+        if minimum_bits > MAX_EXACT_SCALAR_BITS {
+            return Err(exact_component_limit("power", name, minimum_bits));
+        }
+        Ok(component.pow(power))
+    };
+    let numerator = component_pow(base.numer(), "numerator")?;
+    let denominator = component_pow(base.denom(), "denominator")?;
+    Ok(if exponent.is_negative() {
         BigRational::new(denominator, numerator)
     } else {
         BigRational::new(numerator, denominator)
     })
-}
-
-fn checked_component_pow(
-    base: &BigInt,
-    mut exponent: u64,
-    component: &str,
-) -> Result<BigInt, MathError> {
-    if base.bits() > MAX_EXACT_SCALAR_BITS {
-        return Err(exact_component_limit("power", component, base.bits()));
-    }
-    let mut result = BigInt::one();
-    let mut factor = base.clone();
-    while exponent > 0 {
-        if exponent & 1 == 1 {
-            result = checked_component_mul(&result, &factor, component, "power")?;
-        }
-        exponent >>= 1;
-        if exponent > 0 {
-            factor = checked_component_mul(&factor, &factor, component, "power")?;
-        }
-    }
-    Ok(result)
 }
 
 fn checked_component_mul(
@@ -1310,7 +1308,7 @@ fn charge(work: &mut usize, amount: usize, limit: usize, operation: &str) -> Res
     Ok(())
 }
 
-fn rational_to_f64(value: &BigRational) -> f64 {
+pub(crate) fn rational_to_f64(value: &BigRational) -> f64 {
     value.to_f64().unwrap_or_else(|| {
         if value.is_negative() {
             f64::NEG_INFINITY

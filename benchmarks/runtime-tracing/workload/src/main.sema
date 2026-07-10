@@ -25,4 +25,5 @@ test "integer kernel remains deterministic":
 def main() -> int !{observe.record}:
     result = kernel(12000)
     require result == 197888
+    print("event.checksum", result)
     return result

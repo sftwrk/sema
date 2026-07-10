@@ -1,0 +1,28 @@
+"""Kernel-dominant tensor workload for the tracing overhead lanes.
+
+Native matmul/reduction work dominates; each round crosses exactly one
+observation boundary, so trace cost is amortized across heavy compute.
+(J + I)^2 = (size + 2)J + I for the all-ones matrix J, so the reduction
+has a closed-form checksum: rounds * ((size + 2) * size^2 + size).
+"""
+
+assure silver
+
+def kernel(rounds: int, size: int) -> float !{observe.record}:
+    base = ones([size, size]) + eye(size)
+    mut acc = 0.0
+    for index in range(rounds):
+        product = matmul(base, base)
+        acc = acc + sum(product)
+        observe.record("kernel.round", index=index)
+    return acc
+
+test "matmul checksum holds for a small case":
+    small = ones([2, 2]) + eye(2)
+    check sum(matmul(small, small)) == 18.0
+
+def main() -> float !{observe.record}:
+    total = kernel(24, 200)
+    require total == 193924800.0
+    print("kernel.checksum", total)
+    return total

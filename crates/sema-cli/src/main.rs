@@ -62,16 +62,28 @@ fn main() -> ExitCode {
     }
 }
 
-/// Serve one completed or active run's manifest and journal over loopback.
+const DEBUG_USAGE: &str = "usage: sema debug serve <run-dir|project-dir> [--latest] [--port N]\n       sema debug run <project-dir> [--port N]\n       sema debug replay <project-dir> --against <run-dir>";
+
+/// Post-mortem serving, live run + serve, and deterministic replay
+/// verification for one run store.
 fn cmd_debug(args: &[String]) -> ExitCode {
-    if args.first().map(String::as_str) != Some("serve") {
-        eprintln!("usage: sema debug serve <run-dir|project-dir> [--latest] [--port N]");
-        return ExitCode::from(2);
+    match args.first().map(String::as_str) {
+        Some("serve") => cmd_debug_serve(&args[1..]),
+        Some("run") => cmd_debug_run(&args[1..]),
+        Some("replay") => cmd_debug_replay(&args[1..]),
+        _ => {
+            eprintln!("{DEBUG_USAGE}");
+            ExitCode::from(2)
+        }
     }
+}
+
+/// Serve one completed or active run's manifest and journal over loopback.
+fn cmd_debug_serve(args: &[String]) -> ExitCode {
     let mut run_dir = None;
     let mut latest = false;
     let mut port = 0;
-    let mut index = 1;
+    let mut index = 0;
     while index < args.len() {
         match args[index].as_str() {
             "--latest" => {
@@ -79,12 +91,7 @@ fn cmd_debug(args: &[String]) -> ExitCode {
                 index += 1;
             }
             "--port" => {
-                let Some(value) = args.get(index + 1) else {
-                    eprintln!("[sema] debug: --port requires an integer from 0 to 65535");
-                    return ExitCode::from(2);
-                };
-                let Ok(value) = value.parse::<u16>() else {
-                    eprintln!("[sema] debug: invalid port {value:?}");
+                let Some(value) = parse_port(args.get(index + 1)) else {
                     return ExitCode::from(2);
                 };
                 port = value;
@@ -105,7 +112,7 @@ fn cmd_debug(args: &[String]) -> ExitCode {
         }
     }
     let Some(run_dir) = run_dir else {
-        eprintln!("usage: sema debug serve <run-dir|project-dir> [--latest] [--port N]");
+        eprintln!("{DEBUG_USAGE}");
         return ExitCode::from(2);
     };
     let run_dir = if latest {
@@ -124,6 +131,135 @@ fn cmd_debug(args: &[String]) -> ExitCode {
         Err(error) => {
             eprintln!("[sema] debug: {error}");
             ExitCode::FAILURE
+        }
+    }
+}
+
+/// `sema debug run <project> [--port N]` — execute the project with a live
+/// loopback-only inspector on its run directory (contract §W1). Read-only:
+/// the service reuses the `debug serve` token/Host/Origin/path machinery.
+fn cmd_debug_run(args: &[String]) -> ExitCode {
+    let mut project = None;
+    let mut port = 0;
+    let mut index = 0;
+    while index < args.len() {
+        match args[index].as_str() {
+            "--port" => {
+                let Some(value) = parse_port(args.get(index + 1)) else {
+                    return ExitCode::from(2);
+                };
+                port = value;
+                index += 2;
+            }
+            value if value.starts_with("--") => {
+                eprintln!("[sema] debug: unsupported option {value:?}");
+                return ExitCode::from(2);
+            }
+            value if project.is_none() => {
+                project = Some(value);
+                index += 1;
+            }
+            value => {
+                eprintln!("[sema] debug: unexpected argument {value:?}");
+                return ExitCode::from(2);
+            }
+        }
+    }
+    let Some(project) = project else {
+        eprintln!("{DEBUG_USAGE}");
+        return ExitCode::from(2);
+    };
+    match sema_runtime::debug_run_project(Path::new(project), port) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("[sema] debug: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `sema debug replay <project> --against <run-dir>` — re-run the project and
+/// compare order-preserving replay digests (wall-time, chain, and run-identity
+/// fields excluded; see sema-runtime's replay module contract). Exit 0 when
+/// the digests match, 1 on divergence, 2 on usage or validation failure.
+fn cmd_debug_replay(args: &[String]) -> ExitCode {
+    let mut project = None;
+    let mut against = None;
+    let mut index = 0;
+    while index < args.len() {
+        match args[index].as_str() {
+            "--against" => {
+                let Some(value) = args.get(index + 1) else {
+                    eprintln!("[sema] debug: --against requires a run directory");
+                    return ExitCode::from(2);
+                };
+                against = Some(value.clone());
+                index += 2;
+            }
+            value if value.starts_with("--") => {
+                eprintln!("[sema] debug: unsupported option {value:?}");
+                return ExitCode::from(2);
+            }
+            value if project.is_none() => {
+                project = Some(value);
+                index += 1;
+            }
+            value => {
+                eprintln!("[sema] debug: unexpected argument {value:?}");
+                return ExitCode::from(2);
+            }
+        }
+    }
+    let (Some(project), Some(against)) = (project, against) else {
+        eprintln!("{DEBUG_USAGE}");
+        return ExitCode::from(2);
+    };
+    match sema_runtime::replay_project_against(Path::new(project), Path::new(&against)) {
+        Ok(comparison) => {
+            let source_note = |digest: &Option<String>| {
+                digest
+                    .as_deref()
+                    .map(|value| format!("source-set {value}"))
+                    .unwrap_or_else(|| "no immutable source snapshot".to_string())
+            };
+            eprintln!(
+                "[sema] baseline: {} ({} events, {})",
+                comparison.baseline.digest,
+                comparison.baseline.event_count,
+                source_note(&comparison.baseline.source_set_digest),
+            );
+            eprintln!(
+                "[sema] replay:   {} ({} events, {}) at {}",
+                comparison.replay.digest,
+                comparison.replay.event_count,
+                source_note(&comparison.replay.source_set_digest),
+                comparison.replay_run_dir.display(),
+            );
+            if comparison.matches() {
+                eprintln!("[sema] replay digests MATCH");
+                ExitCode::SUCCESS
+            } else {
+                eprintln!("[sema] replay digests DIVERGE");
+                ExitCode::FAILURE
+            }
+        }
+        Err(error) => {
+            eprintln!("[sema] debug replay: {error}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn parse_port(value: Option<&String>) -> Option<u16> {
+    let Some(value) = value else {
+        eprintln!("[sema] debug: --port requires an integer from 0 to 65535");
+        return None;
+    };
+    match value.parse::<u16>() {
+        Ok(port) => Some(port),
+        Err(_) => {
+            eprintln!("[sema] debug: invalid port {value:?}");
+            None
         }
     }
 }

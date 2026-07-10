@@ -156,3 +156,37 @@ fn jacobian_and_hessian_reject_extra_arguments() {
         error.message
     );
 }
+
+#[test]
+fn equation_literals_lower_exactly() {
+    // Equation number literals are exact by construction (§5.28): i64 fast
+    // path, canonical BigInt text past i64, canonical Decimal text for
+    // decimal/scientific forms. No literal lowers to f64 inside equations.
+    fn return_kind(src: &str) -> MathKind {
+        let m = parse(&format!("equation f() -> f64:\n    return {src}\n")).unwrap();
+        let DeclKind::Equation(eq) = &m.decls[0].kind else {
+            panic!("expected equation");
+        };
+        let EqItemKind::Return(expr) = &eq.body[0].kind else {
+            panic!("expected return");
+        };
+        expr.kind.clone()
+    }
+    assert!(matches!(return_kind("2"), MathKind::Int(2)));
+    assert!(matches!(
+        return_kind("9223372036854775808"),
+        MathKind::BigInt(text) if text == "9223372036854775808"
+    ));
+    assert!(matches!(
+        return_kind("0.1"),
+        MathKind::Decimal(text) if text == "0.1"
+    ));
+    assert!(matches!(
+        return_kind("1.5e3"),
+        MathKind::Decimal(text) if text == "1.5e3"
+    ));
+    assert!(matches!(
+        return_kind("1_000.5"),
+        MathKind::Decimal(text) if text == "1000.5"
+    ));
+}

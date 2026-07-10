@@ -17,7 +17,7 @@ use std::rc::Rc;
 use sema_core::ast::*;
 use sema_core::parser;
 
-use crate::debug_snapshot::{PatchMode, SourceSnapshotRequest};
+use crate::debug_snapshot::{PatchMode, SnapshotModule, SourceOrigin, SourceSnapshotRequest};
 use crate::engine::MockEngine;
 use crate::env::Env;
 use crate::errors::Flow;
@@ -27,10 +27,18 @@ use crate::value::*;
 
 #[derive(Clone, Copy)]
 enum SourceCapture {
+    /// Never capture: child sessions, assurance mutants, and every in-memory
+    /// `build_from_modules` tool path.
     Disabled,
+    /// Capture only on the explicit opt-in: `[journal] source_capture = true`
+    /// or `SEMA_DEBUG_SOURCE=1`. There is no implicit debugger capture.
     Configured,
-    Debugger,
 }
+
+/// Called once with the freshly published run directory, before module
+/// top-level statements execute — the seam `sema debug run` uses to bring a
+/// live loopback inspector up for the whole observable program.
+pub(crate) type PublishHook = Box<dyn FnOnce(&Path) -> Result<(), String>>;
 
 pub struct RunOutcome {
     pub project: String,
@@ -40,7 +48,7 @@ pub struct RunOutcome {
 
 /// Load and run a project directory, executing `main()`.
 pub fn run_project(root: &Path) -> Result<RunOutcome, String> {
-    run_project_impl(Interp::load(root)?)
+    run_loaded_project(Interp::load(root)?)
 }
 
 /// A loaded project kept alive for repeated calls — the embedding API used by
@@ -256,10 +264,10 @@ impl Drop for Session {
 pub fn run_project_vm(root: &Path, use_vm: bool) -> Result<RunOutcome, String> {
     let mut interp = Interp::load(root)?;
     interp.use_vm = use_vm;
-    run_project_impl(interp)
+    run_loaded_project(interp)
 }
 
-fn run_project_impl(mut interp: Interp) -> Result<RunOutcome, String> {
+pub(crate) fn run_loaded_project(mut interp: Interp) -> Result<RunOutcome, String> {
     let main_env = interp
         .module_envs
         .get("main")
@@ -1069,17 +1077,27 @@ impl Interp {
         root: &Path,
         bootstrap: crate::dap::DebugBootstrap,
     ) -> Result<Interp, String> {
-        Self::load_with_options(root, RunContext::default(), Some(bootstrap))
+        Self::load_with_options(root, RunContext::default(), Some(bootstrap), None)
+    }
+
+    /// Load a project and invoke `hook` with the published run directory
+    /// before any module top-level statement runs.
+    pub(crate) fn load_with_publish_hook(
+        root: &Path,
+        hook: PublishHook,
+    ) -> Result<Interp, String> {
+        Self::load_with_options(root, RunContext::default(), None, Some(hook))
     }
 
     fn load_with_run_context(root: &Path, run_context: RunContext) -> Result<Interp, String> {
-        Self::load_with_options(root, run_context, None)
+        Self::load_with_options(root, run_context, None, None)
     }
 
     fn load_with_options(
         root: &Path,
         run_context: RunContext,
         debug_bootstrap: Option<crate::dap::DebugBootstrap>,
+        publish_hook: Option<PublishHook>,
     ) -> Result<Interp, String> {
         let pkg = root
             .file_name()
@@ -1091,10 +1109,10 @@ impl Interp {
         // project import. The discovery pass still enforces filesystem quotas
         // and confinement across the complete installed store.
         let (parsed, source_paths, module_aliases) = load_reachable_sources(root, &pkg)?;
+        // Children never capture; everyone else captures only via the explicit
+        // config/env opt-in. A DAP bootstrap gets no implicit capture.
         let source_capture = if run_context.is_child() {
             SourceCapture::Disabled
-        } else if debug_bootstrap.is_some() {
-            SourceCapture::Debugger
         } else {
             SourceCapture::Configured
         };
@@ -1106,6 +1124,7 @@ impl Interp {
             debug_bootstrap,
             module_aliases,
             source_capture,
+            publish_hook,
         )?;
         interp.source_paths = source_paths;
         Ok(interp)
@@ -1126,9 +1145,11 @@ impl Interp {
             None,
             BTreeMap::new(),
             SourceCapture::Disabled,
+            None,
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn build_from_modules_with_run_context(
         root: &Path,
         pkg: &str,
@@ -1137,15 +1158,20 @@ impl Interp {
         debug_bootstrap: Option<crate::dap::DebugBootstrap>,
         module_aliases: BTreeMap<String, String>,
         source_capture: SourceCapture,
+        publish_hook: Option<PublishHook>,
     ) -> Result<Interp, String> {
         let pkg = pkg.to_string();
         // Load project config + smart defaults (§5.38); missing file ⇒ defaults.
         let config = crate::config::Config::load(root)?;
+        // Zero capture work unless explicitly requested: no lineage vectors, no
+        // clones, no hashing, no snapshot directory. `journal.level = "off"`
+        // always wins because capture evidence lives inside the run store.
         let capture_sources = config.journal_level != JournalLevel::Off
             && match source_capture {
                 SourceCapture::Disabled => false,
-                SourceCapture::Configured => config.source_snapshot,
-                SourceCapture::Debugger => true,
+                SourceCapture::Configured => {
+                    config.source_capture || crate::config::debug_source_env()?
+                }
             };
 
         // Build the effective base module set before any snapshot work. Embedded
@@ -1155,8 +1181,8 @@ impl Interp {
             .iter()
             .map(|(name, _, _)| name.as_str())
             .collect::<BTreeSet<_>>();
-        let mut embedded_stdlib = Vec::new();
-        let mut shadowed_stdlib = Vec::new();
+        let mut embedded_stdlib: Vec<String> = Vec::new();
+        let mut shadowed_stdlib: Vec<String> = Vec::new();
         let mut all_parsed = Vec::new();
         for (stem, source) in crate::stdlib::STDLIB {
             if user_stems.contains(stem) {
@@ -1165,22 +1191,26 @@ impl Interp {
                     .find(|(name, _, _)| name == stem)
                     .map(|(_, source, _)| source.as_str())
                     .ok_or_else(|| format!("stdlib shadow {stem:?} disappeared during loading"))?;
-                if user_source == *source {
-                    embedded_stdlib.push(stem.to_string());
-                } else {
-                    shadowed_stdlib.push(stem.to_string());
+                if capture_sources {
+                    if user_source == *source {
+                        embedded_stdlib.push(stem.to_string());
+                    } else {
+                        shadowed_stdlib.push(stem.to_string());
+                    }
                 }
                 continue;
             }
             let module = parser::parse(source).map_err(|error| {
                 format!("stdlib module '{stem}': parse error: {}", error.message)
             })?;
-            embedded_stdlib.push(stem.to_string());
+            if capture_sources {
+                embedded_stdlib.push(stem.to_string());
+            }
             all_parsed.push((stem.to_string(), source.to_string(), module));
         }
         all_parsed.extend(parsed);
         let parsed = all_parsed;
-        let snapshot_modules = capture_sources.then(|| parsed.clone());
+        let mut publish_hook = publish_hook;
         let journal = Journal::new_pending(root, &pkg, run_context)?;
 
         let mut interp = Interp {
@@ -1334,19 +1364,62 @@ impl Interp {
                 .replay_patches()
                 .map_err(|error| format!("persistent patch replay failed: {error}"))?;
             interp.check_debug_bootstrap()?;
-            let active_patch_ids =
-                if snapshot_modules.is_some() && interp.config.heal_apply.persists() {
-                    interp.active_patch_ids()?
-                } else {
-                    Vec::new()
-                };
+            // Effective-code capture happens HERE — after stdlib injection and
+            // after persistent patch replay — so the pinned lineage is what the
+            // program will actually execute. Base module text keeps its `file`/
+            // `stdlib` origin; every verified active patch contributes its own
+            // `patch:<id>` entry in ledger order.
+            let mut active_patch_ids: Vec<String> = Vec::new();
+            let mut patch_overlays: Vec<(String, String, String, Module)> = Vec::new();
+            if capture_sources && interp.config.heal_apply.persists() {
+                for patch in interp.active_patches()? {
+                    let parsed_patch = parser::parse(&patch.source).map_err(|error| {
+                        format!(
+                            "cannot capture active patch '{}': parse error: {}",
+                            patch.id, error.message
+                        )
+                    })?;
+                    let label = format!("{}@{}", patch.module, patch.id);
+                    active_patch_ids.push(patch.id.clone());
+                    patch_overlays.push((label, patch.id, patch.source, parsed_patch));
+                }
+            }
             let patch_mode = match interp.config.heal_apply {
                 crate::config::HealApply::Staged => PatchMode::Staged,
                 crate::config::HealApply::Live => PatchMode::Live,
                 crate::config::HealApply::Persistent => PatchMode::Persistent,
             };
+            let snapshot_entries = if capture_sources {
+                let mut entries = Vec::with_capacity(modules.len() + patch_overlays.len());
+                for (name, module) in &modules {
+                    let source = interp.sources.get(name).ok_or_else(|| {
+                        format!("module {name:?} lost its source before capture")
+                    })?;
+                    entries.push(SnapshotModule {
+                        module_id: name,
+                        source,
+                        module,
+                        origin: if embedded_stdlib.iter().any(|stem| stem == name) {
+                            SourceOrigin::Stdlib
+                        } else {
+                            SourceOrigin::File
+                        },
+                    });
+                }
+                for (label, id, source, module) in &patch_overlays {
+                    entries.push(SnapshotModule {
+                        module_id: label,
+                        source,
+                        module,
+                        origin: SourceOrigin::Patch(id),
+                    });
+                }
+                Some(entries)
+            } else {
+                None
+            };
             let snapshot_request =
-                snapshot_modules
+                snapshot_entries
                     .as_deref()
                     .map(|modules| SourceSnapshotRequest {
                         modules,
@@ -1357,6 +1430,15 @@ impl Interp {
                     });
             load_stage = "run_publication";
             interp.journal.publish(snapshot_request.as_ref())?;
+            drop(snapshot_request);
+            drop(snapshot_entries);
+            if let Some(hook) = publish_hook.take() {
+                load_stage = "post_publication_observer";
+                let run_dir = interp.journal.path.parent().ok_or_else(|| {
+                    "published run journal has no parent directory".to_string()
+                })?;
+                hook(run_dir)?;
+            }
             // Pass 3: run module-level statements.
             load_stage = "module_top_level";
             for (name, module) in &modules {

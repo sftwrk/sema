@@ -13,17 +13,17 @@ pub trait Renderer:
 
 pub struct Text (Renderer):
     body: str
-    def render(self) -> str:
+    def render(self) -> str !{}:
         return self.body
 
 pub struct Bullet (Renderer):
     item: str
-    def render(self) -> str:
+    def render(self) -> str !{}:
         return f"- {self.item}"
 
 pub struct Rule (Renderer):
     width: int
-    def render(self) -> str:
+    def render(self) -> str !{}:
         return "-" * self.width
 
 # A heterogeneous collection behind the trait, dispatched dynamically: each

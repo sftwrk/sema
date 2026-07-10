@@ -37,6 +37,8 @@ const MANIFEST_SCHEMA: &str = "sema.run-manifest/v1";
 const EVENT_SCHEMA: &str = "sema.journal-event/v0";
 const API_SCHEMA: &str = "sema.debug.events/v1";
 const SOURCE_API_SCHEMA: &str = "sema.debug.source/v1";
+/// `patch:` prefix plus the maximum patch lineage id length.
+const MAX_ORIGIN_CHARS: usize = 6 + MAX_PATCH_LINEAGE_ID_CHARS;
 const MAX_REQUEST_BYTES: usize = 16 * 1024;
 const MAX_REQUEST_LINE: usize = 4 * 1024;
 const MAX_HEADERS: usize = 64;
@@ -56,57 +58,132 @@ const MAX_JAVASCRIPT_EPOCH_SECONDS: f64 = 8_640_000_000_000.0;
 /// Serve a validated run journal without executing Sema code. Apart from OS
 /// entropy for attach authorization, only the run's fixed files are read.
 pub fn serve_debug_run(run_dir: &Path, port: u16) -> Result<(), String> {
-    let run = Arc::new(DebugRun::open(run_dir)?);
-    let attach_token = Arc::new(new_attach_token()?);
-    let active = Arc::new(AtomicUsize::new(0));
-    let listener = TcpListener::bind(("127.0.0.1", port))
-        .map_err(|error| format!("cannot bind Sema debug server: {error}"))?;
-    let address = listener
-        .local_addr()
-        .map_err(|error| format!("cannot inspect Sema debug listener: {error}"))?;
+    let server = DebugServer::bind(run_dir, port)?;
+    eprintln!("[sema] read-only run inspector: {}", server.url());
+    server.serve()
+}
+
+/// `sema debug run <project> [--port N]` (§W1): load and execute the project
+/// while a loopback-only, token-protected, read-only inspector serves its live
+/// run directory. The listener binds immediately after the run directory is
+/// published — before module top-level statements execute — so the whole
+/// observable program is streamable; after `main()` finishes the same server
+/// keeps serving the completed run post-mortem until the process is
+/// interrupted. The service reuses the exact `sema debug serve` machinery:
+/// same token, Host/Origin checks, path confinement, and payload caps.
+pub fn debug_run_project(project_dir: &Path, port: u16) -> Result<(), String> {
+    let worker_slot: Arc<Mutex<Option<thread::JoinHandle<Result<(), String>>>>> =
+        Arc::new(Mutex::new(None));
+    let hook_slot = Arc::clone(&worker_slot);
+    let interp = crate::interp::Interp::load_with_publish_hook(
+        project_dir,
+        Box::new(move |run_dir: &Path| {
+            let server = DebugServer::bind(run_dir, port)?;
+            eprintln!("[sema] live run inspector: {}", server.url());
+            // Accepting starts here — before module top-level statements run —
+            // so the complete observable program is live-streamable.
+            let worker = thread::Builder::new()
+                .name("sema-debug-serve".into())
+                .spawn(move || server.serve())
+                .map_err(|error| format!("cannot start debug run inspector thread: {error}"))?;
+            *hook_slot
+                .lock()
+                .map_err(|_| "debug run inspector slot is poisoned".to_string())? = Some(worker);
+            Ok(())
+        }),
+    )?;
+    let worker = worker_slot
+        .lock()
+        .map_err(|_| "debug run inspector slot is poisoned".to_string())?
+        .take()
+        .ok_or_else(|| "debug run inspector was never started".to_string())?;
+    let outcome = crate::loader::run_loaded_project(interp)?;
     eprintln!(
-        "[sema] read-only run inspector: http://{address}/{}/",
-        attach_token
+        "\n[sema] {} completed; journal at {}",
+        outcome.project,
+        outcome.journal_path.display()
     );
-    for connection in listener.incoming() {
-        match connection {
-            Ok(mut stream) => {
-                if active.fetch_add(1, Ordering::AcqRel) >= MAX_CONNECTIONS {
-                    active.fetch_sub(1, Ordering::AcqRel);
-                    let _ = stream.set_write_timeout(Some(Duration::from_secs(1)));
-                    let _ = write_response(
-                        &mut stream,
-                        &Response::error(503, "Service Unavailable", "debug server is busy"),
-                        false,
-                    );
-                    continue;
-                }
-                let worker_run = Arc::clone(&run);
-                let worker_token = Arc::clone(&attach_token);
-                let worker_active = Arc::clone(&active);
-                if let Err(error) =
-                    thread::Builder::new()
-                        .name("sema-debug-http".into())
-                        .spawn(move || {
-                            let _guard = ActiveConnection(worker_active);
-                            if let Err(error) = serve_connection(
-                                &worker_run,
-                                &mut stream,
-                                address.port(),
-                                &worker_token,
-                            ) {
-                                eprintln!("[sema] debug connection failed: {error}");
-                            }
-                        })
-                {
-                    active.fetch_sub(1, Ordering::AcqRel);
-                    eprintln!("[sema] cannot start debug connection worker: {error}");
-                }
-            }
-            Err(error) => eprintln!("[sema] debug accept failed: {error}"),
-        }
+    eprintln!("[sema] inspector still serving; press Ctrl-C to stop");
+    match worker.join() {
+        Ok(result) => result,
+        Err(_) => Err("debug run inspector thread panicked".into()),
     }
-    Ok(())
+}
+
+/// A bound, token-protected loopback inspector that has not started accepting
+/// yet — the seam shared by `debug serve` (post-mortem) and `debug run`
+/// (live), so both expose one identical read-only surface.
+struct DebugServer {
+    run: Arc<DebugRun>,
+    attach_token: Arc<String>,
+    listener: TcpListener,
+    address: std::net::SocketAddr,
+}
+
+impl DebugServer {
+    fn bind(run_dir: &Path, port: u16) -> Result<DebugServer, String> {
+        let run = Arc::new(DebugRun::open(run_dir)?);
+        let attach_token = Arc::new(new_attach_token()?);
+        let listener = TcpListener::bind(("127.0.0.1", port))
+            .map_err(|error| format!("cannot bind Sema debug server: {error}"))?;
+        let address = listener
+            .local_addr()
+            .map_err(|error| format!("cannot inspect Sema debug listener: {error}"))?;
+        Ok(DebugServer {
+            run,
+            attach_token,
+            listener,
+            address,
+        })
+    }
+
+    fn url(&self) -> String {
+        format!("http://{}/{}/", self.address, self.attach_token)
+    }
+
+    fn serve(self) -> Result<(), String> {
+        let active = Arc::new(AtomicUsize::new(0));
+        for connection in self.listener.incoming() {
+            match connection {
+                Ok(mut stream) => {
+                    if active.fetch_add(1, Ordering::AcqRel) >= MAX_CONNECTIONS {
+                        active.fetch_sub(1, Ordering::AcqRel);
+                        let _ = stream.set_write_timeout(Some(Duration::from_secs(1)));
+                        let _ = write_response(
+                            &mut stream,
+                            &Response::error(503, "Service Unavailable", "debug server is busy"),
+                            false,
+                        );
+                        continue;
+                    }
+                    let worker_run = Arc::clone(&self.run);
+                    let worker_token = Arc::clone(&self.attach_token);
+                    let worker_active = Arc::clone(&active);
+                    let port = self.address.port();
+                    if let Err(error) =
+                        thread::Builder::new()
+                            .name("sema-debug-http".into())
+                            .spawn(move || {
+                                let _guard = ActiveConnection(worker_active);
+                                if let Err(error) = serve_connection(
+                                    &worker_run,
+                                    &mut stream,
+                                    port,
+                                    &worker_token,
+                                ) {
+                                    eprintln!("[sema] debug connection failed: {error}");
+                                }
+                            })
+                    {
+                        active.fetch_sub(1, Ordering::AcqRel);
+                        eprintln!("[sema] cannot start debug connection worker: {error}");
+                    }
+                }
+                Err(error) => eprintln!("[sema] debug accept failed: {error}"),
+            }
+        }
+        Ok(())
+    }
 }
 
 pub fn latest_debug_run(project_root: &Path) -> Result<PathBuf, String> {
@@ -244,7 +321,7 @@ impl Drop for ActiveConnection {
     }
 }
 
-struct DebugRun {
+pub(crate) struct DebugRun {
     manifest: Vec<u8>,
     journal: Mutex<JournalState>,
     sources: Option<SourceStore>,
@@ -313,7 +390,7 @@ impl FileStamp {
 }
 
 #[derive(Debug)]
-struct JournalReadError {
+pub(crate) struct JournalReadError {
     kind: &'static str,
     message: String,
 }
@@ -347,7 +424,38 @@ struct SourceStore {
 struct SourceArtifact {
     module_id: String,
     digest_hex: String,
+    origin_label: String,
     file: Mutex<VerifiedSourceFile>,
+}
+
+/// Parsed per-entry lineage from the pinned index: `file`, `stdlib`, or
+/// `patch:<id>`. Anything else is a typed validation failure.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum StoredOrigin {
+    File,
+    Stdlib,
+    Patch(String),
+}
+
+fn parse_source_origin(label: &str) -> Result<StoredOrigin, String> {
+    match label {
+        "file" => Ok(StoredOrigin::File),
+        "stdlib" => Ok(StoredOrigin::Stdlib),
+        _ => {
+            let Some(id) = label.strip_prefix("patch:") else {
+                return Err(format!(
+                    "source snapshot entry has an unsupported origin {label:?}"
+                ));
+            };
+            if id.is_empty()
+                || id.chars().count() > MAX_PATCH_LINEAGE_ID_CHARS
+                || id.chars().any(char::is_control)
+            {
+                return Err("source snapshot entry has an invalid patch origin id".into());
+            }
+            Ok(StoredOrigin::Patch(id.to_string()))
+        }
+    }
 }
 
 struct VerifiedSourceFile {
@@ -375,8 +483,18 @@ impl SourceReadError {
     }
 }
 
+impl std::fmt::Display for SourceReadError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "{}: {}", self.kind, self.message)
+    }
+}
+
 impl DebugRun {
-    fn open(run_dir: &Path) -> Result<DebugRun, String> {
+    /// Open and validate one run directory: manifest schema/integrity, run-id
+    /// ↔ directory identity, and — when a source snapshot is pinned — every
+    /// source byte, recomputed content ID, origin lineage, and provenance
+    /// digest. Shared by the HTTP inspector and the replay verifier.
+    pub(crate) fn open(run_dir: &Path) -> Result<DebugRun, String> {
         let metadata = fs::symlink_metadata(run_dir).map_err(|error| {
             format!(
                 "cannot inspect run directory {}: {error}",
@@ -432,6 +550,75 @@ impl DebugRun {
             }),
             sources,
         })
+    }
+
+    /// The exact validated manifest bytes this run was opened with.
+    pub(crate) fn manifest_bytes(&self) -> &[u8] {
+        &self.manifest
+    }
+
+    /// Sequentially validate every journal record from the chain seed and
+    /// hand each validated event to `visit`. Enforces the same byte, line,
+    /// identity, sequence, and SHA-256 chain rules as the events API; a
+    /// missing terminal newline is a typed failure because replay evidence
+    /// requires a completely written journal. Returns the final sequence
+    /// number (the event count).
+    pub(crate) fn scan_events(
+        &self,
+        mut visit: impl FnMut(&ValidatedEvent) -> Result<(), String>,
+    ) -> Result<u64, JournalReadError> {
+        let mut journal = self.journal.lock().map_err(|_| {
+            JournalReadError::new("journal.unavailable", "debug journal lock is poisoned")
+        })?;
+        let metadata = journal.file.metadata().map_err(|error| {
+            JournalReadError::new(
+                "journal.io_error",
+                format!("cannot inspect open run journal: {error}"),
+            )
+        })?;
+        if metadata.len() > MAX_JOURNAL_BYTES {
+            return Err(JournalReadError::new(
+                "journal.file_too_large",
+                format!("run journal exceeds the {MAX_JOURNAL_BYTES}-byte limit"),
+            ));
+        }
+        let current_stamp = FileStamp::from_metadata(&metadata);
+        if !journal.stamp.same_identity(current_stamp) {
+            return Err(JournalReadError::new(
+                "journal.file_replaced",
+                "the open journal file identity changed",
+            ));
+        }
+        journal.file.seek(SeekFrom::Start(0)).map_err(|error| {
+            JournalReadError::new(
+                "journal.io_error",
+                format!("cannot seek run journal: {error}"),
+            )
+        })?;
+        let mut reader = BufReader::new(&mut journal.file);
+        let mut chain = journal_chain_seed();
+        let mut seq = 0_u64;
+        while let Some(line) = read_bounded_line(&mut reader)? {
+            if !line.complete {
+                return Err(JournalReadError::new(
+                    "journal.truncated_record",
+                    "replay evidence requires a complete newline-terminated journal",
+                ));
+            }
+            let text = std::str::from_utf8(&line.bytes).map_err(|_| {
+                JournalReadError::new("journal.invalid_utf8", "journal event is not valid UTF-8")
+            })?;
+            let expected = seq.checked_add(1).ok_or_else(|| {
+                JournalReadError::new("journal.sequence_overflow", "journal sequence overflowed")
+            })?;
+            let event = validate_event(text, expected, chain)?;
+            chain = event.chain_hash;
+            seq = event.seq;
+            visit(&event).map_err(|message| {
+                JournalReadError::new("journal.replay_projection", message)
+            })?;
+        }
+        Ok(seq)
     }
 
     fn events_page(&self, after: u64, limit: usize) -> Result<Vec<u8>, JournalReadError> {
@@ -701,12 +888,14 @@ impl SourceStore {
         let mut total_bytes = 0_u64;
         let mut declaration_count = 0_u64;
         let mut source_set = Vec::with_capacity(source_values.len());
+        let mut origins = BTreeMap::new();
         for source in source_values.iter() {
             require_object_fields(
                 source,
                 &[
                     "source_id",
                     "module_id",
+                    "origin",
                     "content_path",
                     "sha256",
                     "bytes",
@@ -722,6 +911,8 @@ impl SourceStore {
             if module_id.chars().any(char::is_control) || !module_ids.insert(module_id.clone()) {
                 return Err("source snapshot contains an invalid or duplicate module id".into());
             }
+            let origin_label = bounded_string(source, "origin", MAX_ORIGIN_CHARS)?;
+            let origin = parse_source_origin(&origin_label)?;
             let expected_path = format!("sources/{source_id}.sema");
             require_string(source, "content_path", &expected_path)?;
             let digest_hex = bounded_string(source, "sha256", 64)?;
@@ -743,7 +934,7 @@ impl SourceStore {
                 MAX_SNAPSHOT_SOURCE_BYTES,
                 &format!("source snapshot {source_id}"),
             )?;
-            let body = file.read().map_err(|error| error.message)?;
+            let body = file.read().map_err(|error| error.to_string())?;
             let text = std::str::from_utf8(&body)
                 .map_err(|_| format!("source snapshot {source_id} is not valid UTF-8"))?;
             if stable_source_id(&module_id, text) != source_id {
@@ -766,11 +957,13 @@ impl SourceStore {
                 ));
             }
             source_set.push((module_id.clone(), source_id.clone()));
+            origins.insert(module_id.clone(), origin);
             sources.insert(
                 source_id,
                 SourceArtifact {
                     module_id,
                     digest_hex,
+                    origin_label,
                     file: Mutex::new(file),
                 },
             );
@@ -778,7 +971,7 @@ impl SourceStore {
         if total_bytes != expected_total || declaration_count != expected_declarations {
             return Err("source snapshot aggregate counts do not match the index".into());
         }
-        validate_execution_provenance(manifest, &source_set)?;
+        validate_execution_provenance(manifest, &source_set, &origins)?;
         Ok(Some(SourceStore {
             index: Mutex::new(index),
             sources,
@@ -808,9 +1001,10 @@ impl SourceStore {
             SourceReadError::new("source.invalid_utf8", "source snapshot is not valid UTF-8")
         })?;
         let body = format!(
-            "{{\"schema\":\"{SOURCE_API_SCHEMA}\",\"source_id\":\"{}\",\"module_id\":\"{}\",\"sha256\":\"{}\",\"bytes\":{},\"source\":\"{}\"}}",
+            "{{\"schema\":\"{SOURCE_API_SCHEMA}\",\"source_id\":\"{}\",\"module_id\":\"{}\",\"origin\":\"{}\",\"sha256\":\"{}\",\"bytes\":{},\"source\":\"{}\"}}",
             json::escape(source_id),
             json::escape(&source.module_id),
+            json::escape(&source.origin_label),
             source.digest_hex,
             bytes.len(),
             json::escape(text),
@@ -977,6 +1171,7 @@ fn validate_declarations(
 fn validate_execution_provenance(
     manifest: &Value,
     source_set: &[(String, String)],
+    origins: &BTreeMap<String, StoredOrigin>,
 ) -> Result<(), String> {
     let Some(provenance) = field(manifest, "execution_provenance")? else {
         return Err("source snapshot is missing execution provenance".into());
@@ -1083,6 +1278,32 @@ fn validate_execution_provenance(
     {
         return Err("execution provenance stdlib classification is incomplete".into());
     }
+    // Per-entry origins and the provenance stdlib catalog must agree exactly:
+    // `stdlib` origin ⇔ embedded classification; an explicit shadow is a
+    // project `file`.
+    for module in &embedded {
+        if origins.get(module.as_str()) != Some(&StoredOrigin::Stdlib) {
+            return Err(format!(
+                "embedded stdlib module {module:?} does not carry the stdlib origin"
+            ));
+        }
+    }
+    for module in &shadowed {
+        if origins.get(module.as_str()) != Some(&StoredOrigin::File) {
+            return Err(format!(
+                "shadowed stdlib module {module:?} must carry the file origin"
+            ));
+        }
+    }
+    for (module, origin) in origins {
+        if matches!(origin, StoredOrigin::Stdlib)
+            && !embedded.iter().any(|embedded| embedded == module)
+        {
+            return Err(format!(
+                "source snapshot marks {module:?} as stdlib without an embedded classification"
+            ));
+        }
+    }
     for module in &embedded {
         let canonical_source = canonical_stdlib.get(module.as_str()).ok_or_else(|| {
             "execution provenance classifies an unknown stdlib module".to_string()
@@ -1186,6 +1407,28 @@ fn validate_execution_provenance(
     canonical_sha256(&patch_digest, "execution provenance patch lineage")?;
     if patch_digest != patch_lineage_digest(mode, &patch_ids) {
         return Err("execution provenance patch-lineage SHA-256 is invalid".into());
+    }
+    // Every recorded active patch id must appear as exactly one `patch:<id>`
+    // source entry, and no entry may claim a patch outside the lineage.
+    let mut origin_patches = BTreeMap::new();
+    for (module, origin) in origins {
+        if let StoredOrigin::Patch(id) = origin {
+            if origin_patches.insert(id.as_str(), module).is_some() {
+                return Err(format!(
+                    "source snapshot records duplicate entries for patch {id:?}"
+                ));
+            }
+        }
+    }
+    for id in &patch_ids {
+        if !origin_patches.contains_key(id.as_str()) {
+            return Err(format!(
+                "source snapshot is missing the effective source for active patch {id:?}"
+            ));
+        }
+    }
+    if origin_patches.len() != patch_ids.len() {
+        return Err("source snapshot records a patch origin outside the active lineage".into());
     }
 
     let effective_ast = required_field(&provenance, "effective_ast")?;
@@ -1423,7 +1666,7 @@ fn read_fixed_file(file: &mut File, max_bytes: u64, label: &str) -> Result<Vec<u
     Ok(bytes)
 }
 
-fn field(value: &Value, name: &str) -> Result<Option<Value>, String> {
+pub(crate) fn field(value: &Value, name: &str) -> Result<Option<Value>, String> {
     let Value::Dict(fields) = value else {
         return Err("JSON document must be an object".into());
     };
@@ -1528,16 +1771,20 @@ fn verify_prefix_anchor(
     Ok(actual == checkpoint.content_anchor())
 }
 
-struct ValidatedEvent {
-    seq: u64,
-    chain_hash: [u8; 32],
+pub(crate) struct ValidatedEvent {
+    pub(crate) seq: u64,
+    pub(crate) chain_hash: [u8; 32],
+    /// The parsed event object — every field, including the volatile
+    /// envelope. Consumers (events API, replay digests) project from this one
+    /// validated model rather than re-parsing with private semantics.
+    pub(crate) parsed: Value,
 }
 
 fn event_field(value: &Value, name: &str) -> Result<Option<Value>, JournalReadError> {
     field(value, name).map_err(|error| JournalReadError::new("journal.invalid_event", error))
 }
 
-fn validate_event(
+pub(crate) fn validate_event(
     text: &str,
     expected_seq: u64,
     previous_hash: [u8; 32],
@@ -1598,7 +1845,11 @@ fn validate_event(
         ));
     }
     let chain_hash = verify_required_chain(text, seq, previous_hash)?;
-    Ok(ValidatedEvent { seq, chain_hash })
+    Ok(ValidatedEvent {
+        seq,
+        chain_hash,
+        parsed,
+    })
 }
 
 fn verify_required_chain(
@@ -1676,7 +1927,7 @@ fn decode_lower_hex(byte: u8) -> Option<u8> {
     }
 }
 
-fn validate_json_depth(text: &str) -> Result<(), String> {
+pub(crate) fn validate_json_depth(text: &str) -> Result<(), String> {
     let mut depth = 0;
     let mut in_string = false;
     let mut escaped = false;
@@ -1727,13 +1978,15 @@ fn validate_first_event(file: &mut File) -> Result<(), JournalReadError> {
     Ok(())
 }
 
-struct BoundedLine {
-    bytes: Vec<u8>,
-    consumed: usize,
-    complete: bool,
+pub(crate) struct BoundedLine {
+    pub(crate) bytes: Vec<u8>,
+    pub(crate) consumed: usize,
+    pub(crate) complete: bool,
 }
 
-fn read_bounded_line<R: BufRead>(reader: &mut R) -> Result<Option<BoundedLine>, JournalReadError> {
+pub(crate) fn read_bounded_line<R: BufRead>(
+    reader: &mut R,
+) -> Result<Option<BoundedLine>, JournalReadError> {
     let mut bytes = Vec::new();
     let mut consumed = 0;
     loop {
@@ -1794,7 +2047,12 @@ fn serve_connection(
         .map_err(|error| error.to_string())?;
     let request = match read_request(stream) {
         Ok(request) => request,
-        Err(response) => {
+        // A socket that never sent a byte (browser preconnect, closed probe,
+        // or a 3s idle timeout) gets no response bytes at all: writing a 400
+        // here can be surfaced by the browser for a real navigation raced
+        // onto the same reused socket. Partial data still earns its 400.
+        Err(None) => return Ok(()),
+        Err(Some(response)) => {
             write_response(stream, &response, false)?;
             return Ok(());
         }
@@ -1803,23 +2061,51 @@ fn serve_connection(
     write_response(stream, &response, head)
 }
 
-fn read_request(stream: &mut TcpStream) -> Result<Vec<u8>, Response> {
+fn read_request(stream: &mut TcpStream) -> Result<Vec<u8>, Option<Response>> {
     let mut request = Vec::new();
     let mut buffer = [0; 1024];
     loop {
-        let read = stream
-            .read(&mut buffer)
-            .map_err(|_| Response::error(400, "Bad Request", "could not read request"))?;
+        let read = match stream.read(&mut buffer) {
+            Ok(read) => read,
+            // Nothing was ever sent: browser preconnect or an idle probe.
+            Err(_) if request.is_empty() => return Err(None),
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) =>
+            {
+                return Err(Some(Response::error(
+                    400,
+                    "Bad Request",
+                    "incomplete request",
+                )));
+            }
+            Err(_) => {
+                return Err(Some(Response::error(
+                    400,
+                    "Bad Request",
+                    "could not read request",
+                )));
+            }
+        };
         if read == 0 {
-            return Err(Response::error(400, "Bad Request", "incomplete request"));
+            if request.is_empty() {
+                return Err(None);
+            }
+            return Err(Some(Response::error(
+                400,
+                "Bad Request",
+                "incomplete request",
+            )));
         }
         request.extend_from_slice(&buffer[..read]);
         if request.len() > MAX_REQUEST_BYTES {
-            return Err(Response::error(
+            return Err(Some(Response::error(
                 431,
                 "Request Header Fields Too Large",
                 "request headers exceed the server limit",
-            ));
+            )));
         }
         if request.windows(4).any(|window| window == b"\r\n\r\n")
             || request.windows(2).any(|window| window == b"\n\n")
@@ -2457,7 +2743,7 @@ mod tests {
         fs::write(&source_path, original).unwrap();
         fs::write(
             project.join("sema.toml"),
-            "[journal]\nsource_snapshot = true\n",
+            "[journal]\nsource_capture = true\n",
         )
         .unwrap();
         let mut interp = crate::interp::Interp::load(&project).unwrap();
@@ -2520,27 +2806,50 @@ mod tests {
 
         let configured = loader_project(
             "configured",
-            Some("[journal]\nsource_snapshot = true\n"),
+            Some("[journal]\nsource_capture = true\n"),
             source,
         );
         let (run_dir, manifest) = finish_interp(crate::interp::Interp::load(&configured).unwrap());
         assert!(manifest.contains("\"source_snapshot\""));
         assert!(manifest.contains("\"execution_provenance\""));
         assert!(run_dir.join(SOURCE_INDEX_PATH).is_file());
+        let index = fs::read_to_string(run_dir.join(SOURCE_INDEX_PATH)).unwrap();
+        assert!(index.contains("\"origin\":\"file\""));
+        assert!(index.contains("\"origin\":\"stdlib\""));
         fs::remove_dir_all(configured).unwrap();
 
+        // A DAP bootstrap gets NO implicit capture: the rejected revision
+        // captured for every debugger session; re-landed policy is explicit
+        // config/env opt-in only.
         let debug = loader_project("debug", None, source);
         let (run_dir, manifest) = finish_interp(
             crate::interp::Interp::load_for_debug(&debug, crate::dap::DebugBootstrap::default())
                 .unwrap(),
         );
+        assert!(!manifest.contains("\"source_snapshot\""));
+        assert!(!run_dir.join("sources").exists());
+        fs::remove_dir_all(debug).unwrap();
+
+        // ... while a debugger session under the explicit opt-in captures.
+        let debug_opt_in = loader_project(
+            "debug-opt-in",
+            Some("[journal]\nsource_capture = true\n"),
+            source,
+        );
+        let (run_dir, manifest) = finish_interp(
+            crate::interp::Interp::load_for_debug(
+                &debug_opt_in,
+                crate::dap::DebugBootstrap::default(),
+            )
+            .unwrap(),
+        );
         assert!(manifest.contains("\"source_snapshot\""));
         assert!(run_dir.join(SOURCE_INDEX_PATH).is_file());
-        fs::remove_dir_all(debug).unwrap();
+        fs::remove_dir_all(debug_opt_in).unwrap();
 
         let off = loader_project(
             "off",
-            Some("[journal]\nlevel = \"off\"\nsource_snapshot = true\n"),
+            Some("[journal]\nlevel = \"off\"\nsource_capture = true\n"),
             source,
         );
         let (run_dir, manifest) = finish_interp(
@@ -2553,7 +2862,7 @@ mod tests {
 
         let internal = loader_project(
             "internal",
-            Some("[journal]\nsource_snapshot = true\n"),
+            Some("[journal]\nsource_capture = true\n"),
             source,
         );
         let parsed = parser::parse(source).unwrap();
@@ -2578,7 +2887,7 @@ mod tests {
         );
         let root = loader_project(
             "snapshot-quota-disabled",
-            Some("[journal]\nsource_snapshot = true\n"),
+            Some("[journal]\nsource_capture = true\n"),
             "def main():\n    return \"disk\"\n",
         );
         let parsed = parser::parse(&source).unwrap();
@@ -2602,7 +2911,7 @@ mod tests {
             .collect::<String>();
         let root = loader_project(
             "failed-publication",
-            Some("[journal]\nsource_snapshot = true\n"),
+            Some("[journal]\nsource_capture = true\n"),
             &source,
         );
         let error = crate::interp::Interp::load(&root).err().unwrap();
@@ -2850,7 +3159,7 @@ mod tests {
                             1,
                         )
                 },
-                "shadowed stdlib content is canonical",
+                "must carry the file origin",
             ),
         ] {
             let (root, run_dir, run) = snapshot_fixture("def main():\n    return 1\n");

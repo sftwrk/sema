@@ -71,8 +71,10 @@ pub struct Config {
     /// `standard` — decision-traceable at low overhead; `audit` for compliance.
     pub journal_level: JournalLevel,
     /// Immutable source/debug snapshot capture. This is deliberately opt-in:
-    /// `[journal] source_snapshot = true`. `journal.level = "off"` overrides it.
-    pub source_snapshot: bool,
+    /// `[journal] source_capture = true` (or `SEMA_DEBUG_SOURCE=1` in the
+    /// environment). `journal.level = "off"` overrides it; the default does
+    /// zero capture work.
+    pub source_capture: bool,
     /// Log retention target in days (EU AI Act Art. 26(6): >= 6 months).
     pub retention_days: u32,
     /// Self-healing patch application mode (§5.11): `staged` (default) | `live`
@@ -107,7 +109,7 @@ impl Default for Config {
             stream_budget: 4000,
             models,
             journal_level: JournalLevel::Standard,
-            source_snapshot: false,
+            source_capture: false,
             retention_days: DEFAULT_RETENTION_DAYS,
             heal_apply: HealApply::Staged,
             values: BTreeMap::new(),
@@ -133,7 +135,7 @@ impl Config {
                 "stream.window" => cfg.stream_window = positive_size(key, value)?,
                 "stream.budget" => cfg.stream_budget = positive_size(key, value)?,
                 "journal.level" => cfg.journal_level = journal_level(key, value)?,
-                "journal.source_snapshot" => cfg.source_snapshot = boolean(key, value)?,
+                "journal.source_capture" => cfg.source_capture = boolean(key, value)?,
                 "journal.retention_days" => {
                     let days = positive_integer(key, value)?;
                     cfg.retention_days = u32::try_from(days)
@@ -165,6 +167,25 @@ impl Config {
             .map(|(key, value)| (key, value.text()))
             .collect();
         Ok(cfg)
+    }
+}
+
+/// Fail-closed `SEMA_DEBUG_SOURCE` parse: `1` opts into immutable source
+/// capture for this process, unset/empty/`0` leave the config decision alone,
+/// and any other value is a loud error — never a silent no-op.
+pub(crate) fn debug_source_env() -> Result<bool, String> {
+    match std::env::var("SEMA_DEBUG_SOURCE") {
+        Ok(value) => match value.as_str() {
+            "" | "0" => Ok(false),
+            "1" => Ok(true),
+            other => Err(format!(
+                "SEMA_DEBUG_SOURCE must be \"0\" or \"1\", not {other:?}"
+            )),
+        },
+        Err(std::env::VarError::NotPresent) => Ok(false),
+        Err(std::env::VarError::NotUnicode(_)) => {
+            Err("SEMA_DEBUG_SOURCE must be valid unicode (\"0\" or \"1\")".into())
+        }
     }
 }
 
@@ -652,7 +673,8 @@ fn parse_scalar(raw: &str, key: &str, line_number: usize) -> Result<Scalar, Stri
 
 fn parse_basic_string(raw: &str, line_number: usize) -> Result<String, String> {
     let mut chars = raw.chars();
-    debug_assert_eq!(chars.next(), Some('"'));
+    let opening = chars.next();
+    debug_assert_eq!(opening, Some('"'));
     let mut out = String::new();
     while let Some(character) = chars.next() {
         match character {
@@ -696,7 +718,8 @@ fn parse_basic_string(raw: &str, line_number: usize) -> Result<String, String> {
 
 fn parse_literal_string(raw: &str, line_number: usize) -> Result<String, String> {
     let mut chars = raw.chars();
-    debug_assert_eq!(chars.next(), Some('\''));
+    let opening = chars.next();
+    debug_assert_eq!(opening, Some('\''));
     let mut out = String::new();
     while let Some(character) = chars.next() {
         match character {

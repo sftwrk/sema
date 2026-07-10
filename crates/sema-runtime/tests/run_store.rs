@@ -34,7 +34,7 @@ fn project() -> PathBuf {
     .unwrap();
     fs::write(
         root.join("sema.toml"),
-        "[scheduler]\nmax_agent_parallel = 3\n[journal]\nsource_snapshot = true\n",
+        "[scheduler]\nmax_agent_parallel = 3\n[journal]\nsource_capture = true\n",
     )
     .unwrap();
     root

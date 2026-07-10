@@ -101,7 +101,7 @@ fn snapshot_provenance_pins_replayed_patch_lineage_without_claiming_an_ast_diges
         root.join("sema.toml"),
         config.replace(
             "[journal]\nlevel = \"audit\"\n",
-            "[journal]\nlevel = \"audit\"\nsource_snapshot = true\n",
+            "[journal]\nlevel = \"audit\"\nsource_capture = true\n",
         ),
     )
     .unwrap();
@@ -109,18 +109,35 @@ fn snapshot_provenance_pins_replayed_patch_lineage_without_claiming_an_ast_diges
     let mut session = sema_runtime::Session::load(&root).expect("replay with snapshot");
     assert_eq!(session.call_str("main", "greeting", "x").unwrap(), "v2");
     session.close().unwrap();
-    let manifest = fs::read_dir(root.join(".sema/runs"))
+    let manifest_path = fs::read_dir(root.join(".sema/runs"))
         .unwrap()
         .flatten()
         .map(|entry| entry.path().join("manifest.json"))
-        .filter_map(|path| fs::read_to_string(path).ok())
-        .find(|manifest| manifest.contains("\"source_snapshot\""))
+        .find(|path| {
+            fs::read_to_string(path)
+                .map(|manifest| manifest.contains("\"source_snapshot\""))
+                .unwrap_or(false)
+        })
         .expect("snapshot manifest");
+    let manifest = fs::read_to_string(&manifest_path).unwrap();
     assert!(manifest.contains("\"availability\":\"verified_at_publication\""));
     assert!(manifest.contains("\"count\":1,\"patch_ids\":[\"p0001-"));
     assert!(manifest.contains("\"availability\":\"unavailable_after_patch_overlay\""));
     assert!(manifest
         .contains("\"base_ast\":{\"availability\":\"unavailable_no_canonical_serialization\""));
+    // The effective overlay is captured as its own entry: `patch:<id>` origin
+    // under a `<module>@<id>` label, alongside the base `file` text.
+    let index = fs::read_to_string(
+        manifest_path
+            .parent()
+            .unwrap()
+            .join("sources/index.json"),
+    )
+    .unwrap();
+    assert!(index.contains("\"origin\":\"patch:p0001-"), "{index}");
+    assert!(index.contains("\"module_id\":\"main@p0001-"), "{index}");
+    assert!(index.contains("\"origin\":\"file\""), "{index}");
+    assert!(index.contains("\"origin\":\"stdlib\""), "{index}");
 }
 
 #[test]

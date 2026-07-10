@@ -1,37 +1,120 @@
-"""A bounded, deterministic Quarks-shaped generate-review-repair-checkpoint slice.
+"""Quarks 15-phase RunService vertical slice on native Sema agents and a durable circuit.
 
-This models one control-flow seam from Quarks commit 6ec748e: graph-order
-frontier selection, bounded review re-drive, explicit repair context, and a
-checkpoint after each successful repair. Checkpoints are values, not durable
-sandbox snapshots; this is intentionally not a full Quarks rewrite.
+Ports the pinned Quarks engine semantics (upstream 6ec748e25c00d89a2a66ff4d6228a0cb333c32c1)
+over the frozen research-default 15-phase graph: graph-order frontier scheduling,
+review-driven macro iteration (invalidate back to the earliest named loop target and
+re-drive with a compacted iteration context), per-passed-phase workspace checkpoints,
+restart + rehydrate without re-executing committed phases, and the upstream best-effort
+settle when no loop budget or usable redrive target remains.
 
-Invalid targets and exhausted loop budgets use a deliberate fail-closed Sema
-safety profile. Pinned Quarks settles best-effort and continues toward packaging,
-so the standalone Python model is not an executable upstream-parity oracle.
+Profiles:
+  default  matches pinned upstream: an exhausted loop budget or unusable redrive
+           target settles BEST-EFFORT — the review is committed and the run proceeds
+           to packaging and COMPLETES.
+  strict   named Sema safety profile: the same two conditions fail closed with a
+           typed terminal run state instead of completing best-effort.
+
+Each scenario emits one canonical JSON line (sorted keys, compact separators) that is
+byte-comparable with oracle/quarks_upstream_oracle.py, which EXECUTES the pinned
+upstream RunService. The deterministic mock model seam is the in-module
+@provides("agent.execute") executor; no live provider is required.
 """
-
-from std.agent_loop import loop_until
 
 assure silver
 
-struct Review:
-    decision: str
-    targets: list[str]
-    fix_plan: list[str]
+# -- frozen graph: a data projection of app/assets/graphs/research-default/graph.yaml --
 
-struct Workflow:
-    phase: str
-    draft: str
-    revision: int
-    iterations: int
-    max_loops: int
-    repair_target: str
-    fix_plan: list[str]
-    checkpoints: list[str]
-    events: list[str]
-    invariant revision >= 0
-    invariant 0 <= iterations <= max_loops
-    invariant len(checkpoints) <= iterations
+def phase_order() -> list[str] !{}:
+    return [
+        "user_input",
+        "knowledge_acquisition",
+        "knowledge_distillation",
+        "literature_review",
+        "hypothesis_methodology",
+        "user_presentation",
+        "derive_math_methodology",
+        "experiment_design",
+        "validation_simulation",
+        "visualization_synthesis",
+        "insights_refinement",
+        "writing_presentation",
+        "revision",
+        "review_feedback",
+        "packaging_release",
+    ]
+
+def deps_of(phase: str) -> list[str] !{}:
+    require phase in phase_order()
+    if phase == "user_input":
+        return []
+    if phase == "knowledge_acquisition":
+        return ["user_input"]
+    if phase == "knowledge_distillation":
+        return ["user_input", "knowledge_acquisition"]
+    if phase == "literature_review":
+        return ["user_input", "knowledge_acquisition", "knowledge_distillation"]
+    if phase == "hypothesis_methodology":
+        return ["user_input", "knowledge_acquisition", "knowledge_distillation", "literature_review"]
+    if phase == "user_presentation":
+        return ["user_input", "knowledge_distillation", "hypothesis_methodology"]
+    if phase == "derive_math_methodology":
+        return ["user_input", "knowledge_acquisition", "knowledge_distillation", "literature_review", "hypothesis_methodology", "user_presentation"]
+    if phase == "experiment_design":
+        return ["user_input", "knowledge_acquisition", "knowledge_distillation", "literature_review", "hypothesis_methodology", "user_presentation", "derive_math_methodology"]
+    if phase == "validation_simulation":
+        return ["user_input", "knowledge_acquisition", "knowledge_distillation", "literature_review", "hypothesis_methodology", "user_presentation", "experiment_design", "derive_math_methodology"]
+    if phase == "visualization_synthesis":
+        return ["user_input", "knowledge_acquisition", "knowledge_distillation", "literature_review", "hypothesis_methodology", "user_presentation", "derive_math_methodology", "experiment_design", "validation_simulation"]
+    if phase == "insights_refinement":
+        return ["user_input", "knowledge_acquisition", "knowledge_distillation", "literature_review", "hypothesis_methodology", "user_presentation", "experiment_design", "derive_math_methodology", "validation_simulation", "visualization_synthesis"]
+    if phase == "writing_presentation":
+        return ["user_input", "knowledge_acquisition", "knowledge_distillation", "literature_review", "hypothesis_methodology", "user_presentation", "experiment_design", "validation_simulation", "visualization_synthesis", "insights_refinement", "derive_math_methodology"]
+    if phase == "revision":
+        return ["user_input", "knowledge_acquisition", "knowledge_distillation", "literature_review", "hypothesis_methodology", "experiment_design", "validation_simulation", "visualization_synthesis", "writing_presentation", "insights_refinement", "derive_math_methodology"]
+    if phase == "review_feedback":
+        return ["user_input", "knowledge_acquisition", "knowledge_distillation", "literature_review", "hypothesis_methodology", "insights_refinement", "writing_presentation", "derive_math_methodology", "experiment_design", "validation_simulation", "visualization_synthesis", "revision"]
+    return ["user_input", "knowledge_acquisition", "validation_simulation", "visualization_synthesis", "writing_presentation", "review_feedback"]
+
+# -- shared fixture constants (mirrored verbatim by the upstream oracle) --
+
+def fix_plan_fixture() -> list[str] !{}:
+    return [
+        "Add an ablation over the core hyperparameters.",
+        "Add the missing baseline comparison to the experiments.",
+    ]
+
+def loop_reason_fixture() -> str !{}:
+    return "The manuscript needs another revision pass."
+
+# -- deterministic mock model seam --
+
+def phase_result(scenario: str, phase: str, iteration: int) -> str !{}:
+    """One phase turn: 'verdict|decision|targets' — the decision table is the
+    deterministic mock of the review model; every phase passes its contract."""
+    if phase != "review_feedback":
+        return "passed|none|"
+    if scenario == "redrive_after_invalidation" and iteration == 0:
+        return "passed|iterate|hypothesis_methodology,experiment_design"
+    if scenario == "best_effort_budget_exhausted" or scenario == "strict_budget_exhausted":
+        return "passed|iterate|hypothesis_methodology,experiment_design"
+    if scenario == "best_effort_no_target" or scenario == "strict_no_target":
+        return "passed|iterate|unknown_alpha,unknown_beta"
+    return "passed|approve|"
+
+@provides("agent.execute")
+def scripted_harness(packet: dict[str, any]) -> str !{}:
+    return phase_result(
+        packet["inputs"]["scenario"],
+        packet["inputs"]["phase"],
+        packet["inputs"]["iteration"],
+    )
+
+agent execute_phase(scenario: str, phase: str, iteration: int) -> str by workflow_model:
+    sem "Execute one Quarks research phase deterministically and report its verdict line"
+    budget model_calls=1, tokens=128
+    ensure len(result) > 0
+
+# -- pure engine core: scheduler, invalidation, list helpers --
 
 def appended(items: list[str], item: str) -> list[str] !{}:
     mut result = []
@@ -40,191 +123,283 @@ def appended(items: list[str], item: str) -> list[str] !{}:
     result.append(item)
     return result
 
-def record(events: list[str], text: str) -> list[str] !{}:
-    return appended(events, str(len(events) + 1) + "|" + text)
+def appended_unique(items: list[str], item: str) -> list[str] !{}:
+    if item in items:
+        return items
+    return appended(items, item)
 
-def earliest_target(targets: list[str]) -> str !{}:
-    for node in ["generate", "review", "repair", "checkpoint"]:
-        if node in targets:
-            return node
-    return ""
-
-def review_draft(revision: int, invalid_target: bool) -> Review !{}:
-    if revision >= 2:
-        return Review(decision="approve", targets=[], fix_plan=[])
-    targets = ["ghost"] if invalid_target else ["checkpoint", "repair"]
-    return Review(decision="iterate", targets=targets, fix_plan=["add evidence"])
-
-def initial(max_loops: int) -> Workflow !{}:
-    return Workflow(
-        phase="generate",
-        draft="",
-        revision=0,
-        iterations=0,
-        max_loops=max_loops,
-        repair_target="",
-        fix_plan=[],
-        checkpoints=[],
-        events=[],
-    )
-
-def generated(flow: Workflow) -> Workflow !{}:
-    return Workflow(
-        phase="review",
-        draft="draft:v0",
-        revision=flow.revision,
-        iterations=flow.iterations,
-        max_loops=flow.max_loops,
-        repair_target=flow.repair_target,
-        fix_plan=flow.fix_plan,
-        checkpoints=flow.checkpoints,
-        events=record(flow.events, "generate|draft:v0"),
-    )
-
-def reviewed(flow: Workflow, invalid_target: bool) -> Workflow !{}:
-    verdict = review_draft(flow.revision, invalid_target)
-    if verdict.decision == "approve":
-        return Workflow(
-            phase="approved",
-            draft=flow.draft,
-            revision=flow.revision,
-            iterations=flow.iterations,
-            max_loops=flow.max_loops,
-            repair_target=flow.repair_target,
-            fix_plan=flow.fix_plan,
-            checkpoints=flow.checkpoints,
-            events=record(flow.events, "review|approve|v" + str(flow.revision)),
-        )
-    target = earliest_target(verdict.targets)
-    if target == "":
-        return Workflow(
-            phase="failed",
-            draft=flow.draft,
-            revision=flow.revision,
-            iterations=flow.iterations,
-            max_loops=flow.max_loops,
-            repair_target="",
-            fix_plan=verdict.fix_plan,
-            checkpoints=flow.checkpoints,
-            events=record(flow.events, "review|invalid_target|ghost"),
-        )
-    if flow.iterations >= flow.max_loops:
-        return Workflow(
-            phase="budget_exhausted",
-            draft=flow.draft,
-            revision=flow.revision,
-            iterations=flow.iterations,
-            max_loops=flow.max_loops,
-            repair_target=target,
-            fix_plan=verdict.fix_plan,
-            checkpoints=flow.checkpoints,
-            events=record(flow.events, "review|budget_exhausted|v" + str(flow.revision)),
-        )
-    return Workflow(
-        phase=target,
-        draft=flow.draft,
-        revision=flow.revision,
-        iterations=flow.iterations,
-        max_loops=flow.max_loops,
-        repair_target=target,
-        fix_plan=verdict.fix_plan,
-        checkpoints=flow.checkpoints,
-        events=record(flow.events, "review|iterate|frontier=" + target),
-    )
-
-def repaired(flow: Workflow) -> Workflow !{}:
-    revision = flow.revision + 1
-    return Workflow(
-        phase="checkpoint",
-        draft="draft:v" + str(revision),
-        revision=revision,
-        iterations=flow.iterations + 1,
-        max_loops=flow.max_loops,
-        repair_target=flow.repair_target,
-        fix_plan=flow.fix_plan,
-        checkpoints=flow.checkpoints,
-        events=record(flow.events, "repair|draft:v" + str(revision) + "|fix=" + flow.fix_plan[0]),
-    )
-
-def checkpointed(flow: Workflow) -> Workflow !{}:
-    checkpoint = "cp" + str(flow.iterations) + "@v" + str(flow.revision)
-    return Workflow(
-        phase="review",
-        draft=flow.draft,
-        revision=flow.revision,
-        iterations=flow.iterations,
-        max_loops=flow.max_loops,
-        repair_target=flow.repair_target,
-        fix_plan=flow.fix_plan,
-        checkpoints=appended(flow.checkpoints, checkpoint),
-        events=record(flow.events, "checkpoint|" + checkpoint),
-    )
-
-def advance(flow: Workflow, invalid_target: bool) -> Workflow !{}:
-    if flow.phase == "generate":
-        return generated(flow)
-    if flow.phase == "review":
-        return reviewed(flow, invalid_target)
-    if flow.phase == "repair":
-        return repaired(flow)
-    if flow.phase == "checkpoint":
-        return checkpointed(flow)
-    return flow
-
-def terminal(flow: Workflow) -> bool !{}:
-    return flow.phase == "approved" or flow.phase == "budget_exhausted" or flow.phase == "failed"
-
-def run_workflow(max_loops: int, invalid_target: bool) -> Workflow !{}:
-    require 0 <= max_loops <= 8
-    result = loop_until(
-        initial(max_loops),
-        3 * max_loops + 2,
-        lambda flow: advance(flow, invalid_target),
-        terminal,
-    )
+def copied(items: list[str]) -> list[str] !{}:
+    mut result = []
+    for value in items:
+        result.append(value)
     return result
 
-def render(flow: Workflow) -> str !{}:
-    checkpoints = ",".join(flow.checkpoints) if len(flow.checkpoints) > 0 else "none"
-    lines = appended(flow.events, "status=" + flow.phase)
-    lines = appended(lines, "loops=" + str(flow.iterations) + "/" + str(flow.max_loops))
-    lines = appended(lines, "checkpoints=" + checkpoints)
-    return "\n".join(lines)
+def first_n(items: list[str], count: int) -> list[str] !{}:
+    require count >= 0
+    mut result = []
+    for value in items:
+        if len(result) < count:
+            result.append(value)
+    return result
 
-test "graph order selects the earliest valid repair target":
-    ensure earliest_target(["checkpoint", "repair"]) == "repair"
-    ensure earliest_target(["ghost", "missing"]) == ""
+def subset_of(items: list[str], container: list[str]) -> bool !{}:
+    for item in items:
+        if item in container:
+            continue
+        return false
+    return true
 
-test "bounded workflow converges with deterministic checkpoints":
-    result = run_workflow(2, false)
-    ensure result.phase == "approved"
-    ensure result.iterations == 2
-    ensure result.repair_target == "repair"
-    ensure result.fix_plan == ["add evidence"]
-    ensure result.checkpoints == ["cp1@v1", "cp2@v2"]
-    ensure len(result.events) == 8
+def is_complete(completed: list[str]) -> bool !{}:
+    return subset_of(phase_order(), completed)
 
-test "budget exhaustion is explicit and terminal":
-    result = run_workflow(1, false)
-    ensure result.phase == "budget_exhausted"
-    ensure result.iterations == 1
-    ensure result.checkpoints == ["cp1@v1"]
-    ensure len(result.events) == 5
+def next_ready(completed: list[str]) -> str !{}:
+    for phase in phase_order():
+        if phase in completed:
+            continue
+        if subset_of(deps_of(phase), completed):
+            return phase
+    return ""
 
-test "unknown review targets fail closed before repair":
-    result = run_workflow(2, true)
-    ensure result.phase == "failed"
-    ensure result.iterations == 0
-    ensure result.checkpoints == []
-    ensure len(result.events) == 2
+def earliest_target(targets: list[str]) -> str !{}:
+    for phase in phase_order():
+        if phase in targets:
+            return phase
+    return ""
 
-test "loop budget rejects values outside the production bound":
-    mut rejected = false
-    expect run_workflow(9, false):
-        rejected = false
-    except ContractViolation as error:
-        rejected = len(error.message) > 0
-    ensure rejected
+def dropped_after_invalidation(frontier: str, completed: list[str]) -> list[str] !{}:
+    """The frontier plus its transitive downstream among the completed phases, in
+    completed order (a candidate drops when the frontier or an already-dropped
+    phase is among its dependencies)."""
+    require frontier in phase_order()
+    mut dropped = []
+    for phase in completed:
+        if phase == frontier:
+            dropped.append(phase)
+            continue
+        mut hit = false
+        for dep in deps_of(phase):
+            if dep == frontier or dep in dropped:
+                hit = true
+        if hit:
+            dropped.append(phase)
+    return dropped
 
-def main() -> str !{}:
-    return render(run_workflow(2, false))
+def kept_after_invalidation(dropped: list[str], completed: list[str]) -> list[str] !{}:
+    mut kept = []
+    for phase in completed:
+        if phase in dropped:
+            continue
+        kept.append(phase)
+    return kept
+
+# -- canonical JSON rendering (sorted keys, compact separators) --
+
+def jstr(text: str) -> str !{}:
+    return "\"" + text + "\""
+
+def jlist(items: list[str]) -> str !{}:
+    return "[" + ",".join(items) + "]"
+
+def jstrs(items: list[str]) -> str !{}:
+    mut rendered = []
+    for item in items:
+        rendered.append(jstr(item))
+    return jlist(rendered)
+
+def render_execution(iteration: int, phase: str, segment: int, seq: int) -> str !{}:
+    mut out = "{\"iteration\":" + str(iteration)
+    out = out + ",\"phase\":" + jstr(phase)
+    out = out + ",\"segment\":" + str(segment)
+    out = out + ",\"seq\":" + str(seq)
+    return out + ",\"verdict\":\"passed\"}"
+
+def render_invalidation(dropped: list[str], frontier: str, iteration: int, kept: list[str]) -> str !{}:
+    mut out = "{\"dropped\":" + jstrs(dropped)
+    out = out + ",\"frontier\":" + jstr(frontier)
+    out = out + ",\"iteration\":" + str(iteration)
+    return out + ",\"kept\":" + jstrs(kept) + "}"
+
+def render_context(iteration: int, prior: list[str], resume_target: str, targets: list[str]) -> str !{}:
+    mut out = "{\"fix_plan\":" + jstrs(fix_plan_fixture())
+    out = out + ",\"iteration\":" + str(iteration)
+    out = out + ",\"loop_reason\":" + jstr(loop_reason_fixture())
+    out = out + ",\"prior_output_phases\":" + jstrs(prior)
+    out = out + ",\"resume_target_phase\":" + jstr(resume_target)
+    return out + ",\"targets\":" + jstrs(targets) + "}"
+
+def render_rehydration(checkpoint: str, segment: int) -> str !{}:
+    return "{\"checkpoint\":" + jstr(checkpoint) + ",\"segment\":" + str(segment) + "}"
+
+def render_settle(kind: str, reason: str) -> str !{}:
+    if reason == "":
+        return "{\"kind\":" + jstr(kind) + "}"
+    return "{\"kind\":" + jstr(kind) + ",\"reason\":" + jstr(reason) + "}"
+
+def render_trace(scenario: str, checkpoints: list[str], completed: list[str], executions: list[str], invalidations: list[str], contexts: list[str], loop_budget: int, loop_iterations: int, rehydrations: list[str], settle: str, status: str) -> str !{}:
+    mut out = "{\"checkpoints\":" + jstrs(checkpoints)
+    out = out + ",\"completed_phases\":" + jstrs(completed)
+    out = out + ",\"executions\":" + jlist(executions)
+    out = out + ",\"invalidations\":" + jlist(invalidations)
+    out = out + ",\"iteration_contexts\":" + jlist(contexts)
+    out = out + ",\"loop_budget\":" + str(loop_budget)
+    out = out + ",\"loop_iterations\":" + str(loop_iterations)
+    out = out + ",\"rehydrations\":" + jlist(rehydrations)
+    out = out + ",\"scenario\":" + jstr(scenario)
+    out = out + ",\"settle\":" + settle
+    return out + ",\"status\":" + jstr(status) + "}"
+
+# -- the durable run driver --
+
+def run_scenario(scenario: str, profile: str, loop_budget: int, seg1_budget: int) -> str !{model.invoke}:
+    """Drive one run of the 15-phase graph under the pinned engine semantics.
+
+    ``seg1_budget`` > 0 splits the drive into two segments with a process-restart
+    boundary between them: live workspace materials die at the boundary and MUST
+    come back from the recorded checkpoint (rehydration) for the second segment's
+    dependency gate to pass. Committed phases are never re-executed.
+    """
+    require loop_budget >= 0 and loop_budget <= 8
+    require seg1_budget >= 0 and seg1_budget <= 15
+    require profile == "default" or profile == "strict"
+    rehydration = seg1_budget > 0
+    mut completed = []
+    mut outputs = []
+    mut workspace = []
+    mut executions = []
+    mut invalidations = []
+    mut contexts = []
+    mut checkpoints = []
+    mut checkpoint_ws = []
+    mut checkpoint_label = ""
+    mut rehydrations = []
+    mut loop_iterations = 0
+    mut settle = render_settle("none", "")
+    mut status = "running"
+    mut segment = 1
+    mut seq = 0
+    mut steps = 0
+    while status == "running" and steps < 80:
+        steps = steps + 1
+        if segment == 1 and seg1_budget > 0 and seq >= seg1_budget:
+            # Process restart analog: the live workspace dies with the segment; the
+            # recorded checkpoint is the ONLY way the next segment sees the prior
+            # phases' materials. Fail closed when no checkpoint was recorded.
+            segment = 2
+            workspace = []
+            require checkpoint_label != ""
+            workspace = copied(checkpoint_ws)
+            rehydrations.append(render_rehydration(checkpoint_label, segment))
+        phase = next_ready(completed)
+        if phase == "":
+            require is_complete(completed)
+            status = "completed"
+            continue
+        # Fail-closed materials gate: every dependency's explored materials must be
+        # live in the workspace (fresh execution or rehydrated checkpoint).
+        require subset_of(deps_of(phase), workspace)
+        seq = seq + 1
+        turn = execute_phase(scenario, phase, loop_iterations)
+        parts = turn.split("|")
+        require len(parts) == 3
+        require parts[0] == "passed"
+        executions.append(render_execution(loop_iterations, phase, segment, seq))
+        outputs = appended_unique(outputs, phase)
+        workspace = appended_unique(workspace, phase)
+        mut redriven = false
+        if phase == "review_feedback" and parts[1] == "iterate":
+            targets = parts[2].split(",")
+            if loop_budget <= 0 or loop_iterations >= loop_budget:
+                if profile == "strict":
+                    status = "failed"
+                    settle = render_settle("fail_closed", "budget_exhausted")
+                    continue
+                settle = render_settle("best_effort", "budget_exhausted")
+            else:
+                frontier = earliest_target(targets)
+                if frontier == "":
+                    if profile == "strict":
+                        status = "failed"
+                        settle = render_settle("fail_closed", "no_usable_target")
+                        continue
+                    settle = render_settle("best_effort", "no_usable_target")
+                else:
+                    iteration_index = loop_iterations + 1
+                    dropped = dropped_after_invalidation(frontier, completed)
+                    kept = kept_after_invalidation(dropped, completed)
+                    invalidations.append(render_invalidation(dropped, frontier, iteration_index, kept))
+                    contexts.append(render_context(iteration_index, sorted(outputs), frontier, targets))
+                    completed = kept
+                    loop_iterations = iteration_index
+                    redriven = true
+        if redriven:
+            continue
+        completed = appended(completed, phase)
+        if rehydration:
+            label = str(len(checkpoints) + 1) + "@" + phase
+            checkpoints.append(label)
+            checkpoint_ws = copied(workspace)
+            checkpoint_label = label
+        if phase == "packaging_release":
+            status = "completed"
+    require status != "running"
+    return render_trace(scenario, checkpoints, completed, executions, invalidations, contexts, loop_budget, loop_iterations, rehydrations, settle, status)
+
+circuit run_suite() -> list[str] !{model.invoke}:
+    budget agents=192, spawn_depth=0, model_calls=192, tokens=65536
+    mut lines = []
+    lines.append(run_scenario("happy_path", "default", 0, 0))
+    lines.append(run_scenario("redrive_after_invalidation", "default", 3, 0))
+    lines.append(run_scenario("snapshot_restart_rehydrate", "default", 0, 7))
+    lines.append(run_scenario("best_effort_budget_exhausted", "default", 1, 0))
+    lines.append(run_scenario("best_effort_no_target", "default", 3, 0))
+    lines.append(run_scenario("strict_budget_exhausted", "strict", 1, 0))
+    lines.append(run_scenario("strict_no_target", "strict", 3, 0))
+    return lines
+
+def main() -> str !{model.invoke}:
+    return "\n".join(run_suite())
+
+# -- tests: the pure engine core --
+
+test "scheduler walks the frozen graph order on a linear drive":
+    ensure next_ready([]) == "user_input"
+    mut done = []
+    for phase in phase_order():
+        ensure next_ready(done) == phase
+        done = appended(done, phase)
+    ensure next_ready(done) == ""
+    ensure is_complete(done)
+
+test "invalidation drops the frontier plus its transitive downstream in completed order":
+    completed = first_n(phase_order(), 13)
+    dropped = dropped_after_invalidation("hypothesis_methodology", completed)
+    ensure dropped == [
+        "hypothesis_methodology",
+        "user_presentation",
+        "derive_math_methodology",
+        "experiment_design",
+        "validation_simulation",
+        "visualization_synthesis",
+        "insights_refinement",
+        "writing_presentation",
+        "revision",
+    ]
+    kept = kept_after_invalidation(dropped, completed)
+    ensure kept == ["user_input", "knowledge_acquisition", "knowledge_distillation", "literature_review"]
+    ensure next_ready(kept) == "hypothesis_methodology"
+
+test "earliest loop target follows graph order and unknown targets are unusable":
+    ensure earliest_target(["experiment_design", "hypothesis_methodology"]) == "hypothesis_methodology"
+    ensure earliest_target(["unknown_alpha", "unknown_beta"]) == ""
+
+test "review decision table is deterministic per scenario and iteration":
+    ensure phase_result("redrive_after_invalidation", "review_feedback", 0) == "passed|iterate|hypothesis_methodology,experiment_design"
+    ensure phase_result("redrive_after_invalidation", "review_feedback", 1) == "passed|approve|"
+    ensure phase_result("best_effort_budget_exhausted", "review_feedback", 5) == "passed|iterate|hypothesis_methodology,experiment_design"
+    ensure phase_result("happy_path", "user_input", 0) == "passed|none|"
+
+test "canonical renderers emit sorted-key compact json":
+    ensure render_execution(0, "user_input", 1, 1) == "{\"iteration\":0,\"phase\":\"user_input\",\"segment\":1,\"seq\":1,\"verdict\":\"passed\"}"
+    ensure render_settle("none", "") == "{\"kind\":\"none\"}"
+    ensure render_settle("best_effort", "budget_exhausted") == "{\"kind\":\"best_effort\",\"reason\":\"budget_exhausted\"}"
+    ensure render_rehydration("7@derive_math_methodology", 2) == "{\"checkpoint\":\"7@derive_math_methodology\",\"segment\":2}"

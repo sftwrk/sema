@@ -7,6 +7,9 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
+use num_rational::BigRational;
+use num_traits::One;
+
 use sema_core::math_ast::{EqItem, EqItemKind, EquationDef, MathExpr, MathKind};
 use sema_math::{EvalCtx, ItemOutcome, MathError, MathValue, ProofResult, Sym};
 
@@ -18,11 +21,13 @@ use crate::value::*;
 pub fn to_math(v: &Value) -> Option<MathValue> {
     match v {
         Value::Int(i) => Some(MathValue::Int(*i)),
-        Value::BigInt(value) => Some(MathValue::Sym(Rc::new(Sym::bigint((**value).clone())))),
-        Value::Rational(value) => Some(MathValue::Sym(Rc::new(
-            Sym::rational(value.numer().clone(), value.denom().clone())
-                .expect("runtime rational has a non-zero denominator"),
+        // Exact runtime scalars enter the equation engine's numeric exact
+        // lane (canonical Int/Exact), not the symbolic lane: arithmetic on
+        // them must compute, while `sym(...)` remains the only symbolic door.
+        Value::BigInt(value) => Some(MathValue::exact(BigRational::from_integer(
+            (**value).clone(),
         ))),
+        Value::Rational(value) => Some(MathValue::exact((**value).clone())),
         Value::Float(f) => Some(MathValue::Num(*f)),
         Value::Bool(b) => Some(MathValue::Bool(*b)),
         Value::Sim(s) => Some(MathValue::Num(*s)),
@@ -62,6 +67,10 @@ pub fn to_math(v: &Value) -> Option<MathValue> {
 pub fn from_math(v: MathValue) -> Result<Value, String> {
     Ok(match v {
         MathValue::Int(i) => Value::Int(i),
+        // Exact scalars exit on the ordinary runtime's canonical numeric
+        // spellings: integers as Int/BigInt (QQ slots widen losslessly),
+        // non-integers as canonical QQ.
+        MathValue::Exact(exact) => exact_exit(&exact)?,
         MathValue::Num(n) => Value::Float(n),
         MathValue::Bool(b) => Value::Bool(b),
         // Equation-engine vectors/matrices return as native tensors (§5.32).
@@ -96,9 +105,7 @@ pub fn from_math(v: MathValue) -> Result<Value, String> {
         }
         MathValue::Proof(result) => proof_value(result),
         MathValue::Sym(value) => match &*value {
-            Sym::Exact(exact) => Value::rational_value(exact.clone()).map_err(|error| {
-                format!("equation exact result exceeds runtime limits: {error}")
-            })?,
+            Sym::Exact(exact) => exact_exit(exact)?,
             Sym::Approx(value) if value.is_finite() => Value::Float(*value),
             Sym::Approx(_) => {
                 return Err("equation produced a non-finite approximate result".into())
@@ -107,6 +114,18 @@ pub fn from_math(v: MathValue) -> Result<Value, String> {
         },
         MathValue::Func(_) => Value::None,
     })
+}
+
+/// Canonical runtime spelling for an exact equation scalar: integral values
+/// exit as `Int`/`BigInt` under the shared 16,384-bit ceiling, non-integral
+/// values as canonical `QQ`. Ceiling violations carry the typed limit error.
+fn exact_exit(value: &BigRational) -> Result<Value, String> {
+    if value.denom().is_one() {
+        return Value::integer(value.numer().clone())
+            .map_err(|error| format!("equation exact result exceeds runtime limits: {error}"));
+    }
+    Value::rational_value(value.clone())
+        .map_err(|error| format!("equation exact result exceeds runtime limits: {error}"))
 }
 
 fn proof_value(result: ProofResult) -> Value {

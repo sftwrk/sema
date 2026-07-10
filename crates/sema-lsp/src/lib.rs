@@ -149,6 +149,9 @@ impl Server {
     }
 
     fn completion(&self, params: &Value) -> Value {
+        if let Some(items) = self.native_member_completion(params) {
+            return json!(items);
+        }
         if let Some(items) = self.config_field_completion(params) {
             return json!(items);
         }
@@ -232,7 +235,51 @@ impl Server {
                 }
             }
         }
+        // Exact-rational constructors (§3.1), from the native signature
+        // registry — always ambient, so always offered.
+        for signature in sema_runtime::native_registry::members(
+            sema_runtime::native_registry::NativeModule::Builtin,
+        )
+        .filter(|signature| signature.family == "rational")
+        {
+            items.push(json!({
+                "label": signature.name,
+                "kind": 4, // Constructor
+                "detail": signature.signature(),
+                "documentation": signature.doc,
+            }));
+        }
         json!(items)
+    }
+
+    /// `math.` member completion (§5.32): items come from the native signature
+    /// registry — the same authoritative table `sema check` validates against
+    /// and `sema doc` renders — when the document imports `math` and the
+    /// cursor follows a `math.` prefix.
+    fn native_member_completion(&self, params: &Value) -> Option<Vec<Value>> {
+        use sema_runtime::native_registry::{self, MemberKind, NativeModule};
+        let uri = params["textDocument"]["uri"].as_str()?;
+        let src = self.docs.get(uri)?;
+        let offset = position_to_offset(src, params["position"].clone()) as usize;
+        let (head, segs) = member_chain_before(src, offset)?;
+        if head != "math" || !segs.is_empty() {
+            return None;
+        }
+        // Same bar as the static checker: an explicit unaliased `import math`.
+        if !src.lines().any(|line| line.trim() == "import math") {
+            return None;
+        }
+        let items: Vec<Value> = native_registry::members(NativeModule::Math)
+            .map(|signature| {
+                json!({
+                    "label": signature.name,
+                    "kind": if signature.kind == MemberKind::Constant { 21 } else { 3 },
+                    "detail": signature.signature(),
+                    "documentation": signature.doc,
+                })
+            })
+            .collect();
+        Some(items)
     }
 
     fn document_symbols(&self, params: &Value) -> Value {

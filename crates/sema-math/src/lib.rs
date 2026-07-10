@@ -17,6 +17,7 @@ mod proof;
 mod proof_checker;
 mod proof_producer;
 mod solvers;
+mod smt;
 mod symbolic;
 mod value;
 
@@ -27,6 +28,11 @@ pub use proof::{PolynomialCertificate, PolynomialTerm, ProofResult};
 pub use proof_checker::check_polynomial_certificate;
 pub use proof_producer::produce_polynomial_certificate;
 pub use symbolic::Sym;
+pub use smt::{
+    csp_z3_completeness, csp_z3_model_set, eval_claim_exact, prove_claim, prove_claim_with,
+    solve_finite_csp, verify_csp_certificate, verify_smt_certificate, CspCertificate, CspVar,
+    FiniteCsp, SmtCertificate, SmtLogic, SmtProofResult, Z3Solver,
+};
 pub use value::{FuncBody, FuncVal, MathError, MathValue};
 
 use sema_core::math_ast::EquationDef;

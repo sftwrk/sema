@@ -1,0 +1,28 @@
+"""Model-seam workload for the tracing overhead lanes.
+
+Every round crosses the model boundary through the deterministic
+MockEngine (RUNTIME §2.2): semantic filter/rank/classify/combine derive
+`model.invoke`, and `embed` derives `model.embed`. The checksum is pinned
+from the engine's stable outputs, so any seam drift fails the run.
+"""
+
+assure silver
+
+def seam(rounds: int) -> int !{model.invoke, model.embed}:
+    names = ["Wei Chen", "John Smith", "Li Hua", "Maria Garcia", "Antoine Dubois", "Yuki Tanaka"]
+    tickets = ["app keeps crashing on launch", "please add dark mode", "how do I export data"]
+    mut checksum = 0
+    for index in range(rounds):
+        kept = semantic.filter(names, "names that sound Chinese")
+        ranked = semantic.rank(names, by="formality")
+        label = semantic.classify(tickets[index % 3], options=["bug", "feature", "question"])
+        merged = semantic.combine("status", label)
+        dims = shape(embed("vectorize this sentence"))
+        checksum = checksum + len(kept) * 7 + len(ranked) * 3 + len(label) + len(merged) + len(dims)
+    return checksum
+
+def main() -> int !{model.invoke, model.embed}:
+    result = seam(250)
+    require result == 12994
+    print("seam.checksum", result)
+    return result

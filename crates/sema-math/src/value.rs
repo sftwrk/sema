@@ -8,11 +8,18 @@ use std::rc::Rc;
 
 use num_bigint::BigInt;
 use num_rational::BigRational;
+use num_traits::{One, ToPrimitive, Zero};
 use sema_core::math_ast::{EqItem, MathExpr};
 
 #[derive(Clone)]
 pub enum MathValue {
     Int(i64),
+    /// Exact scalar outside the `i64` fast path: an arbitrary-precision
+    /// integer (denominator 1) or rational in canonical form (coprime,
+    /// positive denominator). Canonical invariant: an integer that fits `i64`
+    /// is always `Int`, never `Exact` — construct via `MathValue::exact`.
+    /// This is the numeric exact lane; `Sym` remains the symbolic lane.
+    Exact(BigRational),
     Num(f64),
     Bool(bool),
     Vector(Vec<f64>),
@@ -94,9 +101,25 @@ impl fmt::Display for MathError {
 }
 
 impl MathValue {
+    /// Canonical exact-scalar constructor: integers on the `i64` fast path
+    /// become `Int`; every other exact value stays an arbitrary-precision
+    /// rational. All exact results must be built here so the `Int`/`Exact`
+    /// split never produces two representations of one number.
+    pub fn exact(value: BigRational) -> MathValue {
+        if value.denom().is_one() {
+            if let Some(integer) = value.numer().to_i64() {
+                return MathValue::Int(integer);
+            }
+        }
+        MathValue::Exact(value)
+    }
+
     pub fn as_f64(&self) -> Option<f64> {
         match self {
             MathValue::Int(i) => Some(*i as f64),
+            // Explicit exact→approx boundary: nearest f64, ±inf on overflow
+            // (mirrors `Sym::eval` on `Sym::Exact` so both exact lanes agree).
+            MathValue::Exact(q) => Some(crate::symbolic::rational_to_f64(q)),
             MathValue::Num(n) => Some(*n),
             MathValue::Bool(b) => Some(if *b { 1.0 } else { 0.0 }),
             MathValue::Approx { value, .. } => value.as_f64(),
@@ -112,6 +135,7 @@ impl MathValue {
     pub(crate) fn exact_rational(&self) -> Option<BigRational> {
         match self {
             MathValue::Int(value) => Some(BigRational::from_integer(BigInt::from(*value))),
+            MathValue::Exact(value) => Some(value.clone()),
             MathValue::Sym(value) => value.exact_value().cloned(),
             _ => None,
         }
@@ -137,6 +161,7 @@ impl MathValue {
     pub fn type_name(&self) -> &'static str {
         match self {
             MathValue::Int(_) => "int",
+            MathValue::Exact(_) => "exact",
             MathValue::Num(_) => "num",
             MathValue::Bool(_) => "bool",
             MathValue::Vector(_) => "vector",
@@ -154,6 +179,13 @@ impl MathValue {
     pub fn display(&self) -> String {
         match self {
             MathValue::Int(i) => i.to_string(),
+            MathValue::Exact(q) => {
+                if q.denom().is_one() {
+                    q.numer().to_string()
+                } else {
+                    format!("{}/{}", q.numer(), q.denom())
+                }
+            }
             MathValue::Num(n) => fmt_num(*n),
             MathValue::Bool(b) => b.to_string(),
             MathValue::Vector(v) => {
@@ -233,6 +265,17 @@ impl MathValue {
     pub fn eq_val(&self, other: &MathValue) -> bool {
         match (self, other) {
             (MathValue::Int(a), MathValue::Int(b)) => a == b,
+            (MathValue::Exact(a), MathValue::Exact(b)) => a == b,
+            // Cross-representation exact equality. The canonical constructor
+            // makes Exact==Int impossible, but equality stays total anyway.
+            (MathValue::Exact(exact), MathValue::Int(integer))
+            | (MathValue::Int(integer), MathValue::Exact(exact)) => {
+                *exact == BigRational::from_integer(BigInt::from(*integer))
+            }
+            (MathValue::Exact(exact), MathValue::Num(float))
+            | (MathValue::Num(float), MathValue::Exact(exact)) => {
+                exact_float(*float).is_some_and(|value| value == *exact)
+            }
             (MathValue::Num(a), MathValue::Num(b)) => a == b,
             (MathValue::Int(integer), MathValue::Num(float))
             | (MathValue::Num(float), MathValue::Int(integer)) => exact_float(*float)
@@ -274,6 +317,7 @@ impl MathValue {
 fn scalar_comparison_rational(value: &MathValue) -> Option<BigRational> {
     match value {
         MathValue::Int(value) => Some(BigRational::from_integer(BigInt::from(*value))),
+        MathValue::Exact(value) => Some(value.clone()),
         MathValue::Num(value) => exact_float(*value),
         MathValue::Bool(value) => Some(BigRational::from_integer(BigInt::from(*value as u8))),
         MathValue::Sym(value) => match &**value {
@@ -313,6 +357,10 @@ fn symbolic_value_eq(symbol: &crate::symbolic::Sym, value: &MathValue) -> Option
         (crate::symbolic::Sym::Exact(exact), MathValue::Num(float)) => {
             exact_float(*float).map(|value| value == *exact)
         }
+        (crate::symbolic::Sym::Exact(exact), MathValue::Exact(value)) => Some(exact == value),
+        (crate::symbolic::Sym::Approx(approx), MathValue::Exact(value)) => {
+            exact_float(*approx).map(|rational| rational == *value)
+        }
         (crate::symbolic::Sym::Approx(approx), MathValue::Int(integer)) => exact_float(*approx)
             .map(|value| value == BigRational::from_integer(BigInt::from(*integer))),
         (crate::symbolic::Sym::Approx(approx), MathValue::Num(value)) => Some(approx == value),
@@ -341,4 +389,157 @@ pub fn fmt_num(n: f64) -> String {
         let trimmed = s.trim_end_matches('0').trim_end_matches('.');
         trimmed.to_string()
     }
+}
+
+// ---- exact literal lowering (LANGUAGE §5.28) ------------------------------
+//
+// Equation number literals are exact by construction: `MathKind::BigInt` and
+// `MathKind::Decimal` carry canonical source text, and these constructors are
+// the single place that text becomes a number. They are total: malformed text
+// and resource-ceiling violations return typed errors, never a rounded float.
+
+/// Maximum significant mantissa digits for an exact literal — the same source
+/// bound the lexer enforces for integer literals (4,300 decimal digits).
+pub(crate) const MAX_EXACT_LITERAL_DIGITS: usize = 4_300;
+
+/// Largest base-10 up-scale a nonzero decimal literal may carry: a nonzero
+/// mantissa times `10^k` has at least `k·log2(10)` bits, so any `k` above
+/// `16_384·log10(2) ≈ 4_932` provably exceeds the component ceiling.
+const MAX_EXACT_LITERAL_SCALE_UP: i64 =
+    (crate::symbolic::MAX_EXACT_SCALAR_BITS as i64) * 30_103 / 100_000;
+
+/// Largest base-10 down-scale: the reduced denominator of `n / 10^k` is at
+/// least `10^k / n > 10^(k - 4_300)`, so any `k` above `4_300 + 4_933` leaves
+/// a denominator provably past the ceiling for every admissible mantissa.
+const MAX_EXACT_LITERAL_SCALE_DOWN: i64 = MAX_EXACT_LITERAL_DIGITS as i64 + 4_933;
+
+fn literal_resource_error(text: &str, detail: String) -> MathError {
+    MathError::ResourceLimit {
+        msg: format!("exact literal `{text}` {detail}"),
+    }
+}
+
+/// Parse the canonical decimal text of an oversized integer literal
+/// (`MathKind::BigInt`) into an exact integer. The lexer already bounds the
+/// source at 4,300 digits (≤ ~14,285 bits), which is strictly inside the
+/// 16,384-bit runtime ceiling, so a digit-bounded literal never needs a
+/// second bit check.
+pub(crate) fn exact_integer_literal(text: &str) -> Result<BigInt, MathError> {
+    let digits = text.strip_prefix('-').unwrap_or(text).len();
+    if digits > MAX_EXACT_LITERAL_DIGITS {
+        return Err(literal_resource_error(
+            "<integer>",
+            format!(
+                "has {digits} digits, exceeding the {MAX_EXACT_LITERAL_DIGITS}-digit exact-integer limit"
+            ),
+        ));
+    }
+    text.parse::<BigInt>().map_err(|_| MathError::DomainError {
+        msg: format!("malformed integer literal `{text}`"),
+    })
+}
+
+/// Lower an exact decimal/scientific literal (`MathKind::Decimal`) to its
+/// exact rational value: `0.1` → 1/10, `1.5e3` → 1500, `2.50` → 5/2.
+pub(crate) fn exact_decimal_literal(text: &str) -> Result<BigRational, MathError> {
+    let malformed = || MathError::DomainError {
+        msg: format!("malformed decimal literal `{text}`"),
+    };
+    let (mantissa, exponent) = match text.find(['e', 'E']) {
+        Some(position) => {
+            let exponent_text = &text[position + 1..];
+            let exponent = match exponent_text.parse::<i64>() {
+                Ok(value) => value,
+                Err(_) => {
+                    let unsigned = exponent_text
+                        .strip_prefix(['+', '-'])
+                        .unwrap_or(exponent_text);
+                    let digits_only =
+                        !unsigned.is_empty() && unsigned.bytes().all(|b| b.is_ascii_digit());
+                    return Err(if digits_only {
+                        // A well-formed exponent too large for i64 is far past
+                        // every scale ceiling: a resource error, not syntax.
+                        literal_resource_error(
+                            text,
+                            "carries an exponent beyond the exact-scalar resource ceiling".into(),
+                        )
+                    } else {
+                        malformed()
+                    });
+                }
+            };
+            (&text[..position], exponent)
+        }
+        None => (text, 0_i64),
+    };
+    let (negative, unsigned) = match mantissa.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, mantissa.strip_prefix('+').unwrap_or(mantissa)),
+    };
+    let (integer_part, fraction_part) = match unsigned.find('.') {
+        Some(position) => (&unsigned[..position], &unsigned[position + 1..]),
+        None => (unsigned, ""),
+    };
+    if integer_part.is_empty() && fraction_part.is_empty() {
+        return Err(malformed());
+    }
+    if !integer_part
+        .bytes()
+        .chain(fraction_part.bytes())
+        .all(|b| b.is_ascii_digit())
+    {
+        return Err(malformed());
+    }
+    let mut digits: String = integer_part
+        .trim_start_matches('0')
+        .chars()
+        .chain(fraction_part.chars())
+        .collect();
+    if digits.bytes().all(|b| b == b'0') {
+        return Ok(BigRational::zero());
+    }
+    // Fold trailing zeros of the mantissa into the scale so `1000e-9000`
+    // style literals are judged by their reduced value, not their spelling.
+    let mut scale = i64::try_from(fraction_part.len()).map_err(|_| malformed())?;
+    while digits.ends_with('0') {
+        digits.pop();
+        scale -= 1;
+    }
+    if digits.trim_start_matches('0').len() > MAX_EXACT_LITERAL_DIGITS {
+        return Err(literal_resource_error(
+            text,
+            format!(
+                "has more than {MAX_EXACT_LITERAL_DIGITS} significant digits, exceeding the exact-literal limit"
+            ),
+        ));
+    }
+    let power = exponent.checked_sub(scale).ok_or_else(|| {
+        literal_resource_error(
+            text,
+            "carries an exponent beyond the exact-scalar resource ceiling".into(),
+        )
+    })?;
+    if power > MAX_EXACT_LITERAL_SCALE_UP || power < -MAX_EXACT_LITERAL_SCALE_DOWN {
+        return Err(literal_resource_error(
+            text,
+            format!(
+                "scales by 10^{power}, provably exceeding the {}-bit exact-scalar ceiling",
+                crate::symbolic::MAX_EXACT_SCALAR_BITS
+            ),
+        ));
+    }
+    let mut numerator = digits.parse::<BigInt>().map_err(|_| malformed())?;
+    if negative {
+        numerator = -numerator;
+    }
+    let scale_factor = BigInt::from(10).pow(u32::try_from(power.unsigned_abs()).expect(
+        "scale magnitude is bounded by the literal ceilings and always fits u32",
+    ));
+    let value = if power >= 0 {
+        BigRational::from_integer(numerator * scale_factor)
+    } else {
+        BigRational::new(numerator, scale_factor)
+    };
+    crate::symbolic::validate_exact(&value, "decimal literal")?;
+    Ok(value)
 }

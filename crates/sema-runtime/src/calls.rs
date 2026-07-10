@@ -1721,16 +1721,22 @@ impl Interp {
                     method: name.to_string(),
                 }))),
             },
-            Value::Module(ns) => Ok(match (ns.as_ref(), name) {
-                ("monitors", _) => Value::Bool(true),
-                // Rust std math constants surfaced as `math.pi` etc. (§5.32).
-                ("math", "pi") => Value::Float(std::f64::consts::PI),
-                ("math", "e") => Value::Float(std::f64::consts::E),
-                ("math", "tau") => Value::Float(std::f64::consts::TAU),
-                ("math", "inf") => Value::Float(f64::INFINITY),
-                ("math", "nan") => Value::Float(f64::NAN),
-                _ => Value::Builtin(Rc::from(format!("{ns}.{name}").as_str())),
-            }),
+            Value::Module(ns) => {
+                if ns.as_ref() == "monitors" {
+                    return Ok(Value::Bool(true));
+                }
+                // Rust std math constants surfaced as `math.pi` etc. (§5.32),
+                // resolved from the enumerable table the registry mirrors.
+                if ns.as_ref() == "math" {
+                    if let Some((_, value)) = crate::prelude::MATH_CONSTANTS
+                        .iter()
+                        .find(|(spelling, _)| *spelling == name)
+                    {
+                        return Ok(Value::Float(*value));
+                    }
+                }
+                Ok(Value::Builtin(Rc::from(format!("{ns}.{name}").as_str())))
+            }
             Value::Suite(s) => match s.kw.as_str() {
                 "config" | "args" => {
                     let inst = self.suite_instance(&s.name)?;

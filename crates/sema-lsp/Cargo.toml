@@ -13,4 +13,7 @@ path = "src/main.rs"
 
 [dependencies]
 sema-core.workspace = true
+# The native signature registry (§5.32): `math.` completion items come from
+# the same authoritative table `sema check` and `sema doc` consume.
+sema-runtime.workspace = true
 serde_json = "1"

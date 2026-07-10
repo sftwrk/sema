@@ -117,7 +117,11 @@ pub enum Tok {
     /// Decimal integer outside the i64 fast path. Kept as canonical decimal
     /// text until runtime construction so the parser never truncates it.
     BigInt(String),
-    Float(f64),
+    /// Float literal value plus its canonical source text (underscores
+    /// stripped). Ordinary code consumes the IEEE value; `equation` blocks
+    /// consume the text to construct an exact rational (LANGUAGE §5.28), so
+    /// the lexer must never be the place where decimal exactness is lost.
+    Float(f64, String),
     Str(String),
     /// f"..." — raw body with escapes resolved except `{`/`}` interpolation,
     /// which the parser splits and sub-parses.

@@ -323,8 +323,8 @@ fn equation_calls_keep_exact_rationals_in_the_symbolic_lane() {
     let missing = "equation twice(x: QQ) -> QQ:\n    return x * 2\n\ndef main() -> QQ !{}:\n    return twice()\n";
     let keyword = "equation twice(x: QQ) -> QQ:\n    return x * 2\n\ndef main() -> QQ !{}:\n    return twice(x=QQ(1, 3))\n";
     let bool_argument = "equation twice(x: QQ) -> QQ:\n    return x * 2\n\ndef main() -> any !{}:\n    return twice(true)\n";
-    let bad_return =
-        "equation bad() -> QQ:\n    return 0.5\n\ndef main() -> any !{}:\n    return bad()\n";
+    let exact_return =
+        "equation exact() -> QQ:\n    return 0.5\n\ndef main() -> any !{}:\n    return exact()\n";
     let mixed = "equation add(x: QQ, y: f64) -> f64:\n    return x + y\n\ndef main() -> f64 !{}:\n    return add(QQ(1, 2), 0.25)\n";
     for vm in [false, true] {
         assert_eq!(run_source(source, vm).unwrap(), "2/3");
@@ -336,13 +336,16 @@ fn equation_calls_keep_exact_rationals_in_the_symbolic_lane() {
                 "vm={vm}: {error}"
             );
         }
-        for invalid in [keyword, bool_argument, bad_return] {
+        for invalid in [keyword, bool_argument] {
             let error = run_source(invalid, vm).unwrap_err();
             assert!(
                 error.contains("TypeError") || error.contains("MathError"),
                 "vm={vm}: {error}"
             );
         }
+        // Equation decimal literals are exact rationals (§5.28): `0.5` is a
+        // valid QQ return and round-trips as canonical 1/2.
+        assert_eq!(run_source(exact_return, vm).unwrap(), "1/2");
         assert_eq!(run_source(mixed, vm).unwrap(), "0.75");
     }
 }

@@ -795,6 +795,8 @@ fn fix_delta(a: &MathValue, b: &MathValue) -> f64 {
 fn math_value_is_finite(value: &MathValue) -> bool {
     match value {
         MathValue::Int(_) | MathValue::Bool(_) => true,
+        // Exact rationals have no non-finite representation.
+        MathValue::Exact(_) => true,
         MathValue::Num(value) => value.is_finite(),
         MathValue::Vector(values) => values.iter().all(|value| value.is_finite()),
         MathValue::Matrix { data, .. } => data.iter().all(|value| value.is_finite()),

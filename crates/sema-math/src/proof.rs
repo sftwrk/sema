@@ -2,12 +2,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use num_traits::ToPrimitive;
 use sema_core::math_ast::{MathBin, MathExpr, MathKind, MathUnary};
 
 pub(crate) type Monomial = Vec<(String, u16)>;
 pub(crate) type Polynomial = BTreeMap<Monomial, i128>;
 
-const MAX_SAFE_LITERAL: f64 = 9_007_199_254_740_991.0;
 const MAX_DEGREE: u16 = 32;
 const MAX_NODES: usize = 10_000;
 const MAX_TERMS: usize = 4_096;
@@ -92,7 +92,9 @@ fn normalize_inner(expression: &MathExpr, budget: &mut Budget) -> Result<Polynom
     }
     match &expression.kind {
         MathKind::Int(value) => constant(i128::from(*value)),
-        MathKind::Num(value) => constant(exact_integer(*value)?),
+        MathKind::BigInt(_) | MathKind::Decimal(_) => {
+            constant(exact_literal_i128(&expression.kind)?)
+        }
         MathKind::Str(variable) => {
             budget.variables.insert(variable.clone());
             if budget.variables.len() > MAX_VARIABLES {
@@ -120,15 +122,9 @@ fn normalize_inner(expression: &MathExpr, budget: &mut Budget) -> Result<Polynom
                 normalize_inner(right, budget)?,
             ),
             MathBin::Pow => {
-                let exponent = match &right.kind {
-                    MathKind::Int(exponent) => i128::from(*exponent),
-                    MathKind::Num(exponent) => exact_integer(*exponent)?,
-                    _ => {
-                        return Err(
-                            "polynomial proof requires a constant non-negative exponent".into()
-                        )
-                    }
-                };
+                let exponent = exact_literal_i128(&right.kind).map_err(|_| {
+                    "polynomial proof requires a constant non-negative exponent".to_string()
+                })?;
                 let exponent = u16::try_from(exponent)
                     .ok()
                     .filter(|exponent| *exponent <= MAX_DEGREE)
@@ -157,11 +153,32 @@ fn normalize_inner(expression: &MathExpr, budget: &mut Budget) -> Result<Polynom
     }
 }
 
-fn exact_integer(value: f64) -> Result<i128, String> {
-    if !value.is_finite() || value.fract() != 0.0 || value.abs() > MAX_SAFE_LITERAL {
-        return Err(format!("coefficient {value} is not an exact safe integer"));
+/// Exact `i128` value of an integer-valued literal (`Int`, canonical `BigInt`
+/// text, or an integral `Decimal`/scientific literal). Values outside `i128`
+/// or non-integral decimals are typed errors — never rounded.
+fn exact_literal_i128(kind: &MathKind) -> Result<i128, String> {
+    match kind {
+        MathKind::Int(value) => Ok(i128::from(*value)),
+        MathKind::BigInt(text) => crate::value::exact_integer_literal(text)
+            .map_err(|error| error.to_string())?
+            .to_i128()
+            .ok_or_else(|| {
+                format!("integer literal {text} exceeds the exact i128 proof domain")
+            }),
+        MathKind::Decimal(text) => {
+            let value =
+                crate::value::exact_decimal_literal(text).map_err(|error| error.to_string())?;
+            if !value.is_integer() {
+                return Err(format!(
+                    "decimal literal '{text}' is not an exact integer coefficient"
+                ));
+            }
+            value.to_integer().to_i128().ok_or_else(|| {
+                format!("decimal literal '{text}' exceeds the exact i128 proof domain")
+            })
+        }
+        _ => Err("expected an exact integer literal".into()),
     }
-    Ok(value as i128)
 }
 
 fn constant(value: i128) -> Result<Polynomial, String> {
