@@ -248,6 +248,10 @@ pub(crate) fn discover_project_modules(
                 .map_err(|e| format!("cannot read {}: {e}", tests_dir.display()))?;
         }
     }
+    // Deterministic, location-independent load order: sort by stem (the module
+    // id) so subfolder grouping never changes module/test order — parity with
+    // the previous flat `paths.sort()` and with `run`'s `files.sort()`.
+    files.sort();
     // A duplicate stem makes `from <pkg>.<stem>` ambiguous — fail loudly.
     let mut seen: std::collections::BTreeMap<String, PathBuf> = std::collections::BTreeMap::new();
     for (stem, path) in &files {

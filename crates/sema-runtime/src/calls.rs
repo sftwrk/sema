@@ -2643,7 +2643,7 @@ impl Interp {
             module: module.clone(),
             env: self.menv(&module).child(),
         };
-        let v = self.build_config_group(&ctx, name, &decl.body, &ConfigOverlay::default())?;
+        let v = self.build_config_group(&ctx, name, &decl.body, &ConfigOverlay::default(), decl.kw == "config")?;
         self.di_cache.insert(key, v.clone());
         Ok(v)
     }
@@ -2654,6 +2654,7 @@ impl Interp {
         ty: &str,
         body: &Block,
         inherited: &ConfigOverlay,
+        is_config: bool,
     ) -> ExecResult<Value> {
         const GROUP_EXCLUDES: &[&str] = &[
             "source", "lifetime", "inject", "expose", "bind", "args", "config", "export", "queue",
@@ -2771,7 +2772,7 @@ impl Interp {
                         file: ov_child(&file, name),
                     };
                     let nested =
-                        self.build_config_group(&scope, &format!("{ty}.{name}"), group, &child)?;
+                        self.build_config_group(&scope, &format!("{ty}.{name}"), group, &child, is_config)?;
                     scope.env.declare(name, nested.clone());
                     fields.insert(name.clone(), nested);
                     declared.insert(name.clone());
@@ -2780,6 +2781,21 @@ impl Interp {
                 StmtKind::Require(e) => requires.push(e.clone()),
                 _ => {}
             }
+        }
+        // Schemaless (dynamic) config (§5.15): a `config` suite declaring NO
+        // fields, groups, or requires beyond its `source` directives. The value
+        // tree IS the merged overlay (files + env), materialized as a nested
+        // dot-accessible record inferred from the sources — no unknown-key guard
+        // (there is no schema to violate) and no compile-time typing. The editor
+        // infers the available fields from the referenced file.
+        if is_config && declared.is_empty() && requires.is_empty() {
+            return Ok(match &merged {
+                Some(Value::Dict(d)) => dict_to_record(ty, &d.borrow()),
+                _ => Value::Struct(Rc::new(StructVal {
+                    ty: ty.to_string(),
+                    fields: std::cell::RefCell::new(BTreeMap::new()),
+                })),
+            });
         }
         // 3. Unknown-key guard: a key present in a FILE source but not declared at
         //    this level is a typo / shape defect (§5.15) — fail loudly, not silent.
@@ -2962,6 +2978,29 @@ fn merge_over(base: Option<Value>, top: Option<Value>) -> Option<Value> {
             Some(Value::Dict(Rc::new(std::cell::RefCell::new(m))))
         }
         (_, t) => t,
+    }
+}
+
+/// Convert a parsed config mapping into a nested, dot-accessible record
+/// (`Value::Struct`) — the schemaless/dynamic `config` materialization (§5.15).
+/// Nested mappings recurse; lists map element-wise; scalars keep the type the
+/// YAML/JSON parser inferred (int/float/bool/str).
+fn dict_to_record(ty: &str, dict: &BTreeMap<String, Value>) -> Value {
+    let mut fields = BTreeMap::new();
+    for (k, v) in dict {
+        fields.insert(k.clone(), value_to_record(&format!("{ty}.{k}"), v));
+    }
+    Value::Struct(Rc::new(StructVal {
+        ty: ty.to_string(),
+        fields: std::cell::RefCell::new(fields),
+    }))
+}
+
+fn value_to_record(ty: &str, v: &Value) -> Value {
+    match v {
+        Value::Dict(d) => dict_to_record(ty, &d.borrow()),
+        Value::List(l) => Value::list(l.borrow().iter().map(|e| value_to_record(ty, e)).collect()),
+        other => other.clone(),
     }
 }
 

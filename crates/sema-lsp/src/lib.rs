@@ -7,7 +7,7 @@ use std::io::{Read, Write};
 
 use serde_json::{json, Value};
 
-use sema_core::ast::{Decl, DeclKind, Module, StmtKind};
+use sema_core::ast::{Decl, DeclKind, ExprKind, Lit, Module, StmtKind, TypeKind};
 use sema_core::parser;
 use sema_core::span::{SourceMap, Span};
 
@@ -149,6 +149,9 @@ impl Server {
     }
 
     fn completion(&self, params: &Value) -> Value {
+        if let Some(items) = self.config_field_completion(params) {
+            return json!(items);
+        }
         const KEYWORDS: &[&str] = &[
             "def",
             "agent",
@@ -252,6 +255,338 @@ impl Server {
         }
         json!(out)
     }
+
+    /// Design-time IntelliSense for a dynamic `config` (§5.15): when the cursor
+    /// follows a `<var>.<seg>.…` chain and `<var>` is (or, for a sole config,
+    /// plausibly is) a config instance, read the config's declared YAML/JSON
+    /// `source` file and offer the keys at the typed dot-path.
+    fn config_field_completion(&self, params: &Value) -> Option<Vec<Value>> {
+        let uri = params["textDocument"]["uri"].as_str()?;
+        let src = self.docs.get(uri)?;
+        let offset = position_to_offset(src, params["position"].clone()) as usize;
+        let (head, segs) = member_chain_before(src, offset)?;
+        let root = project_root(uri)?;
+        let configs = scan_config_sources(&root);
+        if configs.is_empty() {
+            return None;
+        }
+        // The doc often does NOT parse mid-edit (the trailing `x.` is a syntax
+        // error), so parsing is best-effort: on failure we still fall back to the
+        // sole config in the project.
+        let module = parser::parse(src).ok();
+        let cfg_name = module
+            .as_ref()
+            .and_then(|m| resolve_config_var(m, &head, &configs))
+            .or_else(|| {
+                // Fallback (doc unparseable mid-edit, or the var is a local like
+                // `cfg = load_config()`): a SOLE project config — but only for a
+                // config-ish variable name, so we never offer config keys after an
+                // unrelated `x.`/`response.` chain.
+                if configs.len() != 1 {
+                    return None;
+                }
+                let (name, _) = configs.iter().next()?;
+                let h = head.to_ascii_lowercase();
+                let ok = matches!(h.as_str(), "cfg" | "config" | "conf" | "settings")
+                    || h == name.to_ascii_lowercase()
+                    || h.ends_with("config")
+                    || h.ends_with("cfg");
+                if ok {
+                    Some(name.clone())
+                } else {
+                    None
+                }
+            })?;
+        let text = std::fs::read_to_string(configs.get(&cfg_name)?).ok()?;
+        let tree = parse_config_keys(&text);
+        let node = walk_keys(&tree, &segs)?;
+        let items: Vec<Value> = node
+            .children
+            .keys()
+            .map(|k| json!({"label": k, "kind": 5, "detail": format!("{cfg_name} config")}))
+            .collect();
+        if items.is_empty() {
+            None
+        } else {
+            Some(items)
+        }
+    }
+}
+
+/// A nested key tree extracted from a YAML/JSON config source (keys only).
+#[derive(Default)]
+struct KeyNode {
+    children: std::collections::BTreeMap<String, KeyNode>,
+}
+
+/// The `head.seg.seg.` member chain immediately before the cursor, if any:
+/// (head ident, fully-typed intermediate segments). The partial segment after
+/// the last dot is dropped — the client filters completions by it.
+fn member_chain_before(src: &str, offset: usize) -> Option<(String, Vec<String>)> {
+    let end = offset.min(src.len());
+    let line_start = src[..end].rfind('\n').map(|i| i + 1).unwrap_or(0);
+    let prefix = &src[line_start..end];
+    let run: String = prefix
+        .chars()
+        .rev()
+        .take_while(|c| c.is_alphanumeric() || *c == '_' || *c == '.')
+        .collect();
+    let tok: String = run.chars().rev().collect();
+    if !tok.contains('.') {
+        return None;
+    }
+    let parts: Vec<&str> = tok.split('.').collect();
+    let head = parts[0];
+    if head.is_empty()
+        || !head
+            .chars()
+            .next()
+            .map(|c| c.is_alphabetic() || c == '_')
+            .unwrap_or(false)
+    {
+        return None;
+    }
+    let segs = parts[1..parts.len() - 1]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    Some((head.to_string(), segs))
+}
+
+/// Walk up from the edited file to the project root (the dir with `sema.toml`).
+fn project_root(uri: &str) -> Option<std::path::PathBuf> {
+    let path = uri.strip_prefix("file://").unwrap_or(uri);
+    let mut dir = std::path::Path::new(path).parent();
+    while let Some(d) = dir {
+        if d.join("sema.toml").is_file() {
+            return Some(d.to_path_buf());
+        }
+        dir = d.parent();
+    }
+    None
+}
+
+/// Scan `root/src` (recursively) for `config` declarations, mapping each config
+/// type name to its first declared YAML/JSON file source (resolved under root).
+fn scan_config_sources(
+    root: &std::path::Path,
+) -> std::collections::HashMap<String, std::path::PathBuf> {
+    let mut out = std::collections::HashMap::new();
+    let mut stack = vec![root.join("src")];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for e in entries.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                stack.push(p);
+            } else if p.extension().map(|x| x == "sema").unwrap_or(false) {
+                let Ok(text) = std::fs::read_to_string(&p) else {
+                    continue;
+                };
+                let Ok(module) = parser::parse(&text) else {
+                    continue;
+                };
+                for decl in &module.decls {
+                    if let DeclKind::Suite(s) = &decl.kind {
+                        if s.kw == "config" {
+                            if let Some(rel) = config_source_path(&s.body) {
+                                out.insert(s.name.clone(), root.join(rel));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The first `source yaml|json "<path>"` literal in a config body.
+fn config_source_path(body: &[sema_core::ast::Stmt]) -> Option<String> {
+    for stmt in body {
+        if let StmtKind::Directive { name, args, .. } = &stmt.kind {
+            if name == "source" {
+                let kind = match args.first().map(|e| &e.kind) {
+                    Some(ExprKind::Name(n)) => n.as_str(),
+                    _ => "",
+                };
+                if (kind == "yaml" || kind == "json") && args.len() >= 2 {
+                    if let ExprKind::Lit(Lit::Str(p)) = &args[1].kind {
+                        return Some(p.clone());
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Resolve a variable to a config type via a function parameter typed as a config.
+fn resolve_config_var(
+    module: &Module,
+    head: &str,
+    configs: &std::collections::HashMap<String, std::path::PathBuf>,
+) -> Option<String> {
+    for decl in &module.decls {
+        let DeclKind::Def(f) = &decl.kind else {
+            continue;
+        };
+        for p in &f.params {
+            if p.name == head {
+                if let Some(n) = p.ty.as_ref().and_then(type_name) {
+                    if configs.contains_key(&n) {
+                        return Some(n);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+fn type_name(t: &sema_core::ast::Type) -> Option<String> {
+    match &t.kind {
+        TypeKind::Named { path, .. } => path.last().cloned(),
+        _ => None,
+    }
+}
+
+fn parse_config_keys(text: &str) -> KeyNode {
+    if text.trim_start().starts_with('{') {
+        parse_json_keys(text)
+    } else {
+        parse_yaml_keys(text)
+    }
+}
+
+fn node_at<'a>(root: &'a mut KeyNode, path: &[String]) -> &'a mut KeyNode {
+    let mut cur = root;
+    for k in path {
+        cur = cur.children.entry(k.clone()).or_default();
+    }
+    cur
+}
+
+/// Indentation-based YAML key-tree scan (keys only; list items/values ignored).
+fn parse_yaml_keys(text: &str) -> KeyNode {
+    let mut root = KeyNode::default();
+    let mut path: Vec<String> = Vec::new();
+    let mut indents: Vec<usize> = Vec::new();
+    for raw in text.lines() {
+        let line = strip_yaml_comment(raw);
+        if line.trim().is_empty() {
+            continue;
+        }
+        let indent = line.len() - line.trim_start().len();
+        let trimmed = line.trim_start();
+        if trimmed.starts_with('-') {
+            continue;
+        }
+        let Some(colon) = trimmed.find(':') else {
+            continue;
+        };
+        let key = trimmed[..colon]
+            .trim()
+            .trim_matches('"')
+            .trim_matches('\'')
+            .to_string();
+        if key.is_empty() {
+            continue;
+        }
+        while indents.last().map(|&i| i >= indent).unwrap_or(false) {
+            indents.pop();
+            path.pop();
+        }
+        node_at(&mut root, &path)
+            .children
+            .entry(key.clone())
+            .or_default();
+        path.push(key);
+        indents.push(indent);
+    }
+    root
+}
+
+fn strip_yaml_comment(line: &str) -> &str {
+    if line.trim_start().starts_with('#') {
+        return "";
+    }
+    match line.find(" #") {
+        Some(i) => &line[..i],
+        None => line,
+    }
+}
+
+/// Minimal JSON object-key-tree scan (brace/quote aware; keys only).
+fn parse_json_keys(text: &str) -> KeyNode {
+    let mut root = KeyNode::default();
+    let mut path: Vec<String> = Vec::new();
+    let bytes = text.as_bytes();
+    let mut pending: Option<String> = None;
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] as char {
+            '"' => {
+                let (s, ni) = read_json_string(bytes, i);
+                pending = Some(s);
+                i = ni;
+                continue;
+            }
+            ':' => {
+                if let Some(k) = pending.take() {
+                    node_at(&mut root, &path)
+                        .children
+                        .entry(k.clone())
+                        .or_default();
+                    let mut j = i + 1;
+                    while j < bytes.len() && (bytes[j] as char).is_whitespace() {
+                        j += 1;
+                    }
+                    if j < bytes.len() && bytes[j] as char == '{' {
+                        path.push(k);
+                        i = j + 1;
+                        continue;
+                    }
+                }
+            }
+            '}' => {
+                path.pop();
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    root
+}
+
+fn read_json_string(bytes: &[u8], start: usize) -> (String, usize) {
+    let mut i = start + 1;
+    let mut s = String::new();
+    while i < bytes.len() {
+        let c = bytes[i] as char;
+        if c == '\\' && i + 1 < bytes.len() {
+            s.push(bytes[i + 1] as char);
+            i += 2;
+            continue;
+        }
+        if c == '"' {
+            i += 1;
+            break;
+        }
+        s.push(c);
+        i += 1;
+    }
+    (s, i)
+}
+
+fn walk_keys<'a>(tree: &'a KeyNode, segs: &[String]) -> Option<&'a KeyNode> {
+    let mut cur = tree;
+    for s in segs {
+        cur = cur.children.get(s)?;
+    }
+    Some(cur)
 }
 
 /// (name, LSP CompletionItemKind) for a declaration.

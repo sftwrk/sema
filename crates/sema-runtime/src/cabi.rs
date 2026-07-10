@@ -150,7 +150,14 @@ impl Interp {
         let mut cmd = std::process::Command::new(&cc);
         cmd.arg("-O2").arg("-fPIC").arg("-shared");
         #[cfg(target_os = "macos")]
-        cmd.arg("-dynamiclib").arg("-arch").arg(std::env::consts::ARCH);
+        {
+            // clang on macOS spells the 64-bit ARM arch `arm64`, not Rust's `aarch64`.
+            let arch = match std::env::consts::ARCH {
+                "aarch64" => "arm64",
+                other => other,
+            };
+            cmd.arg("-dynamiclib").arg("-arch").arg(arch);
+        }
         cmd.arg("-o").arg(out).arg(src);
         self.journal.record("bridge.compile", &[("cc", cc.clone()), ("src", src.display().to_string())]);
         match cmd.output() {
