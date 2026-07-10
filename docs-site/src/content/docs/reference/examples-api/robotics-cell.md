@@ -2,7 +2,7 @@
 title: "robotics-cell"
 description: "A robotics work-cell controller with protocols, supervision, and self-healing."
 sidebar:
-  order: 17
+  order: 20
 ---
 
 > A robotics work-cell controller with protocols, supervision, and self-healing.
@@ -574,7 +574,7 @@ def handle_fault(order: WorkOrder, fault: FaultEvent, frames: list[TelemetryFram
 | `requires_operator` | `bool` |  |
 | `affected_order_id` | `str` |  |
 
-# `within_cell_bounds`
+# `def within_cell_bounds`
 
 ```sema
 def within_cell_bounds(pose: Pose) -> bool !{}
@@ -590,7 +590,7 @@ def within_cell_bounds(pose: Pose) -> bool !{}
 
 **Effects** `!{}`
 
-# `plan_duration_budget`
+# `def plan_duration_budget`
 
 ```sema
 def plan_duration_budget(order: WorkOrder) -> int !{}
@@ -606,7 +606,7 @@ def plan_duration_budget(order: WorkOrder) -> int !{}
 
 **Effects** `!{}`
 
-# `is_hard_fault`
+# `def is_hard_fault`
 
 ```sema
 def is_hard_fault(fault: FaultEvent) -> bool !{}
@@ -626,7 +626,7 @@ def is_hard_fault(fault: FaultEvent) -> bool !{}
 
 # `interop`
 
-# `trapezoid_profile`
+# `def trapezoid_profile`
 
 ```sema
 def trapezoid_profile(distance_mm: f64, vmax_mm_s: f64, accel_mm_s2: f64) -> list[f64]
@@ -642,7 +642,7 @@ def trapezoid_profile(distance_mm: f64, vmax_mm_s: f64, accel_mm_s2: f64) -> lis
 
 **Returns** `list[f64]`
 
-# `inverse_kinematics`
+# `def inverse_kinematics`
 
 ```sema
 def inverse_kinematics(target: Pose) -> JointVector !{ffi.call}
@@ -658,7 +658,7 @@ def inverse_kinematics(target: Pose) -> JointVector !{ffi.call}
 
 **Effects** `!{ffi.call}`
 
-# `send_motion_plan`
+# `def send_motion_plan`
 
 ```sema
 def send_motion_plan(plan: MotionPlan) -> None !{ffi.call, net.connect}
@@ -674,7 +674,7 @@ def send_motion_plan(plan: MotionPlan) -> None !{ffi.call, net.connect}
 
 **Effects** `!{ffi.call, net.connect}`
 
-# `safe_stop`
+# `def safe_stop`
 
 ```sema
 def safe_stop() -> None !{ffi.call}
@@ -684,7 +684,7 @@ def safe_stop() -> None !{ffi.call}
 
 **Effects** `!{ffi.call}`
 
-# `read_telemetry`
+# `def read_telemetry`
 
 ```sema
 def read_telemetry() -> TelemetryFrame !{ffi.call, net.connect}
@@ -698,7 +698,7 @@ def read_telemetry() -> TelemetryFrame !{ffi.call, net.connect}
 
 # `main`
 
-# `read_work_orders`
+# `def read_work_orders`
 
 ```sema
 def read_work_orders(path: str) -> list[WorkOrder] !{fs.read}
@@ -714,7 +714,7 @@ def read_work_orders(path: str) -> list[WorkOrder] !{fs.read}
 
 **Effects** `!{fs.read}`
 
-# `main`
+# `def main`
 
 ```sema
 def main() -> None !{fs.read, fs.write, ffi.call, net.connect, model.invoke, model.embed, code.patch, observe.record}
@@ -736,7 +736,7 @@ def main() -> None !{fs.read, fs.write, ffi.call, net.connect, model.invoke, mod
 
 # `planner`
 
-# `build_nominal_plan`
+# `def build_nominal_plan`
 
 ```sema
 def build_nominal_plan(order: WorkOrder, pick: Pose, place: Pose) -> MotionPlan !{ffi.call}
@@ -754,7 +754,7 @@ def build_nominal_plan(order: WorkOrder, pick: Pose, place: Pose) -> MotionPlan 
 
 **Effects** `!{ffi.call}`
 
-# `detect_fault`
+# `def detect_fault`
 
 ```sema
 def detect_fault(order: WorkOrder, frame: TelemetryFrame) -> Option[FaultEvent] !{}
@@ -771,7 +771,7 @@ def detect_fault(order: WorkOrder, frame: TelemetryFrame) -> Option[FaultEvent] 
 
 **Effects** `!{}`
 
-# `propose_recovery`
+# `def propose_recovery`
 
 ```sema
 simulate def propose_recovery(fault: FaultEvent, recent_frames: list[TelemetryFrame]) -> RecoveryPlan
@@ -786,7 +786,7 @@ simulate def propose_recovery(fault: FaultEvent, recent_frames: list[TelemetryFr
 
 **Returns** `RecoveryPlan`
 
-# `execute_order`
+# `def execute_order`
 
 ```sema
 def execute_order(order: WorkOrder, pick: Pose, place: Pose) -> None !{ffi.call, net.connect, model.invoke, model.embed}
@@ -804,7 +804,7 @@ def execute_order(order: WorkOrder, pick: Pose, place: Pose) -> None !{ffi.call,
 
 **Effects** `!{ffi.call, net.connect, model.invoke, model.embed}`
 
-# `draft_recovery_ticket`
+# `def draft_recovery_ticket`
 
 ```sema
 def draft_recovery_ticket(fault: FaultEvent, frames: list[TelemetryFrame]) -> RecoveryPlan !{model.invoke, model.embed, fs.write}
@@ -844,7 +844,7 @@ def draft_recovery_ticket(fault: FaultEvent, frames: list[TelemetryFrame]) -> Re
 | `faulted` | `bool` |  |
 | `recovery_ticket` | `Option[RecoveryPlan]` |  |
 
-# `run_supervised_order`
+# `def run_supervised_order`
 
 ```sema
 def run_supervised_order(order: WorkOrder, pick: Pose, place: Pose) -> CellRunSummary !{ffi.call, net.connect, model.invoke, model.embed, fs.write, code.patch}
@@ -862,7 +862,7 @@ def run_supervised_order(order: WorkOrder, pick: Pose, place: Pose) -> CellRunSu
 
 **Effects** `!{ffi.call, net.connect, model.invoke, model.embed, fs.write, code.patch}`
 
-# `handle_fault`
+# `def handle_fault`
 
 ```sema
 def handle_fault(order: WorkOrder, fault: FaultEvent, frames: list[TelemetryFrame]) -> CellRunSummary !{ffi.call, model.invoke, model.embed, fs.write}

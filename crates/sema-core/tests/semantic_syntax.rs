@@ -1,5 +1,6 @@
 //! Parse-level coverage for the §5.30 semantic sigil and §5.29 ergonomics.
 
+use sema_core::ast::DeclKind;
 use sema_core::parser::parse;
 
 fn ok(src: &str) {
@@ -63,4 +64,33 @@ fn ergonomics_parse() {
     ok("def opts(**kw) -> int !{}:\n    return 0\n");
     ok("def id[T](x: T) -> T !{}:\n    return x\n");
     ok("def use() -> None !{}:\n    f = lambda x, y: x + y\n    xs = [1, ...rest, 9]\n");
+}
+
+#[test]
+fn native_agent_and_circuit_declarations() {
+    let module = parse(concat!(
+        "agent researcher(brief: str) -> str by models.researcher:\n",
+        "    sem \"Collect attributable evidence\"\n",
+        "    use tools [search, fetch]\n",
+        "    budget model_calls=12, tokens=16_000\n",
+        "    ensure len(result) >= 1\n",
+        "circuit publish(goal: str) -> str !{agent.spawn, model.invoke}:\n",
+        "    budget agents=4, spawn_depth=2, model_calls=16\n",
+        "    task = spawn researcher(goal)\n",
+        "    return task.join()?\n",
+    ))
+    .expect("agentic declarations parse");
+    assert!(matches!(module.decls[0].kind, DeclKind::Agent(_)));
+    assert!(matches!(module.decls[1].kind, DeclKind::Circuit(_)));
+}
+
+#[test]
+fn agent_and_circuit_remain_soft_identifiers() {
+    ok("agent = 1\ncircuit = agent + 1\n");
+}
+
+#[test]
+fn parallel_comprehension_replaces_par_without_reserving_it() {
+    ok("def fan(xs: list[int]) -> list[int] !{}:\n    return parallel [x + 1 for x in xs]\n");
+    ok("def f() -> int !{}:\n    par = 1\n    return par\n");
 }

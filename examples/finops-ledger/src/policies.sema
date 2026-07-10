@@ -3,6 +3,7 @@ from finops_ledger.domain import BankLine, SuspiciousActivityDraft
 policy LedgerOps:
     allow:
         fs.read("inbound/**"), fs.read("state/**"), fs.write("state/**"), fs.write("out/metrics/**")
+        env.read                       # FINOPS_-prefixed config overrides (config `source env`)
         db.read("ledger")
         model.invoke, model.embed
         ffi.call

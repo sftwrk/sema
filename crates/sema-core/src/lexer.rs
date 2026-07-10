@@ -115,7 +115,9 @@ impl<'a> Lexer<'a> {
                         self.pos += 1;
                     }
                     Some(b'\t') => {
-                        return Err(self.err("tab indentation is not allowed; use spaces", self.pos));
+                        return Err(
+                            self.err("tab indentation is not allowed; use spaces", self.pos)
+                        );
                     }
                     _ => break,
                 }
@@ -174,11 +176,7 @@ impl<'a> Lexer<'a> {
         let line = rest[..line_end].trim_end();
         let stripped = line.strip_prefix("begin ")?;
         let lang = stripped.trim();
-        if !lang.is_empty()
-            && lang
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'_')
-        {
+        if !lang.is_empty() && lang.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
             Some(lang.to_string())
         } else {
             None
@@ -205,12 +203,18 @@ impl<'a> Lexer<'a> {
                 self.push(Tok::Dedent, line_pos);
             }
             if width != *self.indents.last().unwrap() {
-                return Err(self.err("dedent does not match any outer indentation level", line_pos));
+                return Err(self.err(
+                    "dedent does not match any outer indentation level",
+                    line_pos,
+                ));
             }
         }
         // Skip past the `begin <lang>` line.
         let rest = &self.src[self.pos..];
-        let nl = rest.find('\n').map(|i| self.pos + i + 1).unwrap_or(self.src.len());
+        let nl = rest
+            .find('\n')
+            .map(|i| self.pos + i + 1)
+            .unwrap_or(self.src.len());
         self.pos = nl;
         let body_start = self.pos;
         let end_marker = format!("end {lang}");
@@ -289,10 +293,9 @@ impl<'a> Lexer<'a> {
                     '≠' => Tok::NotEq,
                     '∑' => Tok::Math('Σ'),
                     '∏' => Tok::Math('Π'),
-                    '∀' | '∃' | 'Σ' | 'Π' | '∫' | '∮' | '⋃' | '⋂' | '∇' | '∂'
-                    | 'Δ' | '√' | '∈' | '∉' | '⊆' | '⊂' | '⊇' | '∪' | '∩'
-                    | '∧' | '∨' | '¬' | '⊕' | '⇒' | '⇔' | '⟨' | '⟩' | '‖'
-                    | '⊗' | '⊙' | '∘' | '×' | '∞' => Tok::Math(ch),
+                    '∀' | '∃' | 'Σ' | 'Π' | '∫' | '∮' | '⋃' | '⋂' | '∇' | '∂' | 'Δ' | '√' | '∈'
+                    | '∉' | '⊆' | '⊂' | '⊇' | '∪' | '∩' | '∧' | '∨' | '¬' | '⊕' | '⇒' | '⇔'
+                    | '⟨' | '⟩' | '‖' | '⊗' | '⊙' | '∘' | '×' | '∞' => Tok::Math(ch),
                     _ => {
                         return Err(self.err(
                             format!("unexpected character '{ch}' outside a string"),
@@ -433,12 +436,7 @@ impl<'a> Lexer<'a> {
                 b'.' => {
                     // A dot is part of the number only if a digit follows
                     // (so `x[0].id` and `1..2` stay method/range syntax).
-                    if !is_float
-                        && self
-                            .peek2()
-                            .map(|c| c.is_ascii_digit())
-                            .unwrap_or(false)
-                    {
+                    if !is_float && self.peek2().map(|c| c.is_ascii_digit()).unwrap_or(false) {
                         is_float = true;
                         self.pos += 1;
                     } else {
@@ -606,10 +604,9 @@ impl<'a> Lexer<'a> {
                     b'?' => Tok::Question,
                     b'~' => Tok::Tilde,
                     _ => {
-                        return Err(self.err(
-                            format!("unexpected character '{}'", b as char),
-                            start,
-                        ));
+                        return Err(
+                            self.err(format!("unexpected character '{}'", b as char), start)
+                        );
                     }
                 }
             }

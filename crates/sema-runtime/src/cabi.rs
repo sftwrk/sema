@@ -150,7 +150,7 @@ impl Interp {
         let mut cmd = std::process::Command::new(&cc);
         cmd.arg("-O2").arg("-fPIC").arg("-shared");
         #[cfg(target_os = "macos")]
-        cmd.arg("-dynamiclib");
+        cmd.arg("-dynamiclib").arg("-arch").arg(std::env::consts::ARCH);
         cmd.arg("-o").arg(out).arg(src);
         self.journal.record("bridge.compile", &[("cc", cc.clone()), ("src", src.display().to_string())]);
         match cmd.output() {

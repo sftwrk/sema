@@ -162,7 +162,7 @@ Mandatory spikes:
     type preservation, retention bounds, stack shape checks, exporter policy
     denial, replay/export behavior, and constrained-emission reliability over
     `examples/finops-ledger/src/metrics.sema` and `src/reconcile.sema`.
-17. Native parallelism spike: `parallel`, `par`, typed `=>` lambdas, and
+17. Native parallelism spike: contextual `parallel`, typed `=>` lambdas, and
     `worker` profiles parse into structured concurrency IR; validate
     type/effect union, immutable capture diagnostics, deterministic merge,
     unordered reducer constraints, `on_error` modes, worker auto defaults,
@@ -433,3 +433,26 @@ The first code slice should be deliberately small:
 
 This slice validates the C ABI, embedding economics, scheduler shape, and wedge
 adoption path without touching the hardest unsolved guarantees.
+
+## 14. Native Agent And Circuit Slice
+
+The agent-native slice is implemented behind the existing governance and
+contract membranes:
+
+1. Soft `agent`/`circuit` declarations with structured AST nodes, static typed
+   I/O/effect/budget assurance, reflection, LSP, tree-sitter, and editor parity.
+2. Runtime-owned typed model/tool loops, dynamic `AgentSpec` admission under a
+   monotonic `AgentEnvelope`, and pluggable `@provides("agent.execute")` adapters.
+3. One durable local `WorkTree` owner with recursive grafting, owned tasks,
+   aggregate budgets, segmented journals, memoized leaves, content-addressed
+   outputs, conservative reconciliation, and circuit CLI administration.
+4. Bounded isolated-session fan-out for read-only/disjoint static agents;
+   dynamic, policy-local, or mutating work serializes.
+5. General staged-code admission followed by the stricter `Code[Agent]` path;
+   execution is dual-gated by `code.exec` and `agent.spawn`.
+6. Domain-neutral roles, orchestration/completion combinators, and research,
+   software-delivery, and scientific-correction examples.
+
+The acceptance gate is the grammar/editor drift suite, Rust default and
+real-model builds, full Rust tests, strict example runs, silver assurance,
+governance posture tests, and the Cortex mapping checks.

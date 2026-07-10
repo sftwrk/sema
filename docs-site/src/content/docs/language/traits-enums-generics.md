@@ -272,7 +272,7 @@ keep it open and give you extensibility.
 flattening](/neurosymbolic/semantic-values/)), `Iterable`/`Iterator`, `Hashable`,
 `Eq`/`Ord`, and `Mergeable` are the traits the language and stdlib build on. The
 `Iterable` trait is the single iteration protocol — `for x in xs:`,
-comprehensions, `par`, and stream consumption all take `Iterable` operands.
+comprehensions, `parallel`, and stream consumption all take `Iterable` operands.
 
 ## Failure modes
 

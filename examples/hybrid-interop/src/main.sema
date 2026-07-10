@@ -11,9 +11,9 @@ def main() -> None !{ffi.call, model.embed, model.invoke, observe.record}:
 def run_batch(raw_docs: list[DocumentInput]) -> list[DocumentReview] !{ffi.call, model.embed, model.invoke, observe.record}:
     sem "Review a batch of documents through the hybrid interop membrane"
     require len(raw_docs) >= 1
-    # par is fail_fast by default (LANGUAGE §5.17): one failed review cancels
+    # parallel is fail_fast by default (LANGUAGE §5.17): one failed review cancels
     # the batch and propagates as a typed ParallelError.
-    return par [review_document(doc) for doc in raw_docs]
+    return parallel [review_document(doc) for doc in raw_docs]
 
 def sample_document() -> DocumentInput !{}:
     locale = LocaleProfile(

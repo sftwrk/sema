@@ -53,7 +53,11 @@ fn tool_of(v: &Value) -> Option<(String, Rc<FnVal>, Value)> {
     schema.insert("name".into(), Value::str(def.name.clone()));
     schema.insert("description".into(), Value::str(fn_doc(&f)));
     schema.insert("parameters".into(), Value::list(params));
-    Some((def.name.clone(), f, Value::Dict(Rc::new(std::cell::RefCell::new(schema)))))
+    Some((
+        def.name.clone(),
+        f,
+        Value::Dict(Rc::new(std::cell::RefCell::new(schema))),
+    ))
 }
 
 /// A function's description = a leading `sem "..."` descriptor if present.
@@ -78,7 +82,10 @@ fn system_prompt(schemas: &[Value]) -> String {
         if let Value::Dict(d) = sc {
             let d = d.borrow();
             let name = d.get("name").map(|v| v.display()).unwrap_or_default();
-            let desc = d.get("description").map(|v| v.display()).unwrap_or_default();
+            let desc = d
+                .get("description")
+                .map(|v| v.display())
+                .unwrap_or_default();
             let params = d.get("parameters").map(|v| v.display()).unwrap_or_default();
             s.push_str(&format!("- {name}({params}): {desc}\n"));
         }
@@ -103,25 +110,51 @@ fn dict_get(d: &Value, key: &str) -> Option<Value> {
 }
 
 impl Interp {
-    pub(crate) fn tools_op(&mut self, ctx: &Ctx, op: &str, args: Vec<Value>, kwargs: Vec<(String, Value)>, span: Span) -> ExecResult<Value> {
-        let kw = |name: &str| kwargs.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone());
+    pub(crate) fn tools_op(
+        &mut self,
+        ctx: &Ctx,
+        op: &str,
+        args: Vec<Value>,
+        kwargs: Vec<(String, Value)>,
+        span: Span,
+    ) -> ExecResult<Value> {
+        let kw = |name: &str| {
+            kwargs
+                .iter()
+                .find(|(k, _)| k == name)
+                .map(|(_, v)| v.clone())
+        };
         match op {
             "schema" => {
                 let list = as_list(args.first());
-                let schemas: Vec<Value> = list.iter().filter_map(|v| tool_of(v).map(|(_, _, s)| s)).collect();
+                let schemas: Vec<Value> = list
+                    .iter()
+                    .filter_map(|v| tool_of(v).map(|(_, _, s)| s))
+                    .collect();
                 Ok(Value::list(schemas))
             }
             "run" => {
                 let request = args.first().map(|v| v.display()).unwrap_or_default();
                 let list = as_list(args.get(1));
-                let max_steps = kw("max_steps").and_then(|v| v.as_f64()).map(|f| f as usize).unwrap_or(8).clamp(1, 100);
+                let max_steps = kw("max_steps")
+                    .and_then(|v| v.as_f64())
+                    .map(|f| f as usize)
+                    .unwrap_or(8)
+                    .clamp(1, 100);
                 self.run_agent(ctx, &request, &list, max_steps, span)
             }
             _ => self.err_at(ctx, span, "NameError", &format!("unknown tools.{op}")),
         }
     }
 
-    fn run_agent(&mut self, ctx: &Ctx, request: &str, tool_vals: &[Value], max_steps: usize, span: Span) -> ExecResult<Value> {
+    pub(crate) fn run_agent(
+        &mut self,
+        ctx: &Ctx,
+        request: &str,
+        tool_vals: &[Value],
+        max_steps: usize,
+        span: Span,
+    ) -> ExecResult<Value> {
         // Build the tool table + schemas (dedup by name — a repeated tool is a
         // no-op, not an error).
         let mut by_name: BTreeMap<String, Rc<FnVal>> = BTreeMap::new();
@@ -150,25 +183,47 @@ impl Interp {
             let prompt = flatten_prompt(&messages);
             let schemas_ref = &schemas;
             let messages_ref = &messages;
-            let reply = self.agent_generate(&prompt, 128, || mock_agent_step(messages_ref, schemas_ref, seed));
+            let reply = self.agent_generate(&prompt, 128, || {
+                mock_agent_step(messages_ref, schemas_ref, seed)
+            });
+            if let Some(reason) = self.budget_exceeded() {
+                return self.err_at(ctx, span, "BudgetExceeded", &reason);
+            }
             match parse_tool_call(&reply) {
                 None => return Ok(agent_result(reply, step, trace, "final")),
                 Some(call) => {
-                    let name = dict_get(&call, "name").map(|v| v.display()).unwrap_or_default();
+                    let name = dict_get(&call, "name")
+                        .map(|v| v.display())
+                        .unwrap_or_default();
                     let arg_obj = dict_get(&call, "arguments").unwrap_or(Value::None);
                     // Loop guard: identical tool+args twice in a row means the model
                     // is stuck — stop rather than spin (surfaced, per §5.40).
                     let sig = format!("{name}({})", arg_obj.display());
                     if sig == last_sig {
-                        self.degrade(ctx, span, "tools.loop", &format!("model repeated the same call {sig}; stopping"))?;
-                        return Ok(agent_result(format!("stopped: repeated tool call {sig}"), step, trace, "loop_detected"));
+                        self.degrade(
+                            ctx,
+                            span,
+                            "tools.loop",
+                            &format!("model repeated the same call {sig}; stopping"),
+                        )?;
+                        return Ok(agent_result(
+                            format!("stopped: repeated tool call {sig}"),
+                            step,
+                            trace,
+                            "loop_detected",
+                        ));
                     }
                     last_sig = sig;
                     messages.push(("assistant".into(), reply.clone()));
 
                     let result_text = match by_name.get(&name).cloned() {
                         None => {
-                            self.degrade(ctx, span, "tools.unknown", &format!("model called unknown tool '{name}'"))?;
+                            self.degrade(
+                                ctx,
+                                span,
+                                "tools.unknown",
+                                &format!("model called unknown tool '{name}'"),
+                            )?;
                             format!("error: unknown tool '{name}'")
                         }
                         Some(f) => {
@@ -176,7 +231,16 @@ impl Interp {
                             match self.call_fn(&f, call_args, Vec::new(), Vec::new()) {
                                 Ok(v) => v.display(),
                                 Err(Flow::Error(e)) => {
-                                    self.degrade(ctx, span, "tools.exec", &format!("tool '{name}' failed: {}: {}", e.kind(), e.message()))?;
+                                    self.degrade(
+                                        ctx,
+                                        span,
+                                        "tools.exec",
+                                        &format!(
+                                            "tool '{name}' failed: {}: {}",
+                                            e.kind(),
+                                            e.message()
+                                        ),
+                                    )?;
                                     format!("error: tool '{name}' failed: {}", e.message())
                                 }
                                 Err(other) => return Err(other),
@@ -185,7 +249,11 @@ impl Interp {
                     };
                     // Truncate a huge tool result (char-safe) so it can't blow context.
                     let (result_text, truncated) = if result_text.len() > result_budget {
-                        (crate::stream::truncate_chars_pub(&result_text, result_budget) + " …[truncated]", true)
+                        (
+                            crate::stream::truncate_chars_pub(&result_text, result_budget)
+                                + " …[truncated]",
+                            true,
+                        )
                     } else {
                         (result_text, false)
                     };
@@ -195,12 +263,20 @@ impl Interp {
                     t.insert("result".into(), Value::str(result_text.clone()));
                     t.insert("truncated".into(), Value::Bool(truncated));
                     trace.push(Value::Dict(Rc::new(std::cell::RefCell::new(t))));
-                    messages.push(("user".into(), format!("<tool_result>\n{result_text}\n</tool_result>")));
+                    messages.push((
+                        "user".into(),
+                        format!("<tool_result>\n{result_text}\n</tool_result>"),
+                    ));
                 }
             }
         }
         // Hit the step cap — surface it (never silently), return the best answer.
-        self.degrade(ctx, span, "tools.step_limit", &format!("agent hit max_steps={max_steps} without a final answer"))?;
+        self.degrade(
+            ctx,
+            span,
+            "tools.step_limit",
+            &format!("agent hit max_steps={max_steps} without a final answer"),
+        )?;
         let last = messages.last().map(|(_, c)| c.clone()).unwrap_or_default();
         Ok(agent_result(last, max_steps, trace, "step_limit"))
     }
@@ -263,17 +339,26 @@ fn mock_agent_step(messages: &[(String, String)], schemas: &[Value], _seed: u64)
     if schemas.is_empty() {
         return "I have no tools available to answer that.".to_string();
     }
-    let request = messages.iter().rev().find(|(r, _)| r == "user").map(|(_, c)| c.clone()).unwrap_or_default();
+    let request = messages
+        .iter()
+        .rev()
+        .find(|(r, _)| r == "user")
+        .map(|(_, c)| c.clone())
+        .unwrap_or_default();
     let req_lower = request.to_lowercase();
     // Pick the tool whose name-word appears in the request, else the first tool.
     let chosen = schemas
         .iter()
         .find(|sc| {
-            dict_get(sc, "name").map(|n| req_lower.contains(&n.display().to_lowercase())).unwrap_or(false)
+            dict_get(sc, "name")
+                .map(|n| req_lower.contains(&n.display().to_lowercase()))
+                .unwrap_or(false)
         })
         .or_else(|| schemas.first())
         .unwrap();
-    let name = dict_get(chosen, "name").map(|v| v.display()).unwrap_or_default();
+    let name = dict_get(chosen, "name")
+        .map(|v| v.display())
+        .unwrap_or_default();
     // Fill string params with a salient token (last Capitalized word), numeric
     // with 0 — a deterministic proxy for a model's argument extraction.
     let proper = request

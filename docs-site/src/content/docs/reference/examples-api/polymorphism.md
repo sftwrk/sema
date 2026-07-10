@@ -2,7 +2,7 @@
 title: "polymorphism"
 description: "Traits, enums, and generics — Sema polymorphism without classes or inheritance."
 sidebar:
-  order: 15
+  order: 18
 ---
 
 > Traits, enums, and generics — Sema polymorphism without classes or inheritance.
@@ -228,7 +228,7 @@ Ordered by major, then minor.
 - `medium`
 - `high`
 
-# `main`
+# `def main`
 
 ```sema
 def main() -> str !{}
@@ -259,7 +259,7 @@ Equality by value.
 
 A total order. Supply `compare`; the rest is provided for free.
 
-# `maximum`
+# `def maximum`
 
 ```sema
 def maximum[T: Ord](xs: list[T]) -> T !{}
@@ -316,7 +316,7 @@ Anything that can render itself to a line of text.
 |---|---|---|
 | `width` | `int` |  |
 
-# `render_all`
+# `def render_all`
 
 ```sema
 def render_all(items: list[Renderer]) -> str !{}
@@ -332,7 +332,7 @@ def render_all(items: list[Renderer]) -> str !{}
 
 **Effects** `!{}`
 
-# `count_rules`
+# `def count_rules`
 
 ```sema
 def count_rules(items: list[Renderer]) -> int !{}

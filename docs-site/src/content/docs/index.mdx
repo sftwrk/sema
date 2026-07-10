@@ -1,18 +1,21 @@
 ---
-title: Sema
-description: The AI-native, neurosymbolic programming language. Models, contracts, effects, and semantics are language constructs — not library calls.
+title: Cortex SEMA
+description: Semantic Execution & Model Assurance — the AI-native, neurosymbolic programming language.
 template: splash
 hero:
-  tagline: The AI-native, neurosymbolic programming language. Models, contracts, effects, and semantics are language constructs — not library calls.
+  tagline: Semantic Execution & Model Assurance. Models, contracts, effects, and semantics are language constructs — not library calls.
   actions:
+    - text: Open Playground
+      link: /playground/
+      icon: rocket
+      variant: primary
     - text: Get Started
       link: /start/why-sema/
       icon: right-arrow
-      variant: primary
+      variant: secondary
     - text: Install the Skill
       link: /install-skill/
-      icon: rocket
-      variant: secondary
+      icon: puzzle
     - text: Language Tour
       link: /language/overview/
       icon: open-book
@@ -81,12 +84,13 @@ hero:
 
 import { Card, CardGrid, LinkCard } from '@astrojs/starlight/components';
 
-Sema is a programming language for the era of language models. Its syntax is
-familiar — Python-shaped indentation, `def`, `struct`, `enum`, traits — but its
-semantics are new: **a model can implement a function**, **similarity is an
-operator**, **effects and budgets are part of a type**, and **contracts are
-checked, not hoped for**. The deterministic core and the generative edge live in
-one language, with one verification story.
+**Cortex SEMA** — **Semantic Execution & Model Assurance** — is a programming
+language for the era of language models. `Sema` remains its short technical alias:
+the CLI is `sema`, source files are `.sema`, and package/import names do not change.
+Its syntax is familiar — Python-shaped indentation, `def`, `struct`, `enum`, traits
+— but its semantics are new: **a model can implement a function**, **similarity is
+an operator**, **effects and budgets are part of a type**, and **contracts are
+checked, not hoped for**.
 
 ```sema
 # A function whose body is written by a model — but fenced by types, effects,
@@ -150,7 +154,8 @@ def dedup_titles(titles: list[str]) -> list[str] !{}:
   <LinkCard title="Neurosymbolic Core" href="/neurosymbolic/semantic-values/" description="Semantic values, similarity, simulate, contracts, assure." />
   <LinkCard title="Governance & Ops" href="/governance/effects/" description="Policies, monitors, budgets, protocols, self-healing." />
   <LinkCard title="Standard Library" href="/stdlib/overview/" description="belief, cache, document, agent_loop, provenance, usage." />
-  <LinkCard title="Guides" href="/guides/agent-loops/" description="Build agents, reports, solvers; interop, multimodal, packaging." />
+  <LinkCard title="Agents & Circuits" href="/guides/agents-and-circuits/" description="Typed roles, parallel work graphs, dynamic specialists, and durable resume." />
+  <LinkCard title="Guides" href="/guides/agent-loops/" description="Build agent loops, reports, solvers; interop, multimodal, packaging." />
   <LinkCard title="Language Specification" href="/reference/language-spec/01-design-principles/" description="The normative spec, generated from LANGUAGE.md." />
 </CardGrid>
 

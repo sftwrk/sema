@@ -37,7 +37,11 @@ pub fn cmd_doc(args: &[String]) -> ExitCode {
 
     // A standard project keeps modules in `src/`; fall back to the dir itself
     // (e.g. the SDK's `sdk/sema/`).
-    let src_dir = if project.join("src").is_dir() { project.join("src") } else { project.clone() };
+    let src_dir = if project.join("src").is_dir() {
+        project.join("src")
+    } else {
+        project.clone()
+    };
     let entries = match std::fs::read_dir(&src_dir) {
         Ok(e) => e,
         Err(e) => {
@@ -105,7 +109,10 @@ fn docstring(block: &Block) -> Option<String> {
 /// The module docstring = the first top-level statement, if a bare string.
 fn module_doc(module: &Module) -> Option<String> {
     match module.decls.first() {
-        Some(Decl { kind: DeclKind::Stmt(s), .. }) => str_stmt(s),
+        Some(Decl {
+            kind: DeclKind::Stmt(s),
+            ..
+        }) => str_stmt(s),
         _ => None,
     }
 }
@@ -127,7 +134,12 @@ fn clean_doc(s: &str) -> String {
         if i == 0 {
             out.push(l.trim().to_string());
         } else {
-            out.push(l.get(indent..).unwrap_or_else(|| l.trim_start()).trim_end().to_string());
+            out.push(
+                l.get(indent..)
+                    .unwrap_or_else(|| l.trim_start())
+                    .trim_end()
+                    .to_string(),
+            );
         }
     }
     while out.first().map_or(false, |l| l.is_empty()) {
@@ -146,7 +158,11 @@ fn render_module(name: &str, module: &Module, skills: bool) -> String {
     let mdoc = module_doc(module).unwrap_or_default();
 
     if skills {
-        let desc = mdoc.lines().find(|l| !l.trim().is_empty()).unwrap_or("").trim();
+        let desc = mdoc
+            .lines()
+            .find(|l| !l.trim().is_empty())
+            .unwrap_or("")
+            .trim();
         out.push_str(&format!("---\nname: {name}\ndescription: {desc}\n---\n\n"));
     }
     out.push_str(&format!("# `{name}`\n\n"));
@@ -157,10 +173,32 @@ fn render_module(name: &str, module: &Module, skills: bool) -> String {
 
     for decl in &module.decls {
         match &decl.kind {
-            DeclKind::Def(f) => out.push_str(&render_fn(f, docstring(&f.body).as_deref().unwrap_or(""))),
-            DeclKind::Struct(s) => out.push_str(&render_struct(s, docstring(&s.items).as_deref().unwrap_or(""))),
-            DeclKind::Enum(e) => out.push_str(&render_enum(e, docstring(&e.items).as_deref().unwrap_or(""))),
-            DeclKind::Trait(t) => out.push_str(&render_suite("trait", &t.name, docstring(&t.body).as_deref().unwrap_or(""))),
+            DeclKind::Def(f) => {
+                out.push_str(&render_fn(f, docstring(&f.body).as_deref().unwrap_or("")))
+            }
+            DeclKind::Agent(a) => out.push_str(&render_callable(
+                "agent",
+                &a.callable,
+                docstring(&a.callable.body).as_deref().unwrap_or(""),
+            )),
+            DeclKind::Circuit(c) => out.push_str(&render_callable(
+                "circuit",
+                &c.callable,
+                docstring(&c.callable.body).as_deref().unwrap_or(""),
+            )),
+            DeclKind::Struct(s) => out.push_str(&render_struct(
+                s,
+                docstring(&s.items).as_deref().unwrap_or(""),
+            )),
+            DeclKind::Enum(e) => out.push_str(&render_enum(
+                e,
+                docstring(&e.items).as_deref().unwrap_or(""),
+            )),
+            DeclKind::Trait(t) => out.push_str(&render_suite(
+                "trait",
+                &t.name,
+                docstring(&t.body).as_deref().unwrap_or(""),
+            )),
             DeclKind::Bridge(b) => out.push_str(&render_suite("bridge", &b.name, "")),
             _ => {}
         }
@@ -169,9 +207,13 @@ fn render_module(name: &str, module: &Module, skills: bool) -> String {
 }
 
 fn render_fn(f: &FnDef, doc: &str) -> String {
-    let mut s = format!("## `{}`\n\n", f.name);
+    render_callable("def", f, doc)
+}
+
+fn render_callable(kind: &str, f: &FnDef, doc: &str) -> String {
+    let mut s = format!("## `{kind} {}`\n\n", f.name);
     s.push_str("```sema\n");
-    s.push_str(&signature(f));
+    s.push_str(&signature_as(kind, f));
     s.push_str("\n```\n\n");
     if !f.params.is_empty() {
         s.push_str("**Parameters**\n\n| name | type |\n|---|---|\n");
@@ -179,7 +221,13 @@ fn render_fn(f: &FnDef, doc: &str) -> String {
             if p.name == "self" {
                 continue;
             }
-            s.push_str(&format!("| `{}` | `{}` |\n", p.name, p.ty.as_ref().map(render_type).unwrap_or_else(|| "any".into())));
+            s.push_str(&format!(
+                "| `{}` | `{}` |\n",
+                p.name,
+                p.ty.as_ref()
+                    .map(render_type)
+                    .unwrap_or_else(|| "any".into())
+            ));
         }
         s.push('\n');
     }
@@ -206,7 +254,12 @@ fn render_struct(st: &StructDecl, doc: &str) -> String {
         s.push_str("**Fields**\n\n| field | type | descriptor |\n|---|---|---|\n");
         for fld in &st.fields {
             let d = fld.sem.clone().unwrap_or_default();
-            s.push_str(&format!("| `{}` | `{}` | {} |\n", fld.name, render_type(&fld.ty), d));
+            s.push_str(&format!(
+                "| `{}` | `{}` | {} |\n",
+                fld.name,
+                render_type(&fld.ty),
+                d
+            ));
         }
         s.push('\n');
     }
@@ -222,7 +275,15 @@ fn render_enum(e: &EnumDecl, doc: &str) -> String {
     if !e.variants.is_empty() {
         s.push_str("**Variants**\n\n");
         for v in &e.variants {
-            let params: Vec<String> = v.params.iter().map(|p| p.ty.as_ref().map(render_type).unwrap_or_else(|| "any".into())).collect();
+            let params: Vec<String> = v
+                .params
+                .iter()
+                .map(|p| {
+                    p.ty.as_ref()
+                        .map(render_type)
+                        .unwrap_or_else(|| "any".into())
+                })
+                .collect();
             if params.is_empty() {
                 s.push_str(&format!("- `{}`\n", v.name));
             } else {
@@ -243,7 +304,7 @@ fn render_suite(kind: &str, name: &str, doc: &str) -> String {
     s
 }
 
-fn signature(f: &FnDef) -> String {
+fn signature_as(kind: &str, f: &FnDef) -> String {
     let mut s = String::new();
     if f.simulate {
         s.push_str("simulate ");
@@ -251,7 +312,8 @@ fn signature(f: &FnDef) -> String {
     if f.stream {
         s.push_str("stream ");
     }
-    s.push_str("def ");
+    s.push_str(kind);
+    s.push(' ');
     s.push_str(&f.name);
     if !f.type_params.is_empty() {
         let tps: Vec<String> = f.type_params.iter().map(|t| t.render()).collect();
@@ -289,13 +351,30 @@ fn render_type(t: &Type) -> String {
             if args.is_empty() {
                 base
             } else {
-                format!("{base}[{}]", args.iter().map(render_type).collect::<Vec<_>>().join(", "))
+                format!(
+                    "{base}[{}]",
+                    args.iter().map(render_type).collect::<Vec<_>>().join(", ")
+                )
             }
         }
-        TypeKind::Tuple(ts) => format!("({})", ts.iter().map(render_type).collect::<Vec<_>>().join(", ")),
-        TypeKind::Fn { params, ret, effects } => {
-            let ps = params.iter().map(render_type).collect::<Vec<_>>().join(", ");
-            let e = effects.as_ref().map(|e| format!(" {}", render_effects(e))).unwrap_or_default();
+        TypeKind::Tuple(ts) => format!(
+            "({})",
+            ts.iter().map(render_type).collect::<Vec<_>>().join(", ")
+        ),
+        TypeKind::Fn {
+            params,
+            ret,
+            effects,
+        } => {
+            let ps = params
+                .iter()
+                .map(render_type)
+                .collect::<Vec<_>>()
+                .join(", ");
+            let e = effects
+                .as_ref()
+                .map(|e| format!(" {}", render_effects(e)))
+                .unwrap_or_default();
             format!("({ps}) -> {}{e}", render_type(ret))
         }
         TypeKind::None => "None".to_string(),
@@ -310,7 +389,10 @@ fn render_effects(effs: &[Effect]) -> String {
 /// A self-contained HTML page: renders the Markdown with marked + KaTeX (the
 /// "nice page" — admonitions, code blocks, and LaTeX).
 fn render_html(title: &str, md: &str) -> String {
-    let escaped = md.replace('\\', "\\\\").replace('`', "\\`").replace("${", "\\${");
+    let escaped = md
+        .replace('\\', "\\\\")
+        .replace('`', "\\`")
+        .replace("${", "\\${");
     format!(
         r#"<!doctype html><html><head><meta charset="utf-8"><title>{title}</title>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16/dist/katex.min.css">

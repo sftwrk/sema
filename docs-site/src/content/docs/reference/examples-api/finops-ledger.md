@@ -2,7 +2,7 @@
 title: "finops-ledger"
 description: "A governed financial reconciliation ledger — contracts, policy, supervision, and provenance."
 sidebar:
-  order: 12
+  order: 15
 ---
 
 > A governed financial reconciliation ledger — contracts, policy, supervision, and provenance.
@@ -53,7 +53,7 @@ args LedgerCli:
     overrides: list[ConfigPatch] = option("--set")
 
 config LedgerConfig:
-    source yaml LedgerCli.config
+    source yaml LedgerCli.config optional
     source env prefix "FINOPS_"
     source cli LedgerCli.overrides
     tenant: str sem "Tenant id used for ledger reads and regulatory routing"
@@ -277,9 +277,9 @@ def parse_statement_file(path: str) -> ParsedStatement !{fs.read, ffi.call, mode
     # Python cannot preserve Sema confinement in-process.
     rows = csv.read_rows(path)
     require len(rows) >= 1
-    # par is fail_fast by default (LANGUAGE §5.17): a row that fails extraction
+    # parallel is fail_fast by default (LANGUAGE §5.17): a row that fails extraction
     # aborts the batch as a typed ParallelError.
-    lines = par [classify_statement_row(row.raw, path) for row in rows]
+    lines = parallel [classify_statement_row(row.raw, path) for row in rows]
     return ParsedStatement(
         account_id=rows[0].account_id,
         lines=lines,
@@ -387,6 +387,7 @@ from finops_ledger.domain import BankLine, SuspiciousActivityDraft
 policy LedgerOps:
     allow:
         fs.read("inbound/**"), fs.read("state/**"), fs.write("state/**"), fs.write("out/metrics/**")
+        env.read                       # FINOPS_-prefixed config overrides (config `source env`)
         db.read("ledger")
         model.invoke, model.embed
         ffi.call
@@ -849,7 +850,7 @@ def run_reconciliation_batch(statement_path: str, ledger_path: str) -> LedgerRun
 | `recommended_next_steps` | `list[str]` |  |
 | `evidence` | `list[EvidenceRef]` |  |
 
-# `same_currency`
+# `def same_currency`
 
 ```sema
 def same_currency(a: Money, b: Money) -> bool !{}
@@ -866,7 +867,7 @@ def same_currency(a: Money, b: Money) -> bool !{}
 
 **Effects** `!{}`
 
-# `amount_delta_abs`
+# `def amount_delta_abs`
 
 ```sema
 def amount_delta_abs(a: Money, b: Money) -> i64 !{}
@@ -883,7 +884,7 @@ def amount_delta_abs(a: Money, b: Money) -> i64 !{}
 
 **Effects** `!{}`
 
-# `high_risk`
+# `def high_risk`
 
 ```sema
 def high_risk(counterparty: Counterparty) -> bool !{}
@@ -924,7 +925,7 @@ def high_risk(counterparty: Counterparty) -> bool !{}
 | `reference` | `str` | Bank or processor reference captured from the memo |
 | `amount` | `Option[Money]` | Amount mentioned in the memo when present |
 
-# `classify_statement_row`
+# `def classify_statement_row`
 
 ```sema
 simulate def classify_statement_row(raw: str, source_file: str) -> BankLine
@@ -939,7 +940,7 @@ simulate def classify_statement_row(raw: str, source_file: str) -> BankLine
 
 **Returns** `BankLine`
 
-# `parse_statement_memo`
+# `def parse_statement_memo`
 
 ```sema
 def parse_statement_memo(raw: str) -> ParsedMemo !{model.invoke}
@@ -955,7 +956,7 @@ def parse_statement_memo(raw: str) -> ParsedMemo !{model.invoke}
 
 **Effects** `!{model.invoke}`
 
-# `parse_statement_file`
+# `def parse_statement_file`
 
 ```sema
 def parse_statement_file(path: str) -> ParsedStatement !{fs.read, ffi.call, model.invoke}
@@ -985,7 +986,7 @@ def parse_statement_file(path: str) -> ParsedStatement !{fs.read, ffi.call, mode
 | `booked_epoch_s` | `i64` | Posting time in epoch seconds |
 | `memo` | `str` | Human-entered ledger memo |
 
-# `import_ledger_snapshot`
+# `def import_ledger_snapshot`
 
 ```sema
 def import_ledger_snapshot(path: str) -> Result[list[LedgerEntry], ContractViolation] !{fs.read}
@@ -1005,7 +1006,7 @@ def import_ledger_snapshot(path: str) -> Result[list[LedgerEntry], ContractViola
 
 # `main`
 
-# `main`
+# `def main`
 
 ```sema
 def main() -> None !{fs.read, fs.write, ffi.call, model.invoke, model.embed, net.connect, code.patch, observe.record}
@@ -1027,7 +1028,7 @@ def main() -> None !{fs.read, fs.write, ffi.call, model.invoke, model.embed, net
 
 # `policies`
 
-# `redact_account_number`
+# `def redact_account_number`
 
 ```sema
 def redact_account_number(text: str) -> str !{}
@@ -1047,7 +1048,7 @@ def redact_account_number(text: str) -> str !{}
 
 # `reconcile`
 
-# `exact_amount_match`
+# `def exact_amount_match`
 
 ```sema
 def exact_amount_match(bank: BankLine, entry: LedgerEntry) -> bool !{}
@@ -1064,7 +1065,7 @@ def exact_amount_match(bank: BankLine, entry: LedgerEntry) -> bool !{}
 
 **Effects** `!{}`
 
-# `first_exact_match`
+# `def first_exact_match`
 
 ```sema
 def first_exact_match(bank: BankLine, ledger: list[LedgerEntry]) -> Option[LedgerEntry] !{}
@@ -1081,7 +1082,7 @@ def first_exact_match(bank: BankLine, ledger: list[LedgerEntry]) -> Option[Ledge
 
 **Effects** `!{}`
 
-# `memo_similarity`
+# `def memo_similarity`
 
 ```sema
 def memo_similarity(bank: BankLine, entry: LedgerEntry) -> Sim !{model.embed}
@@ -1098,7 +1099,7 @@ def memo_similarity(bank: BankLine, entry: LedgerEntry) -> Sim !{model.embed}
 
 **Effects** `!{model.embed}`
 
-# `candidate_score`
+# `def candidate_score`
 
 ```sema
 def candidate_score(bank: BankLine, entry: LedgerEntry) -> f32 !{model.embed}
@@ -1115,7 +1116,7 @@ def candidate_score(bank: BankLine, entry: LedgerEntry) -> f32 !{model.embed}
 
 **Effects** `!{model.embed}`
 
-# `propose_candidates`
+# `def propose_candidates`
 
 ```sema
 def propose_candidates(bank: BankLine, ledger: list[LedgerEntry]) -> list[MatchCandidate] !{model.embed, observe.record}
@@ -1132,7 +1133,7 @@ def propose_candidates(bank: BankLine, ledger: list[LedgerEntry]) -> list[MatchC
 
 **Effects** `!{model.embed, observe.record}`
 
-# `decide_match`
+# `def decide_match`
 
 ```sema
 def decide_match(bank: BankLine, ledger: list[LedgerEntry]) -> ReconciliationDecision !{model.embed, observe.record}
@@ -1149,7 +1150,7 @@ def decide_match(bank: BankLine, ledger: list[LedgerEntry]) -> ReconciliationDec
 
 **Effects** `!{model.embed, observe.record}`
 
-# `reconcile_statement`
+# `def reconcile_statement`
 
 ```sema
 def reconcile_statement(lines: list[BankLine], ledger: list[LedgerEntry]) -> list[ReconciliationDecision] !{model.embed, observe.record}
@@ -1181,7 +1182,7 @@ def reconcile_statement(lines: list[BankLine], ledger: list[LedgerEntry]) -> lis
 | `decision_id` | `str` |  |
 | `notes` | `str` |  |
 
-# `draft_suspicious_activity`
+# `def draft_suspicious_activity`
 
 ```sema
 simulate def draft_suspicious_activity(decision: ReconciliationDecision, bank: BankLine, ledger: list[LedgerEntry]) -> SuspiciousActivityDraft
@@ -1197,7 +1198,7 @@ simulate def draft_suspicious_activity(decision: ReconciliationDecision, bank: B
 
 **Returns** `SuspiciousActivityDraft`
 
-# `needs_activity_review`
+# `def needs_activity_review`
 
 ```sema
 def needs_activity_review(decision: ReconciliationDecision) -> bool !{}
@@ -1213,7 +1214,7 @@ def needs_activity_review(decision: ReconciliationDecision) -> bool !{}
 
 **Effects** `!{}`
 
-# `sanitize_draft`
+# `def sanitize_draft`
 
 ```sema
 def sanitize_draft(draft: SuspiciousActivityDraft) -> SuspiciousActivityDraft !{}
@@ -1229,7 +1230,7 @@ def sanitize_draft(draft: SuspiciousActivityDraft) -> SuspiciousActivityDraft !{
 
 **Effects** `!{}`
 
-# `export_after_approval`
+# `def export_after_approval`
 
 ```sema
 def export_after_approval(draft: SuspiciousActivityDraft, approval: AnalystApproval) -> None !{fs.write, net.connect, model.invoke}
@@ -1246,7 +1247,7 @@ def export_after_approval(draft: SuspiciousActivityDraft, approval: AnalystAppro
 
 **Effects** `!{fs.write, net.connect, model.invoke}`
 
-# `prepare_case_drafts`
+# `def prepare_case_drafts`
 
 ```sema
 def prepare_case_drafts(decisions: list[ReconciliationDecision], lines: list[BankLine], ledger: list[LedgerEntry]) -> list[SuspiciousActivityDraft] !{model.invoke, model.embed}
@@ -1268,7 +1269,7 @@ def prepare_case_drafts(decisions: list[ReconciliationDecision], lines: list[Ban
 
 # `storage`
 
-# `load_counterparty_entries`
+# `def load_counterparty_entries`
 
 ```sema
 def load_counterparty_entries(db: Db, tenant_id: str, counterparty_id: str, start_epoch_s: i64) -> list[LedgerEntry] !{db.read}
@@ -1302,7 +1303,7 @@ def load_counterparty_entries(db: Db, tenant_id: str, counterparty_id: str, star
 | `drafts` | `int` |  |
 | `degraded` | `bool` |  |
 
-# `run_reconciliation_batch`
+# `def run_reconciliation_batch`
 
 ```sema
 def run_reconciliation_batch(statement_path: str, ledger_path: str) -> LedgerRunSummary !{fs.read, fs.write, ffi.call, model.invoke, model.embed, net.connect, code.patch, observe.record}

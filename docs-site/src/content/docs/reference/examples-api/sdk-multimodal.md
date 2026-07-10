@@ -2,7 +2,7 @@
 title: "sdk-multimodal"
 description: "Multimodal messages through the SDK — images and text as first-class content."
 sidebar:
-  order: 19
+  order: 22
 ---
 
 > Multimodal messages through the SDK — images and text as first-class content.
@@ -100,7 +100,7 @@ def speak(text: str, out_path: str) -> str !{proc.run, fs.write}:
 
 # `ai`
 
-# `chat`
+# `def chat`
 
 ```sema
 def chat(prompt: str) -> str !{model.invoke}
@@ -116,7 +116,7 @@ def chat(prompt: str) -> str !{model.invoke}
 
 **Effects** `!{model.invoke}`
 
-# `ask`
+# `def ask`
 
 ```sema
 def ask(question: str, toolset: list) -> str !{model.invoke}
@@ -133,7 +133,7 @@ def ask(question: str, toolset: list) -> str !{model.invoke}
 
 **Effects** `!{model.invoke}`
 
-# `embed_text`
+# `def embed_text`
 
 ```sema
 def embed_text(text: str) -> list[f64] !{model.embed}
@@ -149,7 +149,7 @@ def embed_text(text: str) -> list[f64] !{model.embed}
 
 **Effects** `!{model.embed}`
 
-# `similarity`
+# `def similarity`
 
 ```sema
 def similarity(a: str, b: str) -> f64 !{model.embed}
@@ -166,7 +166,7 @@ def similarity(a: str, b: str) -> f64 !{model.embed}
 
 **Effects** `!{model.embed}`
 
-# `caption`
+# `def caption`
 
 ```sema
 def caption(image_path: str) -> str !{proc.run, fs.read}
@@ -182,7 +182,7 @@ def caption(image_path: str) -> str !{proc.run, fs.read}
 
 **Effects** `!{proc.run, fs.read}`
 
-# `vqa`
+# `def vqa`
 
 ```sema
 def vqa(image_path: str, question: str) -> str !{proc.run, fs.read}
@@ -199,7 +199,7 @@ def vqa(image_path: str, question: str) -> str !{proc.run, fs.read}
 
 **Effects** `!{proc.run, fs.read}`
 
-# `ocr`
+# `def ocr`
 
 ```sema
 def ocr(image_path: str) -> str !{proc.run, fs.read}
@@ -215,7 +215,7 @@ def ocr(image_path: str) -> str !{proc.run, fs.read}
 
 **Effects** `!{proc.run, fs.read}`
 
-# `transcribe`
+# `def transcribe`
 
 ```sema
 def transcribe(audio_path: str) -> str !{proc.run, fs.read}
@@ -231,7 +231,7 @@ def transcribe(audio_path: str) -> str !{proc.run, fs.read}
 
 **Effects** `!{proc.run, fs.read}`
 
-# `speak`
+# `def speak`
 
 ```sema
 def speak(text: str, out_path: str) -> str !{proc.run, fs.write}
@@ -252,7 +252,7 @@ def speak(text: str, out_path: str) -> str !{proc.run, fs.write}
 
 # `main`
 
-# `main`
+# `def main`
 
 ```sema
 def main() -> None !{proc.run, fs.read, fs.write, observe.record}

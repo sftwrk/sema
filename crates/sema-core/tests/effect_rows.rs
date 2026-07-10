@@ -27,13 +27,19 @@ fn empty_row_is_pure_not_wildcard() {
     let d = first_def("def f(x: int) -> int !{}:\n    return x\n");
     let effects = d.effects.expect("declared empty row");
     assert!(effects.is_empty());
-    assert!(!row_is_wildcard(&effects), "!{{}} is pure, never a wildcard");
+    assert!(
+        !row_is_wildcard(&effects),
+        "!{{}} is pure, never a wildcard"
+    );
 }
 
 #[test]
 fn omitted_row_is_none() {
     let d = first_def("def f(x: int) -> int:\n    return x\n");
-    assert!(d.effects.is_none(), "an omitted row is None (inferred), not a wildcard");
+    assert!(
+        d.effects.is_none(),
+        "an omitted row is None (inferred), not a wildcard"
+    );
 }
 
 #[test]
@@ -45,7 +51,12 @@ fn wildcard_can_mix_with_named_effects() {
 
 #[test]
 fn ported_def_records_its_source_path() {
-    let d = first_def("ported def lev(a: str, b: str) -> int from \"vendor/lev.py\":\n    ensure result >= 0\n");
+    let d = first_def(
+        "ported def lev(a: str, b: str) -> int from \"vendor/lev.py\":\n    ensure result >= 0\n",
+    );
     assert_eq!(d.from.as_deref(), Some("vendor/lev.py"));
-    assert!(d.effects.is_none(), "a ported def derives its row from the port");
+    assert!(
+        d.effects.is_none(),
+        "a ported def derives its row from the port"
+    );
 }

@@ -2,7 +2,7 @@
 title: "ai-console"
 description: "An interactive AI console — simulate, semantic ops, and streaming in a REPL-shaped app."
 sidebar:
-  order: 10
+  order: 13
 ---
 
 > An interactive AI console — simulate, semantic ops, and streaming in a REPL-shaped app.
@@ -125,7 +125,7 @@ roles + token estimate + composition warnings) and model call recorded.
 | `y` | `f64` |  |
 | `z` | `f64` |  |
 
-# `magnitude`
+# `def magnitude`
 
 ```sema
 def magnitude(v: Vec3) -> f64 !{}
@@ -141,7 +141,7 @@ def magnitude(v: Vec3) -> f64 !{}
 
 **Effects** `!{}`
 
-# `main`
+# `def main`
 
 ```sema
 def main() -> None !{model.invoke, fs.read, observe.record}

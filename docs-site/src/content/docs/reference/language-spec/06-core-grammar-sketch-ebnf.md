@@ -14,6 +14,7 @@ TOOLCHAIN.md D8 — [12 §8](./research/12-syntax-dx.md)). Soft keywords marked 
 ```ebnf
 file            = { statement } ;
 statement       = import_stmt | ported_import | native_import | def | ported_def
+                | agent_decl | circuit_decl
                 | operator_decl | bridge_decl | template_decl | context_decl
                 | args_decl | config_decl | container_decl | component_decl | provide_decl
                 | collector_decl | worker_decl | struct | enum_decl | trait_decl | impl_decl
@@ -49,6 +50,12 @@ field_decl      = IDENT ":" type [ "sem" STRING ] [ "where" expr ]
 def             = { decorator } [ "pub"? ] [ "simulate" ] [ "stream"? ] [ "mut"? ]
                   "def" IDENT [ type_params ] "(" [ params ] ")" [ "->" type ] [ "!" effect_row ]
                   [ "by" expr ] ":" block ;
+agent_decl      = { decorator } [ "pub"? ] "agent" IDENT [ type_params ]
+                  "(" [ params ] ")" [ "->" type ] [ "!" effect_row ]
+                  [ "by" expr ] ":" block ;
+circuit_decl    = { decorator } [ "pub"? ] "circuit" IDENT [ type_params ]
+                  "(" [ params ] ")" [ "->" type ] [ "!" effect_row ]
+                  ":" block ;
 params          = param { "," param } ;
 param           = [ "*" | "**" ] IDENT [ ":" type ] [ "=" expr ] ;   (* *args / **kwargs §5.29 *)
 operator_decl   = { decorator } [ "simulate" ] "operator" operator_head
@@ -67,7 +74,8 @@ contract_clause = ( "require" | "ensure" | "invariant" ) expr NEWLINE
                 | "budget" kwargs NEWLINE
                 | "repair" kwargs NEWLINE               (* simulate def bodies only, §5.22 *)
                 | "use" ( "template" call_expr | "context" call_expr
-                        | "protocol" qualified_name ) NEWLINE ;
+                        | "protocol" qualified_name
+                        | "tools" "[" [ expr { "," expr } ] "]" ) NEWLINE ;
 
 effect_row      = "{" [ effect { "," effect } ] "}" ;
                   (* "*" is the all-effects wildcard (top); §3.6. An OMITTED row
@@ -76,7 +84,7 @@ effect_row      = "{" [ effect { "," effect } ] "}" ;
 effect          = "*"
                 | ("model" | "fs" | "net" | "proc" | "code" | "memory" | "db"
                 | "env" | "config" | "observe" | "event" | "policy" | "package"
-                | "ui" | "human") "." IDENT [ "(" [ args ] ")" ]
+                | "ui" | "human" | "agent") "." IDENT [ "(" [ args ] ")" ]
                 | "clock" | "random" | "ffi.call" ;
 
 match_stmt      = "match" expr ":" NEWLINE INDENT { case_clause } DEDENT ;
@@ -140,7 +148,7 @@ config_item     = "source" config_source NEWLINE
 config_field    = IDENT ":" ( config_leaf | config_block ) ;
 config_leaf     = type [ "=" expr ] [ "sem" STRING ] [ "where" expr ] NEWLINE ;
 config_block    = NEWLINE INDENT { config_item } DEDENT ;
-config_source   = ( "yaml" | "json" | "toml" ) expr
+config_source   = ( "yaml" | "json" | "toml" ) expr [ "optional" ]
                 | "env" "prefix" STRING
                 | "cli" expr ;
 
@@ -178,7 +186,8 @@ worker_item     = "lane" IDENT NEWLINE
                 | "budget" kwargs NEWLINE ;
 parallel_expr   = "parallel" expr parallel_op lambda_expr [ parallel_opts ]
                 | "parallel" expr "reduce" expr "with" lambda_expr [ parallel_opts ]
-                | "parallel" "stream" expr "map" lambda_expr [ parallel_opts ] ;
+                | "parallel" "stream" expr "map" lambda_expr [ parallel_opts ]
+                | "parallel" list_comp ;
 parallel_op     = "map" | "filter" | "find" | "any" | "all" ;
 parallel_opts   = [ "by" expr ] [ parallel_merge ] [ "limit" expr ]
                   [ "chunk" expr ] [ "on_error" parallel_error ] ;
@@ -277,7 +286,6 @@ bridge_meta     = ( "deps" STRING | "link" STRING kwargs | "checksum" STRING
 
 scope_block     = "scope" ":" block ;
 spawn_expr      = "spawn" call_expr ;
-par_expr        = "par" list_comp [ parallel_opts ] ;
 protocol_decl   = "protocol"? IDENT ":" NEWLINE INDENT { proto_transition } DEDENT ;
 proto_transition= IDENT ":" type "->" IDENT { "|" IDENT } NEWLINE ;
 

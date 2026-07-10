@@ -44,7 +44,9 @@ impl Base {
     /// never participate in scalar conflict.
     fn conflicts(&self, other: &Base) -> bool {
         use Base::*;
-        if matches!(self, Any | Trait(_) | TraitList(_)) || matches!(other, Any | Trait(_) | TraitList(_)) {
+        if matches!(self, Any | Trait(_) | TraitList(_))
+            || matches!(other, Any | Trait(_) | TraitList(_))
+        {
             return false;
         }
         // Numbers interoperate (no implicit-widening error at the literal level).
@@ -149,7 +151,9 @@ fn build_registry(modules: &[&Module]) -> Registry {
                     }
                 }
                 DeclKind::Impl(i) => {
-                    if let (Some(tn), TypeKind::Named { path, .. }) = (&i.trait_name, &i.for_type.kind) {
+                    if let (Some(tn), TypeKind::Named { path, .. }) =
+                        (&i.trait_name, &i.for_type.kind)
+                    {
                         if let Some(ty) = path.last() {
                             record(ty, std::slice::from_ref(tn), &mut conformances);
                         }
@@ -161,34 +165,63 @@ fn build_registry(modules: &[&Module]) -> Registry {
     }
     for m in modules {
         for decl in &m.decls {
-            match &decl.kind {
-                DeclKind::Def(f) => {
-                    // Skip generative/ported/signature-only fns: their bodies and
-                    // types are not authored conventionally.
-                    if f.simulate || f.from.is_some() || f.sig_only {
-                        continue;
-                    }
-                    // Per-fn generic bounds: `[T: Ord]` lets a param typed `T` be
-                    // checked as a trait slot on its bound.
-                    let bounds: BTreeMap<String, Vec<String>> =
-                        f.type_params.iter().map(|tp| (tp.name.clone(), tp.bounds.clone())).collect();
-                    let params = f
-                        .params
-                        .iter()
-                        .map(|p| (p.ty.as_ref().map(|t| param_base(t, &bounds, &types, &traits)).unwrap_or(Base::Any), p.default.is_some(), p.kind))
-                        .collect();
-                    let ret = f.ret.as_ref().map(|t| param_base(t, &bounds, &types, &traits)).unwrap_or(Base::Any);
-                    fns.insert(f.name.clone(), FnSig { params, ret });
+            let callable = match &decl.kind {
+                DeclKind::Def(f) => Some(&**f),
+                DeclKind::Agent(a) => Some(&a.callable),
+                DeclKind::Circuit(c) => Some(&c.callable),
+                _ => None,
+            };
+            if let Some(f) = callable {
+                if f.simulate || f.from.is_some() || f.sig_only {
+                    continue;
                 }
+                let bounds: BTreeMap<String, Vec<String>> = f
+                    .type_params
+                    .iter()
+                    .map(|tp| (tp.name.clone(), tp.bounds.clone()))
+                    .collect();
+                let params = f
+                    .params
+                    .iter()
+                    .map(|p| {
+                        (
+                            p.ty.as_ref()
+                                .map(|t| param_base(t, &bounds, &types, &traits))
+                                .unwrap_or(Base::Any),
+                            p.default.is_some(),
+                            p.kind,
+                        )
+                    })
+                    .collect();
+                let ret = f
+                    .ret
+                    .as_ref()
+                    .map(|t| param_base(t, &bounds, &types, &traits))
+                    .unwrap_or(Base::Any);
+                fns.insert(f.name.clone(), FnSig { params, ret });
+                continue;
+            }
+            match &decl.kind {
                 DeclKind::Struct(s) => {
-                    let fields = s.fields.iter().map(|fld| (fld.name.clone(), fld.default.is_some())).collect();
+                    let fields = s
+                        .fields
+                        .iter()
+                        .map(|fld| (fld.name.clone(), fld.default.is_some()))
+                        .collect();
                     structs.insert(s.name.clone(), fields);
                 }
                 _ => {}
             }
         }
     }
-    Registry { fns, structs, types, traits, supertraits, conformances }
+    Registry {
+        fns,
+        structs,
+        types,
+        traits,
+        supertraits,
+        conformances,
+    }
 }
 
 type NameSet = std::collections::BTreeSet<String>;
@@ -226,7 +259,12 @@ fn base_of(t: &Type, types: &NameSet, traits: &NameSet) -> Base {
 
 /// `base_of`, but a bare type parameter with a bound (`[T: Ord]`) resolves to a
 /// trait slot on its (first, known) bound — so `x: T` is checked like `x: Ord`.
-fn param_base(t: &Type, bounds: &BTreeMap<String, Vec<String>>, types: &NameSet, traits: &NameSet) -> Base {
+fn param_base(
+    t: &Type,
+    bounds: &BTreeMap<String, Vec<String>>,
+    types: &NameSet,
+    traits: &NameSet,
+) -> Base {
     if let TypeKind::Named { path, args } = &t.kind {
         if let Some(name) = path.last() {
             if args.is_empty() {
@@ -268,7 +306,10 @@ fn check_slot(e: &Expr, slot: &Base, reg: &Registry, where_: &str, out: &mut Vec
         Base::Trait(tr) => {
             if let Some(ty) = evident_named(e, reg) {
                 if !reg.conforms(&ty, tr) {
-                    out.push((e.span, format!("`{ty}` does not conform to trait `{tr}` required by {where_}")));
+                    out.push((
+                        e.span,
+                        format!("`{ty}` does not conform to trait `{tr}` required by {where_}"),
+                    ));
                 }
             }
         }
@@ -277,7 +318,12 @@ fn check_slot(e: &Expr, slot: &Base, reg: &Registry, where_: &str, out: &mut Vec
                 for it in items {
                     if let Some(ty) = evident_named(it, reg) {
                         if !reg.conforms(&ty, tr) {
-                            out.push((it.span, format!("`{ty}` does not conform to trait `{tr}` required by {where_}")));
+                            out.push((
+                                it.span,
+                                format!(
+                                    "`{ty}` does not conform to trait `{tr}` required by {where_}"
+                                ),
+                            ));
                         }
                     }
                 }
@@ -318,6 +364,10 @@ fn check_decl(decl: &Decl, reg: &Registry, out: &mut Vec<Finding>) {
             let ret = reg.fns.get(&f.name).map(|s| &s.ret);
             check_block(&f.body, reg, ret, out);
         }
+        DeclKind::Circuit(c) => {
+            let ret = reg.fns.get(&c.callable.name).map(|s| &s.ret);
+            check_block(&c.callable.body, reg, ret, out);
+        }
         DeclKind::Struct(s) => check_block(&s.items, reg, None, out),
         DeclKind::Enum(e) => check_block(&e.items, reg, None, out),
         DeclKind::Impl(i) => check_block(&i.items, reg, None, out),
@@ -357,7 +407,14 @@ fn check_stmt(stmt: &Stmt, reg: &Registry, ret: Option<&Base>, out: &mut Vec<Fin
                 } else {
                     let b = base_of_expr(e);
                     if b.conflicts(rt) {
-                        out.push((e.span, format!("returns `{}` but the function's return type is `{}`", show(&b), show(rt))));
+                        out.push((
+                            e.span,
+                            format!(
+                                "returns `{}` but the function's return type is `{}`",
+                                show(&b),
+                                show(rt)
+                            ),
+                        ));
                     }
                 }
             }
@@ -377,7 +434,11 @@ fn check_stmt(stmt: &Stmt, reg: &Registry, ret: Option<&Base>, out: &mut Vec<Fin
             check_expr(cond, reg, out);
             check_block(body, reg, ret, out);
         }
-        StmtKind::LoopUntil { cond, max_iters, body } => {
+        StmtKind::LoopUntil {
+            cond,
+            max_iters,
+            body,
+        } => {
             check_expr(cond, reg, out);
             if let Some(m) = max_iters {
                 check_expr(m, reg, out);
@@ -401,7 +462,10 @@ fn check_stmt(stmt: &Stmt, reg: &Registry, ret: Option<&Base>, out: &mut Vec<Fin
                 check_block(&arm.body, reg, ret, out);
             }
         }
-        StmtKind::Require(e) | StmtKind::Ensure(e) | StmtKind::Invariant(e) | StmtKind::Check(e) => check_expr(e, reg, out),
+        StmtKind::Require(e)
+        | StmtKind::Ensure(e)
+        | StmtKind::Invariant(e)
+        | StmtKind::Check(e) => check_expr(e, reg, out),
         StmtKind::Def(f) => {
             if !(f.simulate || f.from.is_some() || f.sig_only) {
                 check_block(&f.body, reg, None, out);
@@ -428,7 +492,9 @@ fn check_expr(e: &Expr, reg: &Registry, out: &mut Vec<Finding>) {
             check_expr(left, reg, out);
             check_expr(right, reg, out);
         }
-        ExprKind::Unary { expr, .. } | ExprKind::Try(expr) | ExprKind::Par(expr) => check_expr(expr, reg, out),
+        ExprKind::Unary { expr, .. }
+        | ExprKind::Try(expr)
+        | ExprKind::ParallelComprehension(expr) => check_expr(expr, reg, out),
         ExprKind::Attr { obj, .. } => check_expr(obj, reg, out),
         ExprKind::Index { obj, index } => {
             check_expr(obj, reg, out);
@@ -463,7 +529,9 @@ fn check_expr(e: &Expr, reg: &Registry, out: &mut Vec<Finding>) {
 }
 
 fn check_call(func: &Expr, args: &CallArgs, reg: &Registry, out: &mut Vec<Finding>) {
-    let ExprKind::Name(name) = &func.kind else { return };
+    let ExprKind::Name(name) = &func.kind else {
+        return;
+    };
 
     // Struct construction — check field names.
     if let Some(fields) = reg.structs.get(name) {
@@ -481,19 +549,41 @@ fn check_call(func: &Expr, args: &CallArgs, reg: &Registry, out: &mut Vec<Findin
     let Some(sig) = reg.fns.get(name) else { return };
 
     // Skip arity if the fn is variadic (*args/**kwargs) — anything goes.
-    let variadic = sig.params.iter().any(|(_, _, k)| matches!(k, ParamKind::VarArgs | ParamKind::KwArgs));
-    let normal: Vec<&(Base, bool, ParamKind)> = sig.params.iter().filter(|(_, _, k)| matches!(k, ParamKind::Normal)).collect();
+    let variadic = sig
+        .params
+        .iter()
+        .any(|(_, _, k)| matches!(k, ParamKind::VarArgs | ParamKind::KwArgs));
+    let normal: Vec<&(Base, bool, ParamKind)> = sig
+        .params
+        .iter()
+        .filter(|(_, _, k)| matches!(k, ParamKind::Normal))
+        .collect();
     // `self` is an implicit receiver in methods; a free call won't pass it, so
     // discount a leading `self`-less mismatch is handled by only checking free
     // functions (methods are called as `x.m(...)` → func is Attr, not Name).
-    let required = normal.iter().filter(|(_, has_default, _)| !has_default).count();
+    let required = normal
+        .iter()
+        .filter(|(_, has_default, _)| !has_default)
+        .count();
     let positional = args.args.len();
     let named = args.kwargs.len();
 
     if !variadic && positional > normal.len() {
-        out.push((func.span, format!("`{name}` takes {} argument(s) but {positional} were given", normal.len())));
+        out.push((
+            func.span,
+            format!(
+                "`{name}` takes {} argument(s) but {positional} were given",
+                normal.len()
+            ),
+        ));
     } else if positional + named < required {
-        out.push((func.span, format!("`{name}` needs {required} argument(s) but {} were given", positional + named)));
+        out.push((
+            func.span,
+            format!(
+                "`{name}` needs {required} argument(s) but {} were given",
+                positional + named
+            ),
+        ));
     }
 
     // Argument checks against declared positional parameters: trait-object slots
@@ -502,11 +592,25 @@ fn check_call(func: &Expr, args: &CallArgs, reg: &Registry, out: &mut Vec<Findin
         for (i, arg) in args.args.iter().enumerate() {
             if let Some((pty, _, _)) = normal.get(i) {
                 if matches!(pty, Base::Trait(_) | Base::TraitList(_)) {
-                    check_slot(arg, pty, reg, &format!("parameter {} of `{name}`", i + 1), out);
+                    check_slot(
+                        arg,
+                        pty,
+                        reg,
+                        &format!("parameter {} of `{name}`", i + 1),
+                        out,
+                    );
                 } else {
                     let ab = base_of_expr(arg);
                     if ab.conflicts(pty) {
-                        out.push((arg.span, format!("argument {} of `{name}` expects `{}`, got `{}`", i + 1, show(pty), show(&ab))));
+                        out.push((
+                            arg.span,
+                            format!(
+                                "argument {} of `{name}` expects `{}`, got `{}`",
+                                i + 1,
+                                show(pty),
+                                show(&ab)
+                            ),
+                        ));
                     }
                 }
             }

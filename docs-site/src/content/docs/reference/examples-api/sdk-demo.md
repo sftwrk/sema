@@ -2,7 +2,7 @@
 title: "sdk-demo"
 description: "Embedding Sema via the SDK — driving the runtime from a host program."
 sidebar:
-  order: 18
+  order: 21
 ---
 
 > Embedding Sema via the SDK — driving the runtime from a host program.
@@ -106,7 +106,7 @@ def speak(text: str, out_path: str) -> str !{proc.run, fs.write}:
 
 # `ai`
 
-# `chat`
+# `def chat`
 
 ```sema
 def chat(prompt: str) -> str !{model.invoke, ffi.call}
@@ -122,7 +122,7 @@ def chat(prompt: str) -> str !{model.invoke, ffi.call}
 
 **Effects** `!{model.invoke, ffi.call}`
 
-# `ask`
+# `def ask`
 
 ```sema
 def ask(question: str, toolset: list) -> str !{model.invoke, ffi.call}
@@ -139,7 +139,7 @@ def ask(question: str, toolset: list) -> str !{model.invoke, ffi.call}
 
 **Effects** `!{model.invoke, ffi.call}`
 
-# `embed_text`
+# `def embed_text`
 
 ```sema
 def embed_text(text: str) -> list[f64] !{model.embed}
@@ -155,7 +155,7 @@ def embed_text(text: str) -> list[f64] !{model.embed}
 
 **Effects** `!{model.embed}`
 
-# `similarity`
+# `def similarity`
 
 ```sema
 def similarity(a: str, b: str) -> f64 !{model.embed}
@@ -172,7 +172,7 @@ def similarity(a: str, b: str) -> f64 !{model.embed}
 
 **Effects** `!{model.embed}`
 
-# `caption`
+# `def caption`
 
 ```sema
 def caption(image_path: str) -> str !{proc.run, fs.read}
@@ -188,7 +188,7 @@ def caption(image_path: str) -> str !{proc.run, fs.read}
 
 **Effects** `!{proc.run, fs.read}`
 
-# `vqa`
+# `def vqa`
 
 ```sema
 def vqa(image_path: str, question: str) -> str !{proc.run, fs.read}
@@ -205,7 +205,7 @@ def vqa(image_path: str, question: str) -> str !{proc.run, fs.read}
 
 **Effects** `!{proc.run, fs.read}`
 
-# `ocr`
+# `def ocr`
 
 ```sema
 def ocr(image_path: str) -> str !{proc.run, fs.read}
@@ -221,7 +221,7 @@ def ocr(image_path: str) -> str !{proc.run, fs.read}
 
 **Effects** `!{proc.run, fs.read}`
 
-# `transcribe`
+# `def transcribe`
 
 ```sema
 def transcribe(audio_path: str) -> str !{proc.run, fs.read}
@@ -237,7 +237,7 @@ def transcribe(audio_path: str) -> str !{proc.run, fs.read}
 
 **Effects** `!{proc.run, fs.read}`
 
-# `speak`
+# `def speak`
 
 ```sema
 def speak(text: str, out_path: str) -> str !{proc.run, fs.write}
@@ -258,7 +258,7 @@ def speak(text: str, out_path: str) -> str !{proc.run, fs.write}
 
 # `main`
 
-# `weather`
+# `def weather`
 
 ```sema
 def weather(city: str) -> str !{}
@@ -274,7 +274,7 @@ def weather(city: str) -> str !{}
 
 **Effects** `!{}`
 
-# `main`
+# `def main`
 
 ```sema
 def main() -> None !{model.invoke, model.embed, ffi.call, observe.record}

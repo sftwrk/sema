@@ -36,7 +36,7 @@
         "named": true
       },
       {
-        "type": "par_expression",
+        "type": "parallel_comprehension_expression",
         "named": true
       },
       {
@@ -138,6 +138,86 @@
         "named": true
       }
     ]
+  },
+  {
+    "type": "agent_definition",
+    "named": true,
+    "fields": {
+      "body": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "block",
+            "named": true
+          }
+        ]
+      },
+      "effects": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "effect_row",
+            "named": true
+          }
+        ]
+      },
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "parameters": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "parameters",
+            "named": true
+          }
+        ]
+      },
+      "return_type": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "type",
+            "named": true
+          }
+        ]
+      },
+      "type_parameters": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "type_parameters",
+            "named": true
+          }
+        ]
+      }
+    },
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "by_clause",
+          "named": true
+        },
+        {
+          "type": "modifier",
+          "named": true
+        }
+      ]
+    }
   },
   {
     "type": "allow_rule",
@@ -499,6 +579,10 @@
       "required": false,
       "types": [
         {
+          "type": "agent_definition",
+          "named": true
+        },
+        {
           "type": "args_definition",
           "named": true
         },
@@ -524,6 +608,10 @@
         },
         {
           "type": "check_clause",
+          "named": true
+        },
+        {
+          "type": "circuit_definition",
           "named": true
         },
         {
@@ -1035,6 +1123,82 @@
       "types": [
         {
           "type": "string",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "circuit_definition",
+    "named": true,
+    "fields": {
+      "body": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "block",
+            "named": true
+          }
+        ]
+      },
+      "effects": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "effect_row",
+            "named": true
+          }
+        ]
+      },
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "parameters": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "parameters",
+            "named": true
+          }
+        ]
+      },
+      "return_type": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "type",
+            "named": true
+          }
+        ]
+      },
+      "type_parameters": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "type_parameters",
+            "named": true
+          }
+        ]
+      }
+    },
+    "children": {
+      "multiple": false,
+      "required": false,
+      "types": [
+        {
+          "type": "modifier",
           "named": true
         }
       ]
@@ -1718,6 +1882,10 @@
       "required": false,
       "types": [
         {
+          "type": "agent_definition",
+          "named": true
+        },
+        {
           "type": "args_definition",
           "named": true
         },
@@ -1743,6 +1911,10 @@
         },
         {
           "type": "check_clause",
+          "named": true
+        },
+        {
+          "type": "circuit_definition",
           "named": true
         },
         {
@@ -1989,6 +2161,14 @@
         "multiple": false,
         "required": true,
         "types": [
+          {
+            "type": "agent_definition",
+            "named": true
+          },
+          {
+            "type": "circuit_definition",
+            "named": true
+          },
           {
             "type": "enum_definition",
             "named": true
@@ -3187,6 +3367,10 @@
       "required": true,
       "types": [
         {
+          "type": "agent_definition",
+          "named": true
+        },
+        {
           "type": "args_definition",
           "named": true
         },
@@ -3212,6 +3396,10 @@
         },
         {
           "type": "check_clause",
+          "named": true
+        },
+        {
+          "type": "circuit_definition",
           "named": true
         },
         {
@@ -4108,6 +4296,10 @@
       "required": false,
       "types": [
         {
+          "type": "agent_definition",
+          "named": true
+        },
+        {
           "type": "args_definition",
           "named": true
         },
@@ -4133,6 +4325,10 @@
         },
         {
           "type": "check_clause",
+          "named": true
+        },
+        {
+          "type": "circuit_definition",
           "named": true
         },
         {
@@ -4617,7 +4813,7 @@
     "fields": {}
   },
   {
-    "type": "par_expression",
+    "type": "parallel_comprehension_expression",
     "named": true,
     "fields": {},
     "children": {
@@ -4625,7 +4821,7 @@
       "required": true,
       "types": [
         {
-          "type": "expression",
+          "type": "list_comprehension",
           "named": true
         }
       ]
@@ -5898,6 +6094,10 @@
       "required": false,
       "types": [
         {
+          "type": "agent_definition",
+          "named": true
+        },
+        {
           "type": "args_definition",
           "named": true
         },
@@ -5923,6 +6123,10 @@
         },
         {
           "type": "check_clause",
+          "named": true
+        },
+        {
+          "type": "circuit_definition",
           "named": true
         },
         {
@@ -7094,6 +7298,10 @@
         {
           "type": "expression",
           "named": true
+        },
+        {
+          "type": "list",
+          "named": true
         }
       ]
     }
@@ -7144,6 +7352,10 @@
       "required": false,
       "types": [
         {
+          "type": "agent_definition",
+          "named": true
+        },
+        {
           "type": "args_definition",
           "named": true
         },
@@ -7169,6 +7381,10 @@
         },
         {
           "type": "check_clause",
+          "named": true
+        },
+        {
+          "type": "circuit_definition",
           "named": true
         },
         {
@@ -7758,6 +7974,10 @@
     "named": false
   },
   {
+    "type": "agent",
+    "named": false
+  },
+  {
     "type": "all",
     "named": false
   },
@@ -7871,6 +8091,10 @@
   },
   {
     "type": "chunk",
+    "named": false
+  },
+  {
+    "type": "circuit",
     "named": false
   },
   {
@@ -8207,15 +8431,15 @@
     "named": false
   },
   {
+    "type": "optional",
+    "named": false
+  },
+  {
     "type": "or",
     "named": false
   },
   {
     "type": "ordered",
-    "named": false
-  },
-  {
-    "type": "par",
     "named": false
   },
   {
@@ -8404,6 +8628,10 @@
   },
   {
     "type": "toml",
+    "named": false
+  },
+  {
+    "type": "tools",
     "named": false
   },
   {

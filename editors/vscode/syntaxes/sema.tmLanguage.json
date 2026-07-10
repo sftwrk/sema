@@ -259,7 +259,7 @@
         },
         {
           "comment": "type-introducing declarations (soft keywords in declaration position)",
-          "match": "^\\s*(?:(pub)\\s+)?(struct|enum|event|policy|template|context|protocol|collector|worker|args|config|component|container|service|monitor|subscriber|supervise|impl|trait)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "match": "^\\s*(?:(pub)\\s+)?(struct|enum|agent|circuit|event|policy|template|context|protocol|collector|worker|args|config|component|container|service|monitor|subscriber|supervise|impl|trait)\\s+([A-Za-z_][A-Za-z0-9_]*)",
           "captures": {
             "1": { "name": "storage.modifier.sema" },
             "2": { "name": "keyword.declaration.sema" },
@@ -397,7 +397,7 @@
         },
         {
           "name": "keyword.control.concurrency.sema",
-          "match": "\\b(par|spawn|parallel|stream)\\b(?=\\s)"
+          "match": "\\b(spawn|parallel|stream)\\b(?=\\s)"
         },
         {
           "name": "keyword.other.parallel.sema",

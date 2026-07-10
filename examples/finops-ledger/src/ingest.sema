@@ -72,9 +72,9 @@ def parse_statement_file(path: str) -> ParsedStatement !{fs.read, ffi.call, mode
     # Python cannot preserve Sema confinement in-process.
     rows = csv.read_rows(path)
     require len(rows) >= 1
-    # par is fail_fast by default (LANGUAGE §5.17): a row that fails extraction
+    # parallel is fail_fast by default (LANGUAGE §5.17): a row that fails extraction
     # aborts the batch as a typed ParallelError.
-    lines = par [classify_statement_row(row.raw, path) for row in rows]
+    lines = parallel [classify_statement_row(row.raw, path) for row in rows]
     return ParsedStatement(
         account_id=rows[0].account_id,
         lines=lines,

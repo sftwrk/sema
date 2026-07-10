@@ -41,12 +41,14 @@ compiler" guarantee.
 
 ## Deploy
 
-Production deploy lives in the parent repo at `deploy/sema-docs/` and is driven by
-`.cortex/sema-docs.app.yml`:
+Production deploy is driven by the Cortex parent repo's
+`.cortex/sema-docs.app.yml`, which checks out this repository and builds
+`docker-compose.docs.yml`. The docs container serves the static site and proxies
+the single playground endpoint to a separate, network-isolated Sema runner:
 
 ```bash
-deploy/sema-docs/build.sh                                   # rebuild + stage ./site
-git add deploy/sema-docs/site && git commit -m "sema-docs: rebuild"
+# From the Cortex repository:
+cortex deploy --manifest .cortex/sema-docs.app.yml --dry-run
 cortex deploy --manifest .cortex/sema-docs.app.yml
 ```
 

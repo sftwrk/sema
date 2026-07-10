@@ -16,7 +16,7 @@ function) until `done(state)` or `max_iters`. Replaces the ~300-line hand-rolled
 lambdas over an immutable state (Sema forbids a lambda mutating captured state,
 which keeps the loop parallel-safe).
 
-# `loop_until`
+# `def loop_until`
 
 ```sema
 def loop_until(init: any, max_iters: int, step: fn, done: fn) -> any !{}

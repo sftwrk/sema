@@ -95,7 +95,7 @@ multi-turn exchanges where you want the whole interaction shape, not just a sing
 return, checked.
 :::
 
-## Structured concurrency: `scope`, `spawn`, `par`
+## Structured concurrency: `scope`, `spawn`, `parallel`
 
 Protocols live alongside Sema's structured-concurrency constructs, and both obey the
 same discipline: **no orphan tasks.** A `scope` is a structured nursery — children
@@ -109,13 +109,13 @@ scope:                                  # structured nursery
     c = spawn embed_related(article)
     # scope exit joins all; failures cancel siblings and propagate typed
 
-results = par [summarize(x) for x in feed]      # data-parallel; scheduler batches model calls
+results = parallel [summarize(x) for x in feed] # data-parallel; scheduler batches model calls
 ```
 
 - `spawn` returns a `Task[T]` handle with `join() -> Result[T, TaskError]` and
   `cancel()`; cancellation is cooperative, propagates the scope's cancellation token,
   and is journaled.
-- `par` / `scope` bodies compile to independent dataflow branches — parallel by
+- `parallel` / `scope` bodies compile to independent dataflow branches — parallel by
   default — and the compiler maps shared prefixes and forks onto KV-cache reuse and
   [batching](/governance/budget/).
 - `scope`/`spawn` closures obey the same capture rule as parallel lambdas: immutable

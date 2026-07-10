@@ -76,10 +76,10 @@ def merge_incident(existing: Incident, candidate: ExtractedIncident, now_epoch_s
 
 @CrisisService
 def ingest_reports(reports: list[Report], prior: list[Incident], now_epoch_s: i64) -> list[Incident] !{model.invoke, model.embed}:
-    # Parallel extraction lets the runtime batch model calls. par is fail_fast
+    # Parallel extraction lets the runtime batch model calls. parallel is fail_fast
     # by default (LANGUAGE §5.17): one failed extraction aborts the batch as a
     # typed ParallelError, so no failed candidate can silently enter the list.
-    extracted = par [extract_incident(r) for r in reports]
+    extracted = parallel [extract_incident(r) for r in reports]
     mut incidents = prior
     for candidate in extracted:
         mut matched = false

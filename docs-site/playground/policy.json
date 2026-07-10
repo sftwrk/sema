@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "posture": "sema-playground",
+  "policies": [
+    {
+      "id": "sema-playground",
+      "role": "observer",
+      "capabilities": ["sema.effect.fs.read", "sema.effect.model"],
+      "approvalRequired": [],
+      "deniedCommands": ["rm", "mkfs", "shutdown", "reboot"]
+    }
+  ]
+}

@@ -2,7 +2,7 @@
 title: "crisis-logistics"
 description: "Constraint-solving under pressure: solve, policy, and budgeted planning for relief routing."
 sidebar:
-  order: 11
+  order: 14
 ---
 
 > Constraint-solving under pressure: solve, policy, and budgeted planning for relief routing.
@@ -384,10 +384,10 @@ def merge_incident(existing: Incident, candidate: ExtractedIncident, now_epoch_s
 
 @CrisisService
 def ingest_reports(reports: list[Report], prior: list[Incident], now_epoch_s: i64) -> list[Incident] !{model.invoke, model.embed}:
-    # Parallel extraction lets the runtime batch model calls. par is fail_fast
+    # Parallel extraction lets the runtime batch model calls. parallel is fail_fast
     # by default (LANGUAGE §5.17): one failed extraction aborts the batch as a
     # typed ParallelError, so no failed candidate can silently enter the list.
-    extracted = par [extract_incident(r) for r in reports]
+    extracted = parallel [extract_incident(r) for r in reports]
     mut incidents = prior
     for candidate in extracted:
         mut matched = false
@@ -601,7 +601,7 @@ def run_coordination_cycle(raw_reports: list[Report], resources: list[Resource],
 
 # `dispatch`
 
-# `haversine_km`
+# `def haversine_km`
 
 ```sema
 def haversine_km(a_lat: f64, a_lon: f64, b_lat: f64, b_lon: f64) -> f64
@@ -618,7 +618,7 @@ def haversine_km(a_lat: f64, a_lon: f64, b_lat: f64, b_lon: f64) -> f64
 
 **Returns** `f64`
 
-# `score_resource`
+# `def score_resource`
 
 ```sema
 def score_resource(incident: Incident, resource: Resource, risk: RouteRisk) -> f32 !{model.embed}
@@ -636,7 +636,7 @@ def score_resource(incident: Incident, resource: Resource, risk: RouteRisk) -> f
 
 **Effects** `!{model.embed}`
 
-# `feasible_route`
+# `def feasible_route`
 
 ```sema
 def feasible_route(incident: Incident, resource: Resource) -> RouteRisk !{ffi.call, net.connect}
@@ -653,7 +653,7 @@ def feasible_route(incident: Incident, resource: Resource) -> RouteRisk !{ffi.ca
 
 **Effects** `!{ffi.call, net.connect}`
 
-# `choose_assignment`
+# `def choose_assignment`
 
 ```sema
 def choose_assignment(incident: Incident, resources: list[Resource]) -> Option[DispatchAssignment] !{model.embed, ffi.call, net.connect}
@@ -670,7 +670,7 @@ def choose_assignment(incident: Incident, resources: list[Resource]) -> Option[D
 
 **Effects** `!{model.embed, ffi.call, net.connect}`
 
-# `build_dispatch_plan`
+# `def build_dispatch_plan`
 
 ```sema
 def build_dispatch_plan(incidents: list[Incident], resources: list[Resource], now_epoch_s: i64) -> DispatchPlan !{model.embed, ffi.call, net.connect}
@@ -688,7 +688,7 @@ def build_dispatch_plan(incidents: list[Incident], resources: list[Resource], no
 
 **Effects** `!{model.embed, ffi.call, net.connect}`
 
-# `draft_public_briefing`
+# `def draft_public_briefing`
 
 ```sema
 simulate def draft_public_briefing(plan: DispatchPlan, incidents: list[Incident]) -> PublicBriefing
@@ -703,7 +703,7 @@ simulate def draft_public_briefing(plan: DispatchPlan, incidents: list[Incident]
 
 **Returns** `PublicBriefing`
 
-# `publish_public_briefing`
+# `def publish_public_briefing`
 
 ```sema
 def publish_public_briefing(plan: DispatchPlan, incidents: list[Incident]) -> PublicBriefing !{model.invoke, fs.write, net.connect, event.emit, observe.record}
@@ -720,7 +720,7 @@ def publish_public_briefing(plan: DispatchPlan, incidents: list[Incident]) -> Pu
 
 **Effects** `!{model.invoke, fs.write, net.connect, event.emit, observe.record}`
 
-# `write_public_update`
+# `def write_public_update`
 
 ```sema
 def write_public_update(briefing: PublicBriefing) -> None !{fs.write}
@@ -901,7 +901,7 @@ def write_public_update(briefing: PublicBriefing) -> None !{fs.write}
 | `uncertainty_note` | `str` |  |
 | `source_incident_ids` | `list[str]` |  |
 
-# `incident_similarity`
+# `def incident_similarity`
 
 ```sema
 def incident_similarity(a: Incident, b: Incident) -> Sim !{model.embed}
@@ -918,7 +918,7 @@ def incident_similarity(a: Incident, b: Incident) -> Sim !{model.embed}
 
 **Effects** `!{model.embed}`
 
-# `is_life_safety`
+# `def is_life_safety`
 
 ```sema
 def is_life_safety(incident: Incident) -> bool !{}
@@ -934,7 +934,7 @@ def is_life_safety(incident: Incident) -> bool !{}
 
 **Effects** `!{}`
 
-# `response_deadline`
+# `def response_deadline`
 
 ```sema
 def response_deadline(incident: Incident) -> int !{clock}
@@ -967,7 +967,7 @@ def response_deadline(incident: Incident) -> int !{clock}
 | `confidence_note` | `str` |  |
 | `source_report_ids` | `list[str]` |  |
 
-# `extract_incident`
+# `def extract_incident`
 
 ```sema
 simulate def extract_incident(report: Report) -> ExtractedIncident
@@ -981,7 +981,7 @@ simulate def extract_incident(report: Report) -> ExtractedIncident
 
 **Returns** `ExtractedIncident`
 
-# `stable_incident_id`
+# `def stable_incident_id`
 
 ```sema
 def stable_incident_id(candidate: ExtractedIncident) -> str !{}
@@ -997,7 +997,7 @@ def stable_incident_id(candidate: ExtractedIncident) -> str !{}
 
 **Effects** `!{}`
 
-# `candidate_to_incident`
+# `def candidate_to_incident`
 
 ```sema
 def candidate_to_incident(candidate: ExtractedIncident, now_epoch_s: i64) -> Incident !{}
@@ -1014,7 +1014,7 @@ def candidate_to_incident(candidate: ExtractedIncident, now_epoch_s: i64) -> Inc
 
 **Effects** `!{}`
 
-# `same_incident`
+# `def same_incident`
 
 ```sema
 def same_incident(existing: Incident, candidate: ExtractedIncident) -> bool !{model.invoke, model.embed}
@@ -1031,7 +1031,7 @@ def same_incident(existing: Incident, candidate: ExtractedIncident) -> bool !{mo
 
 **Effects** `!{model.invoke, model.embed}`
 
-# `merge_incident`
+# `def merge_incident`
 
 ```sema
 def merge_incident(existing: Incident, candidate: ExtractedIncident, now_epoch_s: i64) -> Incident !{model.invoke, model.embed}
@@ -1049,7 +1049,7 @@ def merge_incident(existing: Incident, candidate: ExtractedIncident, now_epoch_s
 
 **Effects** `!{model.invoke, model.embed}`
 
-# `ingest_reports`
+# `def ingest_reports`
 
 ```sema
 def ingest_reports(reports: list[Report], prior: list[Incident], now_epoch_s: i64) -> list[Incident] !{model.invoke, model.embed}
@@ -1071,7 +1071,7 @@ def ingest_reports(reports: list[Report], prior: list[Incident], now_epoch_s: i6
 
 # `main`
 
-# `fetch_agency_reports`
+# `def fetch_agency_reports`
 
 ```sema
 def fetch_agency_reports(url: str) -> list[Report] !{net.connect}
@@ -1087,7 +1087,7 @@ def fetch_agency_reports(url: str) -> list[Report] !{net.connect}
 
 **Effects** `!{net.connect}`
 
-# `read_resources`
+# `def read_resources`
 
 ```sema
 def read_resources(path: str) -> list[Resource] !{fs.read}
@@ -1103,7 +1103,7 @@ def read_resources(path: str) -> list[Resource] !{fs.read}
 
 **Effects** `!{fs.read}`
 
-# `read_incidents`
+# `def read_incidents`
 
 ```sema
 def read_incidents(path: str) -> list[Incident] !{fs.read}
@@ -1119,7 +1119,7 @@ def read_incidents(path: str) -> list[Incident] !{fs.read}
 
 **Effects** `!{fs.read}`
 
-# `load_inputs`
+# `def load_inputs`
 
 ```sema
 def load_inputs() -> tuple[list[Report], list[Resource], list[Incident]] !{fs.read, net.connect}
@@ -1129,7 +1129,7 @@ def load_inputs() -> tuple[list[Report], list[Resource], list[Incident]] !{fs.re
 
 **Effects** `!{fs.read, net.connect}`
 
-# `main`
+# `def main`
 
 ```sema
 def main() -> None !{fs.read, fs.write, net.connect, model.invoke, model.embed, ffi.call, code.patch, clock, event.emit, observe.record}
@@ -1147,7 +1147,7 @@ def main() -> None !{fs.read, fs.write, net.connect, model.invoke, model.embed, 
 
 # `policies`
 
-# `redact_for_public`
+# `def redact_for_public`
 
 ```sema
 def redact_for_public(text: str) -> str !{}
@@ -1188,7 +1188,7 @@ def redact_for_public(text: str) -> str !{}
 | `incidents` | `list[Incident]` |  |
 | `plan` | `DispatchPlan` |  |
 
-# `run_coordination_cycle`
+# `def run_coordination_cycle`
 
 ```sema
 def run_coordination_cycle(raw_reports: list[Report], resources: list[Resource], prior_incidents: list[Incident], now_epoch_s: i64) -> CrisisCycleResult !{model.invoke, model.embed, fs.write, net.connect, ffi.call, code.patch}

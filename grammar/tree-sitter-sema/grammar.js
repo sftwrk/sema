@@ -118,6 +118,8 @@ module.exports = grammar({
       $.supervise_statement,
       $.decorated_definition,
       $.function_definition,
+      $.agent_definition,
+      $.circuit_definition,
       $.operator_definition,
       $.ported_function,
       $.struct_definition,
@@ -227,6 +229,7 @@ module.exports = grammar({
         seq('template', $.expression),
         seq('context', $.expression),
         seq('protocol', $.dotted_name),
+        seq('tools', $.list),
       ),
       $._newline,
     ),
@@ -445,6 +448,8 @@ module.exports = grammar({
       repeat1($.decorator),
       field('definition', choice(
         $.function_definition,
+        $.agent_definition,
+        $.circuit_definition,
         $.operator_definition,
         $.ported_function,
         $.struct_definition,
@@ -471,6 +476,31 @@ module.exports = grammar({
       optional(seq('->', field('return_type', $.type))),
       optional(field('effects', $.effect_row)),
       optional($.by_clause),
+      ':',
+      field('body', $.block),
+    ),
+
+    agent_definition: $ => seq(
+      optional(alias('pub', $.modifier)),
+      'agent',
+      field('name', $.identifier),
+      optional(field('type_parameters', $.type_parameters)),
+      field('parameters', $.parameters),
+      optional(seq('->', field('return_type', $.type))),
+      optional(field('effects', $.effect_row)),
+      optional($.by_clause),
+      ':',
+      field('body', $.block),
+    ),
+
+    circuit_definition: $ => seq(
+      optional(alias('pub', $.modifier)),
+      'circuit',
+      field('name', $.identifier),
+      optional(field('type_parameters', $.type_parameters)),
+      field('parameters', $.parameters),
+      optional(seq('->', field('return_type', $.type))),
+      optional(field('effects', $.effect_row)),
       ':',
       field('body', $.block),
     ),
@@ -1098,7 +1128,7 @@ module.exports = grammar({
     config_source: $ => seq(
       'source',
       choice(
-        seq(choice('yaml', 'json', 'toml'), $.expression),
+        seq(choice('yaml', 'json', 'toml'), $.expression, optional('optional')),
         seq('env', 'prefix', $.string),
         seq('cli', $.expression),
       ),
@@ -1373,7 +1403,7 @@ module.exports = grammar({
       $.comparison_operator,
       $.binary_operator,
       $.unary_operator,
-      $.par_expression,
+      $.parallel_comprehension_expression,
       $.spawn_expression,
       $.inject_expression,
       $.parallel_expression,
@@ -1472,7 +1502,10 @@ module.exports = grammar({
       field('argument', $.expression),
     )),
 
-    par_expression: $ => prec.right(seq('par', $.expression)),
+    parallel_comprehension_expression: $ => prec.right(
+      PREC.postfix + 1,
+      seq('parallel', $.list_comprehension),
+    ),
     spawn_expression: $ => prec.right(seq('spawn', $.expression)),
     inject_expression: $ => prec.right(seq('inject', $.type)),
 

@@ -20,6 +20,7 @@ fn main() -> ExitCode {
         Some("infer") => cmd_infer(&args[1..]),
         Some("doc") => doc::cmd_doc(&args[1..]),
         Some("assure") => cmd_assure(&args[1..]),
+        Some("circuit") => cmd_circuit(&args[1..]),
         Some("dap") => {
             // The debug adapter (semad) — VS Code / any DAP client speaks to this
             // over stdio.
@@ -54,7 +55,77 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         _ => {
-            eprintln!("usage: sema <tokens|parse|check|run|infer|doc|assure|repl|dap|add|remove|list|lsp> <args>");
+            eprintln!("usage: sema <tokens|parse|check|run|circuit|infer|doc|assure|repl|dap|add|remove|list|lsp> <args>");
+            ExitCode::from(2)
+        }
+    }
+}
+
+/// Durable orchestration control. A project's `main` remains the typed input
+/// boundary; it calls the chosen circuit with ordinary SEMA values.
+fn cmd_circuit(args: &[String]) -> ExitCode {
+    let Some(action) = args.first().map(String::as_str) else {
+        eprintln!("usage: sema circuit <run|resume|list|show|cancel> ...");
+        return ExitCode::from(2);
+    };
+    match action {
+        "run" => cmd_run(&args[1..]),
+        "resume" => {
+            let (Some(project), Some(run_id)) = (args.get(1), args.get(2)) else {
+                eprintln!("usage: sema circuit resume <project-dir> <run-id>");
+                return ExitCode::from(2);
+            };
+            match sema_runtime::resume_circuit_project(Path::new(project), run_id) {
+                Ok(outcome) => {
+                    println!("{}", outcome.main_result.display());
+                    ExitCode::SUCCESS
+                }
+                Err(error) => {
+                    eprintln!("[sema] circuit resume: {error}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        "list" => {
+            let Some(project) = args.get(1) else {
+                eprintln!("usage: sema circuit list <project-dir>");
+                return ExitCode::from(2);
+            };
+            match sema_runtime::list_circuit_runs(Path::new(project)) {
+                Ok(runs) => {
+                    for run in runs {
+                        println!("{run}");
+                    }
+                    ExitCode::SUCCESS
+                }
+                Err(error) => {
+                    eprintln!("[sema] circuit list failed: {error}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        "show" | "cancel" => {
+            let (Some(project), Some(run_id)) = (args.get(1), args.get(2)) else {
+                eprintln!("usage: sema circuit {action} <project-dir> <run-id>");
+                return ExitCode::from(2);
+            };
+            let result = if action == "show" {
+                sema_runtime::show_circuit_run(Path::new(project), run_id).map(|state| {
+                    print!("{state}");
+                })
+            } else {
+                sema_runtime::cancel_circuit_run(Path::new(project), run_id)
+            };
+            match result {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("[sema] circuit {action} failed: {error}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        _ => {
+            eprintln!("usage: sema circuit <run|resume|list|show|cancel> ...");
             ExitCode::from(2)
         }
     }
@@ -66,7 +137,11 @@ fn main() -> ExitCode {
 #[cfg(feature = "real-model")]
 fn cmd_infer(args: &[String]) -> ExitCode {
     fn opt(args: &[String], flag: &str, default: &str) -> String {
-        args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1)).cloned().unwrap_or_else(|| default.to_string())
+        args.iter()
+            .position(|a| a == flag)
+            .and_then(|i| args.get(i + 1))
+            .cloned()
+            .unwrap_or_else(|| default.to_string())
     }
     let gguf = opt(args, "--gguf", "");
     let tok = opt(args, "--tokenizer", "");
@@ -112,7 +187,10 @@ fn cmd_run(args: &[String]) -> ExitCode {
     // Governance flags map to the env vars the runtime reads at load (governor.rs).
     // The Cortex launcher may set the same env vars directly instead.
     fn opt(args: &[String], flag: &str) -> Option<String> {
-        args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1)).cloned()
+        args.iter()
+            .position(|a| a == flag)
+            .and_then(|i| args.get(i + 1))
+            .cloned()
     }
     if let Some(v) = opt(args, "--policy-snapshot") {
         std::env::set_var("SEMA_POLICY_SNAPSHOT", v);
@@ -130,7 +208,11 @@ fn cmd_run(args: &[String]) -> ExitCode {
     while i < args.len() {
         let a = &args[i];
         if a.starts_with("--") {
-            i += if FLAGS_WITH_VALUE.contains(&a.as_str()) { 2 } else { 1 };
+            i += if FLAGS_WITH_VALUE.contains(&a.as_str()) {
+                2
+            } else {
+                1
+            };
             continue;
         }
         dir = Some(a);
@@ -179,7 +261,11 @@ fn cmd_assure(args: &[String]) -> ExitCode {
                     println!("    ✗ {name}: {detail}");
                 }
             }
-            let pp = report.properties.iter().filter(|(_, _, cx)| cx.is_none()).count();
+            let pp = report
+                .properties
+                .iter()
+                .filter(|(_, _, cx)| cx.is_none())
+                .count();
             println!("  properties: {}/{} held", pp, report.properties.len());
             for (f, cases, cx) in &report.properties {
                 match cx {
@@ -188,7 +274,11 @@ fn cmd_assure(args: &[String]) -> ExitCode {
                 }
             }
             if let Some((killed, total)) = report.mutation {
-                let pct = if total == 0 { 100.0 } else { killed as f64 / total as f64 * 100.0 };
+                let pct = if total == 0 {
+                    100.0
+                } else {
+                    killed as f64 / total as f64 * 100.0
+                };
                 println!("  mutation adequacy: {killed}/{total} mutants killed ({pct:.0}%)");
             }
             if report.pass {
@@ -237,7 +327,14 @@ fn cmd_check(args: &[String]) -> ExitCode {
         if d.severity == Severity::Error {
             errors += 1;
         }
-        eprintln!("{}:{}:{}: {}: {}", d.file, d.line, d.col, d.severity.label(), d.message);
+        eprintln!(
+            "{}:{}:{}: {}: {}",
+            d.file,
+            d.line,
+            d.col,
+            d.severity.label(),
+            d.message
+        );
     }
     // Warnings alone (e.g. a bronze `!{*}` escape hatch) do not fail the check.
     if errors == 0 {

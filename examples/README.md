@@ -39,7 +39,7 @@ readability, effects, policy, monitors, healing, interop, and package layout.
   are native wiring constructs, not a library-level service locator.
 - `collector` declarations and `|>` tap expressions are native instrumentation
   constructs that return the original value unchanged.
-- `parallel`, `par`, `worker`, and `=>` examples are native structured
+- `parallel`, `worker`, and `=>` examples are native structured
   concurrency constructs, not thread-pool library calls.
 - `operator` and `simulate operator` examples are typed declarations with
   contracts and effects, not runtime monkey-patching.

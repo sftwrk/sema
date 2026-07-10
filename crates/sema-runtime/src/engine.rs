@@ -82,13 +82,19 @@ pub fn simulate_call(interp: &mut Interp, ctx: &Ctx, def: &Rc<FnDef>) -> ExecRes
             _ => None,
         })
         .unwrap_or_else(|| "mock-model".into());
-    interp.journal.record("simulate", &[("fn", def.name.clone()), ("model", model.clone())]);
+    interp.journal.record(
+        "simulate",
+        &[("fn", def.name.clone()), ("model", model.clone())],
+    );
 
     // Run body directives for effect. `use context` drives the state machine;
     // `budget` is journaled (advisory under the mock — enforced when a real model
     // backs the call and reports tokens — but recorded, never silently dropped).
     for stmt in &def.body {
-        if let StmtKind::Directive { name, args, kwargs, .. } = &stmt.kind {
+        if let StmtKind::Directive {
+            name, args, kwargs, ..
+        } = &stmt.kind
+        {
             if name == "use" {
                 // `use context Ctx.transition(args)` — drive the state machine.
                 let kind = args.first().and_then(|a| match &a.kind {
@@ -111,13 +117,19 @@ pub fn simulate_call(interp: &mut Interp, ctx: &Ctx, def: &Rc<FnDef>) -> ExecRes
                     // is observable rather than silently dropped.
                     interp.journal.record(
                         "simulate.use",
-                        &[("fn", def.name.clone()), ("kind", kind.unwrap_or("?").to_string())],
+                        &[
+                            ("fn", def.name.clone()),
+                            ("kind", kind.unwrap_or("?").to_string()),
+                        ],
                     );
                 }
             } else if name == "budget" {
                 let mut rec: Vec<(&str, String)> = vec![("fn", def.name.clone())];
                 for (k, e) in kwargs {
-                    rec.push(("dim", format!("{k}={}", interp.span_text(&ctx.module, e.span))));
+                    rec.push((
+                        "dim",
+                        format!("{k}={}", interp.span_text(&ctx.module, e.span)),
+                    ));
                 }
                 interp.journal.record("simulate.budget", &rec);
             }
@@ -133,9 +145,25 @@ pub fn simulate_call(interp: &mut Interp, ctx: &Ctx, def: &Rc<FnDef>) -> ExecRes
     // generated and decoded into the declared type. With no backend (the default
     // deterministic mock) we keep the byte-identical schema-fill so existing runs
     // and the neurosymbolic-port equivalence tests are unchanged (§5.5, D-log).
-    let base = match simulate_generate(interp, ctx, def, &ret_name)? {
-        Some(v) => v,
-        None => build_base_result(interp, ctx, def, &ret_name),
+    let base = match agent_executor_generate(interp, ctx, def, &ret_name)? {
+        Some(value) => value,
+        None => match agent_tools_generate(interp, ctx, def, &ret_name)? {
+            Some(value) => value,
+            None => match simulate_generate(interp, ctx, def, &ret_name)? {
+                Some(value) => value,
+                None => {
+                    let value = build_base_result(interp, ctx, def, &ret_name);
+                    if is_runtime_agent(def) {
+                        let (prompt, _) = render_simulate_prompt(interp, ctx, def, &ret_name);
+                        interp.record_model_usage(&prompt, &value.display());
+                        if let Some(reason) = interp.budget_exceeded() {
+                            return interp.err_at(ctx, def.span, "BudgetExceeded", &reason);
+                        }
+                    }
+                    value
+                }
+            },
+        },
     };
     ctx.env.declare("result", base.clone());
 
@@ -151,14 +179,23 @@ pub fn simulate_call(interp: &mut Interp, ctx: &Ctx, def: &Rc<FnDef>) -> ExecRes
                         ctx,
                         e.span,
                         "ContractViolation",
-                        &format!("simulate {}() could not satisfy ensure: {}", def.name, interp.span_text(&ctx.module, e.span)),
+                        &format!(
+                            "simulate {}() could not satisfy ensure: {}",
+                            def.name,
+                            interp.span_text(&ctx.module, e.span)
+                        ),
                     );
                 }
             }
             StmtKind::Check(e) => interp.run_check(ctx, e)?,
             StmtKind::Require(e) => {
                 if !interp.eval(ctx, e)?.truthy() {
-                    return interp.err_at(ctx, e.span, "ContractViolation", &format!("simulate {}() require failed", def.name));
+                    return interp.err_at(
+                        ctx,
+                        e.span,
+                        "ContractViolation",
+                        &format!("simulate {}() require failed", def.name),
+                    );
                 }
             }
             _ => {}
@@ -167,11 +204,76 @@ pub fn simulate_call(interp: &mut Interp, ctx: &Ctx, def: &Rc<FnDef>) -> ExecRes
     Ok(result)
 }
 
+/// A local or remote `@provides("agent.execute")` adapter may execute the
+/// typed packet, while the calling runtime retains contracts, budgets, policy,
+/// and durable ownership.
+fn agent_executor_generate(
+    interp: &mut Interp,
+    ctx: &Ctx,
+    def: &FnDef,
+    ret_name: &str,
+) -> ExecResult<Option<Value>> {
+    if !is_runtime_agent(def) || !interp.capability_providers.contains_key("agent.execute") {
+        return Ok(None);
+    }
+    let mut inputs = BTreeMap::new();
+    for param in &def.params {
+        inputs.insert(
+            param.name.clone(),
+            ctx.env.get(&param.name).unwrap_or(Value::None),
+        );
+    }
+    let model = def
+        .by
+        .as_ref()
+        .and_then(|expr| match &expr.kind {
+            ExprKind::Name(name) => Some(name.clone()),
+            _ => None,
+        })
+        .unwrap_or_default();
+    let mut packet = BTreeMap::new();
+    packet.insert("agent".to_string(), Value::str(def.name.clone()));
+    packet.insert("model".to_string(), Value::str(model));
+    packet.insert("return_type".to_string(), Value::str(ret_name));
+    packet.insert(
+        "inputs".to_string(),
+        Value::Dict(Rc::new(RefCell::new(inputs))),
+    );
+    let packet = Value::Dict(Rc::new(RefCell::new(packet)));
+    let Some(output) = interp.dispatch_provider("agent.execute", vec![packet.clone()]) else {
+        return Ok(None);
+    };
+    interp.record_model_usage(&packet.display(), &output.display());
+    if let Some(reason) = interp.budget_exceeded() {
+        return interp.err_at(ctx, def.span, "BudgetExceeded", &reason);
+    }
+    let output = match &output {
+        Value::Str(text) if ret_name != "str" && ret_name != "String" => {
+            crate::json::parse(text).unwrap_or(output)
+        }
+        _ => output,
+    };
+    Ok(Some(match &def.ret {
+        Some(ty) => interp.coerce_to_type(output, ty),
+        None => output,
+    }))
+}
+
+fn is_runtime_agent(def: &FnDef) -> bool {
+    def.body.iter().any(
+        |stmt| matches!(&stmt.kind, StmtKind::Directive { name, .. } if name == "__agent_runtime"),
+    )
+}
+
 /// Synthesize a return value for a signature-only extern (ported def / bridge
 /// expose) by building a base of the declared type and running the same
 /// ensure-directed repair pass `simulate` uses. Caller (native::call_native)
 /// journals the call and re-verifies the boundary contracts.
-pub(crate) fn synthesize_result(interp: &mut Interp, ctx: &Ctx, def: &Rc<FnDef>) -> ExecResult<Value> {
+pub(crate) fn synthesize_result(
+    interp: &mut Interp,
+    ctx: &Ctx,
+    def: &Rc<FnDef>,
+) -> ExecResult<Value> {
     let ret_name = def.ret.as_ref().map(type_last_name).unwrap_or_default();
     let base = build_base_result(interp, ctx, def, &ret_name);
     ctx.env.declare("result", base.clone());
@@ -222,7 +324,11 @@ fn build_base_result(interp: &mut Interp, ctx: &Ctx, def: &FnDef, ret_name: &str
         }
         "f32" | "f64" | "float" => Value::Float(util::hash_unit(&seed)),
         "bool" => Value::Bool(util::hash_unit(&seed) >= 0.5),
-        "str" | "String" => Value::str(format!("{}: {}", def.name.replace('_', " "), short_digest(&seed_inputs))),
+        "str" | "String" => Value::str(format!(
+            "{}: {}",
+            def.name.replace('_', " "),
+            short_digest(&seed_inputs)
+        )),
         _ => {
             if interp.structs.contains_key(ret_name) {
                 build_base_struct(interp, ctx, ret_name, &seed)
@@ -244,15 +350,24 @@ fn build_base_struct(interp: &mut Interp, _ctx: &Ctx, name: &str, seed: &str) ->
     for f in &decl.fields {
         let tn = type_last_name(&f.ty);
         let v = match tn.as_str() {
-            "str" | "String" => Value::str(format!("{} {}", f.name.replace('_', " "), util::hash_hex6(&format!("{seed}|{}", f.name)))),
-            "int" | "i64" | "i32" => Value::Int((util::fnv1a(format!("{seed}|{}", f.name).as_bytes()) % 1000) as i64),
+            "str" | "String" => Value::str(format!(
+                "{} {}",
+                f.name.replace('_', " "),
+                util::hash_hex6(&format!("{seed}|{}", f.name))
+            )),
+            "int" | "i64" | "i32" => {
+                Value::Int((util::fnv1a(format!("{seed}|{}", f.name).as_bytes()) % 1000) as i64)
+            }
             "f32" | "f64" | "float" => Value::Float(util::hash_unit(&format!("{seed}|{}", f.name))),
             "bool" => Value::Bool(false),
             _ => interp.zero_value(&f.ty),
         };
         fields.insert(f.name.clone(), v);
     }
-    Value::Struct(Rc::new(StructVal { ty: name.to_string(), fields: RefCell::new(fields) }))
+    Value::Struct(Rc::new(StructVal {
+        ty: name.to_string(),
+        fields: RefCell::new(fields),
+    }))
 }
 
 /// True when a real text-generation backend is available: a user
@@ -263,9 +378,22 @@ fn has_generate_backend(interp: &Interp) -> bool {
     if interp.capability_providers.contains_key("generate") {
         return true;
     }
-    let gguf = interp.config.models.get("generate").cloned().unwrap_or_default();
-    let tok = interp.config.models.get("tokenizer").cloned().unwrap_or_default();
-    !gguf.is_empty() && !tok.is_empty() && interp.root.join(&gguf).exists() && interp.root.join(&tok).exists()
+    let gguf = interp
+        .config
+        .models
+        .get("generate")
+        .cloned()
+        .unwrap_or_default();
+    let tok = interp
+        .config
+        .models
+        .get("tokenizer")
+        .cloned()
+        .unwrap_or_default();
+    !gguf.is_empty()
+        && !tok.is_empty()
+        && interp.root.join(&gguf).exists()
+        && interp.root.join(&tok).exists()
 }
 
 /// Render the prompt a `simulate def` sends to the generation seam. A stable
@@ -273,7 +401,12 @@ fn has_generate_backend(interp: &Interp) -> bool {
 /// canned response by operation name (never by fuzzy prompt text); the sem
 /// descriptor, input values, and a compact return-schema hint follow for a real
 /// model. Returns the prompt and the token budget.
-fn render_simulate_prompt(interp: &Interp, ctx: &Ctx, def: &FnDef, ret_name: &str) -> (String, usize) {
+fn render_simulate_prompt(
+    interp: &Interp,
+    ctx: &Ctx,
+    def: &FnDef,
+    ret_name: &str,
+) -> (String, usize) {
     let mut p = format!("[sema:simulate fn={}]\n", def.name);
     for stmt in &def.body {
         if let StmtKind::Sem { text, .. } = &stmt.kind {
@@ -293,7 +426,11 @@ fn render_simulate_prompt(interp: &Interp, ctx: &Ctx, def: &FnDef, ret_name: &st
             p.push('\n');
         }
     }
-    match def.ret.as_ref().map(|t| type_schema(interp, t, &mut Vec::new())) {
+    match def
+        .ret
+        .as_ref()
+        .map(|t| type_schema(interp, t, &mut Vec::new()))
+    {
         Some(sc) if sc.starts_with('{') => {
             p.push_str("Respond with one JSON object with fields ");
             p.push_str(&sc);
@@ -360,7 +497,11 @@ fn type_schema(interp: &Interp, ty: &sema_core::ast::Type, seen: &mut Vec<String
 /// — a backend may wrap the JSON in prose or a ```json fence.
 fn extract_json(text: &str) -> Option<&str> {
     let start = text.find(['{', '['])?;
-    let close = if text.as_bytes()[start] == b'{' { '}' } else { ']' };
+    let close = if text.as_bytes()[start] == b'{' {
+        '}'
+    } else {
+        ']'
+    };
     let end = text.rfind(close)?;
     if end < start {
         return None;
@@ -375,7 +516,12 @@ fn extract_json(text: &str) -> Option<&str> {
 /// no output, non-JSON, or a shape mismatch is a loud `SimulationFailed` (never
 /// a silent mock-fill masking a broken fixture or model). The caller's
 /// `ensure`/repair pass is the further honest membrane over the decoded value.
-fn simulate_generate(interp: &mut Interp, ctx: &Ctx, def: &FnDef, ret_name: &str) -> ExecResult<Option<Value>> {
+fn simulate_generate(
+    interp: &mut Interp,
+    ctx: &Ctx,
+    def: &FnDef,
+    ret_name: &str,
+) -> ExecResult<Option<Value>> {
     if !has_generate_backend(interp) {
         return Ok(None);
     }
@@ -384,23 +530,119 @@ fn simulate_generate(interp: &mut Interp, ctx: &Ctx, def: &FnDef, ret_name: &str
     };
     let (prompt, max_tokens) = render_simulate_prompt(interp, ctx, def, ret_name);
     let text = interp.agent_generate(&prompt, max_tokens, String::new);
+    if let Some(reason) = interp.budget_exceeded() {
+        return interp.err_at(ctx, def.span, "BudgetExceeded", &reason);
+    }
     if text.trim().is_empty() {
-        return interp.err_at(ctx, def.span, "SimulationFailed", &format!("simulate {}() backend produced no output", def.name));
+        return interp.err_at(
+            ctx,
+            def.span,
+            "SimulationFailed",
+            &format!("simulate {}() backend produced no output", def.name),
+        );
     }
     let Some(parsed) = extract_json(text.trim()).and_then(|s| crate::json::parse(s).ok()) else {
-        return interp.err_at(ctx, def.span, "SimulationFailed", &format!("simulate {}() output was not JSON", def.name));
+        return interp.err_at(
+            ctx,
+            def.span,
+            "SimulationFailed",
+            &format!("simulate {}() output was not JSON", def.name),
+        );
     };
     let shape_ok = match &parsed {
         Value::Dict(_) => interp.structs.contains_key(ret_name),
         Value::List(_) => ret_name == "list",
-        _ => matches!(ret_name, "str" | "String" | "int" | "i64" | "i32" | "f32" | "f64" | "float" | "bool"),
+        _ => matches!(
+            ret_name,
+            "str" | "String" | "int" | "i64" | "i32" | "f32" | "f64" | "float" | "bool"
+        ),
     };
     if !shape_ok {
-        return interp.err_at(ctx, def.span, "SimulationFailed", &format!("simulate {}() output shape did not match return type {}", def.name, ret_name));
+        return interp.err_at(
+            ctx,
+            def.span,
+            "SimulationFailed",
+            &format!(
+                "simulate {}() output shape did not match return type {}",
+                def.name, ret_name
+            ),
+        );
     }
     let coerced = interp.coerce_to_type(parsed, ret_ty);
-    interp.journal.record("simulate.generated", &[("fn", def.name.clone())]);
+    interp
+        .journal
+        .record("simulate.generated", &[("fn", def.name.clone())]);
     Ok(Some(coerced))
+}
+
+/// Native agent tool loop. `use tools [...]` selects only explicit function
+/// values; the runtime owns turn bounds, loop detection, execution, and typed
+/// decode. Ordinary `simulate def` calls without tools keep their existing path.
+fn agent_tools_generate(
+    interp: &mut Interp,
+    ctx: &Ctx,
+    def: &FnDef,
+    ret_name: &str,
+) -> ExecResult<Option<Value>> {
+    let mut tools = Vec::new();
+    let mut max_steps = 8usize;
+    for stmt in &def.body {
+        let StmtKind::Directive {
+            name, args, kwargs, ..
+        } = &stmt.kind
+        else {
+            continue;
+        };
+        if name == "use"
+            && matches!(args.first().map(|expr| &expr.kind), Some(ExprKind::Name(kind)) if kind == "tools")
+        {
+            if let Some(expr) = args.get(1) {
+                match interp.eval(ctx, expr)? {
+                    Value::List(values) => tools.extend(values.borrow().clone()),
+                    value => tools.push(value),
+                }
+            }
+        }
+        if name == "budget" {
+            if let Some((_, expr)) = kwargs.iter().find(|(key, _)| key == "model_calls") {
+                max_steps = interp
+                    .eval(ctx, expr)?
+                    .as_f64()
+                    .map(|value| value as usize)
+                    .unwrap_or(8)
+                    .clamp(1, 100);
+            }
+        }
+    }
+    if tools.is_empty() {
+        return Ok(None);
+    }
+    let (prompt, _) = render_simulate_prompt(interp, ctx, def, ret_name);
+    let result = interp.run_agent(ctx, &prompt, &tools, max_steps, def.span)?;
+    let answer = match result {
+        Value::Dict(fields) => fields
+            .borrow()
+            .get("answer")
+            .cloned()
+            .unwrap_or(Value::None),
+        value => value,
+    };
+    let Some(ret_ty) = def.ret.as_ref() else {
+        return Ok(Some(answer));
+    };
+    if matches!(ret_name, "str" | "String") {
+        return Ok(Some(Value::str(answer.display())));
+    }
+    let text = answer.display();
+    let Some(parsed) = extract_json(&text).and_then(|json| crate::json::parse(json).ok()) else {
+        return interp.err_at(
+            ctx,
+            def.span,
+            "AgentDecodeError",
+            &format!("agent {} did not return JSON for {ret_name}", def.name),
+        );
+    };
+    Ok(Some(interp.coerce_to_type(parsed, ret_ty)))
 }
 
 /// Adjust `result` so the given ensure clause becomes satisfiable. Handles the
@@ -408,13 +650,21 @@ fn simulate_generate(interp: &mut Interp, ctx: &Ctx, def: &FnDef, ret_name: &str
 /// for the honest post-repair verification.
 fn repair_for_ensure(interp: &mut Interp, ctx: &Ctx, e: &Expr, result: &Value) -> ExecResult<()> {
     match &e.kind {
-        ExprKind::Binary { op: BinOp::And, left, right } => {
+        ExprKind::Binary {
+            op: BinOp::And,
+            left,
+            right,
+        } => {
             repair_for_ensure(interp, ctx, left, result)?;
             let result = ctx.env.get("result").unwrap_or(result.clone());
             repair_for_ensure(interp, ctx, right, &result)?;
         }
         // result.F == EXPR  /  EXPR == result.F
-        ExprKind::Binary { op: BinOp::Eq, left, right } => {
+        ExprKind::Binary {
+            op: BinOp::Eq,
+            left,
+            right,
+        } => {
             if let Some(field) = result_field(left) {
                 let v = interp.eval(ctx, right)?;
                 set_result_field(result, &field, v);
@@ -428,17 +678,27 @@ fn repair_for_ensure(interp: &mut Interp, ctx: &Ctx, e: &Expr, result: &Value) -
             }
         }
         // result.F != EXPR  (typically != "")
-        ExprKind::Binary { op: BinOp::NotEq, left, right } => {
+        ExprKind::Binary {
+            op: BinOp::NotEq,
+            left,
+            right,
+        } => {
             if let Some(field) = result_field(left) {
                 let cur = get_result_field(result, &field);
                 let bad = interp.eval(ctx, right)?;
                 if cur.map_or(true, |c| c.eq_val(&bad)) {
-                    set_result_field(result, &field, Value::str(format!("cp-{}", util::hash_hex6(&field))));
+                    set_result_field(
+                        result,
+                        &field,
+                        Value::str(format!("cp-{}", util::hash_hex6(&field))),
+                    );
                 }
             }
         }
         // len(result.F) >= N  /  > N  /  <= N
-        ExprKind::Binary { op, left, right } if matches!(op, BinOp::GtEq | BinOp::Gt | BinOp::LtEq) => {
+        ExprKind::Binary { op, left, right }
+            if matches!(op, BinOp::GtEq | BinOp::Gt | BinOp::LtEq) =>
+        {
             if let Some((field, _)) = len_result_field(left) {
                 let want = interp.eval(ctx, right)?.as_f64().unwrap_or(1.0);
                 let need = match op {
@@ -457,7 +717,11 @@ fn repair_for_ensure(interp: &mut Interp, ctx: &Ctx, e: &Expr, result: &Value) -
             }
         }
         // X in result.F  =>  append X to list
-        ExprKind::Binary { op: BinOp::In, left, right } => {
+        ExprKind::Binary {
+            op: BinOp::In,
+            left,
+            right,
+        } => {
             if let Some(field) = result_field(right) {
                 let item = interp.eval(ctx, left)?;
                 append_result_list(result, &field, item);
@@ -470,7 +734,9 @@ fn repair_for_ensure(interp: &mut Interp, ctx: &Ctx, e: &Expr, result: &Value) -
                 if let Some(field) = result_field(a) {
                     // find a sibling arg ending in the same field name
                     for b in call_args {
-                        if let (Some(bpath), Some(bfield)) = (crate::calls::attr_path(b), last_attr(b)) {
+                        if let (Some(bpath), Some(bfield)) =
+                            (crate::calls::attr_path(b), last_attr(b))
+                        {
                             if bfield == field && !bpath.starts_with("result") {
                                 let v = interp.eval(ctx, b)?;
                                 set_result_field(result, &field, v);
@@ -563,7 +829,9 @@ fn grow_result_list(result: &Value, field: &str, need: usize) {
                 fields.insert(field.to_string(), Value::str(format!("{field} content")));
             }
             None | Some(Value::None) => {
-                let items: Vec<Value> = (0..need).map(|i| Value::str(format!("{field}-{i}"))).collect();
+                let items: Vec<Value> = (0..need)
+                    .map(|i| Value::str(format!("{field}-{i}")))
+                    .collect();
                 fields.insert(field.to_string(), Value::list(items));
             }
             _ => {}
@@ -575,8 +843,16 @@ fn clamp_result(ctx: &Ctx, result: &Value, bound: Option<f64>, is_upper: bool) {
     let Some(bound) = bound else { return };
     if let Some(cur) = result.as_f64() {
         let is_int = matches!(result, Value::Int(_));
-        let newv = if is_upper { cur.min(bound) } else { cur.max(bound) };
-        let v = if is_int { Value::Int(newv as i64) } else { Value::Float(newv) };
+        let newv = if is_upper {
+            cur.min(bound)
+        } else {
+            cur.max(bound)
+        };
+        let v = if is_int {
+            Value::Int(newv as i64)
+        } else {
+            Value::Float(newv)
+        };
         ctx.env.declare("result", v);
     }
 }
@@ -592,12 +868,34 @@ fn short_digest(inputs: &[Value]) -> String {
 /// Spelled-out English numbers for parse_age-style inputs.
 fn word_number(s: &str) -> Option<i64> {
     let words: BTreeMap<&str, i64> = [
-        ("zero", 0), ("one", 1), ("two", 2), ("three", 3), ("four", 4), ("five", 5),
-        ("six", 6), ("seven", 7), ("eight", 8), ("nine", 9), ("ten", 10),
-        ("eleven", 11), ("twelve", 12), ("thirteen", 13), ("fourteen", 14), ("fifteen", 15),
-        ("sixteen", 16), ("seventeen", 17), ("eighteen", 18), ("nineteen", 19), ("twenty", 20),
-        ("thirty", 30), ("forty", 40), ("fifty", 50), ("sixty", 60), ("seventy", 70),
-        ("eighty", 80), ("ninety", 90),
+        ("zero", 0),
+        ("one", 1),
+        ("two", 2),
+        ("three", 3),
+        ("four", 4),
+        ("five", 5),
+        ("six", 6),
+        ("seven", 7),
+        ("eight", 8),
+        ("nine", 9),
+        ("ten", 10),
+        ("eleven", 11),
+        ("twelve", 12),
+        ("thirteen", 13),
+        ("fourteen", 14),
+        ("fifteen", 15),
+        ("sixteen", 16),
+        ("seventeen", 17),
+        ("eighteen", 18),
+        ("nineteen", 19),
+        ("twenty", 20),
+        ("thirty", 30),
+        ("forty", 40),
+        ("fifty", 50),
+        ("sixty", 60),
+        ("seventy", 70),
+        ("eighty", 80),
+        ("ninety", 90),
     ]
     .into_iter()
     .collect();

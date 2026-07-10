@@ -51,8 +51,19 @@ inputs, trust labeling, audit trails, and monitored public output.
 
 ## Agents & reasoning
 
-The neurosymbolic loop: metered agent loops, semantic verbs, beliefs, provenance,
-and typed document assembly.
+Native typed agents, durable circuits, and the lower-level neurosymbolic pieces
+for building custom reasoning loops. Start with the
+[Native Agents and Durable Circuits guide](/guides/agents-and-circuits/).
+
+- **[agent-research](/reference/examples-api/agent-research/)** — Native
+  research fan-out/fan-in with `parallel [agent(x) for x in xs]`, bounded model
+  calls, ordered evidence, and typed synthesis.
+- **[agent-software](/reference/examples-api/agent-software/)** — An
+  explorer→engineer→hardener circuit with an owned spawned task and typed patch
+  handoff.
+- **[agent-scientific](/reference/examples-api/agent-scientific/)** — A failed
+  theorem/experiment path dynamically admits a bounded proof auditor under an
+  `AgentEnvelope`; deterministic verification gates publication.
 
 - **[research-agent](/reference/examples-api/research-agent/)** — A compact
   search-then-write pipeline built entirely on the Sema standard library:

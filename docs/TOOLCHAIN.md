@@ -271,6 +271,16 @@ A MultiPL-E-style translated benchmark suite for Sema, run per model in CI from 
 One binary, cargo-shaped: `sema init | check | build | run | verify | synth | fmt | doc | query | context | refactor | diff | explain | doctor | calibrate | top | policy | spec | add | publish` (package-manager subcommands governed per GOVERNANCE.md — content-addressed registry, no install scripts, capability manifests; [12 §5.3](./research/12-syntax-dx.md)). The load-bearing commands the rest of the doc set references:
 
 - `sema init` — project scaffold; installs the agent/docs projections into `.sema/` (§8.3).
+- `sema circuit run|resume|list|show|cancel` — run administration for the
+  local durable owner; `resume` replays content-keyed leaves and fails closed on
+  cancelled or reconciliation-required runs. `show` is the designated low-level
+  JSON endpoint for the versioned projection in RUNTIME §6.7; its current summary
+  will evolve rather than adding a second visualization CLI.
+- The planned human integration extends existing `cortex agent watch` and the
+  Cortex Control task view: when an agent task carries a circuit run id they
+  render the same fork/merge/decision/gate projection inline. OMP integration is
+  a thin hook adapter that displays Cortex's task label/counts and opens the same
+  view; it neither forks OMP nor duplicates circuit scheduling.
 - `sema doctor` — judge/monitor/footprint diagnostics: derived-monitor coverage, calibration freshness, per-site budget charges (LANGUAGE D15; THEORY §3.1).
 - `sema calibrate` — builds or refreshes named calibration sets (labeling protocol, minimum n per requested α, domain-shift diagnostics) behind every S(α) certificate (THEORY §4.1).
 - `sema top` — live runtime observability: model residency, lane/queue occupancy, per-site δ estimates (RUNTIME.md; THEORY §3.1).

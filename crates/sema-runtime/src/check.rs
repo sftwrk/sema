@@ -42,7 +42,13 @@ impl Diagnostic {
     }
     fn at(file: &str, src: &str, span: Span, severity: Severity, message: String) -> Diagnostic {
         let (line, col) = SourceMap::new(src).locate(span.start);
-        Diagnostic { file: file.to_string(), line, col, severity, message }
+        Diagnostic {
+            file: file.to_string(),
+            line,
+            col,
+            severity,
+            message,
+        }
     }
 }
 
@@ -52,18 +58,30 @@ pub fn check_file(path: &Path) -> Vec<Diagnostic> {
     let src = match std::fs::read_to_string(path) {
         Ok(s) => s,
         Err(e) => {
-            return vec![Diagnostic { file, line: 0, col: 0, severity: Severity::Error, message: format!("read error: {e}") }];
+            return vec![Diagnostic {
+                file,
+                line: 0,
+                col: 0,
+                severity: Severity::Error,
+                message: format!("read error: {e}"),
+            }];
         }
     };
     let module = match parser::parse(&src) {
         Ok(m) => m,
         Err(e) => {
-            return vec![Diagnostic::new(&file, &src, e.span, format!("parse error: {}", e.message))];
+            return vec![Diagnostic::new(
+                &file,
+                &src,
+                e.span,
+                format!("parse error: {}", e.message),
+            )];
         }
     };
     let mut diags = Vec::new();
     duplicate_defs(&file, &src, &module, &mut diags);
     effect_rows(&file, &src, &module, &mut diags);
+    agentic_declarations(&file, &src, &module, &mut diags);
     // Single-file view: check conformance/bounds against what this file can see
     // (no cross-module traits), so unknown-name warnings are suppressed.
     let mods = [&module];
@@ -75,16 +93,13 @@ pub fn check_file(path: &Path) -> Vec<Diagnostic> {
 
 /// Check a whole project: per-file checks plus cross-module import resolution.
 pub fn check_project(root: &Path) -> Result<Vec<Diagnostic>, String> {
-    let src_dir = root.join("src");
     let mut modules: Vec<(String, String, String, Module)> = Vec::new(); // (module, file, src, ast)
     let mut diags = Vec::new();
 
-    let entries = std::fs::read_dir(&src_dir).map_err(|e| format!("cannot read {}: {e}", src_dir.display()))?;
-    let mut paths: Vec<_> = entries
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.extension().map(|x| x == "sema").unwrap_or(false))
+    let paths: Vec<std::path::PathBuf> = crate::loader::discover_project_modules(root, true)?
+        .into_iter()
+        .map(|(_, p)| p)
         .collect();
-    paths.sort();
 
     for path in &paths {
         let file = path.display().to_string();
@@ -94,10 +109,16 @@ pub fn check_project(root: &Path) -> Result<Vec<Diagnostic>, String> {
             Ok(module) => {
                 duplicate_defs(&file, &src, &module, &mut diags);
                 effect_rows(&file, &src, &module, &mut diags);
+                agentic_declarations(&file, &src, &module, &mut diags);
                 unrecognized_directives(&file, &src, &module, &mut diags);
                 modules.push((name, file, src, module));
             }
-            Err(e) => diags.push(Diagnostic::new(&file, &src, e.span, format!("parse error: {}", e.message))),
+            Err(e) => diags.push(Diagnostic::new(
+                &file,
+                &src,
+                e.span,
+                format!("parse error: {}", e.message),
+            )),
         }
     }
 
@@ -130,14 +151,24 @@ pub fn check_project(root: &Path) -> Result<Vec<Diagnostic>, String> {
     // Import resolution.
     for (_, file, src, module) in &modules {
         for decl in &module.decls {
-            let DeclKind::Import { module: path, names, membrane, .. } = &decl.kind else { continue };
+            let DeclKind::Import {
+                module: path,
+                names,
+                membrane,
+                ..
+            } = &decl.kind
+            else {
+                continue;
+            };
             if !membrane.is_empty() {
                 continue; // native/ported packages are external
             }
             let Some(names) = names else { continue };
             let source_mod = path.last().cloned().unwrap_or_default();
             // Only check imports that target a sibling module in this project.
-            let Some(exported) = exports.get(&source_mod) else { continue };
+            let Some(exported) = exports.get(&source_mod) else {
+                continue;
+            };
             for (n, _) in names {
                 if !exported.contains(n) {
                     diags.push(Diagnostic::new(
@@ -207,19 +238,35 @@ fn module_grade(module: &Module) -> Grade {
 // `def`s and are never walked, so their directives are not flagged.
 const KNOWN_DEF_DIRECTIVES: &[&str] = &[
     // Executed / handled in def, simulate, and ported-def bodies.
-    "supervise", "scope", "solve", "budget", "use", "repair", "differential",
+    "supervise",
+    "scope",
+    "solve",
+    "budget",
+    "use",
+    "repair",
+    "differential",
     // supervise / heal block clauses.
-    "heal", "restart", "fallback", "enter", "lane", "rollout",
+    "heal",
+    "restart",
+    "fallback",
+    "enter",
+    "lane",
+    "rollout",
     // template / event body clauses (harmless to accept in def position too).
-    "role", "text", "on", "handle",
+    "role",
+    "text",
+    "on",
+    "handle",
 ];
 
 /// Warn on directive-shaped statements in a `def` body that no runtime handler
 /// recognizes — surfacing the permissive parser's silent-no-op footgun (§5.9).
 fn unrecognized_directives(file: &str, src: &str, module: &Module, diags: &mut Vec<Diagnostic>) {
     for decl in &module.decls {
-        if let DeclKind::Def(def) = &decl.kind {
-            check_dir_block(&def.body, file, src, diags);
+        match &decl.kind {
+            DeclKind::Def(def) => check_dir_block(&def.body, file, src, diags),
+            DeclKind::Circuit(circuit) => check_dir_block(&circuit.callable.body, file, src, diags),
+            _ => {}
         }
     }
 }
@@ -334,6 +381,7 @@ fn collect_fndefs_decl<'a>(kind: &'a DeclKind, out: &mut Vec<&'a FnDef>) {
         // `provide` has no effect-row slot in the grammar (§5.15) — a DI
         // provider cannot declare one, so it is not walked here.
         DeclKind::Def(d) => out.push(d),
+        DeclKind::Circuit(c) => out.push(&c.callable),
         DeclKind::Struct(s) => collect_fndefs_block(&s.items, out),
         DeclKind::Impl(i) => collect_fndefs_block(&i.items, out),
         DeclKind::Bridge(b) => collect_fndefs_block(&b.items, out),
@@ -346,7 +394,9 @@ fn collect_fndefs_block<'a>(block: &'a [Stmt], out: &mut Vec<&'a FnDef>) {
     for stmt in block {
         match &stmt.kind {
             StmtKind::Def(d) => out.push(d),
-            StmtKind::Directive { body: Some(body), .. } => collect_fndefs_block(body, out),
+            StmtKind::Directive {
+                body: Some(body), ..
+            } => collect_fndefs_block(body, out),
             _ => {}
         }
     }
@@ -357,7 +407,12 @@ fn duplicate_defs(file: &str, src: &str, module: &Module, diags: &mut Vec<Diagno
     for decl in &module.decls {
         if let Some((name, span)) = decl_name_span(decl) {
             if seen.contains_key(&name) {
-                diags.push(Diagnostic::new(file, src, span, format!("duplicate definition of `{name}`")));
+                diags.push(Diagnostic::new(
+                    file,
+                    src,
+                    span,
+                    format!("duplicate definition of `{name}`"),
+                ));
             } else {
                 seen.insert(name, span);
             }
@@ -368,6 +423,8 @@ fn duplicate_defs(file: &str, src: &str, module: &Module, diags: &mut Vec<Diagno
 fn decl_name_span(decl: &Decl) -> Option<(String, Span)> {
     let name = match &decl.kind {
         DeclKind::Def(d) => d.name.clone(),
+        DeclKind::Agent(a) => a.callable.name.clone(),
+        DeclKind::Circuit(c) => c.callable.name.clone(),
         DeclKind::Provide(d) => d.name.clone(),
         DeclKind::Struct(s) => s.name.clone(),
         DeclKind::Enum(e) => e.name.clone(),
@@ -395,8 +452,19 @@ fn decl_name_span(decl: &Decl) -> Option<(String, Span)> {
 /// conformance to them is never a missing-method error and naming them is never
 /// an "unknown trait" warning.
 const PRELUDE_TRAITS: &[&str] = &[
-    "Semantic", "Iterable", "Iterator", "Hashable", "Eq", "Ord", "Mergeable",
-    "Scoped", "Error", "Comparable", "Clone", "Default", "Display",
+    "Semantic",
+    "Iterable",
+    "Iterator",
+    "Hashable",
+    "Eq",
+    "Ord",
+    "Mergeable",
+    "Scoped",
+    "Error",
+    "Comparable",
+    "Clone",
+    "Default",
+    "Display",
 ];
 
 struct TraitSpec {
@@ -411,7 +479,9 @@ fn gather_traits(modules: &[&Module]) -> BTreeMap<String, TraitSpec> {
     let mut map = BTreeMap::new();
     for module in modules {
         for decl in &module.decls {
-            let DeclKind::Trait(t) = &decl.kind else { continue };
+            let DeclKind::Trait(t) = &decl.kind else {
+                continue;
+            };
             let mut required = BTreeSet::new();
             let mut provided = BTreeSet::new();
             for stmt in &t.body {
@@ -425,7 +495,11 @@ fn gather_traits(modules: &[&Module]) -> BTreeMap<String, TraitSpec> {
             }
             map.insert(
                 t.name.clone(),
-                TraitSpec { supertraits: t.on.clone().unwrap_or_default(), required, provided },
+                TraitSpec {
+                    supertraits: t.on.clone().unwrap_or_default(),
+                    required,
+                    provided,
+                },
             );
         }
     }
@@ -527,11 +601,17 @@ fn conformance(
             .collect();
         if !missing.is_empty() {
             diags.push(Diagnostic::new(
-                file, src, span,
+                file,
+                src,
+                span,
                 format!(
                     "`{ty}` does not implement trait `{trait_name}`: missing required method{} {}",
                     if missing.len() == 1 { "" } else { "s" },
-                    missing.iter().map(|m| format!("`{m}`")).collect::<Vec<_>>().join(", "),
+                    missing
+                        .iter()
+                        .map(|m| format!("`{m}`"))
+                        .collect::<Vec<_>>()
+                        .join(", "),
                 ),
             ));
         }
@@ -543,13 +623,29 @@ fn conformance(
                 for t in &s.traits {
                     check_conf(&s.name, t, decl.span, diags);
                 }
-                bound_names(file, src, &s.type_params, traits, full_view, decl.span, diags);
+                bound_names(
+                    file,
+                    src,
+                    &s.type_params,
+                    traits,
+                    full_view,
+                    decl.span,
+                    diags,
+                );
             }
             DeclKind::Enum(e) => {
                 for t in &e.traits {
                     check_conf(&e.name, t, decl.span, diags);
                 }
-                bound_names(file, src, &e.type_params, traits, full_view, decl.span, diags);
+                bound_names(
+                    file,
+                    src,
+                    &e.type_params,
+                    traits,
+                    full_view,
+                    decl.span,
+                    diags,
+                );
             }
             DeclKind::Impl(i) => {
                 if let Some(tn) = &i.trait_name {
@@ -561,7 +657,9 @@ fn conformance(
                     for sup in t.on.clone().unwrap_or_default() {
                         if !known_trait(&sup, traits) {
                             diags.push(Diagnostic::warn(
-                                file, src, decl.span,
+                                file,
+                                src,
+                                decl.span,
                                 format!("trait `{}` names unknown supertrait `{sup}`", t.name),
                             ));
                         }
@@ -569,7 +667,15 @@ fn conformance(
                 }
             }
             DeclKind::Def(d) => {
-                bound_names(file, src, &d.type_params, traits, full_view, decl.span, diags);
+                bound_names(
+                    file,
+                    src,
+                    &d.type_params,
+                    traits,
+                    full_view,
+                    decl.span,
+                    diags,
+                );
             }
             _ => {}
         }
@@ -593,8 +699,13 @@ fn bound_names(
         for b in &p.bounds {
             if !known_trait(b, traits) {
                 diags.push(Diagnostic::warn(
-                    file, src, span,
-                    format!("type parameter `{}` is bounded by unknown trait `{b}`", p.name),
+                    file,
+                    src,
+                    span,
+                    format!(
+                        "type parameter `{}` is bounded by unknown trait `{b}`",
+                        p.name
+                    ),
                 ));
             }
         }
@@ -607,6 +718,12 @@ fn top_level_names(module: &Module) -> BTreeSet<String> {
         match &decl.kind {
             DeclKind::Def(d) | DeclKind::Provide(d) => {
                 set.insert(d.name.clone());
+            }
+            DeclKind::Agent(a) => {
+                set.insert(a.callable.name.clone());
+            }
+            DeclKind::Circuit(c) => {
+                set.insert(c.callable.name.clone());
             }
             DeclKind::Struct(s) => {
                 set.insert(s.name.clone());
@@ -641,4 +758,125 @@ fn top_level_names(module: &Module) -> BTreeSet<String> {
         }
     }
     set
+}
+
+/// Agent/circuit-specific static guarantees. Authority is derived for agents,
+/// so author-written rows are rejected; bounded recursion is mandatory at
+/// silver/gold wherever a circuit can spawn dynamic children.
+fn agentic_declarations(file: &str, src: &str, module: &Module, diags: &mut Vec<Diagnostic>) {
+    let grade = module_grade(module);
+    for decl in &module.decls {
+        match &decl.kind {
+            DeclKind::Agent(agent) => {
+                let def = &agent.callable;
+                if def.params.iter().any(|p| p.ty.is_none()) || def.ret.is_none() {
+                    diags.push(Diagnostic::new(
+                        file,
+                        src,
+                        def.span,
+                        format!(
+                            "agent `{}` requires typed inputs and a return type",
+                            def.name
+                        ),
+                    ));
+                }
+                if def.by.is_none() {
+                    diags.push(Diagnostic::new(
+                        file,
+                        src,
+                        def.span,
+                        format!("agent `{}` requires a `by <model>` binding", def.name),
+                    ));
+                }
+                if def.effects.is_some() {
+                    diags.push(Diagnostic::new(file, src, def.span, format!("agent `{}` effects are derived from its model, tools, and delegation pool; remove the authored effect row", def.name)));
+                }
+                if grade.requires_explicit_rows() && !has_budget(def, "model_calls") {
+                    diags.push(Diagnostic::new(
+                        file,
+                        src,
+                        def.span,
+                        format!(
+                            "agent `{}` needs an explicit `budget model_calls=...` at assure {}",
+                            def.name,
+                            grade.label()
+                        ),
+                    ));
+                }
+                for stmt in &def.body {
+                    match &stmt.kind {
+                        StmtKind::Sem { .. }
+                        | StmtKind::Require(_)
+                        | StmtKind::Ensure(_)
+                        | StmtKind::Check(_) => {}
+                        StmtKind::Directive { name, .. } if matches!(name.as_str(), "use" | "budget") => {}
+                        _ => diags.push(Diagnostic::new(file, src, stmt.span, format!("agent `{}` body may contain only sem/use/budget and completion contracts", def.name))),
+                    }
+                }
+            }
+            DeclKind::Circuit(circuit) => {
+                let def = &circuit.callable;
+                if def.params.iter().any(|p| p.ty.is_none()) || def.ret.is_none() {
+                    diags.push(Diagnostic::new(
+                        file,
+                        src,
+                        def.span,
+                        format!(
+                            "circuit `{}` requires typed inputs and a return type",
+                            def.name
+                        ),
+                    ));
+                }
+                if def.by.is_some() {
+                    diags.push(Diagnostic::new(
+                        file,
+                        src,
+                        def.span,
+                        format!(
+                            "circuit `{}` cannot bind a model with `by`; call agents from its body",
+                            def.name
+                        ),
+                    ));
+                }
+                let text = src
+                    .get(def.span.start as usize..def.span.end as usize)
+                    .unwrap_or("");
+                let dynamic = text.contains("spawn ") || text.contains("Agent.build(");
+                if dynamic {
+                    let declares_spawn = def
+                        .effects
+                        .as_ref()
+                        .is_some_and(|row| row.iter().any(|e| e.path.join(".") == "agent.spawn"));
+                    if !declares_spawn {
+                        diags.push(Diagnostic::new(
+                            file,
+                            src,
+                            def.span,
+                            format!(
+                                "circuit `{}` spawns agents but does not declare `agent.spawn`",
+                                def.name
+                            ),
+                        ));
+                    }
+                    if grade.requires_explicit_rows() {
+                        for key in ["agents", "spawn_depth"] {
+                            if !has_budget(def, key) {
+                                diags.push(Diagnostic::new(file, src, def.span, format!("dynamically spawning circuit `{}` needs `budget {key}=...` at assure {}", def.name, grade.label())));
+                            }
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn has_budget(def: &FnDef, key: &str) -> bool {
+    def.body.iter().any(|stmt| {
+        matches!(&stmt.kind,
+            StmtKind::Directive { name, kwargs, .. }
+                if name == "budget" && kwargs.iter().any(|(name, _)| name == key)
+        )
+    })
 }

@@ -119,7 +119,7 @@ x, y = point                                     # destructured by irrefutable p
   typed boundary (`parse[T]` against a struct schema), never via stringly
   subscripting.
 
-A comprehension is the sequential base case of the parallel `par` form — same
+A comprehension is the sequential base case of the `parallel [...]` form — same
 scoping and typing rules.
 
 List methods include `append`/`extend`/`insert`/`pop`/`sort`/`reverse`/`index`/

@@ -825,7 +825,7 @@ scope:                                  # structured nursery: children outlive-s
     c = spawn embed_related(article)
     # scope exit joins all; failures cancel siblings and propagate typed
 
-results = par [summarize(x) for x in feed]      # data-parallel; scheduler batches model calls
+results = parallel [summarize(x) for x in feed] # data-parallel; scheduler batches model calls
 
 protocol Review:                        # session type for a multi-turn generative exchange
     propose:  Draft    -> critique
@@ -834,7 +834,7 @@ protocol Review:                        # session type for a multi-turn generati
     accept:   Final    -> end
 ```
 
-**Static semantics.** All concurrency is structured (no orphan tasks); `scope`/`par` bodies
+**Static semantics.** All concurrency is structured (no orphan tasks); `scope`/`parallel` bodies
 compile to independent dataflow branches — parallel by default (BRIEF §4), and the compiler
 maps shared meaning-IR prefixes and forks onto KV-cache reuse and batching (SGLang co-design
 evidence, 5–6× — [04 §6.7](./research/04-ai-native-languages.md)). Multi-turn `simulate`
@@ -1256,11 +1256,11 @@ def total_amount(lines: list[BankLine]) -> Money !{}:
 def stream_incidents(reports: list[Report]) -> Stream[ExtractedIncident] !{model.invoke}:
     return parallel stream reports map report => extract_incident(report) unordered
 
-scores = par [candidate_score(bank, entry) for entry in ledger if same_currency(bank.amount, entry.amount)]
+scores = parallel [candidate_score(bank, entry) for entry in ledger if same_currency(bank.amount, entry.amount)]
 ```
 
-`parallel` is the explicit form for data-parallel transforms, searches, reductions, and streams.
-`par [...]` is the short comprehension form already used in examples; it is equivalent to
+`parallel` is one contextual construct for data-parallel comprehensions, transforms, searches,
+reductions, and streams. `parallel [...]` is the comprehension form and is equivalent to
 `parallel <iterable> map <lambda>` with ordered merge by default. Lambda expressions use `=>` and
 are typed closures:
 
@@ -2054,7 +2054,7 @@ snapshot format for humans and models**.
 ```sema
 def reconcile(lines: list[BankLine]) -> Report !{model.embed}:
     breakpoint                                     # named anchor; inert unless a session is attached
-    scores = par [score(l) for l in lines]
+    scores = parallel [score(l) for l in lines]
     breakpoint when semantics("the score distribution looks degenerate", scores)
     ...
 ```
@@ -3525,5 +3525,105 @@ memoize/retry/authorize/deprecate); Python's `dec(fn) -> fn` returning a new
 closure (Sema lambdas are single-expression and don't take `*args`, so the
 `(fn, args)` around-advice protocol is the clean fit and needs no closure gymnastics);
 requiring a special decorator type (any function qualifies).
+
+## 5.54 Native agents and durable circuits
+
+SEMA adds exactly two soft keywords for multi-agent programs:
+
+- `agent` declares a typed, bounded model actor. Its authority is derived from
+  the selected model, explicit function-tool list, captured policy meet, and
+  delegated child pool; an author-written effect row is rejected.
+- `circuit` declares durable orchestration. Its body is ordinary SEMA, so calls,
+  assignments, comprehensions, branches, `parallel`, `spawn`, joins, and bounded
+  loops are the graph. There is no second node/edge DSL and no mailbox keyword.
+
+```sema
+agent researcher(brief: ResearchBrief) -> EvidenceBundle by models.researcher:
+    sem "Collect attributable evidence and separate fact from inference"
+    use template research_prompt(brief)
+    use tools [search, fetch, save_artifact]
+    budget model_calls=12, tokens=16_000
+    ensure len(result.sources) >= 1
+
+circuit publish(goal: ResearchGoal) -> Paper !{model.invoke, agent.spawn}:
+    budget agents=16, spawn_depth=3, model_calls=96, tokens=400_000
+    questions = architect(goal)
+    evidence = parallel [researcher(question) for question in questions]
+    task = spawn writer(WriteTask(goal=goal, evidence=evidence))
+    return task.join()?
+```
+
+An agent declaration has function-shaped typed parameters and result, a required
+`by` model binding, one or more role instructions (`sem`/templates/contexts), an
+explicit `use tools [fn, ...]` selection, a bounded model-call budget, and hard
+completion contracts. Calls run the runtime-owned model↔tool loop until the
+declared result decodes and its deterministic contracts pass, or a typed
+budget/stall/decode/policy failure terminates it. At `assure silver` or higher,
+`model_calls` is mandatory. Tool effects remain the effects of ordinary SEMA
+functions and are unioned into the reflected agent row.
+
+`spawn expression` returns an owned `Task[T]`. It is lazy until `await()` or
+`join()`; `join()` returns `Result[T, TaskError]`, `cancel()` prevents pending
+work from starting, and `status()` exposes its lifecycle. Circuit exit cannot
+leave owned children detached. The canonical statuses are `pending`, `running`,
+`awaiting_signal`, `suspended`, `complete`, `failed`, and `cancelled`.
+
+The outermost circuit owns one local durable run under
+`.sema/runs/<run-id>/`: atomic `state.json`, segmented JSONL events,
+content-keyed leaf memos, and content-addressed artifacts. Leaf identity includes
+the circuit symbol, callsite, agent semantic hash, serialized input digest,
+parent path, and dynamic ordinal. Resume reuses completed leaves; an incomplete
+read-only leaf may retry, while an incomplete mutating leaf suspends as
+`NeedsReconciliation`. `sema circuit run|resume|list|show|cancel` controls this
+aggregate. Remote models may execute leaves through capability providers, but
+they never own scheduling or durable state.
+
+Dynamic creation is fail-closed:
+
+```sema
+from std.agents import AgentSpec, AgentEnvelope
+
+spec = orchestrator(issue)
+specialist = Agent.build(spec, under=envelope)?
+finding = (spawn specialist(issue)).join()?
+```
+
+`Agent.build` validates fixed I/O type names, role instruction, model allowlist,
+tool subset, policy meet, completion policy, and sub-budget. It returns a value
+at trust `validated`; it cannot mint a model, tool, effect, policy, child pool,
+or fresh budget. The standard library provides `AgentSpec`, `AgentEnvelope`,
+`AgentPool`, `ArtifactRef`, `WorkUnit`, `CircuitRun`, role presets, orchestration
+patterns, and contract/belief completion helpers.
+
+General staged `Code[T]` admission is implemented by `compile(source)`: the
+resident parser/type/effect checker admits exactly one fully typed declaration,
+rejects wildcard authority, content-hashes the candidate, captures its policy
+meet and lexical scope, and returns at most `validated`. `Code.run` requires an
+active `code.exec(<sandbox>)` authority and re-applies the staged declaration's
+effect row and contracts. The reference interpreter infers `T` from the staged
+declaration; no untyped `eval` path exists.
+
+`Code[Agent[I,O]]` is the stricter case: admission requires
+`under=AgentEnvelope(...)`, validates the model, fixed I/O, literal tool subset,
+and budget, pins the sandbox to `agent-sandbox`, and execution requires both
+`code.exec` and `agent.spawn`. A staged agent cannot widen beyond the envelope.
+This remains distinct from data-only `AgentSpec` admission above.
+
+`parallel [agent(x) for x in xs]` uses bounded isolated child SEMA sessions when the
+agent is static and its derived row is read-only/disjoint. Only serialized input,
+typed output, and usage counters cross the thread boundary; charges merge into
+every enclosing meter/budget. Dynamic agents, local policy scopes, and
+overlapping/unknown mutation rows fall back to serialized execution. A local or
+remote executor can plug in with `@provides("agent.execute")`; the circuit owner
+still owns contracts, policy, budget, journal, and resume. Distributed leases,
+immortal identities, peer mailboxes, dynamic subscriptions, and arbitrary
+peer-to-peer chat networks remain non-goals.
+
+Circuit visualization adds no syntax. The runtime derives fork and merge nodes
+from `parallel`, task edges from `spawn`/`join`, decision nodes from ordinary
+`if`/`match`, and gates from contracts, approvals, and completion policies. The
+neutral observation ABI is specified in RUNTIME §6.7; Cortex and optional
+harness adapters render that same graph rather than teaching SEMA a second graph
+language or introducing display-oriented keywords.
 
 ---

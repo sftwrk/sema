@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::rc::Rc;
 
-use sema_core::ast::FnDef;
+use sema_core::ast::{AgentDecl, CircuitDecl, Expr, FnDef};
 
 use crate::env::Env;
 
@@ -36,7 +36,15 @@ pub enum Value {
     /// Native n-dimensional dense f64 tensor (§5.32): row-major `data` with a
     /// `shape`. Scalars are shape `[]`, vectors `[n]`, matrices `[r, c]`.
     Tensor(Rc<TensorVal>),
-    Task(Rc<Value>),
+    /// Owned, lazy task handle. The captured expression starts on `join`/
+    /// `await`, may be cancelled before start, and records a typed terminal
+    /// result instead of pretending an already-computed value is asynchronous.
+    Task(Rc<TaskVal>),
+    Agent(Rc<AgentVal>),
+    Circuit(Rc<CircuitVal>),
+    /// Runtime-admitted SEMA code. Admission validates structure and effect
+    /// bounds; execution remains explicitly capability-gated.
+    Code(Rc<CodeVal>),
     Prompt(Rc<PromptVal>),
     /// A struct/enum type object (constructor, variant namespace, `.parse`).
     Type(Rc<TypeRef>),
@@ -87,6 +95,71 @@ pub struct FnVal {
     /// the call frame's parent is this env instead of the bare module scope, so
     /// the nested function sees the enclosing locals. `None` for top-level fns.
     pub captured: Option<crate::env::Env>,
+}
+
+pub struct AgentVal {
+    pub decl: Rc<AgentDecl>,
+    pub module: String,
+    /// Explicit delegated pool for a validated dynamic specification.
+    pub dynamic_tools: Vec<Value>,
+    /// Policy meet captured when `Agent.build` admitted the specification.
+    pub policies: Vec<Rc<PolicyVal>>,
+    pub completion: String,
+    pub validated: bool,
+    /// Canonical source/spec identity for durable memo invalidation.
+    pub semantic_source: String,
+}
+
+pub struct CircuitVal {
+    pub decl: Rc<CircuitDecl>,
+    pub module: String,
+}
+
+pub enum CodeEntry {
+    Function(Rc<FnDef>),
+    Agent(Rc<AgentDecl>),
+}
+
+pub struct CodeVal {
+    pub entry: CodeEntry,
+    pub module: String,
+    pub source: String,
+    pub digest: String,
+    pub sandbox: String,
+    pub tools: Vec<Value>,
+    pub policies: Vec<Rc<PolicyVal>>,
+    pub captured: Env,
+}
+
+#[derive(Clone)]
+pub enum TaskState {
+    Pending {
+        expr: Expr,
+        module: String,
+        env: Env,
+    },
+    Running,
+    Complete(Value),
+    Failed(Value),
+    Cancelled,
+}
+
+pub struct TaskVal {
+    pub id: u64,
+    pub spawn_depth: u64,
+    pub state: RefCell<TaskState>,
+}
+
+impl TaskVal {
+    pub fn status(&self) -> &'static str {
+        match &*self.state.borrow() {
+            TaskState::Pending { .. } => "pending",
+            TaskState::Running => "running",
+            TaskState::Complete(_) => "complete",
+            TaskState::Failed(_) => "failed",
+            TaskState::Cancelled => "cancelled",
+        }
+    }
 }
 
 pub struct LambdaVal {
@@ -168,7 +241,10 @@ impl PromptVal {
         // Unknown role names.
         for r in self.roles() {
             if !CANONICAL_ROLES.contains(&r.as_str()) {
-                w.push(format!("unknown role '{r}' (expected one of: {})", CANONICAL_ROLES.join(", ")));
+                w.push(format!(
+                    "unknown role '{r}' (expected one of: {})",
+                    CANONICAL_ROLES.join(", ")
+                ));
             }
         }
         // A `system` block re-opened after other roles is a duplicate/split
@@ -196,7 +272,10 @@ impl PromptVal {
             .filter_map(|r| CANONICAL_ROLES.iter().position(|c| c == r))
             .collect();
         if present.windows(2).any(|p| p[0] > p[1]) {
-            n.push(format!("roles are out of canonical order (got: {})", self.roles().join(" → ")));
+            n.push(format!(
+                "roles are out of canonical order (got: {})",
+                self.roles().join(" → ")
+            ));
         }
         // No user/data content: instructions but no task input.
         if !self.roles().iter().any(|r| r == "user" || r == "data") {
@@ -227,7 +306,12 @@ impl PromptVal {
     /// composition warnings — so a wrong prompt is visible before the model call.
     pub fn debug_view(&self) -> String {
         let mut s = String::from("# Composed prompt\n\n");
-        s.push_str(&format!("roles: {} · lines: {} · ~{} tokens\n\n", self.roles().join(", "), self.lines.len(), self.tokens()));
+        s.push_str(&format!(
+            "roles: {} · lines: {} · ~{} tokens\n\n",
+            self.roles().join(", "),
+            self.lines.len(),
+            self.tokens()
+        ));
         let mut cur = "";
         for (r, t) in &self.lines {
             if r != cur {
@@ -288,10 +372,20 @@ pub struct TensorVal {
 
 impl TensorVal {
     pub fn numel(&self) -> usize {
-        self.shape.iter().product::<usize>().max(if self.shape.is_empty() { 1 } else { 0 })
+        self.shape
+            .iter()
+            .product::<usize>()
+            .max(if self.shape.is_empty() { 1 } else { 0 })
     }
     pub fn shape_str(&self) -> String {
-        format!("[{}]", self.shape.iter().map(|d| d.to_string()).collect::<Vec<_>>().join(", "))
+        format!(
+            "[{}]",
+            self.shape
+                .iter()
+                .map(|d| d.to_string())
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
     }
 }
 
@@ -348,6 +442,9 @@ impl Value {
             Value::Embedding(_) => "Embedding".into(),
             Value::Tensor(_) => "Tensor".into(),
             Value::Task(_) => "Task".into(),
+            Value::Agent(_) => "Agent".into(),
+            Value::Circuit(_) => "CircuitRun".into(),
+            Value::Code(_) => "Code".into(),
             Value::Prompt(_) => "Prompt".into(),
             Value::Type(_) => "type".into(),
             Value::Module(_) => "module".into(),
@@ -388,9 +485,7 @@ impl Value {
 
     pub fn deep_clone(&self) -> Value {
         match self {
-            Value::List(l) => {
-                Value::list(l.borrow().iter().map(|v| v.deep_clone()).collect())
-            }
+            Value::List(l) => Value::list(l.borrow().iter().map(|v| v.deep_clone()).collect()),
             Value::Dict(d) => Value::Dict(Rc::new(RefCell::new(
                 d.borrow()
                     .iter()
@@ -427,7 +522,10 @@ impl Value {
                 a.enum_name == b.enum_name
                     && a.variant == b.variant
                     && a.payload.len() == b.payload.len()
-                    && a.payload.iter().zip(b.payload.iter()).all(|(x, y)| x.eq_val(y))
+                    && a.payload
+                        .iter()
+                        .zip(b.payload.iter())
+                        .all(|(x, y)| x.eq_val(y))
             }
             (Value::List(a), Value::List(b)) => {
                 let (a, b) = (a.borrow(), b.borrow());
@@ -440,7 +538,9 @@ impl Value {
                 a.ty == b.ty && {
                     let (fa, fb) = (a.fields.borrow(), b.fields.borrow());
                     fa.len() == fb.len()
-                        && fa.iter().all(|(k, v)| fb.get(k).map_or(false, |w| v.eq_val(w)))
+                        && fa
+                            .iter()
+                            .all(|(k, v)| fb.get(k).map_or(false, |w| v.eq_val(w)))
                 }
             }
             _ => false,
@@ -500,16 +600,28 @@ impl Value {
             Value::Sim(s) => format!("Sim(score={s:.3})"),
             Value::Embedding(v) => format!("Embedding[{}]", v.len()),
             Value::Tensor(t) => {
-                let nums: Vec<String> = t.data.iter().take(8).map(|x| {
-                    if x.fract() == 0.0 && x.abs() < 1e15 { format!("{x:.0}") } else { format!("{x}") }
-                }).collect();
+                let nums: Vec<String> = t
+                    .data
+                    .iter()
+                    .take(8)
+                    .map(|x| {
+                        if x.fract() == 0.0 && x.abs() < 1e15 {
+                            format!("{x:.0}")
+                        } else {
+                            format!("{x}")
+                        }
+                    })
+                    .collect();
                 let ell = if t.data.len() > 8 { ", …" } else { "" };
                 format!("Tensor{}([{}{}])", t.shape_str(), nums.join(", "), ell)
             }
             Value::Model(m) => format!("model<{}:{}>", m.name, m.role),
             Value::Policy(p) => format!("policy<{}>", p.name),
             Value::Prompt(p) => p.text(),
-            Value::Task(v) => format!("Task({})", v.repr()),
+            Value::Task(v) => format!("Task(id={}, status={})", v.id, v.status()),
+            Value::Agent(v) => format!("agent<{}>", v.decl.callable.name),
+            Value::Circuit(v) => format!("circuit<{}>", v.decl.callable.name),
+            Value::Code(v) => format!("Code<{}:{}>", v.digest, v.sandbox),
             Value::Type(t) => match &**t {
                 TypeRef::Struct(n) | TypeRef::Enum(n) => n.clone(),
             },

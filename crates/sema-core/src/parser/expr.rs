@@ -18,7 +18,10 @@ impl Parser {
         let start = self.span();
         // Python-style `lambda x, y: body` (soft keyword).
         if self.at_ident("lambda")
-            && !matches!(self.peek_at(1), Tok::FatArrow | Tok::Dot | Tok::LParen | Tok::Assign)
+            && !matches!(
+                self.peek_at(1),
+                Tok::FatArrow | Tok::Dot | Tok::LParen | Tok::Assign
+            )
         {
             self.bump(); // 'lambda'
             let mut params = Vec::new();
@@ -42,7 +45,10 @@ impl Parser {
             let body = self.lambda_expr()?;
             return Ok(Expr {
                 span: start.merge(self.prev_span()),
-                kind: ExprKind::Lambda { params, body: Box::new(body) },
+                kind: ExprKind::Lambda {
+                    params,
+                    body: Box::new(body),
+                },
             });
         }
         // `x => body`
@@ -204,7 +210,8 @@ impl Parser {
                 self.bump();
                 self.bump();
                 BinOp::SemOr
-            } else if self.at(&Tok::Tilde) && matches!(self.peek_at(1), Tok::Ident(w) if w == "xor") {
+            } else if self.at(&Tok::Tilde) && matches!(self.peek_at(1), Tok::Ident(w) if w == "xor")
+            {
                 self.bump();
                 self.bump();
                 BinOp::SemXor
@@ -257,7 +264,10 @@ impl Parser {
             let e = self.not_expr()?;
             return Ok(Expr {
                 span: start.merge(e.span),
-                kind: ExprKind::Unary { op, expr: Box::new(e) },
+                kind: ExprKind::Unary {
+                    op,
+                    expr: Box::new(e),
+                },
             });
         }
         self.comparison()
@@ -332,7 +342,11 @@ impl Parser {
                     let span = left.span.merge(self.prev_span());
                     left = Expr {
                         span,
-                        kind: ExprKind::Is { value: Box::new(left), type_name, negated },
+                        kind: ExprKind::Is {
+                            value: Box::new(left),
+                            type_name,
+                            negated,
+                        },
                     };
                     continue;
                 }
@@ -342,9 +356,14 @@ impl Parser {
             let right = self.bitor_expr()?;
             // Chained comparisons `0.0 <= s <= 1.0` desugar to `and`.
             left = match (&left.kind, op) {
-                (ExprKind::Binary { op: prev, right: prev_r, .. }, cur)
-                    if is_cmp(*prev) && is_cmp(cur) =>
-                {
+                (
+                    ExprKind::Binary {
+                        op: prev,
+                        right: prev_r,
+                        ..
+                    },
+                    cur,
+                ) if is_cmp(*prev) && is_cmp(cur) => {
                     let chained = bin(cur, (**prev_r).clone(), right);
                     bin(BinOp::And, left, chained)
                 }
@@ -488,8 +507,7 @@ impl Parser {
                     let args = self.call_args()?;
                     let span = e.span.merge(self.prev_span());
                     // `semantics(...)` gets its own node for α accounting.
-                    let is_semantics =
-                        matches!(&e.kind, ExprKind::Name(n) if n == "semantics");
+                    let is_semantics = matches!(&e.kind, ExprKind::Name(n) if n == "semantics");
                     e = if is_semantics {
                         Expr {
                             span,
@@ -534,7 +552,12 @@ impl Parser {
                         let span = e.span.merge(self.prev_span());
                         e = Expr {
                             span,
-                            kind: ExprKind::Slice { obj: Box::new(e), start: first, stop, step },
+                            kind: ExprKind::Slice {
+                                obj: Box::new(e),
+                                start: first,
+                                stop,
+                                step,
+                            },
                         };
                     } else {
                         let index = match first {
@@ -545,7 +568,10 @@ impl Parser {
                         let span = e.span.merge(self.prev_span());
                         e = Expr {
                             span,
-                            kind: ExprKind::Index { obj: Box::new(e), index },
+                            kind: ExprKind::Index {
+                                obj: Box::new(e),
+                                index,
+                            },
                         };
                     }
                 }
@@ -566,7 +592,10 @@ impl Parser {
                     let span = e.span.merge(self.prev_span());
                     e = Expr {
                         span,
-                        kind: ExprKind::SemIndex { obj: Box::new(e), query: Box::new(query) },
+                        kind: ExprKind::SemIndex {
+                            obj: Box::new(e),
+                            query: Box::new(query),
+                        },
                     };
                 }
                 _ => break,
@@ -655,15 +684,15 @@ impl Parser {
                         self.bump();
                         ExprKind::Lit(Lit::NoneLit)
                     }
-                    "parallel" => return self.parallel_expr(),
-                    "par" if matches!(self.peek_at(1), Tok::LBracket) => {
+                    "parallel" if matches!(self.peek_at(1), Tok::LBracket) => {
                         self.bump();
                         let inner = self.atom()?;
                         return Ok(Expr {
                             span: start.merge(self.prev_span()),
-                            kind: ExprKind::Par(Box::new(inner)),
+                            kind: ExprKind::ParallelComprehension(Box::new(inner)),
                         });
                     }
+                    "parallel" => return self.parallel_expr(),
                     "spawn" if self.spawnable_at(1) => {
                         self.bump();
                         let call = self.postfix_expr()?;
@@ -879,7 +908,9 @@ impl Parser {
         loop {
             if self.eat_ident("by") {
                 by = Some(Box::new(self.postfix_expr()?));
-            } else if self.at_ident("ordered") || self.at_ident("unordered") || self.at_ident("stable")
+            } else if self.at_ident("ordered")
+                || self.at_ident("unordered")
+                || self.at_ident("stable")
             {
                 merge = Some(self.ident("merge mode")?);
             } else if self.eat_ident("limit") {
@@ -969,10 +1000,7 @@ impl Parser {
                         });
                     }
                     let (expr_src, format) = match fmt_split {
-                        Some(k) => (
-                            &raw[expr_start..k],
-                            Some(raw[k + 1..j].to_string()),
-                        ),
+                        Some(k) => (&raw[expr_start..k], Some(raw[k + 1..j].to_string())),
                         None => (&raw[expr_start..j], None),
                     };
                     let expr = parse_embedded_expr(expr_src, span)?;

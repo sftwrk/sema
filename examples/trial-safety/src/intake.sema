@@ -66,9 +66,9 @@ def merge_events(existing: AdverseEvent, incoming: AdverseEvent) -> AdverseEvent
 
 @TrialSafetyOps
 def intake_reports(reports: list[SafetyReport], prior: list[AdverseEvent]) -> list[AdverseEvent] !{model.invoke, model.embed, fs.read, ffi.call}:
-    # par is fail_fast by default (LANGUAGE §5.17): one failed extraction aborts
+    # parallel is fail_fast by default (LANGUAGE §5.17): one failed extraction aborts
     # the batch as a typed ParallelError handled by the supervising scope.
-    extracted = par [extract_adverse_event(report) for report in reports]
+    extracted = parallel [extract_adverse_event(report) for report in reports]
     mut events = prior
     for event in extracted:
         mut merged = false

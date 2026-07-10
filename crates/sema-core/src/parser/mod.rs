@@ -29,13 +29,38 @@ pub fn parse(src: &str) -> Result<Module, ParseError> {
 
 /// Suite constructs recognized at declaration position: `kw [name] <head>:`.
 const SUITE_KWS: &[&str] = &[
-    "policy", "monitor", "worker", "event", "subscriber", "template",
-    "context", "args", "config", "container", "component", "collector",
-    "protocol", "supervise", "service", "scope", "trait",
+    "policy",
+    "monitor",
+    "worker",
+    "event",
+    "subscriber",
+    "template",
+    "context",
+    "args",
+    "config",
+    "container",
+    "component",
+    "collector",
+    "protocol",
+    "supervise",
+    "service",
+    "scope",
+    "trait",
 ];
 
 /// Statement-position directive words that take a `: block` suite.
-const BLOCK_DIRECTIVES: &[&str] = &["on", "role", "heal", "handle", "expose", "inject", "examples", "allow", "deny", "transition"];
+const BLOCK_DIRECTIVES: &[&str] = &[
+    "on",
+    "role",
+    "heal",
+    "handle",
+    "expose",
+    "inject",
+    "examples",
+    "allow",
+    "deny",
+    "transition",
+];
 
 pub(crate) struct Parser {
     toks: Vec<Token>,
@@ -224,9 +249,7 @@ impl Parser {
         word: &str,
     ) -> Result<Decl, ParseError> {
         let kind = match word {
-            "native" | "ported"
-                if matches!(self.peek_at(1), Tok::Kw(Kw::Import)) =>
-            {
+            "native" | "ported" if matches!(self.peek_at(1), Tok::Kw(Kw::Import)) => {
                 self.bump();
                 self.import_decl(pub_, word)?
             }
@@ -235,6 +258,24 @@ impl Parser {
                 let mut def = self.fn_def(decorators, pub_, false, false)?;
                 def.sig_only = false;
                 DeclKind::Def(Box::new(def))
+            }
+            "agent"
+                if matches!(self.peek_at(1), Tok::Ident(_))
+                    && matches!(self.peek_at(2), Tok::LParen | Tok::LBracket) =>
+            {
+                self.bump();
+                DeclKind::Agent(Box::new(AgentDecl {
+                    callable: self.actor_decl(decorators, pub_, "agent")?,
+                }))
+            }
+            "circuit"
+                if matches!(self.peek_at(1), Tok::Ident(_))
+                    && matches!(self.peek_at(2), Tok::LParen | Tok::LBracket) =>
+            {
+                self.bump();
+                DeclKind::Circuit(Box::new(CircuitDecl {
+                    callable: self.actor_decl(decorators, pub_, "circuit")?,
+                }))
             }
             "simulate" => {
                 self.bump();
@@ -286,9 +327,7 @@ impl Parser {
                 self.expect_newline()?;
                 DeclKind::Model { name, args }
             }
-            "policy"
-                if matches!(self.peek_at(1), Tok::Ident(a) if a == "attach") =>
-            {
+            "policy" if matches!(self.peek_at(1), Tok::Ident(a) if a == "attach") => {
                 self.bump();
                 self.bump();
                 let name = self.ident("policy name")?;
@@ -303,9 +342,7 @@ impl Parser {
             // not a generic suite, so supertraits and default methods get real
             // structure. Guarded on a name follow so a bare `trait` identifier
             // used as an expression still parses as a statement.
-            "trait" if matches!(self.peek_at(1), Tok::Ident(_)) => {
-                self.trait_decl(pub_)?
-            }
+            "trait" if matches!(self.peek_at(1), Tok::Ident(_)) => self.trait_decl(pub_)?,
             "equation"
                 if matches!(self.peek_at(1), Tok::Ident(_))
                     && matches!(self.peek_at(2), Tok::LParen) =>
@@ -499,6 +536,57 @@ impl Parser {
             from,
             body,
             sig_only,
+        })
+    }
+
+    /// Function-shaped head shared by the two agentic declaration forms. The
+    /// leading soft keyword has already been consumed. Unlike `def`, both forms
+    /// require a body: an agent body declares behavior/tools/contracts, while a
+    /// circuit body is executable orchestration.
+    fn actor_decl(
+        &mut self,
+        decorators: Vec<Decorator>,
+        pub_: bool,
+        kind: &str,
+    ) -> Result<FnDef, ParseError> {
+        let start = self.span();
+        let name = self.ident(&format!("{kind} name"))?;
+        let type_params = self.type_params()?;
+        self.expect_tok(&Tok::LParen, "'(' after name")?;
+        let params = self.params()?;
+        let ret = if self.eat(&Tok::Arrow) {
+            Some(self.type_()?)
+        } else {
+            None
+        };
+        let effects = if self.eat(&Tok::Bang) {
+            Some(self.effect_row()?)
+        } else {
+            None
+        };
+        let by = if self.eat_ident("by") {
+            Some(self.expr()?)
+        } else {
+            None
+        };
+        self.expect_tok(&Tok::Colon, &format!("':' opening the {kind} body"))?;
+        let body = self.block()?;
+        Ok(FnDef {
+            span: start.merge(self.prev_span()),
+            decorators,
+            pub_,
+            simulate: false,
+            stream: false,
+            mut_: false,
+            name,
+            type_params,
+            params,
+            ret,
+            effects,
+            by,
+            from: None,
+            body,
+            sig_only: false,
         })
     }
 
@@ -712,11 +800,7 @@ impl Parser {
                     params: Vec::new(),
                 }),
                 StmtKind::Expr(Expr {
-                    kind:
-                        ExprKind::Call {
-                            func,
-                            args,
-                        },
+                    kind: ExprKind::Call { func, args },
                     span,
                 }) if matches!(func.kind, ExprKind::Name(_)) => {
                     let name = match func.kind {
@@ -741,7 +825,13 @@ impl Parser {
                 }
                 // A `|`-separated line of bare names (block form written as
                 // `a | b | c` on one indented line) flattens into variants.
-                StmtKind::Expr(Expr { kind: ExprKind::Binary { op: BinOp::BitOr, .. }, .. }) => {
+                StmtKind::Expr(Expr {
+                    kind:
+                        ExprKind::Binary {
+                            op: BinOp::BitOr, ..
+                        },
+                    ..
+                }) => {
                     if let StmtKind::Expr(e) = &s.kind {
                         collect_bitor_names(e, &mut variants);
                     }
@@ -774,7 +864,11 @@ impl Parser {
             kw: "trait".to_string(),
             pub_,
             name,
-            on: if supers.is_empty() { None } else { Some(supers) },
+            on: if supers.is_empty() {
+                None
+            } else {
+                Some(supers)
+            },
             at: None,
             body,
         })))
@@ -1233,8 +1327,7 @@ impl Parser {
 
     fn expect_stmt(&mut self) -> Result<StmtKind, ParseError> {
         // 'expect' already consumed by caller.
-        let head = if matches!(self.peek(), Tok::Ident(_))
-            && matches!(self.peek_at(1), Tok::Assign)
+        let head = if matches!(self.peek(), Tok::Ident(_)) && matches!(self.peek_at(1), Tok::Assign)
         {
             let name = self.ident("binding name")?;
             self.bump(); // '='
@@ -1363,7 +1456,11 @@ impl Parser {
                 };
                 self.expect_tok(&Tok::Colon, "':'")?;
                 let body = self.block()?;
-                return Ok(StmtKind::LoopUntil { cond, max_iters, body });
+                return Ok(StmtKind::LoopUntil {
+                    cond,
+                    max_iters,
+                    body,
+                });
             }
             "equation" if matches!(self.peek_at(1), Tok::Colon) => {
                 self.bump();
@@ -1456,6 +1553,24 @@ impl Parser {
         let mut args = Vec::new();
         let mut kwargs = Vec::new();
         let mut body = None;
+        // Preserve the two-token selector in `use tools [fn, ...]` instead of
+        // letting expression postfix parsing reinterpret it as `tools[...]`.
+        if name == "use" && self.at_ident("tools") && matches!(self.peek_at(1), Tok::LBracket) {
+            let span = self.span();
+            self.bump();
+            args.push(Expr {
+                span,
+                kind: ExprKind::Name("tools".to_string()),
+            });
+            args.push(self.expr()?);
+            self.expect_newline()?;
+            return Ok(StmtKind::Directive {
+                name,
+                args,
+                kwargs,
+                body,
+            });
+        }
         loop {
             match self.peek().clone() {
                 Tok::Newline | Tok::Eof | Tok::Dedent => break,
@@ -1495,10 +1610,7 @@ impl Parser {
                             break;
                         }
                     }
-                    let span = items
-                        .first()
-                        .map(|e| e.span)
-                        .unwrap_or_else(Span::dummy);
+                    let span = items.first().map(|e| e.span).unwrap_or_else(Span::dummy);
                     kwargs.push((
                         "except".to_string(),
                         Expr {
@@ -1841,11 +1953,19 @@ impl Parser {
 /// variants (block-form enum body written on one indented line).
 fn collect_bitor_names(e: &Expr, out: &mut Vec<Variant>) {
     match &e.kind {
-        ExprKind::Binary { op: BinOp::BitOr, left, right } => {
+        ExprKind::Binary {
+            op: BinOp::BitOr,
+            left,
+            right,
+        } => {
             collect_bitor_names(left, out);
             collect_bitor_names(right, out);
         }
-        ExprKind::Name(n) => out.push(Variant { span: e.span, name: n.clone(), params: Vec::new() }),
+        ExprKind::Name(n) => out.push(Variant {
+            span: e.span,
+            name: n.clone(),
+            params: Vec::new(),
+        }),
         _ => {}
     }
 }

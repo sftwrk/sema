@@ -12,6 +12,12 @@ you write is the loop that runs — nothing hidden in a framework.
 This guide builds a small bounded research agent, one piece at a time, from the
 verified [`research-agent`](/reference/examples-api/research-agent/) example.
 
+:::note[Need multiple typed actors?]
+This guide covers one hand-composed reasoning loop. For typed roles, parallel
+fan-out, owned tasks, dynamic specialists, and durable resume, see
+[Native Agents and Durable Circuits](/guides/agents-and-circuits/).
+:::
+
 ## The pieces
 
 | Concern | Construct | Where |

@@ -61,8 +61,8 @@ else c`. It is the concise form default trait methods lean on (§3.9); the state
 
 **Collections.** `list[T]`, `dict[K, V]`, and `set[T]` are built in, homogeneous, and
 value-semantic (§3.8). Literals and comprehensions are Pythonic: `[x for x in xs if p(x)]`,
-`{k: v for ...}`, `{x for ...}`; a comprehension is the sequential base case of the `par`
-form (§5.17) with identical scoping and typing rules. Slices on `list`/`str`/`bytes` use
+`{k: v for ...}`, `{x for ...}`; a comprehension is the sequential base case of the
+`parallel [...]` form (§5.17) with identical scoping and typing rules. Slices on `list`/`str`/`bytes` use
 Python syntax and return copies. Dict keys and set elements require types that are hashable
 with total `==`. Heterogeneous collections remain excluded (Codon divergence list); dynamic
 JSON-shaped data enters through the prelude `JsonValue` sum and leaves it at a typed
@@ -73,7 +73,7 @@ embeddings and replay are order-independent.
 
 **Iteration.** The `Iterable` trait (§3.9) is the single iteration protocol: `iter()`
 returns an `Iterator[T]` whose `next()` returns `Option[T]`. `for x in xs:`, comprehensions,
-`par`, `parallel`, and stream consumption all take `Iterable` operands; `Stream[T]` (§5.25)
+`parallel` and stream consumption both take `Iterable` operands; `Stream[T]` (§5.25)
 implements it with bounded-queue backpressure, so `for incident in stream:` is the
 consumption form. Generator functions (`stream def` bodies with `yield`, §5.25) are the
 lazy-producer surface; D39 resolves the Q10 deferral by making frames affine and pulls

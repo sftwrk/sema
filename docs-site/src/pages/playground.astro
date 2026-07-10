@@ -1,0 +1,261 @@
+---
+import { PLAYGROUND_EXAMPLES } from '../playground/examples';
+import '../styles/playground.css';
+
+const initial = PLAYGROUND_EXAMPLES[0];
+const groupLabels = ['Featured capabilities', 'Neurosymbolic & agents', 'Governance & verification', 'Language core'] as const;
+const groups = groupLabels.map((label) => ({ label, examples: PLAYGROUND_EXAMPLES.filter((example) => example.group === label) }));
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width" />
+    <meta name="description" content="Write and run Cortex SEMA in a governed browser playground." />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <title>Cortex SEMA Playground</title>
+  </head>
+  <body>
+    <header class="ide-topbar">
+      <a class="ide-brand" href="/" aria-label="Return to Cortex SEMA documentation">
+        <span class="ide-brand-mark">~=</span>
+        <strong>Cortex SEMA</strong>
+        <span class="ide-brand-section">Playground</span>
+      </a>
+      <nav aria-label="Playground navigation">
+        <span class="ide-runtime">live runtime</span>
+        <a href="/">Docs</a>
+        <a href="https://github.com/Xpitfire/sema">GitHub</a>
+      </nav>
+    </header>
+
+    <main class="ide-workspace">
+      <aside class="ide-examples" aria-label="Examples">
+        <div class="ide-panel-label"><span>Examples</span><small>{PLAYGROUND_EXAMPLES.length}</small></div>
+        <nav>
+          {groups.map((group) => (
+            <section>
+              <h2><span aria-hidden="true">⌄</span>{group.label}</h2>
+              {group.examples.map((example) => (
+                <button
+                  class:list={['ide-example', { active: example.id === initial.id }]}
+                  type="button"
+                  data-example-id={example.id}
+                  aria-current={example.id === initial.id ? 'true' : undefined}
+                >
+                  <span>{example.title}</span>
+                  <small>{example.concepts}</small>
+                </button>
+              ))}
+            </section>
+          ))}
+        </nav>
+        <div class="ide-examples-note">
+          <span aria-hidden="true">●</span>
+          Examples run with sealed authority.
+        </div>
+      </aside>
+
+      <section class="ide-editor" aria-labelledby="source-title">
+        <header class="ide-panel-bar">
+          <div class="ide-file">
+            <span aria-hidden="true"></span>
+            <strong id="source-title">main.sema</strong>
+            <small>editable</small>
+          </div>
+          <div class="ide-editor-actions">
+            <label class="sr-only" for="mobile-example">Example</label>
+            <select id="mobile-example" data-example-select>
+              {PLAYGROUND_EXAMPLES.map((example) => <option value={example.id}>{example.title}</option>)}
+            </select>
+            <button class="ide-run" type="button" data-run>
+              <svg aria-hidden="true" viewBox="0 0 16 16"><path d="M4.5 3.1v9.8L12 8z"></path></svg>
+              Run
+              <kbd>⌘↵</kbd>
+            </button>
+          </div>
+        </header>
+        <div class="ide-editor-body">
+          <pre class="ide-lines" data-lines aria-hidden="true">1</pre>
+          <div class="ide-code-area" data-code-area>
+            <pre class="ide-highlight" aria-hidden="true"><code data-highlight></code></pre>
+            <label class="sr-only" for="sema-source">Sema source code</label>
+            <textarea id="sema-source" data-source spellcheck="false" autocapitalize="off" autocomplete="off">{initial.source}</textarea>
+          </div>
+        </div>
+        <footer class="ide-source-note" data-summary>{initial.summary}</footer>
+      </section>
+
+      <section class="ide-output" aria-labelledby="output-title">
+        <header class="ide-panel-bar">
+          <strong id="output-title">Output</strong>
+          <div class="ide-output-actions">
+            <span class="ide-status" data-status data-state="ready">ready</span>
+            <button type="button" data-clear>Clear</button>
+          </div>
+        </header>
+        <pre class="ide-console" data-output aria-live="polite">Ready. Write Sema code or choose an example, then press Run.</pre>
+        <section class="ide-sandbox" aria-labelledby="sandbox-title">
+          <header><strong id="sandbox-title">Sandbox</strong><span>sealed</span></header>
+          <dl>
+            <div><dt>Policy</dt><dd>Governed</dd></div>
+            <div><dt>Network</dt><dd>Disabled</dd></div>
+            <div><dt>Time limit</dt><dd>3 seconds</dd></div>
+            <div><dt>Filesystem</dt><dd>Read-only</dd></div>
+          </dl>
+        </section>
+      </section>
+    </main>
+
+    <footer class="ide-statusbar">
+      <span><i data-status-dot></i><span data-global-status>Ready</span></span>
+      <span>SEMA · governed runtime · UTF-8</span>
+    </footer>
+
+    <script>
+      import { createHighlighterCore } from 'shiki/core';
+      import { createJavaScriptRegexEngine } from 'shiki/engine/javascript';
+      import { bundledThemes } from 'shiki/themes';
+      import semaGrammar from '../grammars/sema.tmLanguage.json';
+      import { PLAYGROUND_EXAMPLES } from '../playground/examples';
+
+      const required = <T extends Element>(selector: string) => {
+        const element = document.querySelector<T>(selector);
+        if (!element) throw new Error(`Playground element missing: ${selector}`);
+        return element;
+      };
+      const source = required<HTMLTextAreaElement>('[data-source]');
+      const lines = required<HTMLElement>('[data-lines]');
+      const codeArea = required<HTMLElement>('[data-code-area]');
+      const highlight = required<HTMLElement>('[data-highlight]');
+      const summary = required<HTMLElement>('[data-summary]');
+      const output = required<HTMLElement>('[data-output]');
+      const run = required<HTMLButtonElement>('[data-run]');
+      const clear = required<HTMLButtonElement>('[data-clear]');
+      const status = required<HTMLElement>('[data-status]');
+      const globalStatus = required<HTMLElement>('[data-global-status]');
+      const statusDot = required<HTMLElement>('[data-status-dot]');
+      const select = required<HTMLSelectElement>('[data-example-select]');
+      const exampleButtons = [...document.querySelectorAll<HTMLButtonElement>('[data-example-id]')];
+      const highlighter = createHighlighterCore({
+        themes: [bundledThemes['github-dark']],
+        langs: [{ ...semaGrammar, name: 'sema' }],
+        engine: createJavaScriptRegexEngine(),
+      });
+      let highlightFrame = 0;
+      let highlightVersion = 0;
+
+      const updateLines = () => {
+        const count = source.value.split('\n').length;
+        lines.textContent = Array.from({ length: count }, (_, index) => index + 1).join('\n');
+      };
+      const syncScroll = () => {
+        lines.scrollTop = source.scrollTop;
+        highlight.scrollTop = source.scrollTop;
+        highlight.scrollLeft = source.scrollLeft;
+      };
+      const updateHighlight = async () => {
+        const version = ++highlightVersion;
+        try {
+          const result = (await highlighter).codeToTokens(source.value, { lang: 'sema', theme: 'github-dark' });
+          if (version !== highlightVersion) return;
+          const fragment = document.createDocumentFragment();
+          result.tokens.forEach((line, lineIndex) => {
+            line.forEach((token) => {
+              const span = document.createElement('span');
+              span.textContent = token.content;
+              if (token.color) span.style.color = token.color;
+              const fontStyle = token.fontStyle ?? 0;
+              if (fontStyle & 1) span.style.fontStyle = 'italic';
+              if (fontStyle & 2) span.style.fontWeight = '700';
+              if (fontStyle & 4) span.style.textDecoration = 'underline';
+              fragment.append(span);
+            });
+            if (lineIndex < result.tokens.length - 1) fragment.append('\n');
+          });
+          highlight.replaceChildren(fragment);
+          codeArea.classList.add('highlight-ready');
+          syncScroll();
+        } catch (error) {
+          codeArea.classList.remove('highlight-ready');
+          console.error('Sema syntax highlighting unavailable', error);
+        }
+      };
+      const scheduleHighlight = () => {
+        window.cancelAnimationFrame(highlightFrame);
+        highlightFrame = window.requestAnimationFrame(updateHighlight);
+      };
+      const setStatus = (state: string, label: string, globalLabel = label) => {
+        status.dataset.state = state;
+        status.textContent = label;
+        statusDot.dataset.state = state;
+        globalStatus.textContent = globalLabel;
+      };
+      const setExample = (id: string) => {
+        const example = PLAYGROUND_EXAMPLES.find((item) => item.id === id);
+        if (!example) return;
+        source.value = example.source;
+        summary.textContent = example.summary;
+        select.value = id;
+        exampleButtons.forEach((button) => {
+          const active = button.dataset.exampleId === id;
+          button.classList.toggle('active', active);
+          button.setAttribute('aria-current', String(active));
+        });
+        output.textContent = 'Ready. Press Run to execute this example.';
+        setStatus('ready', 'ready', 'Ready');
+        updateLines();
+        scheduleHighlight();
+      };
+      const execute = async () => {
+        if (run.disabled) return;
+        run.disabled = true;
+        output.textContent = 'Running in the governed Sema sandbox…';
+        setStatus('running', 'running', 'Executing');
+        const controller = new AbortController();
+        const timeout = window.setTimeout(() => controller.abort(), 5000);
+        try {
+          const response = await fetch('/api/playground/run', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ source: source.value }),
+            signal: controller.signal,
+          });
+          const result = await response.json() as { status?: string; output?: string; durationMs?: number; error?: string };
+          output.textContent = result.output ?? result.error ?? `Runner returned HTTP ${response.status}.`;
+          const ok = response.ok && result.status === 'ok';
+          setStatus(ok ? 'ok' : 'error', ok ? `${result.durationMs ?? 0} ms` : result.status ?? 'error', ok ? 'Completed' : 'Failed');
+        } catch (error) {
+          const timedOut = error instanceof DOMException && error.name === 'AbortError';
+          output.textContent = timedOut ? 'The runner did not respond within 5 seconds.' : 'The playground runner is unavailable.';
+          setStatus('error', timedOut ? 'timeout' : 'offline', timedOut ? 'Timed out' : 'Runner offline');
+        } finally {
+          window.clearTimeout(timeout);
+          run.disabled = false;
+        }
+      };
+
+      exampleButtons.forEach((button) => button.addEventListener('click', () => setExample(button.dataset.exampleId ?? '')));
+      select.addEventListener('change', () => setExample(select.value));
+      clear.addEventListener('click', () => {
+        output.textContent = 'Output cleared.';
+        setStatus('ready', 'ready', 'Ready');
+      });
+      source.addEventListener('input', () => {
+        updateLines();
+        scheduleHighlight();
+      });
+      source.addEventListener('scroll', syncScroll);
+      source.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+          event.preventDefault();
+          execute();
+        }
+      });
+      run.addEventListener('click', execute);
+      updateLines();
+      scheduleHighlight();
+    </script>
+  </body>
+</html>

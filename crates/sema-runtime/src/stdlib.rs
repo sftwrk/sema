@@ -10,11 +10,33 @@
 
 /// (module stem, source). The stem is what `from std.<stem> import …` resolves to.
 pub const STDLIB: &[(&str, &str)] = &[
-    ("collections", include_str!("../../../stdlib/sema/collections.sema")),
+    (
+        "collections",
+        include_str!("../../../stdlib/sema/collections.sema"),
+    ),
     ("belief", include_str!("../../../stdlib/sema/belief.sema")),
     ("usage", include_str!("../../../stdlib/sema/usage.sema")),
-    ("provenance", include_str!("../../../stdlib/sema/provenance.sema")),
-    ("agent_loop", include_str!("../../../stdlib/sema/agent_loop.sema")),
-    ("document", include_str!("../../../stdlib/sema/document.sema")),
+    (
+        "provenance",
+        include_str!("../../../stdlib/sema/provenance.sema"),
+    ),
+    (
+        "agent_loop",
+        include_str!("../../../stdlib/sema/agent_loop.sema"),
+    ),
+    (
+        "document",
+        include_str!("../../../stdlib/sema/document.sema"),
+    ),
     ("cache", include_str!("../../../stdlib/sema/cache.sema")),
+    ("agents", include_str!("../../../stdlib/sema/agents.sema")),
+    (
+        "circuits",
+        include_str!("../../../stdlib/sema/circuits.sema"),
+    ),
+    (
+        "completion",
+        include_str!("../../../stdlib/sema/completion.sema"),
+    ),
+    ("web", include_str!("../../../stdlib/sema/web.sema")),
 ];

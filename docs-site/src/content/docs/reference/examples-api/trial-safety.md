@@ -2,7 +2,7 @@
 title: "trial-safety"
 description: "Clinical-trial safety triage — contracts + semantics() guards over sensitive decisions."
 sidebar:
-  order: 21
+  order: 24
 ---
 
 > Clinical-trial safety triage — contracts + semantics() guards over sensitive decisions.
@@ -210,9 +210,9 @@ def merge_events(existing: AdverseEvent, incoming: AdverseEvent) -> AdverseEvent
 
 @TrialSafetyOps
 def intake_reports(reports: list[SafetyReport], prior: list[AdverseEvent]) -> list[AdverseEvent] !{model.invoke, model.embed, fs.read, ffi.call}:
-    # par is fail_fast by default (LANGUAGE §5.17): one failed extraction aborts
+    # parallel is fail_fast by default (LANGUAGE §5.17): one failed extraction aborts
     # the batch as a typed ParallelError handled by the supervising scope.
-    extracted = par [extract_adverse_event(report) for report in reports]
+    extracted = parallel [extract_adverse_event(report) for report in reports]
     mut events = prior
     for event in extracted:
         mut merged = false
@@ -579,7 +579,7 @@ def run_safety_batch(reports: list[SafetyReport], prior: list[AdverseEvent], lab
 | `decision` | `BoardDecision` |  |
 | `rationale` | `str` |  |
 
-# `is_serious`
+# `def is_serious`
 
 ```sema
 def is_serious(event: AdverseEvent) -> bool !{}
@@ -595,7 +595,7 @@ def is_serious(event: AdverseEvent) -> bool !{}
 
 **Effects** `!{}`
 
-# `requires_rapid_review`
+# `def requires_rapid_review`
 
 ```sema
 def requires_rapid_review(event: AdverseEvent) -> bool !{}
@@ -611,7 +611,7 @@ def requires_rapid_review(event: AdverseEvent) -> bool !{}
 
 **Effects** `!{}`
 
-# `same_subject`
+# `def same_subject`
 
 ```sema
 def same_subject(a: SubjectRef, b: SubjectRef) -> bool !{}
@@ -642,7 +642,7 @@ def same_subject(a: SubjectRef, b: SubjectRef) -> bool !{}
 | `extracted_text` | `str` |  |
 | `sha256` | `str` |  |
 
-# `extract_adverse_event`
+# `def extract_adverse_event`
 
 ```sema
 simulate def extract_adverse_event(report: SafetyReport) -> AdverseEvent
@@ -656,7 +656,7 @@ simulate def extract_adverse_event(report: SafetyReport) -> AdverseEvent
 
 **Returns** `AdverseEvent`
 
-# `parse_attachment`
+# `def parse_attachment`
 
 ```sema
 def parse_attachment(path: str, report_id: str) -> ParsedSafetyFile !{fs.read, ffi.call}
@@ -673,7 +673,7 @@ def parse_attachment(path: str, report_id: str) -> ParsedSafetyFile !{fs.read, f
 
 **Effects** `!{fs.read, ffi.call}`
 
-# `possible_duplicate`
+# `def possible_duplicate`
 
 ```sema
 def possible_duplicate(a: AdverseEvent, b: AdverseEvent) -> bool !{model.invoke, model.embed}
@@ -690,7 +690,7 @@ def possible_duplicate(a: AdverseEvent, b: AdverseEvent) -> bool !{model.invoke,
 
 **Effects** `!{model.invoke, model.embed}`
 
-# `merge_events`
+# `def merge_events`
 
 ```sema
 def merge_events(existing: AdverseEvent, incoming: AdverseEvent) -> AdverseEvent !{model.invoke, model.embed}
@@ -707,7 +707,7 @@ def merge_events(existing: AdverseEvent, incoming: AdverseEvent) -> AdverseEvent
 
 **Effects** `!{model.invoke, model.embed}`
 
-# `intake_reports`
+# `def intake_reports`
 
 ```sema
 def intake_reports(reports: list[SafetyReport], prior: list[AdverseEvent]) -> list[AdverseEvent] !{model.invoke, model.embed, fs.read, ffi.call}
@@ -728,7 +728,7 @@ def intake_reports(reports: list[SafetyReport], prior: list[AdverseEvent]) -> li
 
 # `main`
 
-# `fetch_safety_reports`
+# `def fetch_safety_reports`
 
 ```sema
 def fetch_safety_reports(url: str) -> list[SafetyReport] !{net.connect}
@@ -744,7 +744,7 @@ def fetch_safety_reports(url: str) -> list[SafetyReport] !{net.connect}
 
 **Effects** `!{net.connect}`
 
-# `read_events`
+# `def read_events`
 
 ```sema
 def read_events(path: str) -> list[AdverseEvent] !{fs.read}
@@ -760,7 +760,7 @@ def read_events(path: str) -> list[AdverseEvent] !{fs.read}
 
 **Effects** `!{fs.read}`
 
-# `read_labs`
+# `def read_labs`
 
 ```sema
 def read_labs(path: str) -> list[LabObservation] !{fs.read}
@@ -776,7 +776,7 @@ def read_labs(path: str) -> list[LabObservation] !{fs.read}
 
 **Effects** `!{fs.read}`
 
-# `load_trial_inputs`
+# `def load_trial_inputs`
 
 ```sema
 def load_trial_inputs() -> tuple[list[SafetyReport], list[AdverseEvent], list[LabObservation]] !{fs.read, net.connect}
@@ -786,7 +786,7 @@ def load_trial_inputs() -> tuple[list[SafetyReport], list[AdverseEvent], list[La
 
 **Effects** `!{fs.read, net.connect}`
 
-# `main`
+# `def main`
 
 ```sema
 def main() -> None !{fs.read, fs.write, net.connect, ffi.call, model.invoke, model.embed, code.patch, observe.record}
@@ -804,7 +804,7 @@ def main() -> None !{fs.read, fs.write, net.connect, ffi.call, model.invoke, mod
 
 # `policies`
 
-# `redact_phi`
+# `def redact_phi`
 
 ```sema
 def redact_phi(text: str) -> str !{}
@@ -828,7 +828,7 @@ def redact_phi(text: str) -> str !{}
 
 # `review`
 
-# `draft_review_packet`
+# `def draft_review_packet`
 
 ```sema
 simulate def draft_review_packet(event: AdverseEvent, labs: list[LabObservation]) -> ReviewPacket
@@ -843,7 +843,7 @@ simulate def draft_review_packet(event: AdverseEvent, labs: list[LabObservation]
 
 **Returns** `ReviewPacket`
 
-# `deidentify`
+# `def deidentify`
 
 ```sema
 def deidentify(packet: ReviewPacket) -> ReviewPacket !{}
@@ -859,7 +859,7 @@ def deidentify(packet: ReviewPacket) -> ReviewPacket !{}
 
 **Effects** `!{}`
 
-# `prepare_board_packets`
+# `def prepare_board_packets`
 
 ```sema
 def prepare_board_packets(events: list[AdverseEvent], labs: list[LabObservation]) -> list[ReviewPacket] !{model.invoke, model.embed, fs.write}
@@ -876,7 +876,7 @@ def prepare_board_packets(events: list[AdverseEvent], labs: list[LabObservation]
 
 **Effects** `!{model.invoke, model.embed, fs.write}`
 
-# `export_board_decision`
+# `def export_board_decision`
 
 ```sema
 def export_board_decision(packet: ReviewPacket, approval: BoardApproval) -> None !{fs.write, net.connect, model.invoke}
@@ -908,7 +908,7 @@ def export_board_decision(packet: ReviewPacket, approval: BoardApproval) -> None
 | `packets` | `int` |  |
 | `degraded` | `bool` |  |
 
-# `run_safety_batch`
+# `def run_safety_batch`
 
 ```sema
 def run_safety_batch(reports: list[SafetyReport], prior: list[AdverseEvent], labs: list[LabObservation]) -> SafetyRunSummary !{fs.read, fs.write, ffi.call, model.invoke, model.embed, code.patch}

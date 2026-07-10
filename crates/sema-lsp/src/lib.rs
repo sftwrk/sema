@@ -105,7 +105,9 @@ impl Server {
     }
 
     fn publish_diagnostics(&self, uri: &str) {
-        let Some(src) = self.docs.get(uri) else { return };
+        let Some(src) = self.docs.get(uri) else {
+            return;
+        };
         let map = SourceMap::new(src);
         let diagnostics = match parser::parse(src) {
             Ok(_) => Vec::new(),
@@ -148,17 +150,73 @@ impl Server {
 
     fn completion(&self, params: &Value) -> Value {
         const KEYWORDS: &[&str] = &[
-            "def", "struct", "enum", "trait", "impl", "match", "case", "with",
-            "expect", "except", "return", "yield", "if", "elif", "else",
-            "while", "for", "in", "mut", "import", "from", "pass",
-            "require", "ensure", "check", "invariant", "sem", "budget",
-            "simulate", "stream", "policy", "monitor", "supervise", "event",
-            "subscriber", "emit", "template", "model", "assure", "test",
-            "service", "worker", "collector", "container", "component",
-            "provide", "inject", "config", "args", "protocol", "bridge",
-            "parallel", "par", "spawn", "scope", "validate", "semantics",
-            "breakpoint", "operator", "native", "ported", "pub",
-            "loop", "until", "max_iters", "meter",
+            "def",
+            "agent",
+            "circuit",
+            "struct",
+            "enum",
+            "trait",
+            "impl",
+            "match",
+            "case",
+            "with",
+            "expect",
+            "except",
+            "return",
+            "yield",
+            "if",
+            "elif",
+            "else",
+            "while",
+            "for",
+            "in",
+            "mut",
+            "import",
+            "from",
+            "pass",
+            "require",
+            "ensure",
+            "check",
+            "invariant",
+            "sem",
+            "budget",
+            "simulate",
+            "stream",
+            "policy",
+            "monitor",
+            "supervise",
+            "event",
+            "subscriber",
+            "emit",
+            "template",
+            "model",
+            "assure",
+            "test",
+            "service",
+            "worker",
+            "collector",
+            "container",
+            "component",
+            "provide",
+            "inject",
+            "config",
+            "args",
+            "protocol",
+            "bridge",
+            "parallel",
+            "spawn",
+            "scope",
+            "validate",
+            "semantics",
+            "breakpoint",
+            "operator",
+            "native",
+            "ported",
+            "pub",
+            "loop",
+            "until",
+            "max_iters",
+            "meter",
         ];
         let mut items: Vec<Value> = KEYWORDS
             .iter()
@@ -199,17 +257,19 @@ impl Server {
 /// (name, LSP CompletionItemKind) for a declaration.
 fn symbol_of(decl: &Decl) -> Option<(String, u32)> {
     Some(match &decl.kind {
-        DeclKind::Def(d) => (d.name.clone(), 3),           // Function
-        DeclKind::Struct(s) => (s.name.clone(), 22),       // Struct
-        DeclKind::Enum(e) => (e.name.clone(), 13),         // Enum
-        DeclKind::Trait(t) => (t.name.clone(), 8),         // Interface
+        DeclKind::Def(d) => (d.name.clone(), 3), // Function
+        DeclKind::Agent(a) => (a.callable.name.clone(), 3),
+        DeclKind::Circuit(c) => (c.callable.name.clone(), 3),
+        DeclKind::Struct(s) => (s.name.clone(), 22), // Struct
+        DeclKind::Enum(e) => (e.name.clone(), 13),   // Enum
+        DeclKind::Trait(t) => (t.name.clone(), 8),   // Interface
         DeclKind::Model { name, .. } => (name.clone(), 6), // Variable-ish
-        DeclKind::Suite(s) => (s.name.clone(), 7),         // Class-ish
+        DeclKind::Suite(s) => (s.name.clone(), 7),   // Class-ish
         DeclKind::Provide(d) => (d.name.clone(), 3),
         DeclKind::Operator(o) => (format!("operator {}", o.op), 24),
-        DeclKind::Bridge(b) => (b.name.clone(), 9),        // Module
+        DeclKind::Bridge(b) => (b.name.clone(), 9), // Module
         DeclKind::Test { name, .. } => (format!("test {name}"), 3),
-        DeclKind::Equation(eq) => (eq.name.clone(), 3),    // Function
+        DeclKind::Equation(eq) => (eq.name.clone(), 3), // Function
         _ => return None,
     })
 }
@@ -245,6 +305,16 @@ fn hover_text(decl: &Decl) -> Option<String> {
             }
             Some(text)
         }
+        DeclKind::Agent(a) => Some(format!(
+            "```sema\nagent {}({})\n```\n\nTyped bounded model actor; effects are derived from its model and tools.",
+            a.callable.name,
+            a.callable.params.iter().map(|p| p.name.clone()).collect::<Vec<_>>().join(", ")
+        )),
+        DeclKind::Circuit(c) => Some(format!(
+            "```sema\ncircuit {}({})\n```\n\nDurable resumable orchestration.",
+            c.callable.name,
+            c.callable.params.iter().map(|p| p.name.clone()).collect::<Vec<_>>().join(", ")
+        )),
         DeclKind::Struct(s) => {
             let sem = s.items.iter().find_map(|st| match &st.kind {
                 StmtKind::Sem { text, .. } => Some(text.clone()),

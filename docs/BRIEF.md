@@ -25,7 +25,7 @@ The review gate accepts the founder sketch as the baseline, with these evidence-
 | Repetitive policy/bridge syntax | Compact `allow:`, `forbid cap:`, `examples:`, and bridge `expose:` groups desugar to the same canonical AST as repeated declarations | [LANGUAGE.md](./LANGUAGE.md), [SYNTAX.md](./SYNTAX.md) |
 | Config and dependency injection | Native `args`, `config`, `container`, `component`, `provide`, and `inject` declarations replace ad hoc argparse/config plumbing with typed source provenance, validation, lifetimes, and compile-checked wiring | [LANGUAGE.md](./LANGUAGE.md), [SYNTAX.md](./SYNTAX.md) |
 | Pipe-through data collection | Native `collector` declarations and the reserved `|>` tap pipe record typed values for plots, tracing, and experiment tracking while returning the original value unchanged | [LANGUAGE.md](./LANGUAGE.md), [SYNTAX.md](./SYNTAX.md), [GOVERNANCE.md](./GOVERNANCE.md) |
-| Native parallel execution | Explicit `parallel`/`par` collection transforms, searches, reductions, streams, typed `=>` lambdas, and optional `worker` profiles expose safe concurrency without raw thread-pool plumbing | [LANGUAGE.md](./LANGUAGE.md), [SYNTAX.md](./SYNTAX.md), [RUNTIME.md](./RUNTIME.md) |
+| Native parallel execution | Contextual `parallel` comprehensions, transforms, searches, reductions, streams, typed `=>` lambdas, and optional `worker` profiles expose safe concurrency without raw thread-pool plumbing | [LANGUAGE.md](./LANGUAGE.md), [SYNTAX.md](./SYNTAX.md), [RUNTIME.md](./RUNTIME.md) |
 | Hundreds/thousands of always-resident models | Thousands of named model values, backed by few resident bases, adapters, paging, and pinned artifacts | [RUNTIME.md](./RUNTIME.md) |
 | Python/TS feel native | Performance interop is first-class, but guarantee strength degrades at FFI boundaries; generated/untrusted foreign code is isolated | [INTEROP.md](./INTEROP.md), [GOVERNANCE.md](./GOVERNANCE.md) |
 
@@ -58,7 +58,7 @@ The founder's prior work defines the trajectory this language completes:
 - **Compact repeated-rule syntax**: policy and bridge blocks support grouped list forms for authoring density, but formatter/debug tooling sees the same canonical rules as the explicit one-line spelling.
 - **Native config and dependency injection**: command-line args, config files, environment overlays, model sampling settings, object lifetimes, and dependency wiring are typed declarations with provenance and compile-checked injection instead of parameter plumbing or hidden globals.
 - **Native tap collectors**: `collector` declarations and the reserved `|>` tap pipe let values flow into metrics, plotting, tracing, and experiment trackers without changing expression type or control flow.
-- **Native parallelism**: `parallel`, `par`, typed `=>` lambdas, deterministic merge modes, and `worker` profiles make transforms, searches, reductions, and streams structured, bounded, policy-visible, and race-checked.
+- **Native parallelism**: contextual `parallel`, typed `=>` lambdas, deterministic merge modes, and `worker` profiles make comprehensions, transforms, searches, reductions, and streams structured, bounded, policy-visible, and race-checked.
 
 ### 3.2 `semantics` construct
 - Natural-language predicates as first-class guards: `if semantics("…")`, `try/with semantics("…")`-style surface forms produce a typed `SemanticsViolation` failure summand when violated. The surface may be catchable, but the core rule is typed blocking, not advisory exception logging.

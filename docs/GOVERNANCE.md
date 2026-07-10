@@ -655,6 +655,33 @@ Governance without an audit spine is unfalsifiable. Requirements (donors: AION's
 7. **Retention is itself policy-governed** (e.g. a no-PII policy constrains what the trace
    folder may persist) — governance applies to the governance data.
 
+### 11.1 Agent delegation is authority intersection, never inheritance-by-copy
+
+For every dynamic child, effective authority is the meet
+
+`sealed root ∩ circuit policy ∩ parent policy ∩ child envelope ∩ spawn-site grant`.
+
+`Agent.build(spec, under=envelope)` validates data only: fixed I/O names, role
+instruction, model allowlist, tool subset, completion policy, captured policy
+meet, and sub-budget. It returns at most `validated`. Every selected function
+tool comes from the delegated pool and its declared effects are unioned into the
+agent's reflected row; there is no ambient parent toolset and no fresh child
+budget. All child charges accrue to enclosing budgets.
+
+`agent.spawn` maps to Cortex capability `sema.effect.agent.spawn`. The
+`sema-sandbox` posture denies it; `sema-agent` allows it only inside the SEMA
+runtime's explicit agent/depth bounds and sealed root. Cancelling an owned child
+needs no additional grant. General staged code is admitted only as fully typed,
+explicit-effect `Code[T]` at trust `validated`; wildcard rows fail admission.
+Generated executable `Code[Agent[I,O]]` additionally requires an explicit
+`AgentEnvelope`, is pinned to `agent-sandbox`, requires both `code.exec` and
+`agent.spawn`, and may not widen its model, tools, I/O, policies, or budget.
+
+Parallel static agents are isolated only when their derived row is
+read-only/disjoint and no additional local policy scope would be lost at the
+session boundary. Serialized values and usage counters are the only cross-thread
+data. Unknown/mutating rows and dynamic agents serialize under the owner.
+
 ---
 
 ## 12. Guarantee-map slice (governance rows)
@@ -707,6 +734,7 @@ Governance without an audit spine is unfalsifiable. Requirements (donors: AION's
 | G-12 | Meta-policy: `policy.change` danger-floor-denied to governed code; signed snapshots, monotonic anti-rollback, fail-closed staleness; audit log outside all write-roots | Codex `.codex` read-only precedent + Cortex snapshot discipline ([03 §7.8](./research/03-harness-archaeology.md), [08 §8](./research/08-policy-governance.md)) | Self-modifiable governance; fail-open on staleness |
 | G-13 | Typed two-tier verdicts: `Deterministic` may act silently; `statistical(α)` must escalate | Cortex hook-safety + Claude Code `ask` are the same discovery; operationalizes BRIEF §7 ([03 §7.7](./research/03-harness-archaeology.md)) | Uniform verdicts; silent statistical blocking |
 | G-14 | Ship a standard policy prelude; capability-diff (not per-call) prompts; budgets over questions | CaMeL/Willison IAM-burden + approval fatigue are the main utility risks ([08 §5](./research/08-policy-governance.md)) | Bare-metal policy authoring for every user |
+| G-15 | Dynamic agents are admitted only under an explicit envelope; authority is the sealed-root/circuit/parent/envelope/spawn-site meet; all child spend rolls upward | Preserves monotonic confinement through recursive decomposition and makes generated roles data, not capability minting | ambient parent tools; fresh child budgets; model-authored authority |
 
 ---
 

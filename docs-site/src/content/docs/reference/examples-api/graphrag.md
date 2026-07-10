@@ -2,7 +2,7 @@
 title: "graphrag"
 description: "Graph-structured retrieval-augmented generation with semantic operations over a knowledge graph."
 sidebar:
-  order: 13
+  order: 16
 ---
 
 > Graph-structured retrieval-augmented generation with semantic operations over a knowledge graph.
@@ -399,7 +399,7 @@ struct Answer:
 
 # `api`
 
-# `json_ints`
+# `def json_ints`
 
 ```sema
 def json_ints(ids: list[int]) -> str !{}
@@ -415,7 +415,7 @@ def json_ints(ids: list[int]) -> str !{}
 
 **Effects** `!{}`
 
-# `json_floats`
+# `def json_floats`
 
 ```sema
 def json_floats(xs: list[f64]) -> str !{}
@@ -431,7 +431,7 @@ def json_floats(xs: list[f64]) -> str !{}
 
 **Effects** `!{}`
 
-# `json_answer`
+# `def json_answer`
 
 ```sema
 def json_answer(a: Answer) -> str !{}
@@ -447,7 +447,7 @@ def json_answer(a: Answer) -> str !{}
 
 **Effects** `!{}`
 
-# `qparam`
+# `def qparam`
 
 ```sema
 def qparam(query: str, key: str) -> str !{}
@@ -464,7 +464,7 @@ def qparam(query: str, key: str) -> str !{}
 
 **Effects** `!{}`
 
-# `handle`
+# `def handle`
 
 ```sema
 def handle(g: GraphRAG, req: dict) -> str !{}
@@ -485,7 +485,7 @@ def handle(g: GraphRAG, req: dict) -> str !{}
 
 # `embed`
 
-# `embed`
+# `def embed`
 
 ```sema
 def embed(text: str, dim: int) -> list[f64] !{}
@@ -502,7 +502,7 @@ def embed(text: str, dim: int) -> list[f64] !{}
 
 **Effects** `!{}`
 
-# `l2norm`
+# `def l2norm`
 
 ```sema
 def l2norm(v: list[f64]) -> list[f64] !{}
@@ -518,7 +518,7 @@ def l2norm(v: list[f64]) -> list[f64] !{}
 
 **Effects** `!{}`
 
-# `proj_entry`
+# `def proj_entry`
 
 ```sema
 def proj_entry(i: int, j: int, kdim: int) -> f64 !{}
@@ -536,7 +536,7 @@ def proj_entry(i: int, j: int, kdim: int) -> f64 !{}
 
 **Effects** `!{}`
 
-# `build_proj`
+# `def build_proj`
 
 ```sema
 def build_proj(kdim: int, dim: int) -> list[list[f64]] !{}
@@ -553,7 +553,7 @@ def build_proj(kdim: int, dim: int) -> list[list[f64]] !{}
 
 **Effects** `!{}`
 
-# `project_loop`
+# `def project_loop`
 
 ```sema
 def project_loop(v: list[f64], proj: list[list[f64]], kdim: int, dim: int) -> list[f64] !{}
@@ -572,7 +572,7 @@ def project_loop(v: list[f64], proj: list[list[f64]], kdim: int, dim: int) -> li
 
 **Effects** `!{}`
 
-# `project`
+# `def project`
 
 ```sema
 def project(v, proj_t, kdim: int, dim: int) !{}
@@ -589,7 +589,7 @@ def project(v, proj_t, kdim: int, dim: int) !{}
 
 **Effects** `!{}`
 
-# `round6`
+# `def round6`
 
 ```sema
 def round6(x: f64) -> f64 !{}
@@ -609,7 +609,7 @@ def round6(x: f64) -> f64 !{}
 
 # `main`
 
-# `load_corpus`
+# `def load_corpus`
 
 ```sema
 def load_corpus() -> list[str] !{fs.read}
@@ -619,7 +619,7 @@ def load_corpus() -> list[str] !{fs.read}
 
 **Effects** `!{fs.read}`
 
-# `get_index`
+# `def get_index`
 
 ```sema
 def get_index() -> GraphRAG !{fs.read}
@@ -629,7 +629,7 @@ def get_index() -> GraphRAG !{fs.read}
 
 **Effects** `!{fs.read}`
 
-# `api_query`
+# `def api_query`
 
 ```sema
 def api_query(q: str) -> str !{fs.read}
@@ -645,7 +645,7 @@ def api_query(q: str) -> str !{fs.read}
 
 **Effects** `!{fs.read}`
 
-# `api_search`
+# `def api_search`
 
 ```sema
 def api_search(q: str) -> str !{fs.read}
@@ -661,7 +661,7 @@ def api_search(q: str) -> str !{fs.read}
 
 **Effects** `!{fs.read}`
 
-# `main`
+# `def main`
 
 ```sema
 def main() -> None !{fs.read, net.connect, net.listen, observe.record, clock.read, env.read, ui.render}
@@ -675,7 +675,7 @@ def main() -> None !{fs.read, net.connect, net.listen, observe.record, clock.rea
 
 # `similarity`
 
-# `cosine`
+# `def cosine`
 
 ```sema
 def cosine(a: list[f64], b: list[f64]) -> f64 !{}
@@ -692,7 +692,7 @@ def cosine(a: list[f64], b: list[f64]) -> f64 !{}
 
 **Effects** `!{}`
 
-# `rank`
+# `def rank`
 
 ```sema
 def rank(items: list[Scored]) -> list[Scored] !{}
@@ -708,7 +708,7 @@ def rank(items: list[Scored]) -> list[Scored] !{}
 
 **Effects** `!{}`
 
-# `take`
+# `def take`
 
 ```sema
 def take(items: list[Scored], n: int) -> list[Scored] !{}
@@ -741,7 +741,7 @@ def take(items: list[Scored], n: int) -> list[Scored] !{}
 | `dim` | `int` |  |
 | `kdim` | `int` |  |
 
-# `add_unique`
+# `def add_unique`
 
 ```sema
 def add_unique(seen: dict, out: list[int], id: int) -> None !{}
@@ -759,7 +759,7 @@ def add_unique(seen: dict, out: list[int], id: int) -> None !{}
 
 **Effects** `!{}`
 
-# `build_index`
+# `def build_index`
 
 ```sema
 def build_index(lines: list[str], dim: int, kdim: int, kn: int) -> GraphRAG !{}

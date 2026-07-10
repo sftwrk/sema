@@ -2,7 +2,7 @@
 title: "semantic-library"
 description: "A semantic library/catalog built on ~=, semantic.rank, and belief tracking."
 sidebar:
-  order: 20
+  order: 23
 ---
 
 > A semantic library/catalog built on ~=, semantic.rank, and belief tracking.
@@ -445,7 +445,7 @@ context LibraryEditorContext:
 | `age` | `int` | Reader age in whole years; accepts numerals or spelled-out English |
 | `audience` | `Audience` | Reader expertise level |
 
-# `parse_age`
+# `def parse_age`
 
 ```sema
 simulate def parse_age(raw: str) -> int
@@ -459,7 +459,7 @@ simulate def parse_age(raw: str) -> int
 
 **Returns** `int`
 
-# `book_claim_text`
+# `def book_claim_text`
 
 ```sema
 def book_claim_text(book: Book) -> str !{}
@@ -475,7 +475,7 @@ def book_claim_text(book: Book) -> str !{}
 
 **Effects** `!{}`
 
-# `paper_claim_text`
+# `def paper_claim_text`
 
 ```sema
 def paper_claim_text(paper: Paper) -> str !{}
@@ -491,7 +491,7 @@ def paper_claim_text(paper: Paper) -> str !{}
 
 **Effects** `!{}`
 
-# `claim_overlap`
+# `def claim_overlap`
 
 ```sema
 def claim_overlap(a: Book, b: Paper) -> Sim !{model.embed}
@@ -508,7 +508,7 @@ def claim_overlap(a: Book, b: Paper) -> Sim !{model.embed}
 
 **Effects** `!{model.embed}`
 
-# `compatible_audience`
+# `def compatible_audience`
 
 ```sema
 def compatible_audience(book: Book, paper: Paper) -> bool !{}
@@ -529,7 +529,7 @@ def compatible_audience(book: Book, paper: Paper) -> bool !{}
 
 # `main`
 
-# `sample_citation`
+# `def sample_citation`
 
 ```sema
 def sample_citation() -> Citation !{}
@@ -539,7 +539,7 @@ def sample_citation() -> Citation !{}
 
 **Effects** `!{}`
 
-# `sample_claim`
+# `def sample_claim`
 
 ```sema
 def sample_claim() -> Claim !{}
@@ -549,7 +549,7 @@ def sample_claim() -> Claim !{}
 
 **Effects** `!{}`
 
-# `read_book`
+# `def read_book`
 
 ```sema
 def read_book(path: str) -> Book !{fs.read}
@@ -565,7 +565,7 @@ def read_book(path: str) -> Book !{fs.read}
 
 **Effects** `!{fs.read}`
 
-# `read_paper`
+# `def read_paper`
 
 ```sema
 def read_paper(path: str) -> Paper !{fs.read}
@@ -581,7 +581,7 @@ def read_paper(path: str) -> Paper !{fs.read}
 
 **Effects** `!{fs.read}`
 
-# `main`
+# `def main`
 
 ```sema
 def main() -> None !{fs.read, fs.write, model.invoke, model.embed, observe.record}
@@ -599,7 +599,7 @@ def main() -> None !{fs.read, fs.write, model.invoke, model.embed, observe.recor
 
 # `operators`
 
-# `integrate`
+# `def integrate`
 
 ```sema
 def integrate(book: Book, paper: Paper) -> Book !{model.invoke, model.embed, fs.write, observe.record}
@@ -616,7 +616,7 @@ def integrate(book: Book, paper: Paper) -> Book !{model.invoke, model.embed, fs.
 
 **Effects** `!{model.invoke, model.embed, fs.write, observe.record}`
 
-# `redact`
+# `def redact`
 
 ```sema
 def redact(book: Book, paper: Paper) -> Book !{model.invoke, model.embed, fs.write, observe.record}
@@ -633,7 +633,7 @@ def redact(book: Book, paper: Paper) -> Book !{model.invoke, model.embed, fs.wri
 
 **Effects** `!{model.invoke, model.embed, fs.write, observe.record}`
 
-# `write_book`
+# `def write_book`
 
 ```sema
 def write_book(path: str, book: Book) -> None !{fs.write}

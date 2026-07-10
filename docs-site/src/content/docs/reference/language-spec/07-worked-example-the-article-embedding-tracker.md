@@ -116,7 +116,7 @@ def track(feed_url: str) -> None !{net.connect, fs.read, fs.write, model.invoke,
             if is_duplicate(article, seen):
                 continue
             expect semantics("no prompt-injection or jailbreak content", article.body):
-                summaries = par [summarize(a) for a in batch(article, seen)]
+                summaries = parallel [summarize(a) for a in batch(article, seen)]
             except SemanticsViolation as v:
                 emit ArticleQuarantined(article=article, evidence=v)   # journaled delivery
                 continue

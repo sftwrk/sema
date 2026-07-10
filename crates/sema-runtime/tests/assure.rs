@@ -19,7 +19,11 @@ fn passes_valid_tests_and_properties() {
     );
     let r = sema_runtime::run_assure(&root, "silver").unwrap();
     assert!(r.tests.iter().all(|(_, ok, _)| *ok), "tests: {:?}", r.tests);
-    assert!(r.properties.iter().all(|(_, _, cx)| cx.is_none()), "props: {:?}", r.properties);
+    assert!(
+        r.properties.iter().all(|(_, _, cx)| cx.is_none()),
+        "props: {:?}",
+        r.properties
+    );
     assert!(r.pass);
 }
 
@@ -29,7 +33,11 @@ fn falsifies_a_bad_property_with_counterexample() {
         "def buggy(x: int) -> int !{}:\n    ensure buggy(x) >= x\n    return x - 1\n\ndef main() -> None !{}:\n    pass\n",
     );
     let r = sema_runtime::run_assure(&root, "silver").unwrap();
-    let prop = r.properties.iter().find(|(f, _, _)| f == "buggy").expect("property present");
+    let prop = r
+        .properties
+        .iter()
+        .find(|(f, _, _)| f == "buggy")
+        .expect("property present");
     assert!(prop.2.is_some(), "expected a counterexample, got {prop:?}");
     assert!(!r.pass);
 }
@@ -53,5 +61,16 @@ fn mutation_testing_runs_at_gold() {
     let r = sema_runtime::run_assure(&root, "gold").unwrap();
     let (killed, total) = r.mutation.expect("mutation ran at gold");
     assert!(total > 0, "expected mutants");
-    assert!(killed > 0, "expected some mutants killed ({killed}/{total})");
+    assert!(
+        killed > 0,
+        "expected some mutants killed ({killed}/{total})"
+    );
+}
+
+#[test]
+fn silver_accepts_provide_without_an_effect_row() {
+    let root = project(
+        "provide answer() -> int lifetime singleton:\n    return 42\n\ndef main() -> None !{}:\n    pass\n",
+    );
+    assert!(sema_runtime::run_assure(&root, "silver").unwrap().pass);
 }

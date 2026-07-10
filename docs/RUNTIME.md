@@ -432,7 +432,7 @@ projection; internal model keys on symbol IDs + value hashes that join the SMG
    batches (§2.5). Sequential execution is what requires annotation, not parallelism.
 
 Author-visible data parallelism still uses explicit syntax: `parallel` for transforms, searches,
-reductions, and streams; `par [...]` for compact ordered comprehensions; `worker` profiles for
+reductions, streams, and compact ordered `parallel [...]` comprehensions; `worker` profiles for
 lane, batching, queue, merge, deadline, and error knobs. Omitting a profile selects the container's
 runtime default (`workers auto`, bounded queue, deterministic merge). Child tasks inherit the
 parent policy meet, trust labels, container bindings, tap collectors, budget, and cancellation
@@ -704,6 +704,64 @@ The runtime provides the *technical capability* to record and reconstruct; reten
 export, and access control are deployment concerns (§6.5 sinks, §8). Compliance is a
 configuration (`level = "audit"`), not a rewrite.
 
+### 6.7 Durable circuit owner (LANGUAGE §5.54)
+
+One local interpreter owns each outer `circuit` run. It creates
+`.sema/runs/<run-id>/state.json` atomically, appends lifecycle/work records to
+segmented JSONL, stores completed leaf results by content key, and writes every
+completed leaf value to the content-addressed artifact directory. Nested
+circuits share the outer owner; `@provides("agent.execute")` adapters execute
+leaves but never acquire the run lease.
+
+The work aggregate is a recursively graftable tree whose ready frontier follows
+ordinary value dependencies. An agent call is a durable leaf; `spawn` creates an
+owned lazy task with a recorded depth; `join` makes the result dependency
+explicit. Agent and depth counters are charged to the enclosing circuit budget,
+not reset in children. Parent completion is valid only after owned descendants
+are terminal. Repeated decomposition that adds no new semantic key is a stall,
+not progress.
+
+The optimized `parallel [agent(x) for x in xs]` path dispatches dependency-ready,
+read-only/disjoint static leaves to bounded OS threads. Each thread constructs an
+independent child SEMA session from a serialized context packet; the reference
+interpreter's `Rc<Value>` graph is never shared across threads. Typed JSON results
+and usage counters return to the owner, which updates the work frontier, memos,
+artifacts, contracts, and all enclosing budgets. Dynamic agents, local policy
+scopes, and unknown or mutating rows remain serialized.
+
+Leaf identity is the hash of circuit symbol, callsite, agent semantic source,
+serialized inputs, parent path, and dynamic ordinal. A completed memo is replayed
+without another model/tool turn. A started-but-incomplete read-only leaf may be
+retried; one whose derived row contains an external mutation suspends with
+`NeedsReconciliation`. This is the local-first recovery contract behind
+`sema circuit run|resume|list|show|cancel`; distributed leases remain a service
+boundary concern.
+
+#### Circuit observation ABI
+
+The journal is also the single source for live topology views; no viewer owns or
+reconstructs scheduling state independently. The next schema revision extends
+the current lifecycle records with a monotonically ordered, redaction-safe
+projection containing:
+
+- work identity, parent, dependencies, kind (`agent`, `task`, `fork`, `merge`,
+  `decision`, `gate`, or `artifact`), derived title, role, status, and attempt;
+- `parallel` fork membership and merge target, `spawn` ownership, and ordinary
+  value-dependency edges;
+- selected `if`/`match` arm and contract/policy/human/completion gate state,
+  recording predicate and payload digests by default rather than sensitive raw
+  values;
+- budget usage, timing, stall reason, artifact references, and an event cursor
+  that lets a consumer resume without rereading every journal segment.
+
+Fork, merge, decision, and gate nodes are synthesized from ordinary SEMA; they
+are not new declarations. A display title defaults to the agent symbol, its
+`sem` purpose, and the dynamic ordinal, so the core does not gain a `title`
+keyword. `state.json` remains the atomic current snapshot and segmented JSONL
+remains the replay source. Both expose a versioned neutral schema so a terminal,
+Cortex Control, OMP hook, or another harness can render the same run without
+becoming its scheduler.
+
 ---
 
 ## 7. Self-healing loop placement
@@ -908,6 +966,8 @@ sides — surfaced, never hung.
 | RT-13 | Journal = execution semantics; AION eventlog schema v0; public artifact; policy-governed retention + crypto-forgetting | [02 §2.1, §7.3](./research/02-aion-os.md) | logging-as-afterthought, OTel-internal model |
 | RT-14 | Healing = supervision tree + fixed 6-stage pipeline; deterministic gauntlet against a frozen pre-patch oracle; versioned overlays; typed total outcomes; repair budgets | [10 §4.4, §7](./research/10-self-healing-drift.md): self-feedback unreliable; ClearView/Agentless patterns | healing agent, in-place file mutation, model self-acceptance |
 | RT-15 | Target ladder: Linux → macOS dev → Sema-Linux (kernel-adjacent = packaging + privilege) → embedded profile; Sema module compiles to an AION Context App | [02 §7.1](./research/02-aion-os.md); §4.3 cgroup mapping | cloud-first runtime |
+| RT-16 | Native `agent` leaves inside one durable `circuit` owner; ordinary control/value flow is the graph; isolated-session read-only fan-out, content-keyed resume, content-addressed outputs, and conservative mutation reconciliation | LANGUAGE §5.54; centralized ownership contains error amplification while retaining bounded worker fan-out | second graph DSL; shared-`Rc` threads; immortal agents; distributed scheduler in v1 |
+| RT-17 | One versioned circuit observation ABI derives fork/merge/decision/gate topology from ordinary execution and feeds every viewer | The durable owner already has the authoritative dependency graph and journal; projecting it prevents Cortex, OMP, and terminal views from inventing incompatible state | display keywords; a second workflow DSL; viewer-owned scheduling; OMP fork |
 
 ### Where the brief is explicitly corrected
 

@@ -157,8 +157,8 @@ else c`. It is the concise form default trait methods lean on (§3.9); the state
 
 **Collections.** `list[T]`, `dict[K, V]`, and `set[T]` are built in, homogeneous, and
 value-semantic (§3.8). Literals and comprehensions are Pythonic: `[x for x in xs if p(x)]`,
-`{k: v for ...}`, `{x for ...}`; a comprehension is the sequential base case of the `par`
-form (§5.17) with identical scoping and typing rules. Slices on `list`/`str`/`bytes` use
+`{k: v for ...}`, `{x for ...}`; a comprehension is the sequential base case of the
+`parallel [...]` form (§5.17) with identical scoping and typing rules. Slices on `list`/`str`/`bytes` use
 Python syntax and return copies. Dict keys and set elements require types that are hashable
 with total `==`. Heterogeneous collections remain excluded (Codon divergence list); dynamic
 JSON-shaped data enters through the prelude `JsonValue` sum and leaves it at a typed
@@ -169,7 +169,7 @@ embeddings and replay are order-independent.
 
 **Iteration.** The `Iterable` trait (§3.9) is the single iteration protocol: `iter()`
 returns an `Iterator[T]` whose `next()` returns `Option[T]`. `for x in xs:`, comprehensions,
-`par`, `parallel`, and stream consumption all take `Iterable` operands; `Stream[T]` (§5.25)
+`parallel` and stream consumption both take `Iterable` operands; `Stream[T]` (§5.25)
 implements it with bounded-queue backpressure, so `for incident in stream:` is the
 consumption form. Generator functions (`stream def` bodies with `yield`, §5.25) are the
 lazy-producer surface; D39 resolves the Q10 deferral by making frames affine and pulls
@@ -1576,7 +1576,7 @@ scope:                                  # structured nursery: children outlive-s
     c = spawn embed_related(article)
     # scope exit joins all; failures cancel siblings and propagate typed
 
-results = par [summarize(x) for x in feed]      # data-parallel; scheduler batches model calls
+results = parallel [summarize(x) for x in feed] # data-parallel; scheduler batches model calls
 
 protocol Review:                        # session type for a multi-turn generative exchange
     propose:  Draft    -> critique
@@ -1585,7 +1585,7 @@ protocol Review:                        # session type for a multi-turn generati
     accept:   Final    -> end
 ```
 
-**Static semantics.** All concurrency is structured (no orphan tasks); `scope`/`par` bodies
+**Static semantics.** All concurrency is structured (no orphan tasks); `scope`/`parallel` bodies
 compile to independent dataflow branches — parallel by default (BRIEF §4), and the compiler
 maps shared meaning-IR prefixes and forks onto KV-cache reuse and batching (SGLang co-design
 evidence, 5–6× — [04 §6.7](./research/04-ai-native-languages.md)). Multi-turn `simulate`
@@ -2007,11 +2007,11 @@ def total_amount(lines: list[BankLine]) -> Money !{}:
 def stream_incidents(reports: list[Report]) -> Stream[ExtractedIncident] !{model.invoke}:
     return parallel stream reports map report => extract_incident(report) unordered
 
-scores = par [candidate_score(bank, entry) for entry in ledger if same_currency(bank.amount, entry.amount)]
+scores = parallel [candidate_score(bank, entry) for entry in ledger if same_currency(bank.amount, entry.amount)]
 ```
 
-`parallel` is the explicit form for data-parallel transforms, searches, reductions, and streams.
-`par [...]` is the short comprehension form already used in examples; it is equivalent to
+`parallel` is one contextual construct for data-parallel comprehensions, transforms, searches,
+reductions, and streams. `parallel [...]` is the comprehension form and is equivalent to
 `parallel <iterable> map <lambda>` with ordered merge by default. Lambda expressions use `=>` and
 are typed closures:
 
@@ -2805,7 +2805,7 @@ snapshot format for humans and models**.
 ```sema
 def reconcile(lines: list[BankLine]) -> Report !{model.embed}:
     breakpoint                                     # named anchor; inert unless a session is attached
-    scores = par [score(l) for l in lines]
+    scores = parallel [score(l) for l in lines]
     breakpoint when semantics("the score distribution looks degenerate", scores)
     ...
 ```
@@ -4277,6 +4277,106 @@ closure (Sema lambdas are single-expression and don't take `*args`, so the
 `(fn, args)` around-advice protocol is the clean fit and needs no closure gymnastics);
 requiring a special decorator type (any function qualifies).
 
+### 5.54 Native agents and durable circuits
+
+SEMA adds exactly two soft keywords for multi-agent programs:
+
+- `agent` declares a typed, bounded model actor. Its authority is derived from
+  the selected model, explicit function-tool list, captured policy meet, and
+  delegated child pool; an author-written effect row is rejected.
+- `circuit` declares durable orchestration. Its body is ordinary SEMA, so calls,
+  assignments, comprehensions, branches, `parallel`, `spawn`, joins, and bounded
+  loops are the graph. There is no second node/edge DSL and no mailbox keyword.
+
+```sema
+agent researcher(brief: ResearchBrief) -> EvidenceBundle by models.researcher:
+    sem "Collect attributable evidence and separate fact from inference"
+    use template research_prompt(brief)
+    use tools [search, fetch, save_artifact]
+    budget model_calls=12, tokens=16_000
+    ensure len(result.sources) >= 1
+
+circuit publish(goal: ResearchGoal) -> Paper !{model.invoke, agent.spawn}:
+    budget agents=16, spawn_depth=3, model_calls=96, tokens=400_000
+    questions = architect(goal)
+    evidence = parallel [researcher(question) for question in questions]
+    task = spawn writer(WriteTask(goal=goal, evidence=evidence))
+    return task.join()?
+```
+
+An agent declaration has function-shaped typed parameters and result, a required
+`by` model binding, one or more role instructions (`sem`/templates/contexts), an
+explicit `use tools [fn, ...]` selection, a bounded model-call budget, and hard
+completion contracts. Calls run the runtime-owned model↔tool loop until the
+declared result decodes and its deterministic contracts pass, or a typed
+budget/stall/decode/policy failure terminates it. At `assure silver` or higher,
+`model_calls` is mandatory. Tool effects remain the effects of ordinary SEMA
+functions and are unioned into the reflected agent row.
+
+`spawn expression` returns an owned `Task[T]`. It is lazy until `await()` or
+`join()`; `join()` returns `Result[T, TaskError]`, `cancel()` prevents pending
+work from starting, and `status()` exposes its lifecycle. Circuit exit cannot
+leave owned children detached. The canonical statuses are `pending`, `running`,
+`awaiting_signal`, `suspended`, `complete`, `failed`, and `cancelled`.
+
+The outermost circuit owns one local durable run under
+`.sema/runs/<run-id>/`: atomic `state.json`, segmented JSONL events,
+content-keyed leaf memos, and content-addressed artifacts. Leaf identity includes
+the circuit symbol, callsite, agent semantic hash, serialized input digest,
+parent path, and dynamic ordinal. Resume reuses completed leaves; an incomplete
+read-only leaf may retry, while an incomplete mutating leaf suspends as
+`NeedsReconciliation`. `sema circuit run|resume|list|show|cancel` controls this
+aggregate. Remote models may execute leaves through capability providers, but
+they never own scheduling or durable state.
+
+Dynamic creation is fail-closed:
+
+```sema
+from std.agents import AgentSpec, AgentEnvelope
+
+spec = orchestrator(issue)
+specialist = Agent.build(spec, under=envelope)?
+finding = (spawn specialist(issue)).join()?
+```
+
+`Agent.build` validates fixed I/O type names, role instruction, model allowlist,
+tool subset, policy meet, completion policy, and sub-budget. It returns a value
+at trust `validated`; it cannot mint a model, tool, effect, policy, child pool,
+or fresh budget. The standard library provides `AgentSpec`, `AgentEnvelope`,
+`AgentPool`, `ArtifactRef`, `WorkUnit`, `CircuitRun`, role presets, orchestration
+patterns, and contract/belief completion helpers.
+
+General staged `Code[T]` admission is implemented by `compile(source)`: the
+resident parser/type/effect checker admits exactly one fully typed declaration,
+rejects wildcard authority, content-hashes the candidate, captures its policy
+meet and lexical scope, and returns at most `validated`. `Code.run` requires an
+active `code.exec(<sandbox>)` authority and re-applies the staged declaration's
+effect row and contracts. The reference interpreter infers `T` from the staged
+declaration; no untyped `eval` path exists.
+
+`Code[Agent[I,O]]` is the stricter case: admission requires
+`under=AgentEnvelope(...)`, validates the model, fixed I/O, literal tool subset,
+and budget, pins the sandbox to `agent-sandbox`, and execution requires both
+`code.exec` and `agent.spawn`. A staged agent cannot widen beyond the envelope.
+This remains distinct from data-only `AgentSpec` admission above.
+
+`parallel [agent(x) for x in xs]` uses bounded isolated child SEMA sessions when the
+agent is static and its derived row is read-only/disjoint. Only serialized input,
+typed output, and usage counters cross the thread boundary; charges merge into
+every enclosing meter/budget. Dynamic agents, local policy scopes, and
+overlapping/unknown mutation rows fall back to serialized execution. A local or
+remote executor can plug in with `@provides("agent.execute")`; the circuit owner
+still owns contracts, policy, budget, journal, and resume. Distributed leases,
+immortal identities, peer mailboxes, dynamic subscriptions, and arbitrary
+peer-to-peer chat networks remain non-goals.
+
+Circuit visualization adds no syntax. The runtime derives fork and merge nodes
+from `parallel`, task edges from `spawn`/`join`, decision nodes from ordinary
+`if`/`match`, and gates from contracts, approvals, and completion policies. The
+neutral observation ABI is specified in RUNTIME §6.7; Cortex and optional
+harness adapters render that same graph rather than teaching SEMA a second graph
+language or introducing display-oriented keywords.
+
 ---
 
 ## 6. Core grammar sketch (EBNF)
@@ -4289,6 +4389,7 @@ TOOLCHAIN.md D8 — [12 §8](./research/12-syntax-dx.md)). Soft keywords marked 
 ```ebnf
 file            = { statement } ;
 statement       = import_stmt | ported_import | native_import | def | ported_def
+                | agent_decl | circuit_decl
                 | operator_decl | bridge_decl | template_decl | context_decl
                 | args_decl | config_decl | container_decl | component_decl | provide_decl
                 | collector_decl | worker_decl | struct | enum_decl | trait_decl | impl_decl
@@ -4324,6 +4425,12 @@ field_decl      = IDENT ":" type [ "sem" STRING ] [ "where" expr ]
 def             = { decorator } [ "pub"? ] [ "simulate" ] [ "stream"? ] [ "mut"? ]
                   "def" IDENT [ type_params ] "(" [ params ] ")" [ "->" type ] [ "!" effect_row ]
                   [ "by" expr ] ":" block ;
+agent_decl      = { decorator } [ "pub"? ] "agent" IDENT [ type_params ]
+                  "(" [ params ] ")" [ "->" type ] [ "!" effect_row ]
+                  [ "by" expr ] ":" block ;
+circuit_decl    = { decorator } [ "pub"? ] "circuit" IDENT [ type_params ]
+                  "(" [ params ] ")" [ "->" type ] [ "!" effect_row ]
+                  ":" block ;
 params          = param { "," param } ;
 param           = [ "*" | "**" ] IDENT [ ":" type ] [ "=" expr ] ;   (* *args / **kwargs §5.29 *)
 operator_decl   = { decorator } [ "simulate" ] "operator" operator_head
@@ -4342,7 +4449,8 @@ contract_clause = ( "require" | "ensure" | "invariant" ) expr NEWLINE
                 | "budget" kwargs NEWLINE
                 | "repair" kwargs NEWLINE               (* simulate def bodies only, §5.22 *)
                 | "use" ( "template" call_expr | "context" call_expr
-                        | "protocol" qualified_name ) NEWLINE ;
+                        | "protocol" qualified_name
+                        | "tools" "[" [ expr { "," expr } ] "]" ) NEWLINE ;
 
 effect_row      = "{" [ effect { "," effect } ] "}" ;
                   (* "*" is the all-effects wildcard (top); §3.6. An OMITTED row
@@ -4351,7 +4459,7 @@ effect_row      = "{" [ effect { "," effect } ] "}" ;
 effect          = "*"
                 | ("model" | "fs" | "net" | "proc" | "code" | "memory" | "db"
                 | "env" | "config" | "observe" | "event" | "policy" | "package"
-                | "ui" | "human") "." IDENT [ "(" [ args ] ")" ]
+                | "ui" | "human" | "agent") "." IDENT [ "(" [ args ] ")" ]
                 | "clock" | "random" | "ffi.call" ;
 
 match_stmt      = "match" expr ":" NEWLINE INDENT { case_clause } DEDENT ;
@@ -4415,7 +4523,7 @@ config_item     = "source" config_source NEWLINE
 config_field    = IDENT ":" ( config_leaf | config_block ) ;
 config_leaf     = type [ "=" expr ] [ "sem" STRING ] [ "where" expr ] NEWLINE ;
 config_block    = NEWLINE INDENT { config_item } DEDENT ;
-config_source   = ( "yaml" | "json" | "toml" ) expr
+config_source   = ( "yaml" | "json" | "toml" ) expr [ "optional" ]
                 | "env" "prefix" STRING
                 | "cli" expr ;
 
@@ -4453,7 +4561,8 @@ worker_item     = "lane" IDENT NEWLINE
                 | "budget" kwargs NEWLINE ;
 parallel_expr   = "parallel" expr parallel_op lambda_expr [ parallel_opts ]
                 | "parallel" expr "reduce" expr "with" lambda_expr [ parallel_opts ]
-                | "parallel" "stream" expr "map" lambda_expr [ parallel_opts ] ;
+                | "parallel" "stream" expr "map" lambda_expr [ parallel_opts ]
+                | "parallel" list_comp ;
 parallel_op     = "map" | "filter" | "find" | "any" | "all" ;
 parallel_opts   = [ "by" expr ] [ parallel_merge ] [ "limit" expr ]
                   [ "chunk" expr ] [ "on_error" parallel_error ] ;
@@ -4552,7 +4661,6 @@ bridge_meta     = ( "deps" STRING | "link" STRING kwargs | "checksum" STRING
 
 scope_block     = "scope" ":" block ;
 spawn_expr      = "spawn" call_expr ;
-par_expr        = "par" list_comp [ parallel_opts ] ;
 protocol_decl   = "protocol"? IDENT ":" NEWLINE INDENT { proto_transition } DEDENT ;
 proto_transition= IDENT ":" type "->" IDENT { "|" IDENT } NEWLINE ;
 
@@ -4699,7 +4807,7 @@ def track(feed_url: str) -> None !{net.connect, fs.read, fs.write, model.invoke,
             if is_duplicate(article, seen):
                 continue
             expect semantics("no prompt-injection or jailbreak content", article.body):
-                summaries = par [summarize(a) for a in batch(article, seen)]
+                summaries = parallel [summarize(a) for a in batch(article, seen)]
             except SemanticsViolation as v:
                 emit ArticleQuarantined(article=article, evidence=v)   # journaled delivery
                 continue
@@ -4727,6 +4835,7 @@ structurally valid `Summary` (constrained decoding — deterministic) with a gro
 
 | # | Decision | Rationale (evidence) | Rejected alternatives |
 |---|---|---|---|
+| D78 | §5.15 config `source` directives are LIVE (were inert tier-0, "defaults only"): `source yaml/json <path> [optional]` reads+parses a file (new std-only `yaml` value parser mirroring `json`), `source env prefix "P"` overlays P-prefixed env vars (suffix `__`→nested dotted path, single `_` kept), `source cli <list>` overlays `path=value` strings; precedence defaults < file < env < cli, deep-merged onto the declared config tree, then dotted-accessed (`cfg.a.b.c`) + injected (`inject T`). Overlay scalars are type-coerced to the declared field type (lossless int↔float, scalar→str, parsed string→scalar); an incompatible type OR an unknown *file* key is a loud `ConfigValidationError` (env/cli ignore unknowns — shared namespace), a missing required file errors unless `optional`, malformed → `ConfigError`. Source reads run under a synthetic one-effect config-boundary frame (`fs.read`/`env.read` attributed to the config decl, not the injecting caller) while policy+governance still apply; path/prefix exprs eval under the caller row (no effect smuggling). `yaml.decode`/`yaml.parse` also exposed as native ops. | Native typed config with dotted access + Hydra-shaped injection was designed but inert — a program saw only its declared defaults; sema-search (and any config-driven app) needs real file/env config instead of hand-rolled string dot-path readers over `json.decode`. Same "make the flagship surface real" pass as D74–D77. | Keeping sources inert (a silent no-op, §5.9); a full YAML 1.2 parser (config subset only — errors loudly on anchors/aliases/tags/merge/multi-doc/tabs); leaking config-source effects into every `inject` caller's row; silently ignoring unknown file keys or coercing incompatible types (defeats dynamic type safety); a `toml` source reader + full `args`/`option()` CLI parsing (deferred — `toml` errors with a pointer, `source cli` overlays only an explicit list). |
 | D77 | `simulate def` return-schema hints are built structurally from `def.ret`: a struct expands to `{"field": type, …}` and a `list[T]` to `[<element schema>]`, recursively (cycle-detected via a `seen` path set, len-16 backstop), so nested/list returns (`list[Fact]`, `TableSet`) tell the model the exact shape. Complement: in `coerce_to_type` a `list[T]` field ALWAYS decodes to a list (a non-array JSON value → empty list, never a non-iterable). | A flat "respond with JSON of type list" hint let the model guess field names, so real `list[Fact]` extraction validated to zero facts and a `TableSet`'s deeply-nested rows returned empty/non-iterable — the emitted schema must be as deep as the declared type. | A fixed shallow depth cap (truncates legitimate nesting like Table→Row→cells); pushing schema shape into per-app prompt text (the generation seam must be structural, not hand-rolled per call) |
 | D76 | A `@provides(...)` capability provider runs under its OWN declared effect row, not the immediate caller's. `dispatch_provider` pushes the provider's row as the active frame before the call (`call_provider_fn`), so the caller-containment check trivially passes while the provider's own `check_effects` and every per-op check still enforce + journal that row. | A provider is a capability implementation the runtime invokes, so it legitimately holds effects the caller lacks — the documented pattern `@provides("embed") def … !{proc.run}` (or `@provides("generate")` reading env / calling the model) was `Denied` because the internal dispatch inherited the (often empty) caller frame. | Making providers pure/effect-free (defeats the point — they wrap Python/net/ffi); bypassing effect enforcement entirely for providers (loses per-op governance + journaling) |
 | D75 | `http.serve` (§5.34) reads the full request — headers + Content-Length body, across packets — and exposes `{method, path, query, body, headers}` (header names lowercased) to the handler, which returns EITHER a `str` (→ 200 `application/json`) OR a dict `{status?, content_type?, headers?, body?}` for full control of the status line, content type, and extra response headers. Enables real REST parity: `X-API-Key` auth 401s, 400/422 validation, CORS headers, and base64-in-JSON payloads (e.g. a rendered PDF field). | The prior parser read only the GET request line (no body, no headers) and hardcoded `200 OK application/json`, so a `POST` API with auth/validation was impossible; a JSON research API is the motivating app (sema-search). Backward compatible (string return unchanged). | Raw binary response body (base64-in-JSON matches the reference API and `Value` has no bytes type); a full framework router |
@@ -4755,9 +4864,9 @@ structurally valid `Summary` (constrained decoding — deterministic) with a gro
 | D21 | Compact group forms are accepted for repetitive policy rules and bridge exposes, but they desugar to the same canonical AST as repeated one-line declarations | Sema programs will be token-heavy around policies, examples, and membranes; compact blocks reduce noise while preserving local diagnostics, formatter stability, and compiler-visible boundaries | Significant-layout magic across unrelated declarations; hidden bridge aggregation across languages; separate semantics for compact forms |
 | D22 | Configuration, CLI args, and dependency injection are native declarations with typed provenance, lifetimes, and compile-checked graph resolution | ML and governed-agent programs drown in parameter plumbing, config overlays, and runtime service wiring; making these library conventions hides model sampling settings, environment/CLI sources, singleton lifetimes, and authority-bearing constructors from the compiler | Python `argparse` plus globals; string-key DI containers; Spring-style ambient singletons; reading env/config anywhere in application code |
 | D23 | Tap collectors are native: `collector` declares typed aggregation channels and reserved `|>` records the left value while returning it unchanged | Experimentation, plotting, tracing, and MLOps need pervasive capture of scalars, tensors, strings, and objects; if capture is hand-written logging or overloaded pipe magic, it becomes control-flow noise and a source of run-breaking bugs | Overloadable pipe operator; ad hoc logging calls; unbounded in-memory metric lists; plotting libraries monkey-patching values |
-| D24 | Native parallelism uses explicit `parallel`/`par` syntax, typed `=>` lambdas, deterministic merge defaults, and optional `worker` profiles | Data-parallel transforms, searches, reductions, streams, and model batches should be one language construct with effect inference, policy inheritance, cancellation, collector propagation, and compile-time race diagnostics; exposing raw thread-pool plumbing repeats Python's ergonomics and safety failures | Raw threads/futures/async plumbing as the primary surface; GIL-style global lock; unordered-by-default parallel maps; implicit auto-parallelization without a visible marker |
+| D24 | Native parallelism uses one contextual `parallel` syntax, typed `=>` lambdas, deterministic merge defaults, and optional `worker` profiles; `parallel [comprehension]` replaces the redundant `par` alias | Data-parallel comprehensions, transforms, searches, reductions, streams, and model batches should share one language construct with effect inference, policy inheritance, cancellation, collector propagation, and compile-time race diagnostics; a second spelling adds vocabulary without adding semantics | Raw threads/futures/async plumbing as the primary surface; a `par` alias; GIL-style global lock; unordered-by-default parallel maps; implicit auto-parallelization without a visible marker |
 | D25 | Modules and visibility are native: Pythonic `import`/`from...import` against manifest package roots, `pub` per declaration, module-private default; module = attachment unit for assure/policy/monitor budgets (§5.18) | "Public signature", module-level `assure`, GOVERNANCE's policy layering, and verification cache keys all load-bear on a module concept the spec previously left undefined; Sema-to-Sema imports cannot be outsourced to bridges | Python runtime import semantics (`sys.path`, `importlib`); wildcard imports; file-scope visibility; implicit re-export |
-| D26 | `dict[K,V]`/`set[T]`/comprehensions/slicing native and homogeneous; one `Iterable`/`Iterator` protocol for `for`/`par`/`parallel`/`Stream`; dict/set canonical flattening in sorted order (§3.1) | The Pythonic-surface bet guarantees LLMs emit dict literals and comprehensions on day one; collections cannot live across an FFI bridge without losing trust labels, policy meet, and flattening; order-independent flattening is a Sema-specific replay/embedding obligation | Heterogeneous collections (Codon divergence list); library-only collections via bridges; JSON via stringly subscripting instead of typed `JsonValue` boundaries |
+| D26 | `dict[K,V]`/`set[T]`/comprehensions/slicing native and homogeneous; one `Iterable`/`Iterator` protocol for `for`/`parallel`/`Stream`; dict/set canonical flattening in sorted order (§3.1) | The Pythonic-surface bet guarantees LLMs emit dict literals and comprehensions on day one; collections cannot live across an FFI bridge without losing trust labels, policy meet, and flattening; order-independent flattening is a Sema-specific replay/embedding obligation | Heterogeneous collections (Codon divergence list); library-only collections via bridges; JSON via stringly subscripting instead of typed `JsonValue` boundaries |
 | D27 | Methods in `struct`/`enum` bodies; traits with laws-as-contracts, header or `impl` conformance, coherence rules; `Semantic` is a trait, "protocol" exclusively means session types (§3.9) | Trait laws make obligations like reducer associativity `assure`-checkable instead of asserted; FFI adapters and prelude conformance need out-of-line `impl`; the Semantic-vs-`protocol` naming collision was unflagged in-doc | `class` retention; structural duck typing; blanket impls/specialization in v0.1; separate ad hoc mechanisms for iteration/hashing/associativity |
 | D28 | Bindings immutable by default with `mut` opt-in; value semantics for structs/collections; invariant re-check on guarded-field writes; mutation re-labels trust by meet (§3.8) | The trust lattice and contracts sit on the binding model; without stated mutation semantics, label laundering through aliasing and stale-invariant aggregates are unfalsifiable; value semantics is what makes the no-GIL capture rule sound | Pervasive shared mutability (Python semantics); Rust-grade borrow checking (cost unjustified for the target audience); immutable-only purism (hostile to the ML authoring base) |
 | D29 | Events are native: `event` payload declarations, `emit` under an `event.emit` effect, static `subscriber` declarations with bounded queues, journal-integrated exactly-once-per-run delivery; prelude lifecycle events (`Alert`, `HealEvent`, …) use the same construct (§5.19) | The corpus improvised eventing three ways (ambient `alert`/`quarantine` sinks, watcher tasks with manual `cancel`, approval polling); harness programs are event-driven, and pushing eventing through bridges forfeits trust labels, policy meet, replay, and structured cancellation — the four properties Sema exists for; `monitor` must stay statistics-only or its anytime-validity story dies | Callback/listener registration APIs; unbounded or fire-and-forget queues; `monitor` doubling as pub-sub; dynamic runtime `subscribe()` in v0.1 (reserved, Q12); in-core cross-process brokers |

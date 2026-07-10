@@ -41,7 +41,8 @@
         <path d="M18 49 H41"/>
       </g>
     </g>
-    <text x="186" y="112" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="128" font-weight="800" letter-spacing="-5" fill="url(#word)">Sema</text>
+    <text x="186" y="92" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="82" font-weight="800" letter-spacing="-3" fill="url(#word)">Cortex SEMA</text>
+    <text x="190" y="132" font-family="Helvetica Neue, Helvetica, Arial, sans-serif" font-size="25" font-weight="650" letter-spacing="1" fill="#a89fe6">SEMANTIC EXECUTION · MODEL ASSURANCE</text>
   </g>
 
   <!-- tagline -->

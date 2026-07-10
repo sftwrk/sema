@@ -127,6 +127,9 @@ pub struct Interp {
     pub policies: Vec<Rc<PolicyVal>>,
     /// Declared effect rows for the currently executing Sema call stack.
     pub effect_stack: Vec<Vec<String>>,
+    /// Literal scope arguments retained for operations such as
+    /// `code.exec("agent-sandbox")` whose authority is instance-specific.
+    pub effect_scope_stack: Vec<Vec<(String, Vec<String>)>>,
     /// Active semantic-pipeline stack (pre/post processors, §5.30).
     pub pipelines: Vec<SemPipeline>,
     pub di_cache: BTreeMap<String, Value>,
@@ -226,18 +229,26 @@ pub struct Interp {
     pub root_allow_net: bool,
     /// Sealed root grants filesystem writes (drives the L2 sandbox fs rule).
     pub root_allow_fs_write: bool,
+    /// Monotonic id source for owned task handles in this interpreter run.
+    pub next_task_id: u64,
+    /// Active durable owner (nested circuits share the outer run aggregate).
+    pub(crate) circuit_stack: Vec<crate::circuit::CircuitFrame>,
+    /// Dynamic task nesting used to enforce the active circuit's depth bound.
+    pub(crate) current_spawn_depth: u64,
+    /// Work-tree parent for recursive task and agent grafting.
+    pub(crate) current_work_parent: Option<String>,
 }
 
 impl Interp {
     pub fn menv(&self, module: &str) -> Env {
-        self.module_envs
-            .get(module)
-            .cloned()
-            .unwrap_or_default()
+        self.module_envs.get(module).cloned().unwrap_or_default()
     }
 
     pub fn ctx(&self, module: &str) -> Ctx {
-        Ctx { module: module.to_string(), env: self.menv(module) }
+        Ctx {
+            module: module.to_string(),
+            env: self.menv(module),
+        }
     }
 
     /// Render `span` from a module source for error messages.
@@ -260,7 +271,10 @@ impl Interp {
     }
 
     pub fn err_at<T>(&self, ctx: &Ctx, span: Span, kind: &str, msg: &str) -> ExecResult<T> {
-        rt_err(kind, format!("{} [{}]", msg, self.locate(&ctx.module, span)))
+        rt_err(
+            kind,
+            format!("{} [{}]", msg, self.locate(&ctx.module, span)),
+        )
     }
 
     // ------------------------------------------------------------------
@@ -290,9 +304,12 @@ impl Interp {
                 }
                 Ok(Value::list(out))
             }
-            ExprKind::Spread(_) => {
-                self.err_at(ctx, e.span, "SyntaxError", "'...' spread is only valid inside a list, set, or call")
-            }
+            ExprKind::Spread(_) => self.err_at(
+                ctx,
+                e.span,
+                "SyntaxError",
+                "'...' spread is only valid inside a list, set, or call",
+            ),
             ExprKind::SemIndex { obj, query } => {
                 let subject = self.eval(ctx, obj)?;
                 let q = self.eval(ctx, query)?;
@@ -315,7 +332,12 @@ impl Interp {
                 let idx = self.eval(ctx, index)?;
                 self.eval_index(ctx, &base, &idx, e.span)
             }
-            ExprKind::Slice { obj, start, stop, step } => {
+            ExprKind::Slice {
+                obj,
+                start,
+                stop,
+                step,
+            } => {
                 let base = self.eval(ctx, obj)?;
                 let s = match start {
                     Some(x) => Some(self.eval(ctx, x)?),
@@ -336,16 +358,28 @@ impl Interp {
                 let v = self.eval(ctx, expr)?;
                 match op {
                     UnaryOp::Not => Ok(Value::Bool(!v.truthy())),
-                    UnaryOp::SemNot => self.semantic_op(ctx, "logic_not", v, Value::str(""), Vec::new(), e.span),
+                    UnaryOp::SemNot => {
+                        self.semantic_op(ctx, "logic_not", v, Value::str(""), Vec::new(), e.span)
+                    }
                     UnaryOp::BitNot => match v {
                         Value::Int(i) => Ok(Value::Int(!i)),
                         Value::Bool(b) => Ok(Value::Bool(!b)),
-                        other => self.err_at(ctx, e.span, "TypeError", &format!("cannot bitnot {}", other.type_name())),
+                        other => self.err_at(
+                            ctx,
+                            e.span,
+                            "TypeError",
+                            &format!("cannot bitnot {}", other.type_name()),
+                        ),
                     },
                     UnaryOp::Neg => match v {
                         Value::Int(i) => Ok(Value::Int(-i)),
                         Value::Float(f) => Ok(Value::Float(-f)),
-                        other => self.err_at(ctx, e.span, "TypeError", &format!("cannot negate {}", other.type_name())),
+                        other => self.err_at(
+                            ctx,
+                            e.span,
+                            "TypeError",
+                            &format!("cannot negate {}", other.type_name()),
+                        ),
                     },
                 }
             }
@@ -376,7 +410,11 @@ impl Interp {
                 }
             }
             // `value is Type` / `value is not Type` — runtime type/conformance test.
-            ExprKind::Is { value, type_name, negated } => {
+            ExprKind::Is {
+                value,
+                type_name,
+                negated,
+            } => {
                 let v = self.eval(ctx, value)?;
                 let yes = self.value_conforms(&v, type_name);
                 Ok(Value::Bool(if *negated { !yes } else { yes }))
@@ -404,10 +442,19 @@ impl Interp {
                 module: ctx.module.clone(),
                 policies: self.policies.clone(),
             }))),
-            ExprKind::Parallel { iterable, op, init, lambda, .. } => {
-                self.eval_parallel(ctx, iterable, op, init.as_deref(), lambda, e.span)
-            }
-            ExprKind::Par(inner) => {
+            ExprKind::Parallel {
+                iterable,
+                op,
+                init,
+                lambda,
+                ..
+            } => self.eval_parallel(ctx, iterable, op, init.as_deref(), lambda, e.span),
+            ExprKind::ParallelComprehension(inner) => {
+                if let Some(result) =
+                    self.try_isolated_agent_parallel_comprehension(ctx, inner, e.span)
+                {
+                    return result;
+                }
                 // fail_fast sequential execution; errors become ParallelError.
                 match self.eval(ctx, inner) {
                     Ok(v) => Ok(v),
@@ -419,12 +466,53 @@ impl Interp {
                     Err(other) => Err(other),
                 }
             }
-            ExprKind::Comprehension { kind, key, value, pattern, iter, cond } => {
-                self.eval_comprehension(ctx, kind, key, value.as_deref(), pattern, iter, cond.as_deref())
-            }
+            ExprKind::Comprehension {
+                kind,
+                key,
+                value,
+                pattern,
+                iter,
+                cond,
+            } => self.eval_comprehension(
+                ctx,
+                kind,
+                key,
+                value.as_deref(),
+                pattern,
+                iter,
+                cond.as_deref(),
+            ),
             ExprKind::Spawn(inner) => {
-                let v = self.eval(ctx, inner)?;
-                Ok(Value::Task(Rc::new(v)))
+                self.check_effect_op(ctx, e.span, "agent.spawn")?;
+                let spawn_depth = self.current_spawn_depth + 1;
+                if let Some(frame) = self.circuit_stack.last_mut() {
+                    frame
+                        .check_spawn(spawn_depth)
+                        .map_err(|message| Flow::Error(RtError::new("BudgetExceeded", message)))?;
+                }
+                let id = self.next_task_id;
+                self.next_task_id += 1;
+                let task = Rc::new(TaskVal {
+                    id,
+                    spawn_depth,
+                    state: std::cell::RefCell::new(TaskState::Pending {
+                        expr: (**inner).clone(),
+                        module: ctx.module.clone(),
+                        env: ctx.env.clone(),
+                    }),
+                });
+                let parent = self
+                    .current_work_parent
+                    .clone()
+                    .unwrap_or_else(|| "root".to_string());
+                if let Some(frame) = self.circuit_stack.last_mut() {
+                    frame
+                        .register_task(task.clone(), parent)
+                        .map_err(|message| {
+                            Flow::Error(RtError::new("CircuitStoreError", message))
+                        })?;
+                }
+                Ok(Value::Task(task))
             }
             ExprKind::Validate { value, body } => self.eval_validate(ctx, value, body),
             ExprKind::Semantics(args) => {
@@ -510,8 +598,8 @@ impl Interp {
         // functions. Calling `append(xs, x)` used to silently become a no-op
         // stub — a hidden error. Surface it with the method form instead.
         const METHOD_OPS: &[&str] = &[
-            "append", "push", "pop", "insert", "remove", "extend", "keys", "values", "items", "get",
-            "map", "filter", "reduce", "contains", "sort", "reverse", "add", "union",
+            "append", "push", "pop", "insert", "remove", "extend", "keys", "values", "items",
+            "get", "map", "filter", "reduce", "contains", "sort", "reverse", "add", "union",
         ];
         if METHOD_OPS.contains(&name) {
             return self.err_at(
@@ -538,7 +626,14 @@ impl Interp {
         Ok(Value::str(out))
     }
 
-    fn eval_binary(&mut self, ctx: &Ctx, op: BinOp, left: &Expr, right: &Expr, span: Span) -> ExecResult<Value> {
+    fn eval_binary(
+        &mut self,
+        ctx: &Ctx,
+        op: BinOp,
+        left: &Expr,
+        right: &Expr,
+        span: Span,
+    ) -> ExecResult<Value> {
         // Short-circuit boolean ops first.
         match op {
             BinOp::And => {
@@ -564,7 +659,14 @@ impl Interp {
         self.binary_values(ctx, op, l, r, span)
     }
 
-    pub fn binary_values(&mut self, ctx: &Ctx, op: BinOp, l: Value, r: Value, span: Span) -> ExecResult<Value> {
+    pub fn binary_values(
+        &mut self,
+        ctx: &Ctx,
+        op: BinOp,
+        l: Value,
+        r: Value,
+        span: Span,
+    ) -> ExecResult<Value> {
         use BinOp::*;
         // Native tensor arithmetic with dimension safety (§5.32) takes priority
         // when either operand is a tensor.
@@ -617,7 +719,12 @@ impl Interp {
                     };
                     return Ok(Value::Bool(res));
                 }
-                return self.err_at(ctx, span, "TypeError", &format!("cannot compare {} and {}", l.type_name(), r.type_name()));
+                return self.err_at(
+                    ctx,
+                    span,
+                    "TypeError",
+                    &format!("cannot compare {} and {}", l.type_name(), r.type_name()),
+                );
             }
             _ => {}
         }
@@ -627,10 +734,9 @@ impl Interp {
         if let (Value::Struct(ls), op_str) = (&l, op_symbol(op)) {
             if !op_str.is_empty() {
                 let rt = r.type_name();
-                let hit = self
-                    .operators
-                    .iter()
-                    .position(|o| o.decl.op == op_str && o.left == ls.ty && type_name_matches(&o.right, &rt));
+                let hit = self.operators.iter().position(|o| {
+                    o.decl.op == op_str && o.left == ls.ty && type_name_matches(&o.right, &rt)
+                });
                 if let Some(idx) = hit {
                     return self.call_operator(idx, l.clone(), r.clone());
                 }
@@ -650,7 +756,12 @@ impl Interp {
             },
             (Mul, Value::Int(a), Value::Int(b)) => match a.checked_mul(*b) {
                 Some(v) => Ok(Value::Int(v)),
-                None => self.err_at(ctx, span, "OverflowError", "integer multiplication overflow"),
+                None => self.err_at(
+                    ctx,
+                    span,
+                    "OverflowError",
+                    "integer multiplication overflow",
+                ),
             },
             (Mod, Value::Int(a), Value::Int(b)) => {
                 if *b == 0 {
@@ -659,7 +770,11 @@ impl Interp {
                     // Python-style floored modulo: the result takes the sign of
                     // the divisor (`-7 % 3 == 2`), not the C/Rust remainder.
                     let r = a % b;
-                    let r = if r != 0 && (r < 0) != (*b < 0) { r + b } else { r };
+                    let r = if r != 0 && (r < 0) != (*b < 0) {
+                        r + b
+                    } else {
+                        r
+                    };
                     Ok(Value::Int(r))
                 }
             }
@@ -668,7 +783,12 @@ impl Interp {
             (Pow, Value::Int(a), Value::Int(b)) if *b >= 0 => {
                 match u32::try_from(*b).ok().and_then(|e| a.checked_pow(e)) {
                     Some(v) => Ok(Value::Int(v)),
-                    None => self.err_at(ctx, span, "OverflowError", "integer exponentiation overflow"),
+                    None => self.err_at(
+                        ctx,
+                        span,
+                        "OverflowError",
+                        "integer exponentiation overflow",
+                    ),
                 }
             }
             (Pow, _, _) => match (l.as_f64(), r.as_f64()) {
@@ -729,7 +849,11 @@ impl Interp {
                     ctx,
                     span,
                     "TypeError",
-                    &format!("unsupported operands for {op:?}: {} and {}", l.type_name(), r.type_name()),
+                    &format!(
+                        "unsupported operands for {op:?}: {} and {}",
+                        l.type_name(),
+                        r.type_name()
+                    ),
                 ),
             },
             (BitOr | BitXor | BitAnd, Value::Int(a), Value::Int(b)) => Ok(Value::Int(match op {
@@ -740,19 +864,29 @@ impl Interp {
             // Shifts guard the shift amount (0..64): a negative or too-large shift
             // raises rather than panicking (debug) / masking silently (release).
             (Shl | Shr, Value::Int(a), Value::Int(b)) => {
-                let shifted = u32::try_from(*b)
-                    .ok()
-                    .and_then(|s| if matches!(op, Shl) { a.checked_shl(s) } else { a.checked_shr(s) });
+                let shifted = u32::try_from(*b).ok().and_then(|s| {
+                    if matches!(op, Shl) {
+                        a.checked_shl(s)
+                    } else {
+                        a.checked_shr(s)
+                    }
+                });
                 match shifted {
                     Some(v) => Ok(Value::Int(v)),
-                    None => self.err_at(ctx, span, "ValueError", "shift amount out of range (0..64)"),
+                    None => {
+                        self.err_at(ctx, span, "ValueError", "shift amount out of range (0..64)")
+                    }
                 }
             }
             _ => self.err_at(
                 ctx,
                 span,
                 "TypeError",
-                &format!("unsupported operands for {op:?}: {} and {}", l.type_name(), r.type_name()),
+                &format!(
+                    "unsupported operands for {op:?}: {} and {}",
+                    l.type_name(),
+                    r.type_name()
+                ),
             ),
         }
     }
@@ -771,7 +905,10 @@ impl Interp {
         m.insert("total_tokens".to_string(), Value::Int(0));
         m.insert("total_calls".to_string(), Value::Int(0));
         m.insert("cost".to_string(), Value::Float(0.0));
-        Rc::new(StructVal { ty: "Usage".to_string(), fields: std::cell::RefCell::new(m) })
+        Rc::new(StructVal {
+            ty: "Usage".to_string(),
+            fields: std::cell::RefCell::new(m),
+        })
     }
 
     /// Attribute one model call's usage to every active meter and budget frame
@@ -784,18 +921,28 @@ impl Interp {
         }
         let p = prompt.split_whitespace().count() as i64;
         let c = output.split_whitespace().count() as i64;
-        let rate = self.config.values.get("pricing.per_token").and_then(|v| v.parse::<f64>().ok()).unwrap_or(1e-6);
+        let rate = self
+            .config
+            .values
+            .get("pricing.per_token")
+            .and_then(|v| v.parse::<f64>().ok())
+            .unwrap_or(1e-6);
         let bump = |acc: &Rc<StructVal>| {
             let mut f = acc.fields.borrow_mut();
             let add_int = |f: &mut BTreeMap<String, Value>, k: &str, d: i64| {
-                let cur = f.get(k).and_then(|v| v.as_f64()).map(|x| x as i64).unwrap_or(0);
+                let cur = f
+                    .get(k)
+                    .and_then(|v| v.as_f64())
+                    .map(|x| x as i64)
+                    .unwrap_or(0);
                 f.insert(k.to_string(), Value::Int(cur + d));
             };
             add_int(&mut f, "prompt_tokens", p);
             add_int(&mut f, "completion_tokens", c);
             add_int(&mut f, "total_tokens", p + c);
             add_int(&mut f, "total_calls", 1);
-            let cost = f.get("cost").and_then(|v| v.as_f64()).unwrap_or(0.0) + (p + c) as f64 * rate;
+            let cost =
+                f.get("cost").and_then(|v| v.as_f64()).unwrap_or(0.0) + (p + c) as f64 * rate;
             f.insert("cost".to_string(), Value::Float(cost));
         };
         for acc in &self.meter_stack {
@@ -806,18 +953,57 @@ impl Interp {
         }
     }
 
+    /// Merge usage reported by an isolated child session into every enclosing
+    /// meter and circuit budget without sharing the child's Rc value graph.
+    pub(crate) fn charge_isolated_usage(&self, calls: i64, tokens: i64) {
+        let rate = self
+            .config
+            .values
+            .get("pricing.per_token")
+            .and_then(|value| value.parse::<f64>().ok())
+            .unwrap_or(1e-6);
+        let bump = |acc: &Rc<StructVal>| {
+            let mut fields = acc.fields.borrow_mut();
+            for (name, delta) in [
+                ("prompt_tokens", tokens),
+                ("total_tokens", tokens),
+                ("total_calls", calls),
+            ] {
+                let current = fields.get(name).and_then(Value::as_f64).unwrap_or(0.0) as i64;
+                fields.insert(name.to_string(), Value::Int(current + delta));
+            }
+            let cost =
+                fields.get("cost").and_then(Value::as_f64).unwrap_or(0.0) + tokens as f64 * rate;
+            fields.insert("cost".to_string(), Value::Float(cost));
+        };
+        for acc in &self.meter_stack {
+            bump(acc);
+        }
+        for budget in &self.budget_stack {
+            bump(&budget.acc);
+        }
+    }
+
     /// If any active budget frame is over its cap, a human-readable reason.
     pub(crate) fn budget_exceeded(&self) -> Option<String> {
         for bf in &self.budget_stack {
             let f = bf.acc.fields.borrow();
             if let Some(cap) = bf.cap_tokens {
-                let spent = f.get("total_tokens").and_then(|v| v.as_f64()).map(|x| x as i64).unwrap_or(0);
+                let spent = f
+                    .get("total_tokens")
+                    .and_then(|v| v.as_f64())
+                    .map(|x| x as i64)
+                    .unwrap_or(0);
                 if spent > cap {
                     return Some(format!("token budget exceeded: {spent} > {cap}"));
                 }
             }
             if let Some(cap) = bf.cap_calls {
-                let spent = f.get("total_calls").and_then(|v| v.as_f64()).map(|x| x as i64).unwrap_or(0);
+                let spent = f
+                    .get("total_calls")
+                    .and_then(|v| v.as_f64())
+                    .map(|x| x as i64)
+                    .unwrap_or(0);
                 if spent > cap {
                     return Some(format!("call budget exceeded: {spent} > {cap}"));
                 }
@@ -826,13 +1012,23 @@ impl Interp {
         None
     }
 
-    pub(crate) fn agent_generate(&mut self, prompt: &str, max_tokens: usize, mock: impl FnOnce() -> String) -> String {
+    pub(crate) fn agent_generate(
+        &mut self,
+        prompt: &str,
+        max_tokens: usize,
+        mock: impl FnOnce() -> String,
+    ) -> String {
         let out = self.agent_generate_inner(prompt, max_tokens, mock);
         self.record_model_usage(prompt, &out);
         // A model call is an AI-assisted decision point — journal which model,
         // the request size, and a bounded preview so the outcome is
         // reconstructable post-hoc (EU AI Act Art. 12; §6.5).
-        let model = self.config.models.get("generate").cloned().unwrap_or_else(|| "builtin-mock".into());
+        let model = self
+            .config
+            .models
+            .get("generate")
+            .cloned()
+            .unwrap_or_else(|| "builtin-mock".into());
         self.journal.decision(
             "model.invoke",
             &[
@@ -874,9 +1070,18 @@ impl Interp {
     /// own running code. A currently-executing call finishes on its old body; the
     /// next call resolves the new one (Erlang-style hot code swap). Returns the
     /// names installed. The caller owns the capability gate (`live_patch_enabled`).
-    pub(crate) fn install_patch_source(&mut self, module: &str, source: &str) -> Result<Vec<String>, String> {
-        let parsed = sema_core::parser::parse(source).map_err(|e| format!("patch parse error: {}", e.message))?;
-        let env = self.module_envs.get(module).cloned().ok_or_else(|| format!("no live module '{module}'"))?;
+    pub(crate) fn install_patch_source(
+        &mut self,
+        module: &str,
+        source: &str,
+    ) -> Result<Vec<String>, String> {
+        let parsed = sema_core::parser::parse(source)
+            .map_err(|e| format!("patch parse error: {}", e.message))?;
+        let env = self
+            .module_envs
+            .get(module)
+            .cloned()
+            .ok_or_else(|| format!("no live module '{module}'"))?;
         let mut names = Vec::new();
         for decl in &parsed.decls {
             match &decl.kind {
@@ -924,7 +1129,12 @@ impl Interp {
 
     /// Install a patch into the running program and, in `persistent` mode, write
     /// it to the durable ledger (survives restarts). Returns the count installed.
-    pub(crate) fn apply_live_patch(&mut self, module: &str, source: &str, reason: &str) -> Result<i64, String> {
+    pub(crate) fn apply_live_patch(
+        &mut self,
+        module: &str,
+        source: &str,
+        reason: &str,
+    ) -> Result<i64, String> {
         let names = self.install_patch_source(module, source)?;
         if !names.is_empty() && self.persist_enabled() {
             self.persist_patch(module, &names, source, reason);
@@ -932,13 +1142,31 @@ impl Interp {
         Ok(names.len() as i64)
     }
 
-    fn agent_generate_inner(&mut self, prompt: &str, max_tokens: usize, mock: impl FnOnce() -> String) -> String {
+    fn agent_generate_inner(
+        &mut self,
+        prompt: &str,
+        max_tokens: usize,
+        mock: impl FnOnce() -> String,
+    ) -> String {
         // A user-registered Sema provider wins (§5.52).
-        if let Some(t) = self.provider_text("generate", vec![Value::str(prompt), Value::Int(max_tokens as i64)]) {
+        if let Some(t) = self.provider_text(
+            "generate",
+            vec![Value::str(prompt), Value::Int(max_tokens as i64)],
+        ) {
             return t;
         }
-        let gguf = self.config.models.get("generate").cloned().unwrap_or_default();
-        let tokenizer = self.config.models.get("tokenizer").cloned().unwrap_or_default();
+        let gguf = self
+            .config
+            .models
+            .get("generate")
+            .cloned()
+            .unwrap_or_default();
+        let tokenizer = self
+            .config
+            .models
+            .get("tokenizer")
+            .cloned()
+            .unwrap_or_default();
         // Only attempt the real model if the config points at real files.
         let real_ready = !gguf.is_empty()
             && !tokenizer.is_empty()
@@ -958,9 +1186,25 @@ impl Interp {
     /// receives each decoded piece live so callers can show partial output. The
     /// real model streams token-by-token; the mock fallback streams word-by-word
     /// so behaviour is demonstrable + deterministic without a model.
-    pub(crate) fn agent_generate_stream(&mut self, prompt: &str, max_tokens: usize, mock: impl FnOnce() -> String, mut on_token: impl FnMut(&str)) -> String {
-        let gguf = self.config.models.get("generate").cloned().unwrap_or_default();
-        let tokenizer = self.config.models.get("tokenizer").cloned().unwrap_or_default();
+    pub(crate) fn agent_generate_stream(
+        &mut self,
+        prompt: &str,
+        max_tokens: usize,
+        mock: impl FnOnce() -> String,
+        mut on_token: impl FnMut(&str),
+    ) -> String {
+        let gguf = self
+            .config
+            .models
+            .get("generate")
+            .cloned()
+            .unwrap_or_default();
+        let tokenizer = self
+            .config
+            .models
+            .get("tokenizer")
+            .cloned()
+            .unwrap_or_default();
         let real_ready = !gguf.is_empty()
             && !tokenizer.is_empty()
             && self.root.join(&gguf).exists()
@@ -968,7 +1212,10 @@ impl Interp {
         if real_ready {
             let g = self.root.join(&gguf).to_string_lossy().to_string();
             let t = self.root.join(&tokenizer).to_string_lossy().to_string();
-            if let Some(out) = self.real.generate_stream(&g, &t, prompt, max_tokens, &mut on_token) {
+            if let Some(out) = self
+                .real
+                .generate_stream(&g, &t, prompt, max_tokens, &mut on_token)
+            {
                 return out;
             }
         }
@@ -1006,7 +1253,12 @@ impl Interp {
         if let Some(t) = self.provider_text("caption", vec![Value::str(image_path)]) {
             return Some(t);
         }
-        let id = self.config.models.get("vision").cloned().unwrap_or_default();
+        let id = self
+            .config
+            .models
+            .get("vision")
+            .cloned()
+            .unwrap_or_default();
         if id.contains('/') {
             let p = self.root.join(image_path).to_string_lossy().to_string();
             return self.real.caption(&id, &p);
@@ -1031,7 +1283,9 @@ impl Interp {
     /// The VQA seam (§5.43): answer a question about an image natively with candle
     /// moondream when `[models] vqa` is an HF repo id + the real-model feature.
     pub(crate) fn vqa_seam(&mut self, image_path: &str, question: &str) -> Option<String> {
-        if let Some(t) = self.provider_text("vqa", vec![Value::str(image_path), Value::str(question)]) {
+        if let Some(t) =
+            self.provider_text("vqa", vec![Value::str(image_path), Value::str(question)])
+        {
             return Some(t);
         }
         let id = self.config.models.get("vqa").cloned().unwrap_or_default();
@@ -1061,7 +1315,11 @@ impl Interp {
     /// Streaming STT seam (§5.25): emit each 30 s window's transcript via
     /// `on_segment` as it decodes. Returns the full transcript, or None if no STT
     /// model is configured.
-    pub(crate) fn transcribe_stream_seam(&mut self, wav_path: &str, on_segment: impl FnMut(&str)) -> Option<String> {
+    pub(crate) fn transcribe_stream_seam(
+        &mut self,
+        wav_path: &str,
+        on_segment: impl FnMut(&str),
+    ) -> Option<String> {
         let id = self.config.models.get("stt").cloned().unwrap_or_default();
         if id.contains('/') || id.contains("whisper") {
             let p = self.root.join(wav_path).to_string_lossy().to_string();
@@ -1074,12 +1332,26 @@ impl Interp {
     /// printed to stderr — so nothing is ever silently swallowed. In strict mode
     /// it becomes a hard error instead, for debugging (§5.40). Returns Ok(()) in
     /// lenient mode (caller then applies its safe fallback), Err in strict mode.
-    pub(crate) fn degrade(&mut self, ctx: &Ctx, span: Span, kind: &str, msg: &str) -> ExecResult<()> {
+    pub(crate) fn degrade(
+        &mut self,
+        ctx: &Ctx,
+        span: Span,
+        kind: &str,
+        msg: &str,
+    ) -> ExecResult<()> {
         // A degrade-and-recover is a governed decision: the system chose to
         // continue in a reduced mode rather than fail (Art. 12 traceability).
-        self.journal.decision("degrade", &[("kind", kind.to_string()), ("detail", msg.to_string())]);
+        self.journal.decision(
+            "degrade",
+            &[("kind", kind.to_string()), ("detail", msg.to_string())],
+        );
         if self.strict {
-            return self.err_at(ctx, span, "StrictDegrade", &format!("{kind}: {msg} (SEMA_STRICT)"));
+            return self.err_at(
+                ctx,
+                span,
+                "StrictDegrade",
+                &format!("{kind}: {msg} (SEMA_STRICT)"),
+            );
         }
         eprintln!("[sema:warn] {kind}: {msg} (recovered; set SEMA_STRICT=1 to fail hard)");
         Ok(())
@@ -1090,7 +1362,11 @@ impl Interp {
     /// treated as a global (resolved at runtime) if it is a prelude/stdlib name
     /// or lives in the function's module scope; anything else assigned in the
     /// body is a local slot.
-    pub(crate) fn get_or_compile(&mut self, module: &str, def: &Rc<FnDef>) -> Option<Rc<crate::bytecode::Chunk>> {
+    pub(crate) fn get_or_compile(
+        &mut self,
+        module: &str,
+        def: &Rc<FnDef>,
+    ) -> Option<Rc<crate::bytecode::Chunk>> {
         let key = Rc::as_ptr(def) as usize;
         if let Some(entry) = self.chunks.get(&key) {
             return entry.clone();
@@ -1115,13 +1391,25 @@ impl Interp {
             Value::Dict(map) => Ok(map.borrow().keys().map(|k| Value::str(k.clone())).collect()),
             Value::Str(s) => Ok(s.chars().map(|c| Value::str(c.to_string())).collect()),
             Value::Tensor(t) => Ok(t.data.iter().map(|x| Value::Float(*x)).collect()),
-            _ => self.err_at(ctx, span, "TypeError", &format!("{} is not iterable", v.type_name())),
+            _ => self.err_at(
+                ctx,
+                span,
+                "TypeError",
+                &format!("{} is not iterable", v.type_name()),
+            ),
         }
     }
 
     /// `obj[idx] = val` for the VM's `StoreIndex` — the same semantics as the
     /// tree-walker's index-assignment branch.
-    pub(crate) fn vm_set_index(&mut self, ctx: &Ctx, base: &Value, idx: &Value, val: Value, span: Span) -> ExecResult<()> {
+    pub(crate) fn vm_set_index(
+        &mut self,
+        ctx: &Ctx,
+        base: &Value,
+        idx: &Value,
+        val: Value,
+        span: Span,
+    ) -> ExecResult<()> {
         match (base, idx) {
             (Value::List(items), Value::Int(i)) => {
                 let mut items = items.borrow_mut();
@@ -1194,7 +1482,9 @@ impl Interp {
                 let e = stop.map(|i| clamp(norm(i), 0, len)).unwrap_or(len);
                 (s, e, step)
             } else {
-                let s = start.map(|i| clamp(norm(i), -1, len - 1)).unwrap_or(len - 1);
+                let s = start
+                    .map(|i| clamp(norm(i), -1, len - 1))
+                    .unwrap_or(len - 1);
                 let e = stop.map(|i| clamp(norm(i), -1, len - 1)).unwrap_or(-1);
                 (s, e, step)
             }
@@ -1220,39 +1510,67 @@ impl Interp {
         match base {
             Value::List(items) => {
                 let items = items.borrow();
-                let out: Vec<Value> = take(items.len() as i64).into_iter().map(|i| items[i].clone()).collect();
+                let out: Vec<Value> = take(items.len() as i64)
+                    .into_iter()
+                    .map(|i| items[i].clone())
+                    .collect();
                 Ok(Value::list(out))
             }
             Value::Tuple(items) => {
-                let out: Vec<Value> = take(items.len() as i64).into_iter().map(|i| items[i].clone()).collect();
+                let out: Vec<Value> = take(items.len() as i64)
+                    .into_iter()
+                    .map(|i| items[i].clone())
+                    .collect();
                 Ok(Value::tuple(out))
             }
             Value::Str(s) => {
                 let chars: Vec<char> = s.chars().collect();
-                let out: String = take(chars.len() as i64).into_iter().map(|i| chars[i]).collect();
+                let out: String = take(chars.len() as i64)
+                    .into_iter()
+                    .map(|i| chars[i])
+                    .collect();
                 Ok(Value::str(out))
             }
-            other => self.err_at(ctx, span, "TypeError", &format!("'{}' is not sliceable", other.type_name())),
+            other => self.err_at(
+                ctx,
+                span,
+                "TypeError",
+                &format!("'{}' is not sliceable", other.type_name()),
+            ),
         }
     }
 
-    pub(crate) fn eval_index(&mut self, ctx: &Ctx, base: &Value, idx: &Value, span: Span) -> ExecResult<Value> {
+    pub(crate) fn eval_index(
+        &mut self,
+        ctx: &Ctx,
+        base: &Value,
+        idx: &Value,
+        span: Span,
+    ) -> ExecResult<Value> {
         match (base, idx) {
             (Value::List(items), Value::Int(i)) => {
                 let items = items.borrow();
                 let n = items.len() as i64;
                 let real = if *i < 0 { n + i } else { *i };
-                items
-                    .get(real as usize)
-                    .cloned()
-                    .ok_or(())
-                    .or_else(|_| self.err_at(ctx, span, "IndexError", &format!("index {i} out of range (len {n})")))
+                items.get(real as usize).cloned().ok_or(()).or_else(|_| {
+                    self.err_at(
+                        ctx,
+                        span,
+                        "IndexError",
+                        &format!("index {i} out of range (len {n})"),
+                    )
+                })
             }
-            (Value::Tuple(items), Value::Int(i)) => items
-                .get(*i as usize)
-                .cloned()
-                .ok_or(())
-                .or_else(|_| self.err_at(ctx, span, "IndexError", &format!("tuple index {i} out of range"))),
+            (Value::Tuple(items), Value::Int(i)) => {
+                items.get(*i as usize).cloned().ok_or(()).or_else(|_| {
+                    self.err_at(
+                        ctx,
+                        span,
+                        "IndexError",
+                        &format!("tuple index {i} out of range"),
+                    )
+                })
+            }
             (Value::Dict(map), key) => {
                 let k = key.display();
                 map.borrow()
@@ -1271,11 +1589,24 @@ impl Interp {
                     .ok_or(())
                     .or_else(|_| self.err_at(ctx, span, "IndexError", "string index out of range"))
             }
-            _ => self.err_at(ctx, span, "TypeError", &format!("cannot index {}", base.type_name())),
+            _ => self.err_at(
+                ctx,
+                span,
+                "TypeError",
+                &format!("cannot index {}", base.type_name()),
+            ),
         }
     }
 
-    fn eval_parallel(&mut self, ctx: &Ctx, iterable: &Expr, op: &str, init: Option<&Expr>, lambda: &Expr, span: Span) -> ExecResult<Value> {
+    fn eval_parallel(
+        &mut self,
+        ctx: &Ctx,
+        iterable: &Expr,
+        op: &str,
+        init: Option<&Expr>,
+        lambda: &Expr,
+        span: Span,
+    ) -> ExecResult<Value> {
         let items = self.iter_values(ctx, iterable, span)?;
         let lam = self.eval(ctx, lambda)?;
         match op {
@@ -1289,7 +1620,10 @@ impl Interp {
             "filter" => {
                 let mut out = Vec::new();
                 for it in items {
-                    if self.call_value(ctx, &lam, vec![it.clone()], Vec::new(), span)?.truthy() {
+                    if self
+                        .call_value(ctx, &lam, vec![it.clone()], Vec::new(), span)?
+                        .truthy()
+                    {
                         out.push(it);
                     }
                 }
@@ -1297,7 +1631,10 @@ impl Interp {
             }
             "find" => {
                 for it in items {
-                    if self.call_value(ctx, &lam, vec![it.clone()], Vec::new(), span)?.truthy() {
+                    if self
+                        .call_value(ctx, &lam, vec![it.clone()], Vec::new(), span)?
+                        .truthy()
+                    {
                         return Ok(Value::some(it));
                     }
                 }
@@ -1307,7 +1644,9 @@ impl Interp {
                 let mut all_true = true;
                 let mut any_true = false;
                 for it in items {
-                    let hit = self.call_value(ctx, &lam, vec![it], Vec::new(), span)?.truthy();
+                    let hit = self
+                        .call_value(ctx, &lam, vec![it], Vec::new(), span)?
+                        .truthy();
                     all_true &= hit;
                     any_true |= hit;
                 }
@@ -1323,13 +1662,30 @@ impl Interp {
                 }
                 Ok(acc)
             }
-            other => self.err_at(ctx, span, "RuntimeError", &format!("unsupported parallel op '{other}'")),
+            other => self.err_at(
+                ctx,
+                span,
+                "RuntimeError",
+                &format!("unsupported parallel op '{other}'"),
+            ),
         }
     }
 
-    fn eval_comprehension(&mut self, ctx: &Ctx, kind: &ComprehensionKind, key: &Expr, value: Option<&Expr>, pattern: &Pattern, iter: &Expr, cond: Option<&Expr>) -> ExecResult<Value> {
+    fn eval_comprehension(
+        &mut self,
+        ctx: &Ctx,
+        kind: &ComprehensionKind,
+        key: &Expr,
+        value: Option<&Expr>,
+        pattern: &Pattern,
+        iter: &Expr,
+        cond: Option<&Expr>,
+    ) -> ExecResult<Value> {
         let items = self.iter_values(ctx, iter, iter.span)?;
-        let scope = Ctx { module: ctx.module.clone(), env: ctx.env.child() };
+        let scope = Ctx {
+            module: ctx.module.clone(),
+            env: ctx.env.child(),
+        };
         let mut list_out = Vec::new();
         let mut dict_out = BTreeMap::new();
         for it in items {
@@ -1352,7 +1708,9 @@ impl Interp {
                 }
                 _ => {
                     let v = self.eval(&scope, key)?;
-                    if matches!(kind, ComprehensionKind::Set) && list_out.iter().any(|x: &Value| x.eq_val(&v)) {
+                    if matches!(kind, ComprehensionKind::Set)
+                        && list_out.iter().any(|x: &Value| x.eq_val(&v))
+                    {
                         continue;
                     }
                     list_out.push(v);
@@ -1388,13 +1746,21 @@ impl Interp {
             Value::Str(s) => Ok(s.chars().map(|c| Value::str(c.to_string())).collect()),
             // A tensor iterates over its (flattened) elements as floats.
             Value::Tensor(t) => Ok(t.data.iter().map(|x| Value::Float(*x)).collect()),
-            _ => self.err_at(ctx, span, "TypeError", &format!("{} is not iterable", v.type_name())),
+            _ => self.err_at(
+                ctx,
+                span,
+                "TypeError",
+                &format!("{} is not iterable", v.type_name()),
+            ),
         }
     }
 
     fn eval_validate(&mut self, ctx: &Ctx, value: &Expr, body: &Block) -> ExecResult<Value> {
         let v = self.eval(ctx, value)?;
-        let scope = Ctx { module: ctx.module.clone(), env: ctx.env.child() };
+        let scope = Ctx {
+            module: ctx.module.clone(),
+            env: ctx.env.child(),
+        };
         scope.env.declare("value", v.clone());
         for stmt in body {
             match &stmt.kind {
@@ -1405,7 +1771,10 @@ impl Interp {
                             &scope,
                             e.span,
                             "ContractViolation",
-                            &format!("validate ensure failed: {}", self.span_text(&scope.module, e.span)),
+                            &format!(
+                                "validate ensure failed: {}",
+                                self.span_text(&scope.module, e.span)
+                            ),
                         );
                     }
                 }
@@ -1422,7 +1791,12 @@ impl Interp {
     }
 
     /// `semantics(...)` / `check semantics(...)`: deterministic mock verdict.
-    pub fn eval_semantics(&mut self, ctx: &Ctx, args: &CallArgs, role: &str) -> ExecResult<(bool, f64)> {
+    pub fn eval_semantics(
+        &mut self,
+        ctx: &Ctx,
+        args: &CallArgs,
+        role: &str,
+    ) -> ExecResult<(bool, f64)> {
         let mut claim = String::new();
         let mut vals = Vec::new();
         for (i, a) in args.args.iter().enumerate() {
@@ -1461,14 +1835,20 @@ impl Interp {
             ExprKind::Semantics(args) => {
                 let (verdict, _) = self.eval_semantics(ctx, args, "check")?;
                 if !verdict {
-                    self.journal.record("check.failed", &[("expr", self.span_text(&ctx.module, e.span))]);
+                    self.journal.record(
+                        "check.failed",
+                        &[("expr", self.span_text(&ctx.module, e.span))],
+                    );
                 }
             }
             _ => {
                 let ok = self.eval(ctx, e)?.truthy();
                 self.journal.record(
                     "check",
-                    &[("expr", self.span_text(&ctx.module, e.span)), ("ok", ok.to_string())],
+                    &[
+                        ("expr", self.span_text(&ctx.module, e.span)),
+                        ("ok", ok.to_string()),
+                    ],
                 );
             }
         }
@@ -1487,7 +1867,10 @@ impl Interp {
             }
             _ => (self.span_text(&ctx.module, sink.span), Vec::new()),
         };
-        let mut fields = vec![("sink", target), ("value", v.display().chars().take(160).collect())];
+        let mut fields = vec![
+            ("sink", target),
+            ("value", v.display().chars().take(160).collect()),
+        ];
         for (k, kv) in &kwargs {
             fields.push(("tag", format!("{k}={}", kv.display())));
         }
@@ -1561,7 +1944,12 @@ impl Interp {
                 while self.eval(ctx, cond)?.truthy() {
                     guard += 1;
                     if guard > 1_000_000 {
-                        return self.err_at(ctx, stmt.span, "RuntimeError", "while-loop iteration limit exceeded");
+                        return self.err_at(
+                            ctx,
+                            stmt.span,
+                            "RuntimeError",
+                            "while-loop iteration limit exceeded",
+                        );
                     }
                     match self.exec_block(ctx, body) {
                         Ok(()) => {}
@@ -1572,11 +1960,19 @@ impl Interp {
                 }
                 Ok(())
             }
-            StmtKind::LoopUntil { cond, max_iters, body } => {
+            StmtKind::LoopUntil {
+                cond,
+                max_iters,
+                body,
+            } => {
                 // Do-until: run the body, then check `cond`; bounded by `max_iters`
                 // (or the safety guard when unbounded).
                 let cap = match max_iters {
-                    Some(e) => self.eval(ctx, e)?.as_f64().map(|x| x as i64).unwrap_or(i64::MAX),
+                    Some(e) => self
+                        .eval(ctx, e)?
+                        .as_f64()
+                        .map(|x| x as i64)
+                        .unwrap_or(i64::MAX),
                     None => i64::MAX,
                 };
                 let mut i: i64 = 0;
@@ -1591,16 +1987,30 @@ impl Interp {
                         break;
                     }
                     if i > 1_000_000 {
-                        return self.err_at(ctx, stmt.span, "RuntimeError", "loop-until iteration limit exceeded");
+                        return self.err_at(
+                            ctx,
+                            stmt.span,
+                            "RuntimeError",
+                            "loop-until iteration limit exceeded",
+                        );
                     }
                 }
                 Ok(())
             }
-            StmtKind::For { pattern, iter, body } => {
+            StmtKind::For {
+                pattern,
+                iter,
+                body,
+            } => {
                 let items = self.iter_values(ctx, iter, iter.span)?;
                 for it in items {
                     if !self.bind_pattern(ctx, pattern, &it)? {
-                        return self.err_at(ctx, pattern.span, "TypeError", "irrefutable for-pattern failed to match");
+                        return self.err_at(
+                            ctx,
+                            pattern.span,
+                            "TypeError",
+                            "irrefutable for-pattern failed to match",
+                        );
                     }
                     match self.exec_block(ctx, body) {
                         Ok(()) => {}
@@ -1614,7 +2024,10 @@ impl Interp {
             StmtKind::Match { scrutinee, arms } => {
                 let v = self.eval(ctx, scrutinee)?;
                 for arm in arms {
-                    let scope = Ctx { module: ctx.module.clone(), env: ctx.env.child() };
+                    let scope = Ctx {
+                        module: ctx.module.clone(),
+                        env: ctx.env.child(),
+                    };
                     if self.bind_pattern(&scope, &arm.pattern, &v)? {
                         if let Some(guard) = &arm.guard {
                             if !self.eval(&scope, guard)?.truthy() {
@@ -1627,7 +2040,11 @@ impl Interp {
                 Ok(())
             }
             StmtKind::With { head, body } => self.exec_with(ctx, head, body),
-            StmtKind::Expect { head, body, excepts } => self.exec_expect(ctx, head, body, excepts),
+            StmtKind::Expect {
+                head,
+                body,
+                excepts,
+            } => self.exec_expect(ctx, head, body, excepts),
             StmtKind::Emit { event, args } => self.exec_emit(ctx, event, args, stmt.span),
             StmtKind::Require(e) => {
                 // Skip when already inside a contract's evaluation (§5.7): a
@@ -1677,14 +2094,21 @@ impl Interp {
                     module: ctx.module.clone(),
                     captured: Some(ctx.env.clone()),
                 }));
-                let bound = if f.decorators.is_empty() { fv } else { self.build_decorated(fv, &f.decorators, ctx) };
+                let bound = if f.decorators.is_empty() {
+                    fv
+                } else {
+                    self.build_decorated(fv, &f.decorators, ctx)
+                };
                 ctx.env.declare(&f.name, bound);
                 Ok(())
             }
             StmtKind::Foreign { .. } => Ok(()),
-            StmtKind::Directive { name, args, kwargs, body } => {
-                self.exec_directive(ctx, name, args, kwargs, body.as_ref(), stmt.span)
-            }
+            StmtKind::Directive {
+                name,
+                args,
+                kwargs,
+                body,
+            } => self.exec_directive(ctx, name, args, kwargs, body.as_ref(), stmt.span),
         }
     }
 
@@ -1698,14 +2122,30 @@ impl Interp {
                 let items: Vec<Value> = match &v {
                     Value::Tuple(t) => t.to_vec(),
                     Value::List(l) => l.borrow().clone(),
-                    _ => return self.err_at(ctx, span, "TypeError", "cannot destructure non-tuple"),
+                    _ => {
+                        return self.err_at(ctx, span, "TypeError", "cannot destructure non-tuple")
+                    }
                 };
                 if items.len() != pats.len() {
-                    return self.err_at(ctx, span, "TypeError", &format!("destructure arity mismatch: {} vs {}", pats.len(), items.len()));
+                    return self.err_at(
+                        ctx,
+                        span,
+                        "TypeError",
+                        &format!(
+                            "destructure arity mismatch: {} vs {}",
+                            pats.len(),
+                            items.len()
+                        ),
+                    );
                 }
                 for (p, it) in pats.iter().zip(items) {
                     if !self.bind_pattern(ctx, p, &it)? {
-                        return self.err_at(ctx, span, "TypeError", "irrefutable destructure failed");
+                        return self.err_at(
+                            ctx,
+                            span,
+                            "TypeError",
+                            "irrefutable destructure failed",
+                        );
                     }
                 }
                 Ok(())
@@ -1720,7 +2160,12 @@ impl Interp {
                             let n = items.len() as i64;
                             let real = if *i < 0 { n + i } else { *i };
                             if real < 0 || real >= n {
-                                return self.err_at(ctx, span, "IndexError", "assignment index out of range");
+                                return self.err_at(
+                                    ctx,
+                                    span,
+                                    "IndexError",
+                                    "assignment index out of range",
+                                );
                             }
                             items[real as usize] = v;
                             Ok(())
@@ -1739,24 +2184,48 @@ impl Interp {
                             s.fields.borrow_mut().insert(name.clone(), v);
                             Ok(())
                         }
-                        _ => self.err_at(ctx, span, "TypeError", "unsupported attribute assignment"),
+                        _ => {
+                            self.err_at(ctx, span, "TypeError", "unsupported attribute assignment")
+                        }
                     }
                 }
                 // Slice assignment `xs[a:b] = [...]` — replaces the range with the
                 // RHS elements (may grow/shrink the list), Python-style. Only the
                 // step-1 form is supported.
-                ExprKind::Slice { obj, start, stop, step } => {
+                ExprKind::Slice {
+                    obj,
+                    start,
+                    stop,
+                    step,
+                } => {
                     if step.is_some() {
-                        return self.err_at(ctx, span, "ValueError", "slice assignment with a step is not supported");
+                        return self.err_at(
+                            ctx,
+                            span,
+                            "ValueError",
+                            "slice assignment with a step is not supported",
+                        );
                     }
                     let base = self.eval(ctx, obj)?;
                     let Value::List(items) = &base else {
-                        return self.err_at(ctx, span, "TypeError", "only lists support slice assignment");
+                        return self.err_at(
+                            ctx,
+                            span,
+                            "TypeError",
+                            "only lists support slice assignment",
+                        );
                     };
                     let repl: Vec<Value> = match &v {
                         Value::List(l) => l.borrow().clone(),
                         Value::Tuple(t) => t.to_vec(),
-                        _ => return self.err_at(ctx, span, "TypeError", "can only assign an iterable to a slice"),
+                        _ => {
+                            return self.err_at(
+                                ctx,
+                                span,
+                                "TypeError",
+                                "can only assign an iterable to a slice",
+                            )
+                        }
                     };
                     let s = match start {
                         Some(e) => Some(self.eval(ctx, e)?),
@@ -1769,8 +2238,14 @@ impl Interp {
                     let mut items = items.borrow_mut();
                     let len = items.len() as i64;
                     let norm = |i: i64| if i < 0 { (i + len).max(0) } else { i.min(len) };
-                    let lo = s.and_then(|x| x.as_f64().map(|f| f as i64)).map(norm).unwrap_or(0) as usize;
-                    let hi = e2.and_then(|x| x.as_f64().map(|f| f as i64)).map(norm).unwrap_or(len) as usize;
+                    let lo = s
+                        .and_then(|x| x.as_f64().map(|f| f as i64))
+                        .map(norm)
+                        .unwrap_or(0) as usize;
+                    let hi = e2
+                        .and_then(|x| x.as_f64().map(|f| f as i64))
+                        .map(norm)
+                        .unwrap_or(len) as usize;
                     let hi = hi.max(lo);
                     items.splice(lo..hi, repl);
                     Ok(())
@@ -1844,13 +2319,20 @@ impl Interp {
         }
     }
 
-    fn match_ctor(&mut self, ctx: &Ctx, path: &[String], args: &[Pattern], fields: &[(String, Pattern)], v: &Value) -> ExecResult<bool> {
+    fn match_ctor(
+        &mut self,
+        ctx: &Ctx,
+        path: &[String],
+        args: &[Pattern],
+        fields: &[(String, Pattern)],
+        v: &Value,
+    ) -> ExecResult<bool> {
         let last = path.last().map(String::as_str).unwrap_or("");
         match v {
             Value::Enum(en) => {
                 // `Some(x)`, `Ok(v)`, `Currency.usd`, `Audience.scientific`.
-                let variant_hit = en.variant == last
-                    && (path.len() == 1 || path[path.len() - 2] == en.enum_name);
+                let variant_hit =
+                    en.variant == last && (path.len() == 1 || path[path.len() - 2] == en.enum_name);
                 if !variant_hit {
                     return Ok(false);
                 }
@@ -1883,7 +2365,8 @@ impl Interp {
                 // Positional struct patterns match fields in decl order.
                 if !args.is_empty() {
                     if let Some(info) = self.structs.get(last) {
-                        let order: Vec<String> = info.decl.fields.iter().map(|f| f.name.clone()).collect();
+                        let order: Vec<String> =
+                            info.decl.fields.iter().map(|f| f.name.clone()).collect();
                         for (p, fname) in args.iter().zip(order) {
                             let fv = map.get(&fname).cloned().unwrap_or(Value::None);
                             if !self.bind_pattern(ctx, p, &fv)? {
@@ -2001,9 +2484,22 @@ pub fn format_value(v: &Value, spec: Option<&str>) -> String {
     let ty = c.first().copied();
 
     let (body, numeric) = match ty {
-        Some('f') | Some('F') => (format!("{:.*}", precision.unwrap_or(6), v.as_f64().unwrap_or(0.0)), true),
-        Some('e') => (format!("{:.*e}", precision.unwrap_or(6), v.as_f64().unwrap_or(0.0)), true),
-        Some('%') => (format!("{:.*}%", precision.unwrap_or(0), v.as_f64().unwrap_or(0.0) * 100.0), true),
+        Some('f') | Some('F') => (
+            format!("{:.*}", precision.unwrap_or(6), v.as_f64().unwrap_or(0.0)),
+            true,
+        ),
+        Some('e') => (
+            format!("{:.*e}", precision.unwrap_or(6), v.as_f64().unwrap_or(0.0)),
+            true,
+        ),
+        Some('%') => (
+            format!(
+                "{:.*}%",
+                precision.unwrap_or(0),
+                v.as_f64().unwrap_or(0.0) * 100.0
+            ),
+            true,
+        ),
         Some('d') => (format!("{}", v.as_f64().unwrap_or(0.0) as i64), true),
         Some('x') => (format!("{:x}", v.as_f64().unwrap_or(0.0) as i64), true),
         Some('X') => (format!("{:X}", v.as_f64().unwrap_or(0.0) as i64), true),
@@ -2056,11 +2552,15 @@ pub fn preview(s: &str, max: usize) -> String {
 /// `None`. Shared by the runtime `lookup` and the `sema check` scan.
 pub fn python_literal_fixit(name: &str) -> Option<String> {
     match name {
-        "True" | "TRUE" => Some(format!("`{name}` is undefined — Sema booleans are lowercase; use `true`")),
-        "False" | "FALSE" => Some(format!("`{name}` is undefined — Sema booleans are lowercase; use `false`")),
-        "null" | "nil" | "NULL" | "None_" => {
-            Some(format!("`{name}` is undefined — Sema's empty value is `None` (the Option variant)"))
-        }
+        "True" | "TRUE" => Some(format!(
+            "`{name}` is undefined — Sema booleans are lowercase; use `true`"
+        )),
+        "False" | "FALSE" => Some(format!(
+            "`{name}` is undefined — Sema booleans are lowercase; use `false`"
+        )),
+        "null" | "nil" | "NULL" | "None_" => Some(format!(
+            "`{name}` is undefined — Sema's empty value is `None` (the Option variant)"
+        )),
         _ => None,
     }
 }
@@ -2078,10 +2578,17 @@ pub fn mentions_name(e: &Expr, name: &str) -> bool {
         ExprKind::List(items) | ExprKind::Tuple(items) | ExprKind::Set(items) => {
             items.iter().any(|i| mentions_name(i, name))
         }
-        ExprKind::Dict(pairs) => pairs.iter().any(|(k, v)| mentions_name(k, name) || mentions_name(v, name)),
+        ExprKind::Dict(pairs) => pairs
+            .iter()
+            .any(|(k, v)| mentions_name(k, name) || mentions_name(v, name)),
         ExprKind::Attr { obj, .. } => mentions_name(obj, name),
         ExprKind::Index { obj, index } => mentions_name(obj, name) || mentions_name(index, name),
-        ExprKind::Slice { obj, start, stop, step } => {
+        ExprKind::Slice {
+            obj,
+            start,
+            stop,
+            step,
+        } => {
             mentions_name(obj, name)
                 || start.as_ref().is_some_and(|e| mentions_name(e, name))
                 || stop.as_ref().is_some_and(|e| mentions_name(e, name))
@@ -2093,7 +2600,9 @@ pub fn mentions_name(e: &Expr, name: &str) -> bool {
                 || args.kwargs.iter().any(|(_, a)| mentions_name(a, name))
         }
         ExprKind::Unary { expr, .. } => mentions_name(expr, name),
-        ExprKind::Binary { left, right, .. } => mentions_name(left, name) || mentions_name(right, name),
+        ExprKind::Binary { left, right, .. } => {
+            mentions_name(left, name) || mentions_name(right, name)
+        }
         ExprKind::Sim { left, right, with } => {
             mentions_name(left, name)
                 || mentions_name(right, name)
@@ -2104,15 +2613,29 @@ pub fn mentions_name(e: &Expr, name: &str) -> bool {
             mentions_name(then, name) || mentions_name(cond, name) || mentions_name(else_, name)
         }
         ExprKind::Is { value, .. } => mentions_name(value, name),
-        ExprKind::Try(inner) | ExprKind::Par(inner) | ExprKind::Spawn(inner) | ExprKind::Spread(inner) => mentions_name(inner, name),
+        ExprKind::Try(inner)
+        | ExprKind::ParallelComprehension(inner)
+        | ExprKind::Spawn(inner)
+        | ExprKind::Spread(inner) => mentions_name(inner, name),
         ExprKind::SemIndex { obj, query } => mentions_name(obj, name) || mentions_name(query, name),
         ExprKind::Lambda { body, .. } => mentions_name(body, name),
-        ExprKind::Parallel { iterable, lambda, init, .. } => {
+        ExprKind::Parallel {
+            iterable,
+            lambda,
+            init,
+            ..
+        } => {
             mentions_name(iterable, name)
                 || mentions_name(lambda, name)
                 || init.as_ref().map_or(false, |i| mentions_name(i, name))
         }
-        ExprKind::Comprehension { key, value, iter, cond, .. } => {
+        ExprKind::Comprehension {
+            key,
+            value,
+            iter,
+            cond,
+            ..
+        } => {
             mentions_name(key, name)
                 || value.as_ref().map_or(false, |v| mentions_name(v, name))
                 || mentions_name(iter, name)

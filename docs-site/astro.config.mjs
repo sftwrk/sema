@@ -23,14 +23,14 @@ export default defineConfig({
   image: { service: passthroughImageService() },
   integrations: [
     starlight({
-      title: 'Sema',
+      title: 'Cortex SEMA',
       description:
-        'Sema — the AI-native, neurosymbolic programming language. Models, contracts, effects, and semantics are language constructs, not library calls.',
-      tagline: 'The AI-native, neurosymbolic programming language.',
+        'Cortex SEMA — Semantic Execution & Model Assurance. The AI-native, neurosymbolic programming language.',
+      tagline: 'Semantic Execution & Model Assurance.',
       social: [
         { icon: 'github', label: 'GitHub', href: 'https://github.com/Xpitfire/sema' },
       ],
-      logo: { src: './src/assets/sema-logo.svg', alt: 'Sema' },
+      logo: { src: './src/assets/sema-logo.svg', alt: 'Cortex SEMA' },
       favicon: '/favicon.svg',
       // Rich link previews (Slack / WhatsApp / iMessage / X, …). Starlight already emits
       // og:title/description/url/type/site_name + twitter:card=summary_large_image; the missing
@@ -41,7 +41,7 @@ export default defineConfig({
         { tag: 'meta', attrs: { property: 'og:image:type', content: 'image/png' } },
         { tag: 'meta', attrs: { property: 'og:image:width', content: '1200' } },
         { tag: 'meta', attrs: { property: 'og:image:height', content: '630' } },
-        { tag: 'meta', attrs: { property: 'og:image:alt', content: 'Sema — the AI-native, neurosymbolic programming language' } },
+        { tag: 'meta', attrs: { property: 'og:image:alt', content: 'Cortex SEMA — Semantic Execution & Model Assurance' } },
         { tag: 'meta', attrs: { name: 'twitter:image', content: `${SITE}/og.png` } },
       ],
       components: {
@@ -70,7 +70,7 @@ export default defineConfig({
           label: 'Start Here',
           items: [
             { label: 'Introduction', link: '/' },
-            { label: 'Why Sema', link: '/start/why-sema/' },
+            { label: 'Why Cortex SEMA', link: '/start/why-sema/' },
             { label: 'Installation', link: '/start/installation/' },
             { label: 'Your First Program', link: '/start/first-program/' },
             { label: 'Project Layout', link: '/start/project-layout/' },
@@ -136,6 +136,7 @@ export default defineConfig({
         {
           label: 'Guides',
           items: [
+            { label: 'Native Agents & Circuits', link: '/guides/agents-and-circuits/' },
             { label: 'Building an Agent Loop', link: '/guides/agent-loops/' },
             { label: 'Documents & Reports', link: '/guides/documents/' },
             { label: 'Constraint Solving', link: '/guides/solve/' },

@@ -92,7 +92,7 @@ language constructs, so the compiler can see them.
 |---|---|---|
 | Configuration, CLI args, DI | D22 | `config`/`args`/`container`/`provide`/`inject` with typed provenance and compile-checked graph resolution. |
 | Tap collectors / metrics | D23 | `collector` channels + the reserved `|>` tap that records the left value and returns it unchanged. |
-| Parallelism | D24 | Explicit `parallel`/`par`, typed `=>` lambdas, deterministic merge, optional `worker` profiles — not raw threads/futures. |
+| Parallelism | D24 | One contextual `parallel` construct, typed `=>` lambdas, deterministic merge, optional `worker` profiles — not aliases or raw threads/futures. |
 | Events | D29 | `event`/`emit`/`subscriber` with bounded queues and journal-integrated exactly-once-per-run delivery. |
 | Templates / patterns / SQL | D16 / D19 / D20 | Native `sem` descriptors; typed interpolation, regex `match`, `sql"…"`; `template`→`Prompt[T]` and `context` state machines. |
 | Streams | D39 | One `Stream[T]` with generator/parallel/service producers, affine scoped values, and pull-based backpressure — no `async` coloring. |

@@ -29,18 +29,34 @@ pub enum DeclKind {
         membrane: String,
     },
     Def(Box<FnDef>),
+    /// A typed, capability-bearing model actor. Its function-shaped signature
+    /// is kept in `callable`; the body is declarative agent configuration.
+    Agent(Box<AgentDecl>),
+    /// A durable orchestration. Its body is ordinary executable SEMA and the
+    /// runtime derives work dependencies from calls, values, and task joins.
+    Circuit(Box<CircuitDecl>),
     Struct(Box<StructDecl>),
     Enum(Box<EnumDecl>),
     Trait(Box<SuiteDecl>),
     Impl(Box<ImplDecl>),
     /// `model name = model(...)` or `name = model(...)`.
-    Model { name: String, args: CallArgs },
+    Model {
+        name: String,
+        args: CallArgs,
+    },
     /// `assure bronze|silver|gold`.
-    Assure { grade: String },
+    Assure {
+        grade: String,
+    },
     /// `policy attach Name`.
-    PolicyAttach { name: String },
+    PolicyAttach {
+        name: String,
+    },
     /// `test "name": block`.
-    Test { name: String, body: Block },
+    Test {
+        name: String,
+        body: Block,
+    },
     /// `operator +(...)` / `simulate operator ...`.
     Operator(Box<OperatorDecl>),
     /// Bridge with mode, name, optional `from "path"`.
@@ -104,6 +120,16 @@ pub struct FnDef {
     pub body: Block,
     /// True for signature-only forms (trait/service method sigs).
     pub sig_only: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct AgentDecl {
+    pub callable: FnDef,
+}
+
+#[derive(Debug, Clone)]
+pub struct CircuitDecl {
+    pub callable: FnDef,
 }
 
 #[derive(Debug, Clone)]
@@ -314,7 +340,9 @@ pub enum StmtKind {
         text: String,
     },
     /// `breakpoint [when expr]`.
-    Breakpoint { when: Option<Expr> },
+    Breakpoint {
+        when: Option<Expr>,
+    },
     /// Inline `equation:` block; `:=` bindings flow into the enclosing
     /// scope (LANGUAGE §5.28).
     EquationBlock(Vec<crate::math_ast::EqItem>),
@@ -324,7 +352,10 @@ pub enum StmtKind {
     /// Nested function definition inside suite bodies.
     Def(Box<FnDef>),
     /// Raw foreign block inside bridge bodies.
-    Foreign { lang: String, text: String },
+    Foreign {
+        lang: String,
+        text: String,
+    },
     /// Any soft-keyword directive line or sub-suite:
     /// `lane best_effort`, `budget tokens=..., time=...`,
     /// `capture a, b`, `baseline "..."`, `test <expr>`, `on drifted: block`,
@@ -416,10 +447,7 @@ pub struct Type {
 #[derive(Debug, Clone)]
 pub enum TypeKind {
     /// `a.b.C[T, U]` — name path plus generic args.
-    Named {
-        path: Vec<String>,
-        args: Vec<Type>,
-    },
+    Named { path: Vec<String>, args: Vec<Type> },
     /// `(T, U)` tuple type.
     Tuple(Vec<Type>),
     /// `(T, U) -> R !{row}` function type.
@@ -551,8 +579,8 @@ pub enum ExprKind {
         merge: Option<String>,
         opts: Vec<(String, Expr)>,
     },
-    /// `par [expr for pat in iter if cond]`.
-    Par(Box<Expr>),
+    /// `parallel [expr for pat in iter if cond]`.
+    ParallelComprehension(Box<Expr>),
     /// `[expr for pat in iter if cond]` and dict/set forms.
     Comprehension {
         kind: ComprehensionKind,

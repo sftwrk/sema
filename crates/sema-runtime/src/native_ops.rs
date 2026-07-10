@@ -69,7 +69,11 @@ fn from_sql(v: rusqlite::types::ValueRef) -> Value {
 }
 
 /// Run a SELECT and return each row as a dict of column→value.
-fn query_rows(conn: &rusqlite::Connection, sql: &str, binds: &[rusqlite::types::Value]) -> Result<Value, String> {
+fn query_rows(
+    conn: &rusqlite::Connection,
+    sql: &str,
+    binds: &[rusqlite::types::Value],
+) -> Result<Value, String> {
     let mut stmt = conn.prepare(sql).map_err(|e| e.to_string())?;
     let cols: Vec<String> = stmt.column_names().iter().map(|s| s.to_string()).collect();
     let rows = stmt
@@ -129,13 +133,22 @@ fn cmd_basename(s: &str) -> String {
 fn protected_write_reason(rel: &str) -> Option<String> {
     let norm = rel.replace('\\', "/");
     let norm = norm.trim_start_matches("./");
-    for prot in [".git", ".agents", ".codex", ".claude", ".sema/journal.jsonl", ".sema/.policy-version-floor"] {
+    for prot in [
+        ".git",
+        ".agents",
+        ".codex",
+        ".claude",
+        ".sema/journal.jsonl",
+        ".sema/.policy-version-floor",
+    ] {
         if norm == prot
             || norm.starts_with(&format!("{prot}/"))
             || norm.contains(&format!("/{prot}/"))
             || norm.ends_with(&format!("/{prot}"))
         {
-            return Some(format!("danger floor: writes under '{prot}' are forbidden (governance/audit state)"));
+            return Some(format!(
+                "danger floor: writes under '{prot}' are forbidden (governance/audit state)"
+            ));
         }
     }
     None
@@ -153,7 +166,10 @@ impl Interp {
             return None;
         }
         let mut candidates = vec![cmd_basename(program)];
-        if matches!(cmd_basename(program).as_str(), "sh" | "bash" | "zsh" | "dash") {
+        if matches!(
+            cmd_basename(program).as_str(),
+            "sh" | "bash" | "zsh" | "dash"
+        ) {
             if let Some(pos) = argv.iter().position(|a| a == "-c") {
                 if let Some(cmd) = argv.get(pos + 1) {
                     if let Some(tok) = cmd.split_whitespace().next() {
@@ -164,14 +180,22 @@ impl Interp {
         }
         for c in &candidates {
             if self.root_denied_commands.iter().any(|d| d == c) {
-                return Some(format!("command '{c}' is denied by the active Cortex posture"));
+                return Some(format!(
+                    "command '{c}' is denied by the active Cortex posture"
+                ));
             }
         }
         None
     }
 
     // --- path: pure path algebra (§3.6) --------------------------------------
-    pub(crate) fn path_op(&mut self, ctx: &Ctx, op: &str, args: Vec<Value>, span: Span) -> ExecResult<Value> {
+    pub(crate) fn path_op(
+        &mut self,
+        ctx: &Ctx,
+        op: &str,
+        args: Vec<Value>,
+        span: Span,
+    ) -> ExecResult<Value> {
         match op {
             "join" => {
                 let mut p = PathBuf::new();
@@ -182,28 +206,57 @@ impl Interp {
             }
             "basename" | "name" | "file_name" => {
                 let p = s(&args, 0);
-                Ok(Value::str(Path::new(&p).file_name().map(|x| x.to_string_lossy().to_string()).unwrap_or_default()))
+                Ok(Value::str(
+                    Path::new(&p)
+                        .file_name()
+                        .map(|x| x.to_string_lossy().to_string())
+                        .unwrap_or_default(),
+                ))
             }
             "dirname" | "parent" => {
                 let p = s(&args, 0);
-                Ok(Value::str(Path::new(&p).parent().map(|x| x.to_string_lossy().to_string()).unwrap_or_default()))
+                Ok(Value::str(
+                    Path::new(&p)
+                        .parent()
+                        .map(|x| x.to_string_lossy().to_string())
+                        .unwrap_or_default(),
+                ))
             }
             "extension" | "ext" => {
                 let p = s(&args, 0);
-                Ok(Value::str(Path::new(&p).extension().map(|x| x.to_string_lossy().to_string()).unwrap_or_default()))
+                Ok(Value::str(
+                    Path::new(&p)
+                        .extension()
+                        .map(|x| x.to_string_lossy().to_string())
+                        .unwrap_or_default(),
+                ))
             }
             "stem" | "file_stem" => {
                 let p = s(&args, 0);
-                Ok(Value::str(Path::new(&p).file_stem().map(|x| x.to_string_lossy().to_string()).unwrap_or_default()))
+                Ok(Value::str(
+                    Path::new(&p)
+                        .file_stem()
+                        .map(|x| x.to_string_lossy().to_string())
+                        .unwrap_or_default(),
+                ))
             }
             "with_extension" => {
                 let p = s(&args, 0);
                 let ext = s(&args, 1);
-                Ok(Value::str(Path::new(&p).with_extension(ext).to_string_lossy().to_string()))
+                Ok(Value::str(
+                    Path::new(&p)
+                        .with_extension(ext)
+                        .to_string_lossy()
+                        .to_string(),
+                ))
             }
             "is_absolute" => Ok(Value::Bool(Path::new(&s(&args, 0)).is_absolute())),
             "is_relative" => Ok(Value::Bool(!Path::new(&s(&args, 0)).is_absolute())),
-            "normalize" => Ok(Value::str(normalize(Path::new(&s(&args, 0))).to_string_lossy().to_string())),
+            "normalize" => Ok(Value::str(
+                normalize(Path::new(&s(&args, 0)))
+                    .to_string_lossy()
+                    .to_string(),
+            )),
             "components" | "split" => {
                 let p = s(&args, 0);
                 let parts: Vec<Value> = Path::new(&p)
@@ -230,12 +283,23 @@ impl Interp {
                 let p = s(&args, 0);
                 Ok(Value::Bool(p.split(['/', '\\']).any(|seg| seg == "..")))
             }
-            _ => self.err_at(ctx, span, "NameError", &format!("unknown operation 'path.{op}'")),
+            _ => self.err_at(
+                ctx,
+                span,
+                "NameError",
+                &format!("unknown operation 'path.{op}'"),
+            ),
         }
     }
 
     // --- fs: real filesystem, rooted at the project (§3.6) -------------------
-    pub(crate) fn fs_op(&mut self, ctx: &Ctx, op: &str, args: Vec<Value>, span: Span) -> ExecResult<Value> {
+    pub(crate) fn fs_op(
+        &mut self,
+        ctx: &Ctx,
+        op: &str,
+        args: Vec<Value>,
+        span: Span,
+    ) -> ExecResult<Value> {
         self.journal.record("effect", &[("op", format!("fs.{op}"))]);
         let rel = s(&args, 0);
         let full = match self.project_path(&rel) {
@@ -243,7 +307,20 @@ impl Interp {
             Err(e) => return self.err_at(ctx, span, "Denied", &e),
         };
         if self.governed() {
-            let is_write = matches!(op, "write" | "write_text" | "write_bytes" | "append" | "remove" | "delete" | "mkdir" | "copy" | "move" | "rename" | "touch");
+            let is_write = matches!(
+                op,
+                "write"
+                    | "write_text"
+                    | "write_bytes"
+                    | "append"
+                    | "remove"
+                    | "delete"
+                    | "mkdir"
+                    | "copy"
+                    | "move"
+                    | "rename"
+                    | "touch"
+            );
             let target = match op {
                 "copy" | "move" | "rename" => s(&args, 1),
                 _ => rel.clone(),
@@ -257,7 +334,10 @@ impl Interp {
         match op {
             "read" | "read_text" => match std::fs::read_to_string(&full) {
                 Ok(t) => Ok(Value::str(t)),
-                Err(e) => Ok(Value::err(Value::error("IoError", format!("fs.read {rel}: {e}")))),
+                Err(e) => Ok(Value::err(Value::error(
+                    "IoError",
+                    format!("fs.read {rel}: {e}"),
+                ))),
             },
             "write" | "write_text" => {
                 let content = s(&args, 1);
@@ -266,7 +346,10 @@ impl Interp {
                 }
                 match std::fs::write(&full, content) {
                     Ok(()) => Ok(Value::ok(Value::None)),
-                    Err(e) => Ok(Value::err(Value::error("IoError", format!("fs.write {rel}: {e}")))),
+                    Err(e) => Ok(Value::err(Value::error(
+                        "IoError",
+                        format!("fs.write {rel}: {e}"),
+                    ))),
                 }
             }
             "append" => {
@@ -274,10 +357,17 @@ impl Interp {
                 if let Some(p) = full.parent() {
                     let _ = std::fs::create_dir_all(p);
                 }
-                let r = std::fs::OpenOptions::new().create(true).append(true).open(&full).and_then(|mut f| f.write_all(s(&args, 1).as_bytes()));
+                let r = std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(&full)
+                    .and_then(|mut f| f.write_all(s(&args, 1).as_bytes()));
                 match r {
                     Ok(()) => Ok(Value::ok(Value::None)),
-                    Err(e) => Ok(Value::err(Value::error("IoError", format!("fs.append {rel}: {e}")))),
+                    Err(e) => Ok(Value::err(Value::error(
+                        "IoError",
+                        format!("fs.append {rel}: {e}"),
+                    ))),
                 }
             }
             "exists" => Ok(Value::Bool(full.exists())),
@@ -285,20 +375,35 @@ impl Interp {
             "is_file" => Ok(Value::Bool(full.is_file())),
             "list" => match std::fs::read_dir(&full) {
                 Ok(rd) => Ok(Value::list(
-                    rd.flatten().map(|e| Value::str(e.file_name().to_string_lossy().to_string())).collect(),
+                    rd.flatten()
+                        .map(|e| Value::str(e.file_name().to_string_lossy().to_string()))
+                        .collect(),
                 )),
-                Err(e) => Ok(Value::err(Value::error("IoError", format!("fs.list {rel}: {e}")))),
+                Err(e) => Ok(Value::err(Value::error(
+                    "IoError",
+                    format!("fs.list {rel}: {e}"),
+                ))),
             },
             "remove" | "delete" => {
-                let r = if full.is_dir() { std::fs::remove_dir_all(&full) } else { std::fs::remove_file(&full) };
+                let r = if full.is_dir() {
+                    std::fs::remove_dir_all(&full)
+                } else {
+                    std::fs::remove_file(&full)
+                };
                 match r {
                     Ok(()) => Ok(Value::ok(Value::None)),
-                    Err(e) => Ok(Value::err(Value::error("IoError", format!("fs.remove {rel}: {e}")))),
+                    Err(e) => Ok(Value::err(Value::error(
+                        "IoError",
+                        format!("fs.remove {rel}: {e}"),
+                    ))),
                 }
             }
             "mkdir" => match std::fs::create_dir_all(&full) {
                 Ok(()) => Ok(Value::ok(Value::None)),
-                Err(e) => Ok(Value::err(Value::error("IoError", format!("fs.mkdir {rel}: {e}")))),
+                Err(e) => Ok(Value::err(Value::error(
+                    "IoError",
+                    format!("fs.mkdir {rel}: {e}"),
+                ))),
             },
             "copy" => {
                 let dst_rel = s(&args, 1);
@@ -311,7 +416,10 @@ impl Interp {
                 }
                 match std::fs::copy(&full, &dst) {
                     Ok(_) => Ok(Value::ok(Value::None)),
-                    Err(e) => Ok(Value::err(Value::error("IoError", format!("fs.copy {rel}: {e}")))),
+                    Err(e) => Ok(Value::err(Value::error(
+                        "IoError",
+                        format!("fs.copy {rel}: {e}"),
+                    ))),
                 }
             }
             "move" | "rename" => {
@@ -325,20 +433,38 @@ impl Interp {
                 }
                 match std::fs::rename(&full, &dst) {
                     Ok(()) => Ok(Value::ok(Value::None)),
-                    Err(e) => Ok(Value::err(Value::error("IoError", format!("fs.move {rel}: {e}")))),
+                    Err(e) => Ok(Value::err(Value::error(
+                        "IoError",
+                        format!("fs.move {rel}: {e}"),
+                    ))),
                 }
             }
             "read_json" => match std::fs::read_to_string(&full) {
                 Ok(t) => Ok(crate::json::parse(&t).unwrap_or(Value::None)),
-                Err(e) => Ok(Value::err(Value::error("IoError", format!("fs.read_json {rel}: {e}")))),
+                Err(e) => Ok(Value::err(Value::error(
+                    "IoError",
+                    format!("fs.read_json {rel}: {e}"),
+                ))),
             },
-            _ => self.err_at(ctx, span, "NameError", &format!("unknown operation 'fs.{op}'")),
+            _ => self.err_at(
+                ctx,
+                span,
+                "NameError",
+                &format!("unknown operation 'fs.{op}'"),
+            ),
         }
     }
 
     // --- env: real process environment (§3.6) --------------------------------
-    pub(crate) fn env_op(&mut self, ctx: &Ctx, op: &str, args: Vec<Value>, span: Span) -> ExecResult<Value> {
-        self.journal.record("effect", &[("op", format!("env.{op}"))]);
+    pub(crate) fn env_op(
+        &mut self,
+        ctx: &Ctx,
+        op: &str,
+        args: Vec<Value>,
+        span: Span,
+    ) -> ExecResult<Value> {
+        self.journal
+            .record("effect", &[("op", format!("env.{op}"))]);
         match op {
             "var" | "get" | "read" => {
                 let key = s(&args, 0);
@@ -353,13 +479,31 @@ impl Interp {
                 std::env::remove_var(s(&args, 0));
                 Ok(Value::None)
             }
-            "all" => Ok(dict(std::env::vars().map(|(k, v)| (k, v)).collect::<Vec<_>>().iter().map(|(k, v)| (k.as_str(), Value::str(v.clone()))).collect())),
-            _ => self.err_at(ctx, span, "NameError", &format!("unknown operation 'env.{op}'")),
+            "all" => Ok(dict(
+                std::env::vars()
+                    .map(|(k, v)| (k, v))
+                    .collect::<Vec<_>>()
+                    .iter()
+                    .map(|(k, v)| (k.as_str(), Value::str(v.clone())))
+                    .collect(),
+            )),
+            _ => self.err_at(
+                ctx,
+                span,
+                "NameError",
+                &format!("unknown operation 'env.{op}'"),
+            ),
         }
     }
 
     // --- memory: real in-process key/value store (§3.6) ----------------------
-    pub(crate) fn memory_op(&mut self, ctx: &Ctx, op: &str, args: Vec<Value>, span: Span) -> ExecResult<Value> {
+    pub(crate) fn memory_op(
+        &mut self,
+        ctx: &Ctx,
+        op: &str,
+        args: Vec<Value>,
+        span: Span,
+    ) -> ExecResult<Value> {
         match op {
             "set" | "put" | "store" | "retain" => {
                 let key = s(&args, 0);
@@ -367,13 +511,19 @@ impl Interp {
                 self.memory.insert(key, val);
                 Ok(Value::None)
             }
-            "get" | "recall" | "query" => Ok(self.memory.get(&s(&args, 0)).cloned().unwrap_or(Value::None)),
+            "get" | "recall" | "query" => Ok(self
+                .memory
+                .get(&s(&args, 0))
+                .cloned()
+                .unwrap_or(Value::None)),
             "has" => Ok(Value::Bool(self.memory.contains_key(&s(&args, 0)))),
             "delete" | "remove" | "forget" => {
                 self.memory.remove(&s(&args, 0));
                 Ok(Value::None)
             }
-            "keys" | "list" => Ok(Value::list(self.memory.keys().map(|k| Value::str(k.clone())).collect())),
+            "keys" | "list" => Ok(Value::list(
+                self.memory.keys().map(|k| Value::str(k.clone())).collect(),
+            )),
             "clear" => {
                 self.memory.clear();
                 Ok(Value::None)
@@ -383,18 +533,33 @@ impl Interp {
                 let hits: Vec<Value> = self
                     .memory
                     .iter()
-                    .filter(|(k, v)| k.to_lowercase().contains(&needle) || v.display().to_lowercase().contains(&needle))
+                    .filter(|(k, v)| {
+                        k.to_lowercase().contains(&needle)
+                            || v.display().to_lowercase().contains(&needle)
+                    })
                     .map(|(k, _)| Value::str(k.clone()))
                     .collect();
                 Ok(Value::list(hits))
             }
-            _ => self.err_at(ctx, span, "NameError", &format!("unknown operation 'memory.{op}'")),
+            _ => self.err_at(
+                ctx,
+                span,
+                "NameError",
+                &format!("unknown operation 'memory.{op}'"),
+            ),
         }
     }
 
     // --- proc: real subprocess execution, policy-gated at fn entry (§3.6) -----
-    pub(crate) fn proc_op(&mut self, ctx: &Ctx, op: &str, args: Vec<Value>, span: Span) -> ExecResult<Value> {
-        self.journal.record("effect", &[("op", format!("proc.{op}"))]);
+    pub(crate) fn proc_op(
+        &mut self,
+        ctx: &Ctx,
+        op: &str,
+        args: Vec<Value>,
+        span: Span,
+    ) -> ExecResult<Value> {
+        self.journal
+            .record("effect", &[("op", format!("proc.{op}"))]);
         let (program, argv): (String, Vec<String>) = match op {
             "run" | "spawn" | "exec" => {
                 let prog = s(&args, 0);
@@ -406,7 +571,14 @@ impl Interp {
                 (prog, argv)
             }
             "shell" => ("sh".to_string(), vec!["-c".to_string(), s(&args, 0)]),
-            _ => return self.err_at(ctx, span, "NameError", &format!("unknown operation 'proc.{op}'")),
+            _ => {
+                return self.err_at(
+                    ctx,
+                    span,
+                    "NameError",
+                    &format!("unknown operation 'proc.{op}'"),
+                )
+            }
         };
         if let Some(reason) = self.denied_command_reason(&program, &argv) {
             return self.err_at(ctx, span, "Denied", &reason);
@@ -414,11 +586,22 @@ impl Interp {
         let (program, argv) = self.sandbox_command(program, argv);
         match std::process::Command::new(&program).args(&argv).output() {
             Ok(out) => Ok(dict(vec![
-                ("stdout", Value::str(String::from_utf8_lossy(&out.stdout).to_string())),
-                ("stderr", Value::str(String::from_utf8_lossy(&out.stderr).to_string())),
+                (
+                    "stdout",
+                    Value::str(String::from_utf8_lossy(&out.stdout).to_string()),
+                ),
+                (
+                    "stderr",
+                    Value::str(String::from_utf8_lossy(&out.stderr).to_string()),
+                ),
                 ("code", Value::Int(out.status.code().unwrap_or(-1) as i64)),
             ])),
-            Err(e) => self.err_at(ctx, span, "ProcError", &format!("proc.{op} '{program}': {e}")),
+            Err(e) => self.err_at(
+                ctx,
+                span,
+                "ProcError",
+                &format!("proc.{op} '{program}': {e}"),
+            ),
         }
     }
 
@@ -426,40 +609,76 @@ impl Interp {
     // Simple forms return the response body; `request`/`fetch` return the full
     // `{status, headers, body}`. Every form accepts an options dict exposing all
     // the HTTP knobs: `headers`, `bearer`/`auth`, `query`, `timeout_ms`, `body`.
-    pub(crate) fn net_op(&mut self, ctx: &Ctx, op: &str, args: Vec<Value>, span: Span) -> ExecResult<Value> {
-        self.journal.record("effect", &[("op", format!("net.{op}"))]);
+    pub(crate) fn net_op(
+        &mut self,
+        ctx: &Ctx,
+        op: &str,
+        args: Vec<Value>,
+        span: Span,
+    ) -> ExecResult<Value> {
+        self.journal
+            .record("effect", &[("op", format!("net.{op}"))]);
         match op {
             "connect" => {
                 let target = s(&args, 0);
                 self.check_endpoint(ctx, &target, span)?;
-                let addr = target.strip_prefix("https://").or_else(|| target.strip_prefix("http://")).unwrap_or(&target);
+                let addr = target
+                    .strip_prefix("https://")
+                    .or_else(|| target.strip_prefix("http://"))
+                    .unwrap_or(&target);
                 let hostport = addr.split('/').next().unwrap_or(addr);
-                let hostport = if hostport.contains(':') { hostport.to_string() } else { format!("{hostport}:80") };
+                let hostport = if hostport.contains(':') {
+                    hostport.to_string()
+                } else {
+                    format!("{hostport}:80")
+                };
                 use std::net::ToSocketAddrs;
                 let ok = hostport
                     .to_socket_addrs()
                     .ok()
                     .and_then(|mut it| it.next())
-                    .map(|sa| std::net::TcpStream::connect_timeout(&sa, std::time::Duration::from_secs(5)).is_ok())
+                    .map(|sa| {
+                        std::net::TcpStream::connect_timeout(&sa, std::time::Duration::from_secs(5))
+                            .is_ok()
+                    })
                     .unwrap_or(false);
                 Ok(Value::Bool(ok))
             }
             "get" | "delete" | "head" => {
                 let url = s(&args, 0);
                 self.check_endpoint(ctx, &url, span)?;
-                self.http(ctx, &op.to_uppercase(), &url, None, dict_at(&args, 1), false, span)
+                self.http(
+                    ctx,
+                    &op.to_uppercase(),
+                    &url,
+                    None,
+                    dict_at(&args, 1),
+                    false,
+                    span,
+                )
             }
             "post" | "put" | "patch" => {
                 let url = s(&args, 0);
                 self.check_endpoint(ctx, &url, span)?;
-                self.http(ctx, &op.to_uppercase(), &url, Some(s(&args, 1)), dict_at(&args, 2), false, span)
+                self.http(
+                    ctx,
+                    &op.to_uppercase(),
+                    &url,
+                    Some(s(&args, 1)),
+                    dict_at(&args, 2),
+                    false,
+                    span,
+                )
             }
             // Full control + full response. `request({url, method, ...})` or
             // `fetch(url, {...})`.
             "request" | "fetch" => {
                 let (url, opts) = if op == "request" {
                     let opts = dict_at(&args, 0);
-                    let url = opts.as_ref().and_then(|o| o.borrow().get("url").map(|v| v.display())).unwrap_or_default();
+                    let url = opts
+                        .as_ref()
+                        .and_then(|o| o.borrow().get("url").map(|v| v.display()))
+                        .unwrap_or_default();
                     (url, opts)
                 } else {
                     (s(&args, 0), dict_at(&args, 1))
@@ -471,7 +690,12 @@ impl Interp {
                 self.check_endpoint(ctx, &url, span)?;
                 self.http(ctx, &method, &url, None, opts, true, span)
             }
-            _ => self.err_at(ctx, span, "NameError", &format!("unknown operation 'net.{op}'")),
+            _ => self.err_at(
+                ctx,
+                span,
+                "NameError",
+                &format!("unknown operation 'net.{op}'"),
+            ),
         }
     }
 
@@ -496,7 +720,11 @@ impl Interp {
             Some(o) => {
                 let o = o.borrow();
                 let num = |k: &str| o.get(k).and_then(|v| v.as_f64());
-                (num("retries").unwrap_or(0.0) as u32, num("retry_backoff_ms").unwrap_or(0.0) as u64, num("redirects").map(|n| n as u32))
+                (
+                    num("retries").unwrap_or(0.0) as u32,
+                    num("retry_backoff_ms").unwrap_or(0.0) as u64,
+                    num("redirects").map(|n| n as u32),
+                )
             }
             None => (0, 0, None),
         };
@@ -512,7 +740,9 @@ impl Interp {
         };
         let mut attempt = 0u32;
         let r = loop {
-            let mut req = agent.request(method, url).set("Content-Type", "application/json");
+            let mut req = agent
+                .request(method, url)
+                .set("Content-Type", "application/json");
             if let Some(o) = &opts {
                 let o = o.borrow();
                 if let Some(Value::Dict(h)) = o.get("headers") {
@@ -549,11 +779,18 @@ impl Interp {
                     if attempt < retries {
                         attempt += 1;
                         if backoff_ms > 0 {
-                            std::thread::sleep(std::time::Duration::from_millis(backoff_ms * attempt as u64));
+                            std::thread::sleep(std::time::Duration::from_millis(
+                                backoff_ms * attempt as u64,
+                            ));
                         }
                         continue;
                     }
-                    return self.err_at(ctx, span, "NetError", &format!("{method} {url} (after {} attempt(s)): {e}", attempt + 1));
+                    return self.err_at(
+                        ctx,
+                        span,
+                        "NetError",
+                        &format!("{method} {url} (after {} attempt(s)): {e}", attempt + 1),
+                    );
                 }
             }
         };
@@ -576,20 +813,36 @@ impl Interp {
     }
 
     // --- code: execution + patching (policy-gated at fn entry; §3.6) ----------
-    pub(crate) fn code_op(&mut self, ctx: &Ctx, op: &str, args: Vec<Value>, span: Span) -> ExecResult<Value> {
-        self.journal.record("effect", &[("op", format!("code.{op}"))]);
+    pub(crate) fn code_op(
+        &mut self,
+        ctx: &Ctx,
+        op: &str,
+        args: Vec<Value>,
+        span: Span,
+    ) -> ExecResult<Value> {
+        self.journal
+            .record("effect", &[("op", format!("code.{op}"))]);
         match op {
             // Execute a shell command line (the `code.exec` capability).
             "exec" => {
                 let cmdline = s(&args, 0);
-                if let Some(reason) = self.denied_command_reason("sh", &["-c".to_string(), cmdline.clone()]) {
+                if let Some(reason) =
+                    self.denied_command_reason("sh", &["-c".to_string(), cmdline.clone()])
+                {
                     return self.err_at(ctx, span, "Denied", &reason);
                 }
-                let (shprog, shargv) = self.sandbox_command("sh".to_string(), vec!["-c".to_string(), cmdline.clone()]);
+                let (shprog, shargv) =
+                    self.sandbox_command("sh".to_string(), vec!["-c".to_string(), cmdline.clone()]);
                 match std::process::Command::new(&shprog).args(&shargv).output() {
                     Ok(out) => Ok(dict(vec![
-                        ("stdout", Value::str(String::from_utf8_lossy(&out.stdout).to_string())),
-                        ("stderr", Value::str(String::from_utf8_lossy(&out.stderr).to_string())),
+                        (
+                            "stdout",
+                            Value::str(String::from_utf8_lossy(&out.stdout).to_string()),
+                        ),
+                        (
+                            "stderr",
+                            Value::str(String::from_utf8_lossy(&out.stderr).to_string()),
+                        ),
                         ("code", Value::Int(out.status.code().unwrap_or(-1) as i64)),
                     ])),
                     Err(e) => self.err_at(ctx, span, "CodeError", &format!("code.exec: {e}")),
@@ -615,16 +868,24 @@ impl Interp {
                         let patched = text.replace(&find, &replace);
                         match std::fs::write(&full, patched) {
                             Ok(()) => Ok(Value::Int(n as i64)),
-                            Err(e) => self.err_at(ctx, span, "IoError", &format!("code.patch write {rel}: {e}")),
+                            Err(e) => self.err_at(
+                                ctx,
+                                span,
+                                "IoError",
+                                &format!("code.patch write {rel}: {e}"),
+                            ),
                         }
                     }
-                    Err(e) => self.err_at(ctx, span, "IoError", &format!("code.patch read {rel}: {e}")),
+                    Err(e) => {
+                        self.err_at(ctx, span, "IoError", &format!("code.patch read {rel}: {e}"))
+                    }
                 }
             }
             // Model-backed code generation routes through the generate seam (§5.43).
             "gen" => {
                 let prompt = s(&args, 0);
-                let text = self.agent_generate(&prompt, 512, || format!("// (no model) generate: {prompt}"));
+                let text = self
+                    .agent_generate(&prompt, 512, || format!("// (no model) generate: {prompt}"));
                 Ok(Value::str(text))
             }
             // LIVE hot-patch of the running program (§5.11 frontier): reparse
@@ -636,7 +897,13 @@ impl Interp {
                 if !self.live_patch_enabled() {
                     self.journal.decision(
                         "hotpatch",
-                        &[("verdict", "denied".to_string()), ("reason", "live patching disabled ([heal] apply != \"live\")".to_string())],
+                        &[
+                            ("verdict", "denied".to_string()),
+                            (
+                                "reason",
+                                "live patching disabled ([heal] apply != \"live\")".to_string(),
+                            ),
+                        ],
                     );
                     return self.err_at(
                         ctx,
@@ -651,7 +918,12 @@ impl Interp {
                         let mode = self.heal_mode().label();
                         self.journal.modification(
                             "code.hotpatch",
-                            &[("module", module), ("functions", n.to_string()), ("status", "applied".to_string()), ("mode", mode.to_string())],
+                            &[
+                                ("module", module),
+                                ("functions", n.to_string()),
+                                ("status", "applied".to_string()),
+                                ("mode", mode.to_string()),
+                            ],
                         );
                         Ok(Value::Int(n))
                     }
@@ -662,13 +934,28 @@ impl Interp {
             // runs the base source. Returns the number of patches deactivated.
             "revert" => {
                 if !self.live_patch_enabled() {
-                    return self.err_at(ctx, span, "Denied", "live patching is disabled; nothing to revert");
+                    return self.err_at(
+                        ctx,
+                        span,
+                        "Denied",
+                        "live patching is disabled; nothing to revert",
+                    );
                 }
                 Ok(Value::Int(self.revert_patches()))
             }
             // The active durable patch ids (`code.patches()` — inspection).
-            "patches" => Ok(Value::list(self.active_patch_ids().into_iter().map(Value::str).collect())),
-            _ => self.err_at(ctx, span, "NameError", &format!("unknown operation 'code.{op}'")),
+            "patches" => Ok(Value::list(
+                self.active_patch_ids()
+                    .into_iter()
+                    .map(Value::str)
+                    .collect(),
+            )),
+            _ => self.err_at(
+                ctx,
+                span,
+                "NameError",
+                &format!("unknown operation 'code.{op}'"),
+            ),
         }
     }
 
@@ -683,12 +970,19 @@ impl Interp {
         match op {
             // Deterministic clock (hermetic runs + VM/interpreter parity): a fixed
             // epoch, like a seeded RNG. Real wall time is `wall_*`/`mono_ms`.
-            "now" | "now_epoch_s" | "epoch_s" | "epoch" => Ok(Value::Int(crate::interp::FIXED_EPOCH)),
+            "now" | "now_epoch_s" | "epoch_s" | "epoch" => {
+                Ok(Value::Int(crate::interp::FIXED_EPOCH))
+            }
             "now_ms" | "epoch_ms" => Ok(Value::Int(crate::interp::FIXED_EPOCH * 1000)),
             // Real wall clock.
             "wall_s" | "wall_now" => Ok(Value::Int((real_ms() / 1000.0) as i64)),
             "wall_ms" | "mono_ms" => Ok(Value::Float(real_ms())),
-            _ => self.err_at(ctx, span, "NameError", &format!("unknown operation 'clock.{op}'")),
+            _ => self.err_at(
+                ctx,
+                span,
+                "NameError",
+                &format!("unknown operation 'clock.{op}'"),
+            ),
         }
     }
 
@@ -697,12 +991,20 @@ impl Interp {
     // MySQL, a REST DB — anything reachable from Sema); `[db] path` points the
     // built-in SQLite at a different file. Otherwise an embedded SQLite database
     // at `<root>/.sema/db.sqlite`.
-    pub(crate) fn db_op(&mut self, ctx: &Ctx, op: &str, args: Vec<Value>, span: Span) -> ExecResult<Value> {
+    pub(crate) fn db_op(
+        &mut self,
+        ctx: &Ctx,
+        op: &str,
+        args: Vec<Value>,
+        span: Span,
+    ) -> ExecResult<Value> {
         self.journal.record("effect", &[("op", format!("db.{op}"))]);
         // Normalize every operation to `(sql, params)` so both the built-in and a
         // user backend see one uniform shape.
         let (sql, params): (String, Vec<Value>) = match op {
-            "exec" | "write" | "run" | "query" | "read" | "select" => (s(&args, 0), list_at(&args, 1)),
+            "exec" | "write" | "run" | "query" | "read" | "select" => {
+                (s(&args, 0), list_at(&args, 1))
+            }
             "count" => (format!("SELECT COUNT(*) FROM {}", s(&args, 0)), Vec::new()),
             "clear" => (format!("DELETE FROM {}", s(&args, 0)), Vec::new()),
             "drop" => (format!("DROP TABLE IF EXISTS {}", s(&args, 0)), Vec::new()),
@@ -711,16 +1013,42 @@ impl Interp {
                     let d = d.borrow();
                     let cols: Vec<String> = d.keys().cloned().collect();
                     let placeholders = vec!["?"; cols.len()].join(", ");
-                    let sql = format!("INSERT INTO {} ({}) VALUES ({})", s(&args, 0), cols.join(", "), placeholders);
+                    let sql = format!(
+                        "INSERT INTO {} ({}) VALUES ({})",
+                        s(&args, 0),
+                        cols.join(", "),
+                        placeholders
+                    );
                     (sql, d.values().cloned().collect())
                 }
-                _ => return self.err_at(ctx, span, "DbError", "db.insert(table, row): row must be a dict of column=value"),
+                _ => {
+                    return self.err_at(
+                        ctx,
+                        span,
+                        "DbError",
+                        "db.insert(table, row): row must be a dict of column=value",
+                    )
+                }
             },
-            _ => return self.err_at(ctx, span, "NameError", &format!("unknown operation 'db.{op}'")),
+            _ => {
+                return self.err_at(
+                    ctx,
+                    span,
+                    "NameError",
+                    &format!("unknown operation 'db.{op}'"),
+                )
+            }
         };
 
         // A registered backend (§5.52) handles it: `def backend(op, sql, params)`.
-        if let Some(r) = self.dispatch_provider("db", vec![Value::str(op), Value::str(sql.clone()), Value::list(params.clone())]) {
+        if let Some(r) = self.dispatch_provider(
+            "db",
+            vec![
+                Value::str(op),
+                Value::str(sql.clone()),
+                Value::list(params.clone()),
+            ],
+        ) {
             return Ok(r);
         }
 
@@ -732,9 +1060,18 @@ impl Interp {
         let conn = self.db_conn.as_ref().unwrap();
         let out: Result<Value, String> = match op {
             "query" | "read" | "select" => query_rows(conn, &sql, &binds),
-            "count" => conn.query_row(&sql, [], |r| r.get::<_, i64>(0)).map(Value::Int).map_err(|e| e.to_string()),
-            "drop" => conn.execute(&sql, []).map(|_| Value::None).map_err(|e| e.to_string()),
-            _ => conn.execute(&sql, rusqlite::params_from_iter(binds.iter())).map(|n| Value::Int(n as i64)).map_err(|e| e.to_string()),
+            "count" => conn
+                .query_row(&sql, [], |r| r.get::<_, i64>(0))
+                .map(Value::Int)
+                .map_err(|e| e.to_string()),
+            "drop" => conn
+                .execute(&sql, [])
+                .map(|_| Value::None)
+                .map_err(|e| e.to_string()),
+            _ => conn
+                .execute(&sql, rusqlite::params_from_iter(binds.iter()))
+                .map(|n| Value::Int(n as i64))
+                .map_err(|e| e.to_string()),
         };
         out.or_else(|e| self.err_at(ctx, span, "DbError", &e))
     }
@@ -781,8 +1118,18 @@ impl Interp {
     }
 
     // --- ui: real terminal I/O (§3.6) ----------------------------------------
-    pub(crate) fn ui_op(&mut self, ctx: &Ctx, op: &str, args: Vec<Value>, span: Span) -> ExecResult<Value> {
-        let text = args.iter().map(|v| v.display()).collect::<Vec<_>>().join(" ");
+    pub(crate) fn ui_op(
+        &mut self,
+        ctx: &Ctx,
+        op: &str,
+        args: Vec<Value>,
+        span: Span,
+    ) -> ExecResult<Value> {
+        let text = args
+            .iter()
+            .map(|v| v.display())
+            .collect::<Vec<_>>()
+            .join(" ");
         match op {
             "render" | "show" | "print" | "display" | "update" => {
                 println!("{text}");
@@ -800,7 +1147,12 @@ impl Interp {
                 let _ = std::io::stdin().read_line(&mut line);
                 Ok(Value::str(line.trim_end().to_string()))
             }
-            _ => self.err_at(ctx, span, "NameError", &format!("unknown operation 'ui.{op}'")),
+            _ => self.err_at(
+                ctx,
+                span,
+                "NameError",
+                &format!("unknown operation 'ui.{op}'"),
+            ),
         }
     }
 }

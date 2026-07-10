@@ -25,6 +25,12 @@
 (function_definition
   name: (identifier) @function)
 
+(agent_definition
+  name: (identifier) @function)
+
+(circuit_definition
+  name: (identifier) @function)
+
 (def_signature
   name: (identifier) @function)
 
@@ -141,11 +147,11 @@
 ] @keyword.operator
 
 [
-  "model" "policy" "monitor" "worker" "sem" "assure" "template" "bridge"
+  "model" "agent" "circuit" "policy" "monitor" "worker" "sem" "assure" "template" "bridge"
   "event" "subscriber" "supervise" "test" "service" "protocol" "collector"
   "container" "component" "provide" "context" "args" "config" "native"
   "ported" "pub" "scope" "emit" "expect" "except" "text" "role" "breakpoint"
-  "when" "attach" "validate" "par" "spawn" "parallel" "stream" "inject"
+  "when" "attach" "validate" "spawn" "parallel" "stream" "inject"
 ] @keyword
 
 [

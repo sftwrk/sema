@@ -2,7 +2,7 @@
 title: "hybrid-interop"
 description: "Sema ↔ Python interop: reuse the Python ecosystem, classes and all."
 sidebar:
-  order: 14
+  order: 17
 ---
 
 > Sema ↔ Python interop: reuse the Python ecosystem, classes and all.
@@ -33,9 +33,9 @@ def main() -> None !{ffi.call, model.embed, model.invoke, observe.record}:
 def run_batch(raw_docs: list[DocumentInput]) -> list[DocumentReview] !{ffi.call, model.embed, model.invoke, observe.record}:
     sem "Review a batch of documents through the hybrid interop membrane"
     require len(raw_docs) >= 1
-    # par is fail_fast by default (LANGUAGE §5.17): one failed review cancels
+    # parallel is fail_fast by default (LANGUAGE §5.17): one failed review cancels
     # the batch and propagates as a typed ParallelError.
-    return par [review_document(doc) for doc in raw_docs]
+    return parallel [review_document(doc) for doc in raw_docs]
 
 def sample_document() -> DocumentInput !{}:
     locale = LocaleProfile(
@@ -394,7 +394,7 @@ policy SensitiveInference:
 
 # `main`
 
-# `main`
+# `def main`
 
 ```sema
 def main() -> None !{ffi.call, model.embed, model.invoke, observe.record}
@@ -404,7 +404,7 @@ def main() -> None !{ffi.call, model.embed, model.invoke, observe.record}
 
 **Effects** `!{ffi.call, model.embed, model.invoke, observe.record}`
 
-# `run_batch`
+# `def run_batch`
 
 ```sema
 def run_batch(raw_docs: list[DocumentInput]) -> list[DocumentReview] !{ffi.call, model.embed, model.invoke, observe.record}
@@ -420,7 +420,7 @@ def run_batch(raw_docs: list[DocumentInput]) -> list[DocumentReview] !{ffi.call,
 
 **Effects** `!{ffi.call, model.embed, model.invoke, observe.record}`
 
-# `sample_document`
+# `def sample_document`
 
 ```sema
 def sample_document() -> DocumentInput !{}
@@ -438,7 +438,7 @@ def sample_document() -> DocumentInput !{}
 
 # `pipeline`
 
-# `review_document`
+# `def review_document`
 
 ```sema
 def review_document(doc: DocumentInput) -> DocumentReview !{ffi.call, model.embed, model.invoke, observe.record}
@@ -454,7 +454,7 @@ def review_document(doc: DocumentInput) -> DocumentReview !{ffi.call, model.embe
 
 **Effects** `!{ffi.call, model.embed, model.invoke, observe.record}`
 
-# `explain_review`
+# `def explain_review`
 
 ```sema
 simulate def explain_review(doc: DocumentInput, features: TextFeatures, risk: WebRisk, distance: DistanceAudit, accepted: bool) -> str

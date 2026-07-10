@@ -613,7 +613,7 @@ Tap rules:
 ## 16. Native Parallelism
 
 `parallel` is the explicit data-parallel form for collection transforms,
-searches, reductions, and streams. `par [...]` is the compact comprehension
+searches, reductions, and streams. `parallel [...]` is the compact comprehension
 form when ordered parallel map is all that is needed.
 
 ```sema
@@ -628,7 +628,7 @@ decisions = parallel lines map line => decide_match(line, ledger) by ReconcileWo
 exact = parallel ledger find entry => exact_amount_match(bank, entry) ordered
 total = parallel lines reduce Money.zero with (acc, line) => acc + line.amount ordered
 events = parallel stream reports map report => extract_incident(report) unordered
-scores = par [candidate_score(bank, entry) for entry in ledger]
+scores = parallel [candidate_score(bank, entry) for entry in ledger]
 ```
 
 Parallel rules:
@@ -977,7 +977,7 @@ models. Canonical semantics: LANGUAGE.md §5.26/D40.
 ```sema
 def reconcile(lines: list[BankLine]) -> Report !{model.embed}:
     breakpoint                                 # marker; inert unless a session attaches
-    scores = par [score(l) for l in lines]
+    scores = parallel [score(l) for l in lines]
     breakpoint when semantics("the score distribution looks degenerate", scores)
     ...
 ```
@@ -1081,11 +1081,36 @@ equation feasible(plan: list[Route], cap: f64) -> bool:
   section.
 - Sub-grammar artifact: `grammar/math.ebnf`.
 
-## 29. Grammar Excerpt
+## 29. Native Agents And Durable Circuits
+
+`agent` and `circuit` are soft declaration keywords; they remain legal ordinary
+identifiers outside a declaration head. An agent is function-shaped but requires
+typed I/O and `by`; its effects are derived from the model and `use tools` list.
+A circuit is function-shaped ordinary SEMA whose calls, `parallel`, `spawn`, values,
+branches, and loops define a durable work graph.
+
+```sema
+agent researcher(brief: Brief) -> Evidence by models.researcher:
+    sem "Collect attributable evidence"
+    use tools [search, fetch]
+    budget model_calls=8, tokens=12_000
+    ensure len(result.sources) > 0
+
+circuit synthesize(goal: Goal) -> Report !{model.invoke, agent.spawn}:
+    budget agents=12, spawn_depth=2, model_calls=48, tokens=120_000
+    evidence = parallel [researcher(question) for question in goal.questions]
+    return (spawn writer(evidence)).join()?
+```
+
+`compile(source, under=envelope)` admits a generated agent only inside the
+envelope. Its `.run(input)` site needs both `code.exec` and `agent.spawn`.
+
+## 30. Grammar Excerpt
 
 ```ebnf
 file            = { statement } ;
 statement       = import_stmt | ported_import | native_import | def | ported_def
+                | agent_decl | circuit_decl
                 | operator_decl | bridge_decl | template_decl | context_decl
                 | args_decl | config_decl | container_decl | component_decl | provide_decl
                 | collector_decl | worker_decl | struct | enum_decl | trait_decl | impl_decl
@@ -1118,6 +1143,14 @@ field_decl      = IDENT ":" type [ "sem" STRING ] [ "where" expr ]
 def             = { decorator } [ "pub"? ] [ "simulate" ] [ "stream"? ] [ "mut"? ]
                   "def" IDENT [ type_params ] "(" [ params ] ")" [ "->" type ] [ "!" effect_row ]
                   [ "by" expr ] ":" block ;
+agent_decl      = { decorator } [ "pub"? ] "agent" IDENT [ type_params ]
+                  "(" [ params ] ")" "->" type "by" expr ":" agent_block ;
+agent_block     = NEWLINE INDENT { "sem"? STRING NEWLINE
+                  | "use" "tools" list_expr NEWLINE
+                  | "use" ( "template" | "context" | "protocol" ) call_expr NEWLINE
+                  | "budget" kwargs NEWLINE | contract_clause } DEDENT ;
+circuit_decl    = { decorator } [ "pub"? ] "circuit" IDENT [ type_params ]
+                  "(" [ params ] ")" "->" type [ "!" effect_row ] ":" block ;
 params          = param { "," param } ;
 param           = [ "*" | "**" ] IDENT [ ":" type ] [ "=" expr ] ;   (* *args / **kwargs §5.29 *)
 operator_decl   = { decorator } [ "simulate" ] "operator" operator_head
@@ -1206,7 +1239,7 @@ config_item     = "source" config_source NEWLINE
 config_field    = IDENT ":" ( config_leaf | config_block ) ;
 config_leaf     = type [ "=" expr ] [ "sem" STRING ] [ "where" expr ] NEWLINE ;
 config_block    = NEWLINE INDENT { config_item } DEDENT ;
-config_source   = ( "yaml" | "json" | "toml" ) expr
+config_source   = ( "yaml" | "json" | "toml" ) expr [ "optional" ]
                 | "env" "prefix" STRING
                 | "cli" expr ;
 
@@ -1244,7 +1277,8 @@ worker_item     = "lane" IDENT NEWLINE
                 | "budget" kwargs NEWLINE ;
 parallel_expr   = "parallel" expr parallel_op lambda_expr [ parallel_opts ]
                 | "parallel" expr "reduce" expr "with" lambda_expr [ parallel_opts ]
-                | "parallel" "stream" expr "map" lambda_expr [ parallel_opts ] ;
+                | "parallel" "stream" expr "map" lambda_expr [ parallel_opts ]
+                | "parallel" list_comp ;
 parallel_op     = "map" | "filter" | "find" | "any" | "all" ;
 parallel_opts   = [ "by" expr ] [ parallel_merge ] [ "limit" expr ]
                   [ "chunk" expr ] [ "on_error" parallel_error ] ;
@@ -1335,7 +1369,6 @@ bridge_meta     = ( "deps" STRING | "link" STRING kwargs | "checksum" STRING
 
 scope_block     = "scope" ":" block ;
 spawn_expr      = "spawn" call_expr ;
-par_expr        = "par" list_comp [ parallel_opts ] ;
 protocol_decl   = "protocol"? IDENT ":" NEWLINE INDENT { proto_transition } DEDENT ;
 proto_transition= IDENT ":" type "->" IDENT { "|" IDENT } NEWLINE ;
 

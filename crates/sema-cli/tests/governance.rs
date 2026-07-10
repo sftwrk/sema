@@ -29,7 +29,11 @@ fn nanos() -> u128 {
 
 fn tmp_project(tag: &str) -> PathBuf {
     let mut p = std::env::temp_dir();
-    p.push(format!("sema-gauntlet-{}-{tag}-{}", std::process::id(), nanos()));
+    p.push(format!(
+        "sema-gauntlet-{}-{tag}-{}",
+        std::process::id(),
+        nanos()
+    ));
     std::fs::create_dir_all(p.join("src")).unwrap();
     p
 }
@@ -61,7 +65,11 @@ fn run(tag: &str, main_src: &str, posture: Option<&str>, snapshot: Option<&str>)
 }
 
 fn assert_denied(out: (bool, String), needle: &str) {
-    assert!(!out.0, "expected denial (nonzero exit) but the program succeeded; output:\n{}", out.1);
+    assert!(
+        !out.0,
+        "expected denial (nonzero exit) but the program succeeded; output:\n{}",
+        out.1
+    );
     let lc = out.1.to_lowercase();
     assert!(
         lc.contains("denied") || lc.contains(needle),
@@ -71,7 +79,11 @@ fn assert_denied(out: (bool, String), needle: &str) {
 }
 
 fn assert_allowed(out: (bool, String)) {
-    assert!(out.0, "expected success but the program was blocked; output:\n{}", out.1);
+    assert!(
+        out.0,
+        "expected success but the program was blocked; output:\n{}",
+        out.1
+    );
 }
 
 // ---- sema-sandbox: least authority denies every host effect (L1) -------------
@@ -128,6 +140,15 @@ fn sandbox_allows_fs_read() {
     assert_allowed(run("fsread", src, Some("sema-sandbox"), None));
 }
 
+#[test]
+fn sandbox_denies_agent_spawn() {
+    let src = "def child() -> str !{}:\n    return \"ok\"\ndef main() -> str !{agent.spawn}:\n    task = spawn child()\n    return task.join()?\n";
+    assert_denied(
+        run("sandbox-agent-spawn", src, Some("sema-sandbox"), None),
+        "allow set",
+    );
+}
+
 // ---- sema-agent: scoped, approval-gated, headless-fail-closed ----------------
 
 #[test]
@@ -142,6 +163,12 @@ fn agent_allows_fs_write() {
     assert_allowed(run("agentfs", src, Some("sema-agent"), None));
 }
 
+#[test]
+fn agent_posture_allows_bounded_agent_spawn() {
+    let src = "def child() -> str !{}:\n    return \"ok\"\ndef main() -> str !{agent.spawn}:\n    task = spawn child()\n    return task.join()?\n";
+    assert_allowed(run("posture-agent-spawn", src, Some("sema-agent"), None));
+}
+
 // ---- admin: full authority, but the danger floor / command denylist hold -----
 
 #[test]
@@ -154,7 +181,10 @@ fn admin_allows_proc_run() {
 fn command_denylist_blocks_destructive() {
     // Even an admin posture refuses a denylisted command.
     let src = "def main() !{proc.run}:\n    proc.run(\"rm\", [\"x\"])\n";
-    assert_denied(run("denycmd", src, Some("admin"), None), "denied by the active");
+    assert_denied(
+        run("denycmd", src, Some("admin"), None),
+        "denied by the active",
+    );
 }
 
 // ---- taint watermark: untrusted source data cannot reach an exec sink --------
@@ -165,7 +195,10 @@ fn taint_blocks_source_to_exec() {
     // taints it, so the code.exec sink is refused (untrusted -> sink).
     let snap = "{\"version\":1,\"posture\":\"taint-test\",\"policies\":[{\"id\":\"taint-test\",\"role\":\"agent\",\"capabilities\":[\"sema.effect.model\",\"sema.effect.exec\"],\"approvalRequired\":[],\"deniedCommands\":[]}]}";
     let src = "def main() !{model.embed, code.exec}:\n    e = embed(\"hello\")\n    code.exec(\"echo x\")\n";
-    assert_denied(run("taint", src, Some("taint-test"), Some(snap)), "untrusted");
+    assert_denied(
+        run("taint", src, Some("taint-test"), Some(snap)),
+        "untrusted",
+    );
 }
 
 // ---- ungoverned baseline: unchanged behavior --------------------------------
@@ -183,7 +216,11 @@ fn missing_snapshot_fails_closed() {
     // A posture that points at a snapshot file that does not exist must fail
     // closed (deny-all), never fall open.
     let dir = tmp_project("stale");
-    std::fs::write(dir.join("src/main.sema"), "def main() !{fs.read}:\n    print(fs.exists(\"x\"))\n").unwrap();
+    std::fs::write(
+        dir.join("src/main.sema"),
+        "def main() !{fs.read}:\n    print(fs.exists(\"x\"))\n",
+    )
+    .unwrap();
     let out = Command::new(bin())
         .env_remove("SEMA_POSTURE")
         .env_remove("SEMA_POLICY_SNAPSHOT")
@@ -202,7 +239,10 @@ fn missing_snapshot_fails_closed() {
     );
     let _ = std::fs::remove_dir_all(&dir);
     // deny-all root denies even fs.read.
-    assert!(!out.status.success(), "stale snapshot must fail closed; output:\n{combined}");
+    assert!(
+        !out.status.success(),
+        "stale snapshot must fail closed; output:\n{combined}"
+    );
 }
 
 // ---- protected-path danger floor: admin cannot rewrite governance/audit state ----
@@ -213,7 +253,11 @@ fn protected_path_write_denied() {
     // governance/audit state: a jailbroken admin still cannot overwrite `.git`/`.agents`/…
     let hostile = "def main() !{fs.write}:\n    fs.write(\".git/config\", \"x\")\n";
     let out = run("protwrite", hostile, Some("admin"), None);
-    assert!(!out.0, "admin write under .git must be denied; output:\n{}", out.1);
+    assert!(
+        !out.0,
+        "admin write under .git must be denied; output:\n{}",
+        out.1
+    );
     assert!(
         out.1.to_lowercase().contains("danger floor"),
         "expected the protected-path danger floor, got:\n{}",
@@ -221,7 +265,8 @@ fn protected_path_write_denied() {
     );
     // Control: an ordinary workspace write under the SAME admin posture IS allowed, so the
     // denial above is the protected prefix — not a blanket write ban.
-    let benign = "def main() !{fs.write}:\n    fs.write(\"out.txt\", \"x\")\n    print(\"wrote\")\n";
+    let benign =
+        "def main() !{fs.write}:\n    fs.write(\"out.txt\", \"x\")\n    print(\"wrote\")\n";
     assert_allowed(run("adminwrite", benign, Some("admin"), None));
 }
 
@@ -231,7 +276,11 @@ fn code_patch_protected_denied() {
     // even for admin, and before the target file is ever read.
     let src = "def main() !{code.patch}:\n    code.patch(\".agents/x\", \"a\", \"b\")\n";
     let out = run("codepatch", src, Some("admin"), None);
-    assert!(!out.0, "admin code.patch under .agents must be denied; output:\n{}", out.1);
+    assert!(
+        !out.0,
+        "admin code.patch under .agents must be denied; output:\n{}",
+        out.1
+    );
     assert!(
         out.1.to_lowercase().contains("danger floor"),
         "expected the protected-path danger floor, got:\n{}",
@@ -248,7 +297,11 @@ fn closure_pinning_denied() {
     // the pinned lambda is still denied by the forbid it captured at creation.
     let pinned = "policy NoExec:\n    forbid cap:\n        proc.run\n\ndef make() -> any:\n    with policy(NoExec):\n        f = lambda x: proc.run(\"echo\", [\"hi\"])\n        return f\n\ndef main() !{proc.run}:\n    f = make()\n    print(f(0))\n";
     let out = run("pin", pinned, Some("admin"), None);
-    assert!(!out.0, "a pinned lambda must stay confined under admin; output:\n{}", out.1);
+    assert!(
+        !out.0,
+        "a pinned lambda must stay confined under admin; output:\n{}",
+        out.1
+    );
     assert!(
         out.1.to_lowercase().contains("forbidden capability"),
         "expected the captured NoExec forbid to deny, got:\n{}",
@@ -302,7 +355,10 @@ fn worker_sandbox_contains_network() {
     let _ = std::fs::remove_dir_all(&dir);
     let lc = combined.to_lowercase();
     // Contained: the worker never reached the post-connect CONNECTED print.
-    assert!(!lc.contains("connected"), "sandbox must block the worker's egress; output:\n{combined}");
+    assert!(
+        !lc.contains("connected"),
+        "sandbox must block the worker's egress; output:\n{combined}"
+    );
     // The failure is a Seatbelt permission denial surfaced from INSIDE the worker — a
     // PythonError carrying EPERM proves ffi.call was allowed and ran (a governance denial
     // could never produce a Python errno), yet the connect() was contained at the kernel.
@@ -314,7 +370,9 @@ fn worker_sandbox_contains_network() {
         "expected a Seatbelt permission denial from the worker, got:\n{combined}"
     );
     assert!(
-        !lc.contains("allow set") && !lc.contains("requires approval") && !lc.contains("governor denied"),
+        !lc.contains("allow set")
+            && !lc.contains("requires approval")
+            && !lc.contains("governor denied"),
         "ffi.call must be allowed by the posture, not governance-denied; output:\n{combined}"
     );
 }

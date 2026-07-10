@@ -30,8 +30,16 @@ const DANGER_FLOOR: &[&str] = &["policy.change"];
 /// posture so ordinary programs (logging, clock, in-process memory, terminal
 /// render, config, events) run without enumerating each one.
 const BENIGN_EFFECTS: &[&str] = &[
-    "observe.record", "observe.export", "clock.read", "memory.read", "memory.write",
-    "config.read", "ui.render", "ui.notify", "event.emit", "event.subscribe",
+    "observe.record",
+    "observe.export",
+    "clock.read",
+    "memory.read",
+    "memory.write",
+    "config.read",
+    "ui.render",
+    "ui.notify",
+    "event.emit",
+    "event.subscribe",
 ];
 
 /// Default destructive-command denylist for a snapshot-less `--posture` run.
@@ -58,6 +66,7 @@ fn capability_effects(cap: &str) -> &'static [&'static str] {
         "sema.effect.db.read" => &["db.read"],
         "sema.effect.db.write" => &["db.write"],
         "sema.effect.model" => &["model.invoke", "model.embed", "model.load"],
+        "sema.effect.agent.spawn" => &["agent.spawn"],
         "package.install" => &["package.install"],
         _ => &[],
     }
@@ -76,7 +85,10 @@ pub fn canonical_effect(path: &str) -> String {
 
 /// A model/net/ffi return is untrusted data (§3.5). Marks the current frame.
 pub fn is_taint_source(effect: &str) -> bool {
-    matches!(effect, "model.invoke" | "model.embed" | "model.load" | "net.connect" | "ffi.call")
+    matches!(
+        effect,
+        "model.invoke" | "model.embed" | "model.load" | "net.connect" | "ffi.call"
+    )
 }
 
 /// An execution sink: untrusted-tainted data must not reach it (§3.5).
@@ -103,7 +115,10 @@ struct Seeded {
 }
 
 fn default_denied() -> Vec<String> {
-    DEFAULT_DENIED_COMMANDS.iter().map(|s| s.to_string()).collect()
+    DEFAULT_DENIED_COMMANDS
+        .iter()
+        .map(|s| s.to_string())
+        .collect()
 }
 
 /// Built-in postures so a bare `--posture <id>` (no snapshot) still confines —
@@ -120,11 +135,22 @@ fn builtin_posture(id: &str) -> Posture {
         "sema-agent" => Posture {
             role: "agent".into(),
             capabilities: [
-                "sema.effect.fs.read", "sema.effect.fs.write", "sema.effect.db.read",
-                "sema.effect.db.write", "sema.effect.net", "sema.effect.ffi", "sema.effect.model",
-            ].iter().map(|s| s.to_string()).collect(),
+                "sema.effect.fs.read",
+                "sema.effect.fs.write",
+                "sema.effect.db.read",
+                "sema.effect.db.write",
+                "sema.effect.net",
+                "sema.effect.ffi",
+                "sema.effect.model",
+                "sema.effect.agent.spawn",
+            ]
+            .iter()
+            .map(|s| s.to_string())
+            .collect(),
             approval: ["sema.effect.net", "sema.effect.ffi", "sema.effect.model"]
-                .iter().map(|s| s.to_string()).collect(),
+                .iter()
+                .map(|s| s.to_string())
+                .collect(),
             denied_commands: default_denied(),
             net_scopes: vec![],
         },
@@ -174,16 +200,32 @@ fn posture_from_obj(obj: &Value) -> Posture {
         .filter(|v| !v.is_empty())
         .unwrap_or_else(default_denied);
     Posture {
-        role: dict_get(obj, "role").as_ref().and_then(as_str).unwrap_or_else(|| "observer".into()),
-        capabilities: dict_get(obj, "capabilities").map(|v| as_str_list(&v)).unwrap_or_default(),
-        approval: dict_get(obj, "approvalRequired").map(|v| as_str_list(&v)).unwrap_or_default(),
+        role: dict_get(obj, "role")
+            .as_ref()
+            .and_then(as_str)
+            .unwrap_or_else(|| "observer".into()),
+        capabilities: dict_get(obj, "capabilities")
+            .map(|v| as_str_list(&v))
+            .unwrap_or_default(),
+        approval: dict_get(obj, "approvalRequired")
+            .map(|v| as_str_list(&v))
+            .unwrap_or_default(),
         denied_commands: denied,
-        net_scopes: dict_get(obj, "netScopes").map(|v| as_str_list(&v)).unwrap_or_default(),
+        net_scopes: dict_get(obj, "netScopes")
+            .map(|v| as_str_list(&v))
+            .unwrap_or_default(),
     }
 }
 
 fn danger_pats() -> Vec<EffectPat> {
-    DANGER_FLOOR.iter().map(|p| EffectPat { path: p.to_string(), args: vec![], excepts: vec![] }).collect()
+    DANGER_FLOOR
+        .iter()
+        .map(|p| EffectPat {
+            path: p.to_string(),
+            args: vec![],
+            excepts: vec![],
+        })
+        .collect()
 }
 
 /// Build the sealed root from a distilled posture. An admin posture (`*`) gets an
@@ -195,16 +237,30 @@ fn build_root(posture_id: &str, p: &Posture) -> Seeded {
     let mut allow: Vec<EffectPat> = Vec::new();
     if !admin {
         for e in BENIGN_EFFECTS {
-            allow.push(EffectPat { path: e.to_string(), args: vec![], excepts: vec![] });
+            allow.push(EffectPat {
+                path: e.to_string(),
+                args: vec![],
+                excepts: vec![],
+            });
         }
         for cap in &p.capabilities {
             for eff in capability_effects(cap) {
-                let args = if *eff == "net.connect" { p.net_scopes.clone() } else { vec![] };
-                allow.push(EffectPat { path: eff.to_string(), args, excepts: vec![] });
+                let args = if *eff == "net.connect" {
+                    p.net_scopes.clone()
+                } else {
+                    vec![]
+                };
+                allow.push(EffectPat {
+                    path: eff.to_string(),
+                    args,
+                    excepts: vec![],
+                });
             }
         }
     }
-    let approval = p.approval.iter()
+    let approval = p
+        .approval
+        .iter()
         .flat_map(|cap| capability_effects(cap).iter().map(|e| e.to_string()))
         .collect();
     Seeded {
@@ -228,7 +284,11 @@ fn deny_all() -> Seeded {
     Seeded {
         root: PolicyVal {
             name: "cortex:deny-all".into(),
-            allow: vec![EffectPat { path: "__deny_all__".into(), args: vec![], excepts: vec![] }],
+            allow: vec![EffectPat {
+                path: "__deny_all__".into(),
+                args: vec![],
+                excepts: vec![],
+            }],
             forbid: danger_pats(),
             examples_allow: vec![],
             examples_deny: vec![],
@@ -244,18 +304,25 @@ impl Interp {
     /// Seed the sealed Cortex root policy from the environment, if configured.
     /// Inert (no-op) when neither `SEMA_POLICY_SNAPSHOT` nor `SEMA_POSTURE` is set.
     pub fn seed_governance(&mut self) {
-        let snapshot = std::env::var("SEMA_POLICY_SNAPSHOT").ok().filter(|s| !s.is_empty());
+        let snapshot = std::env::var("SEMA_POLICY_SNAPSHOT")
+            .ok()
+            .filter(|s| !s.is_empty());
         let posture = std::env::var("SEMA_POSTURE").ok().filter(|s| !s.is_empty());
         if snapshot.is_none() && posture.is_none() {
             return; // ungoverned: unchanged behavior.
         }
-        self.policy_endpoint = std::env::var("SEMA_POLICY_ENDPOINT").ok().filter(|s| !s.is_empty());
+        self.policy_endpoint = std::env::var("SEMA_POLICY_ENDPOINT")
+            .ok()
+            .filter(|s| !s.is_empty());
 
         let seeded = match &snapshot {
             Some(path) => match self.load_snapshot(path, posture.as_deref()) {
                 Ok(s) => s,
                 Err(reason) => {
-                    self.journal.decision("governance", &[("verdict", "fail-closed".into()), ("reason", reason)]);
+                    self.journal.decision(
+                        "governance",
+                        &[("verdict", "fail-closed".into()), ("reason", reason)],
+                    );
                     deny_all()
                 }
             },
@@ -268,8 +335,10 @@ impl Interp {
         self.root_approval = seeded.approval;
         self.root_denied_commands = seeded.denied;
         self.root_admin = seeded.admin;
-        self.root_allow_net = seeded.admin || seeded.root.allow.iter().any(|p| p.path == "net.connect");
-        self.root_allow_fs_write = seeded.admin || seeded.root.allow.iter().any(|p| p.path == "fs.write");
+        self.root_allow_net =
+            seeded.admin || seeded.root.allow.iter().any(|p| p.path == "net.connect");
+        self.root_allow_fs_write =
+            seeded.admin || seeded.root.allow.iter().any(|p| p.path == "fs.write");
         self.policies.insert(0, Rc::new(seeded.root));
         self.sealed_policies += 1;
         self.journal.decision(
@@ -277,28 +346,40 @@ impl Interp {
             &[
                 ("verdict", "seed".into()),
                 ("posture", seeded.posture_id),
-                ("endpoint", self.policy_endpoint.clone().unwrap_or_else(|| "none".into())),
+                (
+                    "endpoint",
+                    self.policy_endpoint
+                        .clone()
+                        .unwrap_or_else(|| "none".into()),
+                ),
             ],
         );
     }
 
     fn load_snapshot(&self, path: &str, posture_override: Option<&str>) -> Result<Seeded, String> {
-        let text = std::fs::read_to_string(path).map_err(|e| format!("snapshot read {path}: {e}"))?;
+        let text =
+            std::fs::read_to_string(path).map_err(|e| format!("snapshot read {path}: {e}"))?;
         let doc = crate::json::parse(&text).map_err(|e| format!("snapshot parse: {e}"))?;
-        let version = dict_get(&doc, "version").as_ref().and_then(as_i64).unwrap_or(0);
+        let version = dict_get(&doc, "version")
+            .as_ref()
+            .and_then(as_i64)
+            .unwrap_or(0);
         self.enforce_version_floor(version)?;
         let posture_id = posture_override
             .map(|s| s.to_string())
             .or_else(|| dict_get(&doc, "posture").as_ref().and_then(as_str))
             .unwrap_or_else(|| "sema-sandbox".to_string());
-        let policies = dict_get(&doc, "policies").ok_or_else(|| "snapshot has no policies list".to_string())?;
+        let policies = dict_get(&doc, "policies")
+            .ok_or_else(|| "snapshot has no policies list".to_string())?;
         let Value::List(list) = &policies else {
             return Err("snapshot policies is not a list".into());
         };
         let list = list.borrow();
         let obj = list
             .iter()
-            .find(|p| dict_get(p, "id").as_ref().and_then(as_str).as_deref() == Some(posture_id.as_str()))
+            .find(|p| {
+                dict_get(p, "id").as_ref().and_then(as_str).as_deref() == Some(posture_id.as_str())
+            })
             .ok_or_else(|| format!("posture '{posture_id}' not in snapshot"))?;
         Ok(build_root(&posture_id, &posture_from_obj(obj)))
     }
@@ -314,7 +395,9 @@ impl Interp {
             .and_then(|s| s.trim().parse::<i64>().ok())
             .unwrap_or(0);
         if version < floor {
-            return Err(format!("snapshot version {version} < floor {floor} (rollback refused)"));
+            return Err(format!(
+                "snapshot version {version} < floor {floor} (rollback refused)"
+            ));
         }
         if version > floor {
             if let Some(dir) = floor_path.parent() {
@@ -347,7 +430,14 @@ impl Interp {
         self.journal.decision(
             "policy",
             &[
-                ("verdict", if allow { "approve-allow".to_string() } else { "deny".to_string() }),
+                (
+                    "verdict",
+                    if allow {
+                        "approve-allow".to_string()
+                    } else {
+                        "deny".to_string()
+                    },
+                ),
                 ("effect", effect.to_string()),
                 ("reason", "governor".to_string()),
             ],
@@ -374,7 +464,11 @@ fn ask_governor(sock: &str, effect: &str, resource: &str) -> Option<bool> {
     let mut line = String::new();
     reader.read_line(&mut line).ok()?;
     let doc = crate::json::parse(&line).ok()?;
-    match dict_get(&doc, "verdict").as_ref().and_then(as_str).as_deref() {
+    match dict_get(&doc, "verdict")
+        .as_ref()
+        .and_then(as_str)
+        .as_deref()
+    {
         Some("allow") => Some(true),
         _ => Some(false),
     }

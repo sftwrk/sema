@@ -78,9 +78,13 @@ impl<'a> P<'a> {
         }
         let text: String = self.b[start..self.i].iter().collect();
         if is_float {
-            text.parse::<f64>().map(Value::Float).map_err(|e| e.to_string())
+            text.parse::<f64>()
+                .map(Value::Float)
+                .map_err(|e| e.to_string())
         } else {
-            text.parse::<i64>().map(Value::Int).map_err(|e| e.to_string())
+            text.parse::<i64>()
+                .map(Value::Int)
+                .map_err(|e| e.to_string())
         }
     }
     fn string(&mut self) -> Result<String, String> {

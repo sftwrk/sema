@@ -9,7 +9,7 @@ args LedgerCli:
     overrides: list[ConfigPatch] = option("--set")
 
 config LedgerConfig:
-    source yaml LedgerCli.config
+    source yaml LedgerCli.config optional
     source env prefix "FINOPS_"
     source cli LedgerCli.overrides
     tenant: str sem "Tenant id used for ledger reads and regulatory routing"

@@ -2,7 +2,7 @@
 title: "research-agent"
 description: "A bounded research agent: loop … until, budgets, monitors, and tool calling."
 sidebar:
-  order: 16
+  order: 19
 ---
 
 > A bounded research agent: loop … until, budgets, monitors, and tool calling.
@@ -106,7 +106,7 @@ and run:
 
 Run:  sema run examples/research-agent
 
-# `main`
+# `def main`
 
 ```sema
 def main() -> None !{model.invoke, model.embed, observe.record}
