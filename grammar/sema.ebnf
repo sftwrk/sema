@@ -134,9 +134,9 @@ config_item     = "source" config_source NEWLINE
 config_field    = IDENT ":" ( config_leaf | config_block ) ;
 config_leaf     = type [ "=" expr ] [ "sem" STRING ] [ "where" expr ] NEWLINE ;
 config_block    = NEWLINE INDENT { config_item } DEDENT ;
-config_source   = ( "yaml" | "json" | "toml" ) expr [ "optional" ]
+config_source   = ( ( "yaml" | "json" | "toml" ) expr [ "optional" ]
                 | "env" "prefix" STRING
-                | "cli" expr ;
+                | "cli" expr ) [ "as" IDENT ] ;
 
 container_decl  = "container" IDENT ":" NEWLINE INDENT { container_item } DEDENT ;
 container_item  = "args" IDENT NEWLINE

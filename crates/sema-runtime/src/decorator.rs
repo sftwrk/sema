@@ -88,3 +88,60 @@ impl Interp {
         }
     }
 }
+
+/// Resolve a `@inject(...)` decorator on `def` to `(param_index, type_name)`
+/// pairs (managed singletons to fill). `name: Type` binds by parameter name; a
+/// bare `Type` binds a trailing parameter positionally. Injected parameters MUST
+/// be the trailing parameters of the signature (callers omit exactly them) —
+/// anything else is a loud error. Returns an empty vec when `def` has no
+/// `@inject`. (§5.53)
+pub(crate) fn inject_targets(def: &FnDef) -> Result<Vec<(usize, String)>, String> {
+    let Some(dec) = def
+        .decorators
+        .iter()
+        .find(|d| d.name.last().map(|s| s == "inject").unwrap_or(false))
+    else {
+        return Ok(Vec::new());
+    };
+    let Some(spec) = &dec.args else {
+        return Err(format!("@inject on '{}' needs at least one parameter or type", def.name));
+    };
+    let mut out: Vec<(usize, String)> = Vec::new();
+    for (pname, tyexpr) in &spec.kwargs {
+        let idx = def
+            .params
+            .iter()
+            .position(|p| &p.name == pname)
+            .ok_or_else(|| format!("@inject names unknown parameter '{pname}' of '{}'", def.name))?;
+        let ty = inject_type_name(tyexpr)
+            .ok_or_else(|| format!("@inject('{pname}: ...') on '{}' needs a type name", def.name))?;
+        out.push((idx, ty));
+    }
+    let pos: Vec<String> = spec.args.iter().filter_map(inject_type_name).collect();
+    if !pos.is_empty() {
+        let named: std::collections::BTreeSet<usize> = out.iter().map(|(i, _)| *i).collect();
+        let free: Vec<usize> = (0..def.params.len()).filter(|i| !named.contains(i)).collect();
+        let start = free.len().saturating_sub(pos.len());
+        for (slot, ty) in free[start..].iter().zip(pos) {
+            out.push((*slot, ty));
+        }
+    }
+    out.sort_by_key(|(i, _)| *i);
+    if !out.is_empty() {
+        let expected = def.params.len() - out.len();
+        if out.iter().enumerate().any(|(k, (i, _))| *i != expected + k) {
+            return Err(format!(
+                "@inject parameters of '{}' must be the trailing parameters of the signature",
+                def.name
+            ));
+        }
+    }
+    Ok(out)
+}
+
+fn inject_type_name(e: &Expr) -> Option<String> {
+    match &e.kind {
+        ExprKind::Name(n) => Some(n.clone()),
+        _ => None,
+    }
+}

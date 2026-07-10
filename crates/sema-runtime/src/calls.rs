@@ -232,6 +232,16 @@ impl Interp {
             ctx.env.declare(&k, v);
         }
         // Parameter binding: positional, then kwargs, then defaults.
+        // Native @inject (§5.53): supply each managed singleton the caller omitted
+        // as a keyword arg (by parameter name), robust across positional/keyword
+        // call styles; an explicit argument overrides it.
+        let (args, kwargs) = match self.inject_trailing(&ctx, &def, args, kwargs) {
+            Ok(pair) => pair,
+            Err(e) => {
+                self.depth -= 1;
+                return Err(e);
+            }
+        };
         let bind = self.bind_params(&ctx, &def.params, args, kwargs, &def.name);
         if let Err(e) = bind {
             self.depth -= 1;
@@ -310,6 +320,39 @@ impl Interp {
         self.effect_stack.pop();
         self.effect_scope_stack.pop();
         result
+    }
+
+    /// Native `@inject` (§5.53): resolve each declared managed component to its
+    /// runtime-managed singleton (`suite_instance`, cached) and append it to the
+    /// caller's positional args (injected params are trailing). The config
+    /// boundary owns any fs/env reads, so the decorated function need not declare
+    /// them.
+    pub(crate) fn inject_trailing(
+        &mut self,
+        ctx: &Ctx,
+        def: &FnDef,
+        args: Vec<Value>,
+        mut kwargs: Vec<(String, Value)>,
+    ) -> ExecResult<(Vec<Value>, Vec<(String, Value)>)> {
+        if def.decorators.is_empty() {
+            return Ok((args, kwargs));
+        }
+        let targets = match crate::decorator::inject_targets(def) {
+            Ok(t) => t,
+            Err(e) => return self.err_at(ctx, def.span, "InjectError", &e),
+        };
+        // Supply each injected param the caller did NOT provide (positionally or
+        // by keyword) as a keyword arg keyed by parameter name. An explicit
+        // argument (either style) overrides the managed singleton.
+        for (idx, tyname) in &targets {
+            let pname = &def.params[*idx].name;
+            if *idx < args.len() || kwargs.iter().any(|(k, _)| k == pname) {
+                continue;
+            }
+            let inst = self.suite_instance(tyname)?;
+            kwargs.push((pname.clone(), inst));
+        }
+        Ok((args, kwargs))
     }
 
     pub(crate) fn bind_params(
@@ -2666,9 +2709,17 @@ impl Interp {
         let mut file_here: Option<Value> = None;
         let mut over_here: Option<Value> = None;
         for stmt in body {
-            if let StmtKind::Directive { name, args, .. } = &stmt.kind {
+            if let StmtKind::Directive { name, args, kwargs, .. } = &stmt.kind {
                 if name == "source" {
                     let loaded = self.load_source(ctx, args, stmt.span)?;
+                    // `source ... as <alias>` nests the overlay under <alias>, so
+                    // multiple sources/configs never collide at the root.
+                    let loaded = match (source_alias(kwargs), loaded) {
+                        (Some(a), Some(v)) => Some(Value::Dict(Rc::new(
+                            std::cell::RefCell::new(std::collections::BTreeMap::from([(a, v)])),
+                        ))),
+                        (_, other) => other,
+                    };
                     match source_kind(args).as_str() {
                         "env" | "cli" => over_here = merge_over(over_here.take(), loaded),
                         _ => file_here = merge_over(file_here.take(), loaded),
@@ -2944,6 +2995,17 @@ impl Interp {
 struct ConfigOverlay {
     merged: Option<Value>,
     file: Option<Value>,
+}
+
+/// The `as <alias>` of a `source ... as <alias>` directive (from its kwargs).
+fn source_alias(kwargs: &[(String, Expr)]) -> Option<String> {
+    kwargs
+        .iter()
+        .find(|(k, _)| k == "as")
+        .and_then(|(_, e)| match &e.kind {
+            ExprKind::Name(n) => Some(n.clone()),
+            _ => None,
+        })
 }
 
 /// The source-kind keyword of a `source <kind> ...` directive (its first arg).

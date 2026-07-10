@@ -334,6 +334,10 @@
         {
           "type": "spread_element",
           "named": true
+        },
+        {
+          "type": "typed_argument",
+          "named": true
         }
       ]
     }
@@ -1616,7 +1620,18 @@
   {
     "type": "config_source",
     "named": true,
-    "fields": {},
+    "fields": {
+      "alias": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    },
     "children": {
       "multiple": false,
       "required": true,
@@ -7251,6 +7266,32 @@
           "named": true
         }
       ]
+    }
+  },
+  {
+    "type": "typed_argument",
+    "named": true,
+    "fields": {
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "type": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "type",
+            "named": true
+          }
+        ]
+      }
     }
   },
   {

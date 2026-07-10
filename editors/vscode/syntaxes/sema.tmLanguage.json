@@ -31,6 +31,14 @@
     "decorators": {
       "patterns": [
         {
+          "comment": "native runtime decorators (§5.52/§5.53): @inject, @provides",
+          "match": "^\\s*(@)(inject|provides)\\b",
+          "captures": {
+            "1": { "name": "punctuation.decorator.sema" },
+            "2": { "name": "keyword.control.decorator.sema" }
+          }
+        },
+        {
           "name": "meta.decorator.sema",
           "match": "^\\s*(@)([A-Za-z_][A-Za-z0-9_.]*)",
           "captures": {

@@ -180,15 +180,22 @@ fn build_registry(modules: &[&Module]) -> Registry {
                     .iter()
                     .map(|tp| (tp.name.clone(), tp.bounds.clone()))
                     .collect();
+                let injected: std::collections::BTreeSet<usize> =
+                    crate::decorator::inject_targets(f)
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(|(i, _)| i)
+                        .collect();
                 let params = f
                     .params
                     .iter()
-                    .map(|p| {
+                    .enumerate()
+                    .map(|(i, p)| {
                         (
                             p.ty.as_ref()
                                 .map(|t| param_base(t, &bounds, &types, &traits))
                                 .unwrap_or(Base::Any),
-                            p.default.is_some(),
+                            p.default.is_some() || injected.contains(&i),
                             p.kind,
                         )
                     })
@@ -360,6 +367,9 @@ fn check_decl(decl: &Decl, reg: &Registry, out: &mut Vec<Finding>) {
         DeclKind::Def(f) => {
             if f.simulate || f.from.is_some() || f.sig_only {
                 return;
+            }
+            if let Err(e) = crate::decorator::inject_targets(f) {
+                out.push((f.span, e));
             }
             let ret = reg.fns.get(&f.name).map(|s| &s.ret);
             check_block(&f.body, reg, ret, out);

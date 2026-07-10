@@ -464,7 +464,13 @@ impl Parser {
         let name = self.qualified("decorator name")?;
         let args = if self.at(&Tok::LParen) {
             self.bump();
-            Some(self.call_args()?)
+            // Native `@inject(name: Type, ...)` / `@inject(Type, ...)` uses a
+            // dedicated spec parse (typed names -> kwargs, bare types -> args).
+            if name.last().map(|s| s == "inject").unwrap_or(false) {
+                Some(self.inject_args()?)
+            } else {
+                Some(self.call_args()?)
+            }
         } else {
             None
         };
@@ -473,6 +479,39 @@ impl Parser {
             name,
             args,
         })
+    }
+
+    /// Parse a native `@inject(...)` spec (§5.53). `name: Type` -> a kwarg
+    /// (parameter name -> type-name expr); a bare `Type` -> a positional
+    /// type-name expr. Comma-separated until ')'. Cursor is just past '('.
+    fn inject_args(&mut self) -> Result<CallArgs, ParseError> {
+        let mut args = Vec::new();
+        let mut kwargs = Vec::new();
+        loop {
+            self.eat_newlines_in_brackets();
+            if self.eat(&Tok::RParen) {
+                break;
+            }
+            let start = self.span();
+            let head = self.qualified("inject parameter or type")?;
+            if self.eat(&Tok::Colon) {
+                let ty = self.qualified("inject type")?;
+                let span = start.merge(self.prev_span());
+                kwargs.push((
+                    head.join("."),
+                    Expr { span, kind: ExprKind::Name(ty.last().cloned().unwrap_or_default()) },
+                ));
+            } else {
+                let span = start.merge(self.prev_span());
+                args.push(Expr { span, kind: ExprKind::Name(head.last().cloned().unwrap_or_default()) });
+            }
+            self.eat_newlines_in_brackets();
+            if !self.eat(&Tok::Comma) {
+                self.expect_tok(&Tok::RParen, "')' after @inject spec")?;
+                break;
+            }
+        }
+        Ok(CallArgs { args, kwargs })
     }
 
     pub(crate) fn fn_def(
@@ -1629,6 +1668,13 @@ impl Parser {
                     self.bump();
                     let e = self.expr()?;
                     kwargs.push(("from".to_string(), e));
+                }
+                Tok::Kw(Kw::As) => {
+                    // `source ... as <alias>` — sub-namespace the overlay under <alias>.
+                    self.bump();
+                    let alias = self.ident("source alias")?;
+                    let span = self.prev_span();
+                    kwargs.push(("as".to_string(), Expr { span, kind: ExprKind::Name(alias) }));
                 }
                 Tok::Ident(w) if w == "on" && matches!(self.peek_at(1), Tok::Ident(_)) => {
                     // `transition a -> b on integrate(book: Book, ...)` —

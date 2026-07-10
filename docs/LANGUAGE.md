@@ -1866,6 +1866,17 @@ overrides have higher precedence only at declared paths. Every config leaf has t
 descriptor, validation, provenance, and redaction metadata. A value that fails validation never
 enters the dependency graph.
 
+**Sub-namespacing sources (`as`) and schemaless config.** `source <kind> ... as
+<alias>` nests that source's overlay under `<alias>`, so `source yaml "a.yaml" as
+default` is read as `cfg.default.…` rather than merged at the root — the way to
+combine several sources (or configs injected into one scope) without root-key
+collisions. Omit `as` and the source's keys land at the root. A `config` that
+declares ONLY `source` directives (no typed fields) is **schemaless/dynamic**: the
+merged YAML/JSON is materialized as-is into a dot-accessible record with types
+inferred from the values (no compile-time field typing; editors complete fields by
+reading the source file). Declare fields to regain compile-time typing +
+unknown-key checking.
+
 `container` is a lexical dependency graph, not a process-global service locator. Every
 `inject` expression or injected component field must resolve to exactly one binding by
 `(type, qualifier)` in the active container. Ambiguity is a compile error unless the injection
@@ -4251,6 +4262,28 @@ still writes `fetch(url)` with the original arity, which the type checker verifi
 against the *undecorated* signature. `call(fn, args)` is also a general
 dynamic-dispatch builtin (invoke any callable with a computed argument list).
 
+**Native decorators (`@inject`).** Lowercase decorator names are reserved for
+built-in, runtime-handled decorators (`@inject`, `@provides`); user decorators are
+`def`s (PascalCase by convention). `@inject(name: Type, ...)` — or the shorthand
+`@inject(Type, ...)` — fills the named (or trailing) parameters of a `def` from the
+runtime-managed singleton for each `Type` (the same instance every call, the value
+`inject Type` resolves; §5.15), so the caller omits them and a `config`/`component`
+threads through a whole pipeline without appearing in any call site:
+
+```sema
+@inject(cfg: SearchConfig)
+def run_deep(query: str, cfg: SearchConfig) -> Outcome !{model.invoke, net.connect}:
+    ...
+run_deep("what is HRV?")          # cfg is injected; the caller never passes it
+```
+
+Injected values are supplied by parameter name, so positional and keyword calls
+both work, and an explicit argument overrides the singleton. Injected parameters
+must be the trailing ones (a loud `sema check` + runtime error otherwise), and the
+checker marks them optional so the public arity drops. Injection resolves under the
+DI/config boundary, so an injected `config` adds no `fs.read`/`env.read` to the
+decorated function's own effect row.
+
 Decorators apply to **top-level functions, nested functions, and struct/enum/
 component methods** alike. On a method the decorator receives the *explicit* arguments
 (not `self`); the receiver and its fields are bound in the wrapped call's scope,
@@ -4523,9 +4556,9 @@ config_item     = "source" config_source NEWLINE
 config_field    = IDENT ":" ( config_leaf | config_block ) ;
 config_leaf     = type [ "=" expr ] [ "sem" STRING ] [ "where" expr ] NEWLINE ;
 config_block    = NEWLINE INDENT { config_item } DEDENT ;
-config_source   = ( "yaml" | "json" | "toml" ) expr [ "optional" ]
+config_source   = ( ( "yaml" | "json" | "toml" ) expr [ "optional" ]
                 | "env" "prefix" STRING
-                | "cli" expr ;
+                | "cli" expr ) [ "as" IDENT ] ;
 
 container_decl  = "container" IDENT ":" NEWLINE INDENT { container_item } DEDENT ;
 container_item  = "args" IDENT NEWLINE
@@ -4835,6 +4868,7 @@ structurally valid `Summary` (constrained decoding — deterministic) with a gro
 
 | # | Decision | Rationale (evidence) | Rejected alternatives |
 |---|---|---|---|
+| D82 | Native `@inject(...)` dependency injection (§5.53) + `source ... as <alias>` config sub-namespacing (§5.15). `@inject(name: Type, ...)` (or the shorthand `@inject(Type, ...)`) on a `def` fills the named/trailing parameters from the runtime-managed singleton (`suite_instance`, cached — the SAME instance across all call sites, Spring-style); callers omit those args (`run_deep("q")`), so a config/component threads through a pipeline without appearing in every signature. `inject_trailing` supplies each omitted dep as a keyword arg by parameter name (robust across positional/keyword calls); an explicit argument overrides it; injected params must be TRAILING (a loud `sema check` + runtime error otherwise); the checker marks them optional so public arity drops. Injection resolves under the config/DI boundary, so the decorated fn's effect row need not gain `fs.read`/`env.read`. `@inject` is a native (lowercase) decorator resolved by the runtime, distinct from user (PascalCase-by-convention) `def` decorators (D70). `source <kind> ... as <alias>` nests that source's overlay under `<alias>` (`cfg.<alias>.a.b`), so multiple sources/configs never collide at the root. | sema-search review: even with dynamic dotted config, threading `cfg: SearchConfig` through every `run_*`/`write*` step (and passing it at every call) is exactly the parameter plumbing DI exists to remove — the caller of `run_deep` should not know about `cfg`. Managed-singleton injection at the signature (Java Spring `@Inject`/`@Autowired`) is the requested ergonomic; sub-aliasing avoids root-key collisions when several configs inject into one scope. | A hidden env/global read for the dependency (untracked, untyped); a user-library `@inject` (the runtime must own singleton lifecycle + boundary effects); injecting non-trailing params by silent reordering (chosen: require trailing + loud error); tree-sitter as grammar source-of-truth (the hand-parser + EBNF sketch are — tree-sitter regen for the `@inject(name: Type)` arg form is a pending build step). |
 | D81 | §5.34 `http.serve(port, handler, host?)` gains an optional explicit bind **host** (default `127.0.0.1`; pass `"0.0.0.0"` to serve in a container behind a gateway), and `std.web` adds `serve_on(app, host, port)` (`serve(app, port)` delegates with the default). The host is a plain argument the caller supplies (typically from config), so the native op reads no env. | Containerized Sema web apps were unreachable through Docker port-forwarding because `http.serve` hard-bound `127.0.0.1`. Reading `SEMA_HTTP_HOST` inside the native op was rejected: a `!{net.listen}` row would then observe process env without declaring `env.read`, breaking the effect model — the bind host must be caller-supplied, keeping the only env read at the declared config boundary (sema-search sets `cfg.server.host=0.0.0.0` via its config env source). | Reading env inside the native op (hidden, ungoverned env read); adding `env.read` to `http.serve`'s effect mapping (breaks every existing caller). |
 | D80 | §5.18 project module discovery walks `src/` **recursively** — files may be grouped in subfolders (PHYSICAL grouping only: the module id stays the file *stem*, globally unique, so a duplicate stem is a loud error) — and a sibling `tests/` directory is discovered for `check`/`assure` only, never for a plain `run`. One shared `loader::discover_project_modules(root, include_tests)` backs the run loader, `check_project`, and `assure`'s `parse_project`, with deterministic stem-sorted order. Imports resolve by last path segment, so `from <pkg>.<stem>` and the folder-qualified `from <pkg>.<sub>.<stem>` both resolve to the same stem (the folder segment self-documents location). | The sema-search review wanted a growing flat `src/` grouped into logical subfolders + an end-to-end test in `tests/`; the loader read only `root/src/*.sema` non-recursively and discovery was triplicated. Physical-only grouping (unique stems) avoids the churn/collision risk of true dotted module identities; keeping `tests/` out of `run` stops a deployed program parsing test-only modules. | True nested module identities (`resolve_imports` uses `path.last()` — a larger rework); loading `tests/` in the general `run`/deploy path. |
 | D79 | §5.15 **schemaless (dynamic) config**: a `config` suite declaring only `source` directives (no fields/groups/requires) injects the merged overlay tree AS its value — a nested, dot-accessible record inferred from the YAML/JSON files (`build_config_group`: on `declared.is_empty()` it materializes the merged `Dict` into nested `Value::Struct` via `dict_to_record`, skipping the unknown-key guard + coercion; scalars keep the parser-inferred int/float/bool/str, nested maps recurse, lists map element-wise). `sema-lsp` completes `cfg.<path>` fields by reading the config's `source` file (narrow in-LSP YAML/JSON key scanner, no runtime dep; head var resolved by param type, sole-config fallback restricted to config-ish names), so design-time IntelliSense needs no hand-written schema. Typed configs (declared fields) are UNCHANGED — the dynamic branch fires only on a fieldless config. | sema-search review: hand-declaring a full typed schema JUST to get dotted access + IntelliSense was the friction ("do we need this explicit declaration?"); users want to point at a YAML/JSON and get `cfg.a.b.c` + a field preview without a schema, accepting no compile-time field typing. | A new `Value::Record` variant (invasive across every match arm); overloading `Value::Dict` dot-access (breaks dict methods `.get`/`.keys`); reading the source file inside the runtime for the LSP (couples editor tooling to runtime internals). |

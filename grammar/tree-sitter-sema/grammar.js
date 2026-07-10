@@ -1132,6 +1132,7 @@ module.exports = grammar({
         seq('env', 'prefix', $.string),
         seq('cli', $.expression),
       ),
+      optional(seq('as', field('alias', $.identifier))),
       $._newline,
     ),
 
@@ -1593,6 +1594,7 @@ module.exports = grammar({
       '(',
       commaSep(choice(
         $.expression,
+        $.typed_argument,
         $.keyword_argument,
         $.generator_argument,
         $.spread_element,
@@ -1608,6 +1610,13 @@ module.exports = grammar({
       field('name', $.identifier),
       '=',
       field('value', $.expression),
+    ),
+
+    // `@inject(name: Type)` — a typed dependency binding in a decorator's args (§5.53).
+    typed_argument: $ => seq(
+      field('name', $.identifier),
+      ':',
+      field('type', $.type),
     ),
 
     generator_argument: $ => seq(
