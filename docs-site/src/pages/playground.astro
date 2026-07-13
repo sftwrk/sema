@@ -3,7 +3,7 @@ import { PLAYGROUND_EXAMPLES } from '../playground/examples';
 import '../styles/playground.css';
 
 const initial = PLAYGROUND_EXAMPLES[0];
-const groupLabels = ['Featured capabilities', 'Neurosymbolic & agents', 'Governance & verification', 'Language core'] as const;
+const groupLabels = ['Language core', 'Neurosymbolic & agents', 'Governance & verification', 'Featured capabilities'] as const;
 const groups = groupLabels.map((label) => ({ label, examples: PLAYGROUND_EXAMPLES.filter((example) => example.group === label) }));
 ---
 
@@ -81,7 +81,7 @@ const groups = groupLabels.map((label) => ({ label, examples: PLAYGROUND_EXAMPLE
           <div class="ide-code-area" data-code-area>
             <pre class="ide-highlight" aria-hidden="true"><code data-highlight></code></pre>
             <label class="sr-only" for="sema-source">Sema source code</label>
-            <textarea id="sema-source" data-source spellcheck="false" autocapitalize="off" autocomplete="off">{initial.source}</textarea>
+            <textarea id="sema-source" data-source spellcheck="false" autocapitalize="off" autocomplete="off" wrap="off">{initial.source}</textarea>
           </div>
         </div>
         <footer class="ide-source-note" data-summary>{initial.summary}</footer>
@@ -129,6 +129,9 @@ const groups = groupLabels.map((label) => ({ label, examples: PLAYGROUND_EXAMPLE
       const lines = required<HTMLElement>('[data-lines]');
       const codeArea = required<HTMLElement>('[data-code-area]');
       const highlight = required<HTMLElement>('[data-highlight]');
+      // The scroll container is the <pre> around the highlight <code>: the
+      // inline code element ignores scrollTop/scrollLeft assignments.
+      const highlightPane = highlight.closest('pre') ?? highlight;
       const summary = required<HTMLElement>('[data-summary]');
       const output = required<HTMLElement>('[data-output]');
       const run = required<HTMLButtonElement>('[data-run]');
@@ -152,8 +155,8 @@ const groups = groupLabels.map((label) => ({ label, examples: PLAYGROUND_EXAMPLE
       };
       const syncScroll = () => {
         lines.scrollTop = source.scrollTop;
-        highlight.scrollTop = source.scrollTop;
-        highlight.scrollLeft = source.scrollLeft;
+        highlightPane.scrollTop = source.scrollTop;
+        highlightPane.scrollLeft = source.scrollLeft;
       };
       const updateHighlight = async () => {
         const version = ++highlightVersion;

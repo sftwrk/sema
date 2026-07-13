@@ -59,6 +59,13 @@ def execute(source: str) -> tuple[HTTPStatus, dict[str, object]]:
         root = Path(tmp)
         (root / "src").mkdir()
         (root / "src/main.sema").write_text(source, encoding="utf-8")
+        # The sealed sandbox has no model backend. Opt into Sema's hermetic
+        # deterministic engine EXPLICITLY (the runtime never falls back to it
+        # silently), so model-backed examples run reproducibly offline.
+        (root / "sema.toml").write_text(
+            '[project]\nname = "playground"\nversion = "0.0.0"\n\n[engine]\ndeterministic = true\n',
+            encoding="utf-8",
+        )
         try:
             checked = invoke(["check", str(root)], root)
             if checked.returncode:

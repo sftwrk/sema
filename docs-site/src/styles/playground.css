@@ -265,6 +265,7 @@ button, a { -webkit-tap-highlight-color: transparent; }
 .ide-highlight code { font: inherit; }
 .ide-code-area textarea {
   z-index: 1;
+  overflow: auto;
   resize: none;
   outline: none;
   color: #dddcef;
