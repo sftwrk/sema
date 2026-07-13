@@ -11,7 +11,10 @@
 FROM node:22-alpine AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
-RUN npm ci
+# The lockfile is authored with npm 11; node:22's bundled npm 10 rejects its
+# exact-pinned @emnapi graph ("Missing … from lock file"), so pin the
+# authoring major before `npm ci`.
+RUN npm install -g npm@11.6.2 && npm ci
 COPY . .
 RUN npx astro build
 
