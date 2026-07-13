@@ -1,4 +1,6 @@
-FROM rust:1.86-bookworm AS build
+# Rust >= 1.88 required: the pinned txm 0.1.4 (latex module) uses
+# `unsigned_is_multiple_of` and let-chains, stabilized in 1.87/1.88.
+FROM rust:1.92-bookworm AS build
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
