@@ -685,6 +685,11 @@ const KNOWN_DEF_DIRECTIVES: &[&str] = &[
     "supervise",
     "scope",
     "solve",
+    // solve-block clauses: the backtracking solver executes both
+    // (tests/solver.rs); the lint recurses into `solve:` bodies, so they
+    // must be whitelisted or proven-live syntax gets a false warning.
+    "var",
+    "constraint",
     "budget",
     "use",
     "repair",
@@ -1710,5 +1715,15 @@ mod tests {
         assert!(!diagnostics(source)
             .iter()
             .any(|diagnostic| diagnostic.message.contains("example claims")));
+    }
+
+    #[test]
+    fn solve_block_clauses_are_recognized_directives() {
+        // `var`/`constraint` execute inside `solve:` (tests/solver.rs); the
+        // silent-no-op lint must not flag proven-live solver syntax.
+        let source = "def pick() -> int !{}:\n    solve:\n        var x in 1..5\n        constraint x > 3\n    return x\n";
+        assert!(!diagnostics(source)
+            .iter()
+            .any(|diagnostic| diagnostic.message.contains("unrecognized")));
     }
 }

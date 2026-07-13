@@ -79,6 +79,14 @@ export default defineConfig({
           ],
         },
         {
+          label: 'Quick Reference',
+          items: [
+            { label: 'Cheat Sheet', link: '/quick/cheat-sheet/' },
+            { label: 'Declarations & Keywords', link: '/quick/declarations/' },
+            { label: 'Architecture & Best Practices', link: '/quick/architecture/' },
+          ],
+        },
+        {
           label: 'Language',
           items: [
             { label: 'Overview', link: '/language/overview/' },

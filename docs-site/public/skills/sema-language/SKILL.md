@@ -196,6 +196,35 @@ Neurosymbolic + governance (what makes Sema Sema):
   loop_until`, `from std.web import router, get, serve`, `std.agents`,
   `std.circuits`, `std.completion`, `std.usage`, `std.provenance`, `std.collections`.
 
+## Structuring a Sema project (quick-reference pages: docs-site `/quick/*`)
+
+The docs site ships three orientation pages — `/quick/cheat-sheet/` (one-page
+syntax + toolchain), `/quick/declarations/` (every top-level form and body
+keyword contrasted: when to use `def` vs `simulate def` vs `provide`, `struct`
+vs `config`, `agent` vs `circuit` vs `service`, `require` vs `ensure` vs
+`check`, …), and `/quick/architecture/` (best practices). The load-bearing
+rules:
+
+- **Layout**: `sema.toml` + `src/` (module id = file stem, globally unique;
+  discovery is recursive) + sibling `tests/` (discovered ONLY by
+  `check`/`assure`, never plain `run`) + generated `docs/api` + `.sema/`
+  runtime state (never committed).
+- **One concern per module**: domain types (+`sem`+invariants) in
+  `domain.sema`; policies with their helper defs and tests in `policies.sema`;
+  effectful adapters (`storage.sema`, `ingest.sema`) at the edges; a thin
+  `main.sema`. Naming: modules snake_case, types/traits/policies/agents
+  PascalCase, functions/fields snake_case, test names are sentences.
+- **Effect discipline is the architecture**: keep the core `!{}`-pure, push
+  effects to edge modules, declare rows explicitly (silver+ requires it), and
+  treat `!{*}` as a spike-only escape hatch.
+- **Contracts placement**: `require` at public boundaries, `invariant` on
+  domain structs, `ensure` on results, soft `check semantics(…)` at model
+  boundaries; unit `test "…":` blocks next to the unit, cross-module and
+  fuzz-facing properties in `assurance.sema`/`tests/`.
+- **Model work**: every `simulate def` carries `sem` + `budget` + `ensure`;
+  prompts live in `template`/`context` suites (triple-quoted raw bodies), not
+  inline strings; SQL goes through typed `sql"…"` templates.
+
 ## Mandatory workflow
 
 1. **Before writing**, skim the relevant `sema/docs/LANGUAGE.md` § and a matching
