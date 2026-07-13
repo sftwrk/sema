@@ -724,15 +724,35 @@ codebase growth beyond these paths is future work contingent on the Q4 feedback 
 not a silent omission.
 
 ```sema
-supervise ingest_workers:
-    restart limit=3, window="30s"                # Armstrong first: clean-state retry
-    fallback cached_summaries                    # contract-declared degraded mode
-    heal budget=2, window="1h", scope=patch:     # synthesis is the LAST rung
-        require passes(pre_patch_assure)         # frozen pre-patch obligations
-        require passes(new_obligations)          # regenerated tests only add duties
-        require replay(failing_trace)            # the crash must be reproduced fixed
-        require monitors.conforming_after_burnin
-        rollout shadow -> canary -> full
+def gates_hold() -> bool !{}:
+    # An ordinary user predicate — evaluated and journaled per gate as
+    # decision:heal.gate. Conservative until a real replay harness exists:
+    # a failing gate rejects the patch, loudly.
+    return false
+
+def cached_summaries() -> str !{}:
+    return "FALLBACK-VALUE"                      # contract-declared degraded mode
+
+def ingest_batch() -> str !{}:
+    require 1 == 2                               # the fault under supervision
+    return "never"
+
+def run_cycle() -> str !{model.invoke, code.patch, observe.record, ui.render}:
+    supervise ingest_workers:
+        restart limit=3, window="30s"            # Armstrong first: clean-state retry
+        fallback cached_summaries()              # journaled, then DISCARDED
+        heal budget=2, window="1h", scope=patch: # budget enforced; window/scope recorded
+            require gates_hold()                 # gates are plain user expressions
+            rollout shadow -> canary -> full     # stages journaled on acceptance
+        summary = ingest_batch()
+        return summary
+    # The fallback value recovers the scope; it is not the return value —
+    # execution continues here.
+    return "AFTER-SUPERVISE"
+
+def main() -> None !{model.invoke, code.patch, observe.record, ui.render}:
+    outcome = run_cycle()
+    ensure outcome == "AFTER-SUPERVISE"          # restart ×3 → gauntlet reject → fallback
 ```
 
 **Static semantics.** `heal` is only legal inside `supervise`; the healer runs under the
@@ -744,13 +764,24 @@ contract + regenerated verification + replayed failing trace — atomic, or they
 (SWE-agent lint-gate generalized, [03](./research/03-harness-archaeology.md)). The pre-patch
 obligation set is **frozen before synthesis begins**: the gauntlet's pass condition is always
 evaluated against the frozen oracle, and post-heal baseline recapture is never part of it
-(RUNTIME.md heal ledger). The `heal` block's gauntlet identifiers (`passes`, `replay`,
-`pre_patch_assure`, `new_obligations`, `failing_trace`, `monitors.conforming_after_burnin`)
-are heal-clause builtins, not user functions; `rollout <stage> -> <stage> -> <stage>` is a
-heal-clause production (§6).
+(RUNTIME.md heal ledger). **Gates are ordinary user expressions.** Each `require`
+line in a `heal` block is evaluated as a plain boolean predicate — typically a
+call to a `def … -> bool` you define in the same module — and journaled per gate
+(`decision:heal.gate`, `result:pass|fail`); a gate that *errors* (a `NameError`,
+a contract violation) is journaled `result:error` and rejects the patch exactly
+like a failing gate. The named gate builtins of the original design —
+`passes(pre_patch_assure)`, `passes(new_obligations)`, `replay(failing_trace)`,
+`monitors.conforming_after_burnin` — are **target spec, not implemented**: no
+such functions exist today, so writing them errors every gate and the patch
+self-rejects. `rollout <stage> -> <stage> -> <stage>` is a heal-clause
+production (§6); its stages are journaled (`decision:heal.rollout`) when a patch
+is accepted — recorded observations, not an enforced deployment pipeline.
 
 **Dynamic semantics.** Triage ladder is language semantics: clean-state restart →
-contract-declared fallback → synthesis ([10](./research/10-self-healing-drift.md)). Context
+governed synthesis (the heal gauntlet) → contract-declared fallback
+([10](./research/10-self-healing-drift.md)). The fallback expression's value is
+journaled and **discarded**: the scope recovers and execution continues after the
+`supervise` block — a fallback is a recovery path, not a return value. Context
 assembly is a deterministic, LLM-free, budgeted query over the semantic knowledge graph (stack
 trace + AST + descriptors + blame labels + recent trace —
 [11](./research/11-semantic-memory.md)); the healer holds real semantic context, not
@@ -770,25 +801,40 @@ scope. Its body mixes config (`restart limit=N`, `fallback <expr>`, `heal …:`)
 executable work; the runtime runs the work and, on a fault:
 
 1. captures the `trace` self-repair packet (§5.48) and journals `supervise.failure`,
-2. retries the work up to `restart limit=N` (journaling `supervise.restart`; a later success
-   is `supervise.recovered`),
-3. on exhaustion, runs the `fallback <expr>` to recover and continue (`supervise.fallback`),
-   or re-raises the typed error if there is none.
+2. retries the work up to `restart limit=N` (each retry journaled as a `restart`
+   decision with `attempt`/`of`; `restart window=` is recorded in the journal but
+   not yet enforced — `sema check` warns "recorded in the journal but not
+   enforced yet"),
+3. on exhaustion, runs the heal gauntlet if a `heal` clause is present (below);
+   then — unless a live-applied patch made the re-run succeed — evaluates the
+   `fallback <expr>`, journals it (a `fallback` decision carrying the value), and
+   **discards the value**: the scope recovers and execution continues after the
+   block. With no fallback, the typed error re-raises.
 
-When a `heal` clause is present and restarts are exhausted, the runtime runs the **acceptance
-gauntlet**: the captured repair packet is handed to the configured generate/heal model (a
-journaled `heal.suggestion`), then *every* `require` gate is evaluated and journaled
-(`heal.gate` pass/fail). If any gate fails the patch is rejected and the scope recovers via
-`fallback`. If all gates hold, the patch is accepted and recorded as a **substantial
-modification** (`kind:"modification"`, EU AI Act Art. 12(a) — RUNTIME §6.6) with its
-`shadow → canary → full` rollout stages.
+When a `heal` clause is present and restarts are exhausted, the runtime runs the
+**acceptance gauntlet** — at most `budget=N` times per supervise scope (the budget
+is enforced; `heal window=` and `scope=` are recorded in the journal but not yet
+enforced, and `sema check` warns so): the captured repair packet is handed to the
+configured generate/heal model (a journaled `heal.suggestion`, bounded to a
+128-token proposal), then *every* `require` gate is evaluated and journaled
+(`decision:heal.gate` pass/fail/error). If any gate fails the patch is rejected
+and the scope recovers via `fallback`. If all gates hold, the patch is accepted
+and recorded as a **substantial modification** (`kind:"modification"`, status
+`staged` or `applied` per `[heal] apply`, EU AI Act Art. 12(a) — RUNTIME §6.6),
+and its `shadow → canary → full` rollout stages are journaled
+(`decision:heal.rollout`). One debugging consequence is stated honestly: the
+config clauses (`restart`/`fallback`/`on_error`) are split out of the work before
+the attempt loop, and heal gates are evaluated outside the per-statement hook —
+so a breakpoint on those lines can never fire, and the DAP adapter reports it
+**unverified with that reason** rather than pretending it is armed (§5.26).
 
 **How far the runtime may modify itself is a three-way design choice** — `[heal] apply` in
 `sema.toml` (or the `SEMA_HEAL_LIVE` env override):
 
 - `staged` *(default, safe)* — the accepted patch is recorded and staged for an external,
   governed deploy; the current run recovers via `fallback`. The runtime does **not** rewrite
-  running code.
+  running code — a guarantee of *staged mode only*: `live` and `persistent` exist
+  precisely to relax it.
 - `live` *(frontier, in-process, ephemeral)* — the runtime **hot-swaps the proposed source
   into the running program** (Erlang-style: an executing call finishes on its old body, the
   next call runs the new one) and **re-runs** the supervised work once with the patched code.

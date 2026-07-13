@@ -222,7 +222,6 @@ impl Server {
             "heal",
             "restart",
             "fallback",
-            "enter",
             "lane",
             "rollout",
             "on",

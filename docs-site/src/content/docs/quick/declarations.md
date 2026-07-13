@@ -156,14 +156,12 @@ simulate def tag(note: str) -> str by writer:
 ```sema
 def robust(x: int) -> int !{code.patch}:
     supervise quick_cycle:
-        restart limit=2, window="30s"
+        restart limit=2
         fallback 0
-        lane best_effort
-        heal budget=1, window="1h", scope=patch:
-            require passes(pre_patch_assure)
-            require replay(failing_trace)
+        heal budget=1:
+            require x > 0
             rollout shadow -> canary -> full
-        return total_after(x, 1)
+        return x * 2
     return 0
 
 def parsed(raw: str) -> int !{}:
@@ -176,12 +174,17 @@ def parsed(raw: str) -> int !{}:
 | Construct | Does |
 | --- | --- |
 | `supervise <scope>:` | A named recovery scope around the work; the triage ladder is language semantics |
-| `restart limit=N, window="…"` | Clean-state retry first — the cheapest honest recovery |
-| `fallback <expr>` | Contract-declared degraded mode when restarts are exhausted |
-| `heal budget=…, scope=patch:` | Model-synthesized patch as the **last** rung, behind a deterministic gauntlet (`require passes(…)`, `require replay(…)`) with `rollout shadow -> canary -> full` |
-| `enter` / `lane` | Supervision-scope scheduling clauses (accepted vocabulary; lanes govern scheduling) |
+| `restart limit=N` | Clean-state retry first — the cheapest honest recovery. `window="…"` is accepted and journaled but **not yet enforced**; `sema check` warns |
+| `fallback <expr>` | Contract-declared degraded mode when restarts are exhausted — evaluated and journaled, its value is discarded, and execution continues after the block |
+| `heal budget=N:` | Model-synthesized patch as the **last** rung. `budget=N` is **enforced**: at most N gauntlet attempts per scope entry (non-positive or non-integer budgets are a typed error). `window=`/`scope=` are journaled but not yet enforced — `sema check` warns. Gates are ordinary boolean `require` expressions |
+| `rollout a -> b -> c` | Journal-recorded deployment stages of an accepted patch — meaningful only inside `heal:` (`sema check` warns elsewhere) |
 | `expect …: / except E as x:` | Typed failure handling — consume a `ContractViolation`, `SemanticsViolation`, `BudgetExceeded` without a bare `try` |
 | `scope:` | A structured nursery: every `spawn`ed child must finish inside it |
+
+`lane` is a `worker`-profile clause (`worker Pool: lane best_effort` in the
+top-level table), not supervise vocabulary. Neither `lane` nor `enter` has any
+semantics inside a `def` body — they used to be silently accepted, and
+`sema check` now flags both as unrecognized statements.
 
 ### Flow
 

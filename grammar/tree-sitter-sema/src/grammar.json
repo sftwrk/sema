@@ -2177,14 +2177,6 @@
               },
               {
                 "type": "SYMBOL",
-                "name": "enter_clause"
-              },
-              {
-                "type": "SYMBOL",
-                "name": "lane_clause"
-              },
-              {
-                "type": "SYMBOL",
                 "name": "_statement"
               }
             ]
@@ -2244,27 +2236,6 @@
         {
           "type": "SYMBOL",
           "name": "expression"
-        },
-        {
-          "type": "SYMBOL",
-          "name": "_newline"
-        }
-      ]
-    },
-    "enter_clause": {
-      "type": "SEQ",
-      "members": [
-        {
-          "type": "STRING",
-          "value": "enter"
-        },
-        {
-          "type": "FIELD",
-          "name": "name",
-          "content": {
-            "type": "SYMBOL",
-            "name": "identifier"
-          }
         },
         {
           "type": "SYMBOL",

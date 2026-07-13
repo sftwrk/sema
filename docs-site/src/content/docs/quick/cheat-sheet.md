@@ -119,6 +119,9 @@ Every function signature carries an **effect row** — the capabilities it may u
 
 Namespaces: `model` `fs` `net` `proc` `code` `db` `env` `observe` `ui` `event`
 `memory` `config` `package` `policy` `clock` `random` `ffi` `human` `agent`.
+Effect rows are an **open vocabulary** — declare your own capability names and
+the checker enforces caller containment for them too (see the
+[Effects Catalog](/reference/effects-catalog/)).
 
 Contract clauses, in one line each — `require` (precondition, blames the
 caller), `ensure` (postcondition on `result`, blames the body), `invariant`

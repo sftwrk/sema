@@ -837,16 +837,27 @@ def degraded_summary(statement_lines: int) -> LedgerRunSummary !{}:
         degraded=true,
     )
 
+def degraded_summary_is_safe() -> bool !{}:
+    # Real pre-acceptance obligation: the degraded fallback must never claim
+    # decisions or drafts before any patch is trusted.
+    probe = degraded_summary(0)
+    return probe.degraded and probe.decisions == 0 and probe.drafts == 0
+
+def failed_batch_replays_fixed() -> bool !{}:
+    # Gate closed until a real replay harness exists — the patch stays
+    # rejected and the batch recovers via the degraded fallback.
+    return false
+
 @LedgerOps
 def run_reconciliation_batch(statement_path: str, ledger_path: str) -> LedgerRunSummary !{fs.read, fs.write, ffi.call, model.invoke, model.embed, net.connect, code.patch, observe.record}:
     supervise ledger_batch:
-        restart limit=2, window="60s"
+        restart limit=2
         fallback degraded_summary(0)
-        heal budget=1, window="8h", scope=patch:
-            require passes(pre_patch_assure)
-            require passes(new_obligations)
-            require replay(failing_trace)
-            require monitors.conforming_after_burnin
+        heal budget=1:
+            # Acceptance gates are ordinary user predicates (LANGUAGE §5.11):
+            # each is evaluated and journaled as decision:heal.gate.
+            require degraded_summary_is_safe()
+            require failed_batch_replays_fixed()
             rollout shadow -> canary -> full
         statement = parse_statement_file(statement_path)
         expect ledger = import_ledger_snapshot(ledger_path):
@@ -1498,6 +1509,26 @@ def degraded_summary(statement_lines: int) -> LedgerRunSummary !{}
 | `statement_lines` | `int` |
 
 **Returns** `LedgerRunSummary`
+
+**Effects** `!{}`
+
+# `def degraded_summary_is_safe`
+
+```sema
+def degraded_summary_is_safe() -> bool !{}
+```
+
+**Returns** `bool`
+
+**Effects** `!{}`
+
+# `def failed_batch_replays_fixed`
+
+```sema
+def failed_batch_replays_fixed() -> bool !{}
+```
+
+**Returns** `bool`
 
 **Effects** `!{}`
 

@@ -2054,6 +2054,7 @@ fn is_effect_path(path: &str) -> bool {
             | "random"
             | "ffi"
             | "human"
+            | "agent"
     )
 }
 

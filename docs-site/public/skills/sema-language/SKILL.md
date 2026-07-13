@@ -155,8 +155,13 @@ and prompts keep backslashes verbatim).
 Neurosymbolic + governance (what makes Sema Sema):
 
 - **Effects** `!{fs.read, model.invoke, net.connect}` — typed capability rows on
-  every function; the deterministic core is `!{}` (§3.6). Calling an unknown op on
-  a known namespace errors; declaring a capability stays open.
+  every function; the deterministic core is `!{}` (§3.6). The row vocabulary is
+  **open**: declare custom capabilities (`!{mysql.query}`) as markers on wrapper
+  modules — the checker enforces caller containment and policies allow/forbid
+  them by path (§3.6 "Custom capabilities"; full built-in catalog: docs-site
+  `/reference/effects-catalog/`). Calling an unknown op on a known namespace
+  errors; `sema check` flags near-miss typos of built-in namespaces/ops
+  (`fss.read`, `fs.raed`) while genuinely distinct custom names pass.
 - **`simulate def … by <model>:`** — a model implements the body; `sem "…"`
   descriptors (triple-quoted for multi-line), `budget tokens=…, time=…`,
   `ensure`/`check semantics(…)` contracts, `use template/context/protocol` (§5.5).
@@ -170,6 +175,16 @@ Neurosymbolic + governance (what makes Sema Sema):
 - **`agent` / `circuit`** — native agents and durable circuits (§5.54): derived
   authority, memoized `WorkTree` work, isolated parallel fan-out/merge, durable
   runs under `.sema/runs/` (resume/inspect via `sema circuit` + `sema debug`).
+- **`supervise`/`heal`** (§5.11) — restart-first robustness: `restart limit=N`
+  (enforced; `window=` recorded-only, check-warned), `heal budget=N:` (enforced,
+  fail-closed) with real `require` gate predicates journaled per attempt,
+  `rollout a -> b -> c` (journal-recorded stages, only meaningful inside
+  `heal:`), then `fallback <expr>` (value journaled + discarded — the scope
+  recovers). Patch application is governed by `[heal] apply` / `SEMA_HEAL_LIVE`
+  (staged default / live hot-swap / persistent ledger). `lane`/`enter` are NOT
+  supervise clauses (check flags them; `lane` belongs to `worker` profiles).
+  Breakpoints fire inside supervise bodies every attempt; config-clause lines
+  and heal bodies are honestly unverifiable.
 - **Equations** — `equation name(...):` native mathematical formalism (§5.28,
   §5.31–§5.32): exact `QQ`/BigInt, symbolic CAS (`cancel`/`integrate`/`limit`/
   `series`), dense/sparse/complex linalg (`svd`/`solve`/`lstsq`/`pinv`/`cond`),
@@ -183,8 +198,8 @@ Neurosymbolic + governance (what makes Sema Sema):
   metering + hard spend caps (§3.6); no `(result, usage)` tuples.
 - **`monitor`** (conformal-martingale drift + `on drifted:`, §5.9), **`protocol`**
   (session-type transitions, §5.12), **`collector`**/`|>` tap (retention + export,
-  §5.16), **`supervise`/`heal`** (governed self-healing, §5.11), **`trace`**
-  (self-repair packets, §5.48), **`test`/`assure`** (verification, §5.7).
+  §5.16), **`trace`** (self-repair packets, §5.48), **`test`/`assure`**
+  (verification, §5.7).
 - **Decorators** — any function is a decorator (`@name`); `call(fn, args)` proceeds
   (§5.53). **Capability providers** `@provides("embed"|"generate"|"db"|…)` swap a
   backend in Sema (§5.52). `@inject(...)` native DI (D82).

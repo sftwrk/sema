@@ -181,3 +181,15 @@
 .sl-markdown-content > .expressive-code:first-of-type pre {
   box-shadow: 0 0 0 1px color-mix(in oklab, var(--sema-violet) 22%, transparent);
 }
+
+/* Committed diagram SVGs (public/diagrams/): one variant per color scheme.
+   The mermaid source fence above each <img> is the source of truth; the SVGs
+   are rendered offline (the deploy host has no Chrome, the site loads no
+   mermaid at runtime). */
+.sl-markdown-content img.diagram {
+  display: block;
+  margin: 1.25rem auto;
+  max-width: 100%;
+}
+[data-theme='dark'] img.diagram-light { display: none; }
+html:not([data-theme='dark']) img.diagram-dark { display: none; }

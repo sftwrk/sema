@@ -784,7 +784,28 @@ fn executable_lines(source: &str) -> Result<ExecutableLines, ()> {
 /// statements (and their nested blocks) run at module load. A nested `def`'s
 /// body is always debuggable — the closure runs under the stepping hook.
 fn stmt_lines(block: &[Stmt], map: &SourceMap, in_callable: bool, out: &mut ExecutableLines) {
+    stmt_lines_ctx(block, map, in_callable, false, out)
+}
+
+fn stmt_lines_ctx(
+    block: &[Stmt],
+    map: &SourceMap,
+    in_callable: bool,
+    in_supervise: bool,
+    out: &mut ExecutableLines,
+) {
     for stmt in block {
+        // Supervise config clauses are stripped from the executed work
+        // (calls.rs exec_supervise) and heal-gauntlet bodies are evaluated
+        // outside the statement hook — no line in them can ever fire, so
+        // verifying a breakpoint there would lie (§3.6 no-silent-no-op).
+        if in_supervise {
+            if let StmtKind::Directive { name, .. } = &stmt.kind {
+                if matches!(name.as_str(), "restart" | "fallback" | "on_error" | "heal") {
+                    continue;
+                }
+            }
+        }
         let line = map.locate(stmt.span.start).0;
         if in_callable {
             out.debuggable.insert(line);
@@ -793,34 +814,44 @@ fn stmt_lines(block: &[Stmt], map: &SourceMap, in_callable: bool, out: &mut Exec
         }
         match &stmt.kind {
             StmtKind::Def(f) if !f.simulate && !f.sig_only && f.from.is_none() => {
-                stmt_lines(&f.body, map, true, out)
+                stmt_lines_ctx(&f.body, map, true, false, out)
             }
             StmtKind::If { arms, else_ } => {
                 for (_, body) in arms {
-                    stmt_lines(body, map, in_callable, out);
+                    stmt_lines_ctx(body, map, in_callable, in_supervise, out);
                 }
                 if let Some(body) = else_ {
-                    stmt_lines(body, map, in_callable, out);
+                    stmt_lines_ctx(body, map, in_callable, in_supervise, out);
                 }
             }
             StmtKind::While { body, .. }
             | StmtKind::LoopUntil { body, .. }
             | StmtKind::For { body, .. }
-            | StmtKind::With { body, .. } => stmt_lines(body, map, in_callable, out),
+            | StmtKind::With { body, .. } => {
+                stmt_lines_ctx(body, map, in_callable, in_supervise, out)
+            }
             StmtKind::Match { arms, .. } => {
                 for arm in arms {
-                    stmt_lines(&arm.body, map, in_callable, out);
+                    stmt_lines_ctx(&arm.body, map, in_callable, in_supervise, out);
                 }
             }
             StmtKind::Expect { body, excepts, .. } => {
-                stmt_lines(body, map, in_callable, out);
+                stmt_lines_ctx(body, map, in_callable, in_supervise, out);
                 for arm in excepts {
-                    stmt_lines(&arm.body, map, in_callable, out);
+                    stmt_lines_ctx(&arm.body, map, in_callable, in_supervise, out);
                 }
             }
             StmtKind::Directive {
-                body: Some(body), ..
-            } => stmt_lines(body, map, in_callable, out),
+                name,
+                body: Some(body),
+                ..
+            } => stmt_lines_ctx(
+                body,
+                map,
+                in_callable,
+                in_supervise || name == "supervise",
+                out,
+            ),
             _ => {}
         }
     }
@@ -2476,6 +2507,33 @@ mod tests {
                 !lines.debuggable.contains(&line) && !lines.top_level.contains(&line),
                 "line {line} must be inert"
             );
+        }
+    }
+
+    #[test]
+    fn supervise_config_and_heal_lines_are_not_debuggable() {
+        // Config clauses are stripped from the executed work and heal-gauntlet
+        // bodies run outside the statement hook — verifying breakpoints there
+        // would lie. Work statements (incl. the return) stay debuggable.
+        let source = concat!(
+            "def robust(x: int) -> int !{code.patch}:\n", // 1
+            "    supervise cycle:\n",                     // 2: directive
+            "        restart limit=2\n",                  // 3: config — dead
+            "        fallback 0\n",                       // 4: config — dead
+            "        heal budget=1:\n",                   // 5: heal — dead
+            "            require true\n",                 // 6: heal body — dead
+            "        return x + 1\n",                     // 7: work — debuggable
+            "    return 0\n",                             // 8: debuggable
+        );
+        let lines = executable_lines(source).expect("source parses");
+        for line in [3u32, 4, 5, 6] {
+            assert!(
+                !lines.debuggable.contains(&line),
+                "line {line} can never fire and must not verify"
+            );
+        }
+        for line in [2u32, 7, 8] {
+            assert!(lines.debuggable.contains(&line), "line {line} debuggable");
         }
     }
 

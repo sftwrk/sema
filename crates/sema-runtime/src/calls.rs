@@ -2899,10 +2899,12 @@ impl Interp {
     /// `supervise <scope>:` — a bounded, restart-first self-healing scope (§5.11).
     /// Runs the scope's executable work; on failure it captures the `trace`
     /// self-repair packet (§5.48), retries up to `restart limit=N`, and — if all
-    /// retries fail — runs the `fallback <expr>` (recovering) or re-raises. A
-    /// configured `heal`/generate model is handed the repair packet to record a
-    /// suggested fix (bounded), closing the debug→repair loop. Code patching stays
-    /// external: the runtime never rewrites running code, it retries + surfaces.
+    /// retries fail — runs the `heal` gauntlet (at most `budget=N` attempts, one
+    /// model-suggested patch each, every `require` gate journaled), then the
+    /// `fallback <expr>` (recovering) or re-raises. Patch APPLICATION is governed
+    /// by `[heal] apply` / `SEMA_HEAL_LIVE`: `staged` (default) records only —
+    /// the runtime does not rewrite running code; `live` hot-swaps in-process;
+    /// `persistent` additionally commits to the durable patch ledger.
     pub fn exec_supervise(
         &mut self,
         ctx: &Ctx,
@@ -2923,7 +2925,7 @@ impl Interp {
         // The `heal` block's config kwargs (budget/window/scope) + its acceptance
         // gauntlet body (`require` gates + `rollout` stages), captured for the
         // gauntlet run if restarts are exhausted (§5.11 / RUNTIME §5.2).
-        let mut heal: Option<(&Vec<(String, Expr)>, Option<&Block>)> = None;
+        let mut heal: Option<(Span, &Vec<(String, Expr)>, Option<&Block>)> = None;
         let mut work: Vec<&Stmt> = Vec::new();
         for stmt in body {
             match &stmt.kind {
@@ -2946,7 +2948,7 @@ impl Interp {
                 StmtKind::Directive {
                     name, kwargs, body, ..
                 } if name == "heal" => {
-                    heal = Some((kwargs, body.as_ref()));
+                    heal = Some((stmt.span, kwargs, body.as_ref()));
                 }
                 // Other config directives (on_error/...) are journaled.
                 StmtKind::Directive { name, .. } if matches!(name.as_str(), "on_error") => {
@@ -2968,8 +2970,13 @@ impl Interp {
 
         // Run the work, retrying on error up to `restart_limit` times.
         let mut attempt = 0i64;
-        // At most one heal attempt per supervise entry (the `budget` bound).
-        let mut heal_used = false;
+        // Heal gauntlet budget (`heal budget=N`, §5.11): at most N gauntlet
+        // attempts per supervise entry. Enforced, and resolved LAZILY at the
+        // first gauntlet attempt — kwargs are expressions, so the happy path
+        // must not evaluate them. Fail-closed: a non-integer or non-positive
+        // budget is a typed error at that point, never a silent default.
+        let mut heal_budget: Option<i64> = None;
+        let mut heal_attempts = 0i64;
         loop {
             let mut failed: Option<crate::errors::RtError> = None;
             for stmt in &work {
@@ -3028,16 +3035,40 @@ impl Interp {
             // hot-swaps the running code and we RE-RUN the work once with the
             // patched version. Otherwise the patch is staged and the run recovers
             // via `fallback` (applying to running code stays the external path).
-            if let Some((kwargs, hbody)) = heal {
-                if !heal_used {
-                    heal_used = true;
-                    if self.run_heal_gauntlet(ctx, &label, kwargs, hbody)? {
+            if let Some((heal_span, kwargs, hbody)) = heal {
+                // Resolve the budget once, at the first gauntlet attempt.
+                let budget = match heal_budget {
+                    Some(budget) => budget,
+                    None => {
+                        let budget = match kwargs.iter().find(|(k, _)| k == "budget") {
+                            Some((_, expr)) => match self.eval(ctx, expr)? {
+                                Value::Int(n) if n >= 1 => n,
+                                _ => {
+                                    return self.err_at(
+                                        ctx,
+                                        heal_span,
+                                        "HealConfigError",
+                                        "`heal budget=` must be a positive integer (the maximum gauntlet attempts per supervise entry)",
+                                    )
+                                }
+                            },
+                            None => 1,
+                        };
+                        heal_budget = Some(budget);
+                        budget
+                    }
+                };
+                if heal_attempts < budget {
+                    heal_attempts += 1;
+                    if self.run_heal_gauntlet(ctx, &label, kwargs, hbody, budget, heal_attempts)? {
                         self.journal.decision(
                             "heal",
                             &[
                                 ("scope", label.clone()),
                                 ("verdict", "applied".to_string()),
                                 ("action", "retry".to_string()),
+                                ("attempt", heal_attempts.to_string()),
+                                ("of", budget.to_string()),
                             ],
                         );
                         self.record_supervise_retry(supervise_depth, false)?;
@@ -3076,21 +3107,25 @@ impl Interp {
         scope: &str,
         kwargs: &[(String, Expr)],
         body: Option<&Block>,
+        budget: i64,
+        attempt: i64,
     ) -> ExecResult<bool> {
-        let eval_kw = |me: &mut Self, key: &str| -> Option<String> {
-            kwargs
-                .iter()
-                .find(|(k, _)| k == key)
-                .map(|(_, e)| me.eval(ctx, e).map(|v| v.display()).unwrap_or_default())
-        };
-        let budget = eval_kw(self, "budget").unwrap_or_else(|| "1".into());
-        let window = eval_kw(self, "window").unwrap_or_default();
+        // `budget` arrives resolved (evaluated exactly once per supervise
+        // entry by the caller). `window` is recorded-only, so it is journaled
+        // as SOURCE TEXT — never evaluated: a recorded-only kwarg must not run
+        // side effects or swallow errors.
+        let window = kwargs
+            .iter()
+            .find(|(k, _)| k == "window")
+            .map(|(_, e)| self.span_text(&ctx.module, e.span))
+            .unwrap_or_default();
         self.journal.decision(
             "heal",
             &[
                 ("scope", scope.to_string()),
                 ("verdict", "attempt".to_string()),
-                ("budget", budget),
+                ("attempt", attempt.to_string()),
+                ("budget", budget.to_string()),
                 ("window", window),
             ],
         );

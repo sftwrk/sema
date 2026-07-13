@@ -1,6 +1,6 @@
 # Directive-shaped statements and clause words: `solve:` / `solve all:`
 # (LANGUAGE §5.51), `loop until ... max_iters` (§5.46), `is` / `is not`
-# type tests (§3.3), and supervise `enter` / `lane` clause words.
+# type tests (§3.3), and supervise restart/fallback clauses (§5.11).
 
 trait Scored:
     def score(self) -> f64
@@ -44,8 +44,6 @@ def describe(value: any) -> str !{}:
 
 def guarded(seed: int) -> int !{}:
     supervise ranked:
-        lane best_effort
-        enter recovery
         restart limit=3, window="30s"
         fallback 0
         return seed
