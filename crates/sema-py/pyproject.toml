@@ -1,12 +1,31 @@
 [build-system]
-requires = ["maturin>=1.0,<2.0"]
+requires = ["maturin==1.14.1"]
 build-backend = "maturin"
 
 [project]
-name = "sema"
+name = "sema-lang-native"
 version = "0.1.0"
 description = "In-process Sema runtime for Python (INTEROP.md §4.1)"
-requires-python = ">=3.8"
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+license = "LicenseRef-Proprietary"
+classifiers = [
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: Implementation :: CPython",
+]
+
+[dependency-groups]
+build = ["maturin==1.14.1"]
+
+[tool.sema-packaging]
+release-python = "3.12.12"
+uv = "0.9.17"
+
+[tool.sema-packaging.registry-evidence]
+checked-at = "2026-07-11"
+pypi-json-status = 404
+reserved = false
+release-requires = ["owner-reservation", "trusted-publisher"]
 
 [tool.maturin]
 # The crate is excluded from the Rust workspace; build it standalone.

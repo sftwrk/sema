@@ -67,16 +67,16 @@ def parse_statement_memo(raw: str) -> ParsedMemo !{model.invoke}:
             )
 
 @LedgerOps
-def parse_statement_file(path: str) -> ParsedStatement !{fs.read, ffi.call, model.invoke}:
+def parse_statement_file(path: str) -> ParsedStatement !{fs.read, ffi.call, model.invoke, observe.record}:
     # The CSV parser is isolated because bank files are adversarial inputs and
     # Python cannot preserve Sema confinement in-process.
     rows = csv.read_rows(path)
-    require len(rows) >= 1
+    ensure len(rows) >= 1
     # parallel is fail_fast by default (LANGUAGE §5.17): a row that fails extraction
     # aborts the batch as a typed ParallelError.
-    lines = parallel [classify_statement_row(row.raw, path) for row in rows]
+    lines = parallel [classify_statement_row(row["raw"], path) for row in rows]
     return ParsedStatement(
-        account_id=rows[0].account_id,
+        account_id=rows[0]["account_id"],
         lines=lines,
         evidence=EvidenceRef(uri=path, sha256=file_sha256(path), classification="bank-statement"),
     )
@@ -92,12 +92,12 @@ struct SnapshotRow:
     memo: str sem "Human-entered ledger memo"
 
 def import_ledger_snapshot(path: str) -> Result[list[LedgerEntry], ContractViolation] !{fs.read}:
-    # read_json yields the prelude JsonValue sum; rows leave it only through the
+    # json.read yields the prelude JsonValue sum; rows leave it only through the
     # SnapshotRow typed boundary (LANGUAGE §3.1) — never via stringly
     # subscripting. `?` propagates the first row that fails its field contracts.
-    raw_rows = read_json(path)
+    raw_rows = json.read(path)
     mut entries: list[LedgerEntry] = []
-    for raw_row in json_items(raw_rows):
+    for raw_row in raw_rows:
         row = SnapshotRow.parse(raw_row)?
         entries.append(LedgerEntry(
             id=row.id,

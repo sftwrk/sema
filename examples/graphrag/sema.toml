@@ -1,0 +1,13 @@
+[package]
+name = "graphrag"
+edition = "2026"
+version = "0.1.0-design"
+
+[assurance]
+default = "silver"
+
+[engine]
+deterministic = true
+
+[notes]
+status = "deterministic bounded GraphRAG reference with local corpus"

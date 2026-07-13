@@ -32,7 +32,21 @@ impl Project {
     }
 
     fn write(&self, relative: impl AsRef<Path>, source: impl AsRef<[u8]>) {
+        let relative = relative.as_ref();
         let path = self.root.join(relative);
+        #[cfg(unix)]
+        if relative.starts_with(".sema") {
+            use std::os::unix::fs::DirBuilderExt;
+
+            fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(path.parent().unwrap())
+                .unwrap();
+        } else {
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+        }
+        #[cfg(not(unix))]
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, source).unwrap();
     }

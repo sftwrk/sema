@@ -1,0 +1,50 @@
+{
+  "schema": "sema-model-bundle-v1",
+  "bundle": "sema-default-native-core",
+  "version": 1,
+  "release_complete": false,
+  "gaps": [
+    "embed",
+    "ocr",
+    "stt",
+    "tts",
+    "vision",
+    "vqa"
+  ],
+  "artifacts": [
+    {
+      "id": "tinyllama-1.1b-chat-q4-k-m",
+      "capability": "generate",
+      "config_key": "generate",
+      "backend": "candle-quantized-llama",
+      "serialization": "gguf",
+      "repository": "TheBloke/TinyLlama-1.1B-Chat-v1.0-GGUF",
+      "revision": "52e7645ba7c309695bec7ac98f4f005b139cf465",
+      "filename": "tinyllama-1.1b-chat-v1.0.Q4_K_M.gguf",
+      "target": "tinyllama-1.1b-chat.Q4_K_M.gguf",
+      "source": "https://huggingface.co/TheBloke/TinyLlama-1.1B-Chat-v1.0-GGUF/resolve/52e7645ba7c309695bec7ac98f4f005b139cf465/tinyllama-1.1b-chat-v1.0.Q4_K_M.gguf",
+      "size": 668788096,
+      "sha256": "9fecc3b3cd76bba89d504f29b616eedf7da85b96540e490ca5824d3f7d2776a0",
+      "license": "Apache-2.0",
+      "license_source": "https://huggingface.co/TheBloke/TinyLlama-1.1B-Chat-v1.0-GGUF/blob/52e7645ba7c309695bec7ac98f4f005b139cf465/README.md",
+      "provenance": "https://huggingface.co/TheBloke/TinyLlama-1.1B-Chat-v1.0-GGUF/blob/52e7645ba7c309695bec7ac98f4f005b139cf465/tinyllama-1.1b-chat-v1.0.Q4_K_M.gguf"
+    },
+    {
+      "id": "tinyllama-1.1b-chat-tokenizer",
+      "capability": "generate",
+      "config_key": "tokenizer",
+      "backend": "candle-quantized-llama",
+      "serialization": "json",
+      "repository": "TinyLlama/TinyLlama-1.1B-Chat-v1.0",
+      "revision": "fe8a4ea1ffedaf415f4da2f062534de366a451e6",
+      "filename": "tokenizer.json",
+      "target": "tinyllama-tokenizer.json",
+      "source": "https://huggingface.co/TinyLlama/TinyLlama-1.1B-Chat-v1.0/resolve/fe8a4ea1ffedaf415f4da2f062534de366a451e6/tokenizer.json",
+      "size": 1842767,
+      "sha256": "bcd04f0eadf90287bd26e1a183ac487d8a141b09b06aecb7725bbdd343640f2e",
+      "license": "Apache-2.0",
+      "license_source": "https://huggingface.co/TinyLlama/TinyLlama-1.1B-Chat-v1.0/blob/fe8a4ea1ffedaf415f4da2f062534de366a451e6/README.md",
+      "provenance": "https://huggingface.co/TinyLlama/TinyLlama-1.1B-Chat-v1.0/blob/fe8a4ea1ffedaf415f4da2f062534de366a451e6/tokenizer.json"
+    }
+  ]
+}

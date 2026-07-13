@@ -1,0 +1,138 @@
+{
+  "host": {
+    "architecture": "arm64",
+    "commands": {
+      "cpu_window": {
+        "command": [
+          "top",
+          "-l",
+          "2",
+          "-n",
+          "0",
+          "-s",
+          "60"
+        ],
+        "error": null,
+        "output": "Processes: 1001 total, 2 running, 999 sleeping, 7213 threads \n2026/07/12 11:36:54\nLoad Avg: 4.43, 4.75, 5.69 \nCPU usage: 5.31% user, 8.26% sys, 86.42% idle \nSharedLibs: 1268M resident, 189M data, 160M linkedit.\nMemRegions: 1489623 total, 26G resident, 641M private, 20G shared.\nPhysMem: 119G used (4990M wired, 43G compressor), 8244M unused.\nVM: 517T vsize, 5226M framework vsize, 11319268(0) swapins, 25250878(0) swapouts.\nNetworks: packets: 239133796/335G in, 98504500/115G out.\nDisks: 174532151/2104G read, 138309697/2836G written.\n\n\nProcesses: 1001 total, 4 running, 997 sleeping, 7167 threads \n2026/07/12 11:37:55\nLoad Avg: 4.24, 4.64, 5.59 \nCPU usage: 5.65% user, 5.16% sys, 89.17% idle \nSharedLibs: 1268M resident, 189M data, 160M linkedit.\nMemRegions: 12129 total, 28M resident, 641M private, 20G shared.\nPhysMem: 119G used (4977M wired, 43G compressor), 8249M unused.\nVM: 517T vsize, 5226M framework vsize, 11319268(0) swapins, 25250878(0) swapouts.\nNetworks: packets: 239136570/335G in, 98507230/115G out.\nDisks: 174532207/2104G read, 138312179/2836G written.\n\n\n",
+        "returncode": 0
+      },
+      "hardware_model": {
+        "command": [
+          "sysctl",
+          "hw.model"
+        ],
+        "error": null,
+        "output": "hw.model: Mac15,9\n",
+        "returncode": 0
+      },
+      "memory_pressure": {
+        "command": [
+          "sysctl",
+          "vm.memory_pressure"
+        ],
+        "error": null,
+        "output": "vm.memory_pressure: 0\n",
+        "returncode": 0
+      },
+      "os_build_version": {
+        "command": [
+          "sw_vers",
+          "-buildVersion"
+        ],
+        "error": null,
+        "output": "25B78\n",
+        "returncode": 0
+      },
+      "os_product_version": {
+        "command": [
+          "sw_vers",
+          "-productVersion"
+        ],
+        "error": null,
+        "output": "26.1\n",
+        "returncode": 0
+      },
+      "power": {
+        "command": [
+          "pmset",
+          "-g",
+          "batt"
+        ],
+        "error": null,
+        "output": "Now drawing from 'AC Power'\n -InternalBattery-0 (id=22675555)\t100%; charged; 0:00 remaining present: true\n",
+        "returncode": 0
+      },
+      "power_mode": {
+        "command": [
+          "pmset",
+          "-g",
+          "custom"
+        ],
+        "error": null,
+        "output": "Battery Power:\n Sleep On Power Button 1\n powermode            0\n standby              1\n ttyskeepawake        1\n hibernatemode        3\n powernap             0\n hibernatefile        /var/vm/sleepimage\n displaysleep         0\n womp                 0\n networkoversleep     0\n sleep                10\n lessbright           1\n tcpkeepalive         1\n disksleep            10\nAC Power:\n Sleep On Power Button 1\n powermode            0\n standby              1\n ttyskeepawake        1\n hibernatemode        3\n powernap             1\n hibernatefile        /var/vm/sleepimage\n displaysleep         0\n womp                 1\n networkoversleep     0\n sleep                0\n tcpkeepalive         1\n disksleep            0\n",
+        "returncode": 0
+      },
+      "swap_after": {
+        "command": [
+          "sysctl",
+          "vm.swapusage"
+        ],
+        "error": null,
+        "output": "vm.swapusage: total = 2048.00M  used = 746.69M  free = 1301.31M  (encrypted)\n",
+        "returncode": 0
+      },
+      "swap_before": {
+        "command": [
+          "sysctl",
+          "vm.swapusage"
+        ],
+        "error": null,
+        "output": "vm.swapusage: total = 2048.00M  used = 746.69M  free = 1301.31M  (encrypted)\n",
+        "returncode": 0
+      },
+      "thermal": {
+        "command": [
+          "pmset",
+          "-g",
+          "therm"
+        ],
+        "error": null,
+        "output": "Note: No thermal warning level has been recorded\nNote: No performance warning level has been recorded\nNote: No CPU power status has been recorded\n",
+        "returncode": 0
+      },
+      "vm_after": {
+        "command": [
+          "vm_stat"
+        ],
+        "error": null,
+        "output": "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:                              253346.\nPages active:                           2441553.\nPages inactive:                         2185202.\nPages speculative:                       275223.\nPages throttled:                              0.\nPages wired down:                        318504.\nPages purgeable:                          81755.\n\"Translation faults\":               12217731905.\nPages copy-on-write:                  419426475.\nPages zero filled:                   5287602560.\nPages reactivated:                     23150719.\nPages purged:                         109319487.\nFile-backed pages:                      1811647.\nAnonymous pages:                        3090331.\nPages stored in compressor:             3859437.\nPages occupied by compressor:           2836288.\nDecompressions:                       122965396.\nCompressions:                         216411514.\nPageins:                               89970215.\nPageouts:                                143480.\nSwapins:                               11319268.\nSwapouts:                              25250878.\n",
+        "returncode": 0
+      },
+      "vm_before": {
+        "command": [
+          "vm_stat"
+        ],
+        "error": null,
+        "output": "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:                              244669.\nPages active:                           2424123.\nPages inactive:                         2180541.\nPages speculative:                       275129.\nPages throttled:                              0.\nPages wired down:                        349814.\nPages purgeable:                          60277.\n\"Translation faults\":               12217086292.\nPages copy-on-write:                  419408305.\nPages zero filled:                   5287443157.\nPages reactivated:                     23150426.\nPages purged:                         109316679.\nFile-backed pages:                      1811536.\nAnonymous pages:                        3068257.\nPages stored in compressor:             3859442.\nPages occupied by compressor:           2836290.\nDecompressions:                       122965389.\nCompressions:                         216411514.\nPageins:                               89970189.\nPageouts:                                143480.\nSwapins:                               11319268.\nSwapouts:                              25250878.\n",
+        "returncode": 0
+      }
+    },
+    "hardware_model": "Mac15,9",
+    "identity_sha256": "3c82b9ab06902cbb96961c3ec44a94e471f05f4b7bbaf55f0914c032cc9744f6",
+    "load_average_1m": 4.23828125,
+    "load_per_logical_cpu_1m": 0.264892578125,
+    "logical_cpus": 16,
+    "os_build_version": "25B78",
+    "os_product_version": "26.1",
+    "recorded_at_epoch_s": 1783849075.1779358,
+    "system": "Darwin"
+  },
+  "issues": [
+    "CPU idle percentage is below policy",
+    "high-power performance mode is disabled or unavailable",
+    "one-minute load per logical CPU exceeds policy"
+  ],
+  "policy_sha256": "cc909d2d4010432069ccd05ed4b5aa59c342151ad63930452aac38f08f140148",
+  "schema": "sema.runtime-tracing-host-preflight/v3",
+  "status": "INVALID"
+}

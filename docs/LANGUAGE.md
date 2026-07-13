@@ -157,6 +157,15 @@ whole-project pass (a function typed in one module is checked at its call sites 
 grown incrementally toward full local inference — the linter a type system would give you,
 today, with zero false positives on the example corpus.
 
+**Runtime call boundary.** An ordinary `def` binds positional arguments, keyword arguments,
+defaults, `*args`, and `**kwargs` before executing its body. Supported concrete annotations
+are checked at entry and return (including lossless `int` to `f64` widening), while erased
+generic and function annotations remain governed by their documented static semantics. A
+missing name, unknown method or namespace member, non-callable value, arity mismatch, invalid
+annotation, effect-row violation, or contract failure terminates with a typed error; none is
+converted to a stub, `None`, or a no-op. Selecting the bytecode VM preserves the tree-walker's
+value, error kind/message, source span, and call-frame trace for these boundaries.
+
 **Conditional expression.** `then if cond else else_` is an expression (only the taken
 branch is evaluated). It sits below every binary operator and above `lambda`/`=>` in
 precedence, and its `else` branch is right-associative so it chains: `a if p else b if q
@@ -1225,10 +1234,12 @@ expand to `example allow:` and `example deny:` cases. Commas separate items insi
 while new rows keep diagnostics local. The repeated one-line spelling stays legal and is the
 canonical AST printed by formatter/debug tooling.
 
-**`examples:` are verified, not decorative.** At load, each direct-effect example is checked
-against the policy: an `allow:` example must be admitted and a `deny:` example must be denied,
-or loading fails with a `policy example claims …` error. (Function-call examples — e.g.
-`allow: write_book(...)` — are skipped pending effect inference on the callee.)
+**`examples:` are verified, not decorative.** Each direct-effect example is checked
+against the policy: an `allow:` example must be admitted and a `deny:` example must be denied.
+A contradiction fails `sema check` as a static error, and loading fails with the same
+`policy example claims …` message, so `run` never starts on a self-contradictory policy.
+(Function-call examples — e.g. `allow: write_book(...)` — are skipped pending effect
+inference on the callee.)
 
 Rules reference **effect instances**: `net.connect("api.internal:443")`, `fs.read("data/**")`.
 An `except` list takes instances of the row's effects; a bare string in an `except` list
@@ -1392,8 +1403,10 @@ internal IR, [07](./research/07-interop.md)); foreign calls carry a declared eff
 translation under **type-constrained decoding** (generated code well-typed by construction,
 halving compile errors — [PLDI 2025](https://arxiv.org/abs/2504.09246)), gated by differential
 testing against the source, synthesized properties, and contracts; the result is
-content-addressed in the lockfile; verification failure falls back to `native` binding
-automatically ([07](./research/07-interop.md)).
+content-addressed in the lockfile. Only an admitted translation may execute: a missing or
+unverified artifact fails with a typed `PortedError` and points to the deterministic port and
+differential-verification gate. It never changes execution regime by silently binding or
+fabricating a result ([07](./research/07-interop.md)).
 
 **Import surface forms.** `native import <path> [as name]` takes an ecosystem path whose
 first segments select host and isolation tier — `native import numpy as np` (embedded
@@ -1431,7 +1444,11 @@ Bridge calls emit foreign-call events with source hash, bridge mode, data crossi
 JS-host modes are fast but only best-effort confined inside the process; `python.isolated`,
 `js.component`, and the out-of-process `node.host` mode are capability-exact at the process or
 component boundary. C and C++ bindings enter through `c.abi`/`cpp.abi` wrappers over the C ABI;
-raw C++ ABI binding is not a stable Sema surface.
+raw C++ ABI binding is not a stable Sema surface. The current C implementation derives its
+supported trampolines from the declaration, compiles or copies verified bytes into a private
+unique artifact, loads and immediately unlinks it, and reuses the handle only within that
+interpreter. It rejects in-process C calls under governance and DAP until an isolated native
+worker can enforce the policy boundary and keep native output off the debug protocol stream.
 
 **Failure modes.** Translating ecosystem-dependent code (NumPy-class) → compile error directing
 to `native`; translation gaming its own tests → the differential oracle is the source program,
@@ -1439,7 +1456,10 @@ not synthesized expectations; every verified Python→Sema pair doubles as train
 (MultiPL-T recipe, [arXiv:2308.09895](https://arxiv.org/abs/2308.09895)). Inline foreign code
 that requests forbidden imports/effects is rejected at the bridge policy boundary; exceptions
 cross back as typed `ForeignError` values containing both foreign frames and the Sema
-descriptor stack.
+descriptor stack. An unsupported bridge mode or unavailable Python/Node/C adapter fails with a
+typed bridge error in every runtime mode; a plain `ported def` without an admitted translation
+fails with `PortedError`. Neither path synthesizes a foreign return from the function name,
+contracts, or return type.
 
 ### 5.11 `supervise` / `heal` — governed self-healing
 
@@ -1613,6 +1633,31 @@ rule as `parallel` lambdas (§3.8): immutable captures unless the type is thread
 serial chains → visible in the observability tool as scheduler stalls, not mystery latency.
 
 ### 5.13 Interpolated literals, pattern matching, and SQL templates
+
+**String literals (implemented, 2026-07-13).** Both quote forms are
+interchangeable — `"…"`/`'…'`, and triple `"""…"""`/`'''…'''` — with prefixes
+binding only when lowercase and immediately adjacent (uppercase or unknown
+prefixes lex as an identifier followed by a string; a deliberate divergence
+from Python's case-insensitive prefixes, keeping one canonical spelling):
+`f` / `rf` / `fr` (templates), `sql` (typed SQL), `re` (regex), `r` (raw).
+Ordinary single-line bodies resolve a Python-oriented escape set — `\n` `\t`
+`\r` `\\` `\"` `\'` `\0` `\a` `\b` `\f` `\v`, `\xHH`, `\uXXXX`, `\UXXXXXXXX`
+(exact digit counts naming a Unicode scalar value), and `\<newline>` line
+continuation — and an **unknown escape is a loud lex error**, never silently
+kept (stricter than Python's deprecation warning; `\N{name}` and octal escapes
+are rejected). Raw bodies (`r`/`rf`/`fr`/`re`) keep every backslash; a
+backslash before the delimiter keeps both characters and does not terminate,
+so — as in Python — a raw string cannot end in a lone backslash. Regex
+literals are raw, so `re"^\d+$"` reaches the engine untouched. Triple-quoted
+bodies are **always raw** and multi-line — an intentional divergence from
+Python so docstrings and prompts keep LaTeX and backslashes verbatim — and
+`f`/`sql` prefixes still interpolate over them. In f-strings, `{{`/`}}` spell
+literal braces in every form; the non-raw form additionally accepts `\{`/`\}`
+(a Sema extension), while in `rf`/`fr` a backslash is an ordinary character
+and `{` still opens an interpolation (Python's raw-f rule). Format specs
+`{expr:spec}` implement the documented subset
+`[[fill]align][0][width][.precision][type]` with types `f/e/d/x/X/o/b/%/s`;
+an unsupported spec is a loud `FormatError`.
 
 **Syntax.**
 
@@ -2790,8 +2835,11 @@ mid-flow" in a blanket wrapper instead of the element type).
 LLM completion token-by-token: each decoded piece is emitted live (printed as it arrives) and
 the streamed chunks are returned as a list — so a program shows partial output instead of
 blocking for the whole completion. The real GGUF backend streams true model tokens on-device
-(verified: TinyLlama streaming "Paris…" token by token, zero Python); with no model configured
-a deterministic mock streams word-by-word so the behavior is testable. `generate(prompt,
+(verified: TinyLlama streaming "Paris…" token by token, zero Python). With no `@provides("generate")`
+provider and no configured real model, `generate_stream` fails loud with a typed `ModelUnavailable` —
+unless the deterministic engine is explicitly opted in (`[engine] deterministic = true` in `sema.toml`,
+or `SEMA_DETERMINISTIC=1`), under which a deterministic completion streams word-by-word so the behavior
+is testable; it is never a silent fallback for a configured-but-failed real backend. `generate(prompt,
 max_tokens)` is the non-streaming form; the SDK wraps both as `complete` / `chat_stream`.
 *Implementation note:* the tree-walking interpreter is single-threaded and streams here are
 eager (the chunk list is materialized), so "streaming" means live incremental emission via a
@@ -2810,19 +2858,39 @@ on the first sentence while later ones render. Together they make speech-to-spee
 transcribe-while-speaking → generate (streaming) → speak-per-sentence.
 ### 5.26 Debugging — `breakpoint`, time travel, and pipeline probes
 
-**Implementation status (2026-07-10).** This section defines the target debug
+**Implementation status (2026-07-13).** This section defines the target debug
 semantics; only a bounded observation slice is implemented. Every interpreter
-now owns `.sema/runs/<run-id>/{manifest.json,journal.jsonl}`, and oversized
+now owns `.sema/runs/<run-id>/{manifest.json,journal.jsonl,completion.json}`, and oversized
 events or quota exhaustion become explicit `journal.gap` records. `sema debug
 serve <run-dir|project-dir> [--latest] [--port N]` exposes a token-protected,
 loopback-only, read-only manifest/event API and a TypeScript graph/timeline/
-statistics viewer. The DAP server has request-driven initialization/launch,
-bounded strict framing and JSON, routed program output, and deterministic
-cancellation/output-close tests. The unified observation ABI, `sema debug run`,
-source/AST panes and stable node ids, deterministic replay/backwards stepping,
-debug-tainted forks, governed remote attach, and measured trace overhead remain
-production-readiness work; the prose below must not be read as evidence that
-those parts have shipped.
+statistics/source viewer; `sema debug run`, immutable source/AST snapshots,
+stable node IDs, and deterministic whole-run digest replay are implemented.
+Captured check-family and semantics events link to exact immutable expressions
+when the span resolves uniquely. A first typed observation-v1 slice records an
+outer circuit plus isolated parallel-agent fan-out, merge, status, monotonic
+spans, and agent-budget usage in the authoritative chained journal; the bounded
+debug API and TypeScript UI render those declared nodes/edges/spans without
+inferring topology from adjacent event kinds. The DAP server has request-driven
+initialization/launch (`stopOnEntry` honored), bounded strict framing and JSON,
+routed program output, and deterministic cancellation/output-close tests; the
+interactive loop — a breakpoint hit, `stackTrace`/`scopes`/`variables`,
+pure-expression `evaluate`, and `next`/`stepIn`/`stepOut` — is end-to-end
+protocol-tested. Breakpoints verify only on statement lines the stepping hook
+can reach: blank/comment/non-statement lines, module top-level lines (they run
+at load, before stepping starts), `assure`-only `test` bodies, and declarative
+`simulate` bodies answer `verified:false` with the reason, and a client's
+`condition`/`hitCondition`/`logMessage` fields are rejected loudly rather than
+installed as lying unconditional breakpoints. The `breakpoint [when guard]`
+statement pauses an attached session: the guard must be side-effect-free (the
+same allowlist as debug `evaluate`, decided through the checked truth boundary);
+an effectful or `semantics(...)` guard is a typed `DebugUnsupported` error for
+now — the session-budgeted semantic breakpoint below remains target semantics —
+and without a debugger the statement is the documented no-op. Unsupported
+`attach` fails closed without starting a program. Complete observation coverage,
+general producer correlation, backwards stepping, debug-tainted forks, genuine
+governed attach, and measured trace overhead remain production-readiness work;
+the prose below must not be read as evidence that those parts have shipped.
 
 The premise is that Sema already records what a debugger needs: the journal (RUNTIME §6)
 captures every model call (prompt, seed, model hash, output), contract check, policy
@@ -2991,7 +3059,7 @@ regex-only masking sold as sound (two tiers, honestly labeled).
 
 ### 5.28 Equations — native mathematical formalism
 
-**Implementation status (2026-07-10).** Iterative equation results now cross
+**Implementation status (2026-07-12).** Iterative equation results now cross
 the runtime boundary as first-class `Approx` values with `.value`, `.residual`,
 `.converged`, `.method`, and `.iterations`; callers must extract `.value`
 explicitly. Non-finite JSON/foreign values use tagged encodings instead of
@@ -3013,9 +3081,18 @@ scientific-unary table for trig/inverse/hyperbolic, exp/log, sqrt/cbrt,
 abs/sign/recip/angles, and erf/erfc/gamma/lgamma. It maps scalars, vectors, and
 matrices with indexed `DomainError`; symbolic inputs remain formal/exact.
 Forward AD implements the corresponding formulas including erf/erfc, while
-gamma/lgamma return typed `NotDifferentiable`. Equation rounding/`fract`,
-complex/dtype/device domains, and wider AD remain open. Assumptions, symbolic
-integration, complex/interval domains, wider factorization, CSP/SMT
+gamma/lgamma return typed `NotDifferentiable`. The separate equation
+`floor`/`ceil`/`round`/`trunc`/`fract` surface is exact-arity and maps exact or
+finite approximate scalars, symbolic expressions, numeric lists/tuples, and
+rank-1/rank-2 dense-real tensors. `round` is half-even; `fract` preserves signed
+zero; work is capped at depth 128 and 1,000,000 visited values. All five are
+conservatively nondifferentiable on variable-dependent AD paths. Unicode floor/
+ceiling notation, `round(x, ndigits)`, decimal/interval/dual rounding, complex
+tensor/symbolic/AD and dtype/device domains, and wider AD remain open.
+Ordinary runtime code now has a public finite `complex` scalar with checked
+mixed-real arithmetic, signed-zero branch-aware sqrt/exp/log/sin/cos/tan,
+attributes, annotations, and tagged JSON. Assumptions, symbolic integration,
+complex equation/interval domains, wider factorization, CSP/SMT
 certificates, and the release-scale differential corpora are not implemented.
 Production completeness is governed by
 [SCIENTIFIC-COMPUTING.md](./SCIENTIFIC-COMPUTING.md), the release-blocking matrix
@@ -3023,6 +3100,31 @@ for number domains, functions/symbolics, shape/dtype/device dispatch, linalg/
 solvers/numerics/statistics, oracle/performance gates, and sound external formal
 adapters. The kernels below are partial implementation evidence, not that
 completion claim.
+
+The bounded finite-value slice is now explicit in ordinary code and equations:
+`FiniteSet(...)`, `set(list_or_tuple)`, set literals, algebra/membership/subset
+operators, derived finite-set functions, and reason-carrying `Truth` values.
+Sets retain at most 4,096 canonical finite elements, power sets accept at most
+12 inputs, and indexed folds cap family size, retained work, and equation
+comparison work. Empty indexed intersection is `UnknownUniverse`; mixed equal
+numeric representations are rejected rather than choosing an operand-dependent
+representative. `¬ ∧ ∨ ⊕ ⇒ ⇔` and `logical_*` use strong-Kleene logic, while
+ordinary ASCII `not/and/or/xor` remain strict two-valued operators. Unknown has
+no implicit boolean conversion. Tensor set dispatch, symbolic/infinite sets,
+tagged JSON interchange, complements, partitions/quotients, supremum/infimum,
+benchmarks, and platforms remain planned.
+
+The bounded dense-real LP slice is public as
+`linear_program(c, A, b[, max_iterations])` and the exact alias `lp`. It solves
+only `max c·x` subject to `A x <= b` and `x >= 0`, using a deterministic
+two-phase simplex with stable Bland pivots. The structured result exposes one
+of `Optimal`/`Infeasible`/`Unbounded`/`IterationLimit`/`NumericalFailure`, an
+optional solution/objective, optional primal-feasibility residual, iterations,
+and method. Each incumbent is replayed against every original constraint with
+per-row scaling. Missing optima remain `None`, never NaN or invented values. The
+64-variable/128-constraint/32,768-cell/100,000-iteration resource profile and
+the still-open modeling, certificates, domain, sparse/tensor, performance, and
+platform surfaces are specified in SCIENTIFIC-COMPUTING §6.
 
 One construct, not two hundred keywords: **`equation` opens a block in which
 mathematical notation *is* the syntax**, and the compiler lowers it to typed,
@@ -3041,7 +3143,7 @@ equation ridge_loss(w: Vec[f64], X: Matrix[f64], y: Vec[f64], lam: f64) -> f64:
     L(w) := (1/n) * Σ_{i ∈ 0..n} (⟨X[i], w⟩ - y[i])^2 + lam * ‖w‖_2^2
     return L(w)
 
-equation fit(X: Matrix[f64], y: Vec[f64], lam: f64) -> Vec[f64]:
+equation fit(X: Matrix[f64], y: Vec[f64], lam: f64) -> Approx[Vec[f64]]:
     return argmin_{w ∈ Reals(cols(X))} ridge_loss(w, X, y, lam)
 
 def step(w: Vec[f64], lr: f64) -> Vec[f64] !{}:
@@ -3064,15 +3166,20 @@ equation all_feasible(plan: list[Route], cap: f64) -> bool:
   `∫_{a}^{b} f(x) dx` (adaptive numeric), `∮` reserved; ASCII
   `sum`/`prod`/`integral`.
 - **Calculus**: `∇f` (forward-mode autodiff, exact to machine precision —
-  never symbolic-guessed), `∂f/∂x`, `d/dx f(x)`, `jacobian(f)`, `hessian(f)`
-  (`∇²`), `Δ` Laplacian; a non-differentiable call site is a typed error,
-  not a NaN.
+  never symbolic-guessed), `jvp(f, v)` (one forward directional lane over
+  lexicographically sorted free scalar variables), `∂f/∂x`, `d/dx f(x)`,
+  `jacobian(f)`, `hessian(f)` (`∇²`), `Δ` Laplacian; a non-differentiable call
+  site is a typed error, not a NaN. `jvp` accepts a scalar or flat-vector
+  target and a finite one-dimensional tangent of exactly matching length; it
+  does not claim reverse-mode semantics.
 - **Optimization**: `min`/`max`/`argmin`/`argmax`/`sup`/`inf` with binder
   subscripts and constraint tails — `argmin_{x ∈ [0,1]} f(x) s.t. g(x) ≤ 0,
   h(x) = 0` (also `subject to`). Discrete domains solve exhaustively;
   continuous domains use bracketed 1-D search / projected gradient descent
   with the method recorded in the result's provenance.
-- **Sets and logic**: `∈ ∉ ⊆ ⊂ ∪ ∩ \`, set builder `{ x ∈ D : P(x) }`,
+- **Sets and logic**: `∈ ∉ ⊆ ⊂ ⊇ ∪ ∩ ∖ △`, set builder `{ x ∈ D : P(x) }`;
+  ASCII set algebra is spelled `union`/`intersection`/`set_difference`/
+  `symmetric_difference` (ASCII backslash is not an operator),
   `¬ ∧ ∨ ⊕ ⇒ ⇔`, `≤ ≥ ≠` (these three alias into ordinary Sema too).
 - **Linear algebra and geometry**: `⟨x, y⟩` inner product, `‖x‖`/`‖x‖_p`
   norms, `|x|` absolute value, postfix `^T` transpose, `A B` matrix product
@@ -3343,10 +3450,17 @@ lattice as every other model output (§3.5). Pipelines are lexically scoped and
 compose (an inner `with pipeline` layers onto the outer stack); with no active
 pipeline, a semantic op is the raw inference (no hooks, no repair).
 
-**Dynamic semantics.** The tier-0 runtime dispatches semantic inference through
-the deterministic MockEngine (RUNTIME §2.2), so the *mechanics* — operator
+**Dynamic semantics.** A model-backed semantic op needs a resolver: a
+`@provides` provider, a configured real model, or the explicit deterministic
+opt-in (`[engine] deterministic = true` / `SEMA_DETERMINISTIC=1`). Under the
+deterministic opt-in the runtime dispatches semantic inference through the
+built-in deterministic engine (RUNTIME §2.2), so the *mechanics* — operator
 dispatch, pre/post hooks, validation and self-repair — are exact and
-replayable; a real model engine swaps in behind the same interface. Every
+replayable; a `@provides` provider or a real model engine swaps in behind the
+same interface. With none of the three a model-backed semantic op fails loud
+(`SemanticJudgeUnavailable` / `ModelUnavailable`) rather than silently mocking,
+while grounded ops (`~=`, `embed`, `semantic.similar`/`cluster`/`dedup`) still
+resolve on the built-in embedder with no opt-in. Every
 semantic op journals `semantic.op` (verb, query digest, repair round, status),
 so the semantic debugger (§5.26) shows exactly what was asked, how it was
 pre/post-processed, and how many repair rounds it took.
@@ -3405,8 +3519,11 @@ library afterthought. Sema has a first-class n-dimensional **tensor** type and
 binds the host (Rust) standard library for math, IO, and collections so those
 don't get reimplemented per program.
 
-**Tensors.** `Tensor` is a dense f64 array with a shape (`[]` scalar, `[n]`
-vector, `[r, c]` matrix, higher-rank general). The CPU backend is native; an
+**Tensors.** `Tensor` is a dense typed array with a shape (`[]` scalar, `[n]`
+vector, `[r, c]` matrix, higher-rank general). Storage is explicit `f64`,
+canonical byte-backed `bool`, or finite `complex`; construction infers one
+uniform dtype, while an empty bool/complex tensor requires `dtype="bool"` or
+`dtype="complex"`. Mixed payloads fail with `DTypeError`. The CPU backend is native; an
 accelerated backend (candle/wgpu — GPU when present, CPU otherwise) swaps in
 behind the same operations (RUNTIME §2.2 discipline), so programs never change.
 
@@ -3416,14 +3533,19 @@ b = a + a                 # elementwise (NumPy/PyTorch-shaped)
 c = a * 2.0               # scalar broadcast
 d = matmul(a, a)          # matrix product, shape-checked
 e = a ** 2.0              # elementwise power
+c64 = tensor([complex(1.0, 2.0), complex(-3.0, 0.5)], dtype="complex")
+phase = math.exp(c64)      # checked, elementwise finite complex result
+total = sum(c64)           # deterministic finite complex scalar
+masked = where(tensor([true, false], dtype="bool"), c64, c64)
 z = zeros([2, 3]); i = eye(3); r = arange(10)
 v = embed("a sentence")   # string -> vector, one call
 ```
 
-**Dimension safety.** Shape is enforced: elementwise ops require matching shapes
-(scalars broadcast), `matmul` requires the inner dimensions to agree, and a
-mismatch is a typed `ShapeError` naming both shapes — *"cannot elementwise-add
-tensors of shape [1, 2] and [2, 1] — dimensions do not match"*. The tier-0
+**Dimension safety.** Shape is enforced: elementwise arithmetic and binary
+`math` functions use NumPy's deterministic trailing-axis rule (aligned
+dimensions must be equal or one; scalars are rank zero), `matmul` requires the
+inner dimensions to agree, and an incompatible pair is a typed `ShapeError`
+naming both shapes — *"cannot broadcast tensor shapes [2, 3] and [2]"*. The tier-0
 runtime raises this at evaluation; a static shape-checker (compile-time
 dimension safety, the "linter yells at you" goal) is the natural next layer on
 the same shape metadata (Q20). Tensors bridge the equation engine both ways: a
@@ -3443,17 +3565,86 @@ libraries under namespaces, adapted to its syntax:
   and Embedding without changing shape; finite-to-non-finite results raise
   `DomainError`, including the failing tensor index. Shape-aware binary
   `atan2`/`hypot`/`copysign`/`pow`/`fmod`/IEEE `remainder`/`nextafter`/
-  `log(x, base)` accept scalar broadcast or exact tensor shapes only and raise
+  `log(x, base)` use the same bounded trailing-axis broadcast and raise
   typed shape/domain/division errors. Checked-i64 `factorial`/`comb`/`perm`/
   `gcd`/`lcm`/`isqrt` and scalar floor/ceil/trunc/ties-even round fail loudly on
-  overflow; tensor rounding remains `f64`. Complex/bool-tensor/reduction/dtype/
-  device/NumPy-broadcast/equation/AD coverage remains pending under the W3
+  overflow; tensor rounding remains `f64`. Dense-f64 `sum`/`mean`/`prod`/
+  `min`/`max`/`argmin`/`argmax` accept an optional signed `axis` plus boolean
+  `keepdims`; omitted axes reduce all elements, negative axes normalize by
+  rank, sum/product use `0.0`/`1.0` empty identities, and other empty reductions
+  fail with `DomainError`. The bounded complex-tensor slice supports
+  trailing-axis `+`/`-`/`*`/`/` with complex↔finite-real promotion, unary
+  negation and `abs`, and elementwise `sqrt`/`exp`/`log`/`ln`/`sin`/`cos`/`tan`;
+  every output component must remain finite. Complex order, floor/mod/power,
+  reductions, `where`, contraction/linalg, indexing transforms, foreign JSON,
+  AD, sparse/device, and broader functions remain typed unsupported. Wider dtype/
+  device/equation/AD coverage remains pending under the W3
   matrix, as does the generated compiler/typechecker/docs/LSP native-signature
   registry.
 - **`io`** — `io.read_file`/`io.write_file`/`io.lines`/`io.exists`/`io.print`/
   `io.println`/`io.eprint`, a thin honest surface over `std::fs`/`std::io`
   (paths relative to the project root; read/write return `Result` for
   `expect`/`except`).
+- **`lean`** — `lean.check(source)` is an explicitly imported, effectful
+  Lean 4.10.0 adapter requiring `!{proc.run}`. It accepts at most 256 KiB of
+  UTF-8 source, runs version and source checks with 15-second and 256-KiB-per-
+  output-stream bounds in a private temporary directory, and returns a typed
+  `LeanCheckResult`: future proof evidence is reserved for a named-theorem-only
+  allowlisted fragment of complete unindented LF-only single-line declarations
+  (any `\r`, including CRLF, is rejected rather than normalized) with no `sorry`,
+  axiom/notation/fixity declarations, unsafe/metaprogram/environment
+  commands, or native-evaluation escape hatches (`native_decide`,
+  `Lean.ofReduceBool`, `Lean.trustCompiler`, `implemented_by`, `extern`),
+  and only ordinary closed strings (raw, interpolated/prefixed, and
+  triple-quoted forms are outside the fragment),
+  warnings, or output. `example` is rejected because Lean 4.10 elaborates it
+  without retaining a declaration, so an `.olean` contains no persisted proof
+  root to replay. Acceptance additionally requires exit-zero kernel checking,
+  verified executable provenance, and production subprocess confinement. Sema
+  captures only the raw selection environment before project code runs; that
+  capture is I/O-free. Source validation and a source/pin/policy-bound
+  `proc.run` discovery approval precede toolchain resolution/hashing, and a
+  second identity-bound execution approval precedes temporary artifacts or
+  child processes.
+  Ordinary `PATH`/elan discovery may execute for development but returns
+  `CheckedUntrusted` with `accepted = false`; it can never become proof
+  evidence. Production `Verified` additionally requires an absolute canonical
+  direct executable in `SEMA_LEAN_BINARY`, an exact 64-hex SHA-256 pin in
+  `SEMA_LEAN_SHA256`, and a canonical symlink-free toolchain whose executable,
+  modules, libraries, directories, and every ancestor are root-owned and not
+  group/world writable. A candidate macOS runner can revalidate the direct
+  launcher, clear the environment, deny network and writes, transport exact
+  bounded source bytes once through stdin to Lean's `/dev/fd/0`, and emit a
+  32-field `sema.lean-certificate/v2` metadata record. This closes the former
+  same-UID source-path swap race, but its current Seatbelt profile is
+  allow-by-default for reads, process creation, and IPC; it also lacks CPU,
+  memory, process-count, descriptor, and scratch quotas, does not bind the full
+  toolchain/checker/auditor dependency closure, and does not replay a sealed
+  proof artifact or audit transitive axioms. `lean4checker --fresh` on Lean
+  4.10 would add same-kernel replay, not implementation-independent
+  verification; the official comparator does not support Lean 4.10. The public
+  adapter therefore hard-disables this prototype on every platform. **PATH
+  development checks may return
+  `CheckedUntrusted`; every valid explicit pin returns `Unavailable` without
+  execution; `AuthenticatedConfined` and `Verified` are reserved and
+  unreachable.** Every current result keeps `accepted = false`,
+  `execution_confined = false`, `origin_authenticated = false`, and
+  `certificate_replayed = false`. Other outcomes are
+  `Unknown` for rejected source, `Unavailable` for a missing/wrong-version
+  toolchain, and `Error` for adapter/resource failures — including transport
+  tampering, toolchain trust drift, and certificate replay rejection, which
+  are never silently downgraded. Evidence includes the
+  exact version output, SHA-256 of the submitted source and selected executable,
+  canonical executable path, provenance classification, clean process exit,
+  and both process exit codes. Authentic results are tracked by in-process
+  origin identity, are immutable, and have no implicit truth value; nominal
+  lookalike structs are rejected/reserved. `lean.is_verified(value)` is the only
+  origin-checking consumer and currently returns false for every value. JSON or
+  copied fields are ordinary data, not proof authenticity. Stdout is bounded
+  diagnostic data and is never proof evidence. Production-trusted execution
+  currently fails closed on every platform. Governed runs cannot execute pinned
+  checks until a qualified runner exists; the best-effort development path is
+  never promoted into a governance guarantee.
 - **Collections** — `list`/`dict`/`set` are native with the expected method set
   (list: `append`/`extend`/`insert`/`pop`/`sort`/`reverse`/`index`/`count`/
   `slice`/`first`/`last`/`contains`/`join`; dict: `get`/`set`/`keys`/`values`/
@@ -3467,8 +3658,8 @@ elementwise on tensors. Logarithms/roots/trig come from the `math` binding.
 
 *Rejected alternatives:* tensors as a bridged third-party type (loses dimension
 safety, trust labels, and native operators — arrays are core to the AI-bridge
-thesis); silent broadcasting of incompatible shapes (NumPy's occasional
-footgun — Sema errors unless shapes match or one side is scalar);
+thesis); broadcasting without one explicit trailing-axis law, typed
+incompatibility, element/work bounds, and cross-engine oracle evidence;
 reimplementing libm/std collections in-language (the `math`/`io`/collection
 bindings adapt the host stdlib instead); overloading `^` for power (it stays
 bitwise-xor; `**` is power, matching the equation block's `^`-is-power only
@@ -3476,8 +3667,12 @@ inside equations).
 
 ### 5.33 The real model backend (candle, GPU)
 
-The tier-0 runtime ships a deterministic `MockEngine` (RUNTIME §2.2) so programs
-are hermetic and reproducible in tests. §5.33 adds the *real* backend it stands
+The tier-0 runtime ships a built-in deterministic engine (RUNTIME §2.2) that
+runs only under an explicit opt-in (`[engine] deterministic = true` in
+`sema.toml`, or `SEMA_DETERMINISTIC=1`) so programs are hermetic and reproducible
+in tests; without that opt-in and with no provider or real model, model-backed
+ops fail loud with a typed error (`ModelUnavailable`, §5.43) rather than silently
+mocking. §5.33 adds the *real* backend it stands
 in for: `sema-model`, a pure-Rust local-inference engine built on **candle**
 (no Python) that loads a quantized **GGUF** language model and runs it on the
 **GPU** — Apple **Metal** when present (this repo is developed on an M3 Max),
@@ -3505,10 +3700,12 @@ Design points:
   device (`Device::new_metal`) with CPU fallback; `generate(prompt, max, temp,
   seed)` runs a greedy/temperature decode loop with a seeded sampler, so runs
   are reproducible.
-- **Honest boundary.** Mock stays the default for hermetic tests; the real
-  backend is what you point at a downloaded model. Wiring the real engine
-  *through the interpreter* (so `sema run --model …` uses it for `simulate`/
-  `semantic` ops rather than the mock) is the next integration step — the
+- **Honest boundary.** The built-in deterministic engine is the explicit
+  hermetic opt-in (`[engine] deterministic = true` / `SEMA_DETERMINISTIC=1`),
+  never a silent fallback for a configured real backend; the real backend is
+  what you point at a downloaded model. Wiring the real engine *through the
+  interpreter* (so `sema run --model …` uses it for `simulate`/`semantic` ops
+  rather than the deterministic engine) is the next integration step — the
   generation core and CLI entry (`sema infer`) are in place and verified end to
   end on GPU.
 
@@ -3518,6 +3715,34 @@ default (every build would pay the ML compile + lose portability — it is
 feature-gated); a bespoke inference kernel (GGUF + candle is the proven path;
 reimplementing quantized matmul/attention is out of scope).
 
+### 5.34 `http.serve` — the native HTTP server
+
+**Implementation status.** Live: `import http` provides `http.serve(port, handler, host?)`
+(effect `net.listen`) — a blocking accept loop serving real HTTP. Each request is read in
+full (headers plus Content-Length body, across packets) and handed to the handler as a dict
+`{method, path, query, body, headers}` with header names lowercased. The handler returns
+EITHER a `str` (→ `200`, `application/json`) OR a dict `{status?, content_type?, headers?,
+body?}` for full control of the status line, content type, and extra response headers (D75)
+— enough for real REST parity: `X-API-Key` auth 401s, 400/422 validation, CORS headers, and
+base64-in-JSON payloads. A handler-set header that conflicts with server-owned framing is
+rejected. The bind host defaults to `127.0.0.1`; pass `"0.0.0.0"` explicitly to serve inside
+a container (D81). The host is a plain caller-supplied argument — the native op reads no
+env, so effect governance stays honest. The stdlib module `std.web` is the FastAPI-shaped
+layer over this seam: `serve(app, port)` / `serve_on(app, host, port)`, a method+path
+`Router` with `{param}` segments, and `ok`/`error` response helpers.
+
+```sema
+import http
+
+def handle(req: dict) -> dict !{}:
+    if req["path"] == "/health":
+        return {"status": 200, "content_type": "application/json", "body": "{\"ok\": true}"}
+    return {"status": 404, "body": "not found"}
+
+def main() -> None !{net.listen}:
+    http.serve(8080, handle)
+```
+
 ### 5.35 Explicit standard-library imports
 
 Sema draws a clean line between two orthogonal axes:
@@ -3526,16 +3751,19 @@ Sema draws a clean line between two orthogonal axes:
   `clock`, … — are *authorized* by the `!{...}` effect row on a function. That
   row is already the explicit, governed declaration of what a function may do,
   so these stay ambient (no import needed).
-- **Standard-library *modules*** — `math`, `io`, `http` (and future libraries) —
-  are *APIs you call*. They must be brought in with an explicit `import`:
+- **Standard-library *modules*** — `math`, `lean`, `io`, `http`, `latex` (and future
+  libraries) — are *APIs you call*. They must be brought in with an explicit `import`:
 
 ```sema
 import math                 # numeric functions + constants
+import lean                 # bounded Lean 4 kernel adapter
 import io                   # files + stdio
 import http                 # the HTTP server
+import latex                # console math rendering (latex.render / latex.of)
 from graphrag.embed import embed, project      # project-local modules too
 
 x = math.sqrt(2.0)          # error without `import math`
+checked = lean.check("theorem t : True := True.intro")
 ```
 
 Rationale: a program's library dependencies are legible at the top of the file
@@ -3547,6 +3775,16 @@ library module without importing it is a `NameError` with an actionable hint
 fallback. `import math as m` binds the alias to the same module. `log` stays a
 builtin diagnostic (like `print`), not an imported library — the swap-in
 rationale doesn't apply and it is used pervasively.
+
+The `latex` module renders mathematics in the console: `latex.render(source)` lays out
+LaTeX math as a multi-line Unicode block through the exact-pinned `txm 0.1.4` engine
+(4,096-byte input / 64 KiB output bounds; parse or render failures are a typed
+`LatexError` carrying the renderer's message), and `latex.of(value)` serializes exact
+ints, canonical rationals (`\frac{p}{q}`), finite floats, complex scalars, numeric
+lists/tuples, rank-1/2 tensors (`pmatrix`), and equation values (through their symbolic
+`Sym` form) to LaTeX source — `latex.render(latex.of(x))` is the pretty-print path. Both
+are pure (`!{}`), and every unsupported kind fails with a typed `LatexError` naming the
+kind, never a blank render.
 
 This composes with modularity: a project splits across files under `src/`, each
 a module addressed as `<pkg>.<file>` (e.g. `from graphrag.similarity import
@@ -3627,8 +3865,9 @@ larger than RAM. **Measured:** an 11 MB / 2.8-million-token book folds to a
 127-token digest at **3.4 MB peak RSS** (2825 windows, 161 compactions).
 
 The compaction is driven by the *configured engine* (§5.33 / §5.38) — a real
-model summarizes semantically; the deterministic mock gives a reproducible proxy
-(anchor + salient key terms + recent content) so tests are stable. Model-agnostic
+model summarizes semantically; with no model configured the built-in extractive
+summarizer (a grounded op, always available with no opt-in) gives a reproducible
+proxy (anchor + salient key terms + recent content) so tests are stable. Model-agnostic
 by construction: the same code works whether the engine is a 360M local model or
 a frontier API, and `window`/`budget` adapt it to any context size. This is the
 harness's compaction loop, moved into the language core rather than reimplemented
@@ -3645,23 +3884,30 @@ instead of a library module (would bloat the grammar; `import stream` matches th
 Sema aims to *replace the harness*: out of the box it should already give
 meaningful results, then let you tune anything. Two halves make that work.
 
-**Smart defaults.** With no configuration, semantic ops, `~=`, and long-stream
-compaction all run on built-in engines — a deterministic hash-embedder and the
-extractive summarizer today, and a real local GGUF model when the `real-model`
-backend is linked (§5.33). The capability registry names a small default model
+**Smart defaults.** With no configuration, the *grounded* ops run on built-in
+engines with no opt-in — `~=`, `embed`, `semantic.similar`/`cluster`/`dedup` on a
+deterministic hash-embedder, and long-stream compaction on the extractive
+summarizer. Model-backed generation and judging instead need a `@provides`
+provider, a real local GGUF model when the `real-model` backend is linked (§5.33),
+or the explicit deterministic opt-in (`[engine] deterministic = true`); with none
+of those they fail loud (`ModelUnavailable` / `SemanticJudgeUnavailable`) rather
+than silently mocking. The capability registry names a small default model
 per modality so the intent is explicit and adapters can fill in:
 
 | capability | default | status |
 |---|---|---|
 | `embed` | built-in hash / real embedder | working |
-| `generate` | mock / local GGUF (`real-model`) | working |
+| `generate` | provider / local GGUF (`real-model`); else `ModelUnavailable` unless `[engine] deterministic` | working |
 | `summarize` | extractive (drives `stream` compaction) | working |
-| `ocr`, `vision`, `stt`, `tts` | named small default models | adapter interface (designed) |
+| `ocr`, `vision`, `stt`, `tts` | configured model / `@provides` adapter; no backend → typed error (`SttError`/`VisionError`), never a placeholder | adapter interface (designed) |
 
 The multimodal capabilities are wired as a *registry* with a uniform adapter
-seam; the small default models (hundreds-of-millions-param OCR/vision/STT/TTS)
-load behind the same `config.model(cap)` name when their adapter is built — the
-language surface (`semantic.*`, capability calls) doesn't change when they land.
+seam; a small model (hundreds-of-millions-param OCR/vision/STT/TTS) loads behind
+the same `config.model(cap)` name once you configure it and its adapter is built.
+These have no grounded fallback: a capability called with no configured backend
+and no `@provides` provider fails typed (e.g. `SttError`/`VisionError`), never a
+silent placeholder. The language surface (`semantic.*`, capability calls) doesn't
+change when they land.
 
 **The config layer (`sema.toml`).** An optional file at the project root
 overrides defaults without touching code — and everything is readable from a
@@ -3671,6 +3917,12 @@ program via `config.get`/`config.model`/`config.temperature`:
 [engine]
 seed = 12345
 temperature = 0.7
+deterministic = true       # opt in to the built-in deterministic engine for hermetic
+                           # tests / deterministic runs (or set SEMA_DETERMINISTIC=1). Off by default:
+                           # model-backed generate/simulate/judge then fail loud
+                           # (ModelUnavailable/SimulationUnavailable/SemanticJudgeUnavailable)
+                           # with no @provides provider and no real model — never a silent
+                           # fallback for a configured-but-failed real backend.
 
 [stream]           # long-stream compaction defaults (§5.37)
 window = 1000
@@ -3857,9 +4109,9 @@ leak (they're closed explicitly or at exit).
 
 §5.38's capability→model registry becomes real here: with the `real-model`
 feature linked and `sema.toml` pointing a capability at real files, the runtime
-drives that capability with a **real local GGUF model on the GPU** instead of the
-mock — through a single seam, `agent_generate`, that the agent loop (§5.41) and
-long-stream compaction (§5.37) both call.
+drives that capability with a **real local GGUF model on the GPU** — through a
+single seam, `agent_generate`, that the agent loop (§5.41) and long-stream
+compaction (§5.37) both call.
 
 ```toml
 [models]
@@ -3868,14 +4120,17 @@ tokenizer = "models/tinyllama-tokenizer.json"
 ```
 
 ```sema
-tools.run("...", [my_tool])   # now the REAL model emits the turns; mock if unconfigured
+tools.run("...", [my_tool])   # the REAL model emits the turns (ModelUnavailable if unconfigured)
 ```
 
-The model is loaded once and reused (serve-style); if it isn't configured or
-fails to load, the runtime falls back to the deterministic mock and *says so*
-(§5.40) — never a crash. **Verified end-to-end:** with the config above, a real
-model loads on `metal-gpu` and generates the agent-loop turns; without it, the
-same program runs the mock. This is the seam every modality plugs into. It is proven with FOUR real native
+The model is loaded once and reused (serve-style). If it isn't configured, the
+runtime fails loud with `ModelUnavailable`; a configured model that fails to load
+is a typed load error — never a silent fall back to the deterministic engine. The
+built-in deterministic engine runs only under the explicit opt-in (`[engine]
+deterministic = true` / `SEMA_DETERMINISTIC=1`) for hermetic tests. **Verified
+end-to-end:** with the config above, a real model loads on `metal-gpu` and
+generates the agent-loop turns; with neither a model nor the deterministic opt-in
+the same program stops loud. This is the seam every modality plugs into. It is proven with FOUR real native
 models, zero Python: a **GGUF text model** drives generation/the agent loop, a
 **candle BERT embedder** (e.g. all-MiniLM) backs `embed` (so `~=` and semantic
 similarity run on a real model — related sentences score ~0.62, unrelated ~0.0,
@@ -3924,20 +4179,23 @@ any of the three inside Sema.
 Sema ships a package manager so the ecosystem is available from day one:
 
 ```bash
-sema add numpy          # install a PyPI package into .sema/venv (via uv; pip fallback)
+sema add numpy==2.4.6   # exact direct PyPI spec; uv produces a complete hash lock
 sema list               # discovery
 sema remove numpy
 ```
 
-`sema add` creates a project-local environment (`.sema/venv`), installs with
-**uv** (the fast pip) or pip, records the package in `.sema/packages.txt`, and
-points `sema.toml [python] bin` at the env — so the package is **immediately
-usable from Sema** via `python.import(...)` (§5.44), classes and methods
-included. Sema's own package registry will resolve through the same manifest; the
-Python bridge means the entire PyPI catalogue works today, with the adaptation
-layer built in (no per-package glue). The `sema` runtime itself is installable
-with `pip install sema-lang` / `uv tool install sema-lang` (a maturin-built wheel,
-INSTALL.md).
+`sema add` accepts only exact direct `name==version` PyPI specs. It requires uv
+0.9.17 and CPython 3.12.12, resolves only the fixed PyPI index, rejects
+URL/VCS/range/floating/build-from-source inputs, generates a complete SHA-256
+lock, installs wheels into a staged project-local environment (`.sema/venv`),
+then failure-atomically commits the environment, lock, tool metadata, manifest,
+and `sema.toml [python] bin`. `remove` rebuilds the remaining locked environment;
+`list` validates declared/locked state without invoking pip. There is no pip
+fallback. Supported packages are then usable via `python.import(...)` (§5.44),
+but native-extension, ABI, worker-protocol, and platform compatibility is not
+universal. `sema-lang`, `sema-lang-sdk`, and `sema-lang-native` are tested local
+no-ship candidates, not published channels; validation is macOS arm64 only.
+The native candidate is CPython-3.12-only and GIL-bound; see INSTALL.md.
 
 *Rejected alternatives:* a bespoke resolver from scratch (wrap uv — it's the
 state of the art); per-package hand-written bindings (the persistent worker makes
@@ -3946,15 +4204,22 @@ any module usable generically); a global env (project-local `.sema` mirrors the
 
 ### 5.46 Native Sema packages
 
-`sema add` handles **both** ecosystems. A PyPI package installs into `.sema/venv`
-(§5.45); a **native Sema package** — a directory with `sema-pkg.toml` (`[package]
-name = …`) + `src/*.sema` — installs from a local path or `git+<url>` into
-`.sema/packages/<name>/`:
+`sema add` handles **both** ecosystems through separate transactions. A PyPI
+package installs into `.sema/venv` (§5.45); a **native Sema package** — a local
+directory with `sema-pkg.toml` (`[package] name = …`) + `src/*.sema` — installs
+into `.sema/packages/<name>/`:
 
 ```bash
 sema add ./greetings                 # a local Sema package
-sema add git+https://example.com/greetings.git
 ```
+
+VCS/URL sources are rejected until immutable commit identity, content
+verification, and governed transport are specified. Native add/remove accepts
+one package per transaction so the package directory and manifest commit
+together. Existing `.sema` and `.sema/packages` roots must be real owner-owned
+private directories, never symlinks; the manager does not chmod pre-existing
+state. Package symlinks, path escapes, unsupported entry types, and bounded-copy
+overflows fail closed.
 
 The loader resolves imports from installed packages, so their modules are used
 like any other: `from greetings.greet import hello`. Project modules override a
@@ -3970,10 +4235,10 @@ document, cache). These neurosymbolic components are expressed in Sema, not
 hardcoded in Rust — so their parameters and logic are changeable in the language,
 and a user module of the same stem shadows the stdlib one. **Verified:** every
 `std` module is imported, compiled, and run (the `examples/neurosymbolic-port/*`
-programs drive the stdlib and are proven equivalent to the reference Python). The hosted registry (a
-`sema add <name>` index) is the remaining piece; path + git sources work today,
-and Sema packages sit beside Python packages in the same `sema add` command and
-`.sema/packages.txt` manifest.
+programs drive the stdlib and are proven equivalent to the reference Python).
+A hosted native registry and verified VCS transport remain planned; local native
+packages and exact locked PyPI requirements share the manifest but cannot be
+mixed in one transaction.
 
 *Rejected alternatives:* a Python-packages-only manager (Sema needs first-class
 native packages too); vendoring into `src/` (installed packages belong in
@@ -4042,13 +4307,20 @@ model context too).
 
 ### 5.48 `trace` — debugging as a first-class, LLM-consumable concept
 
-**Current boundary.** `trace`, the REPL, and the DAP adapter are implemented,
-and the adapter now enforces bounded framing/JSON and the DAP launch handshake.
-The richer `DebugSnapshot`, pure/redacted evaluation policy, project-based
-attach, statement-boundary termination, replay, and source/AST observation
-described in §5.26 remain partial or pending. Use `sema debug serve` for the
-implemented read-only post-mortem viewer; there is no implemented `debug run` or
-time-travel fork yet.
+**Current boundary.** `trace`, the REPL, the DAP adapter, `sema debug run`, the
+loopback read-only viewer, immutable source/AST snapshots, and deterministic
+digest replay are implemented. Every graceful terminal run publishes
+`completion.json` only after its journal worker is joined, the file is synced,
+and exact manifest/journal bytes, event count, final chain hash, and SHA-256 are
+verified. The completion file is privately staged, synced, atomically renamed,
+and directory-synced. A killed/aborted run therefore remains **unsealed**: it is
+inspectable only as an explicitly partial verified prefix, is never selected by
+`--latest`, and cannot be replay evidence. A present malformed or mismatched
+seal is corruption and fails closed. Runtime `journal.level = "off"` and a
+compile-time `no-journal` binary cannot produce replay evidence. Automatic
+orphan retention, genuine governed attach, external signing,
+statement-boundary termination, and time-travel fork remain
+pending.
 
 Debugging is not an afterthought either. When an error is caught (`except`) or
 reaches the top level, the runtime captures it with its **call frames**; the
@@ -4084,11 +4356,19 @@ interactive debugging.
 
 **VS Code debugger (`semad`).** `sema dap` is a Debug Adapter Protocol server, so
 VS Code (or any DAP client) debugs Sema natively: line breakpoints, step over /
-in / out, the call stack with source positions, a Locals scope per frame, and
-`evaluate` — which reuses the real evaluator, so what you inspect is exactly what
-runs. It is single-threaded and re-entrant: the interpreter pauses in place and
-answers DAP requests over the same stdio, at zero cost when no debugger is
-attached. The VS Code extension contributes the `sema` debug type + breakpoints.
+in / out, the call stack with source positions, a Locals scope per frame,
+`stopOnEntry`, the `breakpoint [when guard]` statement, and `evaluate` — which
+admits a conservative side-effect-free subset (no calls, mutation, attribute
+access, or semantic/effectful syntax) and then reuses the real evaluator, so
+what you inspect is exactly what runs and inspection can never mutate the
+program. Locals and results render as redacted type summaries — the debugger
+never exfiltrates payload values. Breakpoints verify only on statement lines
+the stepping hook can reach (top-level, blank, `test`-body, and `simulate`-body
+lines answer `verified:false` with the reason; `condition`/`hitCondition`/
+`logMessage` are rejected loudly). It is single-threaded and re-entrant: the
+interpreter pauses in place and answers DAP requests over the same stdio, at
+zero cost when no debugger is attached. The VS Code extension contributes the
+`sema` debug type + breakpoints.
 
 *Rejected alternatives:* a plain string stack trace (a line number without the
 interfaces/docs an LLM needs); a library function (debugging context should be a
@@ -4119,8 +4399,9 @@ can still "hear" and "see"** because the runtime uses the small on-device models
 synergies to resolve modalities the language model itself was never trained on. A
 natively-multimodal model can instead take the parts directly at the provider
 boundary; the seam is the same. Speech-to-speech is this pipeline plus `speak` on
-the output (SDK `voice_reply`). Unresolvable modalities never crash — they compose
-to a labelled placeholder (§5.40) and are visible in `prompt.debug`.
+the output (SDK `voice_reply`). Audio or image parts with no configured `stt` /
+`vision` backend (and no `@provides` provider) fail loud with a typed `SttError` /
+`VisionError` — never a silent placeholder; the failure is visible in `prompt.debug`.
 
 **Verified:** with `[models] stt = whisper-tiny` and `vision = blip`, `compose`
 turned an audio clip into "a quick brown fox jumps over the lazy dog" and an image
@@ -4171,17 +4452,23 @@ max_batch = 16    # requests coalesced per flush (the batching-window knob)
 ```
 
 Round-robin partition across resources is deterministic and order-recoverable;
-`max_batch` caps how many requests coalesce into one flush. Remote calls use an
-OpenAI-compatible endpoint (no HTTP dependency — via `curl`), and a failed or
-unreachable endpoint degrades to a labelled result rather than crashing the batch
-(§5.40). This is the transparent path — an ordinary program calls `generate_batch`
-and gets automatic distribution; experts tune `endpoints`/`max_batch` or supply a
-custom resource.
+`max_batch` caps how many requests coalesce into one flush. Remote calls use a
+bounded in-process OpenAI-compatible HTTP client: only HTTP(S) endpoints without
+userinfo or control characters are accepted, redirects are disabled, every endpoint
+requires `net.connect` plus endpoint-policy authorization, and each request has a
+five-second timeout and a 256 KiB response cap. Configuration is bounded to eight
+endpoints, 32 prompts and a flush size of 32. The scheduler preflights the aggregate
+model-call and token budget before dispatch, meters and journals every attempted
+remote call (including failures), accepts exactly one terminal `assistant` choice,
+and treats any transport/schema/finish error as a typed atomic batch failure. This
+is the transparent path — an ordinary program calls `generate_batch` and gets
+automatic distribution; experts tune `endpoints`/`max_batch` or supply a custom
+resource.
 
-**Verified:** a batch across `[local, remote]` sent one prompt to the warm local
-instance and one to a live HTTP endpoint (real `curl` round-trip → parsed →
-merged in order); round-robin distribution across three resources preserved order
-and degraded unreachable endpoints gracefully.
+**Verified:** deterministic local/remote partitioning preserves submission order;
+endpoint policy is checked before I/O; fanout, item count, response size and budget
+bounds fail closed; and one remote failure fails the complete batch without returning
+partially trusted output.
 
 *Honest scope:* because the interpreter is single-threaded, *local* requests in a
 batch are processed sequentially on the one warm instance (the win there is no
@@ -4191,8 +4478,8 @@ parallelism behind the same `generate_batch` API without a program change.
 
 *Rejected alternatives:* exposing threads/queues/futures to the programmer (the
 scheduler is substrate, §5.17); one process per request (no warm reuse); an
-async-colored model API (D31); silently dropping a failed remote call (labelled
-degradation instead).
+async-colored model API (D31); subprocess `curl`; redirects or endpoint expansion
+outside policy; labelled placeholder output for a failed remote call.
 
 ### 5.51 Neurosymbolic constraint solving — `solve`
 
@@ -4247,7 +4534,13 @@ Every model capability — `generate`, `embed`, `transcribe`, `caption`, `ocr`,
 
 1. a **user-registered Sema provider** (this section),
 2. the **native candle backend** (`[models] <cap>` = an HF repo id, §5.43),
-3. the **built-in default** (deterministic mock / hash embed).
+3. the **built-in resolver**: grounded ops (`embed`/`~=` via the hash embedder,
+   extractive summarize) always resolve here; model-backed ops
+   (`generate`/`simulate`/judge/`vision`/`stt`/`ocr`/`vqa`) resolve here **only**
+   under the explicit deterministic opt-in (`[engine] deterministic = true` /
+   `SEMA_DETERMINISTIC=1`) and otherwise fail loud
+   (`ModelUnavailable`/`SimulationUnavailable`/`SemanticJudgeUnavailable`), never
+   as a silent fallback for a configured-but-failed backend.
 
 A provider is any Sema function tagged `@provides("<cap>")` with the capability's
 signature. Because it is an ordinary function, it can wrap *anything* — you never
@@ -4277,21 +4570,26 @@ the SQL backend `db(op, sql, params) -> any` (§3.6). The override is transparen
 to callers — `~=`/`semantic.*` route through the custom `embed`, `chat`/tool-calling
 through the custom `generate`, and every `db.*` call through the custom backend.
 
-Two safety properties: a provider that **calls its own capability** falls through
-to the next backend (a re-entrancy guard, so a wrapper like
-`generate(...) -> "wrap[" + generate(...) + "]"` works without recursing), and a
-provider that **fails** degrades loudly to the default backend (journaled +
-stderr, never a silent break — §5.40).
+Two safety properties: a provider that **calls its own capability** reaches the next
+configured backend through a re-entrancy guard (so a wrapper like
+`generate(...) -> "wrap[" + generate(...) + "]"` works without recursing), and that
+re-entrant route must independently satisfy the backend's effects and endpoint policy.
+Once selected, a provider is **definitive**: a provider error or invalid return is a
+typed terminal failure, never implicit authority to fall through to native or
+deterministic execution. A native backend or the built-in resolver is considered only
+when no provider is registered — and for model-backed capabilities the built-in
+resolver still requires the `[engine] deterministic` opt-in, else it fails loud.
 
 **Verified:** custom Sema providers override `generate`/`embed`/`ocr`; a
-Python-wrapping `embed` provider drives `~=`; the re-entrancy guard and
-failure-degradation both hold.
+Python-wrapping `embed` provider drives `~=`; the re-entrancy guard holds; provider
+paths preserve their original project-relative identity; and invalid providers fail
+terminally without reaching a native backend.
 
 *Rejected alternatives:* Rust-only backends (the whole point is to extend in
 Sema); a config-only string indirection (a decorator is reflected and type-checked
-and can carry effects/contracts); silently swallowing a provider fault (degrade
+and can carry effects/contracts); silently swallowing a provider fault (fail
 loudly instead); replacing the native/default backends (providers *layer over*
-them, so the fallbacks remain).
+them, so the layered backends remain).
 
 ### 5.53 User-defined decorators
 
@@ -4585,7 +4883,7 @@ tuple_pattern   = "(" pattern { "," pattern } ")" ;
 bind_pattern    = IDENT ;
 regex_pattern   = "re" STRING ;
 destructure     = pattern "=" expr NEWLINE ;        (* irrefutable patterns only *)
-template_expr   = ( "f" | "sql" ) STRING ;
+template_expr   = ( "f" | "rf" | "fr" | "sql" ) STRING ;   (* rf/fr = raw template, D126 *)
 validate_expr   = "validate" expr ":" block ;
 with_stmt       = "with" ( "policy" "(" expr ")"
                          | qualified_name "=" expr
@@ -4791,10 +5089,26 @@ eq_item         = IDENT [ "(" [ params ] ")" ] ":=" math_expr NEWLINE
 (* math_expr is the §5.28 notation: quantifiers ∀/∃/∃! with `x ∈ D :` binders,
    big operators Σ Π ⋃ ⋂ ∫ with _{binder} and ^{bound}, ∇/∂/d-dx/∇²/Δ,
    min/max/argmin/argmax/sup/inf with binder subscripts and `s.t.` constraint
-   lists, ‖·‖_p, ⟨·,·⟩, |·|, set builder { x ∈ D : P }, ∪ ∩ \ ∈ ⊆, ¬ ∧ ∨ ⊕ ⇒ ⇔,
+   lists, ‖·‖_p, ⟨·,·⟩, |·|, set builder { x ∈ D : P }, ∪ ∩ ∖ △ ∈ ∉ ⊆ ⊂ ⊇, ¬ ∧ ∨ ⊕ ⇒ ⇔,
    `^` as power, postfix `!` and `^T`, `:=` definitions, ranges a..b. ASCII
    spellings (forall, exists, sum, prod, integral, grad, norm, inner, ...) are
    token-equivalent. Machine-readable sub-grammar: grammar/math.ebnf. *)
+
+(* String literals (§5.13, D126). Prefixes bind lowercase and immediately
+   adjacent to the quote; either quote character works everywhere:
+     STRING       = [ prefix ] ( quoted | triple ) ;
+     prefix       = "f" | "rf" | "fr" | "r" | "sql" | "re" ;
+     quoted       = '"' { escape | CHAR } '"' | "'" { escape | CHAR } "'" ;
+     triple       = '"""' RAW '"""' | "'''" RAW "'''" ;   (* raw, multi-line *)
+     escape       = "\" ( "n" | "t" | "r" | "\" | '"' | "'" | "0" | "a" | "b"
+                  | "f" | "v" | "{" | "}"
+                  | "x" HEX HEX | "u" HEX HEX HEX HEX
+                  | "U" HEX HEX HEX HEX HEX HEX HEX HEX
+                  | NEWLINE ) ;                            (* non-raw bodies only *)
+   Raw bodies (r/rf/fr/re) keep every backslash; `\<quote>` keeps both
+   characters and does not terminate. Unknown escapes are lex errors.
+   f/rf/fr/sql bodies carry `{expr[:format]}` interpolation holes with
+   `{{`/`}}` literal braces (non-raw f also accepts `\{`/`\}`). *)
 ```
 
 The normative grammar is a PEG; the published machine-readable CFG/GBNF export
@@ -4945,17 +5259,50 @@ structurally valid `Summary` (constrained decoding — deterministic) with a gro
 
 | # | Decision | Rationale (evidence) | Rejected alternatives |
 |---|---|---|---|
+| D126 | String-literal parity slice (§5.13): single and double quotes are interchangeable (incl. `'''…'''` triple form); ordinary bodies add the Python-oriented escapes `\'` `\a` `\b` `\f` `\v` `\xHH` `\uXXXX` `\UXXXXXXXX` and `\<newline>` continuation (unknown escapes stay loud lex errors; `\N{name}`/octal rejected); new raw `r"…"` and raw-template `rf"…"`/`fr"…"` prefixes keep backslashes literal (a backslash before the delimiter keeps both characters, so a raw string cannot end in a lone backslash) while `rf`/`fr` still interpolate `{expr}` with `{{`/`}}` as the literal-brace spelling; `re"…"` regex literals are now RAW so `\d+` needs no double escaping; prefixes stay lowercase-and-adjacent-only; triple-quoted bodies stay raw. `Tok::FStr` carries the raw flag so the splitter applies the Sema `\{`/`\}` extension only to non-raw f-strings | Prompt templating, command text, and SQL need Python-habit strings without escape fights; regex class escapes were unusable (`re"\d"` was a lex error); raw+interpolation is the standard prompt-template combination; loud unknown escapes preserve the no-silent-no-op ethos | Case-insensitive prefixes (one canonical spelling wins); escape-processing triple strings (would silently change existing docstrings/prompts/LaTeX); `\N{name}` (Unicode name-table dependency) and octal escapes (legacy footgun) |
+| D125 | Equation `pinv(A)`/`pseudoinverse(A)`, `lstsq(A, b)`/`least_squares(A, b)`, and `cond(A)`/`condition_number(A)` are pure exact-arity SVD-derived operations for finite, nonempty, rank-2 dense-real matrices. All share D121's cutoff $s_{max}\max(m,n)\epsilon$ and a stricter preflighted derived-work budget. For $A\in\mathbb{R}^{m\times n}$, pseudoinverse returns the $n\times m$ Moore-Penrose inverse; least squares accepts one finite length-$m$ right-hand side and returns `(solution, residual_norm, numerical_rank, singular_values)`, selecting the minimum-norm solution and checking $A^T(Ax-b)$ under the backward-error scale $\lVert A\rVert(\lVert A\rVert\lVert x\rVert+\lVert b\rVert)$ using a log-scaled ratio that cannot overflow or underflow merely while forming that denominator; condition number returns spectral $\kappa_2$ and positive infinity for numerical rank deficiency. | These operations form one coherent SVD-derived profile and close the immediate D121 downstream gap without duplicating unstable kernels. A pinned CPython 3.12.12/NumPy 2.4.6 process executes the same 1,000 rectangular, scaled, ill-conditioned, repeated, zero, and rank-deficient matrices with zero rank/classification/value divergences under conditioning-aware relative norm comparators. Every case additionally checks all four Moore-Penrose conditions; boundary tests cover nonfinite, shape, empty, arity-before-evaluation, derived-work failure, and representable `1e200` least squares; cheap RHS validation precedes decomposition; tree-walker and VM results/aliases agree; checker, reflected docs, LSP, and a three-test Silver example are green. The initial oracle exposed and repaired an unstable exact-fit normalization; independent review then exposed and repaired direct-denominator overflow, the missing projector-symmetry conditions, and a loose absolute comparator floor. | Forming $(A^T A)^{-1}A^T$ and squaring the condition number; returning an arbitrary rather than minimum-norm underdetermined solution; treating numerical rank deficiency as a finite condition number; componentwise or absolute-floor matrix comparison; forming the backward-error denominator with overflow-prone direct products; normalizing an exact-fit self-check by its near-zero residual; accepting bool, empty, nonfinite, complex, sparse, batched, symbolic, unit, AD, or device inputs silently; claiming multiple right-hand sides, alternate norms, benchmarks, platforms, or broad linalg completion. |
+| D124 | Equation dense linear algebra extends `matmul`, `matvec`, and `solve` to finite rank-2/rank-1 complex CPU tensors, with exact finite-real promotion and checked shape/work/nonfinite/singularity/conditioning/residual failures. Equation `sparse(rows, cols, row_indices, col_indices, values)` validates bounded finite-f64 COO triplets and canonicalizes them to sorted duplicate-free CSR; `sparse.matmul` accepts a dense-real vector or matrix; `sparse.solve` explicitly densifies only square systems through 128×128 and delegates to the checked dense LU. Sparse values exit as tagged inspectable `SparseMatrix` records but do not silently re-enter equations. Sparse-sparse fill-in and unimplemented sparse decompositions fail typed. | Complex contractions and sparse matrices are foundational scientific domains, but their resource and representation policy must be explicit. Shared registry metadata drives checking/docs/LSP, 12 kernel tests and 12 tree/VM boundary tests cover canonicalization, promotion, typed errors, arity order, serialization, non-re-entry, and the exact densification ceiling, and one pinned CPython 3.12.12 subprocess executes 400 SciPy 1.17.1 sparse construction/product cases, 300 sparse solves, and 360 NumPy 2.4.6 complex products/solves with zero divergence. | Silent duplicate aggregation; implicit sparse-sparse fill-in; an unbounded dense fallback mislabeled sparse solving; lossy complex promotion; treating an inspectable record as authenticated re-entry; claiming sparse LU/eigen/least-squares, complex inverse/QR/eigh/SVD, batching/devices, symbolic/unit/AD domains, benchmarks, platforms, or broad linalg completion. |
+| D123 | Equation `interpolate(xs, ys, x)` evaluates and `polynomial_interpolate(xs, ys)` expands the unique degree $\le n-1$ Newton-form interpolating polynomial over 1..=64 distinct knots. Lane selection is exactness-following and never silent: all-exact inputs stay canonical `QQ` under the shared 16,384-bit ceiling (coefficients ascending, exactly one entry per sample point, trailing zeros kept), while any float input selects a strict finite-real `f64` lane where non-finite inputs, intermediates, and results fail typed. Empty samples, length mismatches, duplicate knots, the point ceiling, bools, and symbolic inputs fail typed, and arity is rejected before arguments evaluate. | Polynomial interpolation is the first interpolation-family slice in the scientific ledger, reuses the existing exact/float dual-lane conventions (D112, D120), and its Newton form gives both an $O(n^2)$ preflightable work bound and exact QQ coefficients where the domain is exact. One pinned subprocess matches 260 exact SymPy 1.14.0 cases bit-for-bit and 260 finite-real cases against SciPy 1.17.1 barycentric evaluation, NumPy 2.4.6 `polyfit`, and correctly rounded exact references under scaled forward-error bounds — 520 cases, zero divergence — plus focused tree/VM parity, checker/docs/LSP metadata, and a Silver example. | Lagrange basis re-evaluation per query (no reusable coefficients, worse growth); barycentric-only form (no exact monomial coefficients); silent promotion of huge exact values to `f64` (violates fail-closed exactness); unbounded point counts (unpreflightable work) |
+| D122 | Equation `prime_nth(index)`/`prime(index)` use one-based positive exact-integer indexing through 100,000; `prime_count(value)`/`primepi(value)` count primes less than or equal to an exact non-negative integer through 2,000,000. All aliases share one deterministic preflighted sieve, reject arity before evaluation, allocate flags fallibly, and return exact integers or typed domain/dtype/profile/resource failures. | Prime indexing and counting are fundamental number-theory operations and close an explicit scientific-ledger gap without adding syntax. Rosser's upper bound makes the nth-prime sieve finite and sufficient. One pinned SymPy 1.14 process now covers 128 seeded/boundary prime pairs in addition to the existing number-theory corpus: 1,152 inputs and 4,864 exact checks total, with tree/VM, registry/checker/docs/LSP, and Silver-example evidence. | Zero-based indexing; repeated trial division for each candidate; unbounded allocation/search; evaluating a surplus undefined argument before arity failure; silently coercing bool/float/non-integral inputs; claiming modular/symbolic/tensor dispatch, large-prime algorithms, benchmark/platform qualification, or broad number-theory completion. |
+| D121 | Equation `svd(A)` is a pure exact-arity reduced singular-value decomposition for a finite, nonempty, rank-2 dense-real matrix. With $A\in\mathbb{R}^{m\times n}$ and $k=\min(m,n)$ it returns `(U, s, Vt)` with shapes $m\times k$, $k$, and $k\times n$; singular values are finite, nonnegative, descending, and reconstruct $A$ with orthonormal reduced factors. A bounded, scale-normalized one-sided Jacobi algorithm avoids forming $A^T A$, preflights output and worst-case work, reports nonconvergence and derived nonfinite values typed, and normalizes vector signs deterministically. Equation `rank(A)` uses the same singular values and NumPy's default relative threshold $s_{max}\max(m,n)\epsilon$, so nonzero scaling does not change rank. | SVD is the stable basis for rank, pseudoinverse, least squares, conditioning, nullspaces, and PCA-like programs. The previous Gauss-Jordan rank used an absolute `1e-10` pivot cutoff and therefore mislabeled a valid matrix such as `[[1e-12]]` as rank zero. One shared scale-relative decomposition law removes that correctness defect while establishing reusable residual, orthogonality, resource, and oracle evidence. | Computing eigenvectors of $A^T A$ and squaring the condition number; componentwise comparison of non-unique singular vectors; an absolute rank tolerance; returning full matrices without an explicit shape contract; silently accepting empty, nonfinite, bool, complex, sparse, batched, symbolic, or device inputs; claiming `pinv`/least-squares/condition-number completion, AD, benchmarks, or platform qualification from this reduced dense-real slice. |
+| D120 | Equation-only `floor`/`ceil`/`round`/`trunc`/`fract` are pure one-argument operations over bounded exact `QQ`, finite `f64`, formal symbolic expressions, recursive numeric list/tuple containers, same-evaluation `Approx` evidence, and rank-1/rank-2 dense-real tensors. `round` uses half-to-even; `fract = x - trunc(x)` preserves floating signed zero. Containers keep their kind/shape under a depth-128 and 1,000,000-value budget. Rank-zero/higher-rank tensors, nonnumeric containers, nonfinite lanes, oversized exacts, and invalid symbolic substitutions fail typed. Arity precedes evaluation; variable-dependent AD paths for all five are `NotDifferentiable`; transformed `Approx` methods append `->operation` while residual/iterations/convergence remain upstream evidence. | Rounding spans exact, IEEE, symbolic, tensor, evidence, checker, and bridge semantics, so a scalar-only dispatch arm was not an honest public feature. One explicit contract now drives registry checking, reflected docs, LSP, tree/VM execution, and boundary validation. Pinned CPython 3.12.12 covers 640 `Fraction`/raw-f64 outcomes and pinned NumPy 2.4.6 covers 20,865 rank-1 lanes bit-for-bit; focused rank-2, resource, symbolic, return-annotation, poisonous-arity, signed-zero, and evidence tests pass. | Evaluating surplus arguments before rejecting arity; truncation or half-away rounding mislabeled Python parity; losing signed zero; unbounded recursive containers; silently widening rank-zero tensors; swallowing symbolic substitution errors; laundering a rounded solver value as the raw method output; claiming Unicode floor/ceiling, `round(x, ndigits)`, decimal/interval/dual/complex/sparse/device/higher-rank support, authenticated `Approx` runtime re-entry, benchmarks, platforms, or broad CAS completion. |
+| D119 | Equation-only `normal_logppf(log_p, loc, scale)` is a pure exact-arity scalar inverse of the Normal log-CDF. Inputs must be finite reals with `log_p < 0` and `scale > 0`; the affine result must be finite or fail typed. Zero, including negative zero, is an endpoint domain error; non-finite inputs fail `NonFinite`. | Near-zero log probabilities reflect through `-expm1(log_p)` so distinct probabilities do not round to one. Representable lower probabilities reuse D118, while underflowed tails use an overflow-safe Mills seed and fixed-point correction followed by at most two residual-improving direct-log-tail refinements with a Mills-ratio derivative. Fused affine scaling avoids false intermediate overflow. A pinned SciPy 1.17.1 `ndtri_exp` oracle checks 1,024 cases from the smallest negative subnormal through `-f64::MAX`; three mpmath 1.3.0 100-digit inversions independently bind an intermediate far-tail region where SciPy loses accuracy. The shared Normal corpus remains 8,198 outcomes; focused tree/VM/checker/docs/LSP/adversarial/example lanes pass. | Implementing `normal_ppf(exp(log_p), ...)` across the whole domain; using `1-exp(log_p)` near zero; subtracting extreme log-CDF/log-density values to obtain a Newton derivative; treating one approximate library as infallible; returning infinities at endpoints; unbounded iteration; silently accepting an unrepresentable affine result; claiming distribution objects/defaults, sampling/RNG, fitting/inference, tensor/batch/symbolic/AD support, benchmarks, platforms, or broad distributions. |
+| D118 | Equation-only `normal_ppf(p, loc, scale)` is a pure exact-arity scalar Normal inverse-CDF evaluator. Probability, location, and scale must be finite reals, with `0 < p < 1` and `scale > 0`; the result must be finite or fail typed. Endpoint probabilities are domain errors rather than aliases for infinities. | A local inverse series protects near-median ULP accuracy; elsewhere a bounded Acklam rational seed gives a deterministic approximation. At most two residual-improving refinements use D117's direct log-tail functions, and fused affine scaling avoids false intermediate overflow. The shared pinned SciPy 1.17.1/NumPy 2.4.6 oracle checks 1,024 PPF cases, including the smallest positive subnormal, branch boundaries, and location/scale variation, alongside the six Normal evaluators for 7,174 outcomes total; focused tree/VM/checker/docs/LSP/adversarial/example lanes pass. | Returning ±infinity at `p=0` or `p=1`; unbounded Newton iteration; refining through underflowed ordinary CDF/SF; silently returning an unrepresentable finite-input result; adding implicit defaults or a cosmetic distribution object; claiming log-PPF, sampling/RNG, moments/fitting/inference, tensor/batch/symbolic/AD support, benchmarks, platforms, or broad distributions. |
+| D117 | Equation-only `normal_logcdf(x, loc, scale)` and `normal_logsf(x, loc, scale)` are pure exact-arity scalar Normal log-tail evaluators. Inputs must be finite reals and `scale > 0`; stable direct tail formulas preserve finite extreme-tail logarithms without first materializing an underflowed CDF/SF, while unrepresentable negative log tails fail typed. | Log-tail probability is a fundamental numerical primitive for likelihoods and rare events. The implementation shares D116's standardization and symmetry laws but computes the requested logarithmic tail directly rather than as `ln(normal_cdf(...))` or `ln(normal_sf(...))`. The shared pinned SciPy 1.17.1/NumPy 2.4.6 oracle checks all six Normal operations across 1,024 triples / 6,144 ordinary outcomes plus six stable-overflow references; focused tree/VM/checker/docs/LSP/adversarial/example lanes pass. | Taking `ln` after CDF/SF underflows to zero; silently returning `-inf` for an unrepresentable finite-input result; adding implicit defaults or a cosmetic distribution object; claiming PPF, sampling/RNG, moments/fitting/inference, tensor/batch/symbolic/AD support, benchmarks, platforms, or broad distributions. |
+| D116 | Equation-only `normal_pdf(x, loc, scale)`, `normal_logpdf(x, loc, scale)`, `normal_cdf(x, loc, scale)`, and `normal_sf(x, loc, scale)` are pure exact-arity scalar Normal evaluators. Inputs must be finite reals and `scale > 0`. Standardization uses a scaled fallback when finite subtraction overflows; derived infinite standardized distance means PDF +0 and CDF/SF saturation, while unrepresentable log-density or density fails typed. Log-PDF is direct and CDF/SF use separate erfc tails. | This is the smallest coherent distribution evaluation surface and establishes a reusable `<distribution>_<operation>` law without pretending equation attributes or distribution values exist. The survival function is not `1-cdf`, preserving upper-tail precision. A pinned SciPy 1.17.1/NumPy 2.4.6 oracle checks 1,024 triples / 4,096 ordinary outcomes plus four stable-overflow references; focused tree/VM/checker/docs/LSP/adversarial/example lanes pass. | A cosmetic first-class object without value/method/codec semantics; implicit defaults; accepting nonpositive scale; `ln(pdf)`; `1-cdf`; an unaudited inverse-normal approximation; claiming PPF/log tails, sampling/RNG, moments/fitting/inference, tensor/batch/symbolic/AD support, benchmarks, platforms, or broad distributions. |
+| D115 | Equation-only `cross_correlation(left, right)`/`correlate(left, right)` implement full real one-dimensional cross-correlation for two non-empty finite-real lists, tuples, or rank-1 vectors. Results follow increasing lags $-(m-1)..n-1$, equivalently `convolution(left, reverse(right))`; output length is $n+m-1$ and shares D114's 1,000,000-element, 10,000,000-multiply-add, compensated-accumulation, and strict nonfinite/overflow contract. | Cross-correlation is a fundamental signal primitive and reuses one audited direct kernel without conflating it with D113 Pearson correlation. Structural lengths and output/work bounds are preflighted before kernel-owned operand cloning/conversion or output allocation, and the reversed right signal is indexed without a copy. Focused tree/VM/checker/docs/LSP/resource/example lanes pass; a separate kernel oracle matches 512 pinned NumPy 2.4.6 pairs / 32,552 coefficients under coefficient-wise forward-error bounds. | Reversing the wrong operand; calling Pearson correlation; silently normalizing; promoting Unicode `⋆` without parser/tooling support; assuming real semantics define complex conjugation; claiming same/valid modes, axes/batches, FFT, symbolic/sparse/device domains, benchmarks, platforms, or broad transform completion. |
+| D112 | Exact bounded equation number theory adds `next_prime(n)`, `prev_prime(n)`, and `divisor_count(n)`. Prime navigation is strict, stays within the non-negative $2^{32}-1$ profile, checks at most 1,024 odd candidates, returns typed `DomainError` when no previous prime exists below $n \le 2$, and returns `NotImplemented` if the next prime leaves the profile. Divisor count reuses canonical bounded factorization and checks its multiplicative count. | Prime navigation and divisor count are fundamental companions to public primality/factorization. The existing single pinned SymPy 1.14 process now checks 1,024 deterministic inputs / 4,608 exact outcomes with zero divergence, while tree/VM, registry/checker/docs/LSP, typed boundary failures, and the Silver scientific-domains example share the same contract. | Unbounded prime search; probabilistic answers; returning an out-of-profile integer; defining `prev_prime(2)` by sentinel; recomputing divisors into a list merely to count them; claiming nth/counting primes, large-prime algorithms, symbolic/tensor number theory, benchmarks, platforms, or broad completion. |
+| D113 | Equation-only finite-real statistics expose `expectation`/`E`, `mean`, population `variance`/`Var`, `std`, `covariance`/`Cov`, Pearson `correlation`/`Corr`, and strict-simplex `entropy`/`H`, `cross_entropy`, `kl_divergence`/`D_KL`, and `js_divergence`/`JS`. Inputs are flat finite-real lists, tuples, or rank-1 vectors of length 1..=1,000,000; population functions use `ddof=0`; information functions use natural logs and require nonnegative mass summing to one within $10^{-12}$. Empty/nonfinite/oversized/mismatched/zero-variance/infinite-support cases fail typed. | These operations form one reusable statistics contract rather than aliases over unsafe private kernels. Arity is preflighted before evaluation, stable accumulation avoids false overflow where possible, every spelling shares registry/checker/docs/LSP metadata, and a focused smoke corpus agrees across both engines. A separate kernel oracle matches 960 outcomes against pinned NumPy 2.4.6/SciPy 1.17.1. | Silent empty→zero; fabricated zero correlation for constant samples; implicit probability normalization; NaN/inf propagation; sample/population ambiguity; treating ordinary axis-aware `math.mean` as the same surface; claiming weights, missing-data policy, sample estimators, distributions, inference/regression, tensor/device statistics, benchmarks, platforms, or broad completion. |
+| D114 | Equation-only `convolution(left, right)`/`convolve(left, right)` implement full linear convolution for two non-empty finite-real lists, tuples, or rank-1 vectors. The output length is $n+m-1$, capped at 1,000,000; direct work is capped at 10,000,000 multiply-adds; each coefficient uses deterministic compensated accumulation; nonfinite inputs, intermediate products/sums, and results fail typed. | Full rank-1 convolution is the smallest coherent transform slice and reuses the existing bounded dense kernel without inventing a new syntax family. Equation results cross as native Tensor values, so shared first-axis indexing yields dtype-correct scalars or rank-reduced subtensors with negative-index normalization, zero-tail preservation, checked shape/storage arithmetic, and a 100,000-element copy ceiling in tree/VM. Arity is preflighted and a focused smoke corpus covers tree/VM plus registry/checker/docs/LSP; a separate kernel oracle matches 512 pairs / 32,768 scalar outputs against pinned NumPy 2.4.6 under coefficient-wise forward-error bounds. | Keeping the undocumented `conv` alias that conflicts with convex-hull notation; defining empty convolution as an empty vector; silent NaN/inf; promoting Unicode `∗` without parser support; unbounded indexing copies; claiming `same`/`valid` modes, axes/batches, complex/symbolic/sparse/device convolution, FFT/correlation/filtering, benchmarks, platforms, or broad transform completion. |
+| D111 | `linear_program(c, A, b[, max_iterations])` and `lp` are one bounded finite dense-real standard form: maximize `c·x` subject to `A x <= b`, `x >= 0`. A real two-phase tableau simplex uses Bland's first eligible entering column plus a stable leaving tie-break. Resource ceilings cover variables, constraints, tableau cells, and pivots. The structured verdict distinguishes `Optimal`, `Infeasible`, `Unbounded`, `IterationLimit`, and `NumericalFailure`; every incumbent is replayed against each original constraint with per-row scaling, non-optimal outcomes never receive a fabricated optimum, and an iteration-limited feasible incumbent remains explicitly non-optimal. | A public optimization surface needs honest classification and residual evidence before a larger modeling language. Focused core/adversarial tests, tree/VM runtime parity, registry/checker/docs/LSP metadata, and one pinned SciPy 1.17.1 / NumPy 2.4.6 process over 500 seeded optimal/infeasible/unbounded cases exercise the slice. | Vertex enumeration presented as general LP; unstable pivot ties; global-scale residual checks that let an unrelated huge row hide a violation; NaN or a plausible point standing in for a failure; implicit boolean/scalar/flat-matrix/tensor coercion; claiming minimization modeling, arbitrary bounds/equalities, exact/decimal/interval/symbolic/tensor/sparse/unit domains, dual/infeasibility certificates, sensitivity, interior-point/external adapters, benchmarks, platforms, or production LP completion. |
+| D110 | Public set/logic support is one bounded explicit `FiniteSet` plus reason-carrying `Truth` domain. Construction/algebra/membership/quantifiers are exact over canonical finite elements; mixed equal representations fail, no scalar/list is silently reinterpreted by an algebra operation, empty indexed intersection is `UnknownUniverse`, and resource ceilings cover elements, retained key cost, power sets, families, and equation comparison work. Unicode logic is strong-Kleene; ASCII `not/and/or/xor` stays ordinary two-valued logic. | Natural-language/formal bridges need Unknown to survive composition and finite sets to be deterministic, auditable values rather than list-shaped conventions. Focused tree/reference-runtime evidence, explicit VM-safe coverage, adversarial bounds, pinned Python/SymPy/PyTorch parity, registry/checker/LSP metadata, and a checked Silver example exercise the slice. | Unknown→false coercion; scalar/list→set algebra coercion; operand-dependent numeric representatives; unbounded quadratic indexed folds; calling this symbolic/infinite/tensor set support; claiming JSON, complement, quotient, partition, supremum, infimum, benchmark, platform, or broad-CAS completion. |
+| D109 | `import lean; lean.check(source)` is the smallest public formal-engine adapter: an ordinary effectful `!{proc.run}` API pinned to Lean 4.10.0, with 256-KiB source/output bounds, a 15-second deadline, private temporary artifacts, SHA-256 source/executable identity, exact version/process-exit/provenance evidence, and typed reserved-`Verified`/`AuthenticatedConfined`/`CheckedUntrusted`/`Unknown`/`Unavailable`/`Error` results. The checked fragment is comment/string-aware-scanned complete unindented LF-only single-line named `theorem` declarations; `example` is forbidden because Lean 4.10 discards it from the environment, while carriage returns, multiline continuations, `sorry`, axioms, notation/fixity, unsafe/metaprogram/environment commands, native/compiler-trust escapes, scanner-desynchronizing strings, warnings, and process output are also forbidden. Startup captures raw selection I/O-free; source validation and an exact source/pin/policy-bound discovery approval precede resolution/hashing, and an identity-bound execution approval plus revalidation precede artifact or process work. Optional pins require a canonical symlink-free root-owned/non-writable Unix toolchain and inspect every entry. Authentic result objects use in-process origin identity, are immutable, and have no implicit truth value; producer status strings cannot promote provenance, the result type name is reserved, and only `lean.is_verified(value)` consumes origin authenticity. PATH checks are development-only `CheckedUntrusted`. Valid pins return `Unavailable` without execution on every platform because the candidate macOS runner remains public-disabled: its bounded stdin → `/dev/fd/0` transport and certificate v2 close the source-path race, but it retains allow-default read/process/IPC authority, lacks full CPU/memory/process/fd/scratch quotas and an immutable dependency-closure manifest, replays only certificate metadata, and performs no transitive axiom audit. Same-kernel `lean4checker --fresh` replay on 4.10 would not justify implementation-independent `Verified`, while the official comparator does not support 4.10. Every public result has `accepted = false` and `execution_confined = false`; `AuthenticatedConfined` and `Verified` are unreachable, and `lean.is_verified` always returns false. | The adapter refuses to launder a sound kernel behind mutable PATH/wrapper/environment/source-input or nominal/copy/JSON evidence into a proof claim. Conservative non-proof PATH checking remains useful during development, while every production pin fails closed until a qualified isolated runner exists. | A pure equation call; treating stdout/clean process exit, same-kernel replay alone, or copied/JSON fields as a broad proof; any current `AuthenticatedConfined` or `Verified` claim; accepting arbitrary Lean versions; silent fallback; a source-selected executable; accepting non-persisted examples; claiming deny-default confinement, transitive axiom audit, implementation-independent replay, general strings/tactics/macros/imports, complete resource quotas, signed attestation, broad library compatibility, trusted platform provenance, or multi-platform completion. |
+| D108 | Dense complex tensors add deterministic `sum`, `mean`, and `prod` under D101's signed-axis and `keepdims` shape law, plus D102's three-way-broadcast `where` with a boolean condition and complex/complex branches. Reduce-all returns a complex scalar; axis/`keepdims` returns a complex tensor. Sum/product identities are `complex(0.0, 0.0)`/`complex(1.0, 0.0)`; empty mean, nonfinite intermediate results, invalid axes, ordered reductions, and mixed-dtype `where` fail typed. | Complex scientific pipelines need accumulation and masking before linalg, but neither requires a new dtype or promotion law. Reusing the existing outer×axis×inner traversal and broadcast odometer preserves deterministic order, shape/resource preflight, and real/bool behavior. One gate executes 144 reductions and one broadcast selection against pinned NumPy 2.4.6 and PyTorch 2.12.1, with exact tree/VM value parity. | Pairwise/tree reductions with backend-dependent order; returning NaN for strict empty mean; adding an implicit `where` branch promotion; defining complex order for min/max/arg reductions; claiming complex linalg, AD, sparse/device, benchmarks, platforms, or complete tensor support. |
+| D107 | Dense tensors add finite `complex` storage beside `f64` and canonical `bool`. Uniform construction uses `dtype="complex"` (required for empty complex tensors). Trailing-axis `+ - * /` accepts complex tensors and finite-real tensors/scalars under one explicit promotion to complex; unary negation and `abs`, plus `math.sqrt/exp/log/ln/sin/cos/tan`, are checked elementwise. Shape/resource bounds are unchanged, division by zero and nonfinite components fail typed, and unaware JSON/foreign boundaries reject complex tensors. | A real complex scalar without array storage leaves scientific model code unable to express batched amplitudes or frequency-domain values. Reusing the existing dense shape/odometer layer keeps dtype orthogonal to shape and avoids paired-real-list encodings. One gate executes 96 deterministic tensor cases against pinned NumPy 2.4.6 and PyTorch 2.12.1, with exact tree/VM value parity and explicit construction/promotion/error/boundary regressions. | Encoding complex elements as adjacent real list entries; silently mixing complex/real payloads at construction; implicit bool promotion; accepting nonfinite components; silently serializing through an unaware foreign codec; claiming complex comparison/order, floor/mod/power, reductions, `where`, contractions/linalg, reshape/indexing, AD, sparse/device, benchmarks, platforms, or complete complex-tensor support. |
+| D106 | Public exact equation number theory extends D105 with `mod_inverse(value, modulus)`, generalized consistent non-coprime `crt`/`chinese_remainder(moduli, residues)`, `totient(n)`, ascending `divisors(n)`, and `mobius(n)`. Factor-derived functions retain the positive $2^{32}-1$ profile. Modular inputs use the 16,384-bit exact ceiling; CRT is capped at 256 congruences and 1,000,000 Euclidean iterations, returns canonical `(least_nonnegative_solution, lcm)`, accepts modulus one, and rejects inconsistent systems and oversized products with typed failures. | Modular merge and arithmetic functions are a coherent reusable number-theory layer, not project syntax. One pinned SymPy 1.14 process checks 1,024 deterministic inputs / 3,072 exact outcomes with zero divergence, including inverse, generalized CRT, totient, divisors, Möbius, negative residues, modulus one, squareful/squarefree cases, tree/VM parity, checker, registry, reflected docs, and LSP. | Pairwise-coprime-only CRT mislabeled as general; unsorted divisors; approximate inputs; silent inconsistent-system fallbacks; unbounded BigInt Euclid/product growth; claiming gcdex certificates, next/previous prime, divisor counts, large-prime algorithms, symbolic/tensor dispatch, Diophantine solving, benchmarks, platforms, or broad number theory. |
+| D105 | Public exact equation number theory begins with `is_prime(n)` and `factorint(n)`: non-negative/positive exact integers through $2^{32}-1$, deterministic trial division under 65,536 trials, canonical ascending `(prime, exponent)` pairs, arity-before-evaluation, and typed domain/dtype/out-of-profile/resource outcomes. Registry metadata is shared by checking, reflected docs, and LSP. | Factorization is a core requested symbolic-computation capability, but an unbounded naive kernel would be a denial-of-service surface. A finite profile gives predictable work and exact results; 512 seeded/boundary cases match pinned SymPy 1.14.0 with zero divergence, while tree-walker and VM results/errors are identical. | Probabilistic or silent factor guesses; accepting approximate/fractional inputs; unbounded trial division; treating the 32-bit slice as general number theory; claiming large-prime, Pollard-rho, modular/CRT, Diophantine, certificate, benchmark, or platform completion. |
+| D104 | Conditional symbolic calculus is explicit about its real-domain obligations. Equation calls `cancel(expr)` and `integrate(expr, variable[, lower, upper])` return `(expression, conditions)`, where conditions are symbolic `nonzero`, `nonnegative`, or `positive` predicates. The bounded exact fragment covers condition-aware cancellation, exact rational powers, QQ polynomial/rational-power antiderivatives, exact finite-point rational limits, and order-12 Taylor series. Additive/removable cancellation cannot erase source singularities; exact results are revalidated against the 16,384-bit ceiling; unsupported forms fail typed. | A CAS rewrite is unsound when `x/x` becomes `1` without retaining `x != 0`, or when a resource failure quietly becomes a formal expression. The implementation pre-collects definedness before cancellation/expansion and the required 11,000-case SymPy gate includes 500 limits and 500 series with zero divergence. | Globally enabling aggressive cancellation; discarding assumptions; evaluating predicates through lossy `f64`; swallowing resource failures; heuristic limits; claiming general elementary/multivariate integration, transcendental/complex/path limits, Laurent/Big-O series, or theorem proofs from this bounded real fragment. |
+| D103 | Equation dense-real linear algebra exposes checked `det`, `solve`, `inv`, `qr`, and symmetric-only `eigh`. Partial-pivot LU, Householder QR, and bounded Jacobi eigendecomposition independently preflight input/output/work; use scale-stable finite norms; reject singular, ill-conditioned, nonsymmetric, nonfinite, and resource failures with typed evidence; and self-check residuals, orthogonality, triangularity, and eigenvectors. General `eig`/`eigenvalues`/`eigenvectors` remain honestly unsupported. | Dense linalg needs numerical evidence, not only plausible values. One pinned NumPy 2.4.6 subprocess checks 1,000 deterministic conditioned matrices with `n=1..16` and κ₂≤10⁶ across determinant/solve/inverse, 200 QR subsets, 200 symmetric eigen cases, and 100 rank-deficient classifications; it emits explicit evidence/timing with zero divergences. The shared kernels back equation matrices, registry/checker/docs/LSP metadata, and tree-walker/VM results. Extreme `1e308`/`1e-308`, zero-column allocation bypasses, derived nonfinite values, arity-before-evaluation, boolean rejection, and error propagation are regression-tested. | Naive squared norms; allocation before output preflight; NaN-erasing maxima; labeling a symmetric real solver as general eig; coercing boolean matrices to 0/1; collapsing all failures into one domain string; claiming batched/tensor/device/complex/sparse linalg, SVD/LU/Cholesky/expm, performance, or platform completion. |
+| D102 | Dense tensors have an explicit runtime dtype foundation: `TensorData::F64` and canonical byte-backed `TensorData::Bool`. Rectangular `tensor(...)` construction infers one uniform dtype and accepts an optional matching `dtype="f64"|"bool"`, including empty bool tensors; mixed payloads and mismatches are `DTypeError`, known future dtypes are `UnsupportedError`, and unknown names are `ValueError`. Numeric and boolean trailing-axis comparisons return boolean tensors; `where` performs three-way broadcast with a boolean condition and same-dtype branches; `any`/`all` are signed-axis/`keepdims` boolean reductions with empty identities false/true. Tensor values have structural equality for collection operations, while every implicit tensor truth context fails with `DTypeError` and requires explicit `any(tensor)` or `all(tensor)`. Numeric math, contractions, reductions, embedding providers, and foreign numeric boundaries reject or visibly journal boolean tensors instead of silently treating truth as floating `0/1`. | Predicates and masks need a real semantic domain before tensor programs can be reliable. A tagged payload makes dtype visible at every runtime/interop boundary and keeps boolean storage compact. One shared broadcast odometer underlies comparisons and selection; reduction output shape is resource-checked before allocation and empty broadcast strides cannot overflow. The strengthened gate executes 360 pinned NumPy 2.4.6 numeric/bool comparison, f64/bool `where`, and `any`/`all` cases, requires identical tree/VM values, and covers truth/contract ambiguity, empty bool construction, structural membership, oversized zero-shape broadcasts, reduction resource limits, and typed construction/arithmetic/shape/axis/dtype failures. | Encoding booleans as f64; implicit numeric↔bool or tensor→scalar-truth conversion; truthiness reductions over numeric tensors; accepting requested dtypes cosmetically; silently falling back from an invalid provider; allocating a reduction before checking its output shape; branch dtype promotion without a declared law; claiming integer/complex/sparse/device tensors, batched linalg, tensor indexing/reshape, benchmark/platform, or full tensor completion. |
+| D101 | The strict dense-f64 reduction family is complete for `sum`, `mean`, `prod`, `min`, `max`, `argmin`, and `argmax` under D100's signed-axis/`keepdims` shape law. Sum/product use `0.0`/`1.0` identities; mean/min/max/arg reductions reject materialized empty slices; every input must be finite; sums/products detect finite-to-nonfinite overflow; min/max preserve values; arg reductions return the first tied index and use scalar `int` when reducing all elements (axis results remain exact-small-index f64 tensors until integer dtype lands). | Scientific tensor programs need the whole reduction family, not a flatten-only sum. One deterministic outer×axis×inner kernel prevents per-operation shape drift. The gate executes 360 seeded NumPy 2.4.6 cases across ranks 1–3, axes `None`/`0`/`-1`, `keepdims`, ties, and empty identities, plus tree/VM cases for every public spelling and typed empty/NaN/overflow failures. Registry rows drive checking, generated docs, and LSP for the new spellings. | Separate loops with different axis semantics; last-index tie behavior; NaN/inf propagation in the strict profile; float axes; returning sentinel indices for empties; silently applying tensor-only `prod`/arg operations to ordinary lists; claiming boolean reductions, integer tensor dtype, sparse/device reduction, performance/platform, or full tensor completion. |
+| D100 | Dense-f64 `sum` and `mean` are axis-aware reductions. `axis` is an optional signed integer (negative values normalize by rank), `keepdims` is boolean, and omitted `axis` reduces all elements; an axis result preserves row-major order and either removes the axis or replaces it with one. Sum uses the `0.0` identity; mean of a materialized empty reduction is `DomainError`; nonfinite inputs and finite-accumulator overflow fail loudly. Ordinary exact-list reductions retain their prior exact `int`/`QQ` behavior and reject tensor-only keywords. | Flatten-only reductions made matrix/batch code lose shape and could not express standard scientific pipelines. One outer×axis×inner kernel gives bounded deterministic order, shares tree/VM dispatch through the builtin registry, and focused cases cover axes 0/1/-1, `keepdims`, reduce-all, out-of-range axes, empty means, and exact-list compatibility. | Silently flattening every tensor; accepting float axes; returning NaN for an empty mean in the strict profile; making list sums floating; implementing product/min/max/arg reductions without their distinct empty/ordering contracts; claiming the still-missing ≥300-case NumPy reduction oracle, bool dtype, sparse/device, performance, or platform completion. |
+| D99 | Dense-f64 elementwise arithmetic and binary `math` functions use NumPy-compatible trailing-axis broadcasting: dimensions align from the right and each pair must be equal or one; rank-zero tensors are scalars; zero-sized dimensions remain zero-sized. The resolved product is checked against the one-million-element limit before allocation, incompatible shapes are `ShapeError`, and element-domain/overflow/zero failures retain the resolved flat index. D99 supersedes D89's equal-shape-only tensor restriction without changing scalar behavior or `matmul`. | Scalar-only broadcast forced common `(batch, 1) op (1, features)` programs to materialize repeated tensors and diverged from the requested Python/NumPy model. One stride-zero odometer kernel now serves ordinary operators and binary `math`; 240 seeded add/subtract/multiply cases match executed NumPy exactly across scalar, rank-promotion, singleton-axis, and empty-axis shapes, while runtime regressions require identical tree-walker/VM results and typed incompatible-shape failures. | Pairwise shape special cases; allocating expanded operands; unchecked output products; treating a one-element rank-1 tensor as a scalar; broadcasting contractions such as `matmul`; claiming bool dtype, comparisons, reductions, sparse tensors, device transfer, or full tensor completion from pointwise f64 broadcasting. |
+| D98 | Public `decimal` accepts only exact decimal strings or integers and carries an explicit significant-digit context: precision `1..=4933`, rounding `half_even` or `half_up`. Construction preserves the exact input; same-context `+ - * /` and resource-bounded integer powers round once to the result context using exact `BigRational` arithmetic; negation/`abs`, `.precision/.rounding`, numeric equality, annotations, and canonical tagged JSON are defined. Context mismatch is `DomainError`; binary floats and implicit mixed arithmetic are rejected. Canonical display intentionally drops trailing-zero significance. | A decimal domain backed by `f64` would make the context cosmetic. Exact rational intermediates plus explicit tie handling make the rounding law testable. The focused gate matches 240 seeded Python 3.12.12 `decimal` results exactly across precisions 7/28/50 and both rounding modes in tree+VM, plus positive/negative tie cases, context identity/rebinding, typed failures, annotations, and strict codecs. | Binary-float construction; implicit context merging; unbounded exponentiation; silent float/int mixing; accepting noncanonical wire values; claiming trailing-zero significance, traps/status flags, ordering/conversion matrix, sqrt/elementary functions, tensors/symbolics, benchmarks, platforms, or full decimal compatibility. |
+| D97 | Public `modint(value, modulus)` and its explicit `Modular(value, modulus)` alias produce the same exact canonical residue class with `2 <= modulus <= 2^63`. Construction reduces arbitrary bounded Sema integers; same-modulus `+ - * /`, signed-i64 `**`, unary negation, `.value/.modulus/.inverse`, equality, truth, annotations, deterministic string-valued tagged JSON, registry-backed checking, reflected signatures, and LSP completion are defined. Products use `u128`; powers use bounded logarithmic exponentiation; inversion uses extended Euclid. Different moduli and mixed ordinary integers are rejected, non-units have no inverse, and zero division is specifically `DivisionByZero`. | Modular arithmetic needs exact canonical identity and modulus provenance; treating residues as integers loses the ring. The fail-closed gate requires pinned CPython 3.12.12, structurally compares full tagged `(residue, modulus)` values for 320 seeded arithmetic cases plus 102 adversarial constructor cases per spelling, and runs both aliases in tree and VM. It also exercises modulus 2 and $2^{63}$, signed 81-digit inputs, annotations, canonical codecs, arity/keyword/type/shape failures, modulus mismatch, and non-units. | Float-backed residues; rendered-text comparison; silently combining different moduli; implicit integer promotion; overflow-prone `u64` multiplication; reducing noncanonical wire payloads during decode; claiming general finite fields, polynomial rings, CRT, tensor/symbolic dispatch, operation-exclusive benchmarks, three-platform evidence, or broad number-theory completion. |
+| D96 | Public `quaternion` is a finite approximate Hamilton scalar backed by checked `Quaternion64`: zero-to-four-component construction, same-domain `+ - * /`, unary negation, `abs`/norm, `.w/.x/.y/.z/.conj/.norm/.inverse/.normalized`, vector `rotate`, and shortest normalized `slerp`. Runtime annotations, deterministic `$sema.type="quaternion"` JSON, boundary rejection, and registry metadata for constructor/rotation/interpolation share the contract. Quaternion division is right multiplication by the denominator inverse and zero denominators are `DivisionByZero`; mixed scalar arithmetic is rejected until an explicit promotion law exists. | Quaternion support must preserve noncommutative order and geometric normalization rather than masquerade as a four-vector. The focused gate executes 320 seeded cases against SymPy 1.14.0 for Hamilton algebra and point rotation, requires tree/VM bit identity, and covers rotation/slerp endpoints, annotations, codecs, and typed zero/shape/range/cross-domain failures. | Treating quaternion multiplication as elementwise; silently accepting scalar multiplication without a promotion contract; unnormalized rotation/interpolation; reporting zero division as a generic domain error; claiming axis-angle, powers, tensor/symbolic/AD, performance, platform, or broad geometry completion from this scalar slice. |
+| D95 | Public `interval` is a finite closed certified enclosure backed by `Interval64`: `interval(point)`/`interval(lo, hi)`, mixed finite-real outward-rounded `+ - * /`, exact-i32 powers, unary negation, `abs`, scalar/subinterval membership, `.lo/.hi/.mid/.width`, and certified `math.sqrt/exp/log/ln`. Runtime annotations, deterministic `$sema.type="interval"` JSON, native registry metadata, and explicit foreign-boundary rejection share the domain contract. | Proof-oriented interval arithmetic requires inclusion, not ordinary tolerance. Algebraic endpoints are derived through exact rationals and rounded outward; transcendental endpoints use bounded rational proofs. The focused gate encloses 1,216 seeded Python results, requires bit-identical tree/VM endpoints, and covers annotations, codecs, membership, and typed invalid-bound/zero/domain/unsupported failures. | Wrapping `libm` results and calling them certified; silently accepting reversed/non-finite bounds; defining interval ordering; exposing uncertified trig; claiming empty/unbounded/disconnected/ball, tensor, symbolic, benchmark, multi-platform, or broad-CAS completion from this finite scalar slice. |
+| D94 | Public `complex` is a finite approximate scalar backed by checked `Complex64`: `complex()` and one/two-argument construction, mixed finite-real `+ - * /`, unary negation, magnitude, `.re/.im/.conj/.abs/.arg`, and `math.sqrt/exp/log/ln/sin/cos/tan`. C99/Python signed-zero branch selection is preserved. Runtime annotations accept only the public domain; deterministic `$sema.type="complex"` JSON preserves component bits; Python/JavaScript and unaware protocol crossings reject it explicitly. The native registry exposes constructor arity/return metadata to checking, docs, and LSP. | A kernel-only complex type could not participate in Sema programs or prove toolchain parity. The focused gate executes 320 seeded Python `cmath` oracle cases, asserts tree-walker/VM bit identity, branch-cut signs, typed failures, annotation/codec round trips, and foreign-boundary rejection. | Treating complex as two-element lists; silently sending tagged values to unaware workers; permitting non-finite components in the finite profile; claiming complex tensors, symbolic complex algebra/AD, powers, inverse/hyperbolic/special functions, string parsing, benchmarks, or broad-CAS completion from this scalar slice. |
 | D93 | Equation ASCII calculus calls `jacobian(expr)` and `hessian(expr)` are first-class parser spellings for `MathKind::Diff { Jacobian | Hessian }` and require exactly one target expression. The Unicode/operator surface and ASCII calls lower to the same formal node; extra arguments fail at parse time rather than being ignored. | Jacobian/Hessian were advertised as part of the mathematical surface, but the ASCII call forms could parse as ordinary calls instead of the intended formal differential operators. The parser AST tests, negative arity test, and sema-math kernel tests pin the one-expression contract. | Treating `jacobian(x, y)` as a partially supported multivariate API before the semantics exist; leaving ASCII calls as generic function calls; silently dropping extra arguments. |
 | D92 | Runtime structural annotations are enforceable but must preserve mutable identity when validation does not change representation. Ordinary function/decorator parameters and returns now enforce exact `QQ` and supported structural annotations (`list`, `dict`, tuple, `Option`, structs/enums, and `Tensor`) while skipping erased generic type variables such as `T` and `list[T]`. `Tensor` annotations accept existing tensors and numeric list/tuple values; concrete list contracts such as `list[f64]` can materialize rank-positive tensors into nested lists. Mutable list/dict/struct parameters return the original object when every member already satisfies the annotation. | Enforcing annotations exposed real bugs: typed dict/list returns were previously unchecked, but naive coercion cloned mutable arguments, so functions like `add_unique(out: list[int])` mutated a copy and GraphRAG retrieval returned empty candidates. Tensor-backed numeric kernels also need to expose public `list[f64]` contracts without forcing every caller to know the internal tensor representation. Focused regressions cover typed dict rejection, Tensor/list conversion, generic erasure, list-of-struct sort/take, mutable argument identity, external Tensor JSON, and the full example suite. | Leaving annotations as comments; cloning every mutable parameter during validation; treating concrete unknown types as erased generics; forcing all tensor-using examples to expose internal Tensor types; accepting unsupported annotations by manufacturing default values. |
 | D91 | Public `int`/`Int`/`ZZ` is one arbitrary-precision signed domain with a canonical `i64` fast path and automatic BigInt promotion. Literal parsing is capped at 4,300 decimal digits; runtime results at 16,384 bits; and tagged decimal interchange at the derived 4,933 digits. Exact arithmetic, floor/mod, powers, shifts, bitwise operations, equality/order/membership/sort/sum/abs, and equal-numeric hashing share the promoted semantics in the tree-walker and VM. Integer true division forms an exact rational before finite-`f64` rounding; zero-negative/non-real/non-finite powers fail with typed errors. JSON and Python/JavaScript bridges preserve BigInts, while C `i64` and SQLite integer boundaries reject out-of-range values. | Fixed `i64` contradicted the public type contract, lost values above $2^{63}-1$, and made exact CAS/proof work depend on accidental symbolic promotion. Python differential cases, near-ceiling JSON/Python round trips, and 416/416 runtime tests pin arithmetic, resource, and boundary behavior. Keeping source, runtime, and wire ceilings distinct prevents denial-of-service without making a computed value impossible to serialize. | Silent `i64` wrap; float-backed large integers; an unbounded allocation surface; independently converting huge division operands to `f64`; a 4,300-digit wire cap that cannot round-trip a legal runtime value; coercing BigInts through C/SQLite; claiming exact `QQ`, equation-BigInt, typed dictionary keys, or fixed-width runtime identity from this slice. |
-| D90 | Equation scientific unary calls use one exact-arity canonical table spanning trig/inverse/hyperbolic, exp/log, sqrt/cbrt, abs/sign/recip/angles, and erf/erfc/gamma/lgamma. Numeric evaluation maps scalars, vectors, and matrices without changing shape and reports indexed finite-to-non-finite `DomainError`; symbolic inputs remain formal/exact. Forward AD uses checked formulas, including erf/erfc, while gamma/lgamma return typed `NotDifferentiable` until a checked digamma kernel exists. | A separate ad-hoc equation path had inconsistent function coverage, error spelling, shape handling, symbolic names, and derivatives. One table plus the seven-case scientific equation suite keeps numeric, formal, and AD semantics aligned; the expanded `sema-math` suite is 88 tests green and runtime equation integration passes. | Reusing ordinary runtime dispatch without equation/Sym/AD semantics; returning `ValueError` or tensor NaN; flattening shape; finite-difference derivatives as the language contract; guessing gamma derivatives; claiming equation rounding/complex/dtype/device or general AD completion. |
-| D89 | Ordinary `math` extends D87 with shape-aware binary and checked-integer dispatch. `atan2`/`hypot`/`copysign`/`pow`/`fmod`/IEEE `remainder`/`nextafter`/`log(x, base)` accept scalars, scalar-to-tensor broadcast, or equal tensor shapes only; mismatches/domain/zero errors are typed and keywords/extra args are rejected. `factorial`/`comb`/`perm`/`gcd`/`lcm`/`isqrt` use checked `i64`; scalar floor/ceil/trunc/ties-even round return checked integers while tensor forms stay elementwise `f64`. | Python scalar/tensor oracle fixtures require distinct remainder semantics, exact integer helpers, explicit broadcasting, and loud overflow/domain/shape behavior. One binary dispatch law prevents accidental NumPy broadcasting or per-function tensor drift. | Implicit NumPy broadcasting; float-backed combinatorics; wrapping integer overflow; silently accepting keywords/extras; forcing tensor rounding into integer tensors before dtype semantics exist; claiming complex/dtype/device/equation/AD completion. |
-| D88 | Symbolic values distinguish arbitrary-precision `Exact(BigRational)` from `Approx(f64)`. The bounded exact QQ slice preserves rational arithmetic and integers above $2^{53}$ through expand/substitute/differentiate, rational factorization, and linear/quadratic solve; irrational roots remain formal `sqrt` expressions, structural identities—not rendered text—key canonical grouping, and unsupported derivatives/domains fail loudly. D91 subsequently made ordinary runtime `Int` arbitrary precision; equation `MathKind::Int` remains `i64`, exact rational source syntax still requires explicit promotion, and assumptions/integration/complex/wider factorization remain open. | `1/3 + 1/6`, large-integer promotion, symbol-name/render collisions, irrational roots, and `x/x` exposed that a float-only CAS or render-keyed canonicalizer cannot support exact algebra or sound proof inputs. Python `Fraction` and equation-level QQ fixtures pin the narrow domain. | `f64` coefficients labeled exact; decimal pretty-print equality; simplifying `x/x` to `1`; approximating irrational roots in symbolic results; unbounded expression growth; claiming public QQ or a general CAS from the bounded slice. |
-| D87 | Ordinary `math` begins scientific completion with an explicit runtime unary dispatch contract. `sinh`/`cosh`/`asinh`/`acosh`/`atanh`, `exp2`/`expm1`/`log1p`, `cbrt`, `trunc`/`fract`, angle conversions, `recip`, and libm-backed `erf`/`erfc`/`gamma`/`lgamma` require exactly one runtime argument and apply elementwise to scalar, Tensor, and Embedding values while preserving shape. A finite input producing a non-finite result is `DomainError`; tensor errors identify the element index. The generated compiler/typechecker/docs/LSP signature registry is still missing, so this is a unary runtime slice, not scientific completion. | Python-oracle and nested-expression tests exposed two cross-surface requirements: function arity must fail loudly rather than ignore extras, and scalar domain rules must apply to every tensor element rather than silently retain `NaN`. One dispatch helper keeps scalar/tensor behavior coherent; the pending generated registry must make the same contract statically visible. | Scalar-only scientific functions; silently ignoring extra arguments; returning tensor `NaN` where the scalar call errors; claiming static or binary/complex/reduction/dtype/device/equation/AD completeness from the runtime unary slice. |
-| D86 | Simulation/world-model semantics remain expressible with existing `struct`, pure transition functions, invariants, `test`/`assure`, and bounded `loop_until`; no simulation keyword is added from one port. `examples/os-simulator-world-model` is the first executable slice: a deterministic fail-closed shell model with five advancing transitions through six states, exact Python/tree-walker/VM parity, bounded convergence, and an absorbing fixed point. | The port required no new syntax to make state, action, validity, transition trace, invariants, bound, and terminal condition explicit. The production contract requires two independent workloads to reveal recurring language-level debt before vocabulary grows. | A `simulation` keyword justified by one example; host filesystem calls that make the world nondeterministic; model-driven implicit transitions; claiming a general world-model framework from one parity fixture. |
-| D85 | Numerical and proof evidence remain explicit at the runtime boundary. Iterative math returns a first-class `Approx` record; non-finite wire values use tagged encodings; hardened solvers only set convergence after finite residual/stationarity/settling checks. `prove_identity` is a bounded checked-`i128` integer-polynomial fragment over the original equation AST with separate producer/checker modules and `ProofResult` outcomes: proved with a replayed certificate, disproved with a checked counterexample, or unknown. | Stripping approximation metadata let callers confuse a candidate with an answer; serializing non-finite values as `null` destroyed the result; heuristic simplification before proof could make the false domain-sensitive claim `x/x = 1` appear true. A small independently replayed fragment is a sound first theorem boundary. | Bare solver values; `NaN`/infinity as `null`; CAS equality or successful tests labeled as proof; a universal theorem keyword before exact domains and an SMT/certificate boundary exist. |
-| D84 | Run evidence is session-owned and bounded: each interpreter creates an exclusive `.sema/runs/<run-id>/` manifest/journal, children carry parent/track ids, over-limit events become typed gaps, and explicit close/sync is available to Rust/Python/Node owners. Exact appended bytes are SHA-256 hashed in memory and verified by re-read at finalization; audit records additionally form a per-record SHA-256 chain. Ordinary events batch to a bounded 64 KiB buffer, while lifecycle/decision/error events flush immediately and check/end flush+sync. The implemented web surface is post-mortem `sema debug serve`, bound to loopback with a fresh 256-bit URL token and bounded read-only API feeding the TypeScript graph/timeline/statistics MVP. DAP is request-driven with bounded strict framing and routed output. This is an observation-spine slice, not the final unified trace/replay ABI or an externally anchored audit store. | A shared truncating `.sema/journal.jsonl` lost exactly the parent/child evidence agent fan-out needs. A debugger needs a race-free bounded source before a rich UI, and DAP program output must never share protocol bytes. In-process SHA-256 readback catches same-length mutation while the trusted digest exists; a self-contained chain can still be rewritten after exit and needs an immutable/signing anchor for durable authenticity. Bounded batching removes per-event file writes without delaying high-value lifecycle/error evidence. | Shared append/truncate journals; flushing every ordinary event; an unauthenticated local HTTP port; treating an unanchored hash chain as durable post-process authenticity; UI-owned event semantics; claiming replay/source/AST/time travel before the versioned observation ABI implements them. |
-| D83 | Python-compatible floor division `//` is a first-class multiplicative operator in ordinary code and equation blocks. Integer results round toward negative infinity, floating results remain floating, tensors apply the operation elementwise, zero divisors raise `DivisionByZero`/`DomainError`, and signed modulo retains the invariant `a == (a // b) * b + a % b`. Lexer, ASTs, parsers, runtime/VM fallback, math engine, EBNFs, tree-sitter (which already advertised `//`), TextMate, and tests are one surface. The C bridge no longer publishes or trusts a persistent `.sema/native` cache: supported declaration-derived signatures compile verified bytes through a unique private artifact, load and unlink it, and reuse the handle only within that interpreter. Governed execution rejects this in-process ABI until an isolated native worker exists. | A user-supplied example identified `//` as a basic missing operator; the audit then proved the editor grammar accepted syntax the reference compiler rejected. The full Python quotient/remainder law removes ambiguity for negative operands. The full-suite baseline also exposed a real cross-architecture cache collision in `hybrid-interop`, and follow-up review showed that even a content-addressed pathname leaves a verification-to-`dlopen` race and that in-process native code cannot honor a governed isolation boundary. | A `math.floor(a / b)` library spelling (wrong integer/error semantics and loses operator parity); truncation toward zero (breaks Python parity and the signed-modulo identity); basename/mtime, architecture-addressed, or even digest-addressed persistent native caches on the unsafe load path; pretending an in-process dynamic library is policy-confined. |
+| D90 | Equation scientific unary calls use one exact-arity canonical table spanning trig/inverse/hyperbolic, exp/log, sqrt/cbrt, abs/sign/recip/angles, and erf/erfc/gamma/lgamma. Numeric evaluation maps scalars, vectors, and matrices without changing shape and reports indexed finite-to-non-finite `DomainError`; symbolic inputs remain formal/exact. Forward AD uses checked formulas, including erf/erfc, while gamma/lgamma return typed `NotDifferentiable` until a checked digamma kernel exists. | A separate ad-hoc equation path had inconsistent function coverage, error spelling, shape handling, symbolic names, and derivatives. One table keeps numeric, formal, and AD semantics aligned; the complete math package and runtime equation integration pass, and the required PyTorch gate checks 900 classifications, 744 value/d1, and 142 d2 cases. | Reusing ordinary runtime dispatch without equation/Sym/AD semantics; returning `ValueError` or tensor NaN; flattening shape; finite-difference derivatives as the language contract; guessing gamma derivatives; claiming complex/dtype/device or general AD completion. |
+| D89 | Ordinary `math` extends D87 with shape-aware binary and checked-integer dispatch. `atan2`/`hypot`/`copysign`/`pow`/`fmod`/IEEE `remainder`/`nextafter`/`log(x, base)` accept scalars and, after D99, bounded right-aligned equal-or-one trailing-axis tensor broadcasting; mismatches/domain/zero errors are typed and keywords/extra args are rejected. `factorial`/`comb`/`perm`/`gcd`/`lcm`/`isqrt` use checked `i64`; scalar floor/ceil/trunc/ties-even round return checked integers while tensor forms stay elementwise `f64`. | Python scalar/tensor oracle fixtures require distinct remainder semantics, exact integer helpers, explicit broadcasting, and loud overflow/domain/shape behavior. One binary dispatch law prevents per-function tensor drift; D99 matches 240 executed NumPy cases in both engines. | Unbounded or left-aligned broadcasting; treating rank-one singleton vectors as scalars; float-backed combinatorics; wrapping integer overflow; silently accepting keywords/extras; forcing tensor rounding into integer tensors before dtype semantics exist; claiming complex/dtype/device/equation/AD completion. |
+| D88 | Symbolic values distinguish arbitrary-precision `Exact(BigRational)` from `Approx(f64)`. The bounded exact QQ slice preserves rational arithmetic and integers above $2^{53}$ through expand/substitute/differentiate, rational factorization, linear/quadratic solve, conditional cancellation, polynomial/rational-power integration, finite-point rational limits, and order-12 rational Taylor series; irrational roots remain formal, structural identities—not rendered text—key canonical grouping, source definedness survives removable cancellation, and unsupported forms fail typed. D91 made ordinary and equation integer/decimal/QQ arithmetic bounded-exact. Exact rational source syntax still requires explicit promotion; general assumptions, elementary/multivariate integration, transcendental/algebraic/complex/path limits, Laurent/Big-O series, complex domains, and wider factorization remain open. | `1/3 + 1/6`, large-integer promotion, symbol-name/render collisions, irrational roots, `x/x`, and one-sided poles exposed that a float-only or render-keyed CAS cannot support exact algebra or sound proof inputs. Python `Fraction`, equation QQ fixtures, and the required 11,000-case SymPy gate pin the bounded domain. | `f64` coefficients labeled exact; decimal pretty-print equality; simplifying away source domain conditions; approximating irrational roots in symbolic results; heuristic limit fallback; unbounded expression growth; claiming public QQ or a general CAS from the bounded slice. |
+| D87 | Ordinary `math` begins scientific completion with an explicit runtime unary dispatch contract. `sinh`/`cosh`/`asinh`/`acosh`/`atanh`, `exp2`/`expm1`/`log1p`, `cbrt`, `trunc`/`fract`, angle conversions, `recip`, and libm-backed `erf`/`erfc`/`gamma`/`lgamma` require exactly one runtime argument and apply elementwise to scalar, Tensor, and Embedding values while preserving shape. A finite input producing a non-finite result is `DomainError`; tensor errors identify the element index. The native signature registry now makes this contract visible to compiler/typechecker, reflected docs, and LSP, while broader per-domain rows remain open. | Python-oracle and nested-expression tests exposed two cross-surface requirements: function arity must fail loudly rather than ignore extras, and scalar domain rules must apply to every tensor element rather than silently retain `NaN`. One dispatch helper plus the native registry keeps runtime and static surfaces aligned. | Scalar-only scientific functions; silently ignoring extra arguments; returning tensor `NaN` where the scalar call errors; claiming binary/complex/reduction/dtype/device/equation/AD completeness from the unary slice. |
+| D86 | Simulation/world-model semantics remain expressible with existing `struct`, pure transition functions, invariants, `test`/`assure`, and bounded `loop_until`; no simulation keyword is added. `examples/os-simulator-world-model` provides the deterministic fail-closed shell slice, and `examples/dentate-os-simulator` adds 96/96 bounded M6 episodes against one real pinned upstream invocation with a logical clock and 20 risk probes. | Both ports express state, action, validity, transition trace, invariants, bounds, and terminal conditions without new syntax. Their remaining common needs—hidden state, branching/shrinking, debugger projection, and interactive environment APIs—must be designed as general contracts before vocabulary grows. | A `simulation` keyword justified by fixtures alone; host filesystem or wall-clock calls that make worlds nondeterministic; model-driven implicit transitions; claiming a general world-model framework from bounded materializers. |
+| D85 | Numerical and proof evidence remain explicit at the runtime boundary. Iterative math returns a first-class `Approx` record; non-finite wire values use tagged encodings; hardened solvers only set convergence after finite residual/stationarity/settling checks. `prove_identity` is a bounded checked-`i128` integer-polynomial fragment over the original equation AST with separate producer/checker modules and `ProofResult` outcomes. The Z3 QF_LIA/QF_LRA adapter classifies negation-`unsat` as `UnverifiedUnsat` with integrity-bound `SmtSolverEvidence`; it cannot construct `Proved` without an independently checkable proof object. Exact counterexamples replay locally and `unknown` remains typed. | Stripping approximation metadata let callers confuse a candidate with an answer; serializing non-finite values as `null` destroyed the result; heuristic simplification before proof could make `x/x = 1` appear true; a fake executable returning `unsat` showed that script/digest replay proves provenance, not theorem truth. Only independently replayed native fragments establish the current sound theorem boundary. | Bare solver values; `NaN`/infinity as `null`; CAS equality, solver exit, or successful tests labeled as proof; calling script/provenance replay a certificate; treating bounded polynomial/SMT fragments as a universal theorem system. |
+| D84 | Run evidence is session-owned and bounded: each interpreter creates an exclusive `.sema/runs/<run-id>` manifest/journal/seal, children carry parent/track ids, over-limit events become typed gaps, and explicit close/sync is available to Rust/Python/Node owners. Exact appended bytes are SHA-256 hashed in memory and verified by re-read at finalization; records form a per-record SHA-256 chain. Ordinary events use bounded mixed static/dynamic FIFO batches, while lifecycle/decision/error events force live barriers. `sema debug serve` is loopback/token confined; source-snapshot v4 and execution-provenance v4 pin a domain-separated parser/AST-index source digest, immutable source/origin bytes, recomputable top-level and nested statement/expression/equation node IDs, and independent declaration/nested-AST digests validated by the TypeScript UI. Captured check-family and semantics events carry paired canonical source/expression IDs on exact unique matches; missing, ambiguous, and mutable-healing matches stay unlinked. Replay and event projection enforce the same link validity. DAP `attach` fails closed until genuine governed attach exists. This remains an observation-spine slice, not the final unified trace/replay ABI, general producer correlation, time travel, or an externally anchored audit store. | A shared truncating journal lost exactly the parent/child evidence agent fan-out needs, and repeated backend/UI provenance drift showed why fixtures and the embedded bundle must consume the producer's real versioned contract. A debugger needs a race-free bounded source before a rich UI, and DAP program output must never share protocol bytes. In-process SHA-256 readback catches same-length mutation while the trusted digest exists; a self-contained chain can still be rewritten after exit and needs an immutable/signing anchor for durable authenticity. | Shared append/truncate journals; flushing every ordinary event; an unauthenticated local HTTP port; backend/UI schema drift; guessing node IDs from spans without the captured parent/ordinal; treating DAP `attach` as `launch`; treating an unanchored hash chain as durable post-process authenticity; claiming general time travel from bounded linked checks. |
+| D83 | Python-compatible floor division `//` is a first-class multiplicative operator in ordinary code and equation blocks. Integer results round toward negative infinity, floating results remain floating, tensors apply the operation elementwise, zero divisors raise `DivisionByZero`/`DomainError`, and signed modulo retains the invariant `a == (a // b) * b + a % b`. Lexer, ASTs, parsers, runtime/VM fallback, math engine, EBNFs, tree-sitter (which already advertised `//`), TextMate, and tests are one surface. The C bridge no longer publishes or trusts a persistent `.sema/native` cache: supported declaration-derived signatures compile verified bytes through a unique private artifact, load and unlink it, and reuse the handle only within that interpreter. Governed and DAP execution reject this in-process ABI until an isolated native worker exists. | A user-supplied example identified `//` as a basic missing operator; the audit then proved the editor grammar accepted syntax the reference compiler rejected. The full Python quotient/remainder law removes ambiguity for negative operands. The full-suite baseline also exposed a real cross-architecture cache collision in `hybrid-interop`, and follow-up review showed that even a content-addressed pathname leaves a verification-to-`dlopen` race and that in-process native code cannot honor a governed isolation boundary. | A `math.floor(a / b)` library spelling (wrong integer/error semantics and loses operator parity); truncation toward zero (breaks Python parity and the signed-modulo identity); basename/mtime, architecture-addressed, or even digest-addressed persistent native caches on the unsafe load path; pretending an in-process dynamic library is policy-confined. |
 | D82 | Native `@inject(...)` dependency injection (§5.53) + `source ... as <alias>` config sub-namespacing (§5.15). `@inject(name: Type, ...)` (or the shorthand `@inject(Type, ...)`) on a `def` fills the named/trailing parameters from the runtime-managed singleton (`suite_instance`, cached — the SAME instance across all call sites, Spring-style); callers omit those args (`run_deep("q")`), so a config/component threads through a pipeline without appearing in every signature. `inject_trailing` supplies each omitted dep as a keyword arg by parameter name (robust across positional/keyword calls); an explicit argument overrides it; injected params must be TRAILING (a loud `sema check` + runtime error otherwise); the checker marks them optional so public arity drops. Injection resolves under the config/DI boundary, so the decorated fn's effect row need not gain `fs.read`/`env.read`. `@inject` is a native (lowercase) decorator resolved by the runtime, distinct from user (PascalCase-by-convention) `def` decorators (D70). `source <kind> ... as <alias>` nests that source's overlay under `<alias>` (`cfg.<alias>.a.b`), so multiple sources/configs never collide at the root. | sema-search review: even with dynamic dotted config, threading `cfg: SearchConfig` through every `run_*`/`write*` step (and passing it at every call) is exactly the parameter plumbing DI exists to remove — the caller of `run_deep` should not know about `cfg`. Managed-singleton injection at the signature (Java Spring `@Inject`/`@Autowired`) is the requested ergonomic; sub-aliasing avoids root-key collisions when several configs inject into one scope. | A hidden env/global read for the dependency (untracked, untyped); a user-library `@inject` (the runtime must own singleton lifecycle + boundary effects); injecting non-trailing params by silent reordering (chosen: require trailing + loud error); tree-sitter as grammar source-of-truth (the hand-parser + EBNF sketch are — tree-sitter regen for the `@inject(name: Type)` arg form is a pending build step). |
 | D81 | §5.34 `http.serve(port, handler, host?)` gains an optional explicit bind **host** (default `127.0.0.1`; pass `"0.0.0.0"` to serve in a container behind a gateway), and `std.web` adds `serve_on(app, host, port)` (`serve(app, port)` delegates with the default). The host is a plain argument the caller supplies (typically from config), so the native op reads no env. | Containerized Sema web apps were unreachable through Docker port-forwarding because `http.serve` hard-bound `127.0.0.1`. Reading `SEMA_HTTP_HOST` inside the native op was rejected: a `!{net.listen}` row would then observe process env without declaring `env.read`, breaking the effect model — the bind host must be caller-supplied, keeping the only env read at the declared config boundary (sema-search sets `cfg.server.host=0.0.0.0` via its config env source). | Reading env inside the native op (hidden, ungoverned env read); adding `env.read` to `http.serve`'s effect mapping (breaks every existing caller). |
 | D80 | §5.18 project module discovery walks `src/` **recursively** — files may be grouped in subfolders (PHYSICAL grouping only: the module id stays the file *stem*, globally unique, so a duplicate stem is a loud error) — and a sibling `tests/` directory is discovered for `check`/`assure` only, never for a plain `run`. One shared `loader::discover_project_modules(root, include_tests)` backs the run loader, `check_project`, and `assure`'s `parse_project`, with deterministic stem-sorted order. Imports resolve by last path segment, so `from <pkg>.<stem>` and the folder-qualified `from <pkg>.<sub>.<stem>` both resolve to the same stem (the folder segment self-documents location). | The sema-search review wanted a growing flat `src/` grouped into logical subfolders + an end-to-end test in `tests/`; the loader read only `root/src/*.sema` non-recursively and discovery was triplicated. Physical-only grouping (unique stems) avoids the churn/collision risk of true dotted module identities; keeping `tests/` out of `run` stops a deployed program parsing test-only modules. | True nested module identities (`resolve_imports` uses `path.last()` — a larger rework); loading `tests/` in the general `run`/deploy path. |
@@ -4964,8 +5311,8 @@ structurally valid `Summary` (constrained decoding — deterministic) with a gro
 | D77 | `simulate def` return-schema hints are built structurally from `def.ret`: a struct expands to `{"field": type, …}` and a `list[T]` to `[<element schema>]`, recursively (cycle-detected via a `seen` path set, len-16 backstop), so nested/list returns (`list[Fact]`, `TableSet`) tell the model the exact shape. Complement: in `coerce_to_type` a `list[T]` field ALWAYS decodes to a list (a non-array JSON value → empty list, never a non-iterable). | A flat "respond with JSON of type list" hint let the model guess field names, so real `list[Fact]` extraction validated to zero facts and a `TableSet`'s deeply-nested rows returned empty/non-iterable — the emitted schema must be as deep as the declared type. | A fixed shallow depth cap (truncates legitimate nesting like Table→Row→cells); pushing schema shape into per-app prompt text (the generation seam must be structural, not hand-rolled per call) |
 | D76 | A `@provides(...)` capability provider runs under its OWN declared effect row, not the immediate caller's. `dispatch_provider` pushes the provider's row as the active frame before the call (`call_provider_fn`), so the caller-containment check trivially passes while the provider's own `check_effects` and every per-op check still enforce + journal that row. | A provider is a capability implementation the runtime invokes, so it legitimately holds effects the caller lacks — the documented pattern `@provides("embed") def … !{proc.run}` (or `@provides("generate")` reading env / calling the model) was `Denied` because the internal dispatch inherited the (often empty) caller frame. | Making providers pure/effect-free (defeats the point — they wrap Python/net/ffi); bypassing effect enforcement entirely for providers (loses per-op governance + journaling) |
 | D75 | `http.serve` (§5.34) reads the full request — headers + Content-Length body, across packets — and exposes `{method, path, query, body, headers}` (header names lowercased) to the handler, which returns EITHER a `str` (→ 200 `application/json`) OR a dict `{status?, content_type?, headers?, body?}` for full control of the status line, content type, and extra response headers. Enables real REST parity: `X-API-Key` auth 401s, 400/422 validation, CORS headers, and base64-in-JSON payloads (e.g. a rendered PDF field). | The prior parser read only the GET request line (no body, no headers) and hardcoded `200 OK application/json`, so a `POST` API with auth/validation was impossible; a JSON research API is the motivating app (sema-search). Backward compatible (string return unchanged). | Raw binary response body (base64-in-JSON matches the reference API and `Value` has no bytes type); a full framework router |
-| D74 | `simulate def`/`simulate operator` execute through the real generation seam. When a generate backend exists (a `@provides("generate")` provider or a configured real GGUF model), the runtime renders a prompt (stable `[sema:simulate fn=<name>]` marker + `sem` descriptor + input values + a return-type schema hint), generates via the shared `agent_generate` seam, and decodes the returned JSON into the declared return type (`coerce_to_type`), then runs the `ensure`/repair pass. No backend → the deterministic mock schema-fill is byte-identical (zero regression, neurosymbolic-port equivalence preserved). A backend that yields no output / non-JSON / a shape mismatch is a loud `SimulationFailed`, never a silent mock-fill. | The flagship neurosymbolic construct was a pure mock schema-fill that ignored `@provides` and the real model, so `simulate def` could be neither model-backed nor tested with a fixture provider — a hollow proof for a research app whose cognitive steps are all `simulate def`. Now real + testable. | Prompt-substring fixture selection (brittle; use a stable fn marker); silent fallback to mock-fill on decode failure (masks a broken fixture/model — dishonest) |
-| D73 | Declarative `bridge` blocks run REAL foreign code (§5.10): `python.inline`/`python.isolated` execute the `.py` file / inline `begin python` block in the persistent Python worker (D58); `js.component` imports the `.ts`/`.js` in a persistent Node worker (Node ≥23 strips types, no build step); `c.abi` compiles the sibling `.c` to a cached shared library (`$CC`/cc → `.sema/native/`) and dlopen's it via libloading, calling `symbol` through typed trampolines (float-vectors+trailing len → f32/f64; f64 scalars), with `sha256=` verified when a prebuilt dynamic library is `link`ed. Args/returns marshal as JSON (structs↔objects, enums↔variant names, tensors↔arrays), then the boundary `require`/`ensure`/`check` re-validate. Toolchain-absent degrades (journaled `bridge.unavailable`; `SEMA_STRICT` → hard error) — never a silent synthesized value | The interop example must actually load and run TS/Python/C, not synthesize plausible numbers (a tamper test proved the old path fabricated results); the warm Python worker (D57/D58) already exists, Node type-stripping removes the TS build step, and compiling C on demand keeps the artifact platform-correct; a real crossing that still passes through Sema's contracts is the whole "governed adoption membrane" thesis | Keeping the tier-0 synthesize/kernel stub (fabricated returns); a subprocess-per-call bridge (slow/stateless); requiring a prebuilt static `.a` + hand-maintained sha256 across platforms; a full libffi general C marshaller before shipping the common numeric shapes |
+| D74 | `simulate def`/`simulate operator` execute through the real generation seam. When a generate backend exists (a `@provides("generate")` provider or a configured real GGUF model), the runtime renders a prompt (stable `[sema:simulate fn=<name>]` marker + `sem` descriptor + input values + a return-type schema hint), generates via the shared `agent_generate` seam, and decodes the returned JSON into the declared return type (`coerce_to_type`), then runs the `ensure`/repair pass. No backend → a loud `SimulationUnavailable`, unless the deterministic engine is explicitly opted in (`[engine] deterministic = true` / `SEMA_DETERMINISTIC=1`), under which the schema-fill runs byte-identically for hermetic tests — never a silent fallback for a configured-but-failed backend. A backend that yields no output / non-JSON / a shape mismatch is a loud `SimulationFailed`, never a silent deterministic fill. | The flagship neurosymbolic construct was a pure mock schema-fill that ignored `@provides` and the real model, so `simulate def` could be neither model-backed nor tested with a fixture provider — a hollow proof for a research app whose cognitive steps are all `simulate def`. Now real, testable, and fail-loud. | Prompt-substring fixture selection (brittle; use a stable fn marker); silent fallback to a deterministic fill on decode failure (masks a broken fixture/model — dishonest) |
+| D73 | Declarative `bridge` blocks run REAL foreign code (§5.10): `python.inline`/`python.isolated` execute the `.py` file / inline `begin python` block in the persistent Python worker (D58); `js.component` imports the `.ts`/`.js` in a persistent Node worker (Node ≥23 strips types, no build step); `c.abi` compiles a verified source snapshot, or copies a SHA-256-verified prebuilt library, into a private unique artifact, dlopen's it through declaration-derived typed trampolines (one/two float vectors plus length, or homogeneous f64/i64 scalars), immediately unlinks it, and reuses the handle only within that interpreter. Governed and DAP executions reject in-process C until an isolated native worker exists. Args/returns marshal through the supported codec, then boundary `require`/`ensure`/`check` re-validate. Unsupported/unavailable adapters fail typed in every mode, and plain ports without an admitted translation fail `PortedError`; foreign returns are never synthesized. | The interop example must actually load and run TS/Python/C, not synthesize plausible numbers (a tamper test proved the old path fabricated results); the warm Python worker (D57/D58) already exists, Node type-stripping removes the TS build step, and compiling C on demand keeps the artifact platform-correct; a real crossing that still passes through Sema's contracts is the whole "governed adoption membrane" thesis. Private unlinked C artifacts remove shared-cache and verification-to-path races without pretending same-UID in-process native code is confined. | Keeping the tier-0 synthesize/kernel stub (fabricated returns); non-strict degradation to a guessed value; persistent native caches on the unsafe load path; pretending in-process C is governed or DAP-safe; a subprocess-per-call Python/JS bridge (slow/stateless); a full libffi general C marshaller before shipping the common numeric shapes |
 | D1 | Pythonic indentation, not a superset; PEG + soft keywords; editions from v0.1 | Adoption empirics + LLM prior transfer + Mojo/Codon precedent ([12 §1–2](./research/12-syntax-dx.md)) | Braces family; Python superset; exotic syntax |
 | D2 | `~=` returns graded `Sim`; branch coercion requires calibration; regions type `statistical(α)` | Fuzzy-bool casts are the SymbolicAI defect class ([01 §3](./research/01-symbolicai.md)); conformal threshold certificates ([05 §4.1](./research/05-pl-theory-guarantees.md)) | Bare-bool `~=`; global provenance-semiring propagation (kept as research track, Q2) |
 | D3 | `semantics()` denotes a pinned judge in the type: (judge hash, calibration id, α); protocol evaluation, never one raw judge | Ill-posedness + hallucination inevitability ([05 §1.4](./research/05-pl-theory-guarantees.md)); judge reliability-without-validity ([arXiv:2606.19544](https://arxiv.org/html/2606.19544)) | NL predicate as ambient truth; single-judge semantics; `holds()` rename |
@@ -5010,31 +5357,31 @@ structurally valid `Summary` (constrained decoding — deterministic) with a gro
 | D42 | Native mathematical formalism via ONE construct: `equation` blocks where math notation is the syntax (decl form + inline statement form), Unicode + ASCII spellings token-equivalent, pure by construction (`!{}` row, no generative/effectful calls), `^`=power inside blocks only; quantifiers over finite domains, big operators, forward-autodiff `∇`/Jacobian/Hessian, numeric `∫`/`lim`/`Fix`, `argmin`/`argmax` with `s.t.` constraints, sets/logic/linear-algebra/probability kernels lowered to native Rust; iterative-solver results typed `Approx[T]` with provenance; atlas operators without v0 kernels = typed `math.NotImplemented` at compile time (§5.28, FUNDAMENTAL_MATHEMATICAL_OPERATORS.md) | Papers-to-programs without rewriting is a real adoption wedge for the robotics/dynamics forcing function; one block keyword scales to the whole operator atlas where keyword-per-operator cannot; purity makes equations the deterministic column (fuse/parallelize/differentiate freely, verify cheaply); honest approximation typing prevents laundering solver output as exact math | Keyword-per-operator vocabulary explosion; runtime-parsed LaTeX strings; CAS-by-default symbolic semantics (Q19); implicit multiplication; global `^` repurposing |
 | D43 | Ergonomics cluster (§5.29): `lambda p: e` alongside `=>`; one `*args` (tuple) + one `**kwargs` (dict) per signature, typed and in the public signature; `...expr` spread into list/set literals and call positionals (syntactic, not a value); generic `[T]` params on def/struct/enum/impl, **erased at runtime** | The Pythonic-surface bet requires idiomatic variadics/lambdas/spread on day one for LLM emission; generics add signature expressiveness + tooling without a second guarantee regime (contracts + effect rows remain the guarantee story), so erasure is the honest v0.1 choice | Block-lambda syntax; positional-only/keyword-only markers; reified/monomorphized generics (defer to AOT backend); `**`-unpacking at call sites |
 | D44 | Semantic operations first-party (§5.30, SymbolicAI lineage): the `~` sigil family — `~[query]` subscript, `~=`/`~!=`, `~<`/`~>`/`~<=`/`~>=`, `~in`, `~+`/`~-`, `~and`/`~or`/`~xor`/`~not` — all deriving `model.invoke`; a `semantic` namespace of primitive verbs (filter/rank/map/extract/summarize/translate/classify/query/combine/correct/unique/similar/select); a **coercion protocol** (`embed`/`sem_text` methods let a type pick its own representation, so `image_a ~= image_b` is vector cosine); a scoped `with pipeline(pre=[..], post=[..])` running preprocess → infer → postprocess → validate with a bounded self-repair loop reusing the §5.22 ladder; strict view default, semantic view marked. Sigil hygiene: bitwise NOT respelled `bitnot`, strict `xor` added, so logic gates stay complete at strict/bitwise/semantic tiers | SymbolicAI's core innovation is Sema's reason to exist but cost a Symbol wrapper + `.sem`/`.syn` modes + ~60 processor classes + never closed the validation loop; marking the *operation* keeps model calls legible; the coercion protocol is the honest form of SymbolicAI's implicit auto-casting (the type decides, the operator adapts, a step may itself call a model); reclaiming `~` for semantics forces (and clarifies) a complete three-tier logic story | Magic `Symbol`/mode flag; silently semanticizing strict operators; ~60 processor classes; validation-as-exception without feedback (the SymbolicAI gap); overloading `~` for both bitwise-NOT and semantics |
-| D47 | Real model backend (§5.33): `sema-model` crate — pure-Rust local GGUF inference on candle, GPU via Apple Metal (CPU fallback), no Python; `sema infer` CLI subcommand; behind the `real-model` cargo feature so default builds link no ML stack; MockEngine stays the hermetic default (RUNTIME §2.2), the real engine is what you point at a downloaded model | The mock needs a real counterpart to be credible; candle keeps it pure-Rust/single-binary (no PyTorch/GIL); feature-gating preserves fast portable default builds; verified end-to-end on an M3 Max (TinyLlama-1.1B loads on metal-gpu, generates coherent text) | Python/PyTorch bridge; linking candle by default (compile cost + portability loss); a bespoke inference kernel instead of GGUF+candle |
+| D47 | Real model backend (§5.33): `sema-model` crate — pure-Rust local GGUF inference on candle, GPU via Apple Metal (CPU fallback), no Python; `sema infer` CLI subcommand; behind the `real-model` cargo feature so default builds link no ML stack; the built-in deterministic engine is the explicit hermetic opt-in (`[engine] deterministic = true` / `SEMA_DETERMINISTIC=1`, RUNTIME §2.2) and never a silent fallback for a configured real backend, the real engine is what you point at a downloaded model | The deterministic engine needs a real counterpart to be credible; candle keeps it pure-Rust/single-binary (no PyTorch/GIL); feature-gating preserves fast portable default builds; verified end-to-end on an M3 Max (TinyLlama-1.1B loads on metal-gpu, generates coherent text) | Python/PyTorch bridge; linking candle by default (compile cost + portability loss); a bespoke inference kernel instead of GGUF+candle |
 | D48 | Explicit stdlib imports (§5.35): library modules (`math`, `io`, `http`) require an `import`; effect capabilities (`fs`, `net`, …) stay ambient because the `!{...}` row already declares them; `log` stays an ambient diagnostic like `print`; missing import is a NameError with a hint, not a silent stub; `import x as y` aliases the module | Two orthogonal axes — API surface (import) vs authorization (effect row); explicit deps are legible and let an optimized impl be swapped in behind the name; erroring (vs permissive stub) surfaces real dependency bugs | Importing effect verbs too (redundant with effect rows); requiring `import log`; permissive fallback for a missing import |
-| D59 | The `sema` package manager (§5.45): `sema add/remove/list` wraps uv (pip fallback) → project-local `.sema/venv`, `.sema/packages.txt` manifest, auto-points `sema.toml [python] bin`; installed PyPI packages are immediately usable via `python.import` (classes/methods included); `sema` itself ships as `pip install sema-lang` (maturin wheel) | Ecosystem access from day one is table stakes; wrapping uv beats a new resolver; the persistent worker makes any package usable with no per-package glue; project-local env mirrors the `.venv` model | Bespoke resolver; per-package hand bindings; a global env |
-| D60 | Native Sema packages (§5.46): `sema add <path\|git+url>` installs a Sema package (sema-pkg.toml + src/*.sema) into `.sema/packages/`; loader resolves imports from there; sits beside PyPI packages in one `sema add` + manifest | Sema needs first-class native packages, not only a Python bridge; path+git cover real use now (hosted index later); reuse the existing import resolution | Python-only manager; vendoring into src/; a bespoke module scheme |
-| D61 | Native embeddings via candle BERT (§5.43): `[models] embed` = an HF repo id + real-model feature → `~=`/similarity/`embed()` run on a real candle BERT model on the GPU, zero Python; else the built-in hash embedder (parity-preserving); one `embed_seam` | The most-used capability (semantic ops) deserves a real model; proves the seam for a second, architecturally-different model; verified real semantics (related 0.62 vs unrelated 0.0) | Hash-only embeddings; a bespoke embed path; making it default (gated) |
+| D59 | The `sema` package manager (§5.45): `sema add/remove/list` uses pinned uv 0.9.17 + CPython 3.12.12 + fixed PyPI, accepts exact direct `name==version` only, requires complete hashes and wheels, and failure-atomically commits the project-local venv/lock/tool metadata/manifest/config; remove rebuilds the whole remaining lock and list validates it without pip. Three local Python distribution candidates pass sdist-rebuild/install smokes but are neither reserved nor published | Ecosystem access requires reproducibility and provenance, not a permissive pip wrapper; one staged full-state transaction prevents resolver, environment, and config drift | Pip fallback; URLs/VCS/ranges/floating versions/source builds; ambient resolver configuration; partial uninstall; claiming universal compatibility or an unpublished channel |
+| D60 | Native Sema packages (§5.46): one `sema add <local-path>` transaction bounded-copies a symlink-free `sema-pkg.toml` + `src/*.sema` package into private `.sema/packages/` state and atomically couples directory + manifest; remove does the same. VCS/URL, hosted registry, mixed native/PyPI, and multi-native transactions reject until their provenance/atomicity contracts exist | Sema needs first-class native packages without treating an unverified transport as package identity; reuse the existing import resolution | Python-only manager; unpinned `git+`; path escapes/symlinks; multi-source partial commits; vendoring into `src/`; a bespoke module scheme |
+| D61 | Native embeddings via candle BERT (§5.43): `[models] embed` = an HF repo id + real-model feature → `~=`/similarity/`embed()` run on a real candle BERT model on the GPU, zero Python; runtime resolves only bounded pre-fetched cache artifacts into private snapshots and fails typed when configured artifacts are absent/invalid; an unconfigured capability keeps the built-in hash embedder; one `embed_seam` | The most-used capability (semantic ops) deserves a real model; proves the seam for a second, architecturally-different model without granting runtime download/cache-write authority; verified real semantics (related 0.62 vs unrelated 0.0) | Hash-only embeddings; runtime downloads; a bespoke embed path; making it default (gated) |
 | D62 | Documentation via reflection (§5.47): **docstrings** (triple-quoted string as the first statement of a module/def/struct/enum, dedented like cleandoc, raw so LaTeX survives) + `sema doc` reflecting the AST (signatures/params/returns/effects/fields/variants) → Markdown; prose carries Markdown/LaTeX/admonitions/examples; `--skills` emits skill frontmatter so docs load as model context, `--html` renders with KaTeX | Docs must not drift (reflect them); a docstring costs no per-line marker and headings/paragraphs are plain Markdown; unlike a comment it's a real runtime-reflectable value (the debugger's self-repair substrate); Pythonic | `##` per-line comments (token-heavy, no heading/paragraph split — user rejected); `#!#` fenced comment block (still per-line `#`, not reflectable); a doc DSL; hand-maintained tables; human-only docs |
 | D63 | `trace` keyword (§5.48): on a caught/uncaught error the runtime captures it + call frames; `trace(e)`/`trace()` reflects the frames' functions (signatures/effects/docstrings) into a `Trace` (`.kind/.message/.frames/.interfaces/.report/.markdown`); uncaught errors auto-print the `.markdown` repair packet | Debugging must be first-class for models, not an afterthought; shares the §5.47 reflector so an error carries interfaces + intent, not just a line; a keyword (like `traceback`) beats a library call; the stack trace a user sees is already the agent's self-repair context | A plain-string stack trace (no interfaces/docs); a library fn; exceptions/unwinding (errors are typed values §5.20); print-only-on-uncaught (programs need it mid-flight to self-heal) |
 | D64 | Debugger: `sema repl` (interactive console — expressions/persistent defs, `:doc` reflection, `:trace`) + `sema dap`/semad (DAP server: breakpoints, step over/in/out, call stack w/ positions, Locals per frame, `evaluate` via the real evaluator) + VS Code `sema` debug type; single-threaded re-entrant pause, zero cost when detached (§5.48) | An IDE debugger + REPL are table stakes; re-entrant on the existing tree-walker avoids making values `Send`; `evaluate` reusing the interpreter means inspected == executed; shares the reflector so a stop carries the same context as `trace` | A separate debug interpreter (would drift from the real one); a threaded adapter (Rc/RefCell values aren't `Send`); a bespoke wire protocol (DAP is what IDEs speak) |
 | D65 | Sequence correctness (bug-fix pass): Python-style slicing `xs[a:b:c]` (negative indices, clamping, negative step, step≠0) on lists/strings/tuples; `sorted`/`min`/`max` order numbers numerically and strings lexically and raise `TypeError` on mixed / `ValueError` on empty (no more treating non-numbers as 0.0); undefined names strict — a bare undefined *value* is a `NameError`, permissive extern stubs only in *call* position | Slicing is table-stakes Pythonic; silent mis-sorting and NaN-from-`0.0` are hidden errors; a typo'd value must not silently become a callable | No slicing (a real gap); numeric-coercion sort (mis-orders strings, hides mixed); stub-all-undefined (hides typos) |
 | D66 | Prompt-composition debugging (§5.14) + width casts + streaming + multimodal: `Prompt.warnings`/`.notes`/`.debug`/`.roles` (hard lints auto-journaled, advisory notes on demand); real reduced-precision width casts (f16/bf16/f8, i8/u8/… round through the format); `generate_stream` live token streaming; `compose(messages)` resolving image/audio to text via the config seams | Wrong prompts must be visible before the call; widths must be observable for ML; users must see partial output; a text model should still "see/hear" via the framework's small on-device models | Opaque prompt strings; cosmetic width types; block-until-done generation; requiring a multimodal model for any image/audio |
-| D67 | Model scheduler (§5.50): `generate_batch` distributes requests across resources (one warm local instance + remote API `endpoints`); remote shares dispatched concurrently across threads (Send strings), local on the main thread; round-robin, order-preserving, `max_batch` window; `curl`-based OpenAI-compatible remote calls, graceful degradation | Batching/distribution must be automatic (substrate, not a user thread API); the single-threaded interpreter still parallelizes I/O-bound remote calls; a failed endpoint mustn't crash the batch | Exposing threads/queues/futures; process-per-request; async-colored API (D31); dropping failed remote calls silently |
+| D67 | Model scheduler (§5.50): `generate_batch` distributes requests across one warm local instance plus at most eight remote API endpoints; remote shares run concurrently across bounded threads, local work stays on the main thread; round-robin, order-preserving, at most 32 prompts/flush; in-process HTTP(S), zero redirects, strict endpoint/effect policy, five-second/256-KiB per-call bounds, strict single-terminal-assistant schema, aggregate budget preflight, attempt metering, and typed atomic failure | Batching/distribution must be automatic (substrate, not a user thread API); the single-threaded interpreter still parallelizes I/O-bound remote calls; remote authority, resource use, accounting and partial failure must remain explicit | Exposing threads/queues/futures; process-per-request or subprocess `curl`; async-colored API (D31); redirects; dropping or replacing failed remote calls silently |
 | D68 | Static type checker (§3.1) + verification engine (§5.7) + constraint solver (§5.51): `sema check` catches arity/field/literal/return type errors conservatively (both sides certain, zero false positives); `sema assure` runs `test` blocks, fuzzes `ensure` properties (counterexamples), mutation-tests at gold; `solve:`/`solve all:` finite-domain backtracking. Contract-depth guard stops self-referential-property recursion | The language claims static typing + default-on verification + neurosymbolic — these make all three real; conservative typing avoids false positives; a self-contained FD solver covers discrete search without an SMT dep | A dynamically-only-checked "static" language; `assure` that only lints effect rows; neurosymbolic claimed on `~=`/CAS alone without discrete search |
-| D69 | Custom capability providers (§5.52): a `@provides("cap")` Sema function overrides any model backend (embed/generate/transcribe/caption/ocr/vqa); seams resolve provider → native candle → default; provider bodies wrap Python/native/HTTP so no Rust reimpl; re-entrancy guard + loud degrade-to-default on provider fault | Users must extend/override backends in Sema, not Rust; a decorator is reflected + typed + effect-carrying (vs a config string); layering over (not replacing) native/default keeps fallbacks | Rust-only backends; config-string-only indirection; silent provider-fault swallow; providers replacing rather than layering over the built-ins |
+| D69 | Custom capability providers (§5.52): a `@provides("cap")` Sema function overrides any model backend (embed/generate/transcribe/caption/ocr/vqa); seams select a registered provider definitively, otherwise native candle then default; provider bodies wrap Python/native/HTTP so no Rust reimplementation; the re-entrancy guard may reach the configured lower backend only after its own effect/policy authorization; provider failure or invalid output is typed and terminal | Users must extend/override backends in Sema, not Rust; a decorator is reflected + typed + effect-carrying (vs a config string); selecting a provider grants no implicit fallback authority | Rust-only backends; config-string-only indirection; silent provider-fault swallow or fallback; recursive provider dispatch |
 | D70 | User-defined decorators (§5.53): any Sema function is a decorator — `@name`/`@name(args)` wraps a def; the decorator is `def d(fn, args, ...) -> any` and proceeds with `call(fn, args)`; stacks bottom-up; can transform/short-circuit; aspect decorators (policy/container) still apply on the inner fn; `Value::Decorated` chain built at load time. Applies to top-level, nested, AND struct/enum methods (method sees explicit args; self+fields bound in scope; mutation persists) | Users need their own decorators (memoize/retry/authorize); the `(fn, args)` around-advice protocol fits the runtime (no `*args` closures needed); load-time rebind keeps it reflected + type-checked at call sites; `call` doubles as dynamic dispatch; methods wrap a receiver-bound closure so the same protocol works uniformly | A fixed built-in decorator set; Python `dec(fn)->fn` closures (Sema lambdas are single-expr, no varargs); a dedicated decorator type; top-level-only decorators |
 | D71 | Effect-operation calls are checked (§3.6): calling an unrecognized op on a known effect namespace (`fs.raed(...)`) raises `NameError` at the call site instead of journaling + returning None; each namespace has a recognized callable surface (superset of the canonical §3.6 vocabulary). Effect *rows* stay open (`!{fs.raed}` still parses) | A silent None on a typo'd effect call was the last silent-ignore; a call must name a real op like any builtin, while capability declarations stay extensible | Closed effect-row vocabulary (rows must stay open/extensible); keeping the silent-None boundary; erroring on unknown *namespaces* too (left to the generic boundary) |
 | D72 | Effect namespaces are fully real + configurable (§3.6): `path`/`fs`/`env`/`memory`/`proc`/`code`/`ui` via std; `net.*` real HTTP+HTTPS via ureq/rustls with a full options bag (`headers`/`bearer`/`auth`/`query`/`timeout_ms`/`retries`/`retry_backoff_ms`/`redirects`) and `request`/`fetch` returning `{status,headers,body}`; `db.*` real embedded SQLite by default, selected by a `[db] url` DSN (`sqlite://`/`:memory:`/path) or `[db] path`, or fully replaced by a `@provides("db")` backend (`(op, sql, params)`) for Postgres/MySQL/REST (ready psycopg/mysql bridges shipped in `stdlib/py/`) | "No stubs" — every effect performs its real operation; users must be able to swap the HTTP knobs and the SQL server without editing Rust, so backends plug in via config + the existing provider pattern, and the common Postgres/MySQL glue ships pre-written | Feature-gating TLS/SQL (default build would stub); a fixed SQLite-only db; a body-only HTTP client with no retry/redirect/header control; a bespoke db-driver registry instead of reusing `@provides` |
 | D58 | Persistent Python worker + object handles (§5.44): one warm Python process reused across calls; non-JSON results (numpy arrays, class instances, modules) become object handles; `obj.attr`/`obj.method()` dispatch natively to the worker; numpy/torch scalars coerced to values; worker protocol owns stdout so library prints can't corrupt it | Real class/type use (not just functions) is the "seamless" bar; a warm process removes the per-call reload cost; handle dispatch makes Python objects first-class Sema values | Subprocess-per-call (slow, stateless); functions-only bridge (no classes); coercing arrays to lists (loses methods) |
 | D57 | Sema→Python bridge (§5.44): `python.call(module, func, args)` runs real Python (JSON-marshaled), interpreter from config/env; underpins `native import python.x`; v0 is a subprocess, embedded CPython (PyO3) is the next increment behind the same surface | Reusing Python's ecosystem is adoption-critical (the swappable-library story); a working subprocess bridge proves the direction now; keeping the call site stable lets the transport upgrade to zero-copy later | Reimplementing Python libs; blocking on embedded-CPython before shipping any reuse |
-| D56 | Real model behind the config registry (§5.43): with `real-model` + `sema.toml [models] generate/tokenizer`, a real local GGUF model drives the agent loop + compaction via one `agent_generate` seam (loaded once, mock fallback that's surfaced); every modality/capability plugs into the same seam | §5.38's registry must be real to matter; one seam keeps all capabilities uniform; verified end-to-end (real model on metal-gpu drives the loop); config-gated so default builds stay mock/fast | A bespoke path per capability; making the real model the default (build cost); crashing when a model is missing (falls back + logs) |
+| D56 | Real model behind the config registry (§5.43): with `real-model` + `sema.toml [models] generate/tokenizer`, a real local GGUF model drives the agent loop + compaction through one `agent_generate` seam; project-relative artifacts are opened no-follow, bounded and privately snapshotted, the loaded instance is reused, and any configured load/inference failure is typed and terminal. An unconfigured generate capability fails typed (`ModelUnavailable`, D74); the deterministic engine is the explicit `[engine] deterministic = true` / `SEMA_DETERMINISTIC=1` opt-in, and every modality/capability plugs into the same rule | §5.38's registry must be real to matter; one seam keeps all capabilities uniform; verified end-to-end (real model on metal-gpu drives the loop); config-gated so default builds stay fast (no ML stack); explicit configuration must never be laundered into fabricated success | A bespoke path per capability; making the real model the default (build cost); path reopening races; falling back after configured model failure |
 | D55 | Persistent MCP sessions (§5.42): `mcp.connect`→handle, reuse across `mcp.tools`/`mcp.call`, `mcp.close`; live child owned by the runtime's session registry (not exposed to the program), killed on close/exit; one-shot string form retained | Spawn-per-call is wasteful in a loop; the runtime must own OS-handle lifecycle (leak-safe); back-compat keeps the simple case simple | Exposing OS handles to programs; leaking sessions; forcing sessions for one-off calls |
 | D54 | Native tool calling (§5.41): a Sema function *is* a tool — `tools.run(request, [fns])` introspects name/params/`sem`-doc into a schema and drives the agentic loop (execute real fns, feed results back); model-agnostic `<tool_call>` text protocol (open-source gold standard) with provider-native adapters behind the same surface; guardrails = bounded steps, unknown-tool/error recovery, same-call loop detection, tool-result truncation; MCP/skills fold into the same path; tool effect rows still apply | Tool calling is an afterthought everywhere — the function already declares name/params/effects, so introspect it; text protocol works on any model (native = adapter); guardrails are what every real agent needs; governed-function tools inherit effect-checking for free | Separate schema DSL; native-format-only (locks out OSS models); unbounded loop; dumping huge results into context |
 | D53 | Robustness / graceful degradation (§5.40): stream+tool ops are crash-proof by construction (char-safe truncation, saturating/clamped arithmetic) + a `catch_unwind` net; per-item failures (bad window, tool error, unknown tool, step-limit, call-loop) are recovered with a safe fallback; every degradation is journaled + printed to stderr (never silent); `SEMA_STRICT=1` turns them into hard typed errors for debug | A mid-stream error must never vaporize the session (the #1 user complaint); recover-and-surface beats crash-or-hide; a debug switch gives strictness without sacrificing production resilience; conservative token estimates avoid the dangerous under-count | Crash on a bad estimate; silent-drop; hiding recoveries; no way to make issues hard-fail in tests |
 | D52 | Native skills + MCP (§5.39): two stdlib modules — `skills` (load Markdown skills w/ frontmatter, merge into context, register to a model) and `mcp` (real stdio JSON-RPC client: tools/list + tools/call; `as_skills` adapts MCP tools into the same skill-registration path); back-compatible with existing skill/MCP formats; no new syntax | Every harness re-implements skill/tool wiring; capabilities are data + a verb, so they need no grammar; back-compat reuses the whole ecosystem; one uniform registration path (skills = MCP) keeps it simple | New syntax for skills/tools; a bespoke Sema-only skill format; MCP schemas as the top-level abstraction (D12: protocol types subsume them) |
-| D51 | Smart defaults + config layer (§5.38): built-in engines back semantic/stream ops with no config (real GGUF when linked); optional `sema.toml` overrides engine params, stream compaction defaults, and a capability→model registry (embed/generate/summarize working; ocr/vision/stt/tts adapter-designed); `config.get`/`config.model`/`config.temperature` read it | Replacing the harness means good out-of-the-box behaviour AND full tunability; a declarative file is diffable/tool-readable/overridable without recompiling; a swappable registry (per D48) keeps every capability replaceable | Config only via code; mandatory config (kills out-of-the-box); a single hard-coded model |
-| D50 | Native long-stream compaction (§5.37): `stream` stdlib module — `fold`/`fold_file` (streaming fold with automatic budget-triggered compaction, O(window+budget) memory), `search` (semantic top-k over windows), `map` (per-window fn). Engine-driven compaction (real model summarizes; mock = deterministic proxy); model/context-size agnostic | The context-window problem is universal and harnesses re-solve it per-tool, outside any language and unusable on-device; making it a primitive gives constant-memory book-scale processing for any model in one call; measured 2.8M-token book → 127-token digest at 3.4 MB RSS | External-harness compaction (status quo); a syntax construct (grammar bloat); holding all windows (defeats constant memory) |
+| D51 | Smart defaults + config layer (§5.38): built-in engines back the *grounded* ops with no config (hash-embed for `~=`/`embed`, extractive summarize for `stream` compaction); model-backed generate/simulate/judge need a `@provides` provider, a real GGUF (when linked), or the explicit `[engine] deterministic` opt-in, else they fail loud; optional `sema.toml` overrides engine params, stream compaction defaults, and a capability→model registry (embed/generate/summarize working; ocr/vision/stt/tts adapter-designed); `config.get`/`config.model`/`config.temperature` read it | Replacing the harness means good out-of-the-box behaviour AND full tunability; a declarative file is diffable/tool-readable/overridable without recompiling; a swappable registry (per D48) keeps every capability replaceable | Config only via code; mandatory config (kills out-of-the-box); a single hard-coded model |
+| D50 | Native long-stream compaction (§5.37): `stream` stdlib module — `fold`/`fold_file` (streaming fold with automatic budget-triggered compaction, O(window+budget) memory), `search` (semantic top-k over windows), `map` (per-window fn). Engine-driven compaction (real model summarizes; else the grounded extractive summarizer, no opt-in needed); model/context-size agnostic | The context-window problem is universal and harnesses re-solve it per-tool, outside any language and unusable on-device; making it a primitive gives constant-memory book-scale processing for any model in one call; measured 2.8M-token book → 127-token digest at 3.4 MB RSS | External-harness compaction (status quo); a syntax construct (grammar bloat); holding all windows (defeats constant memory) |
 | D49 | Opt-in bytecode VM (§5.36): tree-walker stays the reference/default; `SEMA_VM=1` runs compilable functions on a slot-based stack VM with function-granularity fallback to the tree-walker; value ops delegate to the same Interp helpers (fast path only where it provably matches); parity-tested whole-program incl. GraphRAG + cross-language; ~1.35–1.45× on interpreted compute | Beating CPython needs slot resolution + flat dispatch, not more builtins; partial-but-safe (fallback) lets it ship incrementally; delegating semantics guarantees no divergence; also the substrate for interop/transpilation | Replacing the tree-walker outright; a VM that reimplements value ops (divergence risk); defaulting to the VM before it's comprehensive |
 | D46 | Native tensors + stdlib bindings (§5.32): first-class n-dim `Tensor` (dense f64, CPU backend, accelerated backend swappable); NumPy/PyTorch-shaped elementwise ops + scalar broadcast + `matmul`, all shape-checked with typed `ShapeError` (dimension safety; static checker is Q20); `**` exponentiation added to the runtime (right-assoc, Int-preserving); host-stdlib bindings under namespaces — `math` (constants + elementwise funcs), `io` (fs/stdio), and native `list`/`dict`/`set` method sets; `embed(str)` -> vector; tensors bridge the equation engine both ways | Arrays are core to the code↔AI thesis, not a library afterthought; dimension safety belongs in the language (mismatches should be errors, not silent misalignment); binding the host stdlib avoids reimplementing libm/collections while keeping Sema syntax; `**` fills a real arithmetic gap without touching `^` (bitwise) | Tensors as a bridged third-party type; silent shape broadcasting; reimplementing libm/std collections; overloading `^` for power |
 | D45 | Symbolic algebra in equations (§5.31): a string literal in an equation is a symbol; arithmetic on a symbol builds a symbolic tree; verbs sym/simplify/expand/diff/factor/solve/subst; `diff` uses product/chain/power rules over elementary functions; `solve` exact for linear+quadratic, typed error beyond; symbolic values render back to the runtime as strings (sema-math/src/symbolic.rs) | The CAS side of the SymbolicAI vision made real; resolves Q19 for the univariate/elementary case; symbolic is opt-in (numeric stays default per D42) so no expression swell; bounding solve to linear/quadratic keeps it honest (no wrong-branch simplification) | CAS-by-default; free vars auto-becoming symbols; claiming general solving/integration |

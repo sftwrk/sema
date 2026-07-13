@@ -127,13 +127,8 @@ fn snapshot_provenance_pins_replayed_patch_lineage_without_claiming_an_ast_diges
         .contains("\"base_ast\":{\"availability\":\"unavailable_no_canonical_serialization\""));
     // The effective overlay is captured as its own entry: `patch:<id>` origin
     // under a `<module>@<id>` label, alongside the base `file` text.
-    let index = fs::read_to_string(
-        manifest_path
-            .parent()
-            .unwrap()
-            .join("sources/index.json"),
-    )
-    .unwrap();
+    let index =
+        fs::read_to_string(manifest_path.parent().unwrap().join("sources/index.json")).unwrap();
     assert!(index.contains("\"origin\":\"patch:p0001-"), "{index}");
     assert!(index.contains("\"module_id\":\"main@p0001-"), "{index}");
     assert!(index.contains("\"origin\":\"file\""), "{index}");

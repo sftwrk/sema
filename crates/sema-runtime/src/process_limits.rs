@@ -61,6 +61,7 @@ pub(crate) enum ChildErrorKind {
     ResponseTooLarge,
     MissingNewline,
     Timeout,
+    MemoryTooLarge,
     OutputTooLarge(OutputStream),
     Closed,
     Io,
@@ -95,6 +96,7 @@ impl ChildError {
             ChildErrorKind::RequestTooLarge => "BridgeRequestTooLarge",
             ChildErrorKind::ResponseTooLarge => "BridgeResponseTooLarge",
             ChildErrorKind::Timeout => "BridgeTimeout",
+            ChildErrorKind::MemoryTooLarge => "BridgeMemoryLimit",
             ChildErrorKind::MissingNewline | ChildErrorKind::Protocol => "BridgeProtocolError",
             ChildErrorKind::Closed => "BridgeClosed",
             ChildErrorKind::Remote => remote_class,
@@ -461,24 +463,87 @@ pub(crate) fn run_bounded(
     label: &str,
     limits: CommandLimits,
 ) -> Result<BoundedOutput, ChildError> {
-    isolate_process_group(command);
+    run_bounded_inner(command, label, limits, None, true, None)
+}
+
+/// Run a one-shot child with one exact bounded stdin payload, independent
+/// output caps, a process group, and a hard wall deadline.
+pub(crate) fn run_bounded_with_input(
+    command: &mut Command,
+    label: &str,
+    limits: CommandLimits,
+    input: Vec<u8>,
+) -> Result<BoundedOutput, ChildError> {
+    run_bounded_inner(command, label, limits, Some(input), true, None)
+}
+
+/// Run a child whose caller-provided `pre_exec` installs its process group.
+pub(crate) fn run_bounded_preconfigured(
+    command: &mut Command,
+    label: &str,
+    limits: CommandLimits,
+    input: Option<Vec<u8>>,
+    memory_bytes: Option<u64>,
+) -> Result<BoundedOutput, ChildError> {
+    run_bounded_inner(command, label, limits, input, false, memory_bytes)
+}
+
+fn run_bounded_inner(
+    command: &mut Command,
+    label: &str,
+    limits: CommandLimits,
+    input: Option<Vec<u8>>,
+    configure_process_group: bool,
+    memory_bytes: Option<u64>,
+) -> Result<BoundedOutput, ChildError> {
+    if configure_process_group {
+        isolate_process_group(command);
+    }
     let mut child = command
-        .stdin(Stdio::null())
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|error| {
             ChildError::new(ChildErrorKind::Spawn, format!("spawn {label}: {error}"))
         })?;
+    let (error_tx, error_rx) = mpsc::sync_channel(3);
+    let mut stdin_thread = match input {
+        Some(input) => {
+            let stdin = match child.stdin.take() {
+                Some(stdin) => stdin,
+                None => return Err(cleanup_spawn(&mut child, label, "stdin")),
+            };
+            match capture_input_thread(stdin, input, error_tx.clone(), label) {
+                Ok(handle) => Some(handle),
+                Err(error) => {
+                    terminate(&mut child);
+                    return Err(error);
+                }
+            }
+        }
+        None => None,
+    };
     let stdout = match child.stdout.take() {
         Some(stdout) => stdout,
-        None => return Err(cleanup_spawn(&mut child, label, "stdout")),
+        None => {
+            let error = cleanup_spawn(&mut child, label, "stdout");
+            let _ = join_input(&mut stdin_thread, label);
+            return Err(error);
+        }
     };
     let stderr = match child.stderr.take() {
         Some(stderr) => stderr,
-        None => return Err(cleanup_spawn(&mut child, label, "stderr")),
+        None => {
+            let error = cleanup_spawn(&mut child, label, "stderr");
+            let _ = join_input(&mut stdin_thread, label);
+            return Err(error);
+        }
     };
-    let (error_tx, error_rx) = mpsc::sync_channel(2);
     let stdout_thread = match capture_thread(
         stdout,
         OutputStream::Stdout,
@@ -489,6 +554,7 @@ pub(crate) fn run_bounded(
         Ok(handle) => handle,
         Err(error) => {
             terminate(&mut child);
+            let _ = join_input(&mut stdin_thread, label);
             return Err(error);
         }
     };
@@ -502,6 +568,7 @@ pub(crate) fn run_bounded(
         Ok(handle) => handle,
         Err(error) => {
             terminate(&mut child);
+            let _ = join_input(&mut stdin_thread, label);
             let _ = stdout_thread.join();
             return Err(error);
         }
@@ -514,17 +581,31 @@ pub(crate) fn run_bounded(
         match error_rx.try_recv() {
             Ok(error) => {
                 terminate(&mut child);
+                let _ = join_input(&mut stdin_thread, label);
                 let _ = stdout_thread.join();
                 let _ = stderr_thread.join();
                 return Err(error);
             }
             Err(TryRecvError::Disconnected | TryRecvError::Empty) => {}
         }
+        if let Some(limit) = memory_bytes {
+            if child_group_resident_bytes(child.id()).is_some_and(|bytes| bytes > limit) {
+                terminate(&mut child);
+                let _ = join_input(&mut stdin_thread, label);
+                let _ = stdout_thread.join();
+                let _ = stderr_thread.join();
+                return Err(ChildError::new(
+                    ChildErrorKind::MemoryTooLarge,
+                    format!("{label} exceeded the {limit}-byte resident-memory limit"),
+                ));
+            }
+        }
         match child.try_wait() {
             Ok(Some(status)) => break status,
             Ok(None) => {}
             Err(error) => {
                 terminate(&mut child);
+                let _ = join_input(&mut stdin_thread, label);
                 let _ = stdout_thread.join();
                 let _ = stderr_thread.join();
                 return Err(ChildError::new(
@@ -535,6 +616,7 @@ pub(crate) fn run_bounded(
         }
         if Instant::now() >= deadline {
             terminate(&mut child);
+            let _ = join_input(&mut stdin_thread, label);
             let _ = stdout_thread.join();
             let _ = stderr_thread.join();
             return Err(ChildError::new(
@@ -545,13 +627,98 @@ pub(crate) fn run_bounded(
         thread::sleep(Duration::from_millis(5));
     };
     kill_process_group(&child);
+    let input = join_input(&mut stdin_thread, label);
     let stdout = join_capture(stdout_thread, label, OutputStream::Stdout);
     let stderr = join_capture(stderr_thread, label, OutputStream::Stderr);
+    input?;
     Ok(BoundedOutput {
         status,
         stdout: stdout?,
         stderr: stderr?,
     })
+}
+
+#[cfg(target_os = "macos")]
+fn child_group_resident_bytes(pid: u32) -> Option<u64> {
+    const MAX_GROUP_PROCESSES: usize = 64;
+
+    let mut pids = [0 as libc::pid_t; MAX_GROUP_PROCESSES];
+    let count = unsafe {
+        libc::proc_listpgrppids(
+            pid as libc::pid_t,
+            pids.as_mut_ptr().cast(),
+            std::mem::size_of_val(&pids) as libc::c_int,
+        )
+    };
+    if count < 0 || count as usize >= pids.len() {
+        return Some(u64::MAX);
+    }
+    let mut total = 0_u64;
+    for process in pids.into_iter().take(count as usize).filter(|pid| *pid > 0) {
+        total = total.saturating_add(process_resident_bytes(process).unwrap_or_default());
+    }
+    Some(total)
+}
+
+#[cfg(target_os = "macos")]
+fn process_resident_bytes(pid: libc::pid_t) -> Option<u64> {
+    let mut usage: libc::rusage_info_v0 = unsafe { std::mem::zeroed() };
+    let result = unsafe {
+        libc::proc_pid_rusage(
+            pid,
+            libc::RUSAGE_INFO_V0,
+            &mut usage as *mut _ as *mut libc::rusage_info_t,
+        )
+    };
+    (result == 0).then_some(usage.ri_phys_footprint.max(usage.ri_resident_size))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn child_group_resident_bytes(_pid: u32) -> Option<u64> {
+    None
+}
+
+fn capture_input_thread(
+    mut stdin: std::process::ChildStdin,
+    input: Vec<u8>,
+    errors: SyncSender<ChildError>,
+    label: &str,
+) -> Result<JoinHandle<Result<(), ChildError>>, ChildError> {
+    let writer_label = label.to_string();
+    let spawn_label = writer_label.clone();
+    thread::Builder::new()
+        .name("sema-child-stdin".into())
+        .spawn(move || {
+            stdin
+                .write_all(&input)
+                .and_then(|()| stdin.flush())
+                .map_err(|error| {
+                    let failure = ChildError::new(
+                        ChildErrorKind::Io,
+                        format!("write {writer_label} stdin: {error}"),
+                    );
+                    let _ = errors.try_send(failure.clone());
+                    failure
+                })
+        })
+        .map_err(|error| {
+            ChildError::new(
+                ChildErrorKind::Spawn,
+                format!("spawn {spawn_label} stdin writer: {error}"),
+            )
+        })
+}
+
+fn join_input(
+    handle: &mut Option<JoinHandle<Result<(), ChildError>>>,
+    label: &str,
+) -> Result<(), ChildError> {
+    match handle.take() {
+        Some(handle) => handle.join().map_err(|_| {
+            ChildError::new(ChildErrorKind::Io, format!("{label} stdin writer panicked"))
+        })?,
+        None => Ok(()),
+    }
 }
 
 fn read_bounded_line(reader: &mut impl BufRead, limit: usize) -> Result<String, ChildError> {
@@ -889,6 +1056,82 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(error.kind, ChildErrorKind::Timeout);
+    }
+
+    #[test]
+    fn one_shot_input_is_written_and_closed() {
+        if !python_present() {
+            return;
+        }
+        let input = vec![b'x'; 1024 * 1024];
+        let mut command = Command::new("python3");
+        command
+            .arg("-c")
+            .arg("import sys; print(len(sys.stdin.buffer.read()))");
+        let output = run_bounded_inner(
+            &mut command,
+            "test-input",
+            CommandLimits {
+                stdout_bytes: 1024,
+                stderr_bytes: 1024,
+                timeout: Duration::from_secs(2),
+            },
+            Some(input),
+            true,
+            None,
+        )
+        .unwrap();
+        assert!(output.status.success());
+        assert_eq!(output.stdout, b"1048576\n");
+    }
+
+    #[test]
+    fn blocked_one_shot_stdin_is_covered_by_deadline() {
+        if !python_present() {
+            return;
+        }
+        let mut command = Command::new("python3");
+        command.arg("-c").arg("import time; time.sleep(5)");
+        let error = run_bounded_inner(
+            &mut command,
+            "test-blocked-input",
+            CommandLimits {
+                stdout_bytes: 1024,
+                stderr_bytes: 1024,
+                timeout: Duration::from_millis(50),
+            },
+            Some(vec![b'x'; 2 * 1024 * 1024]),
+            true,
+            None,
+        )
+        .unwrap_err();
+        assert_eq!(error.kind, ChildErrorKind::Timeout);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn one_shot_memory_limit_covers_process_group() {
+        if !python_present() {
+            return;
+        }
+        let mut command = Command::new("python3");
+        command.arg("-c").arg(
+            "import subprocess,time; subprocess.Popen(['python3','-c','import time; x=bytearray(128*1024*1024); time.sleep(5)']); time.sleep(5)",
+        );
+        let error = run_bounded_inner(
+            &mut command,
+            "test-memory",
+            CommandLimits {
+                stdout_bytes: 1024,
+                stderr_bytes: 1024,
+                timeout: Duration::from_secs(2),
+            },
+            None,
+            true,
+            Some(64 * 1024 * 1024),
+        )
+        .unwrap_err();
+        assert_eq!(error.kind, ChildErrorKind::MemoryTooLarge);
     }
 
     #[cfg(unix)]

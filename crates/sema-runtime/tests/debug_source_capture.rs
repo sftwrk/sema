@@ -37,6 +37,15 @@ def main() -> None !{code.patch}:
         code.hotpatch(\"def greeting(tag: str) -> str:\\n    return \\\"v2\\\"\")
 ";
 
+const PATCHED_CHECK_MAIN: &str = "\
+def target() -> int !{}:
+    return 1
+def main() -> None !{code.patch}:
+    if target() == 1:
+        code.hotpatch(\"def target() -> int:\\n    check 2 + 2 == 4\\n    return 2\")
+    target()
+";
+
 fn project(label: &str, config: Option<&str>, main: &str) -> PathBuf {
     let unique = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
@@ -54,6 +63,18 @@ fn project(label: &str, config: Option<&str>, main: &str) -> PathBuf {
 fn run(root: &Path) -> PathBuf {
     let outcome = sema_runtime::run_project(root).expect("run");
     outcome.journal_path.parent().unwrap().to_path_buf()
+}
+
+fn increment_json_integer(text: &str, marker: &str) -> String {
+    let start = text.find(marker).expect("completion field") + marker.len();
+    let end = start
+        + text[start..]
+            .find(|character: char| !character.is_ascii_digit())
+            .expect("completion field delimiter");
+    let incremented = text[start..end].parse::<u64>().unwrap() + 1;
+    let mut changed = text.to_string();
+    changed.replace_range(start..end, &incremented.to_string());
+    changed
 }
 
 /// Relative paths of every file under one run directory.
@@ -107,13 +128,21 @@ fn capture_off_default_and_explicit_false_produce_identical_artifact_trees() {
     // parity must hold everywhere except run id, wall clock, and hash chain.
     let root = project("off", None, DETERMINISTIC_MAIN);
     let default_run = run(&root);
-    fs::write(root.join("sema.toml"), "[journal]\nsource_capture = false\n").unwrap();
+    fs::write(
+        root.join("sema.toml"),
+        "[journal]\nsource_capture = false\n",
+    )
+    .unwrap();
     let disabled_run = run(&root);
     let default_tree = tree(&default_run);
     assert_eq!(default_tree, tree(&disabled_run), "no capture-shaped drift");
     assert_eq!(
         default_tree,
-        BTreeSet::from(["journal.jsonl".to_string(), "manifest.json".to_string()]),
+        BTreeSet::from([
+            "completion.json".to_string(),
+            "journal.jsonl".to_string(),
+            "manifest.json".to_string(),
+        ]),
         "zero source artifacts when capture is off"
     );
     for file in ["journal.jsonl", "manifest.json"] {
@@ -129,6 +158,11 @@ fn capture_off_default_and_explicit_false_produce_identical_artifact_trees() {
             masked_volatile(&fs::read_to_string(disabled_run.join(file)).unwrap()),
             "{file} byte parity (default vs explicit false)"
         );
+    }
+    for run in [&default_run, &disabled_run] {
+        let completion = fs::read_to_string(run.join("completion.json")).unwrap();
+        assert!(completion.contains("\"schema\":\"sema.run-completion/v1\""));
+        assert!(!completion.contains("source") && !completion.contains("capture"));
     }
 }
 
@@ -151,6 +185,70 @@ fn index_entries(index: &str) -> Vec<(String, String, String, String)> {
             )
         })
         .collect()
+}
+
+fn json_string_field(line: &str, name: &str) -> Option<String> {
+    let marker = format!("\"{name}\":\"");
+    let start = line.find(&marker)? + marker.len();
+    let end = line[start..].find('"')? + start;
+    Some(line[start..end].to_string())
+}
+
+fn assert_check_events_link_to_pinned_expressions(run_dir: &Path) {
+    let index = fs::read_to_string(run_dir.join("sources/index.json")).unwrap();
+    let main_source_id = index_entries(&index)
+        .into_iter()
+        .find(|(_, module, _, _)| module == "main")
+        .map(|(source_id, _, _, _)| source_id)
+        .expect("main source");
+    let journal = fs::read_to_string(run_dir.join("journal.jsonl")).unwrap();
+    let linked = journal
+        .lines()
+        .filter(|line| {
+            ["check", "check.failed", "semantics"]
+                .iter()
+                .any(|kind| line.contains(&format!("\"kind\":\"{kind}\"")))
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        linked.len(),
+        4,
+        "ordinary check, semantic check/failure, and standalone semantics"
+    );
+    for event in &linked {
+        let source_id = json_string_field(event, "source_id").expect("paired source id");
+        let node_id = json_string_field(event, "node_id").expect("paired AST node id");
+        assert_eq!(source_id, main_source_id);
+        let source_marker = format!("{{\"source_id\":\"{source_id}\"");
+        let source_start = index.find(&source_marker).expect("source entry");
+        let source_tail = &index[source_start..];
+        let source_end = source_tail[1..]
+            .find("{\"source_id\":")
+            .map_or(source_tail.len(), |offset| offset + 1);
+        let source_entry = &source_tail[..source_end];
+        let node_marker = format!("\"node_id\":\"{node_id}\"");
+        let node_start = source_entry
+            .find(&node_marker)
+            .expect("node in linked source");
+        let node = &source_entry[node_start..];
+        let node_end = node.find('}').expect("node object");
+        assert!(
+            node[..node_end].contains("\"kind\":\"expression\""),
+            "check linked a non-expression node: {node_id}"
+        );
+    }
+    let failed = linked
+        .iter()
+        .find(|event| event.contains("\"kind\":\"check.failed\""))
+        .expect("failed semantic check");
+    let failed_node = json_string_field(failed, "node_id").unwrap();
+    assert!(linked.iter().any(|event| {
+        event.contains("\"kind\":\"check\"")
+            && json_string_field(event, "node_id").as_deref() == Some(failed_node.as_str())
+    }));
+    assert!(linked
+        .iter()
+        .any(|event| event.contains("\"kind\":\"semantics\"")));
 }
 
 /// Content digest and source id are recomputable from the pinned bytes alone.
@@ -202,12 +300,74 @@ fn opt_in_capture_records_stdlib_lineage_with_recomputable_identities() {
     }
     assert!(saw.0 && saw.1, "both file and stdlib origins recorded");
     let manifest = fs::read_to_string(run_dir.join("manifest.json")).unwrap();
-    assert!(manifest.contains("\"schema\":\"sema.source-snapshot/v2\""));
+    assert!(manifest.contains("\"schema\":\"sema.source-snapshot/v4\""));
+    assert!(manifest.contains("\"schema\":\"sema.execution-provenance/v4\""));
+    assert!(manifest.contains("\"build_source_domain\":\"sema.parser-ast-index-build-source/v1\""));
+    assert!(manifest.contains("\"build_source_sha256\":\""));
+    assert!(manifest.contains("\"declaration_ast\":"));
+    assert!(index.contains("\"declaration_ast_sha256\":"));
+    assert!(index.contains("\"node_id\":\"node-"));
 
     // The validated read path accepts the pinned run end to end.
     let digest = sema_runtime::run_evidence_digest(&run_dir).unwrap();
     assert!(digest.source_set_digest.is_some());
     assert!(digest.event_count >= 2, "run.start .. run.end");
+}
+
+#[test]
+fn captured_check_events_link_real_tree_and_vm_runs_to_exact_ast_nodes() {
+    let _guard = env_lock();
+    let source = "def main() -> None !{}:\n    check 1 + 1 == 2\n    check semantics(\"false\", threshold=2.0)\n    semantics(\"standalone\", threshold=0.0)\n";
+    for (label, vm) in [("linked-check-tree", "0"), ("linked-check-vm", "1")] {
+        let root = project(
+            label,
+            Some("[journal]\nsource_capture = true\n[engine]\ndeterministic = true\n"),
+            source,
+        );
+        std::env::set_var("SEMA_VM", vm);
+        let run_dir = run(&root);
+        std::env::remove_var("SEMA_VM");
+        assert_check_events_link_to_pinned_expressions(&run_dir);
+    }
+}
+
+#[test]
+fn mutable_healing_modes_never_link_patched_checks_to_base_source_spans() {
+    let _guard = env_lock();
+    for (label, mode, runs) in [
+        ("linked-check-live", "live", 1),
+        ("linked-check-persistent", "persistent", 2),
+    ] {
+        let root = project(
+            label,
+            Some(&format!(
+                "[heal]\napply = \"{mode}\"\n[journal]\nsource_capture = true\n"
+            )),
+            PATCHED_CHECK_MAIN,
+        );
+        let mut run_dir = run(&root);
+        for _ in 1..runs {
+            run_dir = run(&root);
+        }
+        let journal = fs::read_to_string(run_dir.join("journal.jsonl")).unwrap();
+        let checks = journal
+            .lines()
+            .filter(|line| line.contains("\"kind\":\"check\""))
+            .collect::<Vec<_>>();
+        let expected_checks = if mode == "persistent" { 2 } else { 1 };
+        assert_eq!(checks.len(), expected_checks, "{mode} patched check count");
+        assert!(
+            checks
+                .iter()
+                .all(|event| !event.contains("\"source_id\"") && !event.contains("\"node_id\"")),
+            "{mode} patch was falsely linked to the base source: {checks:?}"
+        );
+        if mode == "persistent" {
+            assert!(fs::read_to_string(run_dir.join("sources/index.json"))
+                .unwrap()
+                .contains("\"origin\":\"patch:"));
+        }
+    }
 }
 
 #[test]
@@ -251,7 +411,10 @@ fn opt_in_capture_pins_applied_patch_overlays_with_recomputable_identities() {
         "overlay label: {module_id}"
     );
     let overlay = fs::read_to_string(run_dir.join(format!("sources/{source_id}.sema"))).unwrap();
-    assert!(overlay.contains("\"v2\""), "pinned overlay is the patched body");
+    assert!(
+        overlay.contains("\"v2\""),
+        "pinned overlay is the patched body"
+    );
     // Provenance pins the replayed patch lineage and validation accepts it.
     let manifest = fs::read_to_string(run_dir.join("manifest.json")).unwrap();
     assert!(manifest.contains("\"patch_ids\":[\"p0001-"), "{manifest}");
@@ -322,7 +485,9 @@ fn env_opt_in_enables_capture_and_bad_values_fail_closed() {
     // Unsupported values are loud errors, never a silent no-op.
     let bad = project("env-bad", None, DETERMINISTIC_MAIN);
     std::env::set_var("SEMA_DEBUG_SOURCE", "yes");
-    let error = sema_runtime::run_project(&bad).err().expect("bad env value");
+    let error = sema_runtime::run_project(&bad)
+        .err()
+        .expect("bad env value");
     std::env::remove_var("SEMA_DEBUG_SOURCE");
     assert!(error.contains("SEMA_DEBUG_SOURCE"), "{error}");
 
@@ -445,7 +610,8 @@ fn tampering_with_pinned_bytes_is_a_typed_validation_failure() {
         .flatten()
         .map(|entry| entry.path())
         .find(|path| {
-            path.extension().is_some_and(|extension| extension == "sema")
+            path.extension()
+                .is_some_and(|extension| extension == "sema")
                 && fs::read_to_string(path)
                     .is_ok_and(|content| content.contains("check 1 + 1 == 2"))
         })
@@ -515,4 +681,94 @@ fn replay_digests_match_across_reruns_and_diverge_on_source_change() {
         comparison.baseline.source_set_digest, comparison.replay.source_set_digest,
         "content-derived source set diverges"
     );
+}
+
+#[test]
+fn single_pass_replay_rejects_tamper_truncation_and_completion_pin_mismatches() {
+    let _guard = env_lock();
+    let root = project("replay-single-pass", None, DETERMINISTIC_MAIN);
+
+    let tampered_run = run(&root);
+    let journal_path = tampered_run.join("journal.jsonl");
+    let mut journal = fs::read(&journal_path).unwrap();
+    let marker = b"\"kind\":\"";
+    let first = journal
+        .windows(marker.len())
+        .position(|window| window == marker)
+        .unwrap();
+    let second = first
+        + marker.len()
+        + journal[first + marker.len()..]
+            .windows(marker.len())
+            .position(|window| window == marker)
+            .unwrap();
+    journal[second + marker.len()] ^= 1;
+    fs::write(&journal_path, journal).unwrap();
+    let error = sema_runtime::run_evidence_digest(&tampered_run).unwrap_err();
+    assert!(error.contains("journal.chain_hash_mismatch"), "{error}");
+
+    let truncated_run = run(&root);
+    let journal_path = truncated_run.join("journal.jsonl");
+    let mut journal = fs::read(&journal_path).unwrap();
+    journal.pop().unwrap();
+    fs::write(&journal_path, journal).unwrap();
+    let error = sema_runtime::run_evidence_digest(&truncated_run).unwrap_err();
+    assert!(error.contains("journal.completed_file_changed"), "{error}");
+
+    let count_run = run(&root);
+    let completion_path = count_run.join("completion.json");
+    let completion = fs::read_to_string(&completion_path).unwrap();
+    fs::write(
+        &completion_path,
+        increment_json_integer(&completion, "\"events\":"),
+    )
+    .unwrap();
+    let error = sema_runtime::run_evidence_digest(&count_run).unwrap_err();
+    assert!(error.contains("journal.completed_file_changed"), "{error}");
+
+    let bytes_run = run(&root);
+    let completion_path = bytes_run.join("completion.json");
+    let completion = fs::read_to_string(&completion_path).unwrap();
+    fs::write(
+        &completion_path,
+        increment_json_integer(
+            &completion,
+            "\"journal\":{\"path\":\"journal.jsonl\",\"bytes\":",
+        ),
+    )
+    .unwrap();
+    let error = sema_runtime::run_evidence_digest(&bytes_run).unwrap_err();
+    assert!(error.contains("journal.completed_file_changed"), "{error}");
+
+    for (label, needle, replacement) in [
+        ("root", "{\"schema\":", "{\"unexpected\":true,\"schema\":"),
+        (
+            "manifest",
+            "\"manifest\":{\"path\":",
+            "\"manifest\":{\"unexpected\":true,\"path\":",
+        ),
+        (
+            "journal",
+            "\"journal\":{\"path\":",
+            "\"journal\":{\"unexpected\":true,\"path\":",
+        ),
+    ] {
+        let run_dir = run(&root);
+        let completion_path = run_dir.join("completion.json");
+        let completion = fs::read_to_string(&completion_path).unwrap();
+        assert!(
+            completion.contains(needle),
+            "missing {label} fixture marker"
+        );
+        fs::write(
+            &completion_path,
+            completion.replacen(needle, replacement, 1),
+        )
+        .unwrap();
+        let error = sema_runtime::run_evidence_digest(&run_dir).unwrap_err();
+        assert!(
+            error.contains("missing or unexpected fields"),
+            "{label}: {error}"
+        );
+    }
 }

@@ -1,9 +1,45 @@
-# DentateM6 — Dentate OS-simulator M6 materializer parity (continuation lane, budget wrap-up)
+# DentateM6 — Dentate OS-simulator M6 materializer parity (complete)
 
-Lane stopped by budget directive at ~95%. Research + oracle verification complete; Sema port and
-Rust parity extension NOT started. This report is the complete successor briefing.
+The bounded 96-episode M6 materializer is implemented in Sema and exact-parity verified against one
+batched execution of the real pinned Dentate materializer. Both Sema backends produce byte-identical
+JSON strings; the Rust gate then performs a full structural comparison after removing only the
+oracle-only `python` metadata field.
 
 Pinned dentate SHA: `2084188481321255ba417ddb1852a961f5342760` (`git -C dentate rev-parse HEAD`).
+
+## Final verification (2026-07-11)
+
+| backend | episodes | solve | recovery | negative | measured wall time |
+|---|---:|---:|---:|---:|---:|
+| Sema tree interpreter | 96/96 exact | 32 | 32 | 32 | 212.605666 ms |
+| Sema bytecode VM | 96/96 exact | 32 | 32 | 32 | 143.627833 ms |
+| pinned Dentate Python oracle | 96 | 32 | 32 | 32 | ~2.05 s standalone; one invocation/test |
+
+The exact comparison covers every episode field: entropy, initial/final digests, planned commands,
+stdout/stderr, exits, prompt, frame ordering, cumulative diffs, file counts, timestamps, safety
+classification, checker details, ChatML turns, answers, rewards, and solved flags. It also covers the
+logical-clock probe and all 20 risk probes. There is no numeric normalization and no optional skip.
+
+Digest anchors:
+
+- `office-0`: initial `648379058904026169`, solve-final `2152469218083486973`.
+- clock probe: initial/final `7722380073540615050` (unchanged), timestamp `1767225601`.
+
+Focused gates:
+
+- `cargo test -q -p sema-runtime --test os_simulator_parity -- --nocapture`: **2/2 passed**,
+  including the pre-existing six-state fixture.
+- `sema check examples/dentate-os-simulator`: **no problems found**.
+- `SEMA_STRICT=1 sema run examples/dentate-os-simulator`: **completed**.
+- `sema assure examples/dentate-os-simulator --grade silver`: **PASS**, tests **2/2**.
+- The owned Rust test file is `rustfmt`-clean. Workspace-wide `cargo fmt --all -- --check` remains
+  red only on unrelated concurrent `sema-math` files; this lane did not modify them.
+
+Implementation boundary: this is the deliberately bounded M6 materializer corpus, not a new general
+interactive shell API. Dentate's string-seeded entropy and canonical VFS digest outcomes are explicit
+pinned fixture tables; Sema constructs the scenario data, command observations, diffs, safety/checker
+semantics, trajectories, and all three modes. Upstream SHA drift fails in the real oracle, while any
+fixture or semantic drift fails at the first structural JSON path in the Rust test.
 
 ## DONE (with evidence)
 
@@ -25,7 +61,7 @@ Pinned dentate SHA: `2084188481321255ba417ddb1852a961f5342760` (`git -C dentate 
 3. **Full semantics research of `dentate/dentate/os_sim/`** (read-only) and of the Sema runtime surface
    needed for the port — every finding a successor needs is in NEXT-ACTIONS §Semantics.
 
-## IN-TREE-BUT-UNVERIFIED
+## Historical pre-implementation state (now completed)
 
 - `sema/examples/dentate-os-simulator/sema.toml` — package `dentate_os_simulator`, edition 2026,
   `[assurance] default = "silver"`. Fine as-is; `sema check` never run against it (no src/ yet).
@@ -36,7 +72,7 @@ Pinned dentate SHA: `2084188481321255ba417ddb1852a961f5342760` (`git -C dentate 
 - NOT in tree: `sema/examples/dentate-os-simulator/src/main.sema` (the port) and the DentateM6 section
   of the parity test. Nothing half-written was left behind.
 
-## NEXT-ACTIONS (ordered, for the successor)
+## Historical implementation brief (completed)
 
 ### 1. Write `sema/examples/dentate-os-simulator/src/main.sema`
 
@@ -177,10 +213,14 @@ Update this file: matrix table (96/96 per backend + wall times), CLI gate result
 (e.g. office-0 initial `648379058904026169`, final `2152469218083486973`; clock probe digest
 `7722380073540615050` unchanged initial==final), and the terse JSON yield.
 
-## Acceptance left
+## Acceptance
 
-- [ ] `cargo test -q -p sema-runtime --test os_simulator_parity` green (96 episodes, tree AND VM, wall time recorded)
-- [ ] example `sema check` + `SEMA_STRICT=1 run` + silver `assure` green
+- [x] `cargo test -q -p sema-runtime --test os_simulator_parity` green (96 episodes, tree AND VM, wall time recorded)
+- [x] example `sema check` + `SEMA_STRICT=1 run` + silver `assure` green
 - [x] oracle: ONE batched invocation, real dentate materializer, pinned SHA `2084188…2760`
 - [x] logical clock documented (BASE = clock.now() = 1767225600; no wall reads in sim path)
-- [ ] final matrix table in this report
+- [x] final matrix table in this report
+
+```json
+{"lane":"DentateM6","status":"complete","episodes":96,"tree":"exact","vm":"exact","oracle_invocations":1,"strict":true,"assure":"silver"}
+```

@@ -32,13 +32,8 @@ impl LocalOcr {
         let eos = dec_cfg.eos_token_id;
         let decoder_start = dec_cfg.decoder_start_token_id;
 
-        // TrOCR's decoder uses the RoBERTa tokenizer (vocab 50265). Model repos
-        // (e.g. microsoft/trocr-base-printed) often omit tokenizer.json, so fall
-        // back to roberta-base, which publishes a compatible one.
-        let tok_path = crate::hf_file(repo_id, "tokenizer.json")
-            .or_else(|_| crate::hf_file("roberta-base", "tokenizer.json"))?;
-        let tokenizer =
-            Tokenizer::from_file(tok_path).map_err(|e| anyhow::anyhow!("tokenizer: {e}"))?;
+        let tokenizer = Tokenizer::from_file(crate::hf_file(repo_id, "tokenizer.json")?)
+            .map_err(|e| anyhow::anyhow!("tokenizer: {e}"))?;
 
         let weights = crate::hf_file(repo_id, "model.safetensors").context("model.safetensors")?;
         let vb = unsafe { VarBuilder::from_mmaped_safetensors(&[weights], DType::F32, &device)? };
@@ -87,6 +82,7 @@ impl LocalOcr {
 
 /// Load an image as a TrOCR-normalized [3, 384, 384] tensor (resize + mean/std 0.5).
 fn load_image_384(path: &str, device: &Device) -> Result<Tensor> {
+    crate::validate_image_dimensions(path)?;
     let img = image::ImageReader::open(path)
         .with_context(|| format!("open image {path}"))?
         .decode()?

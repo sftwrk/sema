@@ -61,6 +61,15 @@ whole-project pass (a function typed in one module is checked at its call sites 
 grown incrementally toward full local inference — the linter a type system would give you,
 today, with zero false positives on the example corpus.
 
+**Runtime call boundary.** An ordinary `def` binds positional arguments, keyword arguments,
+defaults, `*args`, and `**kwargs` before executing its body. Supported concrete annotations
+are checked at entry and return (including lossless `int` to `f64` widening), while erased
+generic and function annotations remain governed by their documented static semantics. A
+missing name, unknown method or namespace member, non-callable value, arity mismatch, invalid
+annotation, effect-row violation, or contract failure terminates with a typed error; none is
+converted to a stub, `None`, or a no-op. Selecting the bytecode VM preserves the tree-walker's
+value, error kind/message, source span, and call-frame trace for these boundaries.
+
 **Conditional expression.** `then if cond else else_` is an expression (only the taken
 branch is evaluated). It sits below every binary operator and above `lambda`/`=>` in
 precedence, and its `else` branch is right-associative so it chains: `a if p else b if q

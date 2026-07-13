@@ -16,10 +16,10 @@
 //! The caller's `require`/`ensure`/`check` then validate the crossing exactly as
 //! before — the boundary is real, and still governed.
 //!
-//! Fallback is explicit, never silent (§5.40): if the foreign toolchain binary is
-//! absent the crossing is journaled as `bridge.unavailable` and, outside
-//! `SEMA_STRICT`, degrades to the synthesized result; a foreign runtime that
-//! launches and then *fails* propagates its error.
+//! Failure is explicit (§5.40): an absent or unsupported foreign toolchain is
+//! journaled as `bridge.unavailable` and rejected by the fail-closed native
+//! dispatcher. Foreign results are never synthesized. A runtime that launches
+//! and then fails propagates its original typed error.
 
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -31,14 +31,44 @@ use sema_core::span::Span;
 use crate::dict::DictVal;
 use crate::errors::ExecResult;
 use crate::interp::{type_last_name, Ctx, Interp};
-use crate::value::Value;
+use crate::value::{TensorData, TensorVal, Value};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum LiveBridgeFamily {
+    Python,
+    JavaScript,
+    C,
+}
+
+pub(crate) fn live_bridge_family(mode: &str) -> Option<LiveBridgeFamily> {
+    match mode {
+        "python.inline" | "python.isolated" => Some(LiveBridgeFamily::Python),
+        "js.component" => Some(LiveBridgeFamily::JavaScript),
+        "c.abi" => Some(LiveBridgeFamily::C),
+        _ => None,
+    }
+}
+
+impl LiveBridgeFamily {
+    pub(crate) fn effect_scope(self) -> &'static str {
+        match self {
+            Self::Python => "python",
+            Self::JavaScript => "js",
+            Self::C => "c",
+        }
+    }
+}
 
 /// What a bridge-exposed def needs to reach its real foreign implementation.
 pub(crate) struct BridgeTarget {
     /// e.g. `python.inline`, `python.isolated`, `js.component`, `c.abi`.
     pub mode: String,
-    /// `from "path"` — a source file relative to the project root.
-    pub from: Option<String>,
+    /// Exact live backend family; unsupported or spoofed modes never dispatch.
+    pub family: Option<LiveBridgeFamily>,
+    /// Immutable source captured while the module was registered.
+    pub source: Option<crate::bridge_source::BridgeSourceSnapshot>,
+    /// Exact native compiler admitted before a C source prepare phase.
+    pub compiler: Option<crate::cabi::CCompilerIdentity>,
     /// Inline `begin <lang> … end <lang>` source, if present.
     pub inline: Option<(String, String)>,
     /// `link "path" [sha256="…"]` for the C ABI.
@@ -49,12 +79,161 @@ pub(crate) struct BridgeTarget {
     pub cache_id: String,
 }
 
+impl BridgeTarget {
+    pub(crate) fn effect_scope(&self, name: &str) -> Option<String> {
+        let family = self.family?.effect_scope();
+        Some(format!(
+            "{family}:v1:bridge={}:member={}",
+            crate::bridge_source::percent_encode_resource(&self.cache_id),
+            crate::bridge_source::percent_encode_resource(name)
+        ))
+    }
+
+    pub(crate) fn approval_resource(&self, name: &str, def: &FnDef) -> Result<String, String> {
+        let phase = (self.family == Some(LiveBridgeFamily::C)).then(|| {
+            if self
+                .source
+                .as_ref()
+                .is_some_and(|source| source.kind == "c-source")
+            {
+                "prepare"
+            } else {
+                "execute"
+            }
+        });
+        self.approval_resource_for_phase(name, def, phase)
+    }
+
+    pub(crate) fn requires_c_compiler(&self) -> bool {
+        self.family == Some(LiveBridgeFamily::C)
+            && self
+                .source
+                .as_ref()
+                .is_some_and(|source| source.kind == "c-source")
+    }
+
+    pub(crate) fn c_discovery_resource(&self, name: &str, def: &FnDef) -> Result<String, String> {
+        self.approval_resource_for_phase(name, def, Some("discover"))
+    }
+
+    pub(crate) fn c_execution_resource(
+        &self,
+        name: &str,
+        def: &FnDef,
+        translation_sha256: &str,
+        artifact_sha256: &str,
+    ) -> Result<String, String> {
+        let mut resource = self.approval_resource_for_phase(name, def, Some("execute"))?;
+        resource.push_str(&format!(
+            ":translation_sha256={translation_sha256}:artifact_sha256={artifact_sha256}"
+        ));
+        Ok(resource)
+    }
+
+    fn approval_resource_for_phase(
+        &self,
+        name: &str,
+        def: &FnDef,
+        phase: Option<&str>,
+    ) -> Result<String, String> {
+        let encode = crate::bridge_source::percent_encode_resource;
+        let mut resource = format!(
+            "bridge:v1:mode={}:id={}:fn={}",
+            encode(&self.mode),
+            encode(&self.cache_id),
+            encode(name)
+        );
+        if let Some(source) = &self.source {
+            resource.push_str(&format!(
+                ":kind={}:path={}:sha256={}",
+                source.kind,
+                encode(&source.logical_path),
+                source.sha256
+            ));
+        } else if let Some((path, digest)) = &self.link {
+            resource.push_str(&format!(
+                ":kind=c-prebuilt:path={}:sha256={}",
+                encode(path),
+                digest.as_deref().unwrap_or("missing")
+            ));
+        } else {
+            resource.push_str(":kind=none");
+        }
+        if self.family == Some(LiveBridgeFamily::C) {
+            let symbol = self.symbol.as_deref().unwrap_or(name);
+            crate::cabi::validate_c_symbol(symbol)?;
+            resource.push_str(&format!(
+                ":symbol={}:abi={}",
+                encode(symbol),
+                encode(&crate::cabi::c_signature_identity(def)?)
+            ));
+            if self.requires_c_compiler() && phase != Some("discover") {
+                let compiler = self.compiler.as_ref().ok_or_else(|| {
+                    "C source bridge requires an approval-bound compiler identity".to_string()
+                })?;
+                resource.push_str(&format!(
+                    ":compiler_path={}:compiler_sha256={}",
+                    encode(&compiler.path),
+                    compiler.sha256
+                ));
+                if let (
+                    Some(linker_path),
+                    Some(linker_sha256),
+                    Some(sysroot_path),
+                    Some(sysroot_settings_sha256),
+                ) = (
+                    compiler.linker_path.as_deref(),
+                    compiler.linker_sha256.as_deref(),
+                    compiler.sysroot_path.as_deref(),
+                    compiler.sysroot_settings_sha256.as_deref(),
+                ) {
+                    resource.push_str(&format!(
+                        ":linker_path={}:linker_sha256={linker_sha256}:sysroot_path={}:sysroot_settings_sha256={sysroot_settings_sha256}",
+                        encode(linker_path),
+                        encode(sysroot_path)
+                    ));
+                }
+                if let Some(manifest_sha256) = compiler.toolchain_manifest_sha256.as_deref() {
+                    resource.push_str(&format!(":toolchain_manifest_sha256={manifest_sha256}"));
+                }
+            }
+        }
+        if let Some(phase) = phase {
+            resource.push_str(&format!(":phase={}", encode(phase)));
+        }
+        Ok(resource)
+    }
+}
+
+pub(crate) fn validate_bridge_call(
+    target: &BridgeTarget,
+    params: &[Value],
+    def: &FnDef,
+) -> Result<(), String> {
+    match target.family {
+        Some(LiveBridgeFamily::Python) => marshal_json_args(params, "Python bridge").map(|_| ()),
+        Some(LiveBridgeFamily::JavaScript) => {
+            marshal_json_args(params, "JavaScript bridge").map(|_| ())
+        }
+        Some(LiveBridgeFamily::C) => crate::cabi::validate_c_call(def, params),
+        None => Ok(()),
+    }
+}
+
 impl Interp {
     /// Locate the bridge exposing `def` (matched by name *and* span so two
     /// bridges exposing the same fn name never collide). Returns None for a plain
-    /// `ported def` (no bridge), letting the caller fall back.
-    pub(crate) fn bridge_target_for(&self, name: &str, span: Span) -> Option<BridgeTarget> {
-        for (bname, info) in &self.bridges {
+    /// `ported def`; the caller reports that no admitted implementation exists.
+    pub(crate) fn bridge_target_for(
+        &self,
+        module: &str,
+        name: &str,
+        span: Span,
+    ) -> Option<BridgeTarget> {
+        for (bridge_key, info) in &self.bridges {
+            if info.module != module {
+                continue;
+            }
             let decl = &info.decl;
             if !bridge_exposes(decl, name, span) {
                 continue;
@@ -68,53 +247,77 @@ impl Interp {
             let symbol = expose_directive_str(decl, name, "symbol").map(|(s, _)| s);
             return Some(BridgeTarget {
                 mode: decl.mode.clone(),
-                from: decl.from.clone(),
+                family: live_bridge_family(&decl.mode),
+                source: info.source.clone(),
+                compiler: None,
                 inline,
                 link,
                 symbol,
-                cache_id: format!("{}::{bname}", info.module),
+                cache_id: bridge_key.clone(),
             });
         }
         None
     }
 
+    /// Reject C execution modes that must fail before any compiler discovery,
+    /// approval preparation, or dynamic loading can occur.
+    pub(crate) fn preflight_bridge_call(
+        &self,
+        ctx: &Ctx,
+        target: &BridgeTarget,
+        span: Span,
+    ) -> ExecResult<()> {
+        if target.family != Some(LiveBridgeFamily::C) {
+            return Ok(());
+        }
+        if self.governed() {
+            return self.err_at(
+                ctx,
+                span,
+                "GovernanceError",
+                "in-process C ABI calls are disabled for governed runs until the native bridge executes in an isolated worker",
+            );
+        }
+        if self.debug_protocol_active() {
+            return self.err_at(
+                ctx,
+                span,
+                "DebugUnsupported",
+                "in-process C ABI calls are disabled under DAP because native stdout cannot be framed safely",
+            );
+        }
+        let source_kind = target
+            .source
+            .as_ref()
+            .map(|source| source.kind)
+            .unwrap_or("missing");
+        if let Err(error) = crate::cabi::require_qualified_c_abi_platform(source_kind) {
+            return self.err_at(ctx, span, "CAbiPlatformError", &error);
+        }
+        Ok(())
+    }
+
     /// Try to run a bridge-exposed def against its real foreign implementation.
-    /// Returns `None` when `name` is not a bridge export (caller falls back to the
-    /// kernel/synthesize path) or when the mode has no live backend yet.
+    /// Returns `None` when `name` is not a bridge export, its mode has no live
+    /// backend, or its toolchain is unavailable. The caller converts every such
+    /// unresolved declaration into a typed failure.
     pub(crate) fn call_bridge(
         &mut self,
         ctx: &Ctx,
+        target: &BridgeTarget,
         name: &str,
         params: &[Value],
         def: &Rc<FnDef>,
     ) -> Option<ExecResult<Value>> {
-        let target = self.bridge_target_for(name, def.span)?;
+        if let Err(error) = self.preflight_bridge_call(ctx, target, def.span) {
+            return Some(Err(error));
+        }
         let ret = def.ret.clone();
         let span = def.span;
-        let outcome = if target.mode.starts_with("python") {
-            self.py_bridge_call(ctx, &target, name, params, span)
-        } else if target.mode.starts_with("js") || target.mode.starts_with("ts") {
-            self.js_bridge_call(ctx, &target, name, params, span)
-        } else if target.mode.starts_with("c") {
-            if self.governed() {
-                BridgeOutcome::Error(self.flow_err(
-                    ctx,
-                    span,
-                    "GovernanceError",
-                    "in-process C ABI calls are disabled for governed runs until the native bridge executes in an isolated worker",
-                ))
-            } else if self.debug_protocol_active() {
-                BridgeOutcome::Error(self.flow_err(
-                    ctx,
-                    span,
-                    "DebugUnsupported",
-                    "in-process C ABI calls are disabled under DAP because native stdout cannot be framed safely",
-                ))
-            } else {
-                self.c_bridge_call(ctx, &target, name, params, def, span)
-            }
-        } else {
-            return None;
+        let outcome = match target.family? {
+            LiveBridgeFamily::Python => self.py_bridge_call(ctx, target, name, params, span),
+            LiveBridgeFamily::JavaScript => self.js_bridge_call(ctx, target, name, params, span),
+            LiveBridgeFamily::C => self.c_bridge_call(ctx, target, name, params, def, span),
         };
         match outcome {
             BridgeOutcome::Value(v) => match ret.as_ref() {
@@ -133,8 +336,8 @@ impl Interp {
                 None => Some(Ok(v)),
             },
             BridgeOutcome::Error(e) => Some(Err(e)),
-            // Toolchain unavailable: recoverable degradation (§5.40) — journaled,
-            // never silent. Strict mode turns it into a hard error.
+            // Toolchain unavailable: journal the exact cause. Strict mode emits
+            // it here; otherwise the fail-closed dispatcher emits BridgeError.
             BridgeOutcome::Unavailable(why) => {
                 self.journal.record(
                     "bridge.unavailable",
@@ -189,6 +392,36 @@ impl Interp {
                 "foreign JSON codec does not yet implement explicit {name} rounding"
             )),
             "QQ" | "Rational" | "rational" => crate::calls::coerce_exact_rational(v),
+            "complex" | "Complex" => match v {
+                Value::Domain(domain) if crate::domains::type_name(&domain) == "complex" => {
+                    Ok(Value::Domain(domain))
+                }
+                other => Err(format!("expected complex, got {}", other.type_name())),
+            },
+            "interval" | "Interval" => match v {
+                Value::Domain(domain) if crate::domains::type_name(&domain) == "interval" => {
+                    Ok(Value::Domain(domain))
+                }
+                other => Err(format!("expected interval, got {}", other.type_name())),
+            },
+            "quaternion" | "Quaternion" => match v {
+                Value::Domain(domain) if crate::domains::type_name(&domain) == "quaternion" => {
+                    Ok(Value::Domain(domain))
+                }
+                other => Err(format!("expected quaternion, got {}", other.type_name())),
+            },
+            "modint" | "ModInt" => match v {
+                Value::Domain(domain) if crate::domains::type_name(&domain) == "modint" => {
+                    Ok(Value::Domain(domain))
+                }
+                other => Err(format!("expected modint, got {}", other.type_name())),
+            },
+            "decimal" | "Decimal" => match v {
+                Value::Domain(domain) if crate::domains::type_name(&domain) == "decimal" => {
+                    Ok(Value::Domain(domain))
+                }
+                other => Err(format!("expected decimal, got {}", other.type_name())),
+            },
             "Tensor" | "tensor" => match v {
                 value @ Value::Tensor(_) => Ok(value),
                 other => crate::tensor::from_value(&other)
@@ -198,11 +431,15 @@ impl Interp {
                 value @ Value::Bool(_) => Ok(value),
                 other => Err(format!("expected bool, got {}", other.type_name())),
             },
+            "Truth" => match v {
+                value @ Value::Truth(_) => Ok(value),
+                other => Err(format!("expected Truth, got {}", other.type_name())),
+            },
             "str" | "String" => match v {
                 value @ Value::Str(_) => Ok(value),
                 other => Err(format!("expected {name}, got {}", other.type_name())),
             },
-            "list" | "List" | "set" | "Set" => {
+            "list" | "List" => {
                 if args.len() > 1 {
                     return Err(format!("{name} expects at most one type argument"));
                 }
@@ -220,11 +457,28 @@ impl Interp {
                         }
                     }
                     Value::Tensor(tensor) => {
-                        let values = tensor_list_values(&tensor.shape, &tensor.data)?;
+                        let values = tensor_list_values(&tensor)?;
                         let (coerced, _) = self.coerce_sequence_values(&values, inner)?;
                         Ok(Value::list(coerced))
                     }
                     other => return Err(format!("expected {name}, got {}", other.type_name())),
+                }
+            }
+            "set" | "Set" | "FiniteSet" => {
+                if args.len() > 1 {
+                    return Err(format!("{name} expects at most one type argument"));
+                }
+                let Value::FiniteSet(original) = v else {
+                    return Err(format!("expected {name}, got {}", v.type_name()));
+                };
+                let (coerced, changed) = self.coerce_sequence_values(
+                    &original.values().cloned().collect::<Vec<_>>(),
+                    args.first(),
+                )?;
+                if changed {
+                    Value::finite_set(coerced).map_err(|error| error.message)
+                } else {
+                    Ok(Value::FiniteSet(original))
                 }
             }
             "dict" | "Dict" | "Map" => {
@@ -271,7 +525,22 @@ impl Interp {
             }
             "Option" => match v {
                 Value::None => Ok(Value::None),
-                inner => self.coerce_to_type(inner, &args[0]),
+                Value::Enum(option) if option.enum_name == "Option" => {
+                    if option.variant != "Some" || option.payload.len() != 1 {
+                        return Err(format!(
+                            "expected Option.Some with exactly one payload or None, got {}",
+                            Value::Enum(option).display()
+                        ));
+                    }
+                    let original = option.payload[0].clone();
+                    let coerced = self.coerce_to_type(original.clone(), &args[0])?;
+                    if same_runtime_representation(&original, &coerced) {
+                        Ok(Value::Enum(option))
+                    } else {
+                        Ok(Value::some(coerced))
+                    }
+                }
+                inner => self.coerce_to_type(inner, &args[0]).map(Value::some),
             },
             _ => {
                 // Enum from its variant name (e.g. TS returns "low" -> RiskLevel.low).
@@ -396,14 +665,18 @@ impl Interp {
     }
 }
 
-fn tensor_list_values(shape: &[usize], data: &[f64]) -> Result<Vec<Value>, String> {
-    if shape.is_empty() {
+fn tensor_list_values(tensor: &TensorVal) -> Result<Vec<Value>, String> {
+    if tensor.shape.is_empty() {
         return Err("expected list, got Tensor scalar".to_string());
     }
-    Ok(tensor_axis_values(shape, data))
+    Ok(match &tensor.data {
+        TensorData::F64(data) => tensor_axis_values_f64(&tensor.shape, data),
+        TensorData::Bool(data) => tensor_axis_values_bool(&tensor.shape, data),
+        TensorData::Complex(data) => tensor_axis_values_complex(&tensor.shape, data),
+    })
 }
 
-fn tensor_axis_values(shape: &[usize], data: &[f64]) -> Vec<Value> {
+fn tensor_axis_values_f64(shape: &[usize], data: &[f64]) -> Vec<Value> {
     if shape.len() == 1 {
         return data.iter().copied().map(Value::Float).collect();
     }
@@ -412,7 +685,38 @@ fn tensor_axis_values(shape: &[usize], data: &[f64]) -> Vec<Value> {
         .map(|index| {
             let start = index * stride;
             let end = start + stride;
-            Value::list(tensor_axis_values(&shape[1..], &data[start..end]))
+            Value::list(tensor_axis_values_f64(&shape[1..], &data[start..end]))
+        })
+        .collect()
+}
+
+fn tensor_axis_values_bool(shape: &[usize], data: &[u8]) -> Vec<Value> {
+    if shape.len() == 1 {
+        return data.iter().map(|value| Value::Bool(*value != 0)).collect();
+    }
+    let stride = shape[1..].iter().product::<usize>();
+    (0..shape[0])
+        .map(|index| {
+            let start = index * stride;
+            let end = start + stride;
+            Value::list(tensor_axis_values_bool(&shape[1..], &data[start..end]))
+        })
+        .collect()
+}
+
+fn tensor_axis_values_complex(shape: &[usize], data: &[sema_math::Complex64]) -> Vec<Value> {
+    if shape.len() == 1 {
+        return data
+            .iter()
+            .map(|value| Value::Domain(Rc::new(crate::domains::DomainVal::Complex(*value))))
+            .collect();
+    }
+    let stride = shape[1..].iter().product::<usize>();
+    (0..shape[0])
+        .map(|index| {
+            let start = index * stride;
+            let end = start + stride;
+            Value::list(tensor_axis_values_complex(&shape[1..], &data[start..end]))
         })
         .collect()
 }
@@ -424,6 +728,7 @@ fn same_runtime_representation(left: &Value, right: &Value) -> bool {
         (Value::Int(left), Value::Int(right)) => left == right,
         (Value::BigInt(left), Value::BigInt(right)) => left == right,
         (Value::Rational(left), Value::Rational(right)) => left == right,
+        (Value::Domain(left), Value::Domain(right)) => Rc::ptr_eq(left, right),
         (Value::Float(left), Value::Float(right)) => left.to_bits() == right.to_bits(),
         (Value::Str(left), Value::Str(right)) => left == right,
         (Value::List(left), Value::List(right)) => Rc::ptr_eq(left, right),
@@ -501,29 +806,25 @@ impl Interp {
         params: &[Value],
         span: Span,
     ) -> BridgeOutcome {
-        // Source: an inline `begin python … end python` block, or a file `from "…"`.
-        let code = if let Some((_lang, text)) = &target.inline {
-            // Inline blocks keep their in-Sema indentation; dedent for `exec`.
-            dedent(text)
-        } else if let Some(rel) = &target.from {
-            match std::fs::read_to_string(self.root.join(rel)) {
-                Ok(s) => s,
-                Err(e) => {
-                    return BridgeOutcome::Error(self.flow_err(
-                        ctx,
-                        span,
-                        "BridgeError",
-                        &format!("cannot read {rel}: {e}"),
-                    ))
-                }
-            }
-        } else {
+        let Some(source) = &target.source else {
             return BridgeOutcome::Error(self.flow_err(
                 ctx,
                 span,
-                "BridgeError",
-                &format!("python bridge {name}: no source (from/inline)"),
+                "BridgeSourceError",
+                &format!("python bridge {name}: no immutable source snapshot"),
             ));
+        };
+        let text = match source.text() {
+            Ok(text) => text,
+            Err(error) => {
+                return BridgeOutcome::Error(self.flow_err(ctx, span, "BridgeSourceError", &error))
+            }
+        };
+        let code = if target.inline.is_some() {
+            // Inline blocks keep their in-Sema indentation; dedent for `exec`.
+            dedent(text)
+        } else {
+            text.to_string()
         };
 
         // Toolchain check first. Ungoverned development may degrade explicitly;
@@ -551,7 +852,7 @@ impl Interp {
                 return BridgeOutcome::Error(f);
             }
         }
-        let encoded_args = match marshal_json_args(params) {
+        let encoded_args = match marshal_json_args(params, "Python bridge") {
             Ok(encoded) => encoded,
             Err(error) => {
                 return BridgeOutcome::Error(self.flow_err(ctx, span, "JsonError", &error))
@@ -564,7 +865,10 @@ impl Interp {
             encoded_args
         );
         match self.py_request(ctx, &req, span) {
-            Ok(v) => BridgeOutcome::Value(v),
+            Ok(value) => {
+                let scope = crate::pybridge::python_bridge_scope(&target.cache_id, name);
+                BridgeOutcome::Value(self.attach_pyobj_scope(value, &scope))
+            }
             Err(f) => BridgeOutcome::Error(f),
         }
     }
@@ -709,6 +1013,99 @@ pub(crate) fn value_to_json(value: &Value) -> Result<String, String> {
     crate::json::try_to_json(value).map_err(|error| error.to_string())
 }
 
-pub(crate) fn marshal_json_args(args: &[Value]) -> Result<String, String> {
-    value_to_json(&Value::list(args.to_vec()))
+pub(crate) fn marshal_json_args(args: &[Value], boundary: &str) -> Result<String, String> {
+    let values = Value::list(args.to_vec());
+    crate::value::reject_domain_boundary(&values, boundary)?;
+    value_to_json(&values)
+}
+
+#[cfg(test)]
+mod approval_resource_tests {
+    use super::*;
+    use sema_core::ast::DeclKind;
+
+    fn function(source: &str) -> FnDef {
+        let module = sema_core::parser::parse(source).unwrap();
+        let DeclKind::Def(definition) = &module.decls[0].kind else {
+            panic!("expected function")
+        };
+        (**definition).clone()
+    }
+
+    fn c_target(symbol: &str) -> BridgeTarget {
+        BridgeTarget {
+            mode: "c.abi".into(),
+            family: Some(LiveBridgeFamily::C),
+            source: None,
+            compiler: None,
+            inline: None,
+            link: Some(("foreign/lib.dylib".into(), Some("0".repeat(64)))),
+            symbol: Some(symbol.into()),
+            cache_id: "main::native".into(),
+        }
+    }
+
+    fn c_source_target() -> BridgeTarget {
+        BridgeTarget {
+            mode: "c.abi".into(),
+            family: Some(LiveBridgeFamily::C),
+            source: Some(crate::bridge_source::BridgeSourceSnapshot {
+                logical_path: "foreign/kernel.c".into(),
+                kind: "c-source",
+                sha256: "1".repeat(64),
+                bytes: Rc::from(&b"double run(double value) { return value; }"[..]),
+            }),
+            compiler: Some(crate::cabi::CCompilerIdentity {
+                path: "/toolchain/cc".into(),
+                sha256: "2".repeat(64),
+                linker_path: Some("/toolchain/ld".into()),
+                linker_sha256: Some("3".repeat(64)),
+                sysroot_path: Some("/toolchain/sdk".into()),
+                sysroot_settings_sha256: Some("4".repeat(64)),
+                toolchain_manifest_sha256: Some("5".repeat(64)),
+            }),
+            inline: None,
+            link: None,
+            symbol: Some("run".into()),
+            cache_id: "main::native".into(),
+        }
+    }
+
+    #[test]
+    fn c_approval_identity_binds_symbol_and_abi() {
+        let unary = function("def run(value: f64) -> f64:\n    pass\n");
+        let binary = function("def run(left: f64, right: f64) -> f64:\n    pass\n");
+        let safe = c_target("safe").approval_resource("run", &unary).unwrap();
+        let danger = c_target("danger").approval_resource("run", &unary).unwrap();
+        let changed_abi = c_target("safe").approval_resource("run", &binary).unwrap();
+        assert_ne!(safe, danger);
+        assert_ne!(safe, changed_abi);
+        assert!(safe.contains(":symbol=safe:abi=F64Scalars%281%29:phase=execute"));
+    }
+
+    #[test]
+    fn c_prepare_approval_binds_compiler_linker_and_sdk_identities() {
+        let unary = function("def run(value: f64) -> f64:\n    pass\n");
+        let resource = c_source_target().approval_resource("run", &unary).unwrap();
+        assert!(resource.contains(":compiler_path=%2Ftoolchain%2Fcc"));
+        assert!(resource.contains(&format!(":compiler_sha256={}", "2".repeat(64))));
+        assert!(resource.contains(":linker_path=%2Ftoolchain%2Fld"));
+        assert!(resource.contains(&format!(":linker_sha256={}", "3".repeat(64))));
+        assert!(resource.contains(":sysroot_path=%2Ftoolchain%2Fsdk"));
+        assert!(resource.contains(&format!(":sysroot_settings_sha256={}", "4".repeat(64))));
+        assert!(resource.contains(&format!(":toolchain_manifest_sha256={}", "5".repeat(64))));
+        assert!(resource.ends_with(":phase=prepare"));
+    }
+
+    #[test]
+    fn c_discovery_approval_precedes_toolchain_identity_reads() {
+        let unary = function("def run(value: f64) -> f64:\n    pass\n");
+        let mut target = c_source_target();
+        target.compiler = None;
+        let resource = target.c_discovery_resource("run", &unary).unwrap();
+        assert!(resource.contains(":sha256="));
+        assert!(resource.contains(":symbol=run:abi=F64Scalars%281%29"));
+        assert!(!resource.contains(":compiler_"));
+        assert!(resource.ends_with(":phase=discover"));
+    }
 }

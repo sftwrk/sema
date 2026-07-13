@@ -127,8 +127,10 @@ impl LaneStats {
                 self.typed_errors += 1;
                 self.max_error_bytes = self.max_error_bytes.max(message.len());
                 if message.is_empty() {
-                    self.failures
-                        .push(format!("{label}: EMPTY error message for {:?}", excerpt(src)));
+                    self.failures.push(format!(
+                        "{label}: EMPTY error message for {:?}",
+                        excerpt(src)
+                    ));
                 } else if message.len() > MAX_ERROR_BYTES {
                     self.failures.push(format!(
                         "{label}: error message of {} bytes exceeds the {MAX_ERROR_BYTES}-byte bound for {:?}",
@@ -565,7 +567,11 @@ fn gen_block(rng: &mut Rng, indent: usize, depth: usize, out: &mut String) {
             }
             1 if depth > 0 => {
                 out.push_str(&pad);
-                out.push_str(&format!("for v{} in range(0, {}):\n", rng.below(8), rng.below(9) + 1));
+                out.push_str(&format!(
+                    "for v{} in range(0, {}):\n",
+                    rng.below(8),
+                    rng.below(9) + 1
+                ));
                 gen_block(rng, indent + 1, depth - 1, out);
             }
             2 if depth > 0 => {
@@ -639,12 +645,7 @@ fn gen_adversarial(rng: &mut Rng, case: usize) -> String {
                     "def main() -> int:\n    return {}\n",
                     vec!["2"; depth].join(" ** ")
                 ),
-                _ => format!(
-                    "x = {}{}{}\n",
-                    "[".repeat(depth),
-                    "1",
-                    "]".repeat(depth)
-                ),
+                _ => format!("x = {}{}{}\n", "[".repeat(depth), "1", "]".repeat(depth)),
             }
         }
         // Long tokens near the lexer ceilings.
@@ -784,10 +785,18 @@ fn indentation_fuzz_never_panics() {
     let mut stats = LaneStats::default();
 
     let fragments = [
-        "if v0:", "else:", "for i in range(0, 3):", "while v0:", "return 1", "v0 = 1",
-        "def g() -> int:", "pass",
+        "if v0:",
+        "else:",
+        "for i in range(0, 3):",
+        "while v0:",
+        "return 1",
+        "v0 = 1",
+        "def g() -> int:",
+        "pass",
     ];
-    let indents = ["", " ", "  ", "    ", "\t", "\t\t", " \t", "\t ", "        "];
+    let indents = [
+        "", " ", "  ", "    ", "\t", "\t\t", " \t", "\t ", "        ",
+    ];
     for case in 0..INDENT_CASES {
         let mut program = String::from("def main() -> int:\n");
         for _ in 0..rng.range(2, 16) {
@@ -817,7 +826,9 @@ fn ceilings_reject_loudly_before_unbounded_work() {
         Ok(_) => stats.failures.push("byte ceiling: 8MiB+1 lexed".into()),
         Err(error) => {
             assert!(
-                error.message.contains(&format!("{SOURCE_BYTE_CEILING}-byte")),
+                error
+                    .message
+                    .contains(&format!("{SOURCE_BYTE_CEILING}-byte")),
                 "byte ceiling error should name the limit: {}",
                 error.message
             );
@@ -837,7 +848,9 @@ fn ceilings_reject_loudly_before_unbounded_work() {
     let storm = "x ".repeat(TOKEN_CEILING + 1);
     checked += 1;
     match lexer::lex(&storm) {
-        Ok(_) => stats.failures.push("token ceiling: 250k+1 tokens lexed".into()),
+        Ok(_) => stats
+            .failures
+            .push("token ceiling: 250k+1 tokens lexed".into()),
         Err(error) => assert!(
             error.message.contains(&format!("{TOKEN_CEILING}-token")),
             "token ceiling error should name the limit: {}",
@@ -856,9 +869,13 @@ fn ceilings_reject_loudly_before_unbounded_work() {
     let over_int = format!("x = {}\n", "9".repeat(INT_DIGIT_CEILING + 1));
     checked += 1;
     match parser::parse(&over_int) {
-        Ok(_) => stats.failures.push("digit ceiling: 4301-digit int parsed".into()),
+        Ok(_) => stats
+            .failures
+            .push("digit ceiling: 4301-digit int parsed".into()),
         Err(error) => assert!(
-            error.message.contains(&format!("{INT_DIGIT_CEILING}-digit")),
+            error
+                .message
+                .contains(&format!("{INT_DIGIT_CEILING}-digit")),
             "digit ceiling error should name the limit: {}",
             error.message
         ),
@@ -873,7 +890,10 @@ fn ceilings_reject_loudly_before_unbounded_work() {
         ")".repeat(16)
     );
     checked += 1;
-    assert!(parser::parse(&shallow).is_ok(), "16-deep nesting must parse");
+    assert!(
+        parser::parse(&shallow).is_ok(),
+        "16-deep nesting must parse"
+    );
     let deep = format!("def main() -> int:\n    return {}1\n", "-".repeat(300));
     checked += 1;
     match parser::parse(&deep) {

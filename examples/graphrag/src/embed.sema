@@ -56,3 +56,20 @@ def project(v, proj_t, kdim: int, dim: int) !{}:
 
 def round6(x: f64) -> f64 !{}:
     return round(x * 1000000.0) / 1000000.0
+
+test "embedding normalization and projection agree across native and reference paths":
+    ensure l2norm([0.0, 0.0]) == [0.0, 0.0]
+    normalized = l2norm([3.0, 4.0])
+    ensure abs(normalized[0] - 0.6) < 0.000000001
+    ensure abs(normalized[1] - 0.8) < 0.000000001
+    embedded = embed("alpha alpha beta", 8)
+    ensure len(embedded) == 8
+    ensure abs(dot(embedded, embedded) - 1.0) < 0.000000001
+    projection = build_proj(2, 3)
+    reference = project_loop([1.0, 2.0, 3.0], projection, 2, 3)
+    native = project([1.0, 2.0, 3.0], tensor(projection), 2, 3)
+    ensure len(projection) == 2 and len(projection[0]) == 3
+    ensure shape(native) == [2]
+    ensure abs(native[0] - reference[0]) < 0.000000001
+    ensure abs(native[1] - reference[1]) < 0.000000001
+    ensure round6(1.23456789) == 1.234568

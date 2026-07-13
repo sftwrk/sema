@@ -2,12 +2,14 @@
 name = "sema-py"
 version = "0.1.0"
 edition = "2021"
+license = "LicenseRef-Proprietary"
+publish = false
 
 [lib]
-name = "sema"
-# cdylib → a CPython extension module (`import sema`).
+name = "sema_lang_native"
+# cdylib → a collision-resistant CPython extension (`import sema_lang_native`).
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 sema-runtime = { path = "../sema-runtime" }
-pyo3 = { version = "0.22", features = ["extension-module"] }
+pyo3 = { version = "=0.29.0", features = ["extension-module"] }

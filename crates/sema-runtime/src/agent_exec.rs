@@ -111,7 +111,7 @@ impl Interp {
             ),
             None => None,
         };
-        if let Some(crate::circuit::LeafStart::Memo(_, value)) = leaf {
+        if let Some(crate::circuit::LeafStart::Memo { value, .. }) = leaf {
             let value = match &def.ret {
                 Some(ty) => self
                     .coerce_to_type(value, ty)
@@ -165,19 +165,31 @@ impl Interp {
         if let Some(reason) = budget_error {
             result = self.err_at(ctx, span, "BudgetExceeded", &reason);
         }
-        if matches!(&result, Ok(value) if agent.completion == "non_empty" && !value.truthy()) {
-            result = self.err_at(
-                ctx,
-                span,
-                "CompletionRejected",
-                "dynamic agent completion policy `non_empty` rejected the result",
-            );
+        if agent.completion == "non_empty" {
+            let completion_truth = match &result {
+                Ok(value) => Some(self.checked_truth(ctx, span, value)),
+                Err(_) => None,
+            };
+            match completion_truth {
+                Some(Ok(false)) => {
+                    result = self.err_at(
+                        ctx,
+                        span,
+                        "CompletionRejected",
+                        "dynamic agent completion policy `non_empty` rejected the result",
+                    );
+                }
+                Some(Err(error)) => result = Err(error),
+                _ => {}
+            }
         }
         if let (Some(frame), Some(key)) = (self.circuit_stack.last_mut(), key) {
             match &result {
-                Ok(value) => frame
-                    .complete_leaf(&key, value)
-                    .map_err(|message| Flow::Error(RtError::new("CircuitStoreError", message)))?,
+                Ok(value) => {
+                    frame.complete_leaf(&key, value).map_err(|message| {
+                        Flow::Error(RtError::new("CircuitStoreError", message))
+                    })?;
+                }
                 Err(Flow::Error(error)) => frame
                     .fail_leaf(&key, &error.message())
                     .map_err(|message| Flow::Error(RtError::new("CircuitStoreError", message)))?,

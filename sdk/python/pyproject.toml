@@ -1,27 +1,55 @@
 [build-system]
-requires = ["setuptools>=61"]
+requires = ["setuptools==81.0.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "sema-sdk"
+name = "sema-lang-sdk"
 version = "0.1.0"
 description = "Python adapters backing the Sema SDK multimodal capabilities (bound via the Sema python bridge, LANGUAGE §5.44)."
-requires-python = ">=3.9"
-
-[project.optional-dependencies]
-# The small models behind vision/OCR/STT/TTS. Verified working on
-# transformers 5.13 + torch 2.12 (MPS): BLIP caption/VQA, EasyOCR, Whisper-tiny
-# STT, SpeechT5 TTS.
-models = [
-    "transformers[torch]>=4.40",
-    "torchvision",
-    "pillow",
-    "soundfile",
-    "datasets",
-    "sentencepiece",
-    "sacremoses",
-    "easyocr",
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+license = "LicenseRef-Proprietary"
+classifiers = [
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: Implementation :: CPython",
 ]
 
+[project.optional-dependencies]
+# Exact direct versions present in the pinned Python 3.12.12 evidence
+# environment. This extra does not claim release qualification for model
+# downloads, platforms, or licenses.
+models = [
+    "transformers[torch]==5.12.1",
+    "torch==2.12.1",
+    "pillow==12.3.0",
+    "datasets==5.0.0",
+    "sentencepiece==0.2.1",
+]
+
+[dependency-groups]
+build = ["setuptools==81.0.0"]
+
+[tool.sema-packaging]
+release-python = "3.12.12"
+uv = "0.9.17"
+
+[tool.sema-packaging.registry-evidence]
+checked-at = "2026-07-11"
+pypi-json-status = 404
+reserved = false
+release-requires = ["owner-reservation", "trusted-publisher"]
+
+[tool.sema-sdk.model-evidence]
+unverified-direct-packages = ["torchvision", "soundfile", "sacremoses", "easyocr"]
+unverified-capabilities = ["ocr", "tts"]
+
+[tool.uv.sources]
+torch = { index = "pytorch-cpu" }
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
 [tool.setuptools]
-packages = ["sema_sdk"]
+packages = ["sema_lang_sdk"]

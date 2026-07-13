@@ -1,0 +1,33 @@
+{
+  "schema": "sema.scientific-local-benchmark-protocol/v1",
+  "operation_id": "domain_ops.construct_modular",
+  "required_platforms": [
+    "macos-arm64",
+    "linux-x86_64",
+    "windows-x86_64"
+  ],
+  "local_platform": "macos-arm64",
+  "target_triple": "aarch64-apple-darwin",
+  "warmups": 3,
+  "samples": 30,
+  "timeout_seconds": 30,
+  "minimum_trace_events": 2,
+  "budgets": {
+    "check_p95_ms": 1000,
+    "first_run_wall_ms": 2500,
+    "warm_p95_ms": 1500,
+    "peak_rss_bytes": 536870912,
+    "trace_median_overhead_pct": 200
+  },
+  "phases": [
+    "parse-check",
+    "tree-off-first-warm",
+    "vm-off-first-warm",
+    "tree-standard-first-warm",
+    "vm-standard-first-warm",
+    "tagged-serialization",
+    "tensor-rejection",
+    "tensor-rank2-rejection",
+    "bridge-rejection"
+  ]
+}

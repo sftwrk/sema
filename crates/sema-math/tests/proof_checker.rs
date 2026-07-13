@@ -1,10 +1,13 @@
+use num_bigint::BigInt;
 use sema_core::ast::DeclKind;
 use sema_core::math_ast::{EqItemKind, MathExpr};
 use sema_core::parser;
 use sema_math::{
-    check_polynomial_certificate, produce_polynomial_certificate, prove_polynomial_identity,
-    ProofResult,
+    check_bezout_certificate, check_polynomial_certificate, produce_bezout_certificate,
+    produce_polynomial_certificate, prove_bezout, prove_polynomial_identity, verify_bezout,
+    ProofResult, MAX_BEZOUT_INPUT_BITS,
 };
+use sha2::{Digest, Sha256};
 
 fn claim(lhs: &str, rhs: &str) -> (MathExpr, MathExpr) {
     let module = parser::parse(&format!(
@@ -101,4 +104,109 @@ fn integer_literals_remain_exact_across_the_i64_domain() {
         prove_polynomial_identity(&lhs, &rhs),
         ProofResult::Proved { .. }
     ));
+}
+
+#[test]
+fn bezout_certificate_is_independently_replayed() {
+    let (left, right) = (BigInt::from(-240), BigInt::from(46));
+    let certificate = produce_bezout_certificate(&left, &right).unwrap();
+    let ProofResult::ProvedBezout {
+        proof_ref,
+        certificate: checked,
+    } = check_bezout_certificate(&left, &right, &certificate).unwrap()
+    else {
+        panic!("valid Bézout certificate was not proved")
+    };
+    assert!(proof_ref.starts_with("sema:proof:bezout:v1:sha256:"));
+    assert_eq!(
+        proof_ref,
+        "sema:proof:bezout:v1:sha256:dfd59e52e7396f3921d79a1ad47a4827c266cbad98fe7af1613fb6a9f335b537"
+    );
+    assert_eq!(proof_ref.rsplit(':').next().unwrap().len(), 64);
+    assert!(proof_ref
+        .rsplit(':')
+        .next()
+        .unwrap()
+        .bytes()
+        .all(|byte| byte.is_ascii_hexdigit()));
+    assert_ne!(
+        proof_ref.rsplit(':').next().unwrap(),
+        format!("{:x}", Sha256::digest(certificate.render())).as_str(),
+        "proof identity must be domain-separated, not a raw certificate hash"
+    );
+    assert!(certificate
+        .legacy_proof_ref()
+        .starts_with("sema:proof:bezout:v1:"));
+    assert_eq!(
+        certificate.legacy_proof_ref(),
+        "sema:proof:bezout:v1:c751c670a4c5fe79"
+    );
+    assert_eq!(checked, certificate);
+    assert_eq!(
+        &left * &checked.left_coefficient + &right * &checked.right_coefficient,
+        checked.gcd
+    );
+    assert_eq!(checked.gcd, BigInt::from(2));
+}
+
+#[test]
+fn corrupt_or_rebound_bezout_certificates_are_rejected() {
+    let (left, right) = (BigInt::from(240), BigInt::from(46));
+    let mut certificate = produce_bezout_certificate(&left, &right).unwrap();
+    certificate.left_coefficient += 1;
+    assert!(check_bezout_certificate(&left, &right, &certificate)
+        .unwrap_err()
+        .contains("identity"));
+
+    let certificate = produce_bezout_certificate(&left, &right).unwrap();
+    assert!(
+        check_bezout_certificate(&BigInt::from(241), &right, &certificate)
+            .unwrap_err()
+            .contains("bind")
+    );
+}
+
+#[test]
+fn bezout_bound_violations_stay_unknown() {
+    let oversized = BigInt::from(1) << MAX_BEZOUT_INPUT_BITS;
+    let ProofResult::Unknown { reason } = prove_bezout(&oversized, &BigInt::from(1)) else {
+        panic!("oversized Bézout claim received a verdict")
+    };
+    assert!(reason.contains("4096-bit"));
+}
+
+#[test]
+fn public_bezout_replay_accepts_only_checked_fields() {
+    assert!(matches!(
+        verify_bezout(
+            &BigInt::from(-240),
+            &BigInt::from(46),
+            &BigInt::from(2),
+            &BigInt::from(9),
+            &BigInt::from(47),
+        ),
+        ProofResult::ProvedBezout { .. }
+    ));
+    let ProofResult::Unknown { reason } = verify_bezout(
+        &BigInt::from(-240),
+        &BigInt::from(46),
+        &BigInt::from(2),
+        &BigInt::from(10),
+        &BigInt::from(47),
+    ) else {
+        panic!("corrupt caller-supplied certificate was accepted")
+    };
+    assert!(reason.contains("identity"));
+
+    let oversized = BigInt::from(1) << MAX_BEZOUT_INPUT_BITS;
+    let ProofResult::Unknown { reason } = verify_bezout(
+        &BigInt::from(1),
+        &BigInt::from(1),
+        &BigInt::from(1),
+        &oversized,
+        &BigInt::from(0),
+    ) else {
+        panic!("oversized certificate component was accepted")
+    };
+    assert!(reason.contains("4096-bit"));
 }

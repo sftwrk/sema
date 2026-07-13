@@ -14,8 +14,12 @@ static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0)
 /// lines. `main` must recover (fallback) so the run completes. Each call gets a
 /// unique dir so parallel tests never share a project root.
 fn run_with(level: &str, main: &str) -> Vec<String> {
+    run_with_vm(level, main, false)
+}
+
+fn run_with_vm(level: &str, main: &str, vm: bool) -> Vec<String> {
     let mut h = DefaultHasher::new();
-    (level, main).hash(&mut h);
+    (level, main, vm).hash(&mut h);
     let uniq = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
         .join("journal")
@@ -25,10 +29,10 @@ fn run_with(level: &str, main: &str) -> Vec<String> {
     fs::write(root.join("src/main.sema"), main).unwrap();
     fs::write(
         root.join("sema.toml"),
-        format!("[package]\nname = \"j\"\n[journal]\nlevel = \"{level}\"\n"),
+        format!("[package]\nname = \"j\"\n[journal]\nlevel = \"{level}\"\n[engine]\ndeterministic = true\n"),
     )
     .unwrap();
-    let outcome = sema_runtime::run_project(&root).expect("run");
+    let outcome = sema_runtime::run_project_vm(&root, vm).expect("run");
     fs::read_to_string(&outcome.journal_path)
         .unwrap_or_default()
         .lines()
@@ -125,6 +129,27 @@ fn standard_adds_boundaries_iso_time_and_mandatory_integrity() {
 }
 
 #[test]
+fn shared_observation_capability_keeps_exact_path_and_operation_records() {
+    let source = "def main() -> None !{observe.record}:\n    log.info(\"message\")\n    observe.flush()\n    observe.export()\n    observe.record()\n";
+    for vm in [false, true] {
+        let lines = run_with_vm("standard", source, vm);
+        assert_eq!(
+            count(&lines, "\"path\":\"observe.record\""),
+            5,
+            "four calls plus the function effect-row entry, vm={vm}"
+        );
+        for operation in ["observe.flush", "observe.export", "observe.record"] {
+            assert_eq!(
+                count(&lines, &format!("\"op\":\"{operation}\"")),
+                1,
+                "vm={vm} operation={operation}"
+            );
+        }
+        assert_eq!(count(&lines, "\"kind\":\"log\""), 1, "vm={vm}");
+    }
+}
+
+#[test]
 fn audit_adds_full_header_on_the_mandatory_hash_chain() {
     let lines = run_with("audit", HELLO);
     assert!(has(&lines, "\"hash\":"), "audit hash-chains every record");
@@ -187,6 +212,10 @@ fn restart_heal_fallback_escalation_trail() {
         has(&lines, "passes(pre_patch_assure)"),
         "the gate expression is recorded"
     );
+    assert!(
+        has(&lines, "\"result\":\"error\"") && has(&lines, "NameError"),
+        "gate evaluation errors are visible and fail closed"
+    );
     // These gates fail (extern stub) → patch rejected → safe fallback.
     assert!(
         has(&lines, "\"verdict\":\"rejected\""),
@@ -227,4 +256,91 @@ fn extract(line: &str, key: &str) -> Option<String> {
     let rest = &line[i..];
     let end = rest.find('"')?;
     Some(rest[..end].to_string())
+}
+
+/// RT-17 gap producer, end to end through a real run: one oversized event is
+/// durably replaced by a raw `journal.gap` record, projected as exactly one
+/// typed `Gap` observation (honest lower bound: it counts only records the
+/// journal proved it replaced) before the first producer batch, and the run
+/// still fails loudly at finish instead of hiding the loss.
+#[test]
+fn oversized_event_projects_one_typed_gap_before_the_next_producer_batch() {
+    let uniq = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("journal")
+        .join(format!("gap_{uniq}"));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(root.join("src")).unwrap();
+    // A `check` journals its full expression text; 300 KiB of it overflows the
+    // 256 KiB producer body cap on the raw event carrying this record.
+    let oversized = "x".repeat(300 * 1024);
+    fs::write(
+        root.join("src/main.sema"),
+        format!(
+            "def main() -> int !{{}}:\n    marker = 0\n    check \"{oversized}\" != \"\"\n    return guarded()\n\
+             circuit guarded() -> int !{{}}:\n    budget agents=0, spawn_depth=0\n    require true\n    return 7\n"
+        ),
+    )
+    .unwrap();
+    fs::write(
+        root.join("sema.toml"),
+        "[package]\nname = \"j\"\n[journal]\nlevel = \"standard\"\n",
+    )
+    .unwrap();
+    let error = match sema_runtime::run_project(&root) {
+        Ok(_) => panic!("an oversized event must fail the run at finish"),
+        Err(error) => error,
+    };
+    assert!(
+        error.contains("exceeded the 262144 byte producer limit"),
+        "the run must fail loudly at finish: {error}"
+    );
+    let journal = fs::read_dir(root.join(".sema/runs"))
+        .unwrap()
+        .flatten()
+        .filter_map(|entry| fs::read_to_string(entry.path().join("journal.jsonl")).ok())
+        .find(|text| text.contains("\"kind\":\"journal.gap\""))
+        .expect("the run journal must carry the raw gap replacement");
+    let lines = journal.lines().collect::<Vec<_>>();
+    let raw_gaps = lines
+        .iter()
+        .filter(|line| line.contains("\"kind\":\"journal.gap\""))
+        .count();
+    assert_eq!(raw_gaps, 1, "one oversized event, one raw replacement");
+    let raw_gap = lines
+        .iter()
+        .position(|line| line.contains("\"kind\":\"journal.gap\""))
+        .unwrap();
+    assert!(lines[raw_gap].contains("\"reason\":\"event_too_large\""));
+    assert!(lines[raw_gap].contains("\"original_bytes\":"));
+    let typed_gap = lines
+        .iter()
+        .position(|line| line.contains("\"type\":\"gap\""))
+        .expect("the typed stream must project the gap");
+    assert!(lines[typed_gap].contains("\"schema\":\"sema.observation/v1\""));
+    assert!(lines[typed_gap].contains("\"cursor\":1"));
+    assert!(lines[typed_gap].contains("\"reason\":\"event_too_large\""));
+    assert!(
+        lines[typed_gap].contains(&format!("\"lost_records\":{raw_gaps}")),
+        "lost_records counts exactly the proven raw replacements"
+    );
+    let first_batch = lines
+        .iter()
+        .position(|line| line.contains("\"kind\":\"observation.batch\""))
+        .expect("the circuit still publishes its producer batches");
+    assert!(
+        raw_gap < typed_gap && typed_gap < first_batch,
+        "raw gap, then its typed projection, then the next producer batch"
+    );
+    assert_eq!(
+        journal.matches("\"type\":\"gap\"").count(),
+        1,
+        "the projection is never duplicated at run end"
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("\"kind\":\"run.end\"")),
+        "the journal still seals with a terminal record"
+    );
 }

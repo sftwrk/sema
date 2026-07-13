@@ -187,6 +187,7 @@ impl Parser {
             Tok::Math('∉') => MathBin::NotIn,
             Tok::Math('⊆') => MathBin::SubsetEq,
             Tok::Math('⊂') => MathBin::Subset,
+            Tok::Math('⊇') => MathBin::Superset,
             _ => return Ok(l),
         };
         self.bump();
@@ -219,10 +220,17 @@ impl Parser {
             let op = match self.peek() {
                 Tok::Math('∪') => MathBin::Union,
                 Tok::Math('∩') => MathBin::Inter,
+                Tok::Math('∖') => MathBin::SetDiff,
+                Tok::Math('△') => MathBin::SymDiff,
                 // `\` has no ASCII token; `setminus` spelling.
-                Tok::Ident(w) if w == "setminus" => MathBin::SetDiff,
+                Tok::Ident(w) if matches!(w.as_str(), "setminus" | "set_difference") => {
+                    MathBin::SetDiff
+                }
                 Tok::Ident(w) if w == "union" => MathBin::Union,
-                Tok::Ident(w) if w == "intersect" => MathBin::Inter,
+                Tok::Ident(w) if matches!(w.as_str(), "intersect" | "intersection") => {
+                    MathBin::Inter
+                }
+                Tok::Ident(w) if w == "symmetric_difference" => MathBin::SymDiff,
                 _ => break,
             };
             self.bump();
@@ -700,6 +708,24 @@ impl Parser {
                     },
                 ));
             }
+            "jvp" if matches!(self.peek_at(1), Tok::LParen) => {
+                self.bump();
+                self.bump();
+                let target = self.math_expr()?;
+                self.expect_tok(&Tok::Comma, "',' between jvp target and tangent")?;
+                let tangent = self.math_expr()?;
+                if self.eat(&Tok::Comma) {
+                    return Err(self.err("jvp expects exactly target and tangent"));
+                }
+                self.expect_tok(&Tok::RParen, "')' closing jvp")?;
+                return Ok(mk(
+                    start.merge(self.prev_span()),
+                    MathKind::Call {
+                        func: Box::new(mk(start, MathKind::Name("jvp".into()))),
+                        args: vec![target, tangent],
+                    },
+                ));
+            }
             "jacobian" | "hessian" if matches!(self.peek_at(1), Tok::LParen) => {
                 self.bump();
                 self.bump();
@@ -754,12 +780,28 @@ impl Parser {
                 let has_binder = fused_binder
                     || (matches!(self.peek_at(1), Tok::Ident(u) if u == "_")
                         && matches!(self.peek_at(2), Tok::LBrace));
-                if has_binder {
+                let has_ascii_binder = matches!(self.peek_at(1), Tok::LParen)
+                    && matches!(self.peek_at(2), Tok::Ident(_))
+                    && matches!(self.peek_at(3), Tok::Math('∈') | Tok::Kw(Kw::In));
+                if has_binder || has_ascii_binder {
                     self.bump(); // the (possibly fused) ident
-                    if !fused_binder {
-                        self.bump(); // "_"
-                    }
-                    let binder = self.braced_binder()?;
+                    let binder = if has_ascii_binder {
+                        self.bump(); // "("
+                        let var = self.ident("binder variable")?;
+                        self.bump(); // "in" / "∈"
+                        let domain = self.m_range()?;
+                        self.expect_tok(&Tok::RParen, "')' closing the binder")?;
+                        Binder {
+                            span: start.merge(self.prev_span()),
+                            var,
+                            domain,
+                        }
+                    } else {
+                        if !fused_binder {
+                            self.bump(); // "_"
+                        }
+                        self.braced_binder()?
+                    };
                     let body = self.m_add()?;
                     let constraints = self.constraint_tail()?;
                     return Ok(mk(

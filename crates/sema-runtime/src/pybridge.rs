@@ -19,7 +19,7 @@
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use sema_core::span::Span;
 
@@ -31,6 +31,9 @@ use crate::value::{StructVal, Value};
 pub(crate) mod process_limits;
 
 use process_limits::{ChildError, FramedChild, DEFAULT_WORKER_LIMITS};
+
+const PYTHON_MODULE_BYTES_MAX: usize = 512;
+const PYTHON_MEMBER_BYTES_MAX: usize = 256;
 
 const WORKER_SRC: &str = r#"
 import sys, json, importlib, math
@@ -310,6 +313,12 @@ pub struct PyWorker {
     worker: FramedChild,
 }
 
+pub(crate) struct PyObjectAuthority {
+    object: Weak<StructVal>,
+    handle: i64,
+    scope: String,
+}
+
 impl PyWorker {
     fn start(
         root: &std::path::Path,
@@ -340,7 +349,14 @@ impl PyWorker {
             }
             if let Some(Value::Dict(o)) = d.get("obj") {
                 let o = o.borrow();
-                let h = o.get("__pyobj__").and_then(|v| v.as_f64()).unwrap_or(0.0) as i64;
+                let h = match o.get("__pyobj__") {
+                    Some(Value::Int(handle)) => *handle,
+                    _ => {
+                        return Err(self.worker.abort(ChildError::protocol(
+                            "python worker object handle is not an integer",
+                        )))
+                    }
+                };
                 let repr = o.get("repr").map(|v| v.display()).unwrap_or_default();
                 let ty = o.get("type").map(|v| v.display()).unwrap_or_default();
                 return Ok(pyobj(h, &repr, &ty));
@@ -370,38 +386,199 @@ pub(crate) fn is_pyobj(v: &Value) -> bool {
 
 fn pyobj_handle(v: &Value) -> Option<i64> {
     match v {
-        Value::Struct(s) if s.ty == "PyObject" => s
-            .fields
-            .borrow()
-            .get("__handle")
-            .and_then(|h| h.as_f64())
-            .map(|f| f as i64),
+        Value::Struct(s) if s.ty == "PyObject" => {
+            s.fields
+                .borrow()
+                .get("__handle")
+                .and_then(|handle| match handle {
+                    Value::Int(handle) => Some(*handle),
+                    _ => None,
+                })
+        }
         _ => None,
     }
 }
 
-/// JSON-marshal a Sema value for the worker; a PyObject becomes `{"__pyobj__":id}`.
-fn marshal(value: &Value) -> Result<String, String> {
-    crate::json::try_to_json_with(value, crate::json::DEFAULT_LIMITS, &mut |nested| {
-        pyobj_handle(nested).map(|handle| {
-            let mut fields = BTreeMap::new();
-            fields.insert("__pyobj__".to_string(), Value::Int(handle));
-            Value::dict(fields)
-        })
-    })
-    .map_err(|error| error.to_string())
+fn py_object_resource(action: &str, scope: &str) -> String {
+    format!(
+        "python:v1:action={}:target={}",
+        crate::bridge_source::percent_encode_resource(action),
+        crate::bridge_source::percent_encode_resource(scope)
+    )
 }
 
-fn marshal_args(args: &[Value]) -> Result<String, String> {
-    marshal(&Value::list(args.to_vec()))
+fn python_module_scope(module: &str) -> String {
+    format!(
+        "python:v1:module={}",
+        crate::bridge_source::percent_encode_resource(module)
+    )
 }
 
-fn marshal_kwargs(kwargs: &[(String, Value)]) -> Result<String, String> {
-    let map = kwargs.iter().cloned().collect::<BTreeMap<_, _>>();
-    marshal(&Value::dict(map))
+fn python_target_scope(module: &str, member: &str) -> String {
+    format!(
+        "{}:member={}",
+        python_module_scope(module),
+        crate::bridge_source::percent_encode_resource(member)
+    )
+}
+
+fn python_attr_scope(parent: &str, member: &str) -> String {
+    format!(
+        "{parent}:attr={}",
+        crate::bridge_source::percent_encode_resource(member)
+    )
+}
+
+pub(crate) fn python_bridge_scope(bridge: &str, member: &str) -> String {
+    format!(
+        "python:v1:bridge={}:member={}",
+        crate::bridge_source::percent_encode_resource(bridge),
+        crate::bridge_source::percent_encode_resource(member)
+    )
+}
+
+fn python_string_arg<'a>(
+    args: &'a [Value],
+    index: usize,
+    label: &str,
+    max_bytes: usize,
+) -> Result<&'a str, String> {
+    let Some(Value::Str(value)) = args.get(index) else {
+        return Err(format!("Python {label} must be a string"));
+    };
+    if value.is_empty() {
+        return Err(format!("Python {label} must not be empty"));
+    }
+    if value.len() > max_bytes {
+        return Err(format!("Python {label} exceeds the {max_bytes}-byte limit"));
+    }
+    Ok(value.as_str())
+}
+
+fn validate_python_arity(args: &[Value], op: &str, expected: usize) -> Result<(), String> {
+    if args.len() == expected {
+        Ok(())
+    } else {
+        Err(format!(
+            "python.{op} expects exactly {expected} positional argument{}; received {}",
+            if expected == 1 { "" } else { "s" },
+            args.len()
+        ))
+    }
+}
+
+fn validate_python_kwargs(
+    kwargs: &[(String, Value)],
+    op: &str,
+    allowed: bool,
+) -> Result<(), String> {
+    if allowed || kwargs.is_empty() {
+        Ok(())
+    } else {
+        Err(format!("python.{op} does not accept keyword arguments"))
+    }
+}
+
+fn python_identifier(value: &str) -> bool {
+    let mut bytes = value.bytes();
+    bytes
+        .next()
+        .is_some_and(|first| first == b'_' || first.is_ascii_alphabetic())
+        && bytes.all(|byte| byte == b'_' || byte.is_ascii_alphanumeric())
+}
+
+fn validate_python_module(value: &str) -> Result<(), String> {
+    if value.split('.').all(python_identifier) {
+        Ok(())
+    } else {
+        Err("Python module must be a dotted sequence of ASCII identifiers".to_string())
+    }
+}
+
+fn validate_python_member(value: &str) -> Result<(), String> {
+    if python_identifier(value) {
+        Ok(())
+    } else {
+        Err("Python member must be one ASCII identifier".to_string())
+    }
 }
 
 impl Interp {
+    fn pyobj_authority(&self, value: &Value) -> Result<(i64, String), String> {
+        let Value::Struct(object) = value else {
+            return Err("value is not a Python object handle".to_string());
+        };
+        let key = Rc::as_ptr(object) as usize;
+        let Some(authority) = self.py_objects.get(&key) else {
+            return Err("unregistered or forged Python object handle".to_string());
+        };
+        let authentic = authority
+            .object
+            .upgrade()
+            .is_some_and(|registered| Rc::ptr_eq(&registered, object));
+        if !authentic || pyobj_handle(value) != Some(authority.handle) {
+            return Err("mutated or forged Python object handle".to_string());
+        }
+        Ok((authority.handle, authority.scope.clone()))
+    }
+
+    pub(crate) fn attach_pyobj_scope(&mut self, value: Value, scope: &str) -> Value {
+        if let Value::Struct(object) = &value {
+            if let Some(handle) = pyobj_handle(&value) {
+                self.py_objects.insert(
+                    Rc::as_ptr(object) as usize,
+                    PyObjectAuthority {
+                        object: Rc::downgrade(object),
+                        handle,
+                        scope: scope.to_string(),
+                    },
+                );
+            }
+        }
+        value
+    }
+
+    fn marshal_python_value(&self, value: &Value) -> Result<String, String> {
+        crate::value::reject_domain_boundary(value, "Python bridge")?;
+        let mut authority_error = None;
+        let encoded =
+            crate::json::try_to_json_with(value, crate::json::DEFAULT_LIMITS, &mut |nested| {
+                if !is_pyobj(nested) {
+                    return None;
+                }
+                match self.pyobj_authority(nested) {
+                    Ok((handle, _)) => {
+                        let mut fields = BTreeMap::new();
+                        fields.insert("__pyobj__".to_string(), Value::Int(handle));
+                        Some(Value::dict(fields))
+                    }
+                    Err(error) => {
+                        authority_error = Some(error);
+                        Some(Value::None)
+                    }
+                }
+            })
+            .map_err(|error| error.to_string())?;
+        match authority_error {
+            Some(error) => Err(error),
+            None => Ok(encoded),
+        }
+    }
+
+    fn marshal_python_args(&self, args: &[Value]) -> Result<String, String> {
+        self.marshal_python_value(&Value::list(args.to_vec()))
+    }
+
+    fn marshal_python_kwargs(&self, kwargs: &[(String, Value)]) -> Result<String, String> {
+        let mut values = BTreeMap::new();
+        for (name, value) in kwargs {
+            if values.insert(name.clone(), value.clone()).is_some() {
+                return Err(format!("duplicate Python keyword argument: {name}"));
+            }
+        }
+        self.marshal_python_value(&Value::dict(values))
+    }
+
     /// Lazily start the Python worker. Returns `Err(reason)` when the interpreter
     /// binary can't be spawned (used by the bridge layer to report a missing
     /// toolchain distinctly from a Python exception).
@@ -436,6 +613,7 @@ impl Interp {
                 let class = error.bridge_class("PythonError");
                 if terminal {
                     self.py.take();
+                    self.py_objects.clear();
                     self.bridge_loaded.clear();
                 }
                 self.err_at(ctx, span, class, &error.to_string())
@@ -451,15 +629,33 @@ impl Interp {
         name: &str,
         span: Span,
     ) -> ExecResult<Value> {
-        let h = pyobj_handle(obj).unwrap_or(0);
-        self.py_request(
+        if name.len() > PYTHON_MEMBER_BYTES_MAX {
+            return self.err_at(
+                ctx,
+                span,
+                "PythonNameError",
+                &format!("Python member exceeds the {PYTHON_MEMBER_BYTES_MAX}-byte limit"),
+            );
+        }
+        if let Err(error) = validate_python_member(name) {
+            return self.err_at(ctx, span, "PythonNameError", &error);
+        }
+        let (h, parent_scope) = match self.pyobj_authority(obj) {
+            Ok(authority) => authority,
+            Err(error) => return self.err_at(ctx, span, "PythonHandleError", &error),
+        };
+        let scope = python_attr_scope(&parent_scope, name);
+        let resource = py_object_resource("attr", &scope);
+        self.check_effect_op_scoped_resource(ctx, span, "ffi.call", &scope, &resource)?;
+        let value = self.py_request(
             ctx,
             &format!(
                 "{{\"op\":\"getattr\",\"handle\":{h},\"name\":\"{}\"}}",
                 crate::json::escape(name)
             ),
             span,
-        )
+        )?;
+        Ok(self.attach_pyobj_scope(value, &scope))
     }
 
     /// Call a Python object handle (called from call_value).
@@ -471,20 +667,26 @@ impl Interp {
         kwargs: Vec<(String, Value)>,
         span: Span,
     ) -> ExecResult<Value> {
-        let h = pyobj_handle(obj).unwrap_or(0);
-        let encoded_args = match marshal_args(&args) {
+        let (h, scope) = match self.pyobj_authority(obj) {
+            Ok(authority) => authority,
+            Err(error) => return self.err_at(ctx, span, "PythonHandleError", &error),
+        };
+        let encoded_args = match self.marshal_python_args(&args) {
             Ok(encoded) => encoded,
             Err(error) => return self.err_at(ctx, span, "JsonError", &error),
         };
-        let encoded_kwargs = match marshal_kwargs(&kwargs) {
+        let encoded_kwargs = match self.marshal_python_kwargs(&kwargs) {
             Ok(encoded) => encoded,
             Err(error) => return self.err_at(ctx, span, "JsonError", &error),
         };
+        let resource = py_object_resource("call", &scope);
+        self.check_effect_op_scoped_resource(ctx, span, "ffi.call", &scope, &resource)?;
         let req = format!(
             "{{\"op\":\"call\",\"handle\":{h},\"args\":{},\"kwargs\":{}}}",
             encoded_args, encoded_kwargs
         );
-        self.py_request(ctx, &req, span)
+        let value = self.py_request(ctx, &req, span)?;
+        Ok(self.attach_pyobj_scope(value, &scope))
     }
 
     pub(crate) fn python_op(
@@ -497,38 +699,78 @@ impl Interp {
     ) -> ExecResult<Value> {
         match op {
             "import" => {
-                let module = args.first().map(|v| v.display()).unwrap_or_default();
+                if let Err(error) = validate_python_arity(&args, op, 1)
+                    .and_then(|_| validate_python_kwargs(&kwargs, op, false))
+                {
+                    return self.err_at(ctx, span, "TypeError", &error);
+                }
+                let module = match python_string_arg(&args, 0, "module", PYTHON_MODULE_BYTES_MAX) {
+                    Ok(module) => module.to_string(),
+                    Err(error) => return self.err_at(ctx, span, "PythonNameError", &error),
+                };
+                if let Err(error) = validate_python_module(&module) {
+                    return self.err_at(ctx, span, "PythonNameError", &error);
+                }
+                let scope = python_module_scope(&module);
+                let resource = py_object_resource("import", &scope);
+                self.check_effect_op_scoped_resource(ctx, span, "ffi.call", &scope, &resource)?;
                 self.journal
                     .record("python.import", &[("module", module.clone())]);
-                self.py_request(
+                let value = self.py_request(
                     ctx,
                     &format!(
                         "{{\"op\":\"import\",\"module\":\"{}\"}}",
                         crate::json::escape(&module)
                     ),
                     span,
-                )
+                )?;
+                Ok(self.attach_pyobj_scope(value, &scope))
             }
             // python.call("module", "func", [args]) — one-shot convenience.
             "call" => {
-                let module = args.first().map(|v| v.display()).unwrap_or_default();
-                let func = args.get(1).map(|v| v.display()).unwrap_or_default();
-                let call_args = match args.get(2) {
-                    Some(Value::List(l)) => l.borrow().clone(),
-                    _ => Vec::new(),
+                if let Err(error) = validate_python_arity(&args, op, 3) {
+                    return self.err_at(ctx, span, "TypeError", &error);
+                }
+                let module = match python_string_arg(&args, 0, "module", PYTHON_MODULE_BYTES_MAX) {
+                    Ok(module) => module.to_string(),
+                    Err(error) => return self.err_at(ctx, span, "PythonNameError", &error),
+                };
+                let func = match python_string_arg(&args, 1, "member", PYTHON_MEMBER_BYTES_MAX) {
+                    Ok(func) => func.to_string(),
+                    Err(error) => return self.err_at(ctx, span, "PythonNameError", &error),
+                };
+                if let Err(error) = validate_python_module(&module) {
+                    return self.err_at(ctx, span, "PythonNameError", &error);
+                }
+                if let Err(error) = validate_python_member(&func) {
+                    return self.err_at(ctx, span, "PythonNameError", &error);
+                }
+                let call_args = match &args[2] {
+                    Value::List(values) => values.borrow().clone(),
+                    _ => {
+                        return self.err_at(
+                            ctx,
+                            span,
+                            "TypeError",
+                            "python.call positional arguments must be a list",
+                        );
+                    }
                 };
                 self.journal.record(
                     "python.call",
                     &[("module", module.clone()), ("func", func.clone())],
                 );
-                let encoded_args = match marshal_args(&call_args) {
+                let encoded_args = match self.marshal_python_args(&call_args) {
                     Ok(encoded) => encoded,
                     Err(error) => return self.err_at(ctx, span, "JsonError", &error),
                 };
-                let encoded_kwargs = match marshal_kwargs(&kwargs) {
+                let encoded_kwargs = match self.marshal_python_kwargs(&kwargs) {
                     Ok(encoded) => encoded,
                     Err(error) => return self.err_at(ctx, span, "JsonError", &error),
                 };
+                let scope = python_target_scope(&module, &func);
+                let resource = py_object_resource("call", &scope);
+                self.check_effect_op_scoped_resource(ctx, span, "ffi.call", &scope, &resource)?;
                 let req = format!(
                     "{{\"op\":\"target\",\"module\":\"{}\",\"name\":\"{}\",\"args\":{},\"kwargs\":{}}}",
                     crate::json::escape(&module),
@@ -536,37 +778,112 @@ impl Interp {
                     encoded_args,
                     encoded_kwargs
                 );
-                self.py_request(ctx, &req, span)
+                let value = self.py_request(ctx, &req, span)?;
+                Ok(self.attach_pyobj_scope(value, &scope))
             }
             "method" => {
                 // python.method(obj, "name", [args]) — explicit form.
-                let obj = args.first().cloned().unwrap_or(Value::None);
-                let name = args.get(1).map(|v| v.display()).unwrap_or_default();
-                let m_args = match args.get(2) {
-                    Some(Value::List(l)) => l.borrow().clone(),
-                    _ => Vec::new(),
+                if let Err(error) = validate_python_arity(&args, op, 3) {
+                    return self.err_at(ctx, span, "TypeError", &error);
+                }
+                let obj = args[0].clone();
+                let name = match python_string_arg(&args, 1, "member", PYTHON_MEMBER_BYTES_MAX) {
+                    Ok(name) => name.to_string(),
+                    Err(error) => return self.err_at(ctx, span, "PythonNameError", &error),
                 };
+                let m_args = match &args[2] {
+                    Value::List(values) => values.borrow().clone(),
+                    _ => {
+                        return self.err_at(
+                            ctx,
+                            span,
+                            "TypeError",
+                            "python.method positional arguments must be a list",
+                        );
+                    }
+                };
+                if let Err(error) = self.marshal_python_kwargs(&kwargs) {
+                    return self.err_at(ctx, span, "JsonError", &error);
+                }
                 let bound = self.py_getattr(ctx, &obj, &name, span)?;
-                self.py_call_obj(ctx, &bound, m_args, Vec::new(), span)
+                self.py_call_obj(ctx, &bound, m_args, kwargs, span)
             }
             "attr" => {
-                let obj = args.first().cloned().unwrap_or(Value::None);
-                let name = args.get(1).map(|v| v.display()).unwrap_or_default();
+                if let Err(error) = validate_python_arity(&args, op, 2)
+                    .and_then(|_| validate_python_kwargs(&kwargs, op, false))
+                {
+                    return self.err_at(ctx, span, "TypeError", &error);
+                }
+                let obj = args[0].clone();
+                let name = match python_string_arg(&args, 1, "member", PYTHON_MEMBER_BYTES_MAX) {
+                    Ok(name) => name.to_string(),
+                    Err(error) => return self.err_at(ctx, span, "PythonNameError", &error),
+                };
                 self.py_getattr(ctx, &obj, &name, span)
             }
             "str" => {
-                let h = pyobj_handle(args.first().unwrap_or(&Value::None)).unwrap_or(0);
+                if let Err(error) = validate_python_arity(&args, op, 1)
+                    .and_then(|_| validate_python_kwargs(&kwargs, op, false))
+                {
+                    return self.err_at(ctx, span, "TypeError", &error);
+                }
+                let object = &args[0];
+                let (h, scope) = match self.pyobj_authority(object) {
+                    Ok(authority) => authority,
+                    Err(error) => return self.err_at(ctx, span, "PythonHandleError", &error),
+                };
+                let resource = py_object_resource("str", &scope);
+                self.check_effect_op_scoped_resource(ctx, span, "ffi.call", &scope, &resource)?;
                 self.py_request(ctx, &format!("{{\"op\":\"str\",\"handle\":{h}}}"), span)
             }
             "free" => {
-                if let Some(h) = args.first().and_then(pyobj_handle) {
-                    let _ =
-                        self.py_request(ctx, &format!("{{\"op\":\"free\",\"handle\":{h}}}"), span);
+                if let Err(error) = validate_python_arity(&args, op, 1)
+                    .and_then(|_| validate_python_kwargs(&kwargs, op, false))
+                {
+                    return self.err_at(ctx, span, "TypeError", &error);
+                }
+                let object = &args[0];
+                let (h, scope) = match self.pyobj_authority(object) {
+                    Ok(authority) => authority,
+                    Err(error) => return self.err_at(ctx, span, "PythonHandleError", &error),
+                };
+                let resource = py_object_resource("free", &scope);
+                self.check_effect_op_scoped_resource(ctx, span, "ffi.call", &scope, &resource)?;
+                self.py_request(ctx, &format!("{{\"op\":\"free\",\"handle\":{h}}}"), span)?;
+                if let Value::Struct(object) = object {
+                    self.py_objects.remove(&(Rc::as_ptr(object) as usize));
                 }
                 Ok(Value::None)
             }
             _ => self.err_at(ctx, span, "NameError", &format!("unknown python.{op}")),
         }
+    }
+}
+
+#[cfg(test)]
+mod authority_resource_tests {
+    use super::{
+        py_object_resource, python_attr_scope, python_module_scope, python_target_scope,
+        validate_python_member, validate_python_module,
+    };
+
+    #[test]
+    fn python_object_approval_resources_are_replay_stable() {
+        assert_eq!(
+            py_object_resource("call", &python_target_scope("builtins", "len")),
+            "python:v1:action=call:target=python%3Av1%3Amodule%3Dbuiltins%3Amember%3Dlen"
+        );
+        let direct = python_target_scope("a.b", "c");
+        let traversal = python_attr_scope(&python_attr_scope(&python_module_scope("a"), "b"), "c");
+        assert_ne!(direct, traversal);
+        assert_ne!(
+            py_object_resource("call", &direct),
+            py_object_resource("call", &traversal)
+        );
+        assert!(!py_object_resource("attr", &python_module_scope("numpy.fft")).contains("object:"));
+        assert!(validate_python_module("numpy.linalg").is_ok());
+        assert!(validate_python_member("__call__").is_ok());
+        assert!(validate_python_member("safe.evil").is_err());
     }
 }
 

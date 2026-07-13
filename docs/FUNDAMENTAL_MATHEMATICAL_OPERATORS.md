@@ -199,6 +199,8 @@ These describe finite-dimensional vector spaces, linear maps, and matrix structu
 | Conjugate transpose | `A*`, `A^H` | Complex transpose with conjugation |
 | Inverse | `A^-1` | Linear map that undoes `A` |
 | Pseudoinverse | `A+` | Generalized inverse for non-square/singular matrices |
+| Least-squares solution | `argmin_x ||Ax-b||_2` | Minimum-residual solution; minimum norm when solutions are non-unique |
+| Condition number | `κ_2(A) = σ_max/σ_min` | Spectral sensitivity; infinite for numerical rank deficiency |
 | Determinant | `det(A)` | Volume scaling / invertibility signal |
 | Trace | `tr(A)` | Sum of diagonal; equals sum of eigenvalues under conditions |
 | Rank | `rank(A)` | Dimension of image/range |
@@ -1138,4 +1140,3 @@ Category theory tells you how structures compose.
 Measure theory tells you how to integrate and push distributions.
 Operator theory tells you how transformations behave as objects themselves.
 ```
-

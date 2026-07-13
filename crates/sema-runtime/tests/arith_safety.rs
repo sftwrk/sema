@@ -7,23 +7,28 @@ use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 
 fn run(body: &str) -> Result<String, String> {
-    run_with_vm(body, false)
+    run_typed_with_vm(body, "int", false)
 }
 
 fn run_with_vm(body: &str, vm: bool) -> Result<String, String> {
-    // Unique dir per body (tests run in parallel; length alone collides).
+    run_typed_with_vm(body, "int", vm)
+}
+
+fn run_typed(body: &str, return_type: &str) -> Result<String, String> {
+    run_typed_with_vm(body, return_type, false)
+}
+
+fn run_typed_with_vm(body: &str, return_type: &str, vm: bool) -> Result<String, String> {
+    let source = format!("def main() -> {return_type} !{{}}:\n    return {body}\n");
+    // Unique per process and source so concurrent Cargo invocations cannot share fixtures.
     let mut h = DefaultHasher::new();
-    body.hash(&mut h);
+    source.hash(&mut h);
     let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
         .join("arith")
-        .join(format!("c{:x}", h.finish()));
+        .join(format!("p{}-c{:x}", std::process::id(), h.finish()));
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).unwrap();
-    fs::write(
-        root.join("src/main.sema"),
-        format!("def main() -> int !{{}}:\n    return {body}\n"),
-    )
-    .unwrap();
+    fs::write(root.join("src/main.sema"), source).unwrap();
     sema_runtime::run_project_vm(&root, vm).map(|o| o.main_result.display())
 }
 
@@ -56,16 +61,22 @@ fn division_forms_by_zero_raise() {
 
 #[test]
 fn true_division_uses_the_exact_bigint_ratio_before_rounding() {
-    assert_eq!(run("(10 ** 400) / (10 ** 400)").unwrap(), "1.0");
-    assert_eq!(run("(10 ** 401) / (10 ** 400)").unwrap(), "10.0");
-    assert_eq!(run("1 / (10 ** 400)").unwrap(), "0.0");
-    assert!(run("(10 ** 400) / 1")
+    assert_eq!(
+        run_typed("(10 ** 400) / (10 ** 400)", "float").unwrap(),
+        "1.0"
+    );
+    assert_eq!(
+        run_typed("(10 ** 401) / (10 ** 400)", "float").unwrap(),
+        "10.0"
+    );
+    assert_eq!(run_typed("1 / (10 ** 400)", "float").unwrap(), "0.0");
+    assert!(run_typed("(10 ** 400) / 1", "float")
         .unwrap_err()
         .contains("OverflowError"));
-    assert!(run("(10 ** 400) / 1.0")
+    assert!(run_typed("(10 ** 400) / 1.0", "float")
         .unwrap_err()
         .contains("OverflowError"));
-    assert!(run("1.0 / (10 ** 400)")
+    assert!(run_typed("1.0 / (10 ** 400)", "float")
         .unwrap_err()
         .contains("OverflowError"));
 }
@@ -126,6 +137,9 @@ fn normal_arithmetic_still_works() {
 
 #[test]
 fn aliases_fixed_width_narrowing_and_numeric_hashes_are_coherent() {
+    assert!(run("true")
+        .unwrap_err()
+        .contains("expected exact integral int"));
     assert_eq!(
         run("ZZ(9223372036854775808) + Int(1)").unwrap(),
         "9223372036854775809"
@@ -135,7 +149,7 @@ fn aliases_fixed_width_narrowing_and_numeric_hashes_are_coherent() {
         "-9223372036854775808"
     );
     assert_eq!(run("u64(-1)").unwrap(), "18446744073709551615");
-    assert_eq!(run("hash(1) == hash(1.0)").unwrap(), "true");
+    assert_eq!(run_typed("hash(1) == hash(1.0)", "bool").unwrap(), "true");
     assert_eq!(
         run("sum([9223372036854775808, 2])").unwrap(),
         "9223372036854775810"
@@ -148,8 +162,11 @@ fn aliases_fixed_width_narrowing_and_numeric_hashes_are_coherent() {
         run("abs(-9223372036854775809)").unwrap(),
         "9223372036854775809"
     );
-    assert_eq!(run("\"x\" * -9223372036854775809").unwrap(), "");
-    assert!(run("\"x\" * 9223372036854775808")
+    assert_eq!(
+        run_typed("\"x\" * -9223372036854775809", "str").unwrap(),
+        ""
+    );
+    assert!(run_typed("\"x\" * 9223372036854775808", "str")
         .unwrap_err()
         .contains("ResourceLimit"));
 }
@@ -158,23 +175,28 @@ fn aliases_fixed_width_narrowing_and_numeric_hashes_are_coherent() {
 fn large_integer_equality_and_order_never_round_through_f64() {
     for vm in [false, true] {
         assert_eq!(
-            run_with_vm("9007199254740993 == 9007199254740992.0", vm).unwrap(),
+            run_typed_with_vm("9007199254740993 == 9007199254740992.0", "bool", vm).unwrap(),
             "false"
         );
         assert_eq!(
-            run_with_vm("9007199254740993 > 9007199254740992", vm).unwrap(),
+            run_typed_with_vm("9007199254740993 > 9007199254740992", "bool", vm).unwrap(),
             "true"
         );
         assert_eq!(
-            run_with_vm("9223372036854775807 == 9223372036854775808.0", vm).unwrap(),
+            run_typed_with_vm("9223372036854775807 == 9223372036854775808.0", "bool", vm).unwrap(),
             "false"
         );
         assert_eq!(
-            run_with_vm("(-9223372036854775807 - 1) == -9223372036854775808.0", vm,).unwrap(),
+            run_typed_with_vm(
+                "(-9223372036854775807 - 1) == -9223372036854775808.0",
+                "bool",
+                vm,
+            )
+            .unwrap(),
             "true"
         );
         assert_eq!(
-            run_with_vm("9007199254740992.0 in [9007199254740993]", vm).unwrap(),
+            run_typed_with_vm("9007199254740992.0 in [9007199254740993]", "bool", vm).unwrap(),
             "false"
         );
     }

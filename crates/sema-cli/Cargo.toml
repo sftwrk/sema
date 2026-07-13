@@ -2,6 +2,9 @@
 name = "sema-cli"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
 
 [[bin]]
 name = "sema"
@@ -19,3 +22,8 @@ sema-model = { path = "../sema-model", optional = true }
 # Links the candle backend (§5.33) AND wires it through the config registry into
 # the runtime (agent loop, compaction) (§5.43).
 real-model = ["dep:sema-model", "sema-runtime/real-model"]
+# Propagate the runtime's compile-time journal-elision baseline to the CLI.
+no-journal = ["sema-runtime/no-journal"]
+
+[package.metadata.dist]
+dist = true

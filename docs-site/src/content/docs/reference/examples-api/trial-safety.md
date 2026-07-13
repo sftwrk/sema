@@ -2,7 +2,7 @@
 title: "trial-safety"
 description: "Clinical-trial safety triage — contracts + semantics() guards over sensitive decisions."
 sidebar:
-  order: 28
+  order: 35
 ---
 
 > Clinical-trial safety triage — contracts + semantics() guards over sensitive decisions.
@@ -137,12 +137,34 @@ def requires_rapid_review(event: AdverseEvent) -> bool !{}:
 
 def same_subject(a: SubjectRef, b: SubjectRef) -> bool !{}:
     return a.study_id == b.study_id and a.subject_id == b.subject_id and a.site_id == b.site_id
+
+test "seriousness and rapid-review decision tables are complete":
+    subject = SubjectRef(study_id="study", subject_id="subject", site_id="site")
+    non_serious = AdverseEvent(id="n", subject=subject, term="headache", seriousness=Seriousness.non_serious, expectedness=Expectedness.expected, onset_epoch_s=None, narrative_summary="reported headache", source_report_ids=["r1"])
+    serious = AdverseEvent(id="s", subject=subject, term="fracture", seriousness=Seriousness.serious, expectedness=Expectedness.unexpected, onset_epoch_s=None, narrative_summary="reported fracture", source_report_ids=["r2"])
+    life_threatening = AdverseEvent(id="l", subject=subject, term="anaphylaxis", seriousness=Seriousness.life_threatening, expectedness=Expectedness.unexpected, onset_epoch_s=None, narrative_summary="reported anaphylaxis", source_report_ids=["r3"])
+    death = AdverseEvent(id="d", subject=subject, term="death", seriousness=Seriousness.death, expectedness=Expectedness.insufficient_evidence, onset_epoch_s=None, narrative_summary="reported death", source_report_ids=["r4"])
+    ensure not is_serious(non_serious)
+    ensure is_serious(serious)
+    ensure is_serious(life_threatening)
+    ensure is_serious(death)
+    ensure not requires_rapid_review(non_serious)
+    ensure not requires_rapid_review(serious)
+    ensure requires_rapid_review(life_threatening)
+    ensure requires_rapid_review(death)
+
+test "subject identity requires every pseudonymous coordinate":
+    original = SubjectRef(study_id="study-a", subject_id="subject-1", site_id="site-x")
+    ensure same_subject(original, SubjectRef(study_id="study-a", subject_id="subject-1", site_id="site-x"))
+    ensure not same_subject(original, SubjectRef(study_id="study-b", subject_id="subject-1", site_id="site-x"))
+    ensure not same_subject(original, SubjectRef(study_id="study-a", subject_id="subject-2", site_id="site-x"))
+    ensure not same_subject(original, SubjectRef(study_id="study-a", subject_id="subject-1", site_id="site-y"))
 ```
 
 ### `src/intake.sema`
 
 ```sema
-from trial_safety.domain import AdverseEvent, Expectedness, LabObservation, SafetyReport, Seriousness, same_subject
+from trial_safety.domain import AdverseEvent, Expectedness, LabObservation, ReportSource, SafetyReport, Seriousness, SubjectRef, same_subject
 from trial_safety.models import duplicate_embedder, event_extractor, medical_grounder
 from trial_safety.policies import TrialSafetyOps
 
@@ -193,6 +215,45 @@ def possible_duplicate(a: AdverseEvent, b: AdverseEvent) -> bool !{model.invoke,
         alpha=0.01,
     )
 
+def seriousness_rank(value: Seriousness) -> int !{}:
+    if value == Seriousness.death:
+        return 3
+    if value == Seriousness.life_threatening:
+        return 2
+    if value == Seriousness.serious:
+        return 1
+    return 0
+
+def max_seriousness(left: Seriousness, right: Seriousness) -> Seriousness !{}:
+    if seriousness_rank(right) > seriousness_rank(left):
+        return right
+    return left
+
+def merge_expectedness(left: Expectedness, right: Expectedness) -> Expectedness !{}:
+    if left == Expectedness.unexpected or right == Expectedness.unexpected:
+        return Expectedness.unexpected
+    if left == Expectedness.insufficient_evidence or right == Expectedness.insufficient_evidence:
+        return Expectedness.insufficient_evidence
+    return Expectedness.expected
+
+def earliest(left: Option[i64], right: Option[i64]) -> Option[i64] !{}:
+    match left:
+        case Some(left_epoch):
+            match right:
+                case Some(right_epoch):
+                    return Some(min(left_epoch, right_epoch))
+                case None:
+                    return left
+        case None:
+            return right
+
+def unique_report_ids(values: list[str]) -> list[str] !{}:
+    mut deduplicated: list[str] = []
+    for value in values:
+        if value not in deduplicated:
+            deduplicated.append(value)
+    return deduplicated
+
 def merge_events(existing: AdverseEvent, incoming: AdverseEvent) -> AdverseEvent !{model.invoke, model.embed}:
     require same_subject(existing.subject, incoming.subject)
     if possible_duplicate(existing, incoming):
@@ -204,12 +265,12 @@ def merge_events(existing: AdverseEvent, incoming: AdverseEvent) -> AdverseEvent
             expectedness=merge_expectedness(existing.expectedness, incoming.expectedness),
             onset_epoch_s=earliest(existing.onset_epoch_s, incoming.onset_epoch_s),
             narrative_summary=existing.narrative_summary,
-            source_report_ids=unique(existing.source_report_ids + incoming.source_report_ids),
+            source_report_ids=unique_report_ids(existing.source_report_ids + incoming.source_report_ids),
         )
     return incoming
 
 @TrialSafetyOps
-def intake_reports(reports: list[SafetyReport], prior: list[AdverseEvent]) -> list[AdverseEvent] !{model.invoke, model.embed, fs.read, ffi.call}:
+def intake_reports(reports: list[SafetyReport], prior: list[AdverseEvent]) -> list[AdverseEvent] !{model.invoke, model.embed, fs.read, ffi.call, observe.record}:
     # parallel is fail_fast by default (LANGUAGE §5.17): one failed extraction aborts
     # the batch as a typed ParallelError handled by the supervising scope.
     extracted = parallel [extract_adverse_event(report) for report in reports]
@@ -224,6 +285,52 @@ def intake_reports(reports: list[SafetyReport], prior: list[AdverseEvent]) -> li
         if not merged:
             events.append(event)
     return events
+
+test "deduplication gates identity and merges every regulated field":
+    subject = SubjectRef(study_id="study", subject_id="subject-1", site_id="site")
+    other_subject = SubjectRef(study_id="study", subject_id="subject-2", site_id="site")
+    existing = AdverseEvent(id="event-1", subject=subject, term="rash", seriousness=Seriousness.serious, expectedness=Expectedness.expected, onset_epoch_s=Some(20), narrative_summary="reported rash after dose", source_report_ids=["report-1"])
+    duplicate = AdverseEvent(id="event-2", subject=subject, term="rash", seriousness=Seriousness.life_threatening, expectedness=Expectedness.unexpected, onset_epoch_s=Some(10), narrative_summary="reported rash after dose", source_report_ids=["report-1", "report-2"])
+    unrelated = AdverseEvent(id="event-3", subject=subject, term="fracture", seriousness=Seriousness.non_serious, expectedness=Expectedness.insufficient_evidence, onset_epoch_s=None, narrative_summary="unrelated bone fracture", source_report_ids=["report-3"])
+    wrong_subject = AdverseEvent(id="event-4", subject=other_subject, term="rash", seriousness=Seriousness.serious, expectedness=Expectedness.expected, onset_epoch_s=None, narrative_summary="reported rash after dose", source_report_ids=["report-4"])
+    ensure not possible_duplicate(existing, wrong_subject)
+    ensure not possible_duplicate(existing, unrelated)
+    ensure possible_duplicate(existing, duplicate)
+    merged = merge_events(existing, duplicate)
+    ensure merged.id == "event-1"
+    ensure merged.seriousness == Seriousness.life_threatening
+    ensure merged.expectedness == Expectedness.unexpected
+    ensure merged.onset_epoch_s == Some(10)
+    ensure merged.source_report_ids == ["report-1", "report-2"]
+    ensure merge_events(existing, unrelated) == unrelated
+
+test "merge primitives cover ordering, missing onset, and stable uniqueness":
+    ensure seriousness_rank(Seriousness.non_serious) == 0
+    ensure seriousness_rank(Seriousness.serious) == 1
+    ensure seriousness_rank(Seriousness.life_threatening) == 2
+    ensure seriousness_rank(Seriousness.death) == 3
+    ensure max_seriousness(Seriousness.non_serious, Seriousness.death) == Seriousness.death
+    ensure max_seriousness(Seriousness.life_threatening, Seriousness.serious) == Seriousness.life_threatening
+    ensure max_seriousness(Seriousness.serious, Seriousness.life_threatening) == Seriousness.life_threatening
+    ensure merge_expectedness(Expectedness.expected, Expectedness.expected) == Expectedness.expected
+    ensure merge_expectedness(Expectedness.insufficient_evidence, Expectedness.expected) == Expectedness.insufficient_evidence
+    ensure merge_expectedness(Expectedness.expected, Expectedness.unexpected) == Expectedness.unexpected
+    ensure earliest(Some(20), Some(10)) == Some(10)
+    ensure earliest(Some(10), None) == Some(10)
+    ensure earliest(None, Some(30)) == Some(30)
+    ensure unique_report_ids(["a", "b", "a", "c", "b"]) == ["a", "b", "c"]
+
+test "intake preserves prior events and appends one extracted report":
+    subject = SubjectRef(study_id="study", subject_id="subject-1", site_id="site")
+    prior = AdverseEvent(id="prior", subject=subject, term="rash", seriousness=Seriousness.serious, expectedness=Expectedness.expected, onset_epoch_s=None, narrative_summary="prior rash", source_report_ids=["prior-report"])
+    report = SafetyReport(id="new-report", source=ReportSource.site, subject=subject, received_epoch_s=1, narrative="new unrelated headache", attachments=[])
+    ensure intake_reports([], [prior]) == [prior]
+    appended = intake_reports([report], [])
+    ensure len(appended) == 1
+    ensure "new-report" in appended[0].source_report_ids
+    repeated = intake_reports([report], appended)
+    ensure len(repeated) == 1
+    ensure repeated[0].source_report_ids == ["new-report"]
 
 monitor adverse_event_extraction_drift on extract_adverse_event:
     capture term.embedding, seriousness, expectedness, narrative_summary.embedding
@@ -334,11 +441,57 @@ policy RegulatoryExport:
             submit_regulatory_notice("https://unknown.example/safety")
     justification "Regulatory export is endpoint-bound and contains only approved deidentified packets."
 
+def mask_labeled_identifier(text: str, label: str) -> str !{}:
+    mut out = ""
+    mut redact = false
+    mut i = 0
+    while i < len(text):
+        before = i == 0 or not text.substring(i - 1, 1).isalnum()
+        if not redact and before and text.substring(i, len(label)).lower() == label.lower():
+            mut delimiter = i + len(label)
+            while delimiter < len(text) and text.substring(delimiter, 1).isspace() and text.substring(delimiter, 1) != "\n":
+                delimiter = delimiter + 1
+            if delimiter < len(text) and text.substring(delimiter, 1) in [":", "=", "#"]:
+                out = out + text.substring(i, delimiter - i + 1)
+                i = delimiter + 1
+                redact = true
+                continue
+        ch = text.substring(i, 1)
+        if ch in ["\n", ",", ";", "|"]:
+            redact = false
+        if redact and ch.isalnum():
+            out = out + "*"
+        else:
+            out = out + ch
+        i = i + 1
+    return out
+
+def remove_patient_identifiers(text: str) -> str !{}:
+    mut safe = text
+    for label in ["patient name", "date of birth", "medical record", "subject id", "patient", "subject", "mrn", "dob", "email", "phone"]:
+        safe = mask_labeled_identifier(safe, label)
+    return safe
+
 def redact_phi(text: str) -> str !{}:
-    # Placeholder sanitizer: the language example shows the boundary, not the
-    # full redaction implementation.
-    ensure len(result) <= len(text)
+    ensure len(result) == len(text)
     return remove_patient_identifiers(text)
+
+test "PHI redaction masks labeled direct identifiers and preserves clinical facts":
+    raw = "Patient name: Alice Smith; MRN=AB-123, DOB: 1980-04-09 | event: fever"
+    ensure redact_phi(raw) == "Patient name: ***** *****; MRN=**-***, DOB: ****-**-** | event: fever"
+
+test "PHI redaction is case-insensitive, boundary-aware, and line-scoped":
+    ensure redact_phi("EMAIL: Ada@Example.org\noutpatient status stable") == "EMAIL: ***@*******.***\noutpatient status stable"
+    ensure redact_phi("No labeled direct identifiers are present") == "No labeled direct identifiers are present"
+
+test "labeled masking handles delimiters, whitespace, separators, and false prefixes":
+    ensure mask_labeled_identifier("", "id") == ""
+    ensure mask_labeled_identifier("xid: abc", "id") == "xid: abc"
+    ensure mask_labeled_identifier("ID \t= A1-2, stable", "id") == "ID \t= **-*, stable"
+    ensure mask_labeled_identifier("id#A|rest42", "id") == "id#*|rest42"
+    ensure mask_labeled_identifier("id value", "id") == "id value"
+    ensure mask_labeled_identifier("id:\nnext42", "id") == "id:\nnext42"
+    ensure mask_labeled_identifier("id:A; unmasked9", "id") == "id:*; unmasked9"
 ```
 
 ### `src/protocols.sema`
@@ -430,7 +583,7 @@ monitor board_packet_drift on draft_review_packet:
 ### `src/supervision.sema`
 
 ```sema
-from trial_safety.domain import AdverseEvent, LabObservation, SafetyReport
+from trial_safety.domain import AdverseEvent, LabObservation, ReviewPacket, SafetyReport
 from trial_safety.intake import intake_reports
 from trial_safety.policies import TrialSafetyOps
 from trial_safety.review import prepare_board_packets
@@ -447,11 +600,21 @@ struct SafetyRunSummary:
     invariant events >= 0
     invariant packets >= 0
 
+def degraded_safety_summary(reports: int) -> SafetyRunSummary !{}:
+    require reports >= 0
+    return SafetyRunSummary(reports=reports, events=0, packets=0, degraded=true)
+
+def persist_safety_batch(events: list[AdverseEvent], packets: list[ReviewPacket]) -> None !{fs.write}:
+    fs.write("state/last-safety-batch.json", json.stringify({
+        "events": len(events),
+        "packets": len(packets),
+    }))
+
 @TrialSafetyOps
-def run_safety_batch(reports: list[SafetyReport], prior: list[AdverseEvent], labs: list[LabObservation]) -> SafetyRunSummary !{fs.read, fs.write, ffi.call, model.invoke, model.embed, code.patch}:
+def run_safety_batch(reports: list[SafetyReport], prior: list[AdverseEvent], labs: list[LabObservation]) -> SafetyRunSummary !{fs.read, fs.write, ffi.call, model.invoke, model.embed, code.patch, observe.record}:
     supervise safety_batch:
         restart limit=2, window="120s"
-        fallback last_review_queue_snapshot()
+        fallback degraded_safety_summary(len(reports))
         heal budget=1, window="24h", scope=patch:
             require passes(pre_patch_assure)
             require passes(new_obligations)
@@ -462,6 +625,19 @@ def run_safety_batch(reports: list[SafetyReport], prior: list[AdverseEvent], lab
         packets = prepare_board_packets(events, labs)
         persist_safety_batch(events, packets)
         return SafetyRunSummary(reports=len(reports), events=len(events), packets=len(packets), degraded=false)
+    return degraded_safety_summary(len(reports))
+
+test "safety summaries distinguish successful empty batches from degradation":
+    degraded = degraded_safety_summary(3)
+    ensure degraded.reports == 3
+    ensure degraded.events == 0
+    ensure degraded.packets == 0
+    ensure degraded.degraded
+    completed = run_safety_batch([], [], [])
+    ensure completed.reports == 0
+    ensure completed.events == 0
+    ensure completed.packets == 0
+    ensure not completed.degraded
 ```
 
 ## Reflected API
@@ -690,6 +866,89 @@ def possible_duplicate(a: AdverseEvent, b: AdverseEvent) -> bool !{model.invoke,
 
 **Effects** `!{model.invoke, model.embed}`
 
+# `def seriousness_rank`
+
+```sema
+def seriousness_rank(value: Seriousness) -> int !{}
+```
+
+**Parameters**
+
+| name | type |
+|---|---|
+| `value` | `Seriousness` |
+
+**Returns** `int`
+
+**Effects** `!{}`
+
+# `def max_seriousness`
+
+```sema
+def max_seriousness(left: Seriousness, right: Seriousness) -> Seriousness !{}
+```
+
+**Parameters**
+
+| name | type |
+|---|---|
+| `left` | `Seriousness` |
+| `right` | `Seriousness` |
+
+**Returns** `Seriousness`
+
+**Effects** `!{}`
+
+# `def merge_expectedness`
+
+```sema
+def merge_expectedness(left: Expectedness, right: Expectedness) -> Expectedness !{}
+```
+
+**Parameters**
+
+| name | type |
+|---|---|
+| `left` | `Expectedness` |
+| `right` | `Expectedness` |
+
+**Returns** `Expectedness`
+
+**Effects** `!{}`
+
+# `def earliest`
+
+```sema
+def earliest(left: Option[i64], right: Option[i64]) -> Option[i64] !{}
+```
+
+**Parameters**
+
+| name | type |
+|---|---|
+| `left` | `Option[i64]` |
+| `right` | `Option[i64]` |
+
+**Returns** `Option[i64]`
+
+**Effects** `!{}`
+
+# `def unique_report_ids`
+
+```sema
+def unique_report_ids(values: list[str]) -> list[str] !{}
+```
+
+**Parameters**
+
+| name | type |
+|---|---|
+| `values` | `list[str]` |
+
+**Returns** `list[str]`
+
+**Effects** `!{}`
+
 # `def merge_events`
 
 ```sema
@@ -710,7 +969,7 @@ def merge_events(existing: AdverseEvent, incoming: AdverseEvent) -> AdverseEvent
 # `def intake_reports`
 
 ```sema
-def intake_reports(reports: list[SafetyReport], prior: list[AdverseEvent]) -> list[AdverseEvent] !{model.invoke, model.embed, fs.read, ffi.call}
+def intake_reports(reports: list[SafetyReport], prior: list[AdverseEvent]) -> list[AdverseEvent] !{model.invoke, model.embed, fs.read, ffi.call, observe.record}
 ```
 
 **Parameters**
@@ -722,7 +981,7 @@ def intake_reports(reports: list[SafetyReport], prior: list[AdverseEvent]) -> li
 
 **Returns** `list[AdverseEvent]`
 
-**Effects** `!{model.invoke, model.embed, fs.read, ffi.call}`
+**Effects** `!{model.invoke, model.embed, fs.read, ffi.call, observe.record}`
 
 
 
@@ -802,799 +1061,40 @@ def main() -> None !{fs.read, fs.write, net.connect, ffi.call, model.invoke, mod
 
 
 
-# native builtins
-
-Ambient constructors and tensor/embedding builtins — no import required.
-
-# rational
-
-## `QQ(value, denominator?) -> rational`
-
-Exact rational constructor: canonical coprime form, positive denominator.
-
-- domain: one finite number (exact binary-rational conversion for floats), or int numerator and nonzero int denominator
-- shape: constructor
-- returns: `rational`
-- example: `QQ(1, 3)`
-
-## `Rational(value, denominator?) -> rational`
-
-Exact rational constructor: canonical coprime form, positive denominator.
-
-- domain: one finite number (exact binary-rational conversion for floats), or int numerator and nonzero int denominator
-- shape: constructor
-- returns: `rational`
-- example: `Rational(2, 4)`
-
-## `rational(value, denominator?) -> rational`
-
-Exact rational constructor: canonical coprime form, positive denominator.
-
-- domain: one finite number (exact binary-rational conversion for floats), or int numerator and nonzero int denominator
-- shape: constructor
-- returns: `rational`
-- example: `rational(0.5)`
-
-# tensor
-
-## `tensor(data) -> Tensor`
-
-Build a Tensor from nested numeric data.
-
-- domain: nested numeric lists/tuples with a consistent shape, or a scalar (rank 0); bounded rank/elements
-- shape: constructor
-- returns: `Tensor`
-- example: `tensor([1.0, 2.0])`
-
-## `matmul(a, b) -> Tensor`
-
-Matrix product (or matrix·vector), shape-checked.
-
-- domain: 2-D shapes (m,k)·(k,n), or matrix·vector; typed ShapeError otherwise
-- shape: contraction
-- returns: `Tensor`
-- example: `matmul(eye(2), ones([2, 2]))`
-
-## `dot(a, b) -> float`
-
-Dot product of two vectors.
-
-- domain: two equal-length 1-D vectors (bounded reduction work)
-- shape: reduction
-- returns: `float`
-- example: `dot(tensor([1.0, 2.0]), tensor([3.0, 4.0]))`
-
-## `zeros(shape) -> Tensor`
-
-Tensor of zeros with the given shape.
-
-- domain: nonnegative exact int or list/tuple of them (bounded elements)
-- shape: constructor
-- returns: `Tensor`
-- example: `zeros([2, 3])`
-
-## `ones(shape) -> Tensor`
-
-Tensor of ones with the given shape.
-
-- domain: nonnegative exact int or list/tuple of them (bounded elements)
-- shape: constructor
-- returns: `Tensor`
-- example: `ones(3)`
-
-## `eye(n) -> Tensor`
-
-n×n identity matrix.
-
-- domain: one nonnegative exact int dimension (bounded elements)
-- shape: constructor
-- returns: `Tensor`
-- example: `eye(2)`
-
-## `arange(stop) -> Tensor`
-
-1-D tensor of 0.0..stop-1.
-
-- domain: exact integer stop (negative yields an empty tensor; bounded elements)
-- shape: constructor
-- returns: `Tensor`
-- example: `arange(4)`
-
-## `shape(value) -> list[int]`
-
-Dimensions of a tensor as a list of ints.
-
-- domain: a Tensor/Embedding/list (scalars report [])
-- shape: introspection
-- returns: `list[int]`
-- example: `shape(zeros([2, 3]))`
-
-# embedding
-
-## `embed(text) -> Tensor`
-
-Embed text as a rank-1 tensor via the configured embedding seam.
-
-- domain: any string (deterministic hash embedder unless a model is configured)
-- shape: constructor
-- returns: `Tensor`
-- effects: `model.embed`
-- example: `embed("sema native registry")`
-
-# reduction
-
-## `mean(values) -> int | rational | float`
-
-Mean; exact rational for exact inputs, float once any float enters.
-
-- domain: non-empty iterable of finite numbers
-- shape: reduction
-- returns: `int | rational | float`
-- example: `mean([1.0, 2.0, 4.0])`
-
-## `sum(values, start?) -> int | rational | float`
-
-Sum; exact for exact inputs, float once any float enters.
-
-- domain: iterable of finite numbers, plus an optional start value
-- shape: reduction
-- returns: `int | rational | float`
-- keywords: `start`
-- example: `sum([1, 2, 3], start=4)`
-
-
-
-# equation operators
-
-Differential operators available inside `equation:` blocks (LANGUAGE §5.28) — not `math.` members.
-
-# equation
-
-## `jacobian(target) -> Matrix`
-
-Jacobian matrix ∂f_i/∂x_j via forward-mode dual numbers.
-
-- domain: vector-valued expression over free scalar variables (bounded seed/work)
-- shape: differential
-- returns: `Matrix`
-- example: `jacobian([x^2, x * y])`
-
-## `hessian(target) -> Matrix`
-
-Hessian matrix via central differences of the exact dual gradient.
-
-- domain: scalar expression with &gt;= 1 free variable (bounded cubic work)
-- shape: differential
-- returns: `Matrix`
-- example: `hessian(x^2 + y^2)`
-
-
-
-# math (native)
-
-Scientific stdlib namespace — bring it in with `import math` (LANGUAGE §5.32).
-
-# unary
-
-## `math.cos(x) -> float | Tensor`
-
-Cosine of x.
-
-- domain: finite real x (radians)
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.cos(0.5)`
-
-## `math.sin(x) -> float | Tensor`
-
-Sine of x.
-
-- domain: finite real x (radians)
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.sin(0.5)`
-
-## `math.tan(x) -> float | Tensor`
-
-Tangent of x.
-
-- domain: finite real x (radians)
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.tan(0.5)`
-
-## `math.acos(x) -> float | Tensor`
-
-Arc cosine, in radians.
-
-- domain: x in [-1, 1]
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.acos(0.5)`
-
-## `math.asin(x) -> float | Tensor`
-
-Arc sine, in radians.
-
-- domain: x in [-1, 1]
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.asin(0.5)`
-
-## `math.atan(x) -> float | Tensor`
-
-Arc tangent, in radians.
-
-- domain: finite real x
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.atan(0.5)`
-
-## `math.cosh(x) -> float | Tensor`
-
-Hyperbolic cosine.
-
-- domain: finite real x; result must stay finite
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.cosh(0.5)`
-
-## `math.sinh(x) -> float | Tensor`
-
-Hyperbolic sine.
-
-- domain: finite real x; result must stay finite
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.sinh(0.5)`
-
-## `math.tanh(x) -> float | Tensor`
-
-Hyperbolic tangent.
-
-- domain: finite real x
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.tanh(0.5)`
-
-## `math.acosh(x) -> float | Tensor`
-
-Inverse hyperbolic cosine.
-
-- domain: x &gt;= 1
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.acosh(1.5)`
-
-## `math.asinh(x) -> float | Tensor`
-
-Inverse hyperbolic sine.
-
-- domain: finite real x
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.asinh(0.5)`
-
-## `math.atanh(x) -> float | Tensor`
-
-Inverse hyperbolic tangent.
-
-- domain: x in (-1, 1)
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.atanh(0.5)`
-
-## `math.exp(x) -> float | Tensor`
-
-e raised to x.
-
-- domain: finite real x; result must stay finite
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.exp(1.0)`
-
-## `math.exp2(x) -> float | Tensor`
-
-2 raised to x.
-
-- domain: finite real x; result must stay finite
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.exp2(3.0)`
-
-## `math.expm1(x) -> float | Tensor`
-
-exp(x) - 1, accurate near zero.
-
-- domain: finite real x; result must stay finite
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.expm1(0.5)`
-
-## `math.ln(x) -> float | Tensor`
-
-Natural logarithm.
-
-- domain: x &gt; 0
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.ln(2.0)`
-
-## `math.log2(x) -> float | Tensor`
-
-Base-2 logarithm.
-
-- domain: x &gt; 0
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.log2(8.0)`
-
-## `math.log10(x) -> float | Tensor`
-
-Base-10 logarithm.
-
-- domain: x &gt; 0
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.log10(100.0)`
-
-## `math.log1p(x) -> float | Tensor`
-
-ln(1 + x), accurate near zero.
-
-- domain: x &gt; -1
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.log1p(0.5)`
-
-## `math.sqrt(x) -> float | Tensor`
-
-Square root.
-
-- domain: x &gt;= 0
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.sqrt(2.0)`
-
-## `math.cbrt(x) -> float | Tensor`
-
-Cube root (defined for negative x).
-
-- domain: finite real x
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.cbrt(-8.0)`
-
-## `math.abs(x) -> float | Tensor`
-
-Absolute value (float kernel).
-
-- domain: finite real x
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.abs(-2.5)`
-
-## `math.fabs(x) -> float | Tensor`
-
-Absolute value (float kernel; alias of abs).
-
-- domain: finite real x
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.fabs(-2.5)`
-
-## `math.fract(x) -> float | Tensor`
-
-Fractional part (x - trunc(x)).
-
-- domain: finite real x
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.fract(2.75)`
-
-## `math.degrees(x) -> float | Tensor`
-
-Radians to degrees.
-
-- domain: finite real x (radians)
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.degrees(1.0)`
-
-## `math.rad2deg(x) -> float | Tensor`
-
-Radians to degrees (alias of degrees).
-
-- domain: finite real x (radians)
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.rad2deg(1.0)`
-
-## `math.radians(x) -> float | Tensor`
-
-Degrees to radians.
-
-- domain: finite real x (degrees)
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.radians(180.0)`
-
-## `math.deg2rad(x) -> float | Tensor`
-
-Degrees to radians (alias of radians).
-
-- domain: finite real x (degrees)
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.deg2rad(180.0)`
-
-## `math.recip(x) -> float | Tensor`
-
-Reciprocal 1/x.
-
-- domain: x != 0
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.recip(4.0)`
-
-## `math.sign(x) -> float | Tensor`
-
-Sign of x as -1.0, 0.0 (signed zero), or 1.0.
-
-- domain: finite real x
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.sign(-3.5)`
-
-## `math.sgn(x) -> float | Tensor`
-
-Sign of x (alias of sign).
-
-- domain: finite real x
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.sgn(-3.5)`
-
-## `math.erf(x) -> float | Tensor`
-
-Gauss error function.
-
-- domain: finite real x
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.erf(0.5)`
-
-## `math.erfc(x) -> float | Tensor`
-
-Complementary error function 1 - erf(x).
-
-- domain: finite real x
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.erfc(0.5)`
-
-## `math.gamma(x) -> float | Tensor`
-
-Gamma function Γ(x).
-
-- domain: finite real x, not a nonpositive integer; result must stay finite
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.gamma(4.5)`
-
-## `math.lgamma(x) -> float | Tensor`
-
-Natural log of |Γ(x)|.
-
-- domain: finite real x, not a nonpositive integer
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.lgamma(4.5)`
-
-## `math.log(x, base?) -> float | Tensor`
-
-Natural logarithm, or the base-`base` logarithm with two arguments.
-
-- domain: x &gt; 0; base &gt; 0 and base != 1 when given
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.log(81.0, 3.0)`
-
-# binary
-
-## `math.atan2(y, x) -> float | Tensor`
-
-Arc tangent of y/x using both signs to pick the quadrant.
-
-- domain: finite reals (signed zeros respected)
-- shape: elementwise (binary broadcast)
-- returns: `float | Tensor`
-- example: `math.atan2(0.75, -0.25)`
-
-## `math.hypot(x, y) -> float | Tensor`
-
-Euclidean norm sqrt(x² + y²) without intermediate overflow.
-
-- domain: finite reals; result must stay finite
-- shape: elementwise (binary broadcast)
-- returns: `float | Tensor`
-- example: `math.hypot(3.0, 4.0)`
-
-## `math.copysign(magnitude, sign) -> float | Tensor`
-
-Magnitude of the first argument with the sign of the second.
-
-- domain: finite reals
-- shape: elementwise (binary broadcast)
-- returns: `float | Tensor`
-- example: `math.copysign(3.0, -0.0)`
-
-## `math.pow(base, exponent) -> float | Tensor`
-
-base raised to exponent (float power).
-
-- domain: finite reals; negative base needs an integral exponent; result must stay finite
-- shape: elementwise (binary broadcast)
-- returns: `float | Tensor`
-- example: `math.pow(2.0, 10.5)`
-
-## `math.fmod(x, y) -> float | Tensor`
-
-C-style remainder with the sign of x.
-
-- domain: finite reals, y != 0
-- shape: elementwise (binary broadcast)
-- returns: `float | Tensor`
-- example: `math.fmod(-7.5, 2.0)`
-
-## `math.remainder(x, y) -> float | Tensor`
-
-IEEE 754 remainder (nearest-multiple, ties to even).
-
-- domain: finite reals, y != 0
-- shape: elementwise (binary broadcast)
-- returns: `float | Tensor`
-- example: `math.remainder(7.0, 2.0)`
-
-## `math.nextafter(x, toward) -> float | Tensor`
-
-Next representable f64 after x toward the second argument.
-
-- domain: finite reals
-- shape: elementwise (binary broadcast)
-- returns: `float | Tensor`
-- example: `math.nextafter(1.0, 2.0)`
-
-# integer
-
-## `math.factorial(n) -> int`
-
-n! with checked i64 overflow.
-
-- domain: int 0 &lt;= n &lt;= 20 (i64 result)
-- shape: scalar
-- returns: `int`
-- example: `math.factorial(12)`
-
-## `math.comb(n, k) -> int`
-
-Binomial coefficient C(n, k) with checked i64 overflow.
-
-- domain: ints n &gt;= 0, k &gt;= 0 (0 when k &gt; n)
-- shape: scalar
-- returns: `int`
-- example: `math.comb(10, 3)`
-
-## `math.perm(n, k?) -> int`
-
-Partial permutations P(n, k) with checked i64 overflow.
-
-- domain: ints n &gt;= 0, k &gt;= 0 (k defaults to n; 0 when k &gt; n)
-- shape: scalar
-- returns: `int`
-- example: `math.perm(10, 3)`
-
-## `math.gcd(values...) -> int`
-
-Greatest common divisor of the arguments.
-
-- domain: any i64 ints (absolute values; 0 with no arguments)
-- shape: scalar
-- returns: `int`
-- example: `math.gcd(12, 18, 30)`
-
-## `math.lcm(values...) -> int`
-
-Least common multiple of the arguments with checked i64 overflow.
-
-- domain: any i64 ints (0 if any argument is 0); checked overflow
-- shape: scalar
-- returns: `int`
-- example: `math.lcm(4, 6)`
-
-## `math.isqrt(n) -> int`
-
-Integer square root: floor of the exact square root.
-
-- domain: int n &gt;= 0
-- shape: scalar
-- returns: `int`
-- example: `math.isqrt(17)`
-
-# rounding
-
-## `math.floor(x) -> int | Tensor`
-
-Largest integer &lt;= x.
-
-- domain: finite scalar (exact for int/rational; i64-checked result) or tensor (stays f64)
-- shape: elementwise
-- returns: `int | Tensor`
-- example: `math.floor(2.75)`
-
-## `math.ceil(x) -> int | Tensor`
-
-Smallest integer &gt;= x.
-
-- domain: finite scalar (exact for int/rational; i64-checked result) or tensor (stays f64)
-- shape: elementwise
-- returns: `int | Tensor`
-- example: `math.ceil(2.25)`
-
-## `math.trunc(x) -> int | Tensor`
-
-Integer part of x (toward zero).
-
-- domain: finite scalar (exact for int/rational; i64-checked result) or tensor (stays f64)
-- shape: elementwise
-- returns: `int | Tensor`
-- example: `math.trunc(-2.75)`
-
-## `math.round(x) -> int | Tensor`
-
-Nearest integer, ties to even.
-
-- domain: finite scalar (exact for int/rational; i64-checked result) or tensor (stays f64)
-- shape: elementwise
-- returns: `int | Tensor`
-- example: `math.round(2.5)`
-
-# tensor
-
-## `math.tensor(data) -> Tensor`
-
-Build a Tensor from nested numeric data.
-
-- domain: nested numeric lists/tuples with a consistent shape, or a scalar (rank 0); bounded rank/elements
-- shape: constructor
-- returns: `Tensor`
-- example: `math.tensor([1.0, 2.0])`
-
-## `math.matmul(a, b) -> Tensor`
-
-Matrix product (or matrix·vector), shape-checked.
-
-- domain: 2-D shapes (m,k)·(k,n), or matrix·vector; typed ShapeError otherwise
-- shape: contraction
-- returns: `Tensor`
-- example: `math.matmul(math.eye(2), math.ones([2, 2]))`
-
-## `math.dot(a, b) -> float`
-
-Dot product of two vectors.
-
-- domain: two equal-length 1-D vectors (bounded reduction work)
-- shape: reduction
-- returns: `float`
-- example: `math.dot(math.tensor([1.0, 2.0]), math.tensor([3.0, 4.0]))`
-
-## `math.zeros(shape) -> Tensor`
-
-Tensor of zeros with the given shape.
-
-- domain: nonnegative exact int or list/tuple of them (bounded elements)
-- shape: constructor
-- returns: `Tensor`
-- example: `math.zeros([2, 3])`
-
-## `math.ones(shape) -> Tensor`
-
-Tensor of ones with the given shape.
-
-- domain: nonnegative exact int or list/tuple of them (bounded elements)
-- shape: constructor
-- returns: `Tensor`
-- example: `math.ones(3)`
-
-## `math.eye(n) -> Tensor`
-
-n×n identity matrix.
-
-- domain: one nonnegative exact int dimension (bounded elements)
-- shape: constructor
-- returns: `Tensor`
-- example: `math.eye(2)`
-
-## `math.arange(stop) -> Tensor`
-
-1-D tensor of 0.0..stop-1.
-
-- domain: exact integer stop (negative yields an empty tensor; bounded elements)
-- shape: constructor
-- returns: `Tensor`
-- example: `math.arange(4)`
-
-# reduction
-
-## `math.mean(values) -> int | rational | float`
-
-Mean; exact rational for exact inputs, float once any float enters.
-
-- domain: non-empty iterable of finite numbers
-- shape: reduction
-- returns: `int | rational | float`
-- example: `math.mean([1.0, 2.0, 4.0])`
-
-## `math.sum(values, start?) -> int | rational | float`
-
-Sum; exact for exact inputs, float once any float enters.
-
-- domain: iterable of finite numbers, plus an optional start value
-- shape: reduction
-- returns: `int | rational | float`
-- keywords: `start`
-- example: `math.sum([1, 2, 3], start=4)`
-
-# constant
-
-## `math.pi: float`
-
-The circle constant π.
-
-- domain: attribute read; not callable
-- shape: scalar
-- returns: `float`
-- example: `math.pi`
-
-## `math.e: float`
-
-Euler's number e.
-
-- domain: attribute read; not callable
-- shape: scalar
-- returns: `float`
-- example: `math.e`
-
-## `math.tau: float`
-
-The circle constant τ = 2π.
-
-- domain: attribute read; not callable
-- shape: scalar
-- returns: `float`
-- example: `math.tau`
-
-## `math.inf: float`
-
-Positive infinity (f64).
-
-- domain: attribute read; not callable
-- shape: scalar
-- returns: `float`
-- example: `math.inf`
-
-## `math.nan: float`
-
-Quiet NaN (f64).
-
-- domain: attribute read; not callable
-- shape: scalar
-- returns: `float`
-- example: `math.nan`
-
-
-
 # `policies`
+
+# `def mask_labeled_identifier`
+
+```sema
+def mask_labeled_identifier(text: str, label: str) -> str !{}
+```
+
+**Parameters**
+
+| name | type |
+|---|---|
+| `text` | `str` |
+| `label` | `str` |
+
+**Returns** `str`
+
+**Effects** `!{}`
+
+# `def remove_patient_identifiers`
+
+```sema
+def remove_patient_identifiers(text: str) -> str !{}
+```
+
+**Parameters**
+
+| name | type |
+|---|---|
+| `text` | `str` |
+
+**Returns** `str`
+
+**Effects** `!{}`
 
 # `def redact_phi`
 
@@ -1700,10 +1200,43 @@ def export_board_decision(packet: ReviewPacket, approval: BoardApproval) -> None
 | `packets` | `int` |  |
 | `degraded` | `bool` |  |
 
+# `def degraded_safety_summary`
+
+```sema
+def degraded_safety_summary(reports: int) -> SafetyRunSummary !{}
+```
+
+**Parameters**
+
+| name | type |
+|---|---|
+| `reports` | `int` |
+
+**Returns** `SafetyRunSummary`
+
+**Effects** `!{}`
+
+# `def persist_safety_batch`
+
+```sema
+def persist_safety_batch(events: list[AdverseEvent], packets: list[ReviewPacket]) -> None !{fs.write}
+```
+
+**Parameters**
+
+| name | type |
+|---|---|
+| `events` | `list[AdverseEvent]` |
+| `packets` | `list[ReviewPacket]` |
+
+**Returns** `None`
+
+**Effects** `!{fs.write}`
+
 # `def run_safety_batch`
 
 ```sema
-def run_safety_batch(reports: list[SafetyReport], prior: list[AdverseEvent], labs: list[LabObservation]) -> SafetyRunSummary !{fs.read, fs.write, ffi.call, model.invoke, model.embed, code.patch}
+def run_safety_batch(reports: list[SafetyReport], prior: list[AdverseEvent], labs: list[LabObservation]) -> SafetyRunSummary !{fs.read, fs.write, ffi.call, model.invoke, model.embed, code.patch, observe.record}
 ```
 
 **Parameters**
@@ -1716,6 +1249,6 @@ def run_safety_batch(reports: list[SafetyReport], prior: list[AdverseEvent], lab
 
 **Returns** `SafetyRunSummary`
 
-**Effects** `!{fs.read, fs.write, ffi.call, model.invoke, model.embed, code.patch}`
+**Effects** `!{fs.read, fs.write, ffi.call, model.invoke, model.embed, code.patch, observe.record}`
 
 

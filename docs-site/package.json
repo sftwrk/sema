@@ -7,7 +7,7 @@
   "scripts": {
     "generate": "node scripts/generate-reference.mjs",
     "dev": "npm run generate && astro dev",
-    "build": "npm run generate && astro build",
+    "build": "npm run generate && node scripts/build.mjs",
     "preview": "astro preview",
     "astro": "astro"
   },

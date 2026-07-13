@@ -5,8 +5,8 @@
 //! a *language primitive* — `stream.fold` walks the text in windows, keeps a
 //! running digest under a token budget, and **compacts the digest whenever it
 //! exceeds the budget**, so memory stays constant regardless of input length,
-//! for any model (the compaction is driven by the configured engine; the mock
-//! engine gives a deterministic proxy so runs are reproducible).
+//! for any input. The compaction is a deterministic extractive summarizer
+//! (anchor + salient terms + recent content), so runs are reproducible.
 //!
 //! - `stream.fold(text, window=, budget=)` → a bounded digest of the whole text.
 //! - `stream.map(text, fn, window=)` → apply `fn` to each window, collect results.
@@ -102,9 +102,9 @@ fn top_terms(s: &str, n: usize) -> Vec<String> {
     pairs.into_iter().take(n).map(|(w, _)| w).collect()
 }
 
-/// Deterministic mock compaction (a real engine would summarize semantically):
-/// keep an anchor (opening), the salient key terms, and the most recent content,
-/// bounded to the budget — the shape of a good running summary.
+/// Deterministic extractive compaction: keep an anchor (opening), the salient
+/// key terms, and the most recent content, bounded to the budget — the shape of a
+/// good running summary. A grounded algorithm, not a fabricated proxy.
 fn compact(digest: &str, budget: usize) -> String {
     let anchor = first_sentence(digest);
     let recent = last_sentence(digest);
@@ -322,14 +322,19 @@ impl Interp {
                     .unwrap_or_default();
                 let window = kw_size("window", 500);
                 let k = kw_size("k", kw_size("top_k", 5));
-                let qv = self.engine.embed(&query);
-                let mut scored: Vec<(f64, String)> = chunk_text(&text, window)
-                    .into_iter()
-                    .map(|w| {
-                        let s = cosine(&qv, &self.engine.embed(&w));
-                        (s, w)
-                    })
-                    .collect();
+                crate::prelude::authorize_configured_model(self, ctx, span, "embed", "embed")?;
+                let qv = match self.embed_seam(&query) {
+                    Ok(vector) => vector,
+                    Err(error) => return self.model_err_at(ctx, span, &error),
+                };
+                let mut scored: Vec<(f64, String)> = Vec::new();
+                for w in chunk_text(&text, window) {
+                    let wv = match self.embed_seam(&w) {
+                        Ok(vector) => vector,
+                        Err(error) => return self.model_err_at(ctx, span, &error),
+                    };
+                    scored.push((cosine(&qv, &wv), w));
+                }
                 scored.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
                 let out: Vec<Value> = scored
                     .into_iter()

@@ -41,3 +41,8 @@ def main() -> str !{}:
         else:
             out = out + "," + str(r6(budget_consumed(c)))
     return out
+
+test "budget arithmetic covers iteration, time, and saturation boundaries":
+    ensure main() == "budget=0.0,0.5,0.875,0.933333,1.0"
+    ensure budget_consumed(Case(iteration=1, max_iters=0, elapsed_min=0.0, max_time_min=0.0)) == 0.0
+    ensure budget_consumed(Case(iteration=100, max_iters=1, elapsed_min=100.0, max_time_min=1.0)) == 1.0

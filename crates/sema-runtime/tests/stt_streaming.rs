@@ -10,6 +10,7 @@ fn transcribe_stream_errors_gracefully_without_model() {
     let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("sttstream");
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(root.join("nope.wav"), b"input").unwrap();
     fs::write(
         root.join("src/main.sema"),
         "def main() -> list[str] !{model.invoke, fs.read}:\n    return transcribe_stream(\"nope.wav\")\n",

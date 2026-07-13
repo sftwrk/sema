@@ -3,8 +3,10 @@
 //!
 //! # Oracle pin
 //! - Interpreter: `/Users/xpitfire/workspace/cortex/.venv/bin/python3`
-//!   (CPython 3.12.12, conda-forge; `sys.version` is captured from the live
-//!   subprocess at gate time and printed in the `W2-EVIDENCE` lines).
+//!   (CPython 3.12.12, conda-forge; `sys.version` and machine architecture are
+//!   captured from the live subprocess and printed in `W2-EVIDENCE`). A
+//!   cross-architecture oracle is rejected because platform libm may differ by
+//!   an ULP even when each implementation matches native CPython.
 //! - Override for other machines: `SEMA_W2_PYTHON=<path>`. A missing oracle
 //!   skips with an explicit cause unless `SEMA_REQUIRE_PYTHON_PARITY=1`, in
 //!   which case the gate fails; release evidence runs export that variable.
@@ -133,12 +135,24 @@ fn build_int_mirror(r1: u64, r2: u64, cap: u8) -> (u8, MirrorVal) {
             if k <= 126 {
                 (1_i128 << k) + ((r1 >> 16) % 1_000_003) as i128
             } else {
-                return (4, MirrorVal::Huge { bits: k + 1, negative });
+                return (
+                    4,
+                    MirrorVal::Huge {
+                        bits: k + 1,
+                        negative,
+                    },
+                );
             }
         }
         _ => {
             let k = 1000 + (d % 7001);
-            return (5, MirrorVal::Huge { bits: k + 1, negative });
+            return (
+                5,
+                MirrorVal::Huge {
+                    bits: k + 1,
+                    negative,
+                },
+            );
         }
     };
     let signed = if negative { -value } else { value };
@@ -234,7 +248,11 @@ fn case_operands(i: usize) -> Vec<(u8, MirrorVal)> {
             let sd = if bn == 0 { 1 } else { bn };
             return vec![(3, MirrorVal::Exact(an)), (3, MirrorVal::Exact(sd))];
         }
-        let bn = if matches!(op, 3 | 4 | 5) && bn == 0 { 1 } else { bn };
+        let bn = if matches!(op, 3 | 4 | 5) && bn == 0 {
+            1
+        } else {
+            bn
+        };
         vec![(3, MirrorVal::Exact(an)), (3, MirrorVal::Exact(bn))]
     } else if i < L_TRUEDIV_END {
         vec![
@@ -669,15 +687,40 @@ fn jfield<'a>(line: &'a str, key: &str) -> Option<&'a str> {
     }
 }
 
-fn python_binary() -> Option<String> {
-    let candidate =
-        std::env::var("SEMA_W2_PYTHON").unwrap_or_else(|_| PINNED_PYTHON.to_string());
+fn normalized_arch(arch: &str) -> String {
+    match arch.trim().to_ascii_lowercase().as_str() {
+        "aarch64" | "arm64" => "aarch64".to_string(),
+        "amd64" | "x86_64" => "x86_64".to_string(),
+        other => other.to_string(),
+    }
+}
+
+fn python_binary() -> Option<(String, String)> {
+    let candidate = std::env::var("SEMA_W2_PYTHON").unwrap_or_else(|_| PINNED_PYTHON.to_string());
     let present = Command::new(&candidate)
         .arg("--version")
         .output()
         .is_ok_and(|output| output.status.success());
     if present {
-        return Some(candidate);
+        let output = Command::new(&candidate)
+            .args(["-c", "import platform; print(platform.machine())"])
+            .output()
+            .expect("query pinned Python oracle architecture");
+        assert!(
+            output.status.success(),
+            "Python oracle architecture query failed"
+        );
+        let machine = String::from_utf8(output.stdout)
+            .expect("Python oracle architecture must be UTF-8")
+            .trim()
+            .to_string();
+        assert_eq!(
+            normalized_arch(&machine),
+            normalized_arch(std::env::consts::ARCH),
+            "Python oracle architecture '{machine}' does not match the Sema test binary architecture '{}'; cross-architecture floating-point evidence is invalid",
+            std::env::consts::ARCH
+        );
+        return Some((candidate, machine));
     }
     assert_ne!(
         std::env::var("SEMA_REQUIRE_PYTHON_PARITY").as_deref(),
@@ -717,8 +760,7 @@ fn run_oracle(python: &str) -> OracleRun {
         .expect("spawn pinned Python oracle");
     let mut stdin = child.stdin.take().expect("oracle stdin");
     let writer = std::thread::spawn(move || {
-        let mut lines =
-            String::with_capacity(TOTAL * 96 + 64);
+        let mut lines = String::with_capacity(TOTAL * 96 + 64);
         lines.push_str(&format!(
             "{{\"total\":{TOTAL},\"chunk\":{CHUNK},\"seed\":\"{SEED:x}\"}}\n"
         ));
@@ -745,7 +787,9 @@ fn run_oracle(python: &str) -> OracleRun {
     let version = jfield(&preamble, "version")
         .unwrap_or_else(|| panic!("oracle preamble missing version: {preamble}"))
         .to_string();
-    let executable = jfield(&preamble, "executable").unwrap_or_default().to_string();
+    let executable = jfield(&preamble, "executable")
+        .unwrap_or_default()
+        .to_string();
     let mut encodings = Vec::with_capacity(TOTAL);
     let mut classes = Vec::with_capacity(TOTAL);
     let mut echo_a = Vec::with_capacity(TOTAL);
@@ -773,7 +817,12 @@ fn run_oracle(python: &str) -> OracleRun {
         echo_r.push(jfield(&line, "r").unwrap().to_string());
     }
     writer.join().expect("case writer thread");
-    assert_eq!(encodings.len(), TOTAL, "oracle emitted {} cases", encodings.len());
+    assert_eq!(
+        encodings.len(),
+        TOTAL,
+        "oracle emitted {} cases",
+        encodings.len()
+    );
     OracleRun {
         version,
         executable,
@@ -812,11 +861,7 @@ fn validate_coverage(oracle: &OracleRun) {
                     if echo.contains('/') || echo.contains(':') {
                         skipped += 1;
                     } else {
-                        assert_eq!(
-                            echo,
-                            v.to_string(),
-                            "case {i} operand {slot} echo mismatch"
-                        );
+                        assert_eq!(echo, v.to_string(), "case {i} operand {slot} echo mismatch");
                         verified += 1;
                     }
                 }
@@ -842,9 +887,18 @@ fn validate_coverage(oracle: &OracleRun) {
     assert!(counts[1] >= 4000, "±2^53 cluster undersampled: {counts:?}");
     assert!(counts[2] >= 4000, "±2^63 cluster undersampled: {counts:?}");
     assert!(counts[3] >= 4000, "word cluster undersampled: {counts:?}");
-    assert!(counts[4] >= 4000, "64..300-bit cluster undersampled: {counts:?}");
-    assert!(counts[5] >= 800, "1000..8000-bit cluster undersampled: {counts:?}");
-    assert!(negatives >= 8000, "negative operands undersampled: {negatives}");
+    assert!(
+        counts[4] >= 4000,
+        "64..300-bit cluster undersampled: {counts:?}"
+    );
+    assert!(
+        counts[5] >= 800,
+        "1000..8000-bit cluster undersampled: {counts:?}"
+    );
+    assert!(
+        negatives >= 8000,
+        "negative operands undersampled: {negatives}"
+    );
     assert!(verified >= 60_000, "too few verified echoes: {verified}");
     assert!(skipped <= 40_000, "echo verification degraded: {skipped}");
     // The ceiling-straddling error lanes must exercise BOTH outcomes.
@@ -859,14 +913,29 @@ fn validate_coverage(oracle: &OracleRun) {
             }
         }
     }
-    assert!(straddle_ok >= 10, "no successes near the ceiling: {straddle_ok}");
-    assert!(straddle_limit >= 10, "no limits near the ceiling: {straddle_limit}");
+    assert!(
+        straddle_ok >= 10,
+        "no successes near the ceiling: {straddle_ok}"
+    );
+    assert!(
+        straddle_limit >= 10,
+        "no limits near the ceiling: {straddle_limit}"
+    );
     eprintln!(
         "W2-COVERAGE: clusters small={} near2^53={} near2^63={} word={} \
          mid={} big={} negatives={} echo-verified={} echo-skipped={} \
          ceiling-straddle ok={} limit={}",
-        counts[0], counts[1], counts[2], counts[3], counts[4], counts[5],
-        negatives, verified, skipped, straddle_ok, straddle_limit
+        counts[0],
+        counts[1],
+        counts[2],
+        counts[3],
+        counts[4],
+        counts[5],
+        negatives,
+        verified,
+        skipped,
+        straddle_ok,
+        straddle_limit
     );
 }
 
@@ -953,7 +1022,10 @@ fn w2_smoke_display_forms() {
             .collect();
         assert_eq!(items.len(), 6, "vm={vm}: {display}");
         assert_eq!(items[0], "7", "vm={vm}");
-        assert_ne!(items[1], items[0], "float display must differ from int (vm={vm})");
+        assert_ne!(
+            items[1], items[0],
+            "float display must differ from int (vm={vm})"
+        );
         assert_eq!(items[2], "15/2", "vm={vm}");
         assert_eq!(items[3], "7.5", "vm={vm}");
         eprintln!(
@@ -1019,7 +1091,7 @@ def main() -> any !{}:
 /// session per engine, chunked digest comparison, zero divergences required.
 #[test]
 fn w2_release_gate_50k_differential() {
-    let Some(python) = python_binary() else {
+    let Some((python, machine)) = python_binary() else {
         return;
     };
     let total_started = Instant::now();
@@ -1032,8 +1104,11 @@ fn w2_release_gate_50k_differential() {
         oracle.version
     );
     eprintln!(
-        "W2-EVIDENCE: python-exe={} python-version={}",
-        oracle.executable, oracle.version
+        "W2-EVIDENCE: python-exe={} python-version={} oracle-machine={} runtime-arch={}",
+        oracle.executable,
+        oracle.version,
+        machine,
+        std::env::consts::ARCH
     );
 
     // Independent fold of the oracle's per-case encodings must reproduce the
@@ -1319,7 +1394,11 @@ fn w2_typed_key_release_scale() {
         let display = run_sema("typed-keys", DICT_SOURCE, vm);
         let outcome = parse_int_list(&display);
         assert_eq!(outcome.len(), 11, "typed-key outcome arity (vm={vm})");
-        assert_eq!(outcome[..10], expected, "typed-key evidence mismatch (vm={vm})");
+        assert_eq!(
+            outcome[..10],
+            expected,
+            "typed-key evidence mismatch (vm={vm})"
+        );
         ordered_digests.push(outcome[10]);
         eprintln!(
             "W2-TIMING: typed-keys vm={vm} wall={:.2?}",
@@ -1334,7 +1413,8 @@ fn w2_typed_key_release_scale() {
         "W2-TYPED-KEYS: 100000 slots, mixed first representations, content sum {} \
          (Rust mirror) and iteration-order digest {} identical across engines \
          (total {:.2?})",
-        expected[3], ordered_digests[0],
+        expected[3],
+        ordered_digests[0],
         started.elapsed()
     );
 }

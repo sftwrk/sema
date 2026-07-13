@@ -13,6 +13,7 @@ workload's in-source `require` checksum intact.
 
 import argparse
 import json
+import math
 import sys
 import tempfile
 import time
@@ -23,6 +24,38 @@ from lanelib import LaneError
 
 MIN_ALTERNATIONS = 5
 DAP_FRAME_LIMIT = 4 * 1024 * 1024
+DAP_SESSION_FRAME_LIMIT = 4096
+DAP_TRANSCRIPT_LIMIT = 16 * 1024 * 1024
+DAP_HEADER_LINE_LIMIT = 8 * 1024
+DAP_HEADER_COUNT_LIMIT = 64
+DAP_HEADER_BYTES_LIMIT = 16 * 1024
+
+
+def paired_wall_metrics(left_ms: list[float], right_ms: list[float]) -> dict[str, object]:
+    if (
+        not left_ms
+        or len(left_ms) != len(right_ms)
+        or any(not math.isfinite(value) or value <= 0 for value in left_ms + right_ms)
+    ):
+        raise LaneError("paired wall timings must be non-empty, aligned, and positive")
+    paired_pct = [
+        (right / left - 1.0) * 100.0 for left, right in zip(left_ms, right_ms, strict=True)
+    ]
+    paired_deltas_ms = [right - left for left, right in zip(left_ms, right_ms, strict=True)]
+    ratios = lanelib.distribution(paired_pct)
+    deltas = lanelib.distribution(paired_deltas_ms)
+    return {
+        "median_ratio": 1.0 + ratios["median_ms"] / 100.0,
+        "median_overhead_pct": ratios["median_ms"],
+        "p95_ratio": 1.0 + ratios["p95_ms"] / 100.0,
+        "p95_overhead_pct": ratios["p95_ms"],
+        "paired_samples_pct": paired_pct,
+        "paired_samples_delta_ms": paired_deltas_ms,
+        "median_signed_delta_ms": deltas["median_ms"],
+        "p95_signed_delta_ms": deltas["p95_ms"],
+        "protocol": lanelib.PAIRED_RATIO_PROTOCOL,
+        "protocol_note": "per-pair attached/direct ratios and signed wall deltas",
+    }
 
 
 def parse_args() -> argparse.Namespace:
@@ -32,14 +65,12 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--cargo", default="/opt/homebrew/bin/cargo")
     parser.add_argument("--workload", type=Path, required=True)
     parser.add_argument("--journal-level", default="standard")
-    parser.add_argument("--warmups", type=int, default=2)
-    parser.add_argument("--samples", type=int, default=12)
+    parser.add_argument("--warmups", type=int, default=3)
+    parser.add_argument("--samples", type=int, default=60)
     parser.add_argument("--json-out", type=Path)
     args = parser.parse_args()
     if args.warmups < 0 or not (MIN_ALTERNATIONS <= args.samples <= 1000):
-        parser.error(
-            f"--samples must be between {MIN_ALTERNATIONS} (>=5 alternations) and 1000"
-        )
+        parser.error(f"--samples must be between {MIN_ALTERNATIONS} (>=5 alternations) and 1000")
     return args
 
 
@@ -50,6 +81,8 @@ class DapClient:
         self.stdin = stdin
         self.stdout = stdout
         self.seq = 0
+        self.frames = 0
+        self.transcript_bytes = 0
 
     def send(self, command: str, arguments: dict | None = None) -> int:
         self.seq += 1
@@ -63,22 +96,62 @@ class DapClient:
 
     def read_frame(self) -> dict | None:
         length = None
+        header_count = 0
+        header_bytes = 0
         while True:
-            line = self.stdout.readline()
+            line = self.stdout.readline(DAP_HEADER_LINE_LIMIT + 1)
             if not line:
-                return None
-            line = line.strip()
+                if header_count == 0:
+                    return None
+                raise LaneError("truncated DAP headers")
+            if len(line) > DAP_HEADER_LINE_LIMIT or not line.endswith(b"\n"):
+                raise LaneError("invalid or oversized DAP header line")
+            header_count += 1
+            header_bytes += len(line)
+            if header_count > DAP_HEADER_COUNT_LIMIT:
+                raise LaneError(f"DAP headers exceed {DAP_HEADER_COUNT_LIMIT} lines")
+            if header_bytes > DAP_HEADER_BYTES_LIMIT:
+                raise LaneError(f"DAP headers exceed {DAP_HEADER_BYTES_LIMIT} bytes")
+            line = line.rstrip(b"\r\n")
             if not line:
                 break
-            name, _, value = line.partition(b":")
+            name, separator, value = line.partition(b":")
+            if not separator:
+                raise LaneError("malformed DAP header")
             if name.lower() == b"content-length":
-                length = int(value.strip())
+                if length is not None:
+                    raise LaneError("duplicate DAP Content-Length")
+                value = value.strip()
+                if not value or not value.isdigit():
+                    raise LaneError("invalid DAP Content-Length")
+                length = int(value)
         if length is None or not (0 < length <= DAP_FRAME_LIMIT):
             raise LaneError(f"invalid DAP frame length: {length!r}")
+        if self.frames >= DAP_SESSION_FRAME_LIMIT:
+            raise LaneError(f"DAP session exceeds {DAP_SESSION_FRAME_LIMIT} frames")
+        if self.transcript_bytes + length > DAP_TRANSCRIPT_LIMIT:
+            raise LaneError(f"DAP transcript exceeds {DAP_TRANSCRIPT_LIMIT} bytes")
         payload = self.stdout.read(length)
         if len(payload) != length:
             raise LaneError("truncated DAP frame")
+        self.frames += 1
+        self.transcript_bytes += length
         return json.loads(payload)
+
+
+def _terminate_and_reap(child) -> None:
+    """Best-effort failure cleanup without a Popen poll or second wait4."""
+    import os
+    import signal
+
+    try:
+        os.kill(child.pid, signal.SIGKILL)
+    except OSError:
+        pass
+    try:
+        child.returncode, _ = lanelib._wait4_reap(child.pid)
+    except BaseException:
+        child.returncode = -signal.SIGKILL
 
 
 def run_dap_session(binary: Path, project: Path, environment: dict[str, str]):
@@ -163,26 +236,17 @@ def run_dap_session(binary: Path, project: Path, environment: dict[str, str]):
                             client.send("disconnect")
                             disconnect_sent = True
             child.stdin.close()
-            returncode, rusage = lanelib._wait4_with_deadline(
-                child.pid, lanelib.COMMAND_TIMEOUT_S, f"{binary} dap ({project})"
-            )
+            # The session watchdog already covers this blocking reap. Starting
+            # a second timer here gives only the DAP arm an extra measured
+            # scheduling tail.
+            returncode, rusage = lanelib._wait4_reap(child.pid)
             child.returncode = returncode
             reaped = True
             if timed_out.is_set():
-                raise LaneError(
-                    f"DAP session exceeded {lanelib.COMMAND_TIMEOUT_S:.0f}s: {project}"
-                )
-        except Exception:
+                raise LaneError(f"DAP session exceeded {lanelib.COMMAND_TIMEOUT_S:.0f}s: {project}")
+        except BaseException:
             if not reaped:
-                try:
-                    child.kill()
-                except OSError:
-                    pass
-                try:
-                    lanelib._wait4_with_deadline(child.pid, 10, "dap cleanup")
-                except LaneError:
-                    pass
-                child.returncode = -9
+                _terminate_and_reap(child)
             raise
         finally:
             watchdog.cancel()
@@ -214,9 +278,7 @@ def main() -> int:
 
         def run_attached():
             before = lanelib.run_dirs(project)
-            reaped, stdout_text, transcript = run_dap_session(
-                binary, project, environment
-            )
+            reaped, stdout_text, transcript = run_dap_session(binary, project, environment)
             # The adapter's teardown emits one `program exited\n` stdout event
             # (transport chrome, not program output); drop exactly that suffix
             # so the digest compares program output only.
@@ -238,33 +300,47 @@ def main() -> int:
         direct_stdout: set[str] = set()
         attached_stdout: set[str] = set()
         event_sequences: set[str] = set()
-        last_runs: dict[str, Path] = {}
+        artifact_pairs: list[dict[str, object]] = []
         for index in range(args.samples):
-            order = ("direct", "attached") if lanelib.alternation_order(index) else (
-                "attached",
-                "direct",
+            order = (
+                ("direct", "attached")
+                if lanelib.alternation_order(index)
+                else (
+                    "attached",
+                    "direct",
+                )
             )
+            pair: dict[str, object] = {"index": index}
+            pair_stdout: dict[str, str] = {}
             for arm in order:
                 if arm == "direct":
                     reaped, run_dir = run_direct()
                     direct_samples.add(reaped)
-                    direct_stdout.add(lanelib.digest_text(reaped.stdout))
-                    last_runs["direct"] = run_dir
+                    pair_stdout["direct"] = lanelib.digest_text(reaped.stdout)
+                    direct_stdout.add(pair_stdout["direct"])
+                    pair["direct"] = lanelib.artifact_identity(run_dir)
                 else:
                     reaped, stdout_text, transcript, run_dir = run_attached()
                     attached_samples.add(reaped)
-                    attached_stdout.add(lanelib.digest_text(stdout_text))
-                    event_sequences.add("|".join(transcript["events"]))
-                    last_runs["attached"] = run_dir
+                    pair_stdout["attached"] = lanelib.digest_text(stdout_text)
+                    attached_stdout.add(pair_stdout["attached"])
+                    event_sequence = "|".join(transcript["events"])
+                    event_sequences.add(event_sequence)
+                    pair["dap_event_sequence"] = event_sequence
+                    pair["attached"] = lanelib.artifact_identity(run_dir)
+            if pair_stdout["direct"] != pair_stdout["attached"]:
+                raise LaneError(f"pair {index} direct/DAP stdout digests differ")
+            if pair["direct"]["kind_sequence_sha256"] != pair["attached"]["kind_sequence_sha256"]:
+                raise LaneError(f"pair {index} direct/DAP journal kinds differ")
+            if pair["direct"]["events"] != pair["attached"]["events"]:
+                raise LaneError(f"pair {index} direct/DAP journal event counts differ")
+            artifact_pairs.append(pair)
 
-        journal_digests = {
-            name: lanelib.journal_kind_digest(path) for name, path in last_runs.items()
-        }
+        journal_digests = {arm: artifact_pairs[-1][arm] for arm in ("direct", "attached")}
 
     if len(direct_stdout) != 1 or len(attached_stdout) != 1:
         raise LaneError(
-            f"unstable stdout: direct={sorted(direct_stdout)} "
-            f"attached={sorted(attached_stdout)}"
+            f"unstable stdout: direct={sorted(direct_stdout)} attached={sorted(attached_stdout)}"
         )
     stdout_match = direct_stdout == attached_stdout
     if not stdout_match:
@@ -272,10 +348,46 @@ def main() -> int:
             "result identity violated: DAP stdout-category output differs from "
             "the direct run's stdout"
         )
+    if len(event_sequences) != 1:
+        raise LaneError(f"DAP event sequence changed across pairs: {event_sequences}")
+    journal_sequences = {
+        pair[arm]["kind_sequence_sha256"]
+        for pair in artifact_pairs
+        for arm in ("direct", "attached")
+    }
+    if len(journal_sequences) != 1:
+        raise LaneError("journal kind sequence changed across DAP measured pairs")
+    journal_artifact_identities = {
+        lanelib.artifact_semantic_identity(pair[arm])
+        for pair in artifact_pairs
+        for arm in ("direct", "attached")
+    }
+    if len(journal_artifact_identities) != 1:
+        raise LaneError("journal event/op identity changed across DAP measured pairs")
 
     direct_summary = direct_samples.summary()
     attached_summary = attached_samples.summary()
     lane_overhead = lanelib.overhead(direct_summary, attached_summary)
+    lane_overhead.update(
+        paired_wall_metrics(
+            direct_summary["wall"]["samples_ms"],
+            attached_summary["wall"]["samples_ms"],
+        )
+    )
+    protocol = lanelib.protocol_config(
+        "dap_attached",
+        lanelib.PAIRED_RATIO_PROTOCOL,
+        "tree-walker-dap",
+        args.warmups,
+        args.samples,
+        {
+            "artifact_validation": "every measured pair",
+            "breakpoints": 0,
+            "dap_script": ("initialize, launch, configurationDone, drain events, disconnect"),
+            "interleaving": "direct/attached flipped every sample",
+            "journal_level": args.journal_level,
+        },
+    )
     result = lanelib.lane_result(
         "dap_attached",
         binary,
@@ -294,6 +406,7 @@ def main() -> int:
                 "dap_script": "initialize, launch, configurationDone, drain events, disconnect",
                 "breakpoints": 0,
             },
+            "protocol_config": protocol,
             "warmups": args.warmups,
             "samples": args.samples,
             "journal_level": args.journal_level,
@@ -307,8 +420,7 @@ def main() -> int:
                 "stdout_match": stdout_match,
                 "dap_event_sequences": sorted(event_sequences),
                 "journal_kinds": {
-                    name: digest["kind_sequence_sha256"]
-                    for name, digest in journal_digests.items()
+                    name: digest["kind_sequence_sha256"] for name, digest in journal_digests.items()
                 },
                 "journal_events": {
                     name: digest["events"] for name, digest in journal_digests.items()
@@ -317,6 +429,10 @@ def main() -> int:
                     journal_digests["direct"]["kind_sequence_sha256"]
                     == journal_digests["attached"]["kind_sequence_sha256"]
                 ),
+                "journal_artifact_semantic_sha256": next(iter(journal_artifact_identities)),
+                "artifact_pairs": artifact_pairs,
+                "artifact_pairs_sha256": lanelib.digest_json(artifact_pairs),
+                "artifact_pairs_validated": len(artifact_pairs),
             },
             "gate_passed": True,
         },

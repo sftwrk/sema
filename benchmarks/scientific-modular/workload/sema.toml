@@ -1,0 +1,10 @@
+[package]
+name = "scientific_modular_benchmark"
+edition = "2026"
+version = "0.1.0"
+
+[assurance]
+default = "bronze"
+
+[journal]
+level = "off"

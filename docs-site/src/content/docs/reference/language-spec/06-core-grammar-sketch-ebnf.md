@@ -100,7 +100,7 @@ tuple_pattern   = "(" pattern { "," pattern } ")" ;
 bind_pattern    = IDENT ;
 regex_pattern   = "re" STRING ;
 destructure     = pattern "=" expr NEWLINE ;        (* irrefutable patterns only *)
-template_expr   = ( "f" | "sql" ) STRING ;
+template_expr   = ( "f" | "rf" | "fr" | "sql" ) STRING ;   (* rf/fr = raw template, D126 *)
 validate_expr   = "validate" expr ":" block ;
 with_stmt       = "with" ( "policy" "(" expr ")"
                          | qualified_name "=" expr
@@ -306,10 +306,26 @@ eq_item         = IDENT [ "(" [ params ] ")" ] ":=" math_expr NEWLINE
 (* math_expr is the §5.28 notation: quantifiers ∀/∃/∃! with `x ∈ D :` binders,
    big operators Σ Π ⋃ ⋂ ∫ with _{binder} and ^{bound}, ∇/∂/d-dx/∇²/Δ,
    min/max/argmin/argmax/sup/inf with binder subscripts and `s.t.` constraint
-   lists, ‖·‖_p, ⟨·,·⟩, |·|, set builder { x ∈ D : P }, ∪ ∩ \ ∈ ⊆, ¬ ∧ ∨ ⊕ ⇒ ⇔,
+   lists, ‖·‖_p, ⟨·,·⟩, |·|, set builder { x ∈ D : P }, ∪ ∩ ∖ △ ∈ ∉ ⊆ ⊂ ⊇, ¬ ∧ ∨ ⊕ ⇒ ⇔,
    `^` as power, postfix `!` and `^T`, `:=` definitions, ranges a..b. ASCII
    spellings (forall, exists, sum, prod, integral, grad, norm, inner, ...) are
    token-equivalent. Machine-readable sub-grammar: grammar/math.ebnf. *)
+
+(* String literals (§5.13, D126). Prefixes bind lowercase and immediately
+   adjacent to the quote; either quote character works everywhere:
+     STRING       = [ prefix ] ( quoted | triple ) ;
+     prefix       = "f" | "rf" | "fr" | "r" | "sql" | "re" ;
+     quoted       = '"' { escape | CHAR } '"' | "'" { escape | CHAR } "'" ;
+     triple       = '"""' RAW '"""' | "'''" RAW "'''" ;   (* raw, multi-line *)
+     escape       = "\" ( "n" | "t" | "r" | "\" | '"' | "'" | "0" | "a" | "b"
+                  | "f" | "v" | "{" | "}"
+                  | "x" HEX HEX | "u" HEX HEX HEX HEX
+                  | "U" HEX HEX HEX HEX HEX HEX HEX HEX
+                  | NEWLINE ) ;                            (* non-raw bodies only *)
+   Raw bodies (r/rf/fr/re) keep every backslash; `\<quote>` keeps both
+   characters and does not terminate. Unknown escapes are lex errors.
+   f/rf/fr/sql bodies carry `{expr[:format]}` interpolation holes with
+   `{{`/`}}` literal braces (non-raw f also accepts `\{`/`\}`). *)
 ```
 
 The normative grammar is a PEG; the published machine-readable CFG/GBNF export

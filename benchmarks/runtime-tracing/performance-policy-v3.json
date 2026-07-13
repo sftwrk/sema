@@ -1,0 +1,217 @@
+{
+  "schema": "sema.runtime-tracing-performance-policy/v3",
+  "policy_id": "sha256:d60c66a32a9f9a57228bd456c7a274b7e3705fc053ae1fdd0649c1f13707f0dc",
+  "adopted_at_utc": "2026-07-12T07:10:53Z",
+  "status": "active",
+  "supersedes": {
+    "gates": {
+      "schema": "sema.runtime-tracing-gates/v2",
+      "sha256": "f6c7faefba942046f8ca5bab9984a159253bc06764e5e8390af8ed03d54868b7"
+    },
+    "budgets": {
+      "schema": "sema.runtime-tracing-budgets/v2",
+      "sha256": "d2ad1a2397259d1b4631d9f3243863ea659884a73a11efa728da0ff171b456e8"
+    }
+  },
+  "migration": {
+    "policy": "non-retroactive-versioned-workload-scope-ruling",
+    "v2_verdict_treatment": "immutable-not-regraded",
+    "legacy_reporting": "legacy-v2-nonblocking-appendix",
+    "activation": "integrated-via-digest-pinned-run-all-v3",
+    "first_qualification": {
+      "complete_matrices": 2,
+      "distinct_cold_starts": true,
+      "all_attempts_retained": true,
+      "best_of_n_forbidden": true
+    },
+    "metric_replacements": [
+      {
+        "v2": "event_dense_standard:p95_overhead_pct",
+        "v3": [
+          "event_dense_standard:median_wall_delta_ns_per_observation",
+          "event_dense_standard:median_cpu_delta_ns_per_public_effect_record",
+          "event_dense_standard:p95_cpu_delta_ns_per_public_effect_record"
+        ],
+        "treatment": "RETIRED_METRIC_NOT_REGRADED"
+      },
+      {
+        "v2": "dap_attached:p95_overhead_pct",
+        "v3": ["dap_attached:p95_signed_delta_ms"],
+        "treatment": "RETIRED_METRIC_NOT_REGRADED"
+      },
+      {
+        "v2": "debug_web_serving:p95_overhead_pct",
+        "v3": ["debug_web_serving:p95_signed_delta_ms"],
+        "treatment": "RETIRED_METRIC_NOT_REGRADED"
+      },
+      {
+        "v2": "model_seam_audit:p95_overhead_pct",
+        "v3": ["model_seam_audit:p95_signed_delta_ms"],
+        "treatment": "RETIRED_METRIC_NOT_REGRADED"
+      },
+      {
+        "v2": "replay_verification:p95_overhead_pct",
+        "v3": ["replay_verification:p95_signed_delta_ms"],
+        "treatment": "RETIRED_METRIC_NOT_REGRADED"
+      }
+    ]
+  },
+  "runner_class": {
+    "id": "darwin-arm64-native/v1",
+    "system": "Darwin",
+    "architecture": "arm64",
+    "native_required": true,
+    "toolchain_binding": "exact-across-complete-matrix",
+    "other_runner_treatment": "NOT_COMPARABLE"
+  },
+  "controlled_host_preconditions": {
+    "host_identity_binding": "exact-pinned-across-complete-matrix",
+    "toolchain_identity_binding": "exact-pinned-across-complete-matrix",
+    "power_source": "AC",
+    "power_mode": "performance",
+    "thermal_state": "nominal",
+    "cpu_idle_min_pct": 90.0,
+    "cpu_idle_window_s": 60,
+    "load_per_logical_cpu_1m_max": 0.10,
+    "memory_pressure": "normal",
+    "swap_growth_bytes_max": 0,
+    "pageout_growth_pages_max": 0,
+    "network_scope": "loopback-only",
+    "violation_treatment": "INVALID"
+  },
+  "sample_protocol": {
+    "pairs": 60,
+    "warmup_pairs": 3,
+    "p95": "nearest-rank",
+    "outliers": "retain-all",
+    "ordering": "arms-flip-every-pair",
+    "raw_samples_required": ["wall_ms", "cpu_ms"],
+    "signed_delta": "right-minus-left",
+    "short_lane_control_median_ms_lt": 100,
+    "short_lane_p95_percentage_forbidden": true,
+    "retry_policy": "no-early-stop-padding-or-best-of-n"
+  },
+  "required_lanes": [
+    "noise_control",
+    "event_dense_audit",
+    "event_dense_standard",
+    "kernel_standard_release",
+    "kernel_dominant_audit",
+    "model_seam_audit",
+    "dap_attached",
+    "debug_web_serving",
+    "replay_verification",
+    "nojournal_binary_baseline"
+  ],
+  "workload_scopes": {
+    "noise_control": {
+      "class": "short-direct-run-aa-noise-control",
+      "left_arm": "direct_run_arm_a",
+      "right_arm": "direct_run_arm_b",
+      "workload_fingerprint_sha256": "41e4c33712b7a6ee2e04ef1c66bae50be9b41702fb14ee310495afd1cb9533a1",
+      "trace_level": "standard"
+    },
+    "event_dense_audit": {
+      "class": "regulatory-durability-stress",
+      "left_arm": "journal_off",
+      "right_arm": "trace",
+      "workload_fingerprint_sha256": "25852a0ade464532b1b2ac19f143616ba9157788ea7cb2d88a7e152fecdae744",
+      "trace_level": "audit",
+      "required_observations": 12000,
+      "required_public_events": 24005,
+      "required_public_bytes": 5294316
+    },
+    "event_dense_standard": {
+      "class": "chained-recorder-throughput-stress",
+      "left_arm": "journal_off",
+      "right_arm": "trace",
+      "workload_fingerprint_sha256": "25852a0ade464532b1b2ac19f143616ba9157788ea7cb2d88a7e152fecdae744",
+      "trace_level": "standard",
+      "required_observations": 12000,
+      "required_public_effect_records": 24002,
+      "required_public_events": 24005,
+      "required_public_bytes": 5294319,
+      "durability": "fsync-full-readback-sealed-completion-directory-publication"
+    },
+    "kernel_standard_release": {
+      "class": "representative-runtime-overhead",
+      "left_arm": "journal_off",
+      "right_arm": "trace",
+      "workload_fingerprint_sha256": "ba9193d7a0a6029ff1dd1adc37c341ae476a40ccd5b9bb7ba47aa1557e394236",
+      "trace_level": "standard",
+      "required_observations": 24
+    },
+    "kernel_dominant_audit": {
+      "class": "representative-audit-overhead",
+      "left_arm": "journal_off",
+      "right_arm": "trace",
+      "workload_fingerprint_sha256": "ba9193d7a0a6029ff1dd1adc37c341ae476a40ccd5b9bb7ba47aa1557e394236",
+      "trace_level": "audit",
+      "required_observations": 24
+    },
+    "model_seam_audit": {
+      "class": "short-additive-latency",
+      "left_arm": "journal_off",
+      "right_arm": "trace",
+      "workload_fingerprint_sha256": "b1deb5ec8f4ed1fb9c223051a8f4ce01764a3eda53dff82cee093437d3cbe669",
+      "trace_level": "audit"
+    },
+    "dap_attached": {
+      "class": "short-additive-latency",
+      "left_arm": "direct_run",
+      "right_arm": "dap_attached",
+      "workload_fingerprint_sha256": "41e4c33712b7a6ee2e04ef1c66bae50be9b41702fb14ee310495afd1cb9533a1",
+      "trace_level": "standard"
+    },
+    "debug_web_serving": {
+      "class": "short-additive-latency",
+      "left_arm": "fresh_run_quiet",
+      "right_arm": "fresh_run_while_serving",
+      "workload_fingerprint_sha256": "25852a0ade464532b1b2ac19f143616ba9157788ea7cb2d88a7e152fecdae744",
+      "trace_level": "audit",
+      "required_http_reads": 2400
+    },
+    "replay_verification": {
+      "class": "short-additive-operation",
+      "left_arm": "fresh_run",
+      "right_arm": "replay_verify",
+      "workload_fingerprint_sha256": "41e4c33712b7a6ee2e04ef1c66bae50be9b41702fb14ee310495afd1cb9533a1",
+      "trace_level": "audit"
+    },
+    "nojournal_binary_baseline": {
+      "class": "compile-time-disabled-overhead",
+      "left_arm": "baseline_binary",
+      "right_arm": "nojournal_binary",
+      "workload_fingerprint_sha256": "ba9193d7a0a6029ff1dd1adc37c341ae476a40ccd5b9bb7ba47aa1557e394236",
+      "trace_level": "compile-time-no-journal",
+      "required_public_events": 0
+    }
+  },
+  "rules": [
+    {"id": "noise-p95-absolute-delta", "lane": "noise_control", "metric": "p95_absolute_delta_ms", "comparison": "lte", "max": 2.0, "unit": "ms", "blocking": true},
+    {"id": "noise-baseline-drift", "lane": "noise_control", "metric": "baseline_first_vs_last_drift_pct", "comparison": "lte", "max": 2.0, "unit": "percent", "blocking": true},
+    {"id": "kernel-standard-median", "lane": "kernel_standard_release", "metric": "median_overhead_pct", "comparison": "lte", "max": 2.0, "unit": "percent", "blocking": true},
+    {"id": "kernel-standard-p95", "lane": "kernel_standard_release", "metric": "p95_overhead_pct", "comparison": "lt", "max": 5.0, "unit": "percent", "blocking": true},
+    {"id": "dense-standard-wall", "lane": "event_dense_standard", "metric": "median_wall_delta_ns_per_observation", "comparison": "lte", "max": 500, "unit": "ns/observation", "blocking": true},
+    {"id": "dense-standard-cpu-median", "lane": "event_dense_standard", "metric": "median_cpu_delta_ns_per_public_effect_record", "comparison": "lte", "max": 500, "unit": "ns/public-effect-record", "blocking": true},
+    {"id": "dense-standard-cpu-p95", "lane": "event_dense_standard", "metric": "p95_cpu_delta_ns_per_public_effect_record", "comparison": "lte", "max": 600, "unit": "ns/public-effect-record", "blocking": true},
+    {"id": "dense-audit-median", "lane": "event_dense_audit", "metric": "median_overhead_pct", "comparison": "lte", "max": 350.0, "unit": "percent", "blocking": true},
+    {"id": "dap-median-delta", "lane": "dap_attached", "metric": "median_signed_delta_ms", "comparison": "lte", "max": 2.0, "unit": "ms", "blocking": true},
+    {"id": "dap-p95-delta", "lane": "dap_attached", "metric": "p95_signed_delta_ms", "comparison": "lte", "max": 5.0, "unit": "ms", "blocking": true},
+    {"id": "debug-web-median-delta", "lane": "debug_web_serving", "metric": "median_signed_delta_ms", "comparison": "lte", "max": 2.0, "unit": "ms", "blocking": true},
+    {"id": "debug-web-p95-delta", "lane": "debug_web_serving", "metric": "p95_signed_delta_ms", "comparison": "lte", "max": 7.5, "unit": "ms", "blocking": true},
+    {"id": "debug-health-p95", "lane": "debug_web_serving", "metric": "http_read_classes.health.p95_ms", "comparison": "lte", "max": 2.0, "unit": "ms", "minimum_retained_samples": 120, "blocking": true},
+    {"id": "debug-manifest-p95", "lane": "debug_web_serving", "metric": "http_read_classes.manifest.p95_ms", "comparison": "lte", "max": 5.0, "unit": "ms", "minimum_retained_samples": 120, "blocking": true},
+    {"id": "debug-sources-p95", "lane": "debug_web_serving", "metric": "http_read_classes.sources.p95_ms", "comparison": "lte", "max": 5.0, "unit": "ms", "minimum_retained_samples": 120, "blocking": true},
+    {"id": "debug-cold-first-page-p95", "lane": "debug_web_serving", "metric": "http_read_classes.cold_first_page.p95_ms", "comparison": "lte", "max": 25.0, "unit": "ms", "minimum_retained_samples": 121, "blocking": true},
+    {"id": "debug-warm-event-pages-p95", "lane": "debug_web_serving", "metric": "http_read_classes.warm_event_pages.p95_ms", "comparison": "lte", "max": 10.0, "unit": "ms", "minimum_retained_samples": 1920, "blocking": true},
+    {"id": "model-seam-median-delta", "lane": "model_seam_audit", "metric": "median_signed_delta_ms", "comparison": "lte", "max": 2.0, "unit": "ms", "blocking": true},
+    {"id": "model-seam-p95-delta", "lane": "model_seam_audit", "metric": "p95_signed_delta_ms", "comparison": "lte", "max": 6.0, "unit": "ms", "blocking": true},
+    {"id": "replay-median-delta", "lane": "replay_verification", "metric": "median_signed_delta_ms", "comparison": "lte", "max": 28.0, "unit": "ms", "blocking": true},
+    {"id": "replay-p95-delta", "lane": "replay_verification", "metric": "p95_signed_delta_ms", "comparison": "lte", "max": 35.0, "unit": "ms", "blocking": true},
+    {"id": "kernel-audit-median", "lane": "kernel_dominant_audit", "metric": "median_overhead_pct", "comparison": "lte", "max": 2.9, "unit": "percent", "blocking": true},
+    {"id": "kernel-audit-p95", "lane": "kernel_dominant_audit", "metric": "p95_overhead_pct", "comparison": "lte", "max": 9.3, "unit": "percent", "blocking": true},
+    {"id": "nojournal-median", "lane": "nojournal_binary_baseline", "metric": "median_overhead_pct", "comparison": "lt", "max": 1.0, "unit": "percent", "blocking": true},
+    {"id": "nojournal-p95", "lane": "nojournal_binary_baseline", "metric": "p95_overhead_pct", "comparison": "lt", "max": 1.0, "unit": "percent", "blocking": true}
+  ]
+}

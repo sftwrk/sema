@@ -1,8 +1,8 @@
-//! W4 SMT/CSP release gate: QF_LIA/QF_LRA obligations proved by asserting the
-//! NEGATION and checking `unsat`, with independently replayed certificates;
+//! W4 SMT/CSP release gate: QF_LIA/QF_LRA `unsat` reports produced by asserting
+//! the NEGATION, with integrity-replayed but explicitly unverified evidence;
 //! false claims produce counterexamples replayed by exact substitution in our
 //! own evaluator; 500 seeded bounded CSPs are cross-checked against Z3 model
-//! sets under explicit domain bounds; corrupt certificate mutations are
+//! sets under explicit domain bounds; corrupt evidence mutations are
 //! rejected.
 //!
 //! Pinned upstream: z3 at `/Users/xpitfire/miniforge3/bin/z3` (`SEMA_Z3`
@@ -18,8 +18,8 @@ use sema_core::math_ast::{EqItemKind, MathExpr};
 use sema_core::parser;
 use sema_math::{
     csp_z3_completeness, csp_z3_model_set, eval_claim_exact, prove_claim_with, solve_finite_csp,
-    verify_csp_certificate, verify_smt_certificate, CspVar, FiniteCsp, SmtLogic, SmtProofResult,
-    Z3Solver,
+    verify_csp_certificate, verify_smt_solver_evidence, CspVar, FiniteCsp, SmtLogic,
+    SmtProofResult, Z3Solver,
 };
 
 fn claim(src: &str) -> MathExpr {
@@ -54,38 +54,37 @@ fn rational(value: i64) -> BigRational {
     BigRational::from_integer(BigInt::from(value))
 }
 
-fn proved_certificate(
+fn unverified_unsat_evidence(
     solver: &Z3Solver,
     src: &str,
     logic: SmtLogic,
-) -> sema_math::SmtCertificate {
+) -> sema_math::SmtSolverEvidence {
     let expression = claim(src);
     match prove_claim_with(solver, &expression, logic) {
-        SmtProofResult::Proved { certificate } => {
-            // Independent replay (the checker already did this once; the gate
-            // replays again from the public API).
-            verify_smt_certificate(&expression, &certificate, Some(solver.version()))
-                .unwrap_or_else(|reason| panic!("`{src}` certificate failed replay: {reason}"));
-            assert_eq!(certificate.version, 1);
-            assert_eq!(certificate.logic, logic);
-            assert_eq!(certificate.z3_version, solver.version());
-            assert!(certificate
-                .certificate_ref()
-                .starts_with(&format!("sema:proof:smt:v1:{}:", logic.ref_name())));
-            certificate
+        SmtProofResult::UnverifiedUnsat { evidence } => {
+            verify_smt_solver_evidence(&expression, &evidence, Some(solver.version()))
+                .unwrap_or_else(|reason| panic!("`{src}` evidence failed replay: {reason}"));
+            assert_eq!(evidence.version, 1);
+            assert_eq!(evidence.logic, logic);
+            assert_eq!(evidence.z3_version, solver.version());
+            assert!(evidence.evidence_ref().starts_with(&format!(
+                "sema:evidence:smt-solver:v1:{}:",
+                logic.ref_name()
+            )));
+            evidence
         }
-        other => panic!("true claim `{src}` was not proved over {logic:?}: {other:?}"),
+        other => panic!("`{src}` did not produce solver-unsat evidence over {logic:?}: {other:?}"),
     }
 }
 
 // ---------------------------------------------------------------------------
-// Obligations: negation-unsat proofs with replayed certificates
+// Obligations: negation-unsat reports with integrity-replayed evidence
 // ---------------------------------------------------------------------------
 
 #[test]
-fn qf_lia_obligations_prove_by_negation_unsat_and_replay() {
+fn qf_lia_obligations_report_negation_unsat_with_replayed_evidence() {
     let solver = solver();
-    let mut proved = 0usize;
+    let mut reported = 0usize;
 
     let handcrafted = [
         // Integer-specific truth: fails over the reals.
@@ -112,44 +111,54 @@ fn qf_lia_obligations_prove_by_negation_unsat_and_replay() {
         "10000000000000000000000000 = 10000000000000000000000000",
     ];
     for src in handcrafted {
-        proved_certificate(&solver, src, SmtLogic::QfLia);
-        proved += 1;
+        unverified_unsat_evidence(&solver, src, SmtLogic::QfLia);
+        reported += 1;
     }
 
     // Family A: x > k implies x >= k+1 (integers only).
     for k in -10i64..10 {
         let (k, k1) = (literal(k), literal(k + 1));
-        proved_certificate(
+        unverified_unsat_evidence(
             &solver,
             &format!("(\"x\" > {k}) implies (\"x\" >= {k1})"),
             SmtLogic::QfLia,
         );
-        proved += 1;
+        reported += 1;
     }
     // Family B: (x + k) - k = x.
     for k in 1i64..=20 {
-        proved_certificate(&solver, &format!("(\"x\" + {k}) - {k} = \"x\""), SmtLogic::QfLia);
-        proved += 1;
+        unverified_unsat_evidence(
+            &solver,
+            &format!("(\"x\" + {k}) - {k} = \"x\""),
+            SmtLogic::QfLia,
+        );
+        reported += 1;
     }
     // Family C: k*x - (k-1)*x = x.
     for k in 2i64..=21 {
         let k1 = k - 1;
-        proved_certificate(
+        unverified_unsat_evidence(
             &solver,
             &format!("{k}*\"x\" - {k1}*\"x\" = \"x\""),
             SmtLogic::QfLia,
         );
-        proved += 1;
+        reported += 1;
     }
 
-    assert!(proved >= 80, "expected >= 80 LIA obligations, proved {proved}");
-    eprintln!("QF_LIA obligations proved+replayed: {proved} ({})", solver.version());
+    assert!(
+        reported >= 80,
+        "expected >= 80 LIA solver reports, got {reported}"
+    );
+    eprintln!(
+        "QF_LIA solver-unsat reports with replayed evidence: {reported} ({})",
+        solver.version()
+    );
 }
 
 #[test]
-fn qf_lra_obligations_prove_by_negation_unsat_and_replay() {
+fn qf_lra_obligations_report_negation_unsat_with_replayed_evidence() {
     let solver = solver();
-    let mut proved = 0usize;
+    let mut reported = 0usize;
 
     let handcrafted = [
         // Density of the rationals via the midpoint — meaningless in QF_LIA.
@@ -165,42 +174,49 @@ fn qf_lra_obligations_prove_by_negation_unsat_and_replay() {
         "10*\"x\" = 10*\"x\"",
     ];
     for src in handcrafted {
-        proved_certificate(&solver, src, SmtLogic::QfLra);
-        proved += 1;
+        unverified_unsat_evidence(&solver, src, SmtLogic::QfLra);
+        reported += 1;
     }
 
     // Family: scaling preserves order for positive constants k.
     for k in 1i64..=20 {
-        proved_certificate(
+        unverified_unsat_evidence(
             &solver,
             &format!("(\"x\" < \"y\") implies ({k}*\"x\" < {k}*\"y\")"),
             SmtLogic::QfLra,
         );
-        proved += 1;
+        reported += 1;
     }
     // Family: exact division round-trip x = (k*x)/k.
     for k in 1i64..=20 {
-        proved_certificate(
+        unverified_unsat_evidence(
             &solver,
             &format!("({k}*\"x\")/{k} = \"x\""),
             SmtLogic::QfLra,
         );
-        proved += 1;
+        reported += 1;
     }
 
-    assert!(proved >= 50, "expected >= 50 LRA obligations, proved {proved}");
-    eprintln!("QF_LRA obligations proved+replayed: {proved} ({})", solver.version());
+    assert!(
+        reported >= 50,
+        "expected >= 50 LRA solver reports, got {reported}"
+    );
+    eprintln!(
+        "QF_LRA solver-unsat reports with replayed evidence: {reported} ({})",
+        solver.version()
+    );
 }
 
 #[test]
-fn proved_smt_certificate_binds_the_negation_script() {
+fn smt_solver_evidence_binds_the_negation_script() {
     let solver = solver();
-    let certificate = proved_certificate(&solver, "\"x\" + 1 > \"x\"", SmtLogic::QfLia);
-    // The certificate is the replayable NEGATION decision script.
-    assert!(certificate.script.starts_with("(set-option :produce-models true)\n(set-logic QF_LIA)\n"));
-    assert!(certificate.script.contains("(declare-const |x| Int)"));
-    assert!(certificate.script.contains("(assert (not "));
-    assert!(certificate.script.trim_end().ends_with("(check-sat)"));
+    let evidence = unverified_unsat_evidence(&solver, "\"x\" + 1 > \"x\"", SmtLogic::QfLia);
+    assert!(evidence
+        .script
+        .starts_with("(set-option :produce-models true)\n(set-logic QF_LIA)\n"));
+    assert!(evidence.script.contains("(declare-const |x| Int)"));
+    assert!(evidence.script.contains("(assert (not "));
+    assert!(evidence.script.trim_end().ends_with("(check-sat)"));
 }
 
 // ---------------------------------------------------------------------------
@@ -217,7 +233,10 @@ fn false_claims_produce_checked_counterexamples() {
     match prove_claim_with(&solver, &expression, SmtLogic::QfLia) {
         SmtProofResult::Disproved { counterexample } => {
             let model: BTreeMap<String, BigRational> = counterexample.iter().cloned().collect();
-            assert!(model.values().all(BigRational::is_integer), "LIA model must be integral");
+            assert!(
+                model.values().all(BigRational::is_integer),
+                "LIA model must be integral"
+            );
             // Independent replay through the public exact evaluator.
             assert_eq!(
                 eval_claim_exact(&expression, SmtLogic::QfLia, &model),
@@ -235,9 +254,15 @@ fn false_claims_produce_checked_counterexamples() {
     match prove_claim_with(&solver, &expression, SmtLogic::QfLra) {
         SmtProofResult::Disproved { counterexample } => {
             let model: BTreeMap<String, BigRational> = counterexample.iter().cloned().collect();
-            assert_eq!(eval_claim_exact(&expression, SmtLogic::QfLra, &model), Ok(false));
+            assert_eq!(
+                eval_claim_exact(&expression, SmtLogic::QfLra, &model),
+                Ok(false)
+            );
             let x = model.get("x").expect("witness for x");
-            assert!(x > &rational(0) && x < &rational(1), "witness {x} not in (0,1)");
+            assert!(
+                x > &rational(0) && x < &rational(1),
+                "witness {x} not in (0,1)"
+            );
             disproved += 1;
         }
         other => panic!("false LRA claim was not disproved: {other:?}"),
@@ -263,16 +288,21 @@ fn false_claims_produce_checked_counterexamples() {
         match prove_claim_with(&solver, &expression, SmtLogic::QfLia) {
             SmtProofResult::Disproved { counterexample } => {
                 assert_eq!(counterexample, vec![("x".to_string(), rational(k))]);
-                let model: BTreeMap<String, BigRational> =
-                    counterexample.into_iter().collect();
-                assert_eq!(eval_claim_exact(&expression, SmtLogic::QfLia, &model), Ok(false));
+                let model: BTreeMap<String, BigRational> = counterexample.into_iter().collect();
+                assert_eq!(
+                    eval_claim_exact(&expression, SmtLogic::QfLia, &model),
+                    Ok(false)
+                );
                 disproved += 1;
             }
             other => panic!("false claim x != {k} was not disproved: {other:?}"),
         }
     }
 
-    assert!(disproved >= 20, "expected >= 20 checked counterexamples, got {disproved}");
+    assert!(
+        disproved >= 20,
+        "expected >= 20 checked counterexamples, got {disproved}"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -282,25 +312,35 @@ fn false_claims_produce_checked_counterexamples() {
 #[test]
 fn unsupported_fragments_stay_typed_unknown() {
     let solver = solver();
-    let unknown = |src: &str, logic: SmtLogic, needle: &str| {
-        match prove_claim_with(&solver, &claim(src), logic) {
-            SmtProofResult::Unknown { reason } => assert!(
-                reason.contains(needle),
-                "`{src}` reason `{reason}` does not mention `{needle}`"
-            ),
-            other => panic!("`{src}` should be Unknown over {logic:?}, got {other:?}"),
-        }
+    let unknown = |src: &str, logic: SmtLogic, needle: &str| match prove_claim_with(
+        &solver,
+        &claim(src),
+        logic,
+    ) {
+        SmtProofResult::Unknown { reason } => assert!(
+            reason.contains(needle),
+            "`{src}` reason `{reason}` does not mention `{needle}`"
+        ),
+        other => panic!("`{src}` should be Unknown over {logic:?}, got {other:?}"),
     };
 
     unknown("\"x\" * \"y\" >= 0", SmtLogic::QfLia, "nonlinear");
     unknown("\"x\"^2 >= 0", SmtLogic::QfLia, "nonlinear");
-    unknown("\"x\" / \"y\" = 1", SmtLogic::QfLra, "division by a variable");
+    unknown(
+        "\"x\" / \"y\" = 1",
+        SmtLogic::QfLra,
+        "division by a variable",
+    );
     unknown("\"x\" / 0 = 1", SmtLogic::QfLra, "zero constant");
     unknown("(\"x\" > 0) iff (\"x\" >= 1)", SmtLogic::QfLia, "Iff");
     unknown("(\"x\" > 0) xor (\"x\" < 0)", SmtLogic::QfLia, "Xor");
     unknown("\"x\" > 0.5", SmtLogic::QfLia, "QF_LIA");
     unknown("\"x\"/2 = \"x\"/2", SmtLogic::QfLia, "non-integer");
-    unknown("sin(\"x\") = 0", SmtLogic::QfLra, "outside the supported linear fragment");
+    unknown(
+        "sin(\"x\") = 0",
+        SmtLogic::QfLra,
+        "outside the supported linear fragment",
+    );
 
     // The same midpoint theorem that QF_LRA proves is a typed Unknown in
     // QF_LIA (non-integer coefficients), never a silent approximation.
@@ -320,69 +360,84 @@ fn missing_solver_is_a_typed_unavailability() {
 }
 
 // ---------------------------------------------------------------------------
-// Certificate corruption: every mutation is rejected
+// Solver-evidence corruption: every mutation is rejected
 // ---------------------------------------------------------------------------
 
 #[test]
-fn corrupt_smt_certificate_mutations_are_rejected() {
+fn corrupt_smt_solver_evidence_mutations_are_rejected() {
     let solver = solver();
     let expression = claim("(\"x\" < \"y\") implies (\"x\" + 1 <= \"y\")");
-    let SmtProofResult::Proved { certificate } =
+    let SmtProofResult::UnverifiedUnsat { evidence } =
         prove_claim_with(&solver, &expression, SmtLogic::QfLia)
     else {
-        panic!("gate claim must prove");
+        panic!("gate claim must produce unverified solver-unsat evidence");
     };
     let live = solver.version();
 
-    // Intact certificate replays.
-    verify_smt_certificate(&expression, &certificate, Some(live)).unwrap();
+    verify_smt_solver_evidence(&expression, &evidence, Some(live)).unwrap();
 
     // Script tampering.
-    let mut tampered = certificate.clone();
+    let mut tampered = evidence.clone();
     tampered.script = tampered.script.replace("(<= ", "(< ");
-    assert!(verify_smt_certificate(&expression, &tampered, Some(live))
-        .unwrap_err()
-        .contains("does not replay"));
+    assert!(
+        verify_smt_solver_evidence(&expression, &tampered, Some(live))
+            .unwrap_err()
+            .contains("does not replay")
+    );
 
     // Digest tampering.
-    let mut tampered = certificate.clone();
-    tampered.obligation_digest = format!("{:016x}", 0xdead_beef_u64);
-    assert!(verify_smt_certificate(&expression, &tampered, Some(live))
-        .unwrap_err()
-        .contains("digest"));
+    let mut tampered = evidence.clone();
+    tampered.obligation_digest = "00".repeat(32);
+    assert!(
+        verify_smt_solver_evidence(&expression, &tampered, Some(live))
+            .unwrap_err()
+            .contains("digest")
+    );
 
     // Version tampering.
-    let mut tampered = certificate.clone();
+    let mut tampered = evidence.clone();
     tampered.version = 2;
-    assert!(verify_smt_certificate(&expression, &tampered, Some(live))
-        .unwrap_err()
-        .contains("version"));
+    assert!(
+        verify_smt_solver_evidence(&expression, &tampered, Some(live))
+            .unwrap_err()
+            .contains("version")
+    );
 
     // Logic tampering (the canonical script embeds the logic and sorts).
-    let mut tampered = certificate.clone();
+    let mut tampered = evidence.clone();
     tampered.logic = SmtLogic::QfLra;
-    assert!(verify_smt_certificate(&expression, &tampered, Some(live)).is_err());
+    assert!(verify_smt_solver_evidence(&expression, &tampered, Some(live)).is_err());
 
     // Solver-identity tampering is rejected against a live expectation…
-    let mut tampered = certificate.clone();
+    let mut tampered = evidence.clone();
     tampered.z3_version = "Z3 version 0.0.0 - forged".into();
-    assert!(verify_smt_certificate(&expression, &tampered, Some(live))
-        .unwrap_err()
-        .contains("solver identity"));
-    // …and shifts the certificate reference either way.
-    assert_ne!(tampered.certificate_ref(), certificate.certificate_ref());
+    assert!(
+        verify_smt_solver_evidence(&expression, &tampered, Some(live))
+            .unwrap_err()
+            .contains("solver evidence identity")
+    );
+    // …and shifts the evidence reference either way.
+    assert_ne!(tampered.evidence_ref(), evidence.evidence_ref());
 
-    // A different claim does not replay someone else's certificate.
+    // A different claim does not replay someone else's evidence.
     let other = claim("(\"x\" < \"y\") implies (\"x\" + 1 <= \"y\" + 1)");
-    assert!(verify_smt_certificate(&other, &certificate, Some(live)).is_err());
+    assert!(verify_smt_solver_evidence(&other, &evidence, Some(live)).is_err());
 }
 
 #[test]
 fn corrupt_csp_certificate_mutations_are_rejected() {
     let csp = FiniteCsp::new(
         vec![
-            CspVar { name: "x".into(), lo: 1, hi: 9 },
-            CspVar { name: "y".into(), lo: 1, hi: 9 },
+            CspVar {
+                name: "x".into(),
+                lo: 1,
+                hi: 9,
+            },
+            CspVar {
+                name: "y".into(),
+                lo: 1,
+                hi: 9,
+            },
         ],
         &claim("\"x\" + \"y\" = 10 and \"x\" < \"y\""),
     )
@@ -392,9 +447,18 @@ fn corrupt_csp_certificate_mutations_are_rejected() {
     // order — (1,9), (2,8), (3,7), (4,6).
     let assignments: Vec<Vec<i64>> = certificates
         .iter()
-        .map(|certificate| certificate.assignment.iter().map(|(_, value)| *value).collect())
+        .map(|certificate| {
+            certificate
+                .assignment
+                .iter()
+                .map(|(_, value)| *value)
+                .collect()
+        })
         .collect();
-    assert_eq!(assignments, vec![vec![1, 9], vec![2, 8], vec![3, 7], vec![4, 6]]);
+    assert_eq!(
+        assignments,
+        vec![vec![1, 9], vec![2, 8], vec![3, 7], vec![4, 6]]
+    );
 
     for certificate in &certificates {
         verify_csp_certificate(&csp, certificate).unwrap();
@@ -443,8 +507,16 @@ fn corrupt_csp_certificate_mutations_are_rejected() {
 fn csp_enumeration_order_is_deterministic_and_declaration_driven() {
     let constraint = claim("\"a\" + \"b\" >= 3");
     let vars = vec![
-        CspVar { name: "a".into(), lo: 1, hi: 2 },
-        CspVar { name: "b".into(), lo: 1, hi: 2 },
+        CspVar {
+            name: "a".into(),
+            lo: 1,
+            hi: 2,
+        },
+        CspVar {
+            name: "b".into(),
+            lo: 1,
+            hi: 2,
+        },
     ];
     let csp = FiniteCsp::new(vars.clone(), &constraint).unwrap();
     let first = solve_finite_csp(&csp).unwrap();
@@ -452,21 +524,29 @@ fn csp_enumeration_order_is_deterministic_and_declaration_driven() {
     assert_eq!(first, second, "enumeration must be reproducible");
     let tuples: Vec<Vec<i64>> = first
         .iter()
-        .map(|certificate| certificate.assignment.iter().map(|(_, value)| *value).collect())
+        .map(|certificate| {
+            certificate
+                .assignment
+                .iter()
+                .map(|(_, value)| *value)
+                .collect()
+        })
         .collect();
     // DFS in declaration order, domains ascending: (1,2), (2,1), (2,2).
     assert_eq!(tuples, vec![vec![1, 2], vec![2, 1], vec![2, 2]]);
 
     // Reversing the declaration order reorders solutions by the same key.
-    let reversed = FiniteCsp::new(
-        vec![vars[1].clone(), vars[0].clone()],
-        &constraint,
-    )
-    .unwrap();
+    let reversed = FiniteCsp::new(vec![vars[1].clone(), vars[0].clone()], &constraint).unwrap();
     let tuples: Vec<Vec<i64>> = solve_finite_csp(&reversed)
         .unwrap()
         .iter()
-        .map(|certificate| certificate.assignment.iter().map(|(_, value)| *value).collect())
+        .map(|certificate| {
+            certificate
+                .assignment
+                .iter()
+                .map(|(_, value)| *value)
+                .collect()
+        })
         .collect();
     assert_eq!(tuples, vec![vec![1, 2], vec![2, 1], vec![2, 2]]);
 }
@@ -580,7 +660,11 @@ fn five_hundred_seeded_csps_match_z3_model_sets() {
             .map(|name| {
                 let lo = rng.range_i64(-6, 0);
                 let hi = lo + rng.range_i64(2, 6);
-                CspVar { name: (*name).into(), lo, hi }
+                CspVar {
+                    name: (*name).into(),
+                    lo,
+                    hi,
+                }
             })
             .collect();
         let depth = 1 + rng.below(2) as u32;
@@ -629,8 +713,14 @@ fn five_hundred_seeded_csps_match_z3_model_sets() {
 
     assert_eq!(satisfiable + unsatisfiable, TOTAL);
     assert!(satisfiable > 0, "generator produced no satisfiable CSPs");
-    assert!(unsatisfiable > 0, "generator produced no unsatisfiable CSPs");
-    assert!(literal_checked >= 40, "literal z3 cross-checks: {literal_checked}");
+    assert!(
+        unsatisfiable > 0,
+        "generator produced no unsatisfiable CSPs"
+    );
+    assert!(
+        literal_checked >= 40,
+        "literal z3 cross-checks: {literal_checked}"
+    );
     eprintln!(
         "500-CSP gate: {satisfiable} sat / {unsatisfiable} unsat, {total_models} total models, \
          {literal_checked} literal z3 set comparisons, upstream: {}",
@@ -647,14 +737,22 @@ fn csp_bounds_are_typed() {
     let constraint = claim("\"x\" > 0");
     // Empty domain.
     assert!(FiniteCsp::new(
-        vec![CspVar { name: "x".into(), lo: 3, hi: 1 }],
+        vec![CspVar {
+            name: "x".into(),
+            lo: 3,
+            hi: 1
+        }],
         &constraint
     )
     .unwrap_err()
     .contains("empty domain"));
     // Undeclared constraint variable.
     assert!(FiniteCsp::new(
-        vec![CspVar { name: "y".into(), lo: 0, hi: 1 }],
+        vec![CspVar {
+            name: "y".into(),
+            lo: 0,
+            hi: 1
+        }],
         &constraint
     )
     .unwrap_err()
@@ -662,9 +760,21 @@ fn csp_bounds_are_typed() {
     // Search-space ceiling.
     assert!(FiniteCsp::new(
         vec![
-            CspVar { name: "x".into(), lo: 0, hi: 999 },
-            CspVar { name: "y".into(), lo: 0, hi: 999 },
-            CspVar { name: "z".into(), lo: 0, hi: 999 },
+            CspVar {
+                name: "x".into(),
+                lo: 0,
+                hi: 999
+            },
+            CspVar {
+                name: "y".into(),
+                lo: 0,
+                hi: 999
+            },
+            CspVar {
+                name: "z".into(),
+                lo: 0,
+                hi: 999
+            },
         ],
         &claim("\"x\" + \"y\" + \"z\" > 0"),
     )
@@ -673,8 +783,16 @@ fn csp_bounds_are_typed() {
     // Nonlinear constraints are typed rejections, not silent drops.
     assert!(FiniteCsp::new(
         vec![
-            CspVar { name: "x".into(), lo: 0, hi: 3 },
-            CspVar { name: "y".into(), lo: 0, hi: 3 },
+            CspVar {
+                name: "x".into(),
+                lo: 0,
+                hi: 3
+            },
+            CspVar {
+                name: "y".into(),
+                lo: 0,
+                hi: 3
+            },
         ],
         &claim("\"x\" * \"y\" = 2"),
     )
@@ -689,8 +807,16 @@ fn replayed_csp_certificate_survives_problem_reconstruction() {
     let build = || {
         FiniteCsp::new(
             vec![
-                CspVar { name: "x".into(), lo: -2, hi: 4 },
-                CspVar { name: "y".into(), lo: -3, hi: 3 },
+                CspVar {
+                    name: "x".into(),
+                    lo: -2,
+                    hi: 4,
+                },
+                CspVar {
+                    name: "y".into(),
+                    lo: -3,
+                    hi: 3,
+                },
             ],
             &claim("(2*\"x\" - \"y\" <= 4) and (\"x\" + \"y\" != 0)"),
         )

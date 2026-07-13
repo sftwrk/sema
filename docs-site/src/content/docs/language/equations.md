@@ -123,15 +123,19 @@ back to the runtime as its rendered string.
 
 :::caution[Honesty bound]
 Solving is **exact for linear and quadratic** polynomials and returns a **typed
-error otherwise** — no silent wrong-branch simplification. Higher-degree /
-transcendental solving, multivariate factoring, and symbolic integration are the
-remaining CAS surface, not yet available.
+error otherwise** — no silent wrong-branch simplification. Bounded conditional
+`cancel` and `integrate` (polynomials and perfect rational powers), exact
+rational-function `limit`, and Taylor `series` through order 12 return the
+result *plus the real-domain conditions it depends on*. General assumptions,
+transcendental/multivariate integration, and higher-degree factorization are
+the remaining CAS surface, not yet available.
 :::
 
 ## Native tensors
 
-`Tensor` is a first-class dense f64 array with a shape (`[]` scalar, `[n]` vector,
-`[r, c]` matrix, higher-rank general). The CPU backend is native; an accelerated
+`Tensor` is a first-class dense array with a shape (`[]` scalar, `[n]` vector,
+`[r, c]` matrix, higher-rank general) and an explicit dtype — `f64`, `bool`, or
+`complex`. The CPU backend is native; an accelerated
 backend (candle/wgpu — GPU when present) swaps in behind the same operations, so
 programs never change:
 
@@ -151,6 +155,95 @@ is a typed `ShapeError` naming *both* shapes — *"cannot elementwise-add tensor
 shape [1, 2] and [2, 1]"*. Tensors bridge the equation engine both ways: a
 `Vec`/`Matrix` result from an equation returns as a `Tensor`, and a `Tensor` flows
 into an `equation`.
+
+## Scientific number domains
+
+Five checked scalar domains are built in as constructors — no import. Each is a
+bounded slice: what is listed works; everything else fails typed instead of
+silently approximating.
+
+```sema
+z = complex(3.0, 4.0)                 # abs(z) == 5.0, C99 branch cuts
+w = math.sqrt(complex(-4.0, 0.0))     # principal branch
+bounds = math.exp(interval(0.0, 1.0)) # certified enclosure of e^[0, 1]
+q = quaternion(1.0, 0.0, 0.0, 0.0)    # Hamilton algebra, rotate/slerp
+residue = modint(17, 5)               # canonical exact residue class
+amount = decimal("12.345", precision=4, rounding="half_up")
+```
+
+`complex` carries signed-zero branch cuts through principal
+`sqrt`/`exp`/`log`/trig; `interval` results **contain** every represented real
+(`1.5 in interval(1.0, 2.0)` is a containment test); `quaternion` adds
+`rotate(q, v)` and shortest-path `slerp`; `modint` supports inverses and signed
+powers under same-modulus arithmetic; `decimal` makes precision and rounding an
+explicit context. All five interchange as tagged JSON and reject unaware
+foreign boundaries typed.
+
+## Linear algebra — dense, complex, sparse
+
+Equation kernels expose checked `det`/`solve`/`inv`/`qr`/`eigh` plus reduced
+`svd` and scale-relative `rank`; `matmul`/`matvec`/`solve` also accept complex
+tensors (real operands promote exactly), and `sparse(...)` validates COO
+triplets into canonical duplicate-free CSR:
+
+```sema
+def linalg_tour() -> any !{}:
+    a = tensor([[complex(2.0, 1.0), complex(0.0, 0.0)], [complex(0.0, 0.0), complex(1.0, -1.0)]])
+    x = tensor([complex(1.0, 0.0), complex(0.0, 1.0)])
+    equation:
+        product := matvec(a, x)
+        s := sparse(2, 2, [1, 0], [1, 0], [4.0, 2.0])
+        applied := sparse.matmul(s, [1.0, 1.0])
+        solved := sparse.solve(s, [2.0, 8.0])
+    return (product, applied, solved)
+```
+
+:::caution[Honesty bound]
+Dense kernels are validated through 16×16 conditioned systems with residual and
+orthogonality checks. `sparse.solve` densifies only square systems through
+128×128 — beyond any bound you get a typed error, never a silent fallback — and
+sparse values exit equations as tagged records. Sparse-sparse products and true
+sparse factorizations are not yet available.
+:::
+
+## Statistics, distributions, and transforms
+
+Population descriptive statistics, strict-simplex information measures
+(`entropy`/`cross_entropy`/`kl_divergence`/`js_divergence`, in nats), the
+complete scalar Normal family (`normal_pdf`/`logpdf`/`cdf`/`sf`/`logcdf`/
+`logsf`/`ppf`/`logppf` — direct stable tails, never `ln(cdf)`), and rank-1 full
+`convolution`/`cross_correlation`:
+
+```sema
+equation stats_tour() -> any:
+    return (mean([1, 2, 3]), entropy([0.25, 0.75]), normal_cdf(0.0, 0.0, 1.0), convolution([1.0, 2.0, 3.0], [4.0, 5.0]))
+```
+
+## Number theory and interpolation
+
+Exact bounded number theory, and Newton interpolation whose all-exact lane
+stays in `QQ` — exact rational results, not floats:
+
+```sema
+equation numbers_tour() -> any:
+    return (prime_nth(25), prime_count(100), factorint(360), interpolate([0, 1, 2], [1, 3, 7], 1 / 2), polynomial_interpolate([0, 1, 2], [1, 3, 7]))
+```
+
+`interpolate([0, 1, 2], [1, 3, 7], 1 / 2)` returns exactly `QQ(7, 4)`; any
+float input selects the strict finite-real lane instead. `is_prime`/`factorint`/
+`totient`/`divisors` run through 2^32 - 1, `prime_nth` through index 100,000,
+`prime_count` through 2,000,000, plus 16,384-bit `mod_inverse` and generalized
+non-coprime `crt`.
+
+## Sets, logic, and the proof boundary
+
+`FiniteSet` algebra (`union`/`intersection`/`power_set`/quantifiers) evaluates
+over explicit finite domains with reason-carrying three-valued `Truth` — no
+implicit Unknown-to-false coercion. The proof boundary never trusts its
+producer: `prove_bezout` emits a typed certificate that an independent checker
+replays, and `lean.check` runs real Lean 4.10 while honestly labeling results
+`CheckedUntrusted` — `lean.is_verified` stays `false` until the confined
+qualification contract is satisfied.
 
 ## Standard-library math bindings
 
@@ -196,3 +289,4 @@ y = math.cos(a)            # applies elementwise to a whole tensor
 - [Types](/language/types/) — the numeric model and `Tensor[T]` prelude commitment.
 - [Modules](/language/modules/) — importing `math` / `io`.
 - [Multimodal guide](/guides/multimodal/) — tensors and embeddings in practice.
+- [Scientific domains reference (generated)](/reference/examples-api/scientific-domains/) — every native math/equation function with signatures, from `rational` to `sparse_linalg`.

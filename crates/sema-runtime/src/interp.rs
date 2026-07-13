@@ -13,7 +13,7 @@ use sema_core::ast::*;
 use sema_core::span::{SourceMap, Span};
 
 use crate::dict::{DictKeyError, DictVal};
-use crate::engine::MockEngine;
+use crate::engine::DeterministicEngine;
 use crate::env::Env;
 use crate::errors::{rt_err, ExecResult, Flow, RtError};
 use crate::journal::Journal;
@@ -70,6 +70,7 @@ impl TraitInfo {
 pub struct BridgeInfo {
     pub decl: Rc<BridgeDecl>,
     pub module: String,
+    pub source: Option<crate::bridge_source::BridgeSourceSnapshot>,
 }
 
 pub struct OperatorInfo {
@@ -127,7 +128,7 @@ pub struct Interp {
     /// Backs `x.method()` dispatch and the semantic coercion protocol (§5.30).
     pub methods: BTreeMap<String, BTreeMap<String, (Rc<FnDef>, String)>>,
     pub journal: Journal,
-    pub engine: MockEngine,
+    pub engine: DeterministicEngine,
     /// Active policy stack (meet of all entries is enforced).
     pub policies: Vec<Rc<PolicyVal>>,
     /// Declared effect rows for the currently executing Sema call stack.
@@ -143,8 +144,6 @@ pub struct Interp {
     /// Container in scope from the active `@Container` decorator, if any.
     pub active_container: Option<String>,
     pub depth: usize,
-    /// Legacy compatibility flag; unknown callees still fail loudly.
-    pub permissive: bool,
     /// Active usage meters (§3.6, design ⑦): a stack of accumulator structs, one
     /// per `with meter as u` scope. Every model call adds its usage to all frames,
     /// so `u.total_tokens`/`u.total_calls`/`u.cost` reflect the block's spend
@@ -164,11 +163,21 @@ pub struct Interp {
     /// Project configuration + smart defaults (§5.38): engine params, stream
     /// compaction defaults, and the capability→model registry.
     pub config: crate::config::Config,
+    /// I/O-free Lean selection inputs captured before project code can mutate
+    /// PATH or process-environment pins. Toolchain lookup, hashing, and
+    /// traversal happen lazily after `lean.check` authorization.
+    pub(crate) lean_selection: crate::lean::LeanKernelSelection,
+    /// Authenticated in-process Lean evidence identities. Weak references avoid
+    /// treating an allocator-reused address as proof-origin metadata.
+    pub(crate) lean_evidence: BTreeMap<usize, std::rc::Weak<StructVal>>,
     /// Strict mode (`SEMA_STRICT=1`): recoverable degradations (a mis-estimated
     /// budget, a failed stream window) become hard errors instead of logged
     /// warnings. Off in production so the system self-heals; on in test/debug so
     /// nothing is masked (§5.40).
     pub strict: bool,
+    /// Verification executes programs repeatedly; keep their stdout/stderr in
+    /// the journal without flooding the assurance report or mutation loop.
+    pub(crate) suppress_program_output: bool,
     /// Opt-in bytecode VM (§5.36): when set, compilable functions run on the VM
     /// instead of the tree-walker (identical semantics, less overhead).
     pub use_vm: bool,
@@ -186,6 +195,8 @@ pub struct Interp {
     /// `python.*` calls; holds object handles so Python classes are usable
     /// natively. Started lazily; killed on drop.
     pub py: Option<crate::pybridge::PyWorker>,
+    /// Unforgeable in-process identities and scopes for live Python handles.
+    pub(crate) py_objects: BTreeMap<usize, crate::pybridge::PyObjectAuthority>,
     /// Declarative `bridge` modules already loaded into a foreign worker
     /// (`module::bridge` cache ids), so a module's source loads exactly once.
     pub bridge_loaded: std::collections::BTreeSet<String>,
@@ -193,6 +204,9 @@ pub struct Interp {
     pub js: Option<crate::jsbridge::JsWorker>,
     /// Loaded C ABI shared libraries by resolved path (`c.abi` bridges).
     pub c_libs: BTreeMap<String, std::rc::Rc<crate::cabi::CLib>>,
+    /// Approval-bound C toolchain identities, cached only within this immutable
+    /// project session so repeat calls perform no compiler discovery or hashing.
+    pub(crate) c_compilers: BTreeMap<String, crate::cabi::CCompilerIdentity>,
     /// The most recent caught/propagated error, with its call frames (§5.48).
     /// Backs the `trace` keyword: the LLM-ready self-repair packet.
     pub last_error: Option<crate::trace::CapturedError>,
@@ -242,6 +256,11 @@ pub struct Interp {
     pub next_task_id: u64,
     /// Active durable owner (nested circuits share the outer run aggregate).
     pub(crate) circuit_stack: Vec<crate::circuit::CircuitFrame>,
+    /// Live `supervise` scopes under the active circuit, depth-token paired
+    /// with their producer hooks (`None` = an entered scope that is not
+    /// observed). Leaked entries are terminally closed at the next hook or
+    /// at circuit exit.
+    pub(crate) supervise_observations: Vec<Option<crate::circuit_exec::SuperviseObservation>>,
     /// Dynamic task nesting used to enforce the active circuit's depth bound.
     pub(crate) current_spawn_depth: u64,
     /// Work-tree parent for recursive task and agent grafting.
@@ -286,6 +305,96 @@ impl Interp {
         )
     }
 
+    pub(crate) fn model_err_at<T>(&self, ctx: &Ctx, span: Span, error: &str) -> ExecResult<T> {
+        let (kind, message) = error
+            .split_once(": ")
+            .filter(|(kind, _)| kind.starts_with("Model"))
+            .unwrap_or(("ModelError", error));
+        self.err_at(ctx, span, kind, message)
+    }
+
+    pub(crate) fn checked_truth(&self, ctx: &Ctx, span: Span, value: &Value) -> ExecResult<bool> {
+        match value {
+            Value::Struct(value) if self.is_lean_evidence(value) => self.err_at(
+                ctx,
+                span,
+                "TypeError",
+                "LeanCheckResult has no implicit truth value; inspect .accepted explicitly",
+            ),
+            Value::Tensor(tensor) if tensor.dtype() == TensorDType::Bool => self.err_at(
+                ctx,
+                span,
+                "DTypeError",
+                "boolean Tensor truth value is ambiguous; use any(tensor) or all(tensor) explicitly",
+            ),
+            Value::Tensor(_) => self.err_at(
+                ctx,
+                span,
+                "DTypeError",
+                "Tensor truth value is ambiguous; compare it first, then use any(tensor) or all(tensor) explicitly",
+            ),
+            Value::Truth(_) => self.err_at(
+                ctx,
+                span,
+                "TypeError",
+                "Truth has no implicit bool value; compare with Truth.true/false/unknown or use logical_*",
+            ),
+            _ => Ok(value.truthy()),
+        }
+    }
+
+    fn explicit_truth(
+        &mut self,
+        ctx: &Ctx,
+        span: Span,
+        value: &Value,
+    ) -> ExecResult<crate::finite::TruthValue> {
+        match value {
+            Value::Truth(value) => Ok(value.clone()),
+            Value::Bool(true) => Ok(crate::finite::TruthValue::True),
+            Value::Bool(false) => Ok(crate::finite::TruthValue::False),
+            other => self.err_at(
+                ctx,
+                span,
+                "TypeError",
+                &format!(
+                    "three-valued logic expects bool or Truth, got {}",
+                    other.type_name()
+                ),
+            ),
+        }
+    }
+
+    pub(crate) fn ensure_mutable_struct(
+        &self,
+        ctx: &Ctx,
+        span: Span,
+        value: &Rc<StructVal>,
+    ) -> ExecResult<()> {
+        if self.is_lean_evidence(value) {
+            return self.err_at(
+                ctx,
+                span,
+                "TypeError",
+                "LeanCheckResult is immutable proof evidence",
+            );
+        }
+        if value.ty == "PyObject" {
+            return self.err_at(
+                ctx,
+                span,
+                "TypeError",
+                "Python object handles are immutable runtime capabilities",
+            );
+        }
+        Ok(())
+    }
+
+    pub(crate) fn eval_truth(&mut self, ctx: &Ctx, expr: &Expr) -> ExecResult<bool> {
+        let value = self.eval(ctx, expr)?;
+        self.checked_truth(ctx, expr.span, &value)
+    }
+
     // ------------------------------------------------------------------
     // Expressions
     // ------------------------------------------------------------------
@@ -304,15 +413,10 @@ impl Interp {
                 }
                 Ok(Value::tuple(out))
             }
-            ExprKind::Set(items) => {
-                let mut out = Vec::new();
-                for v in self.eval_seq(ctx, items)? {
-                    if !out.iter().any(|x: &Value| x.eq_val(&v)) {
-                        out.push(v);
-                    }
-                }
-                Ok(Value::list(out))
-            }
+            ExprKind::Set(items) => match Value::finite_set(self.eval_seq(ctx, items)?) {
+                Ok(value) => Ok(value),
+                Err(error) => self.err_at(ctx, e.span, error.kind, &error.message),
+            },
             ExprKind::Spread(_) => self.err_at(
                 ctx,
                 e.span,
@@ -369,7 +473,10 @@ impl Interp {
             ExprKind::Unary { op, expr } => {
                 let v = self.eval(ctx, expr)?;
                 match op {
-                    UnaryOp::Not => Ok(Value::Bool(!v.truthy())),
+                    UnaryOp::Not => Ok(Value::Bool(!self.checked_truth(ctx, e.span, &v)?)),
+                    UnaryOp::TruthNot => {
+                        Ok(Value::Truth(self.explicit_truth(ctx, e.span, &v)?.not()))
+                    }
                     UnaryOp::SemNot => {
                         self.semantic_op(ctx, "logic_not", v, Value::str(""), Vec::new(), e.span)
                     }
@@ -394,6 +501,16 @@ impl Interp {
                             exact_rational_result(self, ctx, e.span, -(*value).clone())
                         }
                         Value::Float(f) => Ok(Value::Float(-f)),
+                        Value::Tensor(tensor) if tensor.dtype() == TensorDType::Complex => {
+                            match crate::tensor::negate_complex_tensor(&tensor) {
+                                Ok(value) => Ok(value),
+                                Err(error) => self.tensor_build_error(ctx, e.span, error),
+                            }
+                        }
+                        Value::Domain(value) => match crate::domains::negate(&value) {
+                            Ok(value) => Ok(value),
+                            Err(error) => self.err_at(ctx, e.span, error.kind, &error.message),
+                        },
                         other => self.err_at(
                             ctx,
                             e.span,
@@ -423,7 +540,7 @@ impl Interp {
             }
             // `then if cond else else_` — only the taken branch is evaluated.
             ExprKind::Cond { then, cond, else_ } => {
-                if self.eval(ctx, cond)?.truthy() {
+                if self.eval_truth(ctx, cond)? {
                     self.eval(ctx, then)
                 } else {
                     self.eval(ctx, else_)
@@ -536,7 +653,7 @@ impl Interp {
             }
             ExprKind::Validate { value, body } => self.eval_validate(ctx, value, body),
             ExprKind::Semantics(args) => {
-                let (verdict, _) = self.eval_semantics(ctx, args, "semantics")?;
+                let (verdict, _) = self.eval_semantics(ctx, args, "semantics", e.span)?;
                 Ok(Value::Bool(verdict))
             }
             ExprKind::Inject { ty, named } => {
@@ -569,10 +686,8 @@ impl Interp {
         if let Some(fix) = python_literal_fixit(name) {
             return self.err_at(ctx, span, "NameError", &fix);
         }
-        // A bare undefined name used as a *value* is always a NameError — a typo
-        // must not silently become a callable stub. Permissive-mode stubs are
-        // created only for names in *call* position (`eval_call`), where the
-        // corpus's illustrative helpers (read_book, fetch_*, ...) live.
+        // A bare undefined name is always a NameError — a typo must never
+        // silently become a callable stub or a fabricated value.
         self.err_at(ctx, span, "NameError", &format!("undefined name '{name}'"))
     }
 
@@ -673,19 +788,19 @@ impl Interp {
         match op {
             BinOp::And => {
                 let l = self.eval(ctx, left)?;
-                if !l.truthy() {
+                if !self.checked_truth(ctx, left.span, &l)? {
                     return Ok(Value::Bool(false));
                 }
                 let r = self.eval(ctx, right)?;
-                return Ok(Value::Bool(r.truthy()));
+                return Ok(Value::Bool(self.checked_truth(ctx, right.span, &r)?));
             }
             BinOp::Or => {
                 let l = self.eval(ctx, left)?;
-                if l.truthy() {
+                if self.checked_truth(ctx, left.span, &l)? {
                     return Ok(Value::Bool(true));
                 }
                 let r = self.eval(ctx, right)?;
-                return Ok(Value::Bool(r.truthy()));
+                return Ok(Value::Bool(self.checked_truth(ctx, right.span, &r)?));
             }
             _ => {}
         }
@@ -722,10 +837,83 @@ impl Interp {
             SemAnd => return self.semantic_op(ctx, "logic_and", l, Value::str(""), vec![r], span),
             SemOr => return self.semantic_op(ctx, "logic_or", l, Value::str(""), vec![r], span),
             SemXor => return self.semantic_op(ctx, "logic_xor", l, Value::str(""), vec![r], span),
-            Xor => return Ok(Value::Bool(l.truthy() ^ r.truthy())),
+            Xor => {
+                let left = self.checked_truth(ctx, span, &l)?;
+                let right = self.checked_truth(ctx, span, &r)?;
+                return Ok(Value::Bool(left ^ right));
+            }
+            TruthAnd | TruthOr | TruthXor | Implies | Iff => {
+                let left = self.explicit_truth(ctx, span, &l)?;
+                let right = self.explicit_truth(ctx, span, &r)?;
+                let result = match op {
+                    TruthAnd => left.and(right),
+                    TruthOr => left.or(right),
+                    TruthXor => left.xor(right),
+                    Implies => left.implies(right),
+                    Iff => left.iff(right),
+                    _ => unreachable!("three-valued operator was matched"),
+                };
+                return Ok(Value::Truth(result));
+            }
+            Subset | ProperSubset | Superset => {
+                let (Value::FiniteSet(left), Value::FiniteSet(right)) = (&l, &r) else {
+                    return self.err_at(
+                        ctx,
+                        span,
+                        "TypeError",
+                        &format!(
+                            "set operator expects FiniteSet operands, got {} and {}",
+                            l.type_name(),
+                            r.type_name()
+                        ),
+                    );
+                };
+                return match op {
+                    Subset => Ok(Value::Bool(left.subset_of(right))),
+                    ProperSubset => Ok(Value::Bool(left.proper_subset_of(right))),
+                    Superset => Ok(Value::Bool(right.subset_of(left))),
+                    _ => unreachable!("finite-set operator was matched"),
+                };
+            }
+            SetUnion | SetIntersection | SetDifference | SymmetricDifference => {
+                let (Value::FiniteSet(left), Value::FiniteSet(right)) = (&l, &r) else {
+                    return self.err_at(
+                        ctx,
+                        span,
+                        "TypeError",
+                        "set operator expects FiniteSet operands",
+                    );
+                };
+                return match op {
+                    SetUnion => left.union(right),
+                    SetIntersection => left.intersection(right),
+                    SetDifference => left.difference(right),
+                    SymmetricDifference => left.symmetric_difference(right),
+                    _ => unreachable!("finite-set operator was matched"),
+                }
+                .map(|set| Value::FiniteSet(Rc::new(set)))
+                .map_err(|error| Flow::Error(RtError::new(error.kind, error.message)));
+            }
             Eq => return Ok(Value::Bool(l.eq_val(&r))),
             NotEq => return Ok(Value::Bool(!l.eq_val(&r))),
             In | NotIn => {
+                if let Value::Domain(container) = &r {
+                    if let Some(result) = crate::domains::contains(container, &l) {
+                        let found = match result {
+                            Ok(found) => found,
+                            Err(error) => {
+                                return self.err_at(ctx, span, error.kind, &error.message)
+                            }
+                        };
+                        return Ok(Value::Bool(if matches!(op, In) { found } else { !found }));
+                    }
+                }
+                if let Value::FiniteSet(container) = &r {
+                    return match container.contains(&l) {
+                        Ok(found) => Ok(Value::Bool(if matches!(op, In) { found } else { !found })),
+                        Err(error) => self.err_at(ctx, span, error.kind, &error.message),
+                    };
+                }
                 let found = match &r {
                     Value::List(items) => items.borrow().iter().any(|x| x.eq_val(&l)),
                     Value::Tuple(items) => items.iter().any(|x| x.eq_val(&l)),
@@ -734,7 +922,18 @@ impl Interp {
                         Err(error) => return self.dict_key_error(ctx, span, error),
                     },
                     Value::Str(s) => s.contains(&l.text()),
-                    _ => false,
+                    _ => {
+                        return self.err_at(
+                            ctx,
+                            span,
+                            "TypeError",
+                            &format!(
+                                "right operand of '{}' is not a container: {}",
+                                if matches!(op, In) { "in" } else { "not in" },
+                                r.type_name()
+                            ),
+                        )
+                    }
                 };
                 return Ok(Value::Bool(if matches!(op, In) { found } else { !found }));
             }
@@ -781,6 +980,12 @@ impl Interp {
                     return self.call_operator(idx, l.clone(), r.clone());
                 }
             }
+        }
+        if let Some(result) = crate::domains::binary(op, &l, &r) {
+            return match result {
+                Ok(value) => Ok(value),
+                Err(error) => self.err_at(ctx, span, error.kind, &error.message),
+            };
         }
         if matches!(l, Value::Rational(_)) || matches!(r, Value::Rational(_)) {
             let approximate = matches!(l, Value::Float(_) | Value::Sim(_))
@@ -1156,6 +1361,67 @@ impl Interp {
         }
     }
 
+    fn generation_journal_identity(&self) -> (String, String, String) {
+        if !self.active_providers.contains("generate") {
+            if let Some((name, module)) = self.capability_providers.get("generate") {
+                return (
+                    format!("{module}.{name}"),
+                    "sema-provider".into(),
+                    format!("provider:{module}.{name}"),
+                );
+            }
+        }
+        #[cfg(feature = "real-model")]
+        {
+            if let Some(identity) = &self.config.model_bundle_identity {
+                return (
+                    "manifest-bound".into(),
+                    "candle-quantized-llama".into(),
+                    identity.clone(),
+                );
+            }
+            if self.config.legacy_model_paths.is_some() {
+                return (
+                    "legacy-project-artifacts".into(),
+                    "candle-quantized-llama".into(),
+                    "legacy-unbound".into(),
+                );
+            }
+        }
+        (
+            "builtin-mock".into(),
+            "deterministic-mock".into(),
+            "builtin-mock".into(),
+        )
+    }
+
+    fn record_generation_decision(
+        &mut self,
+        mode: &str,
+        verdict: &str,
+        prompt: &str,
+        output: &str,
+        error: &str,
+        max_tokens: usize,
+    ) {
+        let (model, backend, identity) = self.generation_journal_identity();
+        self.journal.decision(
+            "model.invoke",
+            &[
+                ("verdict", verdict.to_string()),
+                ("mode", mode.to_string()),
+                ("model", model),
+                ("backend", backend),
+                ("model_identity", identity),
+                ("seed", self.config.seed.to_string()),
+                ("max_tokens", max_tokens.to_string()),
+                ("prompt_preview", preview(prompt, 96)),
+                ("output_preview", preview(output, 96)),
+                ("error", error.to_string()),
+            ],
+        );
+    }
+
     /// Merge usage reported by an isolated child session into every enclosing
     /// meter and circuit budget without sharing the child's Rc value graph.
     pub(crate) fn charge_isolated_usage(&self, calls: i64, tokens: i64) {
@@ -1220,40 +1486,23 @@ impl Interp {
         prompt: &str,
         max_tokens: usize,
         mock: impl FnOnce() -> String,
-    ) -> String {
-        let out = self.agent_generate_inner(prompt, max_tokens, mock);
+    ) -> Result<String, String> {
+        let out = match self.agent_generate_inner(prompt, max_tokens, mock) {
+            Ok(out) => out,
+            Err(error) => {
+                self.record_model_usage(prompt, "");
+                self.record_generation_decision("single", "error", prompt, "", &error, max_tokens);
+                return Err(error);
+            }
+        };
         self.record_model_usage(prompt, &out);
-        // A model call is an AI-assisted decision point — journal which model,
-        // the request size, and a bounded preview so the outcome is
-        // reconstructable post-hoc (EU AI Act Art. 12; §6.5).
-        let model = self
-            .config
-            .models
-            .get("generate")
-            .cloned()
-            .unwrap_or_else(|| "builtin-mock".into());
-        self.journal.decision(
-            "model.invoke",
-            &[
-                ("model", model),
-                ("seed", self.config.seed.to_string()),
-                ("max_tokens", max_tokens.to_string()),
-                ("prompt_preview", preview(prompt, 96)),
-                ("output_preview", preview(&out, 96)),
-            ],
-        );
-        out
+        self.record_generation_decision("single", "ok", prompt, &out, "", max_tokens);
+        Ok(out)
     }
 
-    /// The effective heal-apply mode: `SEMA_HEAL_LIVE` env (`1`/`live` →
-    /// in-process, `persistent` → durable) overrides `[heal] apply` in config.
+    /// The effective heal-apply mode, parsed fail-closed during config loading.
     pub(crate) fn heal_mode(&self) -> crate::config::HealApply {
-        use crate::config::HealApply;
-        match std::env::var("SEMA_HEAL_LIVE").ok().as_deref() {
-            Some("persistent") | Some("persist") | Some("durable") => HealApply::Persistent,
-            Some("") | None => self.config.heal_apply,
-            Some(_) => HealApply::Live, // any other truthy value → in-process
-        }
+        self.config.heal_apply
     }
 
     /// Whether the runtime may hot-swap its own running code (§5.11 frontier).
@@ -1354,18 +1603,24 @@ impl Interp {
         Ok(names.len() as i64)
     }
 
+    /// Loud error when generation is invoked with no `@provides` provider, no
+    /// configured real model, and no explicit deterministic opt-in. This is the
+    /// no-silent-fallback contract: an absent backend fails typed, it NEVER
+    /// fabricates model-like output.
+    const NO_GENERATION_BACKEND: &str = "ModelUnavailable: no generation backend configured — set [models] generate + tokenizer to real model artifacts, register an @provides(\"generate\") provider, or set [engine] deterministic = true for an explicit deterministic run";
+
     fn agent_generate_inner(
         &mut self,
         prompt: &str,
         max_tokens: usize,
         mock: impl FnOnce() -> String,
-    ) -> String {
+    ) -> Result<String, String> {
         // A user-registered Sema provider wins (§5.52).
         if let Some(t) = self.provider_text(
             "generate",
             vec![Value::str(prompt), Value::Int(max_tokens as i64)],
-        ) {
-            return t;
+        )? {
+            return Ok(t);
         }
         let gguf = self
             .config
@@ -1379,32 +1634,82 @@ impl Interp {
             .get("tokenizer")
             .cloned()
             .unwrap_or_default();
-        // Only attempt the real model if the config points at real files.
-        let real_ready = !gguf.is_empty()
-            && !tokenizer.is_empty()
-            && self.root.join(&gguf).exists()
-            && self.root.join(&tokenizer).exists();
-        if real_ready {
-            let g = self.root.join(&gguf).to_string_lossy().to_string();
-            let t = self.root.join(&tokenizer).to_string_lossy().to_string();
-            if let Some(out) = self.real.generate(&g, &t, prompt, max_tokens) {
-                return out;
+        let bundle_requested = self.config.values.contains_key("models.bundle");
+        let real_requested = bundle_requested
+            || self.config.values.contains_key("models.generate")
+            || self.config.values.contains_key("models.tokenizer");
+        if real_requested {
+            if !bundle_requested && (gguf.is_empty() || tokenizer.is_empty()) {
+                return Err("ModelConfigError: explicit real model requires both generate and tokenizer artifacts".into());
             }
+            #[cfg(feature = "real-model")]
+            {
+                if bundle_requested {
+                    let manifest = self.config.model_bundle.clone().ok_or_else(|| {
+                        "ModelConfigError: validated model bundle path is unavailable".to_string()
+                    })?;
+                    let identity = self.config.model_bundle_identity.clone().ok_or_else(|| {
+                        "ModelConfigError: validated model bundle identity is unavailable"
+                            .to_string()
+                    })?;
+                    return self
+                        .real
+                        .generate_bundle(&self.root, &manifest, &identity, prompt, max_tokens)?
+                        .ok_or_else(|| {
+                            "ModelUnavailable: configured real-model backend is unavailable".into()
+                        });
+                }
+                let (gguf, tokenizer) =
+                    self.config.legacy_model_paths.clone().ok_or_else(|| {
+                        "ModelConfigError: validated legacy model paths are unavailable".to_string()
+                    })?;
+                return self
+                    .real
+                    .generate_legacy_paths(&self.root, &gguf, &tokenizer, prompt, max_tokens)?
+                    .ok_or_else(|| {
+                        "ModelUnavailable: configured real-model backend is unavailable".into()
+                    });
+            }
+            #[cfg(not(feature = "real-model"))]
+            return Err("ModelUnavailable: configured real-model backend is unavailable".into());
         }
-        mock()
+        if self.config.deterministic {
+            Ok(mock())
+        } else {
+            Err(Self::NO_GENERATION_BACKEND.into())
+        }
     }
 
     /// Streaming generation seam (§5.25): like `agent_generate`, but `on_token`
     /// receives each decoded piece live so callers can show partial output. The
-    /// real model streams token-by-token; the mock fallback streams word-by-word
-    /// so behaviour is demonstrable + deterministic without a model.
+    /// real model streams token-by-token; under an explicit `[engine]
+    /// deterministic` run the deterministic engine streams word-by-word so
+    /// behaviour is demonstrable. With neither configured, generation fails loud.
     pub(crate) fn agent_generate_stream(
         &mut self,
         prompt: &str,
         max_tokens: usize,
         mock: impl FnOnce() -> String,
         mut on_token: impl FnMut(&str),
-    ) -> String {
+    ) -> Result<String, String> {
+        let provider = self.provider_text(
+            "generate",
+            vec![Value::str(prompt), Value::Int(max_tokens as i64)],
+        );
+        match provider {
+            Ok(Some(text)) => {
+                on_token(&text);
+                self.record_model_usage(prompt, &text);
+                self.record_generation_decision("stream", "ok", prompt, &text, "", max_tokens);
+                return Ok(text);
+            }
+            Ok(None) => {}
+            Err(error) => {
+                self.record_model_usage(prompt, "");
+                self.record_generation_decision("stream", "error", prompt, "", &error, max_tokens);
+                return Err(error);
+            }
+        }
         let gguf = self
             .config
             .models
@@ -1417,53 +1722,116 @@ impl Interp {
             .get("tokenizer")
             .cloned()
             .unwrap_or_default();
-        let real_ready = !gguf.is_empty()
-            && !tokenizer.is_empty()
-            && self.root.join(&gguf).exists()
-            && self.root.join(&tokenizer).exists();
-        if real_ready {
-            let g = self.root.join(&gguf).to_string_lossy().to_string();
-            let t = self.root.join(&tokenizer).to_string_lossy().to_string();
-            if let Some(out) = self
-                .real
-                .generate_stream(&g, &t, prompt, max_tokens, &mut on_token)
-            {
-                return out;
+        let bundle_requested = self.config.values.contains_key("models.bundle");
+        let real_requested = bundle_requested
+            || self.config.values.contains_key("models.generate")
+            || self.config.values.contains_key("models.tokenizer");
+        if real_requested {
+            if !bundle_requested && (gguf.is_empty() || tokenizer.is_empty()) {
+                return Err("ModelConfigError: explicit real model requires both generate and tokenizer artifacts".into());
             }
+            #[cfg(feature = "real-model")]
+            let generated = {
+                if bundle_requested {
+                    let manifest = self.config.model_bundle.clone().ok_or_else(|| {
+                        "ModelConfigError: validated model bundle path is unavailable".to_string()
+                    })?;
+                    let identity = self.config.model_bundle_identity.clone().ok_or_else(|| {
+                        "ModelConfigError: validated model bundle identity is unavailable"
+                            .to_string()
+                    })?;
+                    self.real.generate_bundle_stream(
+                        &self.root,
+                        &manifest,
+                        &identity,
+                        prompt,
+                        max_tokens,
+                        &mut on_token,
+                    )
+                } else {
+                    let (gguf, tokenizer) =
+                        self.config.legacy_model_paths.clone().ok_or_else(|| {
+                            "ModelConfigError: validated legacy model paths are unavailable"
+                                .to_string()
+                        })?;
+                    self.real.generate_legacy_paths_stream(
+                        &self.root,
+                        &gguf,
+                        &tokenizer,
+                        prompt,
+                        max_tokens,
+                        &mut on_token,
+                    )
+                }
+            };
+            #[cfg(not(feature = "real-model"))]
+            let generated: Result<Option<String>, String> =
+                Err("ModelUnavailable: configured real-model backend is unavailable".into());
+            let out = match generated {
+                Ok(Some(out)) => out,
+                Ok(None) => {
+                    return Err(
+                        "ModelUnavailable: configured real-model backend is unavailable".into(),
+                    );
+                }
+                Err(error) => {
+                    self.record_model_usage(prompt, "");
+                    self.record_generation_decision(
+                        "stream", "error", prompt, "", &error, max_tokens,
+                    );
+                    return Err(error);
+                }
+            };
+            self.record_model_usage(prompt, &out);
+            self.record_generation_decision("stream", "ok", prompt, &out, "", max_tokens);
+            return Ok(out);
         }
-        // Mock path: split the deterministic output into whitespace-preserving
-        // word chunks and emit them one at a time.
+        if !self.config.deterministic {
+            return Err(Self::NO_GENERATION_BACKEND.into());
+        }
+        // Deterministic path (explicit `[engine] deterministic`): split the
+        // deterministic output into whitespace-preserving word chunks.
         let full = mock();
         for (i, word) in full.split_inclusive(' ').enumerate() {
             let _ = i;
             on_token(word);
         }
-        full
+        self.record_model_usage(prompt, &full);
+        self.record_generation_decision("stream", "ok", prompt, &full, "", max_tokens);
+        Ok(full)
     }
 
     /// The embedding seam (§5.43): embed text with the configured model. If
     /// `[models] embed` is a real model id (contains `/`, e.g. an HF repo) and
     /// the `real-model` feature is linked, use the real candle embedder; else the
     /// deterministic built-in hash embedder. Every embed path routes here.
-    pub(crate) fn embed_seam(&mut self, text: &str) -> Vec<f64> {
+    pub(crate) fn embed_seam(&mut self, text: &str) -> Result<Vec<f64>, String> {
         // A user-registered Sema provider wins (§5.52).
-        if let Some(v) = self.provider_embed(text) {
-            return v;
+        if let Some(v) = self.provider_embed(text)? {
+            return Ok(v);
         }
         let id = self.config.models.get("embed").cloned().unwrap_or_default();
-        if id.contains('/') {
-            if let Some(v) = self.real.embed(&id, text) {
-                return v;
+        if self.config.values.contains_key("models.embed") {
+            if id == "builtin-hash-embed" {
+                return Ok(self.engine.embed(text));
             }
+            return self
+                .real
+                .embed(&id, text)?
+                .ok_or_else(|| "ModelUnavailable: configured embed backend is unavailable".into());
         }
-        self.engine.embed(text)
+        Ok(self.engine.embed(text))
     }
 
     /// The vision seam (§5.43): caption an image natively with candle BLIP when
     /// `[models] vision` is configured (an HF repo id) + the real-model feature.
-    pub(crate) fn caption_seam(&mut self, image_path: &str) -> Option<String> {
-        if let Some(t) = self.provider_text("caption", vec![Value::str(image_path)]) {
-            return Some(t);
+    pub(crate) fn caption_seam(
+        &mut self,
+        provider_path: &str,
+        native_path: &str,
+    ) -> Result<Option<String>, String> {
+        if let Some(t) = self.provider_text("caption", vec![Value::str(provider_path)])? {
+            return Ok(Some(t));
         }
         let id = self
             .config
@@ -1471,57 +1839,83 @@ impl Interp {
             .get("vision")
             .cloned()
             .unwrap_or_default();
-        if id.contains('/') {
-            let p = self.root.join(image_path).to_string_lossy().to_string();
-            return self.real.caption(&id, &p);
+        if self.config.values.contains_key("models.vision") {
+            return self
+                .real
+                .caption(&id, native_path)?
+                .map(Some)
+                .ok_or_else(|| {
+                    "ModelUnavailable: configured vision backend is unavailable".into()
+                });
         }
-        None
+        Ok(None)
     }
 
     /// The OCR seam (§5.43): recognize text in an image natively with candle
     /// TrOCR when `[models] ocr` is an HF repo id + the real-model feature.
-    pub(crate) fn ocr_seam(&mut self, image_path: &str) -> Option<String> {
-        if let Some(t) = self.provider_text("ocr", vec![Value::str(image_path)]) {
-            return Some(t);
+    pub(crate) fn ocr_seam(
+        &mut self,
+        provider_path: &str,
+        native_path: &str,
+    ) -> Result<Option<String>, String> {
+        if let Some(t) = self.provider_text("ocr", vec![Value::str(provider_path)])? {
+            return Ok(Some(t));
         }
         let id = self.config.models.get("ocr").cloned().unwrap_or_default();
-        if id.contains('/') {
-            let p = self.root.join(image_path).to_string_lossy().to_string();
-            return self.real.ocr(&id, &p);
+        if self.config.values.contains_key("models.ocr") {
+            return self
+                .real
+                .ocr(&id, native_path)?
+                .map(Some)
+                .ok_or_else(|| "ModelUnavailable: configured OCR backend is unavailable".into());
         }
-        None
+        Ok(None)
     }
 
     /// The VQA seam (§5.43): answer a question about an image natively with candle
     /// moondream when `[models] vqa` is an HF repo id + the real-model feature.
-    pub(crate) fn vqa_seam(&mut self, image_path: &str, question: &str) -> Option<String> {
+    pub(crate) fn vqa_seam(
+        &mut self,
+        provider_path: &str,
+        native_path: &str,
+        question: &str,
+    ) -> Result<Option<String>, String> {
         if let Some(t) =
-            self.provider_text("vqa", vec![Value::str(image_path), Value::str(question)])
+            self.provider_text("vqa", vec![Value::str(provider_path), Value::str(question)])?
         {
-            return Some(t);
+            return Ok(Some(t));
         }
         let id = self.config.models.get("vqa").cloned().unwrap_or_default();
-        if id.contains('/') {
-            let p = self.root.join(image_path).to_string_lossy().to_string();
-            return self.real.vqa(&id, &p, question);
+        if self.config.values.contains_key("models.vqa") {
+            return self
+                .real
+                .vqa(&id, native_path, question)?
+                .map(Some)
+                .ok_or_else(|| "ModelUnavailable: configured VQA backend is unavailable".into());
         }
-        None
+        Ok(None)
     }
 
     /// The STT seam (§5.43): transcribe a WAV natively with candle Whisper when
     /// `[models] stt` is configured (an HF repo id) + the real-model feature.
     /// Returns None otherwise (caller can use the SDK's Python path).
-    pub(crate) fn transcribe_seam(&mut self, wav_path: &str) -> Option<String> {
-        if let Some(t) = self.provider_text("transcribe", vec![Value::str(wav_path)]) {
-            return Some(t);
+    pub(crate) fn transcribe_seam(
+        &mut self,
+        provider_path: &str,
+        native_path: &str,
+    ) -> Result<Option<String>, String> {
+        if let Some(t) = self.provider_text("transcribe", vec![Value::str(provider_path)])? {
+            return Ok(Some(t));
         }
         let id = self.config.models.get("stt").cloned().unwrap_or_default();
-        if id.contains('/') || id.contains("whisper") {
-            let abs = self.root.join(wav_path);
-            let p = abs.to_string_lossy().to_string();
-            return self.real.transcribe(&id, &p);
+        if self.config.values.contains_key("models.stt") {
+            return self
+                .real
+                .transcribe(&id, native_path)?
+                .map(Some)
+                .ok_or_else(|| "ModelUnavailable: configured STT backend is unavailable".into());
         }
-        None
+        Ok(None)
     }
 
     /// Streaming STT seam (§5.25): emit each 30 s window's transcript via
@@ -1529,15 +1923,23 @@ impl Interp {
     /// model is configured.
     pub(crate) fn transcribe_stream_seam(
         &mut self,
-        wav_path: &str,
-        on_segment: impl FnMut(&str),
-    ) -> Option<String> {
-        let id = self.config.models.get("stt").cloned().unwrap_or_default();
-        if id.contains('/') || id.contains("whisper") {
-            let p = self.root.join(wav_path).to_string_lossy().to_string();
-            return self.real.transcribe_stream(&id, &p, on_segment);
+        provider_path: &str,
+        native_path: &str,
+        mut on_segment: impl FnMut(&str),
+    ) -> Result<Option<String>, String> {
+        if let Some(text) = self.provider_text("transcribe", vec![Value::str(provider_path)])? {
+            on_segment(&text);
+            return Ok(Some(text));
         }
-        None
+        let id = self.config.models.get("stt").cloned().unwrap_or_default();
+        if self.config.values.contains_key("models.stt") {
+            return self
+                .real
+                .transcribe_stream(&id, native_path, on_segment)?
+                .map(Some)
+                .ok_or_else(|| "ModelUnavailable: configured STT backend is unavailable".into());
+        }
+        Ok(None)
     }
 
     /// Record a recoverable degradation. It is ALWAYS surfaced — journaled and
@@ -1605,7 +2007,8 @@ impl Interp {
             Value::Tuple(items) => Ok(items.to_vec()),
             Value::Dict(map) => Ok(map.borrow().keys().cloned().collect()),
             Value::Str(s) => Ok(s.chars().map(|c| Value::str(c.to_string())).collect()),
-            Value::Tensor(t) => Ok(t.data.iter().map(|x| Value::Float(*x)).collect()),
+            Value::Tensor(t) => Ok(t.flat_values()),
+            Value::FiniteSet(set) => Ok(set.values().cloned().collect()),
             _ => self.err_at(
                 ctx,
                 span,
@@ -1677,7 +2080,9 @@ impl Interp {
             Value::Tuple(t) => t.len() as i64,
             Value::Dict(m) => m.borrow().len() as i64,
             Value::Str(s) => s.chars().count() as i64,
-            Value::Tensor(t) => t.data.len() as i64,
+            Value::Tensor(t) => t.len() as i64,
+            Value::FiniteSet(set) => set.len() as i64,
+            Value::Embedding(e) => e.len() as i64,
             _ => 0,
         }
     }
@@ -1812,6 +2217,53 @@ impl Interp {
                     )
                 })
             }
+            (Value::Tensor(tensor), Value::Int(i)) => {
+                let length = tensor.shape.first().copied().unwrap_or(0) as i64;
+                let real = if *i < 0 { length + i } else { *i };
+                if real < 0 {
+                    return self.err_at(
+                        ctx,
+                        span,
+                        "IndexError",
+                        &format!("tensor index {i} out of range for axis 0 with size {length}"),
+                    );
+                }
+                match tensor.index_axis0(real as usize) {
+                    Ok(value) => Ok(value),
+                    Err(crate::value::TensorIndexError::OutOfBounds) => self.err_at(
+                        ctx,
+                        span,
+                        "IndexError",
+                        &format!("tensor index {i} out of range for axis 0 with size {length}"),
+                    ),
+                    Err(crate::value::TensorIndexError::ShapeOverflow) => self.err_at(
+                        ctx,
+                        span,
+                        "ResourceLimit",
+                        "tensor first-axis index shape multiplication overflowed",
+                    ),
+                    Err(crate::value::TensorIndexError::ShapeDataMismatch { expected, got }) => {
+                        self.err_at(
+                            ctx,
+                            span,
+                            "ShapeError",
+                            &format!(
+                                "tensor shape requires {expected} elements but storage has {got}"
+                            ),
+                        )
+                    }
+                    Err(crate::value::TensorIndexError::CopyLimit { elements, limit }) => {
+                        self.err_at(
+                            ctx,
+                            span,
+                            "ResourceLimit",
+                            &format!(
+                                "tensor first-axis index would copy {elements} elements, exceeding the {limit}-element limit"
+                            ),
+                        )
+                    }
+                }
+            }
             (Value::Dict(map), key) => {
                 let value = match map.borrow().get_value(key) {
                     Ok(value) => value.cloned(),
@@ -1867,10 +2319,8 @@ impl Interp {
             "filter" => {
                 let mut out = Vec::new();
                 for it in items {
-                    if self
-                        .call_value(ctx, &lam, vec![it.clone()], Vec::new(), span)?
-                        .truthy()
-                    {
+                    let value = self.call_value(ctx, &lam, vec![it.clone()], Vec::new(), span)?;
+                    if self.checked_truth(ctx, span, &value)? {
                         out.push(it);
                     }
                 }
@@ -1878,10 +2328,8 @@ impl Interp {
             }
             "find" => {
                 for it in items {
-                    if self
-                        .call_value(ctx, &lam, vec![it.clone()], Vec::new(), span)?
-                        .truthy()
-                    {
+                    let value = self.call_value(ctx, &lam, vec![it.clone()], Vec::new(), span)?;
+                    if self.checked_truth(ctx, span, &value)? {
                         return Ok(Value::some(it));
                     }
                 }
@@ -1891,9 +2339,8 @@ impl Interp {
                 let mut all_true = true;
                 let mut any_true = false;
                 for it in items {
-                    let hit = self
-                        .call_value(ctx, &lam, vec![it], Vec::new(), span)?
-                        .truthy();
+                    let value = self.call_value(ctx, &lam, vec![it], Vec::new(), span)?;
+                    let hit = self.checked_truth(ctx, span, &value)?;
                     all_true &= hit;
                     any_true |= hit;
                 }
@@ -1929,6 +2376,16 @@ impl Interp {
         cond: Option<&Expr>,
     ) -> ExecResult<Value> {
         let items = self.iter_values(ctx, iter, iter.span)?;
+        if matches!(kind, ComprehensionKind::Set)
+            && items.len() > crate::finite::MAX_FINITE_SET_ELEMENTS
+        {
+            return self.err_at(
+                ctx,
+                iter.span,
+                "ResourceLimit",
+                "set comprehension domain exceeds the 4096-element predicate-evaluation limit",
+            );
+        }
         let scope = Ctx {
             module: ctx.module.clone(),
             env: ctx.env.child(),
@@ -1940,7 +2397,7 @@ impl Interp {
                 continue;
             }
             if let Some(c) = cond {
-                if !self.eval(&scope, c)?.truthy() {
+                if !self.eval_truth(&scope, c)? {
                     continue;
                 }
             }
@@ -1957,18 +2414,17 @@ impl Interp {
                 }
                 _ => {
                     let v = self.eval(&scope, key)?;
-                    if matches!(kind, ComprehensionKind::Set)
-                        && list_out.iter().any(|x: &Value| x.eq_val(&v))
-                    {
-                        continue;
-                    }
                     list_out.push(v);
                 }
             }
         }
         Ok(match kind {
             ComprehensionKind::Dict => Value::Dict(Rc::new(std::cell::RefCell::new(dict_out))),
-            _ => Value::list(list_out),
+            ComprehensionKind::List => Value::list(list_out),
+            ComprehensionKind::Set => match Value::finite_set(list_out) {
+                Ok(value) => value,
+                Err(error) => return self.err_at(ctx, iter.span, error.kind, &error.message),
+            },
         })
     }
 
@@ -1993,8 +2449,9 @@ impl Interp {
             Value::Tuple(items) => Ok(items.to_vec()),
             Value::Dict(map) => Ok(map.borrow().keys().cloned().collect()),
             Value::Str(s) => Ok(s.chars().map(|c| Value::str(c.to_string())).collect()),
-            // A tensor iterates over its (flattened) elements as floats.
-            Value::Tensor(t) => Ok(t.data.iter().map(|x| Value::Float(*x)).collect()),
+            // A tensor iterates over its flattened, dtype-preserving elements.
+            Value::Tensor(t) => Ok(t.flat_values()),
+            Value::FiniteSet(set) => Ok(set.values().cloned().collect()),
             _ => self.err_at(
                 ctx,
                 span,
@@ -2015,7 +2472,7 @@ impl Interp {
             match &stmt.kind {
                 StmtKind::Sem { .. } => {}
                 StmtKind::Ensure(e) | StmtKind::Require(e) => {
-                    if !self.eval(&scope, e)?.truthy() {
+                    if !self.eval_truth(&scope, e)? {
                         return self.err_at(
                             &scope,
                             e.span,
@@ -2039,12 +2496,15 @@ impl Interp {
         Ok(v)
     }
 
-    /// `semantics(...)` / `check semantics(...)`: deterministic mock verdict.
+    /// `semantics(...)` / `check semantics(...)`: resolve a semantic verdict from
+    /// a real judge, an explicit deterministic run, or a loud error — never a
+    /// fabricated pass. A `judge=` clause is honored, not discarded.
     pub fn eval_semantics(
         &mut self,
         ctx: &Ctx,
         args: &CallArgs,
         role: &str,
+        span: Span,
     ) -> ExecResult<(bool, f64)> {
         let mut claim = String::new();
         let mut vals = Vec::new();
@@ -2057,47 +2517,117 @@ impl Interp {
             }
         }
         let mut threshold = 0.75;
+        let mut has_judge = false;
         for (k, v) in &args.kwargs {
             if k == "threshold" {
                 if let Some(t) = self.eval(ctx, v)?.as_f64() {
                     threshold = t;
                 }
             } else {
-                let _ = self.eval(ctx, v)?; // judge=..., alpha=... evaluated for effect
+                if k == "judge" {
+                    has_judge = true;
+                }
+                let _ = self.eval(ctx, v)?; // judge=/alpha= evaluated (validation + effects)
             }
         }
-        let (score, verdict) = self.engine.judge(&claim, &vals, threshold);
-        self.journal.record(
+        let (verdict, score) =
+            self.semantic_verdict(ctx, span, &claim, &vals, threshold, has_judge)?;
+        self.journal.record_at(
             role,
             &[
                 ("claim", claim.chars().take(120).collect()),
                 ("score", format!("{score:.3}")),
                 ("verdict", verdict.to_string()),
             ],
+            &ctx.module,
+            span,
         );
         Ok((verdict, score))
+    }
+
+    /// Resolve a semantic verdict WITHOUT fabricating one (no-silent-mock
+    /// contract). Precedence, fail-closed: an `@provides("judge")` provider, then
+    /// an explicit `[engine] deterministic` run, else a loud typed error. A
+    /// declared `judge=<model>` verifier needs the real-model backend or a
+    /// provider; its verdict is NEVER invented.
+    fn semantic_verdict(
+        &mut self,
+        ctx: &Ctx,
+        span: Span,
+        claim: &str,
+        inputs: &[Value],
+        threshold: f64,
+        has_judge: bool,
+    ) -> ExecResult<(bool, f64)> {
+        let mut provider_args = vec![Value::str(claim)];
+        provider_args.extend(inputs.iter().cloned());
+        let provided = match self.provider_text("judge", provider_args) {
+            Ok(text) => text,
+            Err(error) => return self.model_err_at(ctx, span, &error),
+        };
+        if let Some(text) = provided {
+            let lowered = text.trim().to_lowercase();
+            let score = match lowered.as_str() {
+                "true" | "yes" | "pass" | "supported" => Some(1.0),
+                "false" | "no" | "fail" | "unsupported" => Some(0.0),
+                _ => lowered
+                    .split(|c: char| !c.is_ascii_digit() && c != '.')
+                    .find_map(|piece| piece.parse::<f64>().ok())
+                    .filter(|value| (0.0..=1.0).contains(value)),
+            };
+            let Some(score) = score else {
+                return self.err_at(
+                    ctx,
+                    span,
+                    "JudgeError",
+                    "an @provides(\"judge\") provider must return a 0..1 score or a boolean verdict",
+                );
+            };
+            return Ok((score >= threshold, score));
+        }
+        if self.config.deterministic {
+            let (score, verdict) = self.engine.judge(claim, inputs, threshold);
+            return Ok((verdict, score));
+        }
+        let hint = if has_judge {
+            " — the declared judge=<model> verifier requires the real-model backend or an @provides(\"judge\") provider"
+        } else {
+            ""
+        };
+        self.err_at(
+            ctx,
+            span,
+            "SemanticJudgeUnavailable",
+            &format!(
+                "no semantic judge configured{hint}; register an @provides(\"judge\") provider or set [engine] deterministic = true for an explicit deterministic run"
+            ),
+        )
     }
 
     pub fn run_check(&mut self, ctx: &Ctx, e: &Expr) -> ExecResult<()> {
         // `check` records; it never aborts execution (STATUS design note).
         match &e.kind {
             ExprKind::Semantics(args) => {
-                let (verdict, _) = self.eval_semantics(ctx, args, "check")?;
+                let (verdict, _) = self.eval_semantics(ctx, args, "check", e.span)?;
                 if !verdict {
-                    self.journal.record(
+                    self.journal.record_at(
                         "check.failed",
                         &[("expr", self.span_text(&ctx.module, e.span))],
+                        &ctx.module,
+                        e.span,
                     );
                 }
             }
             _ => {
-                let ok = self.eval(ctx, e)?.truthy();
-                self.journal.record(
+                let ok = self.eval_truth(ctx, e)?;
+                self.journal.record_at(
                     "check",
                     &[
                         ("expr", self.span_text(&ctx.module, e.span)),
                         ("ok", ok.to_string()),
                     ],
+                    &ctx.module,
+                    e.span,
                 );
             }
         }
@@ -2180,21 +2710,56 @@ impl Interp {
             StmtKind::Break => Err(Flow::Break),
             StmtKind::Continue => Err(Flow::Continue),
             StmtKind::If { arms, else_ } => {
-                for (cond, body) in arms {
-                    if self.eval(ctx, cond)?.truthy() {
-                        return self.exec_block(ctx, body);
+                let decision = self.begin_circuit_decision(ctx, stmt.span)?;
+                for (arm_index, (cond, body)) in arms.iter().enumerate() {
+                    match self.eval_truth(ctx, cond) {
+                        Ok(true) => {
+                            self.record_circuit_decision_arm(
+                                ctx, stmt.span, "if", arm_index, decision,
+                            )?;
+                            return self.exec_block(ctx, body);
+                        }
+                        Ok(false) => {}
+                        Err(error) => {
+                            self.record_circuit_decision(ctx, stmt.span, "if.error", decision)?;
+                            return Err(error);
+                        }
                     }
                 }
                 if let Some(body) = else_ {
+                    self.record_circuit_decision(ctx, stmt.span, "if.else", decision)?;
                     return self.exec_block(ctx, body);
                 }
+                self.record_circuit_decision(ctx, stmt.span, "if.none", decision)?;
                 Ok(())
             }
             StmtKind::While { cond, body } => {
-                let mut guard = 0usize;
-                while self.eval(ctx, cond)?.truthy() {
-                    guard += 1;
-                    if guard > 1_000_000 {
+                // Reserve the decision before the first guard evaluation; the
+                // outcome is one terminal disposition plus the real count of
+                // admitted iterations, never one record per iteration.
+                let decision = self.begin_circuit_decision(ctx, stmt.span)?;
+                let mut admitted = 0u64;
+                loop {
+                    match self.eval_truth(ctx, cond) {
+                        Ok(true) => {}
+                        Ok(false) => {
+                            self.record_circuit_loop_decision(
+                                ctx, stmt.span, "while", "exit", admitted, decision,
+                            )?;
+                            return Ok(());
+                        }
+                        Err(error) => {
+                            self.record_circuit_loop_decision(
+                                ctx, stmt.span, "while", "error", admitted, decision,
+                            )?;
+                            return Err(error);
+                        }
+                    }
+                    admitted += 1;
+                    if admitted > 1_000_000 {
+                        self.record_circuit_loop_decision(
+                            ctx, stmt.span, "while", "error", admitted, decision,
+                        )?;
                         return self.err_at(
                             ctx,
                             stmt.span,
@@ -2204,12 +2769,27 @@ impl Interp {
                     }
                     match self.exec_block(ctx, body) {
                         Ok(()) => {}
-                        Err(Flow::Break) => break,
+                        Err(Flow::Break) => {
+                            self.record_circuit_loop_decision(
+                                ctx, stmt.span, "while", "break", admitted, decision,
+                            )?;
+                            return Ok(());
+                        }
                         Err(Flow::Continue) => continue,
-                        Err(other) => return Err(other),
+                        Err(Flow::Error(error)) => {
+                            self.record_circuit_loop_decision(
+                                ctx, stmt.span, "while", "error", admitted, decision,
+                            )?;
+                            return Err(Flow::Error(error));
+                        }
+                        Err(other) => {
+                            self.record_circuit_loop_decision(
+                                ctx, stmt.span, "while", "return", admitted, decision,
+                            )?;
+                            return Err(other);
+                        }
                     }
                 }
-                Ok(())
             }
             StmtKind::LoopUntil {
                 cond,
@@ -2234,7 +2814,7 @@ impl Interp {
                         Err(other) => return Err(other),
                     }
                     i += 1;
-                    if self.eval(ctx, cond)?.truthy() {
+                    if self.eval_truth(ctx, cond)? {
                         break;
                     }
                     if i > 1_000_000 {
@@ -2253,41 +2833,113 @@ impl Interp {
                 iter,
                 body,
             } => {
-                let items = self.iter_values(ctx, iter, iter.span)?;
-                for it in items {
-                    if !self.bind_pattern(ctx, pattern, &it)? {
-                        return self.err_at(
-                            ctx,
-                            pattern.span,
-                            "TypeError",
-                            "irrefutable for-pattern failed to match",
-                        );
+                // Reserve before the iterable (the loop's scrutinee) is
+                // evaluated, mirroring if/match decision reservation.
+                let decision = self.begin_circuit_decision(ctx, stmt.span)?;
+                let items = match self.iter_values(ctx, iter, iter.span) {
+                    Ok(items) => items,
+                    Err(error) => {
+                        self.record_circuit_loop_decision(
+                            ctx, stmt.span, "for", "error", 0, decision,
+                        )?;
+                        return Err(error);
                     }
+                };
+                let mut admitted = 0u64;
+                for it in items {
+                    match self.bind_pattern(ctx, pattern, &it) {
+                        Ok(true) => {}
+                        Ok(false) => {
+                            self.record_circuit_loop_decision(
+                                ctx, stmt.span, "for", "error", admitted, decision,
+                            )?;
+                            return self.err_at(
+                                ctx,
+                                pattern.span,
+                                "TypeError",
+                                "irrefutable for-pattern failed to match",
+                            );
+                        }
+                        Err(error) => {
+                            self.record_circuit_loop_decision(
+                                ctx, stmt.span, "for", "error", admitted, decision,
+                            )?;
+                            return Err(error);
+                        }
+                    }
+                    admitted += 1;
                     match self.exec_block(ctx, body) {
                         Ok(()) => {}
-                        Err(Flow::Break) => break,
+                        Err(Flow::Break) => {
+                            self.record_circuit_loop_decision(
+                                ctx, stmt.span, "for", "break", admitted, decision,
+                            )?;
+                            return Ok(());
+                        }
                         Err(Flow::Continue) => continue,
-                        Err(other) => return Err(other),
+                        Err(Flow::Error(error)) => {
+                            self.record_circuit_loop_decision(
+                                ctx, stmt.span, "for", "error", admitted, decision,
+                            )?;
+                            return Err(Flow::Error(error));
+                        }
+                        Err(other) => {
+                            self.record_circuit_loop_decision(
+                                ctx, stmt.span, "for", "return", admitted, decision,
+                            )?;
+                            return Err(other);
+                        }
                     }
                 }
+                self.record_circuit_loop_decision(
+                    ctx, stmt.span, "for", "exit", admitted, decision,
+                )?;
                 Ok(())
             }
             StmtKind::Match { scrutinee, arms } => {
-                let v = self.eval(ctx, scrutinee)?;
-                for arm in arms {
+                let decision = self.begin_circuit_decision(ctx, stmt.span)?;
+                let v = match self.eval(ctx, scrutinee) {
+                    Ok(value) => value,
+                    Err(error) => {
+                        self.record_circuit_decision(ctx, stmt.span, "match.error", decision)?;
+                        return Err(error);
+                    }
+                };
+                for (arm_index, arm) in arms.iter().enumerate() {
                     let scope = Ctx {
                         module: ctx.module.clone(),
                         env: ctx.env.child(),
                     };
-                    if self.bind_pattern(&scope, &arm.pattern, &v)? {
+                    let matched = match self.bind_pattern(&scope, &arm.pattern, &v) {
+                        Ok(matched) => matched,
+                        Err(error) => {
+                            self.record_circuit_decision(ctx, stmt.span, "match.error", decision)?;
+                            return Err(error);
+                        }
+                    };
+                    if matched {
                         if let Some(guard) = &arm.guard {
-                            if !self.eval(&scope, guard)?.truthy() {
-                                continue;
+                            match self.eval_truth(&scope, guard) {
+                                Ok(true) => {}
+                                Ok(false) => continue,
+                                Err(error) => {
+                                    self.record_circuit_decision(
+                                        ctx,
+                                        stmt.span,
+                                        "match.error",
+                                        decision,
+                                    )?;
+                                    return Err(error);
+                                }
                             }
                         }
+                        self.record_circuit_decision_arm(
+                            ctx, stmt.span, "match", arm_index, decision,
+                        )?;
                         return self.exec_block(&scope, &arm.body);
                     }
                 }
+                self.record_circuit_decision(ctx, stmt.span, "match.none", decision)?;
                 Ok(())
             }
             StmtKind::With { head, body } => self.exec_with(ctx, head, body),
@@ -2305,22 +2957,30 @@ impl Interp {
                     return Ok(());
                 }
                 self.contract_depth += 1;
-                let ok = self.eval(ctx, e).map(|v| v.truthy());
+                let ok = self.eval_truth(ctx, e);
                 self.contract_depth -= 1;
-                if !ok? {
-                    return self.err_at(
-                        ctx,
-                        e.span,
-                        "ContractViolation",
-                        &format!("require failed: {}", self.span_text(&ctx.module, e.span)),
-                    );
+                match ok {
+                    Ok(true) => self.record_circuit_require_gate(ctx, e.span, "passed")?,
+                    Ok(false) => {
+                        self.record_circuit_require_gate(ctx, e.span, "failed")?;
+                        return self.err_at(
+                            ctx,
+                            e.span,
+                            "ContractViolation",
+                            &format!("require failed: {}", self.span_text(&ctx.module, e.span)),
+                        );
+                    }
+                    Err(error) => {
+                        self.record_circuit_require_gate(ctx, e.span, "error")?;
+                        return Err(error);
+                    }
                 }
                 Ok(())
             }
             StmtKind::Ensure(e) | StmtKind::Invariant(e) => {
                 // Ensures reaching exec_stmt directly (outside call_fn deferral)
                 // are evaluated in place.
-                if !self.eval(ctx, e)?.truthy() {
+                if !self.eval_truth(ctx, e)? {
                     return self.err_at(
                         ctx,
                         e.span,
@@ -2332,7 +2992,11 @@ impl Interp {
             }
             StmtKind::Check(e) => self.run_check(ctx, e),
             StmtKind::Sem { .. } => Ok(()),
-            StmtKind::Breakpoint { .. } => Ok(()),
+            // `breakpoint [when guard]` pauses an attached DAP session (§5.26);
+            // without a debugger it is the documented no-op.
+            StmtKind::Breakpoint { when } => {
+                self.exec_breakpoint_stmt(ctx, when.as_ref(), stmt.span)
+            }
             StmtKind::EquationBlock(items) => self.run_equation_block(ctx, items),
             StmtKind::Field(_) => Ok(()),
             // A nested `def` binds a closure into the current scope (§5.29): it
@@ -2436,6 +3100,7 @@ impl Interp {
                     let base = self.eval(ctx, obj)?;
                     match &base {
                         Value::Struct(s) => {
+                            self.ensure_mutable_struct(ctx, span, s)?;
                             self.ensure_acyclic_mutation(ctx, span, &base, &v)?;
                             s.fields.borrow_mut().insert(name.clone(), v);
                             Ok(())

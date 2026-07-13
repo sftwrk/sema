@@ -7,7 +7,7 @@
 //! snapshot. Two same-seed runs of a deterministic program produce equal
 //! digests; a source or behavior change produces a different one.
 //!
-//! # Replay-stable field contract (`sema.replay-digest/v1`)
+//! # Replay-stable field contract (`sema.replay-digest/v2`)
 //!
 //! Every journal event contributes `seq`, `kind`, and all remaining fields
 //! **except** the volatile set, which is excluded by name:
@@ -26,6 +26,8 @@
 //! Retained fields are folded in **event order**; within one event they are
 //! canonically ordered (`seq`, `kind`, then remaining keys sorted bytewise)
 //! and type-tagged/length-prefixed, so no field concatenation can collide.
+//! Nested dictionary keys reuse the typed-map v2 key codec before sorting and
+//! folding, keeping values such as integer `1` and string `"1"` distinct.
 //! Journal reading reuses the exact validated event model of the debug
 //! service — bounded lines, contiguous sequence, verified SHA-256 chain —
 //! and, when a source snapshot is present, `DebugRun::open` has already
@@ -39,11 +41,9 @@ use sha2::{Digest, Sha256};
 use crate::debug_web::{field, DebugRun, ValidatedEvent};
 use crate::value::Value;
 
-const REPLAY_DIGEST_DOMAIN: &str = "sema.replay-digest/v1";
+const REPLAY_DIGEST_DOMAIN: &str = "sema.replay-digest/v2";
 /// Aligned with the debug service's JSON depth ceiling.
 const MAX_CANONICAL_DEPTH: usize = 64;
-/// Exact volatile field names; see the module contract above.
-const VOLATILE_FIELDS: &[&str] = &["ts", "time", "prev", "hash", "run_id", "duration", "wall_time"];
 
 /// One run's replay evidence digest.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -72,15 +72,19 @@ impl ReplayComparison {
 }
 
 fn volatile_field(name: &str) -> bool {
-    VOLATILE_FIELDS.contains(&name) || name.ends_with("_ms") || name.ends_with("_ns")
+    matches!(
+        name,
+        "ts" | "time" | "prev" | "hash" | "run_id" | "duration" | "wall_time"
+    ) || name.ends_with("_ms")
+        || name.ends_with("_ns")
 }
 
-/// Compute the replay digest of one completed (or published) run directory
+/// Compute the replay digest of one atomically sealed completed run directory
 /// without executing any Sema code. Validates the manifest, the SHA-256
 /// journal chain, and — when pinned — every immutable source byte with
 /// recomputed content IDs; any mismatch is a typed error, never a digest.
 pub fn run_evidence_digest(run_dir: &Path) -> Result<ReplayDigest, String> {
-    let run = DebugRun::open(run_dir)?;
+    let run = DebugRun::open_for_replay(run_dir)?;
     let manifest_text = std::str::from_utf8(run.manifest_bytes())
         .map_err(|_| "run manifest is not valid UTF-8".to_string())?;
     let manifest = crate::json::parse(manifest_text)
@@ -107,14 +111,12 @@ pub fn run_evidence_digest(run_dir: &Path) -> Result<ReplayDigest, String> {
         }
         None => digest.update(b"A"),
     }
-    let event_count = run
-        .scan_events(|event| fold_event(&mut digest, event))
-        .map_err(|error| error.to_string())?;
+    let summary = run.scan_replayable_events(|event, _| fold_event(&mut digest, event))?;
     digest.update(b"C");
-    digest.update(event_count.to_be_bytes());
+    digest.update(summary.events.to_be_bytes());
     Ok(ReplayDigest {
         digest: hex(digest.finalize()),
-        event_count,
+        event_count: summary.events,
         source_set_digest,
     })
 }
@@ -122,6 +124,15 @@ pub fn run_evidence_digest(run_dir: &Path) -> Result<ReplayDigest, String> {
 /// Re-run `project_dir` and compare its fresh run digest against the
 /// baseline recorded in `against`. The baseline is digested first, so a
 /// tampered or truncated baseline fails before any code executes.
+#[cfg(feature = "no-journal")]
+pub fn replay_project_against(
+    _project_dir: &Path,
+    _against: &Path,
+) -> Result<ReplayComparison, String> {
+    Err("JournalUnavailable: replay requires a Sema binary with journaling".into())
+}
+
+#[cfg(not(feature = "no-journal"))]
 pub fn replay_project_against(
     project_dir: &Path,
     against: &Path,
@@ -142,34 +153,21 @@ pub fn replay_project_against(
 }
 
 fn fold_event(digest: &mut Sha256, event: &ValidatedEvent) -> Result<(), String> {
-    let Value::Dict(fields) = &event.parsed else {
-        return Err("journal event is not an object".into());
-    };
     digest.update(b"E");
     digest.update(event.seq.to_be_bytes());
-    let fields = fields.borrow();
-    let mut retained: Vec<(String, Value)> = Vec::with_capacity(fields.len());
-    let mut kind: Option<String> = None;
-    for (key, value) in fields.entries() {
-        let Value::Str(name) = key else {
-            return Err("journal event field names must be strings".into());
-        };
-        if name.as_str() == "kind" {
-            let Value::Str(label) = value else {
-                return Err("journal event kind must be a string".into());
-            };
-            kind = Some(label.to_string());
-            continue;
-        }
-        if name.as_str() == "seq" || volatile_field(name) {
-            continue;
-        }
-        retained.push((name.to_string(), value.clone()));
-    }
-    let kind = kind.ok_or_else(|| "journal event is missing its kind".to_string())?;
+    let kind = match event.fields.get("kind") {
+        Some(Value::Str(kind)) => kind,
+        Some(_) => return Err("journal event kind must be a string".into()),
+        None => return Err("journal event is missing its kind".into()),
+    };
     update_bytes(digest, kind.as_bytes());
-    retained.sort_unstable_by(|(left, _), (right, _)| left.as_bytes().cmp(right.as_bytes()));
-    for (name, value) in &retained {
+    // The bounded event decoder retains JSON's string keys directly in their
+    // bytewise BTreeMap order, so replay folds the one validated model without
+    // constructing or sorting a second runtime dictionary.
+    for (name, value) in &event.fields {
+        if matches!(name.as_str(), "kind" | "seq") || volatile_field(name) {
+            continue;
+        }
         update_bytes(digest, name.as_bytes());
         canonical_value(digest, value, 0)?;
     }
@@ -216,14 +214,11 @@ fn canonical_value(digest: &mut Sha256, value: &Value, depth: usize) -> Result<(
         }
         Value::Dict(entries) => {
             let entries = entries.borrow();
-            let mut sorted: Vec<(String, Value)> = Vec::with_capacity(entries.len());
+            let mut sorted = Vec::with_capacity(entries.len());
             for (key, value) in entries.entries() {
-                let key = match key {
-                    Value::Str(name) => name.to_string(),
-                    other => crate::json::try_to_json(other)
-                        .map_err(|error| format!("journal dictionary key is not encodable: {error}"))?,
-                };
-                sorted.push((key, value.clone()));
+                let key = crate::json::try_to_json_key(key)
+                    .map_err(|error| format!("journal dictionary key is not encodable: {error}"))?;
+                sorted.push((key, value));
             }
             sorted.sort_unstable_by(|(left, _), (right, _)| left.as_bytes().cmp(right.as_bytes()));
             digest.update(b"d");
@@ -235,9 +230,8 @@ fn canonical_value(digest: &mut Sha256, value: &Value, depth: usize) -> Result<(
         }
         other => {
             digest.update(b"j");
-            let encoded = crate::json::try_to_json(other).map_err(|error| {
-                format!("journal value is not replay-encodable: {error}")
-            })?;
+            let encoded = crate::json::try_to_json(other)
+                .map_err(|error| format!("journal value is not replay-encodable: {error}"))?;
             update_bytes(digest, encoded.as_bytes());
         }
     }
@@ -258,4 +252,72 @@ fn hex(digest: impl AsRef<[u8]>) -> String {
         encoded.push(HEX[(byte & 0x0f) as usize] as char);
     }
     encoded
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+    use std::collections::BTreeMap;
+    use std::rc::Rc;
+
+    use super::*;
+    use crate::dict::DictVal;
+
+    fn nested_map_digest(key: Value) -> Vec<u8> {
+        let mut map = DictVal::new();
+        map.try_insert(key, Value::str("value")).unwrap();
+        let value = Value::Dict(Rc::new(RefCell::new(map)));
+        let mut digest = Sha256::new();
+        canonical_value(&mut digest, &value, 0).unwrap();
+        digest.finalize().to_vec()
+    }
+
+    #[test]
+    fn nested_dictionary_key_domains_cannot_collide_in_replay_digest() {
+        assert_ne!(
+            nested_map_digest(Value::str("1")),
+            nested_map_digest(Value::Int(1))
+        );
+        assert_ne!(
+            nested_map_digest(Value::str("true")),
+            nested_map_digest(Value::Bool(true))
+        );
+    }
+
+    fn event_digest(fields: BTreeMap<String, Value>) -> Vec<u8> {
+        let event = ValidatedEvent {
+            seq: 7,
+            chain_hash: [0; 32],
+            fields,
+        };
+        let mut digest = Sha256::new();
+        fold_event(&mut digest, &event).unwrap();
+        digest.finalize().to_vec()
+    }
+
+    #[test]
+    fn top_level_event_map_preserves_replay_projection_semantics() {
+        let base = BTreeMap::from([
+            ("seq".into(), Value::Int(7)),
+            ("kind".into(), Value::str("observation")),
+            ("value".into(), Value::Int(42)),
+            ("ts".into(), Value::Float(1.0)),
+            ("run_id".into(), Value::str("first")),
+        ]);
+        let mut volatile_change = base.clone();
+        volatile_change.insert("ts".into(), Value::Float(9.0));
+        volatile_change.insert("run_id".into(), Value::str("second"));
+        assert_eq!(event_digest(base.clone()), event_digest(volatile_change));
+
+        let mut retained_change = base;
+        retained_change.insert("value".into(), Value::Int(43));
+        assert_ne!(
+            event_digest(retained_change),
+            event_digest(BTreeMap::from([
+                ("seq".into(), Value::Int(7)),
+                ("kind".into(), Value::str("observation")),
+                ("value".into(), Value::Int(42)),
+            ]))
+        );
+    }
 }

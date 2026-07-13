@@ -31,6 +31,14 @@
     "decorators": {
       "patterns": [
         {
+          "comment": "native runtime decorators (§5.52/§5.53): @inject, @provides",
+          "match": "^\\s*(@)(inject|provides)\\b",
+          "captures": {
+            "1": { "name": "punctuation.decorator.sema" },
+            "2": { "name": "keyword.control.decorator.sema" }
+          }
+        },
+        {
           "name": "meta.decorator.sema",
           "match": "^\\s*(@)([A-Za-z_][A-Za-z0-9_.]*)",
           "captures": {
@@ -61,6 +69,7 @@
     "strings": {
       "patterns": [
         {
+          "comment": "sql template, triple-quoted: raw body (no escapes), {param} holes interpolate, embedded SQL",
           "name": "string.quoted.triple.sql.sema",
           "begin": "\\b(sql)(\"\"\")",
           "beginCaptures": {
@@ -71,9 +80,30 @@
           "endCaptures": {
             "0": { "name": "punctuation.definition.string.end.sema" }
           },
-          "patterns": [{ "include": "#string-interpolation" }]
+          "patterns": [
+            { "include": "#string-interpolation" },
+            { "include": "source.sql" }
+          ]
         },
         {
+          "comment": "sql template, triple-quoted: raw body (no escapes), {param} holes interpolate, embedded SQL",
+          "name": "string.quoted.triple.sql.sema",
+          "begin": "\\b(sql)(''')",
+          "beginCaptures": {
+            "1": { "name": "storage.type.string.sql.sema" },
+            "2": { "name": "punctuation.definition.string.begin.sema" }
+          },
+          "end": "'''",
+          "endCaptures": {
+            "0": { "name": "punctuation.definition.string.end.sema" }
+          },
+          "patterns": [
+            { "include": "#string-interpolation" },
+            { "include": "source.sql" }
+          ]
+        },
+        {
+          "comment": "sql template: escapes + {param} holes + embedded SQL",
           "name": "string.quoted.double.sql.sema",
           "begin": "\\b(sql)(\")",
           "beginCaptures": {
@@ -86,10 +116,98 @@
           },
           "patterns": [
             { "include": "#string-interpolation" },
-            { "include": "#string-escapes" }
+            { "include": "#string-escapes" },
+            { "include": "source.sql" }
           ]
         },
         {
+          "comment": "sql template: escapes + {param} holes + embedded SQL",
+          "name": "string.quoted.single.sql.sema",
+          "begin": "\\b(sql)(')",
+          "beginCaptures": {
+            "1": { "name": "storage.type.string.sql.sema" },
+            "2": { "name": "punctuation.definition.string.begin.sema" }
+          },
+          "end": "'",
+          "endCaptures": {
+            "0": { "name": "punctuation.definition.string.end.sema" }
+          },
+          "patterns": [
+            { "include": "#string-interpolation" },
+            { "include": "#string-escapes" },
+            { "include": "source.sql" }
+          ]
+        },
+        {
+          "comment": "raw f-string, triple-quoted: backslashes literal, {expr} still interpolates",
+          "name": "string.quoted.raw.triple.interpolated.sema",
+          "begin": "\\b(rf|fr)(\"\"\")",
+          "beginCaptures": {
+            "1": { "name": "storage.type.string.fstring.sema" },
+            "2": { "name": "punctuation.definition.string.begin.sema" }
+          },
+          "end": "\"\"\"",
+          "endCaptures": {
+            "0": { "name": "punctuation.definition.string.end.sema" }
+          },
+          "patterns": [{ "include": "#string-interpolation" }]
+        },
+        {
+          "comment": "raw f-string, triple-quoted: backslashes literal, {expr} still interpolates",
+          "name": "string.quoted.raw.triple.interpolated.sema",
+          "begin": "\\b(rf|fr)(''')",
+          "beginCaptures": {
+            "1": { "name": "storage.type.string.fstring.sema" },
+            "2": { "name": "punctuation.definition.string.begin.sema" }
+          },
+          "end": "'''",
+          "endCaptures": {
+            "0": { "name": "punctuation.definition.string.end.sema" }
+          },
+          "patterns": [{ "include": "#string-interpolation" }]
+        },
+        {
+          "comment": "raw f-string: backslashes literal (no escape scopes), {expr} still interpolates",
+          "name": "string.quoted.raw.double.interpolated.sema",
+          "begin": "\\b(rf|fr)(\")",
+          "beginCaptures": {
+            "1": { "name": "storage.type.string.fstring.sema" },
+            "2": { "name": "punctuation.definition.string.begin.sema" }
+          },
+          "end": "\"",
+          "endCaptures": {
+            "0": { "name": "punctuation.definition.string.end.sema" }
+          },
+          "patterns": [
+            { "include": "#string-interpolation" },
+            {
+              "comment": "raw body: a backslash keeps a following delimiter literal",
+              "match": "\\\\[\"']"
+            }
+          ]
+        },
+        {
+          "comment": "raw f-string: backslashes literal (no escape scopes), {expr} still interpolates",
+          "name": "string.quoted.raw.single.interpolated.sema",
+          "begin": "\\b(rf|fr)(')",
+          "beginCaptures": {
+            "1": { "name": "storage.type.string.fstring.sema" },
+            "2": { "name": "punctuation.definition.string.begin.sema" }
+          },
+          "end": "'",
+          "endCaptures": {
+            "0": { "name": "punctuation.definition.string.end.sema" }
+          },
+          "patterns": [
+            { "include": "#string-interpolation" },
+            {
+              "comment": "raw body: a backslash keeps a following delimiter literal",
+              "match": "\\\\[\"']"
+            }
+          ]
+        },
+        {
+          "comment": "f-string, triple-quoted: raw body (no escapes), {expr} interpolates",
           "name": "string.quoted.triple.interpolated.sema",
           "begin": "\\b(f)(\"\"\")",
           "beginCaptures": {
@@ -100,10 +218,21 @@
           "endCaptures": {
             "0": { "name": "punctuation.definition.string.end.sema" }
           },
-          "patterns": [
-            { "include": "#string-interpolation" },
-            { "include": "#string-escapes" }
-          ]
+          "patterns": [{ "include": "#string-interpolation" }]
+        },
+        {
+          "comment": "f-string, triple-quoted: raw body (no escapes), {expr} interpolates",
+          "name": "string.quoted.triple.interpolated.sema",
+          "begin": "\\b(f)(''')",
+          "beginCaptures": {
+            "1": { "name": "storage.type.string.fstring.sema" },
+            "2": { "name": "punctuation.definition.string.begin.sema" }
+          },
+          "end": "'''",
+          "endCaptures": {
+            "0": { "name": "punctuation.definition.string.end.sema" }
+          },
+          "patterns": [{ "include": "#string-interpolation" }]
         },
         {
           "name": "string.quoted.double.interpolated.sema",
@@ -122,6 +251,113 @@
           ]
         },
         {
+          "name": "string.quoted.single.interpolated.sema",
+          "begin": "\\b(f)(')",
+          "beginCaptures": {
+            "1": { "name": "storage.type.string.fstring.sema" },
+            "2": { "name": "punctuation.definition.string.begin.sema" }
+          },
+          "end": "'",
+          "endCaptures": {
+            "0": { "name": "punctuation.definition.string.end.sema" }
+          },
+          "patterns": [
+            { "include": "#string-interpolation" },
+            { "include": "#string-escapes" }
+          ]
+        },
+        {
+          "comment": "raw string, triple-quoted: no escape processing at all",
+          "name": "string.quoted.raw.triple.sema",
+          "begin": "\\b(r)(\"\"\")",
+          "beginCaptures": {
+            "1": { "name": "storage.type.string.raw.sema" },
+            "2": { "name": "punctuation.definition.string.begin.sema" }
+          },
+          "end": "\"\"\"",
+          "endCaptures": {
+            "0": { "name": "punctuation.definition.string.end.sema" }
+          }
+        },
+        {
+          "comment": "raw string, triple-quoted: no escape processing at all",
+          "name": "string.quoted.raw.triple.sema",
+          "begin": "\\b(r)(''')",
+          "beginCaptures": {
+            "1": { "name": "storage.type.string.raw.sema" },
+            "2": { "name": "punctuation.definition.string.begin.sema" }
+          },
+          "end": "'''",
+          "endCaptures": {
+            "0": { "name": "punctuation.definition.string.end.sema" }
+          }
+        },
+        {
+          "comment": "raw string: backslashes literal; \\\" keeps the delimiter from terminating",
+          "name": "string.quoted.raw.double.sema",
+          "begin": "\\b(r)(\")",
+          "beginCaptures": {
+            "1": { "name": "storage.type.string.raw.sema" },
+            "2": { "name": "punctuation.definition.string.begin.sema" }
+          },
+          "end": "\"",
+          "endCaptures": {
+            "0": { "name": "punctuation.definition.string.end.sema" }
+          },
+          "patterns": [
+            {
+              "comment": "raw body: a backslash keeps a following delimiter literal",
+              "match": "\\\\[\"']"
+            }
+          ]
+        },
+        {
+          "comment": "raw string: backslashes literal; \\' keeps the delimiter from terminating",
+          "name": "string.quoted.raw.single.sema",
+          "begin": "\\b(r)(')",
+          "beginCaptures": {
+            "1": { "name": "storage.type.string.raw.sema" },
+            "2": { "name": "punctuation.definition.string.begin.sema" }
+          },
+          "end": "'",
+          "endCaptures": {
+            "0": { "name": "punctuation.definition.string.end.sema" }
+          },
+          "patterns": [
+            {
+              "comment": "raw body: a backslash keeps a following delimiter literal",
+              "match": "\\\\[\"']"
+            }
+          ]
+        },
+        {
+          "comment": "regex literal, triple-quoted (raw multi-line pattern)",
+          "name": "string.regexp.sema",
+          "begin": "\\b(re)(\"\"\")",
+          "beginCaptures": {
+            "1": { "name": "storage.type.string.regexp.sema" },
+            "2": { "name": "punctuation.definition.string.begin.sema" }
+          },
+          "end": "\"\"\"",
+          "endCaptures": {
+            "0": { "name": "punctuation.definition.string.end.sema" }
+          }
+        },
+        {
+          "comment": "regex literal, triple-quoted (raw multi-line pattern)",
+          "name": "string.regexp.sema",
+          "begin": "\\b(re)(''')",
+          "beginCaptures": {
+            "1": { "name": "storage.type.string.regexp.sema" },
+            "2": { "name": "punctuation.definition.string.begin.sema" }
+          },
+          "end": "'''",
+          "endCaptures": {
+            "0": { "name": "punctuation.definition.string.end.sema" }
+          }
+        },
+        {
+          "comment": "regex literal: raw body, \\d+ is legal as-is",
           "name": "string.regexp.sema",
           "begin": "\\b(re)(\")",
           "beginCaptures": {
@@ -131,9 +367,35 @@
           "end": "\"",
           "endCaptures": {
             "0": { "name": "punctuation.definition.string.end.sema" }
-          }
+          },
+          "patterns": [
+            {
+              "comment": "raw body: a backslash keeps a following delimiter literal",
+              "match": "\\\\[\"']"
+            }
+          ]
         },
         {
+          "comment": "regex literal: raw body, \\d+ is legal as-is",
+          "name": "string.regexp.sema",
+          "begin": "\\b(re)(')",
+          "beginCaptures": {
+            "1": { "name": "storage.type.string.regexp.sema" },
+            "2": { "name": "punctuation.definition.string.begin.sema" }
+          },
+          "end": "'",
+          "endCaptures": {
+            "0": { "name": "punctuation.definition.string.end.sema" }
+          },
+          "patterns": [
+            {
+              "comment": "raw body: a backslash keeps a following delimiter literal",
+              "match": "\\\\[\"']"
+            }
+          ]
+        },
+        {
+          "comment": "plain triple-quoted string / docstring: raw body, no escape processing",
           "name": "string.quoted.triple.sema",
           "begin": "\"\"\"",
           "beginCaptures": {
@@ -142,8 +404,19 @@
           "end": "\"\"\"",
           "endCaptures": {
             "0": { "name": "punctuation.definition.string.end.sema" }
+          }
+        },
+        {
+          "comment": "plain triple-quoted string / docstring: raw body, no escape processing",
+          "name": "string.quoted.triple.sema",
+          "begin": "'''",
+          "beginCaptures": {
+            "0": { "name": "punctuation.definition.string.begin.sema" }
           },
-          "patterns": [{ "include": "#string-escapes" }]
+          "end": "'''",
+          "endCaptures": {
+            "0": { "name": "punctuation.definition.string.end.sema" }
+          }
         },
         {
           "name": "string.quoted.double.sema",
@@ -156,18 +429,32 @@
             "0": { "name": "punctuation.definition.string.end.sema" }
           },
           "patterns": [{ "include": "#string-escapes" }]
+        },
+        {
+          "name": "string.quoted.single.sema",
+          "begin": "'",
+          "beginCaptures": {
+            "0": { "name": "punctuation.definition.string.begin.sema" }
+          },
+          "end": "'",
+          "endCaptures": {
+            "0": { "name": "punctuation.definition.string.end.sema" }
+          },
+          "patterns": [{ "include": "#string-escapes" }]
         }
       ]
     },
     "string-interpolation": {
       "patterns": [
         {
+          "comment": "literal braces: {{ and }}",
           "name": "constant.character.escape.sema",
           "match": "\\{\\{|\\}\\}"
         },
         {
-          "name": "meta.interpolation.sema",
-          "begin": "\\{",
+          "comment": "interpolation hole: {expr} / {expr:format-spec}",
+          "name": "meta.embedded.expression.sema",
+          "begin": "\\{(?!\\{)",
           "beginCaptures": {
             "0": { "name": "punctuation.section.interpolation.begin.sema" }
           },
@@ -176,7 +463,13 @@
             "0": { "name": "punctuation.section.interpolation.end.sema" }
           },
           "patterns": [
+            {
+              "comment": "format spec tail: {v:>8}",
+              "name": "constant.other.format-spec.sema",
+              "match": ":[^}]*"
+            },
             { "include": "#numbers" },
+            { "include": "#keywords" },
             { "include": "#types" },
             { "include": "#function-calls" },
             { "include": "#operators" },
@@ -188,7 +481,18 @@
     "string-escapes": {
       "patterns": [
         {
+          "comment": "the lexer's accepted escape set (non-raw single-line bodies)",
           "name": "constant.character.escape.sema",
+          "match": "\\\\(n|t|r|\\\\|\"|'|0|a|b|f|v|\\{|\\}|x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8})"
+        },
+        {
+          "comment": "backslash-newline line continuation",
+          "name": "constant.character.escape.continuation.sema",
+          "match": "\\\\$"
+        },
+        {
+          "comment": "any other escape is a lex error",
+          "name": "invalid.illegal.escape.sema",
           "match": "\\\\."
         }
       ]
@@ -258,8 +562,17 @@
           }
         },
         {
+          "comment": "policy attach <Name>",
+          "match": "^\\s*(policy)\\s+(attach)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": { "name": "keyword.declaration.sema" },
+            "2": { "name": "keyword.other.clause.sema" },
+            "3": { "name": "entity.name.type.sema" }
+          }
+        },
+        {
           "comment": "type-introducing declarations (soft keywords in declaration position)",
-          "match": "^\\s*(?:(pub)\\s+)?(struct|enum|event|policy|template|context|protocol|collector|worker|args|config|component|container|service|monitor|subscriber|supervise|impl|trait)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "match": "^\\s*(?:(pub)\\s+)?(struct|enum|agent|circuit|event|policy|template|context|protocol|collector|worker|args|config|component|container|service|monitor|subscriber|supervise|impl|trait)\\s+([A-Za-z_][A-Za-z0-9_]*)",
           "captures": {
             "1": { "name": "storage.modifier.sema" },
             "2": { "name": "keyword.declaration.sema" },
@@ -334,7 +647,7 @@
         },
         {
           "comment": "block-item soft keywords in clause position",
-          "match": "^\\s*(capture|baseline|test|handle|queue|restart|fallback|heal|rollout|lane|workers|batch|merge|on_error|export|strict|source|lifetime|inject|bind|expose|deps|link|checksum|key|state|slot|transition|replace|append|drop|allow|forbid|examples|example|deny|justification|differential|symbol|scope|emit|expect|breakpoint)\\b",
+          "match": "^\\s*(capture|baseline|test|handle|queue|restart|fallback|enter|heal|rollout|lane|workers|batch|merge|on_error|export|strict|source|lifetime|inject|bind|expose|deps|link|checksum|key|state|slot|transition|replace|append|drop|allow|forbid|examples|example|deny|justification|differential|symbol|scope|emit|expect|breakpoint)\\b",
           "captures": {
             "1": { "name": "keyword.other.clause.sema" }
           }
@@ -378,9 +691,19 @@
           "match": "\\b(and|or|not|xor|bitnot)\\b"
         },
         {
+          "comment": "identity operators: `is` / `is not`",
+          "name": "keyword.operator.word.sema",
+          "match": "\\bis(?:\\s+not)?\\b"
+        },
+        {
           "comment": "equation math ASCII spellings (§5.28)",
           "name": "keyword.other.math.sema",
-          "match": "\\b(forall|exists|sum|prod|integral|grad|argmin|argmax|lim|iff|implies|union|intersect|setminus)\\b"
+          "match": "\\b(forall|exists|sum|prod|integral|grad|argmin|argmax|min|max|sup|inf|jacobian|hessian|lim|iff|implies|union|intersection|intersect|set_difference|symmetric_difference|setminus|subset|proper_subset|superset|cartesian_product|power_set|indexed_union|indexed_intersection|indicator)\\b"
+        },
+        {
+          "comment": "optimization constraint tail: `subject to` / `s.t.` (§5.28)",
+          "name": "keyword.other.math.sema",
+          "match": "\\bsubject\\s+to\\b|\\bs\\.t\\.(?=\\s)"
         },
         {
           "comment": "equation symbolic-algebra CAS verbs (§5.31)",
@@ -401,7 +724,7 @@
         },
         {
           "name": "keyword.other.parallel.sema",
-          "match": "\\b(map|filter|find|reduce|ordered|unordered|stable|limit|chunk)\\b(?=\\s|$)"
+          "match": "\\b(map|filter|find|reduce|any|all|ordered|unordered|stable|limit|chunk)\\b(?=\\s|$)"
         },
         {
           "name": "keyword.control.exception.sema",
@@ -478,7 +801,7 @@
         {
           "comment": "equation math operators (§5.28)",
           "name": "keyword.operator.math.sema",
-          "match": ":=|\\.\\.|[¬²×ΔΠΣ⇒⇔∀∂∃∇∈∉∘√∞∧∨∩∪∫∮≠≤≥⊂⊆⊕⊗⊙⋂⋃⟨⟩‖→]"
+          "match": ":=|\\.\\.|[¬²×ΔΠΣ⇒⇔∀∂∃∇∈∉∘√∞∧∨∩∪∖△∫∮≠≤≥⊂⊆⊇⊕⊗⊙⋂⋃⟨⟩‖→]"
         },
         {
           "name": "keyword.operator.pipeline.sema",
@@ -494,7 +817,7 @@
         },
         {
           "name": "keyword.operator.arithmetic.sema",
-          "match": "\\+|-|\\*|/|%"
+          "match": "\\+|-|\\*|//|/|%"
         },
         {
           "name": "keyword.operator.assignment.sema",

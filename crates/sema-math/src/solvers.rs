@@ -15,6 +15,7 @@ use crate::eval::{EvalCtx, R};
 use crate::value::{FuncVal, MathError, MathValue};
 
 const INTEGRAL_TOLERANCE: f64 = 1e-9;
+const INTEGRAL_INITIAL_PANELS: u32 = 64;
 const MAX_INTEGRAL_DEPTH: u32 = 40;
 const MAX_INTEGRAL_EVALUATIONS: u32 = 16_384;
 const OPT_GRADIENT_TOLERANCE: f64 = 1e-9;
@@ -54,28 +55,50 @@ impl EvalCtx {
     ) -> R<MathValue> {
         let a = self.scalar(lo)?;
         let b = self.scalar(hi)?;
-        let fa = self.fx(var, body, a)?;
-        let fb = self.fx(var, body, b)?;
-        let m = 0.5 * (a + b);
-        let fm = self.fx(var, body, m)?;
-        let whole = (b - a) / 6.0 * (fa + 4.0 * fm + fb);
         let mut state = IntegralState {
-            evaluations: 3,
+            evaluations: 0,
             iterations: 0,
         };
-        let estimate = self.simpson(
-            var,
-            body,
-            a,
-            b,
-            fa,
-            fb,
-            fm,
-            whole,
-            INTEGRAL_TOLERANCE,
-            MAX_INTEGRAL_DEPTH,
-            &mut state,
-        )?;
+        let width = (b - a) / f64::from(INTEGRAL_INITIAL_PANELS);
+        let mut seeds = Vec::with_capacity(INTEGRAL_INITIAL_PANELS as usize);
+        for panel in 0..INTEGRAL_INITIAL_PANELS {
+            let left = a + width * f64::from(panel);
+            let right = if panel + 1 == INTEGRAL_INITIAL_PANELS {
+                b
+            } else {
+                left + width
+            };
+            let middle = 0.5 * (left + right);
+            let fl = self.fx(var, body, left)?;
+            let fr = self.fx(var, body, right)?;
+            let fm = self.fx(var, body, middle)?;
+            state.evaluations += 3;
+            let whole = (right - left) / 6.0 * (fl + 4.0 * fm + fr);
+            seeds.push((left, right, fl, fr, fm, whole));
+        }
+        let mut estimate = IntegralEstimate {
+            value: 0.0,
+            error: 0.0,
+            converged: true,
+        };
+        for (left, right, fl, fr, fm, whole) in seeds {
+            let part = self.simpson(
+                var,
+                body,
+                left,
+                right,
+                fl,
+                fr,
+                fm,
+                whole,
+                INTEGRAL_TOLERANCE / f64::from(INTEGRAL_INITIAL_PANELS),
+                MAX_INTEGRAL_DEPTH,
+                &mut state,
+            )?;
+            estimate.value += part.value;
+            estimate.error += part.error;
+            estimate.converged &= part.converged;
+        }
         if !estimate.value.is_finite() {
             return Err(MathError::Diverged {
                 residual: f64::INFINITY,
@@ -794,18 +817,24 @@ fn fix_delta(a: &MathValue, b: &MathValue) -> f64 {
 
 fn math_value_is_finite(value: &MathValue) -> bool {
     match value {
-        MathValue::Int(_) | MathValue::Bool(_) => true,
+        MathValue::Int(_) | MathValue::Bool(_) | MathValue::Truth(_) => true,
         // Exact rationals have no non-finite representation.
         MathValue::Exact(_) => true,
         MathValue::Num(value) => value.is_finite(),
         MathValue::Vector(values) => values.iter().all(|value| value.is_finite()),
         MathValue::Matrix { data, .. } => data.iter().all(|value| value.is_finite()),
+        // Complex components and CSR values are finite by construction.
+        MathValue::ComplexVector(_) | MathValue::ComplexMatrix { .. } => true,
+        MathValue::SparseMatrix(_) => true,
         MathValue::Set(values) | MathValue::List(values) | MathValue::Tuple(values) => {
             values.iter().all(math_value_is_finite)
         }
         MathValue::Approx {
             value, residual, ..
         } => residual.is_finite() && math_value_is_finite(value),
-        MathValue::Sym(_) | MathValue::Proof(_) | MathValue::Func(_) => false,
+        MathValue::Sym(_)
+        | MathValue::Proof(_)
+        | MathValue::Func(_)
+        | MathValue::LinearProgram(_) => false,
     }
 }

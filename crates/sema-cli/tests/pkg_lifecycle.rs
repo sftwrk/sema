@@ -170,7 +170,11 @@ fn full_lifecycle_add_run_upgrade_rollback_remove_stale_import_fails() {
 
     // The stale import now fails LOUD: nonzero exit + typed unresolved import.
     let stale = sema_in(&proj, &["run", "."], &[]);
-    assert_ne!(stale.code, 0, "stale import unexpectedly ran: {}", stale.all);
+    assert_ne!(
+        stale.code, 0,
+        "stale import unexpectedly ran: {}",
+        stale.all
+    );
     assert!(stale.all.contains("run failed"), "{}", stale.all);
     assert!(
         stale.all.contains("unresolved import") && stale.all.contains("greetpkg"),
@@ -244,8 +248,16 @@ fn path_escape_names_fail_closed() {
         );
         write(&src.join("src/mod.sema"), "x = 1\n");
         let run = sema_in(&proj, &["add", src.to_str().unwrap()], &[]);
-        assert_eq!(run.code, 1, "escape name {name:?} was accepted: {}", run.all);
-        assert!(run.all.contains("invalid package name"), "{name:?}: {}", run.all);
+        assert_eq!(
+            run.code, 1,
+            "escape name {name:?} was accepted: {}",
+            run.all
+        );
+        assert!(
+            run.all.contains("invalid package name"),
+            "{name:?}: {}",
+            run.all
+        );
     }
 
     // Fail closed: no escape artifacts anywhere near the project…
@@ -286,7 +298,11 @@ fn oversized_install_is_bounded_and_preserves_previous_version() {
         &["add", v2.to_str().unwrap()],
         &[("SEMA_PKG_MAX_BYTES", "512")],
     );
-    assert_eq!(over.code, 1, "oversized add unexpectedly passed: {}", over.all);
+    assert_eq!(
+        over.code, 1,
+        "oversized add unexpectedly passed: {}",
+        over.all
+    );
     assert!(over.all.contains("install budget"), "{}", over.all);
 
     // The failed upgrade left NO partial state: no stage residue, and v1 is
@@ -330,18 +346,30 @@ fn cyclic_package_imports_added_via_cli_stay_bounded_and_deterministic() {
         "from cyca.a import a_score\ndef main() -> None !{}:\n    print(a_score())\n",
     );
 
-    // Both directions of the cycle install through one `sema add`.
-    let add = sema_in(
+    let batch = sema_in(
         &proj,
         &["add", a.to_str().unwrap(), b.to_str().unwrap()],
         &[],
     );
-    assert_eq!(add.code, 0, "{}", add.all);
+    assert_eq!(batch.code, 1, "{}", batch.all);
+    assert!(batch.all.contains("one transaction at a time"));
+    assert!(!proj.join(".sema/packages/cyca").exists());
+    assert!(!proj.join(".sema/packages/cycb").exists());
+
+    // Native package commits are one atomic package+manifest transaction each.
+    for package in [&a, &b] {
+        let add = sema_in(&proj, &["add", package.to_str().unwrap()], &[]);
+        assert_eq!(add.code, 0, "{}", add.all);
+    }
 
     // The cyclic import graph loads bounded (each module executes once) and
     // deterministically: two runs, identical output, no hang.
     let first = sema_in(&proj, &["run", "."], &[]);
-    assert_eq!(first.code, 0, "cyclic packages failed to run: {}", first.all);
+    assert_eq!(
+        first.code, 0,
+        "cyclic packages failed to run: {}",
+        first.all
+    );
     assert_eq!(first.stdout.trim(), "11", "{}", first.all);
     let second = sema_in(&proj, &["run", "."], &[]);
     assert_eq!(second.code, 0, "{}", second.all);
@@ -383,6 +411,314 @@ fn assert_no_installs(proj: &Path) {
 }
 
 #[cfg(unix)]
+fn mock_uv(root: &Path) -> (PathBuf, PathBuf) {
+    use std::os::unix::fs::PermissionsExt;
+
+    let bin = root.join("mock-bin");
+    let uv = bin.join("uv");
+    let log = root.join("uv.log");
+    write(
+        &uv,
+        r#"#!/bin/sh
+set -eu
+printf 'ARGV' >> "$MOCK_UV_LOG"
+for arg in "$@"; do printf '|%s' "$arg" >> "$MOCK_UV_LOG"; done
+printf '\nENV|UV_NO_CONFIG=%s|UV_DEFAULT_INDEX=%s|UV_INDEX_URL=%s|UV_EXTRA_INDEX_URL=%s|PIP_INDEX_URL=%s|PIP_EXTRA_INDEX_URL=%s|UV_PYTHON_INSTALL_MIRROR=%s|UV_PYTHON=%s|UV_CACHE_DIR=%s|UV_INSECURE_HOST=%s|UV_CONSTRAINT=%s|UV_KEYRING_PROVIDER=%s\n' "${UV_NO_CONFIG-unset}" "${UV_DEFAULT_INDEX-unset}" "${UV_INDEX_URL-unset}" "${UV_EXTRA_INDEX_URL-unset}" "${PIP_INDEX_URL-unset}" "${PIP_EXTRA_INDEX_URL-unset}" "${UV_PYTHON_INSTALL_MIRROR-unset}" "${UV_PYTHON-unset}" "${UV_CACHE_DIR-unset}" "${UV_INSECURE_HOST-unset}" "${UV_CONSTRAINT-unset}" "${UV_KEYRING_PROVIDER-unset}" >> "$MOCK_UV_LOG"
+if [ "$1" = "--version" ]; then
+  printf 'uv %s\n' "${MOCK_UV_VERSION-0.9.17}"
+  exit 0
+fi
+if [ "$2" = "pip" ] && [ "$3" = "compile" ]; then
+  output=''
+  previous=''
+  for arg in "$@"; do
+    if [ "$previous" = "--output-file" ]; then output="$arg"; fi
+    previous="$arg"
+  done
+  eval "input=\${$#}"
+  if [ "${MOCK_UV_LOCK_TAMPER-0}" = "1" ]; then
+    printf 'demo-pkg==1.2.3\n' > "$output"
+  else
+    while IFS= read -r spec; do
+      [ -n "$spec" ] || continue
+      printf '%s \\\n    --hash=sha256:0000000000000000000000000000000000000000000000000000000000000000\n' "$spec"
+    done < "$input" > "$output"
+  fi
+  exit 0
+fi
+if [ "$2" = "python" ] && [ "$3" = "install" ]; then exit 0; fi
+if [ "$2" = "venv" ]; then
+  eval "venv=\${$#}"
+  mkdir -p "$venv/bin"
+  printf '#!/bin/sh\nprintf "Python %s\\n"\n' "${MOCK_PY_VERSION-3.12.12}" > "$venv/bin/python3"
+  chmod +x "$venv/bin/python3"
+  exit 0
+fi
+if [ "$2" = "pip" ] && [ "$3" = "sync" ]; then
+  [ "${MOCK_UV_SYNC_FAIL-0}" = "0" ] || exit 23
+  python=''
+  previous=''
+  for arg in "$@"; do
+    if [ "$previous" = "--python" ]; then python="$arg"; fi
+    previous="$arg"
+  done
+  eval "lock=\${$#}"
+  cp "$lock" "$(dirname "$(dirname "$python")")/installed.lock"
+  exit 0
+fi
+exit 97
+"#,
+    );
+    fs::set_permissions(&uv, fs::Permissions::from_mode(0o700)).unwrap();
+    (bin, log)
+}
+
+#[cfg(unix)]
+#[test]
+fn pypi_add_is_exact_hash_locked_and_failure_atomic() {
+    let root = temp_root("pypi-provenance");
+    let proj = root.join("proj");
+    fs::create_dir_all(&proj).unwrap();
+    write(
+        &proj.join("sema.toml"),
+        "[package]\nname = \"demo\"\nbin = \"keep-package-bin\"\n\n[python]\nmode = \"worker\"\nbin = \"replace-me\"\n\n[tool]\nbin = \"keep-tool-bin\"\n",
+    );
+    let (bin, log) = mock_uv(&root);
+    let path = format!("{}:/usr/bin:/bin", bin.display());
+    let base_env = [
+        ("PATH", path.as_str()),
+        ("MOCK_UV_LOG", log.to_str().unwrap()),
+        ("UV_EXTRA_INDEX_URL", "https://evil.invalid/simple"),
+        ("PIP_INDEX_URL", "https://evil.invalid/simple"),
+        ("UV_PYTHON_INSTALL_MIRROR", "https://evil.invalid/python"),
+        ("UV_PYTHON", "/evil/python"),
+        ("UV_CACHE_DIR", "/evil/cache"),
+        ("UV_INSECURE_HOST", "evil.invalid"),
+        ("UV_CONSTRAINT", "/evil/constraints.txt"),
+        ("UV_KEYRING_PROVIDER", "subprocess"),
+    ];
+
+    for spec in [
+        "demo-pkg",
+        "demo-pkg>=1",
+        "demo-pkg[extra]==1.0.0",
+        "https://evil.invalid/demo.whl",
+        "demo @ https://evil.invalid/demo.whl",
+        "git+https://example.invalid/repo",
+    ] {
+        let run = sema_in(&proj, &["add", spec], &base_env);
+        assert_eq!(run.code, 1, "{spec}: {}", run.all);
+        assert!(run.all.contains("PackageProvenanceError"), "{}", run.all);
+    }
+    assert!(!log.exists(), "invalid specs invoked uv");
+    assert!(!proj.join(".sema/venv").exists());
+
+    let mut uv_drift_env = base_env.to_vec();
+    uv_drift_env.push(("MOCK_UV_VERSION", "0.9.18"));
+    let drift = sema_in(&proj, &["add", "demo-pkg==1.2.3"], &uv_drift_env);
+    assert_eq!(drift.code, 1, "{}", drift.all);
+    assert!(drift.all.contains("required uv 0.9.17"), "{}", drift.all);
+    let calls = fs::read_to_string(&log).unwrap();
+    assert!(calls.contains("ARGV|--version"), "{calls}");
+    assert!(!calls.contains("|pip|compile|"), "{calls}");
+    fs::write(&log, "").unwrap();
+
+    let add = sema_in(&proj, &["add", "demo-pkg==1.2.3"], &base_env);
+    assert_eq!(add.code, 0, "{}", add.all);
+    let locked = fs::read_to_string(proj.join(".sema/packages.lock")).unwrap();
+    assert!(locked.contains("demo-pkg==1.2.3"));
+    assert!(locked.contains("--hash=sha256:"));
+    let metadata = fs::read_to_string(proj.join(".sema/packages.lock.meta")).unwrap();
+    assert!(
+        metadata.contains("schema=1\nuv=0.9.17\nuv_path="),
+        "{metadata}"
+    );
+    assert!(metadata.contains(&format!(
+        "{}\n",
+        fs::canonicalize(bin.join("uv")).unwrap().display()
+    )));
+    assert!(metadata.contains("python=3.12.12\nindex=https://pypi.org/simple\n"));
+    assert_eq!(
+        fs::read_to_string(proj.join(".sema/packages.txt")).unwrap(),
+        "demo-pkg==1.2.3\n"
+    );
+    let installed = fs::read_to_string(proj.join(".sema/venv/installed.lock")).unwrap();
+    assert_eq!(installed, locked);
+    let config = fs::read_to_string(proj.join("sema.toml")).unwrap();
+    assert!(config.contains("[package]\nname = \"demo\"\nbin = \"keep-package-bin\""));
+    assert!(config.contains("[tool]\nbin = \"keep-tool-bin\""));
+    assert!(config.contains("[python]\nmode = \"worker\"\nbin = \""));
+    assert!(!config.contains("replace-me"));
+    let calls = fs::read_to_string(&log).unwrap();
+    assert!(calls.contains("ARGV|--version"), "{calls}");
+    assert!(calls.contains("|pip|compile|--generate-hashes|--only-binary|:all:|--python-version|3.12.12|--default-index|https://pypi.org/simple|--output-file|"), "{calls}");
+    assert!(calls.contains("|python|install|3.12.12"), "{calls}");
+    assert!(calls.contains("|venv|--python|3.12.12|"), "{calls}");
+    assert!(calls.contains("|pip|sync|--python|"), "{calls}");
+    assert!(
+        calls.contains(
+            "|--require-hashes|--only-binary|:all:|--default-index|https://pypi.org/simple|"
+        ),
+        "{calls}"
+    );
+    assert!(calls.contains("ENV|UV_NO_CONFIG=1|UV_DEFAULT_INDEX=https://pypi.org/simple|UV_INDEX_URL=unset|UV_EXTRA_INDEX_URL=unset|PIP_INDEX_URL=unset|PIP_EXTRA_INDEX_URL=unset"), "{calls}");
+    assert!(calls.contains("|UV_PYTHON_INSTALL_MIRROR=unset|UV_PYTHON=unset|UV_CACHE_DIR=unset|UV_INSECURE_HOST=unset|UV_CONSTRAINT=unset|UV_KEYRING_PROVIDER=unset"), "{calls}");
+
+    fs::write(&log, "").unwrap();
+    for name in ["--index-url", "../demo-pkg", "demo-pkg==1.2.3"] {
+        let remove = sema_in(&proj, &["remove", name], &base_env);
+        assert_eq!(remove.code, 1, "{name}: {}", remove.all);
+    }
+    let bad_list = sema_in(&proj, &["list", "--json"], &base_env);
+    assert_eq!(bad_list.code, 2, "{}", bad_list.all);
+    assert!(fs::read_to_string(&log).unwrap().is_empty());
+    assert_eq!(
+        fs::read_to_string(proj.join(".sema/packages.lock")).unwrap(),
+        locked
+    );
+
+    fs::write(&log, "").unwrap();
+    let list = sema_in(&proj, &["list"], &base_env);
+    assert_eq!(list.code, 0, "{}", list.all);
+    assert!(list.stdout.contains("demo-pkg==1.2.3"));
+    assert!(list.stdout.contains("verified lock"));
+    let calls = fs::read_to_string(&log).unwrap();
+    assert!(calls.contains("ARGV|--version"));
+    assert!(!calls.contains("|pip|list|"));
+    let mut list_drift_env = base_env.to_vec();
+    list_drift_env.push(("MOCK_UV_VERSION", "0.9.18"));
+    let list = sema_in(&proj, &["list"], &list_drift_env);
+    assert_eq!(list.code, 1, "{}", list.all);
+    assert!(list.all.contains("required uv 0.9.17"));
+    let (other_bin, other_log) = mock_uv(&root.join("alternate-tool"));
+    let other_path = format!("{}:/usr/bin:/bin", other_bin.display());
+    let path_drift_env = [
+        ("PATH", other_path.as_str()),
+        ("MOCK_UV_LOG", other_log.to_str().unwrap()),
+    ];
+    let list = sema_in(&proj, &["list"], &path_drift_env);
+    assert_eq!(list.code, 1, "{}", list.all);
+    assert!(list.all.contains("metadata drifted"), "{}", list.all);
+
+    fs::write(&log, "").unwrap();
+    let second = sema_in(&proj, &["add", "other-pkg==4.5.6"], &base_env);
+    assert_eq!(second.code, 0, "{}", second.all);
+    let remove = sema_in(&proj, &["remove", "other_pkg"], &base_env);
+    assert_eq!(remove.code, 0, "{}", remove.all);
+    let removed_lock = fs::read_to_string(proj.join(".sema/packages.lock")).unwrap();
+    assert_eq!(removed_lock, locked);
+    assert_eq!(
+        fs::read_to_string(proj.join(".sema/packages.txt")).unwrap(),
+        "demo-pkg==1.2.3\n"
+    );
+    let calls = fs::read_to_string(&log).unwrap();
+    assert!(calls.contains("|pip|compile|"));
+    assert!(calls.contains("|pip|sync|"));
+    assert!(!calls.contains("|uninstall|"));
+
+    let second = sema_in(&proj, &["add", "other-pkg==4.5.6"], &base_env);
+    assert_eq!(second.code, 0, "{}", second.all);
+    let two_lock = fs::read_to_string(proj.join(".sema/packages.lock")).unwrap();
+    let two_manifest = fs::read_to_string(proj.join(".sema/packages.txt")).unwrap();
+    let two_installed = fs::read_to_string(proj.join(".sema/venv/installed.lock")).unwrap();
+    fs::write(&log, "").unwrap();
+    let mut remove_fail_env = base_env.to_vec();
+    remove_fail_env.push(("MOCK_UV_SYNC_FAIL", "1"));
+    let remove = sema_in(&proj, &["remove", "other-pkg"], &remove_fail_env);
+    assert_eq!(remove.code, 1, "{}", remove.all);
+    assert_eq!(
+        fs::read_to_string(proj.join(".sema/packages.lock")).unwrap(),
+        two_lock
+    );
+    assert_eq!(
+        fs::read_to_string(proj.join(".sema/packages.txt")).unwrap(),
+        two_manifest
+    );
+    assert_eq!(
+        fs::read_to_string(proj.join(".sema/venv/installed.lock")).unwrap(),
+        two_installed
+    );
+    let remove = sema_in(&proj, &["remove", "other-pkg"], &base_env);
+    assert_eq!(remove.code, 0, "{}", remove.all);
+
+    let stable_config = fs::read_to_string(proj.join("sema.toml")).unwrap();
+    fs::remove_file(proj.join("sema.toml")).unwrap();
+    fs::create_dir(proj.join("sema.toml")).unwrap();
+    fs::write(&log, "").unwrap();
+    let config_failure = sema_in(&proj, &["add", "other-pkg==4.5.6"], &base_env);
+    assert_eq!(config_failure.code, 1, "{}", config_failure.all);
+    assert!(
+        config_failure.all.contains("read sema.toml"),
+        "{}",
+        config_failure.all
+    );
+    assert!(!fs::read_to_string(&log).unwrap().contains("|pip|compile|"));
+    assert_eq!(
+        fs::read_to_string(proj.join(".sema/packages.lock")).unwrap(),
+        locked
+    );
+    fs::remove_dir(proj.join("sema.toml")).unwrap();
+    fs::write(proj.join("sema.toml"), stable_config).unwrap();
+
+    fs::write(&log, "").unwrap();
+    let mut tamper_env = base_env.to_vec();
+    tamper_env.push(("MOCK_UV_LOCK_TAMPER", "1"));
+    let tamper = sema_in(&proj, &["add", "demo-pkg==2.0.0"], &tamper_env);
+    assert_eq!(tamper.code, 1, "{}", tamper.all);
+    assert!(tamper.all.contains("sha256 hashes"), "{}", tamper.all);
+    let calls = fs::read_to_string(&log).unwrap();
+    assert!(!calls.contains("|python|install|"), "{calls}");
+    assert!(!calls.contains("|pip|sync|"), "{calls}");
+    assert_eq!(
+        fs::read_to_string(proj.join(".sema/packages.lock")).unwrap(),
+        locked
+    );
+
+    fs::write(&log, "").unwrap();
+    let mut drift_env = base_env.to_vec();
+    drift_env.push(("MOCK_PY_VERSION", "3.12.13"));
+    let drift = sema_in(&proj, &["add", "demo-pkg==2.0.0"], &drift_env);
+    assert_eq!(drift.code, 1, "{}", drift.all);
+    assert!(
+        drift.all.contains("required CPython 3.12.12"),
+        "{}",
+        drift.all
+    );
+    assert!(!fs::read_to_string(&log).unwrap().contains("|pip|sync|"));
+
+    fs::write(&log, "").unwrap();
+    let mut fail_env = base_env.to_vec();
+    fail_env.push(("MOCK_UV_SYNC_FAIL", "1"));
+    let failed = sema_in(&proj, &["add", "demo-pkg==2.0.0"], &fail_env);
+    assert_eq!(failed.code, 1, "{}", failed.all);
+    assert_eq!(
+        fs::read_to_string(proj.join(".sema/packages.lock")).unwrap(),
+        locked
+    );
+    assert_eq!(
+        fs::read_to_string(proj.join(".sema/venv/installed.lock")).unwrap(),
+        installed
+    );
+    assert_eq!(
+        fs::read_to_string(proj.join(".sema/packages.txt")).unwrap(),
+        "demo-pkg==1.2.3\n"
+    );
+    let remove = sema_in(&proj, &["remove", "demo-pkg"], &base_env);
+    assert_eq!(remove.code, 0, "{}", remove.all);
+    assert_eq!(
+        fs::read_to_string(proj.join(".sema/packages.lock")).unwrap(),
+        "# sema empty hash lock\n"
+    );
+    assert!(fs::read_to_string(proj.join(".sema/packages.txt"))
+        .unwrap()
+        .trim()
+        .is_empty());
+    let list = sema_in(&proj, &["list"], &base_env);
+    assert_eq!(list.code, 0, "{}", list.all);
+    assert!(list.stdout.contains("declared packages (0)"));
+}
+
+#[cfg(unix)]
 #[test]
 fn symlinked_package_content_is_rejected_at_install() {
     use std::os::unix::fs::symlink;
@@ -404,4 +740,55 @@ fn symlinked_package_content_is_rejected_at_install() {
     assert_eq!(run.code, 1, "symlinked package was accepted: {}", run.all);
     assert!(run.all.contains("symlink"), "{}", run.all);
     assert_no_installs(&proj);
+}
+
+#[cfg(unix)]
+#[test]
+fn package_state_directory_symlinks_cannot_escape_the_project() {
+    use std::os::unix::fs::{symlink, PermissionsExt};
+
+    let root = temp_root("state-symlink");
+    let proj = root.join("proj");
+    let outside = root.join("outside");
+    let source = root.join("safe-source");
+    fs::create_dir_all(&proj).unwrap();
+    write(&outside.join("sentinel.txt"), "outside-stays-unchanged\n");
+    write_pkg(&source, "safe_pkg", "1.0.0", "safe");
+
+    symlink(&outside, proj.join(".sema")).unwrap();
+    let add = sema_in(&proj, &["add", source.to_str().unwrap()], &[]);
+    assert_eq!(add.code, 1, "{}", add.all);
+    assert!(add.all.contains("real private directory"), "{}", add.all);
+    assert!(!outside.join("packages/safe_pkg").exists());
+    assert_eq!(
+        fs::read_to_string(outside.join("sentinel.txt")).unwrap(),
+        "outside-stays-unchanged\n"
+    );
+
+    fs::remove_file(proj.join(".sema")).unwrap();
+    fs::create_dir(proj.join(".sema")).unwrap();
+    fs::set_permissions(proj.join(".sema"), fs::Permissions::from_mode(0o700)).unwrap();
+    symlink(&outside, proj.join(".sema/packages")).unwrap();
+    write(&proj.join(".sema/packages.txt"), "sema:safe_pkg\n");
+    write(&outside.join("safe_pkg/marker"), "must-survive\n");
+    let add = sema_in(&proj, &["add", source.to_str().unwrap()], &[]);
+    assert_eq!(add.code, 1, "{}", add.all);
+    assert!(add.all.contains("real private directory"), "{}", add.all);
+    let remove = sema_in(&proj, &["remove", "safe_pkg"], &[]);
+    assert_eq!(remove.code, 1, "{}", remove.all);
+    let list = sema_in(&proj, &["list"], &[]);
+    assert_eq!(list.code, 1, "{}", list.all);
+    assert_eq!(
+        fs::read_to_string(outside.join("safe_pkg/marker")).unwrap(),
+        "must-survive\n"
+    );
+    assert_eq!(
+        fs::read_to_string(outside.join("sentinel.txt")).unwrap(),
+        "outside-stays-unchanged\n"
+    );
+    fs::remove_file(proj.join(".sema/packages")).unwrap();
+    fs::set_permissions(proj.join(".sema"), fs::Permissions::from_mode(0o755)).unwrap();
+    let add = sema_in(&proj, &["add", source.to_str().unwrap()], &[]);
+    assert_eq!(add.code, 1, "{}", add.all);
+    assert!(add.all.contains("owner-only"), "{}", add.all);
 }

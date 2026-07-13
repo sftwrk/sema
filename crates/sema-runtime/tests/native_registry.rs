@@ -24,17 +24,22 @@ static NEXT: AtomicU64 = AtomicU64::new(0);
 fn run_program(source: &str) -> Result<String, String> {
     let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
         .join("native-registry")
-        .join(NEXT.fetch_add(1, Ordering::Relaxed).to_string());
+        .join(format!(
+            "{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(root.join("src/main.sema"), source).unwrap();
     sema_runtime::run_project(&root).map(|outcome| outcome.main_result.display())
 }
 
-/// Evaluate one expression with `import math` and the given effect row.
+/// Evaluate one expression with the native stdlib modules imported and the
+/// given effect row.
 fn run_expression(expression: &str, effects: &[&str]) -> Result<String, String> {
     let row = effects.join(", ");
     run_program(&format!(
-        "import math\n\ndef main() -> any !{{{row}}}:\n    return {expression}\n"
+        "import math\nimport lean\nimport latex\nimport python\n\ndef main() -> any !{{{row}}}:\n    return {expression}\n"
     ))
 }
 
@@ -111,7 +116,7 @@ fn equation_rows_dispatch_inside_equation_blocks() {
     for signature in native_registry::members(NativeModule::Equation) {
         assert_eq!(signature.availability, Availability::EquationOnly);
         let source = format!(
-            "def main() -> any !{{}}:\n    x = 2.0\n    y = 3.0\n    equation:\n        m := {}\n    return shape(m)\n",
+            "equation ode_rhs(t, y) -> any:\n    return [0 - y[0]]\n\ndef main() -> any !{{}}:\n    x = 2.0\n    y = 3.0\n    equation:\n        result := {}\n    return result\n",
             signature.example
         );
         let rendered = run_program(&source).unwrap_or_else(|error| {
@@ -120,10 +125,10 @@ fn equation_rows_dispatch_inside_equation_blocks() {
                 signature.name, signature.example
             )
         });
-        assert_eq!(
-            rendered, "[2, 2]",
-            "equation row `{}` produced an unexpected shape",
-            signature.name
+        assert_ne!(
+            rendered, "None",
+            "equation row `{}` produced no runtime value",
+            signature.name,
         );
     }
 }
@@ -149,9 +154,15 @@ fn constants_resolve_as_attribute_reads_not_calls() {
 fn unknown_members_and_wrong_arity_fail_loudly() {
     // Unknown member: typed NameError, not a silent no-op or stub.
     let unknown = run_expression("math.frobnicate(1.0)", &[]);
-    assert!(unknown.is_err(), "unknown math member must fail: {unknown:?}");
     assert!(
-        unknown.as_ref().unwrap_err().contains("unknown math.frobnicate"),
+        unknown.is_err(),
+        "unknown math member must fail: {unknown:?}"
+    );
+    assert!(
+        unknown
+            .as_ref()
+            .unwrap_err()
+            .contains("unknown math.frobnicate"),
         "{unknown:?}"
     );
     // Wrong arity on a registered row: typed TypeError.

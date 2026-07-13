@@ -1,0 +1,118 @@
+from finops_ledger.domain import BankLine, Counterparty, Currency, EntryKind, EvidenceRef, LedgerEntry, MatchState, Money, ReconciliationDecision, RiskTier, SuspiciousActivityDraft, amount_delta_abs, high_risk, same_currency
+from finops_ledger.ingest import parse_statement_file
+from finops_ledger.policies import redact_account_number, replace_digits_after_prefix
+from finops_ledger.reconcile import candidate_score, decide_match, exact_amount_match, propose_candidates
+from finops_ledger.reporting import needs_activity_review, sanitize_draft
+from finops_ledger.supervision import run_reconciliation_batch
+
+assure gold
+
+test "money arithmetic preserves currency and signed minor-unit semantics":
+    credit = Money(currency=Currency.usd, minor_units=1250)
+    debit = Money(currency=Currency.usd, minor_units=-300)
+    foreign = Money(currency=Currency.eur, minor_units=1250)
+    ensure same_currency(credit, debit)
+    ensure not same_currency(credit, foreign)
+    total = credit + debit
+    ensure total.currency == Currency.usd
+    ensure total.minor_units == 950
+    difference = credit - debit
+    ensure difference.currency == Currency.usd
+    ensure difference.minor_units == 1550
+    ensure amount_delta_abs(credit, debit) == 1550
+    ensure amount_delta_abs(debit, credit) == 1550
+    ensure amount_delta_abs(credit, credit) == 0
+
+test "risk review predicates cover every declared tier":
+    low = Counterparty(id="low", legal_name="Low Risk", country_code="AT", risk_tier=RiskTier.low)
+    medium = Counterparty(id="medium", legal_name="Medium Risk", country_code="DE", risk_tier=RiskTier.medium)
+    high = Counterparty(id="high", legal_name="High Risk", country_code="GB", risk_tier=RiskTier.high)
+    severe = Counterparty(id="severe", legal_name="Severe Risk", country_code="US", risk_tier=RiskTier.severe)
+    ensure not high_risk(low)
+    ensure not high_risk(medium)
+    ensure high_risk(high)
+    ensure high_risk(severe)
+    ensure not needs_activity_review(ReconciliationDecision(bank_line_id="b-low", ledger_entry_id=None, state=MatchState.reconciled, risk_tier=RiskTier.low, explanation="settled", evidence=[]))
+    ensure not needs_activity_review(ReconciliationDecision(bank_line_id="b-medium", ledger_entry_id=None, state=MatchState.unmatched, risk_tier=RiskTier.medium, explanation="unmatched", evidence=[]))
+    ensure needs_activity_review(ReconciliationDecision(bank_line_id="b-high", ledger_entry_id=None, state=MatchState.candidate, risk_tier=RiskTier.high, explanation="review", evidence=[]))
+    ensure needs_activity_review(ReconciliationDecision(bank_line_id="b-severe", ledger_entry_id=None, state=MatchState.escalated, risk_tier=RiskTier.severe, explanation="escalate", evidence=[]))
+
+test "exact matching requires both currency and amount":
+    party = Counterparty(id="party-1", legal_name="Example GmbH", country_code="AT", risk_tier=RiskTier.low)
+    bank = BankLine(id="bank-1", account_id="acct-1", amount=Money(currency=Currency.eur, minor_units=4200), posted_epoch_s=1700000000, raw_description="TRANSFER EXAMPLE", source_file="statement.csv")
+    wrong_amount = LedgerEntry(id="entry-wrong-amount", kind=EntryKind.payment, counterparty=party, amount=Money(currency=Currency.eur, minor_units=4199), booked_epoch_s=1700000000, memo="transfer example")
+    wrong_currency = LedgerEntry(id="entry-wrong-currency", kind=EntryKind.payment, counterparty=party, amount=Money(currency=Currency.usd, minor_units=4200), booked_epoch_s=1700000000, memo="transfer example")
+    exact = LedgerEntry(id="entry-exact", kind=EntryKind.payment, counterparty=party, amount=Money(currency=Currency.eur, minor_units=4200), booked_epoch_s=1700000001, memo="transfer example")
+    ensure not exact_amount_match(bank, wrong_amount)
+    ensure not exact_amount_match(bank, wrong_currency)
+    ensure exact_amount_match(bank, exact)
+
+test "draft sanitization redacts account digits and preserves audit fields":
+    evidence = EvidenceRef(uri="evidence://bank/line-1", sha256="0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", classification="bank-line")
+    draft = SuspiciousActivityDraft(subject_counterparty_id="party-1", summary="Review Acct 12-345", reasons=["acct=77", "control 81"], recommended_next_steps=["request source statement"], evidence=[evidence])
+    safe = sanitize_draft(draft)
+    ensure safe.subject_counterparty_id == "party-1"
+    ensure safe.summary == "Review Acct **-***"
+    ensure safe.reasons == ["acct=**", "control 81"]
+    ensure safe.recommended_next_steps == ["request source statement"]
+    ensure len(safe.evidence) == 1
+    ensure safe.evidence[0].uri == "evidence://bank/line-1"
+    ensure safe.evidence[0].sha256 == evidence.sha256
+    ensure safe.evidence[0].classification == "bank-line"
+
+test "redaction helper is case-insensitive, line-scoped, and length preserving":
+    source = "before 42 aCcT: 90-1\nafter 73"
+    redacted = replace_digits_after_prefix(source, "ACCT", "#")
+    ensure redacted == "before 42 aCcT: ##-#\nafter 73"
+    ensure len(redacted) == len(source)
+    ensure redact_account_number("") == ""
+
+test "statement ingestion preserves first-row account identity and evidence":
+    parsed = parse_statement_file("inbound/assurance-statement.csv")
+    ensure parsed.account_id == "acct-primary"
+    ensure len(parsed.lines) == 2
+    ensure parsed.evidence.uri == "inbound/assurance-statement.csv"
+    ensure len(parsed.evidence.sha256) == 64
+
+test "candidate scoring preserves amount and timing penalties":
+    party = Counterparty(id="party-score", legal_name="Score GmbH", country_code="AT", risk_tier=RiskTier.low)
+    bank = BankLine(id="bank-score", account_id="acct-primary", amount=Money(currency=Currency.eur, minor_units=1100), posted_epoch_s=1000, raw_description="ACME TRANSFER", source_file="inbound/assurance-statement.csv")
+    exact_time = LedgerEntry(id="entry-score", kind=EntryKind.payment, counterparty=party, amount=Money(currency=Currency.eur, minor_units=1000), booked_epoch_s=1000, memo="ACME TRANSFER")
+    delayed = LedgerEntry(id="entry-delayed", kind=EntryKind.payment, counterparty=party, amount=Money(currency=Currency.eur, minor_units=1000), booked_epoch_s=1001, memo="ACME TRANSFER")
+    exact_score = candidate_score(bank, exact_time)
+    delayed_score = candidate_score(bank, delayed)
+    ensure abs(exact_score - 0.9) < 0.000001
+    ensure delayed_score < exact_score
+    ensure delayed_score > 0.899
+
+test "candidate proposal and decisions cover empty and singleton frontiers":
+    party = Counterparty(id="party-match", legal_name="Match GmbH", country_code="AT", risk_tier=RiskTier.low)
+    bank = BankLine(id="bank-match", account_id="acct-primary", amount=Money(currency=Currency.eur, minor_units=1000), posted_epoch_s=1000, raw_description="MATCH TRANSFER", source_file="inbound/assurance-statement.csv")
+    entry = LedgerEntry(id="entry-match", kind=EntryKind.payment, counterparty=party, amount=Money(currency=Currency.eur, minor_units=1000), booked_epoch_s=1000, memo="MATCH TRANSFER")
+    candidates = propose_candidates(bank, [entry])
+    ensure len(candidates) == 1
+    ensure candidates[0].ledger_entry_id == "entry-match"
+    ensure candidates[0].score > 0.99
+    unmatched = decide_match(bank, [])
+    ensure unmatched.state == MatchState.unmatched
+    ensure unmatched.risk_tier == RiskTier.medium
+    matched = decide_match(bank, [entry])
+    ensure matched.state == MatchState.reconciled
+    ensure matched.risk_tier == RiskTier.low
+    match matched.ledger_entry_id:
+        case Some(entry_id):
+            ensure entry_id == "entry-match"
+        case None:
+            ensure false
+
+test "typed snapshot rejection returns an explicit degraded batch summary":
+    summary = run_reconciliation_batch("inbound/assurance-statement.csv", "state/invalid-ledger.json")
+    ensure summary.statement_lines == 2
+    ensure summary.decisions == 0
+    ensure summary.drafts == 0
+    ensure summary.degraded
+    fallback = run_reconciliation_batch("inbound/missing-statement.csv", "state/invalid-ledger.json")
+    ensure fallback.statement_lines == 0
+    ensure fallback.decisions == 0
+    ensure fallback.drafts == 0
+    ensure fallback.degraded

@@ -115,6 +115,8 @@ pub(crate) enum DictKey {
         variant: String,
         payload: Vec<DictKey>,
     },
+    Truth(crate::finite::TruthValue),
+    FiniteSet(Vec<DictKey>),
 }
 
 impl DictKey {
@@ -122,7 +124,7 @@ impl DictKey {
         Self::from_value_with_cost(value).map(|(key, _)| key)
     }
 
-    fn from_value_with_cost(value: &Value) -> Result<(Self, KeyCost), DictKeyError> {
+    pub(crate) fn from_value_with_cost(value: &Value) -> Result<(Self, KeyCost), DictKeyError> {
         let mut budget = KeyBudget { nodes: 0, bytes: 0 };
         let key = Self::from_value_inner(value, 0, &mut budget)?;
         Ok((
@@ -206,6 +208,18 @@ impl DictKey {
                     payload,
                 })
             }
+            Value::Truth(value) => {
+                if let crate::finite::TruthValue::Unknown(reason) = value {
+                    check_string(reason)?;
+                    budget.add_bytes(reason.len().saturating_mul(2))?;
+                }
+                Ok(Self::Truth(value.clone()))
+            }
+            Value::FiniteSet(value) => value
+                .values()
+                .map(|value| Self::from_value_inner(value, depth + 1, budget))
+                .collect::<Result<_, _>>()
+                .map(Self::FiniteSet),
             other => Err(DictKeyError::Unhashable {
                 type_name: other.type_name(),
             }),
@@ -277,6 +291,19 @@ impl DictKey {
                     value.write_hash(hash);
                 }
             }
+            Self::Truth(crate::finite::TruthValue::False) => hash_feed(hash, &[8, 0]),
+            Self::Truth(crate::finite::TruthValue::Unknown(reason)) => {
+                hash_feed(hash, &[8, 1]);
+                hash_part(hash, reason.as_bytes());
+            }
+            Self::Truth(crate::finite::TruthValue::True) => hash_feed(hash, &[8, 2]),
+            Self::FiniteSet(values) => {
+                hash_feed(hash, &[9]);
+                hash_feed(hash, &(values.len() as u64).to_be_bytes());
+                for value in values {
+                    value.write_hash(hash);
+                }
+            }
         }
     }
 }
@@ -294,6 +321,8 @@ impl DictKey {
             Self::Str(_) => 5,
             Self::Tuple(_) => 6,
             Self::Enum { .. } => 7,
+            Self::Truth(_) => 8,
+            Self::FiniteSet(_) => 9,
         }
     }
 }
@@ -323,6 +352,8 @@ impl Ord for DictKey {
                     right_variant,
                     right_payload,
                 )),
+                (Self::Truth(left), Self::Truth(right)) => left.cmp(right),
+                (Self::FiniteSet(left), Self::FiniteSet(right)) => left.cmp(right),
                 _ => Ordering::Equal,
             })
     }
@@ -402,9 +433,9 @@ impl KeyBudget {
 }
 
 #[derive(Clone, Copy)]
-struct KeyCost {
-    nodes: usize,
-    bytes: usize,
+pub(crate) struct KeyCost {
+    pub(crate) nodes: usize,
+    pub(crate) bytes: usize,
 }
 
 #[derive(Clone)]

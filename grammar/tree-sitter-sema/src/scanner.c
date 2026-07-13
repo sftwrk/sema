@@ -5,9 +5,12 @@
 //     structurally modeled on the approach used by tree-sitter-python's
 //     scanner (zero-width layout tokens, comment-line indent suppression),
 //     re-implemented from scratch for Sema.
-//   * String scanning: "...", f"...", sql"...", re"..." and the triple-quoted
-//     variants. f/sql strings support {expr} interpolation with {{ }} escapes;
-//     re strings are raw (no backslash escapes).
+//   * String scanning: plain, f/rf/fr, r, re and sql prefixed strings over
+//     either quote character ("…" / '…') plus the triple-quoted variants
+//     ("""…""" / '''…'''). f/rf/fr/sql strings support {expr} interpolation
+//     with {{ }} escapes; r/rf/fr/re bodies are raw (backslashes literal; a
+//     backslash still keeps an immediately following delimiter from
+//     terminating, Python's raw rule). Triple bodies are always raw.
 //   * Raw foreign source blocks: `begin <lang> ... end <lang>` inside bridge
 //     declarations. Everything between the header line and the terminator
 //     line is captured as one opaque FOREIGN_TEXT token.
@@ -35,6 +38,7 @@ enum TokenType {
 #define FLAG_TRIPLE 1u
 #define FLAG_INTERP 2u
 #define FLAG_RAW 4u
+#define FLAG_SQUOTE 8u  // delimiter is ' instead of "
 
 typedef struct {
   uint16_t indents[MAX_INDENT_DEPTH];
@@ -53,6 +57,7 @@ static bool scan_string_body(Scanner *scanner, TSLexer *lexer) {
   bool triple = (flags & FLAG_TRIPLE) != 0;
   bool interp = (flags & FLAG_INTERP) != 0;
   bool raw = (flags & FLAG_RAW) != 0;
+  int32_t quote = (flags & FLAG_SQUOTE) != 0 ? '\'' : '"';
   bool has_content = false;
 
   lexer->mark_end(lexer);
@@ -86,12 +91,12 @@ static bool scan_string_body(Scanner *scanner, TSLexer *lexer) {
       lexer->mark_end(lexer);
       continue;
     }
-    if (c == '"') {
+    if (c == quote) {
       if (triple) {
         advance_sema(lexer);
-        if (lexer->lookahead == '"') {
+        if (lexer->lookahead == quote) {
           advance_sema(lexer);
-          if (lexer->lookahead == '"') {
+          if (lexer->lookahead == quote) {
             if (has_content) {  // emit content first; terminator on next call
               lexer->result_symbol = STRING_CONTENT;
               return true;
@@ -118,10 +123,21 @@ static bool scan_string_body(Scanner *scanner, TSLexer *lexer) {
       lexer->result_symbol = STRING_END;
       return true;
     }
-    if (c == '\\' && !raw) {
-      advance_sema(lexer);
-      if (!lexer->eof(lexer)) {
+    if (c == '\\' && !triple) {
+      if (raw) {
+        // Raw rule (mirrors the real lexer): the backslash is literal
+        // content, and it additionally keeps an immediately following
+        // delimiter from terminating the string (both characters kept).
         advance_sema(lexer);
+        if (lexer->lookahead == quote) {
+          advance_sema(lexer);
+        }
+      } else {
+        // Non-raw: skip the escape pair (\n, \t, \", \{, \<newline>, ...).
+        advance_sema(lexer);
+        if (!lexer->eof(lexer)) {
+          advance_sema(lexer);
+        }
       }
       has_content = true;
       lexer->mark_end(lexer);
@@ -273,14 +289,30 @@ static bool scan_sema(Scanner *scanner, TSLexer *lexer, const bool *valid_symbol
     }
   }
 
-  // String start (possibly after leading whitespace skipped above). Prefixes:
-  // f"  sql"  re"  plus plain " — single or triple quotes.
+  // String start (possibly after leading whitespace skipped above). Prefixes
+  // (lowercase, quote immediately adjacent): f  fr  r  rf  re  sql — over
+  // either quote character, single or triple. Anything else (uppercase or
+  // unknown prefixes) is left to the internal lexer as an identifier.
   if (valid_symbols[STRING_START]) {
     uint8_t flags = 0;
     int32_t c = lexer->lookahead;
     if (c == 'f') {
       advance_sema(lexer);
       flags = FLAG_INTERP;
+      if (lexer->lookahead == 'r') {  // fr'…' — raw f-string
+        advance_sema(lexer);
+        flags |= FLAG_RAW;
+      }
+    } else if (c == 'r') {
+      advance_sema(lexer);
+      flags = FLAG_RAW;
+      if (lexer->lookahead == 'e') {  // re'…' — raw regex literal
+        advance_sema(lexer);
+      } else if (lexer->lookahead == 'f') {  // rf'…' — raw f-string
+        advance_sema(lexer);
+        flags |= FLAG_INTERP;
+      }
+      // bare r'…' — raw string
     } else if (c == 's') {
       advance_sema(lexer);
       if (lexer->lookahead != 'q') return false;
@@ -288,23 +320,22 @@ static bool scan_sema(Scanner *scanner, TSLexer *lexer, const bool *valid_symbol
       if (lexer->lookahead != 'l') return false;
       advance_sema(lexer);
       flags = FLAG_INTERP;
-    } else if (c == 'r') {
-      advance_sema(lexer);
-      if (lexer->lookahead != 'e') return false;
-      advance_sema(lexer);
-      flags = FLAG_RAW;
     }
-    if (lexer->lookahead != '"') {
+    int32_t quote = lexer->lookahead;
+    if (quote != '"' && quote != '\'') {
       return false;
+    }
+    if (quote == '\'') {
+      flags |= FLAG_SQUOTE;
     }
     if (scanner->delimiter_count >= MAX_STRING_DEPTH) {
       return false;
     }
     advance_sema(lexer);
     lexer->mark_end(lexer);
-    if (lexer->lookahead == '"') {
+    if (lexer->lookahead == quote) {
       advance_sema(lexer);
-      if (lexer->lookahead == '"') {
+      if (lexer->lookahead == quote) {
         advance_sema(lexer);
         lexer->mark_end(lexer);
         flags |= FLAG_TRIPLE;

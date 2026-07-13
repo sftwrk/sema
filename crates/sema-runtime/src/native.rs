@@ -1,18 +1,15 @@
-//! Extern dispatch: `ported def` bodies and bridge-exposed functions.
+//! Fail-closed extern dispatch for `ported def` and bridge-exposed functions.
 //!
-//! A declarative `bridge` (§5.10) runs its REAL foreign implementation — Python,
-//! TypeScript, or C — via [`crate::interop`] (`call_bridge`), then re-validates
-//! the result with the caller's `ensure`/`check`. Only when a def is *not* a
-//! bridge (a plain `ported def`), or the foreign toolchain is absent in a
-//! non-strict run, do we fall back: a small set of well-known numeric kernels,
-//! else `engine::synthesize_result` (journaled as a boundary crossing, never a
-//! silent no-op).
+//! A declarative `bridge` (§5.10) runs its real foreign implementation via
+//! [`crate::interop`] and re-validates the result at the caller's boundary.
+//! Plain ports without an admitted translation, unsupported bridge modes, and
+//! unavailable bridge adapters fail with typed errors. Foreign results are
+//! never guessed from a function name or synthesized from its contracts.
 
 use std::rc::Rc;
 
 use sema_core::ast::FnDef;
 
-use crate::engine;
 use crate::errors::ExecResult;
 use crate::interp::{Ctx, Interp};
 use crate::value::Value;
@@ -24,86 +21,122 @@ pub fn call_native(
     params: &[Value],
     def: &Rc<FnDef>,
 ) -> ExecResult<Value> {
+    let mut bridge_target = interp.bridge_target_for(&ctx.module, name, def.span);
+    if let Some(target) = bridge_target.as_mut() {
+        if let Err(error) = crate::interop::validate_bridge_call(target, params, def) {
+            return interp.err_at(ctx, def.span, "BridgeArgumentError", &error);
+        }
+        interp.preflight_bridge_call(ctx, target, def.span)?;
+        if target.requires_c_compiler() {
+            let discovery_resource = match target.c_discovery_resource(name, def) {
+                Ok(resource) => resource,
+                Err(error) => {
+                    return interp.err_at(ctx, def.span, "BridgeDefinitionError", &error);
+                }
+            };
+            let discovery_scope = target
+                .effect_scope(name)
+                .expect("C source bridge has a live effect scope");
+            interp.journal.record(
+                "bridge.c.discover",
+                &[("resource", discovery_resource.clone())],
+            );
+            interp.check_effect_op_scoped_resource(
+                ctx,
+                def.span,
+                "ffi.call",
+                &discovery_scope,
+                &discovery_resource,
+            )?;
+            target.compiler = if let Some(compiler) = interp.c_compilers.get(&target.cache_id) {
+                Some(compiler.clone())
+            } else {
+                match crate::cabi::resolve_c_compiler() {
+                    Ok(compiler) => {
+                        interp
+                            .c_compilers
+                            .insert(target.cache_id.clone(), compiler.clone());
+                        Some(compiler)
+                    }
+                    Err(error) => {
+                        return interp.err_at(ctx, def.span, "BridgeCompilerError", &error);
+                    }
+                }
+            };
+        }
+    }
+    let resource = match bridge_target.as_ref() {
+        Some(target) => match target.approval_resource(name, def) {
+            Ok(resource) => Some(resource),
+            Err(error) => return interp.err_at(ctx, def.span, "BridgeDefinitionError", &error),
+        },
+        None => None,
+    };
+    let scope = bridge_target
+        .as_ref()
+        .and_then(|target| target.effect_scope(name));
     interp.journal.record(
         "extern.call",
         &[
             ("fn", name.to_string()),
             ("arity", params.len().to_string()),
+            (
+                "resource",
+                resource.clone().unwrap_or_else(|| format!("ported:{name}")),
+            ),
         ],
     );
-
-    // Real cross-language execution for declarative `bridge` blocks: run the
-    // actual Python / TypeScript / C behind the boundary (§5.10/§5.44). Returns
-    // None when this def is a plain `ported def` or the foreign toolchain is
-    // absent (non-strict) — then we fall back to the kernels / synthesis below.
-    if let Some(res) = interp.call_bridge(ctx, name, params, def) {
-        return res;
+    if let (Some(scope), Some(resource)) = (scope.as_deref(), resource.as_deref()) {
+        interp.check_effect_op_scoped_resource(ctx, def.span, "ffi.call", scope, resource)?;
+    }
+    if let Some(target) = bridge_target.as_ref() {
+        if let Some(res) = interp.call_bridge(ctx, target, name, params, def) {
+            return res;
+        }
     }
 
-    // Deterministic kernels for the few numeric bridge shapes the corpus uses
-    // when no live foreign backend is available.
-    if let Some(v) = builtin_kernel(name, params) {
-        return Ok(v);
+    if let Some(target) = bridge_target {
+        interp.journal.record(
+            "extern.unavailable",
+            &[
+                ("fn", name.to_string()),
+                ("implementation", target.mode.clone()),
+            ],
+        );
+        return interp.err_at(
+            ctx,
+            def.span,
+            "BridgeError",
+            &format!(
+                "bridge {} adapter for {name} is unavailable or unsupported; install and configure its runtime, or use a supported live bridge mode (Sema never synthesizes foreign results)",
+                target.mode
+            ),
+        );
     }
 
-    engine::synthesize_result(interp, ctx, def)
-}
-
-/// Deterministic real implementations for the small set of bridge kernels the
-/// examples exercise numerically.
-fn builtin_kernel(name: &str, params: &[Value]) -> Option<Value> {
-    match name {
-        "cosine_distance" => {
-            let (a, b) = (as_vec(params.get(0)?), as_vec(params.get(1)?));
-            let dot: f64 = a.iter().zip(&b).map(|(x, y)| x * y).sum();
-            let na: f64 = a.iter().map(|x| x * x).sum::<f64>().sqrt();
-            let nb: f64 = b.iter().map(|x| x * x).sum::<f64>().sqrt();
-            let cos = if na > 0.0 && nb > 0.0 {
-                dot / (na * nb)
-            } else {
-                0.0
-            };
-            Some(Value::Float((1.0 - cos).clamp(0.0, 2.0)))
-        }
-        "haversine_km" => {
-            let f = |i: usize| params.get(i).and_then(Value::as_f64).unwrap_or(0.0);
-            let (lat1, lon1, lat2, lon2) = (f(0), f(1), f(2), f(3));
-            let r = 6371.0_f64; // mean Earth radius (km)
-            let (p1, p2) = (lat1.to_radians(), lat2.to_radians());
-            let dphi = (lat2 - lat1).to_radians();
-            let dlmb = (lon2 - lon1).to_radians();
-            let a = (dphi / 2.0).sin().powi(2) + p1.cos() * p2.cos() * (dlmb / 2.0).sin().powi(2);
-            Some(Value::Float(2.0 * r * a.sqrt().asin()))
-        }
-        "normalize_title" => {
-            let raw = params.first().map(|v| v.display()).unwrap_or_default();
-            Some(Value::str(
-                raw.split_whitespace().collect::<Vec<_>>().join(" "),
-            ))
-        }
-        "trapezoid_profile" => {
-            // Minimal nonnegative motion time-profile: [0, cruise, 0].
-            let dist = params.first().and_then(Value::as_f64).unwrap_or(0.0).abs();
-            let vmax = params
-                .get(1)
-                .and_then(Value::as_f64)
-                .unwrap_or(1.0)
-                .abs()
-                .max(1.0);
-            Some(Value::list(vec![
-                Value::Float(0.0),
-                Value::Float(dist / vmax),
-                Value::Float(0.0),
-            ]))
-        }
-        _ => None,
+    if let Some(source) = &def.from {
+        interp.journal.record(
+            "extern.unavailable",
+            &[
+                ("fn", name.to_string()),
+                ("implementation", "ported".to_string()),
+                ("source", source.clone()),
+            ],
+        );
+        return interp.err_at(
+            ctx,
+            def.span,
+            "PortedError",
+            &format!(
+                "ported def {name} from {source:?} has no admitted translation or live adapter; run the deterministic port and differential-verification gate, or replace it with a supported bridge (Sema never synthesizes ported results)"
+            ),
+        );
     }
-}
 
-fn as_vec(v: &Value) -> Vec<f64> {
-    match v {
-        Value::Embedding(e) => (**e).clone(),
-        Value::List(items) => items.borrow().iter().filter_map(|x| x.as_f64()).collect(),
-        _ => Vec::new(),
-    }
+    interp.err_at(
+        ctx,
+        def.span,
+        "NativeDispatchError",
+        &format!("foreign declaration {name} has no implementation identity"),
+    )
 }

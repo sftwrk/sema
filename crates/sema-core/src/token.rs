@@ -123,12 +123,15 @@ pub enum Tok {
     /// the lexer must never be the place where decimal exactness is lost.
     Float(f64, String),
     Str(String),
-    /// f"..." — raw body with escapes resolved except `{`/`}` interpolation,
-    /// which the parser splits and sub-parses.
-    FStr(String),
-    /// sql"..." — raw body, parsed as a typed SQL template downstream.
+    /// f"..." / rf"..." — body with escapes resolved (raw form: untouched)
+    /// except `{`/`}` interpolation, which the parser splits and sub-parses.
+    /// The flag is true for the raw (`rf`/`fr`) form, where backslashes are
+    /// literal and `{{`/`}}` are the only literal-brace spellings.
+    FStr(String, bool),
+    /// sql"..." — escape-resolved body, parsed as a typed SQL template downstream.
     SqlStr(String),
-    /// re"..." — regex pattern literal (match patterns, LANGUAGE §5.13).
+    /// re"..." — raw regex pattern literal (no escape processing, so `\d+`
+    /// reaches the regex engine untouched; match patterns, LANGUAGE §5.13).
     ReStr(String),
     /// Raw foreign source between `begin <lang>` and `end <lang>` lines
     /// inside bridge declarations (INTEROP.md §1.1). Value is (lang, text).

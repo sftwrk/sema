@@ -2,11 +2,24 @@
 # built-in/GGUF engine out of the box; vision/OCR/STT/TTS bind small HF models
 # via the Python bridge once `sema get-models` + the SDK extras are installed.
 
-from sdk_demo.ai import chat, similarity, ask
+from sdk_demo.ai import ask, chat, embed_text, similarity
 
 def weather(city: str) -> str !{}:
     sem "Get the weather for a city"
     return "sunny in " + city
+
+test "SDK text, embedding, similarity, and tool surfaces are deterministic":
+    ensure weather("Berlin") == "sunny in Berlin"
+    first = embed_text("deterministic embedding probe")
+    second = embed_text("deterministic embedding probe")
+    ensure len(first) > 0
+    ensure first == second
+    ensure abs(similarity("same phrase", "same phrase") - 1.0) < 0.000000001
+    ensure abs(similarity("red sunset", "crimson dusk") - similarity("crimson dusk", "red sunset")) < 0.000000001
+    reply = chat("Say hello in one word.")
+    answer = ask("what is the weather in Berlin?", [weather])
+    ensure len(reply) > 0
+    ensure len(answer) > 0
 
 def main() -> None !{model.invoke, model.embed, ffi.call, observe.record}:
     # Text generation via the configured model (mock by default, real GGUF when

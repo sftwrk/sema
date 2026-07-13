@@ -5,7 +5,9 @@ from __future__ import annotations
 
 import argparse
 import copy
+import hashlib
 import json
+import tomllib
 from collections import Counter, defaultdict
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -41,6 +43,73 @@ LAYERS = ("runtime", "vm", "checker", "docs", "lsp", "tests")
 EVIDENCE_FIELDS = LAYERS + ("oracle", "comparator", "benchmark", "platform")
 STATES = {"implemented", "partial", "planned", "missing", "not_applicable"}
 ROW_STATUSES = {"implemented", "partial", "planned"}
+MACHINE_EVIDENCE_SCHEMA = "sema.scientific-machine-evidence/v2"
+MAX_MACHINE_EVIDENCE_BYTES = 256 * 1024
+MAX_MACHINE_REPORT_BYTES = 1024 * 1024
+MACHINE_EVIDENCE_FIELDS = {
+    "schema",
+    "operation_id",
+    "result",
+    "source_sha256",
+    "tree_sha256",
+    "commit_sha",
+    "protocol_sha256",
+    "test_sha256",
+    "platforms",
+}
+MACHINE_PLATFORM_FIELDS = {
+    "archive",
+    "report",
+    "report_sha256",
+    "platform",
+    "runner",
+    "target_triple",
+    "binary_sha256",
+    "result",
+}
+MACHINE_ARCHIVE_FIELDS = {"name", "sha256", "member"}
+MACHINE_REPORT_SCHEMA = "sema.scientific-machine-evidence-report/v2"
+MACHINE_REPORT_FIELDS = {
+    "schema",
+    "operation_id",
+    "result",
+    "commit_sha",
+    "platform",
+    "runner",
+    "target_triple",
+    "binary_sha256",
+    "archive",
+    "python",
+    "cases",
+}
+MACHINE_PYTHON_FIELDS = {"implementation", "version", "machine", "binary_sha256"}
+MACHINE_CASE_FIELDS = {"id", "result", "exit_code", "stdout", "stderr", "elapsed_ms", "error"}
+MACHINE_ERROR_FIELDS = {"kind", "stage", "message", "output"}
+MACHINE_CASE_IDS = (
+    "version",
+    "success.tree",
+    "success.vm",
+    "reject.tensor.tree",
+    "reject.tensor.vm",
+    "reject.matrix.tree",
+    "reject.matrix.vm",
+    "reject.bridge.tree",
+    "reject.bridge.vm",
+)
+MACHINE_PLATFORM_POLICY = {
+    "macos-arm64": ("macos-14", "aarch64-apple-darwin", {"arm64", "aarch64"}),
+    "linux-x86_64": ("ubuntu-22.04", "x86_64-unknown-linux-gnu", {"x86_64", "amd64"}),
+    "windows-x86_64": ("windows-2025", "x86_64-pc-windows-msvc", {"amd64", "x86_64"}),
+}
+MACHINE_SUCCESS_STDOUT = "4\n7\n2\n4\n"
+MACHINE_REJECTIONS = {
+    "tensor": ("TypeError", "modint value must be an exact integer"),
+    "matrix": ("TypeError", "modint value must be an exact integer"),
+    "bridge": (
+        "JsonError",
+        "Python bridge does not understand modint values; convert explicitly to a tagged record or str",
+    ),
+}
 ROOT_FIELDS = {
     "schema_version",
     "scope",
@@ -289,6 +358,7 @@ REQUIRED_CATALOG = {
         "where",
         "map",
         "reduce_sum",
+        "reduce_mean",
         "reduce_product",
         "reduce_min",
         "reduce_max",
@@ -320,6 +390,7 @@ REQUIRED_CATALOG = {
         "eig",
         "eigenvalues",
         "eigenvectors",
+        "eigh",
         "svd",
         "qr",
         "lu",
@@ -641,6 +712,354 @@ def _validate_anchor(anchor_id: str, anchor: Any, root: Path, errors: list[str])
         errors.append(f"anchor {anchor_id}: marker not found in {rel}: {marker!r}")
 
 
+def _lower_hex(value: Any, lengths: set[int]) -> bool:
+    return (
+        isinstance(value, str)
+        and len(value) in lengths
+        and all(character in "0123456789abcdef" for character in value)
+    )
+
+
+def _machine_workspace_version(root: Path, label: str, errors: list[str]) -> str | None:
+    try:
+        document = tomllib.loads((root / "Cargo.toml").read_text(encoding="utf-8"))
+        version = document["workspace"]["package"]["version"]
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError, KeyError, TypeError) as exc:
+        errors.append(f"{label}: cannot read exact workspace package version: {exc}")
+        return None
+    if not isinstance(version, str) or not version:
+        errors.append(f"{label}: workspace package version must be a nonempty string")
+        return None
+    return version
+
+
+def _validate_machine_report(
+    raw: bytes,
+    platform: dict[str, Any],
+    document: dict[str, Any],
+    workspace_root: Path,
+    label: str,
+    errors: list[str],
+) -> None:
+    try:
+        report = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        errors.append(f"{label}: invalid UTF-8 JSON: {exc}")
+        return
+    if not _exact_fields(report, MACHINE_REPORT_FIELDS, label, errors):
+        return
+    if document["operation_id"] != "domain_ops.construct_modular":
+        errors.append(f"{label}: unsupported machine-report operation {document['operation_id']!r}")
+    expected_fields = {
+        "schema": MACHINE_REPORT_SCHEMA,
+        "operation_id": document["operation_id"],
+        "result": "PASS",
+        "commit_sha": document["commit_sha"],
+        "platform": platform["platform"],
+        "runner": platform["runner"],
+        "target_triple": platform["target_triple"],
+        "binary_sha256": platform["binary_sha256"],
+        "archive": platform["archive"],
+    }
+    for field, expected in expected_fields.items():
+        if report[field] != expected:
+            errors.append(f"{label}: {field} does not match bound evidence")
+    python = report["python"]
+    if not _exact_fields(python, MACHINE_PYTHON_FIELDS, f"{label} python", errors):
+        return
+    policy = MACHINE_PLATFORM_POLICY.get(platform["platform"])
+    if policy is None:
+        errors.append(f"{label}: platform has no machine-report policy")
+        return
+    if python["implementation"] != "cpython" or python["version"] != "3.12.12":
+        errors.append(f"{label}: Python identity must be exact CPython 3.12.12")
+    if not isinstance(python["machine"], str) or python["machine"].lower() not in policy[2]:
+        errors.append(f"{label}: Python architecture does not match platform")
+    if not _lower_hex(python["binary_sha256"], {64}):
+        errors.append(f"{label}: Python binary_sha256 must be a lowercase SHA-256")
+    cases = report["cases"]
+    if not isinstance(cases, list) or tuple(
+        case.get("id") if isinstance(case, dict) else None for case in cases
+    ) != MACHINE_CASE_IDS:
+        errors.append(f"{label}: cases are incomplete or reordered")
+        return
+    version = _machine_workspace_version(workspace_root, label, errors)
+    for case in cases:
+        case_label = f"{label} case {case.get('id')}"
+        if not _exact_fields(case, MACHINE_CASE_FIELDS, case_label, errors):
+            continue
+        if (
+            case["result"] != "PASS"
+            or not isinstance(case["exit_code"], int)
+            or isinstance(case["exit_code"], bool)
+            or not isinstance(case["stdout"], str)
+            or not isinstance(case["stderr"], str)
+            or not isinstance(case["elapsed_ms"], int)
+            or isinstance(case["elapsed_ms"], bool)
+            or case["elapsed_ms"] < 0
+        ):
+            errors.append(f"{case_label}: malformed result fields")
+            continue
+        case_id = case["id"]
+        if case_id == "version":
+            passed = (
+                version is not None
+                and case["exit_code"] == 0
+                and case["stdout"] == f"sema {version}\n"
+                and case["stderr"] == ""
+                and case["error"] is None
+            )
+        elif case_id.startswith("success."):
+            passed = (
+                case["exit_code"] == 0
+                and case["stdout"] == MACHINE_SUCCESS_STDOUT
+                and case["stderr"] == ""
+                and case["error"] is None
+            )
+        else:
+            rejection, engine = case_id.split(".")[1:]
+            kind, message = MACHINE_REJECTIONS[rejection]
+            expected_error = {
+                "kind": kind,
+                "stage": f"runtime.{engine}",
+                "message": message,
+                "output": "stderr",
+            }
+            terminal = [
+                line for line in case["stderr"].splitlines() if line.startswith("[sema] run failed: ")
+            ]
+            prefix = f"[sema] run failed: {kind}: {message} [main.sema:"
+            packet = f"**{kind}** — {message} [main.sema:"
+            forbidden = ("panicked at", "stack backtrace", "rust_backtrace", "thread '")
+            passed = (
+                case["exit_code"] == 1
+                and case["stdout"] == ""
+                and isinstance(case["error"], dict)
+                and set(case["error"]) == MACHINE_ERROR_FIELDS
+                and case["error"] == expected_error
+                and len(terminal) == 1
+                and terminal[0].startswith(prefix)
+                and packet in case["stderr"]
+                and not any(marker in case["stderr"].lower() for marker in forbidden)
+            )
+        if not passed:
+            errors.append(f"{case_label}: semantic protocol check failed")
+
+
+def _machine_evidence_identity(
+    anchor_id: str,
+    anchor: dict[str, Any],
+    operation_id: str,
+    required_platforms: list[str],
+    root: Path,
+    errors: list[str],
+    workspace_root: Path | None = None,
+) -> tuple[Any, ...] | None:
+    label = f"{operation_id} machine evidence {anchor_id}"
+    initial_error_count = len(errors)
+    if anchor["operations"] != [operation_id]:
+        errors.append(f"{label}: anchor must bind exclusively to the operation")
+        return None
+    path = root / PurePosixPath(anchor["path"])
+    try:
+        raw_document = path.read_bytes()
+        if len(raw_document) > MAX_MACHINE_EVIDENCE_BYTES:
+            errors.append(f"{label}: artifact exceeds {MAX_MACHINE_EVIDENCE_BYTES} bytes")
+            return None
+        document = json.loads(raw_document.decode("utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        errors.append(f"{label}: invalid machine-evidence JSON: {exc}")
+        return None
+    if not _exact_fields(document, MACHINE_EVIDENCE_FIELDS, label, errors):
+        return None
+    if document["schema"] != MACHINE_EVIDENCE_SCHEMA:
+        errors.append(f"{label}: schema must be {MACHINE_EVIDENCE_SCHEMA!r}")
+    if document["operation_id"] != operation_id:
+        errors.append(f"{label}: stale operation_id {document['operation_id']!r}")
+    if document["result"] != "PASS":
+        errors.append(f"{label}: result must be PASS")
+    for field in ("source_sha256", "tree_sha256", "protocol_sha256", "test_sha256"):
+        if not _lower_hex(document[field], {64}):
+            errors.append(f"{label}: {field} must be a lowercase SHA-256")
+    if not _lower_hex(document["commit_sha"], {40, 64}):
+        errors.append(f"{label}: commit_sha must be a lowercase 40- or 64-digit hash")
+    platforms = document["platforms"]
+    if not isinstance(platforms, list):
+        errors.append(f"{label}: platforms must be an array")
+        return None
+    platform_ids = []
+    if all(
+        isinstance(platform, dict)
+        and isinstance(platform.get("platform"), str)
+        and platform["platform"]
+        for platform in platforms
+    ):
+        platform_ids = [platform["platform"] for platform in platforms]
+    if not platform_ids or Counter(platform_ids) != Counter(required_platforms):
+        errors.append(
+            f"{label}: platforms must contain each required platform exactly once: "
+            f"{required_platforms}"
+        )
+    normalized_platforms = []
+    valid_platforms = True
+    for index, platform in enumerate(platforms):
+        platform_label = f"{label} platform {index}"
+        if not _exact_fields(platform, MACHINE_PLATFORM_FIELDS, platform_label, errors):
+            valid_platforms = False
+            continue
+        platform_name = platform["platform"]
+        if not isinstance(platform_name, str) or not platform_name:
+            errors.append(f"{platform_label}: platform must be a nonempty string")
+            valid_platforms = False
+        policy = MACHINE_PLATFORM_POLICY.get(platform_name) if isinstance(platform_name, str) else None
+        if policy is None:
+            errors.append(f"{platform_label}: platform has no exact release policy")
+            valid_platforms = False
+        if platform["result"] != "PASS":
+            errors.append(f"{platform_label}: result must be PASS")
+            valid_platforms = False
+        if not isinstance(platform["runner"], str) or not platform["runner"]:
+            errors.append(f"{platform_label}: runner must be a nonempty string")
+            valid_platforms = False
+        if not isinstance(platform["target_triple"], str) or not platform["target_triple"]:
+            errors.append(f"{platform_label}: target_triple must be a nonempty string")
+            valid_platforms = False
+        if policy is not None and (platform["runner"], platform["target_triple"]) != policy[:2]:
+            errors.append(f"{platform_label}: runner/target does not match exact release policy")
+            valid_platforms = False
+        if not _lower_hex(platform["binary_sha256"], {64}):
+            errors.append(f"{platform_label}: binary_sha256 must be a lowercase SHA-256")
+            valid_platforms = False
+        archive = platform["archive"]
+        archive_label = f"{platform_label} archive"
+        if not _exact_fields(archive, MACHINE_ARCHIVE_FIELDS, archive_label, errors):
+            valid_platforms = False
+            continue
+        archive_name = archive["name"]
+        if (
+            not isinstance(archive_name, str)
+            or not archive_name
+            or "/" in archive_name
+            or "\\" in archive_name
+            or not archive_name.endswith((".tar.xz", ".tar.gz", ".zip"))
+        ):
+            errors.append(f"{archive_label}: name must be a safe supported archive basename")
+            valid_platforms = False
+        if not _lower_hex(archive["sha256"], {64}):
+            errors.append(f"{archive_label}: sha256 must be a lowercase SHA-256")
+            valid_platforms = False
+        report_name = platform["report"]
+        if (
+            not isinstance(report_name, str)
+            or not report_name
+            or "/" in report_name
+            or "\\" in report_name
+        ):
+            errors.append(f"{platform_label}: report must be a basename-only path")
+            valid_platforms = False
+        elif not _lower_hex(platform["report_sha256"], {64}):
+            errors.append(f"{platform_label}: report_sha256 must be a lowercase SHA-256")
+            valid_platforms = False
+        else:
+            report_path = root / report_name
+            try:
+                report_bytes = report_path.read_bytes()
+            except OSError as exc:
+                errors.append(f"{platform_label}: cannot read bound report: {exc}")
+                valid_platforms = False
+            else:
+                if len(report_bytes) > MAX_MACHINE_REPORT_BYTES:
+                    errors.append(
+                        f"{platform_label}: report exceeds {MAX_MACHINE_REPORT_BYTES} bytes"
+                    )
+                    valid_platforms = False
+                elif hashlib.sha256(report_bytes).hexdigest() != platform["report_sha256"]:
+                    errors.append(f"{platform_label}: report digest mismatch")
+                    valid_platforms = False
+                else:
+                    report_error_count = len(errors)
+                    _validate_machine_report(
+                        report_bytes,
+                        platform,
+                        document,
+                        workspace_root or root,
+                        f"{platform_label} report",
+                        errors,
+                    )
+                    if len(errors) != report_error_count:
+                        valid_platforms = False
+        member = archive["member"]
+        member_parts = member.split("/") if isinstance(member, str) else []
+        expected_binary = "sema.exe" if platform["platform"] == "windows-x86_64" else "sema"
+        if (
+            not member_parts
+            or any(part in {"", ".", ".."} for part in member_parts)
+            or "\\" in member
+            or member_parts[-1] != expected_binary
+        ):
+            errors.append(
+                f"{archive_label}: member must be a safe path ending in {expected_binary!r}"
+            )
+            valid_platforms = False
+        normalized_platforms.append(
+            (
+                platform["platform"],
+                platform["runner"],
+                platform["target_triple"],
+                archive["name"],
+                archive["sha256"],
+                archive["member"],
+                platform["report"],
+                platform["report_sha256"],
+                platform["binary_sha256"],
+                platform["result"],
+            )
+        )
+    if not valid_platforms or len(errors) != initial_error_count:
+        return None
+    return (
+        document["source_sha256"],
+        document["tree_sha256"],
+        document["commit_sha"],
+        document["protocol_sha256"],
+        document["test_sha256"],
+        tuple(sorted(normalized_platforms)),
+    )
+
+
+def _validate_shipping_machine_evidence(
+    data: dict[str, Any],
+    profile: dict[str, Any],
+    operation_id: str,
+    required_platforms: list[str],
+    root: Path,
+    errors: list[str],
+) -> None:
+    benchmark_refs = profile["evidence"]["benchmark"]
+    platform_refs = profile["evidence"]["platform"]
+    for field, refs in (("benchmark", benchmark_refs), ("platform", platform_refs)):
+        if not refs:
+            errors.append(f"{operation_id}: shipping {field} lacks machine evidence")
+        if len(refs) != len(set(refs)):
+            errors.append(f"{operation_id}: shipping {field} machine evidence has duplicate refs")
+    identities = []
+    for anchor_id in dict.fromkeys(benchmark_refs + platform_refs):
+        identity = _machine_evidence_identity(
+            anchor_id,
+            data["anchors"][anchor_id],
+            operation_id,
+            required_platforms,
+            root,
+            errors,
+        )
+        if identity is not None:
+            identities.append(identity)
+    if len(set(identities)) > 1:
+        errors.append(
+            f"{operation_id}: shipping benchmark/platform machine evidence is mixed-source"
+        )
+
+
 def _validate_registries(data: dict[str, Any], errors: list[str]) -> None:
     arities = data.get("arities", {})
     if not isinstance(arities, dict) or not arities:
@@ -716,8 +1135,12 @@ def _validate_registries(data: dict[str, Any], errors: list[str]) -> None:
             if registry == "platforms":
                 if not _strings(entry["required"]):
                     errors.append(f"platforms.{name}: required must be a nonempty string array")
+                elif len(entry["required"]) != len(set(entry["required"])):
+                    errors.append(f"platforms.{name}: required platforms must be unique")
                 if not _strings(entry["verified"], allow_empty=True):
                     errors.append(f"platforms.{name}: verified must be a string array")
+                elif len(entry["verified"]) != len(set(entry["verified"])):
+                    errors.append(f"platforms.{name}: verified platforms must be unique")
                 elif not set(entry["verified"]).issubset(entry["required"]):
                     errors.append(f"platforms.{name}: verified must be a subset of required")
 
@@ -819,10 +1242,11 @@ def _has_bound_evidence(
 
 
 def _resolve_rows(
-    data: dict[str, Any], errors: list[str]
+    data: dict[str, Any], root: Path, errors: list[str]
 ) -> tuple[list[dict[str, Any]], dict[str, set[str]]]:
     rows = []
     used = defaultdict(set)
+    validated_shipping = set()
     families = data.get("families")
     if not isinstance(families, list):
         errors.append("families must be an array")
@@ -977,6 +1401,17 @@ def _resolve_rows(
                             )
                     if set(platform["verified"]) != set(platform["required"]):
                         errors.append(f"{row_id}: shipping platform matrix is incomplete")
+                    shipping_key = (operation_id, profile_name)
+                    if shipping_key not in validated_shipping:
+                        validated_shipping.add(shipping_key)
+                        _validate_shipping_machine_evidence(
+                            data,
+                            profile,
+                            operation_id,
+                            platform["required"],
+                            root,
+                            errors,
+                        )
                 row = copy.deepcopy(common)
                 row.update(
                     id=row_id,
@@ -1041,7 +1476,7 @@ def validate_inventory(data: Any, root: Path) -> tuple[list[str], list[dict[str,
     _validate_profiles(data, errors)
     if errors:
         return errors, []
-    rows, used = _resolve_rows(data, errors)
+    rows, used = _resolve_rows(data, root, errors)
 
     for registry in (
         "status_profiles",

@@ -87,7 +87,7 @@ inspect definitions.
 Running `sema` with no arguments prints the full command list:
 
 ```
-usage: sema <tokens|parse|check|run|infer|doc|assure|repl|dap|add|remove|list|lsp> <args>
+usage: sema <tokens|parse|check|run|circuit|debug|infer|doc|assure|repl|dap|add|remove|list|lsp> <args>
 ```
 
 ## Run your first example

@@ -6,6 +6,9 @@ version = "0.1.0-design"
 [assurance]
 default = "gold"
 
+[engine]
+deterministic = true
+
 [policy]
 root = "CellRuntime"
 registry_trust = "threshold+transparency"
@@ -14,4 +17,4 @@ registry_trust = "threshold+transparency"
 profile = "edge-linux"
 
 [notes]
-status = "illustrative source; not executable"
+status = "bounded executable demo; external integrations require providers"

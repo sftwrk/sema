@@ -1,6 +1,7 @@
 //! The `sema` command. Subcommands grow with the milestones:
 //! tokens (M-A), ast/check (M-B/M-C), run (M-D).
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -8,7 +9,9 @@ use sema_core::lexer;
 use sema_core::span::SourceMap;
 
 mod doc;
+mod mascot;
 mod pkg;
+mod style;
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -22,6 +25,7 @@ fn main() -> ExitCode {
         Some("assure") => cmd_assure(&args[1..]),
         Some("circuit") => cmd_circuit(&args[1..]),
         Some("debug") => cmd_debug(&args[1..]),
+        Some("lean") => cmd_lean(&args[1..]),
         Some("dap") => {
             // The debug adapter (semad) — VS Code / any DAP client speaks to this
             // over stdio.
@@ -35,6 +39,15 @@ fn main() -> ExitCode {
         }
         Some("repl") => {
             let root = args.get(1).filter(|a| !a.starts_with("--")).map(Path::new);
+            // Splash on an interactive session only; the REPL's own banner,
+            // prompt, and evaluated-output bytes are untouched (piped runs
+            // print nothing extra).
+            if style::styled(style::Stream::Stdout) {
+                for line in mascot::splash_lines(env!("CARGO_PKG_VERSION"), true) {
+                    println!("{line}");
+                }
+                println!();
+            }
             match sema_runtime::run_repl(root) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(e) => {
@@ -55,9 +68,107 @@ fn main() -> ExitCode {
             println!("sema {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
         }
-        _ => {
-            eprintln!("usage: sema <tokens|parse|check|run|circuit|debug|infer|doc|assure|repl|dap|add|remove|list|lsp> <args>");
-            ExitCode::from(2)
+        _ => print_usage(),
+    }
+}
+
+const USAGE: &str = "usage: sema <tokens|parse|check|run|circuit|debug|lean|infer|doc|assure|repl|dap|add|remove|list|lsp> <args>";
+
+/// Top-level usage on stderr (bare `sema`, `--help`, unknown subcommand).
+/// Piped: today's exact bytes. TTY: the inline mascot header + the same
+/// usage line, styled. The exit code is 2 either way.
+fn print_usage() -> ExitCode {
+    let styled = style::styled(style::Stream::Stderr);
+    if styled {
+        for line in mascot::usage_header(env!("CARGO_PKG_VERSION"), true) {
+            eprintln!("{line}");
+        }
+        eprintln!();
+        let synopsis = USAGE.strip_prefix("usage: ").unwrap_or(USAGE);
+        eprintln!(
+            "{} {}",
+            style::paint("usage:", style::MUTED, false, true),
+            style::paint(synopsis, style::TEXT, false, true)
+        );
+    } else {
+        eprintln!("{USAGE}");
+    }
+    ExitCode::from(2)
+}
+
+const LEAN_USAGE: &str = "usage: sema lean manifest <canonical-toolchain-bin/lean>";
+
+fn cmd_lean(args: &[String]) -> ExitCode {
+    let [action, binary] = args else {
+        eprintln!("{LEAN_USAGE}");
+        return ExitCode::from(2);
+    };
+    if action != "manifest" {
+        eprintln!("{LEAN_USAGE}");
+        return ExitCode::from(2);
+    }
+    let report = match sema_runtime::inspect_lean_toolchain(Path::new(binary)) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("[sema] lean manifest: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let binary_path = report.binary_path.to_str().expect("validated UTF-8 path");
+    let toolchain_root = report
+        .toolchain_root
+        .to_str()
+        .expect("validated UTF-8 path");
+    let value = sema_runtime::Value::dict(BTreeMap::from([
+        (
+            "SEMA_LEAN_BINARY".into(),
+            sema_runtime::Value::str(binary_path),
+        ),
+        (
+            "SEMA_LEAN_SHA256".into(),
+            sema_runtime::Value::str(&report.binary_sha256),
+        ),
+        (
+            "SEMA_LEAN_TOOLCHAIN_SHA256".into(),
+            sema_runtime::Value::str(&report.toolchain_manifest_sha256),
+        ),
+        (
+            "binary_bytes".into(),
+            sema_runtime::Value::Int(report.binary_bytes as i64),
+        ),
+        (
+            "schema".into(),
+            sema_runtime::Value::str(report.toolchain_manifest_schema),
+        ),
+        (
+            "toolchain_content_bytes".into(),
+            sema_runtime::Value::Int(report.content_bytes as i64),
+        ),
+        (
+            "toolchain_entries".into(),
+            sema_runtime::Value::Int(report.entries as i64),
+        ),
+        (
+            "toolchain_files".into(),
+            sema_runtime::Value::Int(report.files as i64),
+        ),
+        (
+            "toolchain_path_bytes".into(),
+            sema_runtime::Value::Int(report.path_bytes as i64),
+        ),
+        (
+            "toolchain_root".into(),
+            sema_runtime::Value::str(toolchain_root),
+        ),
+    ]));
+    match sema_runtime::encode_json(&value) {
+        Ok(json) => {
+            println!("{json}");
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("[sema] lean manifest: output encoding failed: {error}");
+            ExitCode::FAILURE
         }
     }
 }
@@ -78,7 +189,8 @@ fn cmd_debug(args: &[String]) -> ExitCode {
     }
 }
 
-/// Serve one completed or active run's manifest and journal over loopback.
+/// Serve one run over loopback. An explicit unsealed target is visibly partial;
+/// `--latest` selects only an atomically sealed completed run.
 fn cmd_debug_serve(args: &[String]) -> ExitCode {
     let mut run_dir = None;
     let mut latest = false;
@@ -339,38 +451,44 @@ fn cmd_circuit(args: &[String]) -> ExitCode {
 /// (candle backend, §5.33); a default build prints how to enable it.
 #[cfg(feature = "real-model")]
 fn cmd_infer(args: &[String]) -> ExitCode {
-    fn opt(args: &[String], flag: &str, default: &str) -> String {
-        args.iter()
-            .position(|a| a == flag)
-            .and_then(|i| args.get(i + 1))
-            .cloned()
-            .unwrap_or_else(|| default.to_string())
-    }
-    let gguf = opt(args, "--gguf", "");
-    let tok = opt(args, "--tokenizer", "");
-    let prompt = opt(args, "--prompt", "Hello");
-    let max: usize = opt(args, "--max", "64").parse().unwrap_or(64);
-    let temp: f64 = opt(args, "--temp", "0.0").parse().unwrap_or(0.0);
-    let seed: u64 = opt(args, "--seed", "42").parse().unwrap_or(42);
-    if gguf.is_empty() || tok.is_empty() {
-        eprintln!("usage: sema infer --gguf <path> --tokenizer <path> --prompt \"...\" [--max N] [--temp T]");
-        return ExitCode::from(2);
-    }
-    let mut model = match sema_model::LocalModel::load(&gguf, &tok) {
-        Ok(m) => m,
-        Err(e) => {
-            eprintln!("[sema] model load failed: {e:?}");
+    let options = match sema_model::InferenceOptions::parse(args) {
+        Ok(options) => options,
+        Err(error) => {
+            eprintln!("[sema] {error}");
+            eprintln!("usage: sema infer --gguf <path> --tokenizer <path> --prompt \"...\" [--max N] [--temp T]");
+            return ExitCode::from(2);
+        }
+    };
+    let artifacts = match sema_model::validate_artifacts(&options.gguf, &options.tokenizer) {
+        Ok(artifacts) => artifacts,
+        Err(error) => {
+            eprintln!("[sema] {error}");
             return ExitCode::FAILURE;
         }
     };
-    eprintln!("[sema] model on {}", model.device_kind);
-    match model.generate(&prompt, max, temp, seed) {
+    let mut model = match sema_model::LocalModel::load(&options.gguf, &options.tokenizer) {
+        Ok(m) => m,
+        Err(e) => {
+            eprintln!("[sema] ModelLoadError: {e:#}");
+            return ExitCode::FAILURE;
+        }
+    };
+    eprintln!(
+        "[sema] GGUF v{} ({} bytes), tokenizer {} bytes, device {}",
+        artifacts.gguf_version, artifacts.gguf_bytes, artifacts.tokenizer_bytes, model.device_kind
+    );
+    match model.generate(
+        &options.prompt,
+        options.max_tokens,
+        options.temperature,
+        options.seed,
+    ) {
         Ok(text) => {
             println!("{text}");
             ExitCode::SUCCESS
         }
         Err(e) => {
-            eprintln!("[sema] generation failed: {e:?}");
+            eprintln!("[sema] ModelGenerationError: {e:#}");
             ExitCode::FAILURE
         }
     }
@@ -427,15 +545,38 @@ fn cmd_run(args: &[String]) -> ExitCode {
     };
     match sema_runtime::run_project(Path::new(dir)) {
         Ok(outcome) => {
+            let styled = style::styled(style::Stream::Stderr);
+            let plain = if sema_runtime::JOURNAL_AVAILABLE {
+                let path = outcome
+                    .journal_path()
+                    .expect("journal availability and runtime outcome must agree");
+                format!(
+                    "[sema] {} completed; journal at {}",
+                    outcome.project,
+                    path.display()
+                )
+            } else {
+                format!(
+                    "[sema] {} completed; journaling disabled at compile time",
+                    outcome.project
+                )
+            };
             eprintln!(
-                "\n[sema] {} completed; journal at {}",
-                outcome.project,
-                outcome.journal_path.display()
+                "\n{}",
+                style::status(style::GLYPH_OK, style::OK, &plain, styled)
             );
             ExitCode::SUCCESS
         }
         Err(msg) => {
-            eprintln!("[sema] run failed: {msg}");
+            eprintln!(
+                "{}",
+                style::status(
+                    style::GLYPH_ERROR,
+                    style::ERROR,
+                    &format!("[sema] run failed: {msg}"),
+                    style::styled(style::Stream::Stderr)
+                )
+            );
             ExitCode::FAILURE
         }
     }
@@ -456,39 +597,13 @@ fn cmd_assure(args: &[String]) -> ExitCode {
         .unwrap_or("silver");
     match sema_runtime::run_assure(Path::new(dir), grade) {
         Ok(report) => {
-            let tp = report.tests.iter().filter(|(_, ok, _)| *ok).count();
-            println!("[sema assure] grade: {}", report.grade);
-            println!("  tests: {}/{} passed", tp, report.tests.len());
-            for (name, ok, detail) in &report.tests {
-                if !ok {
-                    println!("    ✗ {name}: {detail}");
-                }
-            }
-            let pp = report
-                .properties
-                .iter()
-                .filter(|(_, _, cx)| cx.is_none())
-                .count();
-            println!("  properties: {}/{} held", pp, report.properties.len());
-            for (f, cases, cx) in &report.properties {
-                match cx {
-                    Some(c) => println!("    ✗ {f}: falsified — {c}"),
-                    None => println!("    ✓ {f}: {cases} cases"),
-                }
-            }
-            if let Some((killed, total)) = report.mutation {
-                let pct = if total == 0 {
-                    100.0
-                } else {
-                    killed as f64 / total as f64 * 100.0
-                };
-                println!("  mutation adequacy: {killed}/{total} mutants killed ({pct:.0}%)");
+            let styled = style::styled(style::Stream::Stdout);
+            for line in assure_lines(&report, styled) {
+                println!("{line}");
             }
             if report.pass {
-                println!("[sema assure] PASS ({})", report.grade);
                 ExitCode::SUCCESS
             } else {
-                println!("[sema assure] FAIL ({})", report.grade);
                 ExitCode::FAILURE
             }
         }
@@ -497,6 +612,204 @@ fn cmd_assure(args: &[String]) -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// Human-facing assure report lines. Unstyled they are the exact historical
+/// byte layout (fixture-tested); on a TTY the same content gains colour,
+/// glyph accents, and a box drawn in the verdict colour.
+fn assure_lines(report: &sema_runtime::AssureReport, styled: bool) -> Vec<String> {
+    let tp = report.tests.iter().filter(|(_, ok, _)| *ok).count();
+    let pp = report
+        .properties
+        .iter()
+        .filter(|(_, _, cx)| cx.is_none())
+        .count();
+    let mutation = report.mutation.map(|(killed, total)| {
+        let pct = if total == 0 {
+            0.0
+        } else {
+            killed as f64 / total as f64 * 100.0
+        };
+        (
+            killed,
+            total,
+            report.mutation_eligible.unwrap_or(total),
+            pct,
+        )
+    });
+    let verdict = match report.status.as_str() {
+        "green" => "PASS",
+        "amber" => "INCOMPLETE",
+        _ => "FAIL",
+    };
+    if !styled {
+        let mut lines = vec![
+            format!("[sema assure] grade: {}", report.grade),
+            format!("  tests: {}/{} passed", tp, report.tests.len()),
+        ];
+        for (name, ok, detail) in &report.tests {
+            if !ok {
+                lines.push(format!("    ✗ {name}: {detail}"));
+            }
+        }
+        lines.push(format!(
+            "  properties: {}/{} held",
+            pp,
+            report.properties.len()
+        ));
+        for (f, cases, cx) in &report.properties {
+            match cx {
+                Some(c) => lines.push(format!("    ✗ {f}: falsified — {c}")),
+                None => lines.push(format!("    ✓ {f}: {cases} cases")),
+            }
+        }
+        if !report.inadequacies.is_empty() {
+            lines.push(format!(
+                "  inadequate evidence: {} item{}",
+                report.inadequacies.len(),
+                if report.inadequacies.len() == 1 {
+                    ""
+                } else {
+                    "s"
+                }
+            ));
+            for (subject, detail) in &report.inadequacies {
+                lines.push(format!("    ⚠ {subject}: incomplete — {detail}"));
+            }
+        }
+        if let Some((killed, total, eligible, pct)) = mutation {
+            let sampled = if eligible > total {
+                format!("; sampled {total}/{eligible} eligible")
+            } else {
+                String::new()
+            };
+            lines.push(format!(
+                "  mutation adequacy: {killed}/{total} mutants killed ({pct:.0}%{sampled})"
+            ));
+        }
+        for (name, killed, sampled, eligible) in &report.mutation_targets {
+            let pct = if *sampled == 0 {
+                0.0
+            } else {
+                *killed as f64 / *sampled as f64 * 100.0
+            };
+            lines.push(format!(
+                "    target {name}: {killed}/{sampled} killed ({pct:.0}%; sampled {sampled}/{eligible} eligible)"
+            ));
+        }
+        lines.push(format!("[sema assure] {verdict} ({})", report.grade));
+        return lines;
+    }
+    let (color, glyph) = match report.status.as_str() {
+        "green" => (style::OK, style::GLYPH_OK),
+        "amber" => (style::WARN, style::GLYPH_WARN),
+        _ => (style::ERROR, style::GLYPH_ERROR),
+    };
+    let ok_glyph = style::paint(style::GLYPH_OK, style::OK, true, true);
+    let bad_glyph = style::paint(style::GLYPH_ERROR, style::ERROR, true, true);
+    let mut inner = vec![
+        style::paint(
+            &format!("[sema assure] grade: {}", report.grade),
+            style::MUTED,
+            false,
+            true,
+        ),
+        style::paint(
+            &format!("  tests: {}/{} passed", tp, report.tests.len()),
+            style::TEXT,
+            false,
+            true,
+        ),
+    ];
+    for (name, ok, detail) in &report.tests {
+        if !ok {
+            inner.push(format!(
+                "    {bad_glyph} {}",
+                style::paint(&format!("{name}: {detail}"), style::ERROR, false, true)
+            ));
+        }
+    }
+    inner.push(style::paint(
+        &format!("  properties: {}/{} held", pp, report.properties.len()),
+        style::TEXT,
+        false,
+        true,
+    ));
+    for (f, cases, cx) in &report.properties {
+        match cx {
+            Some(c) => inner.push(format!(
+                "    {bad_glyph} {}",
+                style::paint(&format!("{f}: falsified — {c}"), style::ERROR, false, true)
+            )),
+            None => inner.push(format!(
+                "    {ok_glyph} {}",
+                style::paint(&format!("{f}: {cases} cases"), style::TEXT, false, true)
+            )),
+        }
+    }
+    if !report.inadequacies.is_empty() {
+        inner.push(style::paint(
+            &format!(
+                "  inadequate evidence: {} item{}",
+                report.inadequacies.len(),
+                if report.inadequacies.len() == 1 {
+                    ""
+                } else {
+                    "s"
+                }
+            ),
+            style::WARN,
+            false,
+            true,
+        ));
+        let warn_glyph = style::paint(style::GLYPH_WARN, style::WARN, true, true);
+        for (subject, detail) in &report.inadequacies {
+            inner.push(format!(
+                "    {warn_glyph} {}",
+                style::paint(
+                    &format!("{subject}: incomplete — {detail}"),
+                    style::WARN,
+                    false,
+                    true,
+                )
+            ));
+        }
+    }
+    if let Some((killed, total, eligible, pct)) = mutation {
+        let sampled = if eligible > total {
+            format!("; sampled {total}/{eligible} eligible")
+        } else {
+            String::new()
+        };
+        inner.push(style::paint(
+            &format!("  mutation adequacy: {killed}/{total} mutants killed ({pct:.0}%{sampled})"),
+            style::TEXT,
+            false,
+            true,
+        ));
+    }
+    for (name, killed, sampled, eligible) in &report.mutation_targets {
+        let pct = if *sampled == 0 {
+            0.0
+        } else {
+            *killed as f64 / *sampled as f64 * 100.0
+        };
+        inner.push(style::paint(
+            &format!(
+                "    target {name}: {killed}/{sampled} killed ({pct:.0}%; sampled {sampled}/{eligible} eligible)"
+            ),
+            style::TEXT,
+            false,
+            true,
+        ));
+    }
+    inner.push(style::status(
+        glyph,
+        color,
+        &format!("[sema assure] {verdict} ({})", report.grade),
+        true,
+    ));
+    style::boxed(&inner, color, true)
 }
 
 fn cmd_check(args: &[String]) -> ExitCode {
@@ -520,8 +833,17 @@ fn cmd_check(args: &[String]) -> ExitCode {
             diags.extend(sema_runtime::check::check_file(path));
         }
     }
+    let styled = style::styled(style::Stream::Stderr);
     if diags.is_empty() {
-        eprintln!("[sema] check: no problems found");
+        eprintln!(
+            "{}",
+            style::status(
+                style::GLYPH_OK,
+                style::OK,
+                "[sema] check: no problems found",
+                styled
+            )
+        );
         return ExitCode::SUCCESS;
     }
     use sema_runtime::check::Severity;
@@ -530,18 +852,30 @@ fn cmd_check(args: &[String]) -> ExitCode {
         if d.severity == Severity::Error {
             errors += 1;
         }
+        let color = match d.severity {
+            Severity::Error => style::ERROR,
+            Severity::Warning => style::WARN,
+        };
         eprintln!(
             "{}:{}:{}: {}: {}",
             d.file,
             d.line,
             d.col,
-            d.severity.label(),
+            style::paint(d.severity.label(), color, true, styled),
             d.message
         );
     }
     // Warnings alone (e.g. a bronze `!{*}` escape hatch) do not fail the check.
     if errors == 0 {
-        eprintln!("[sema] check: {} warning(s), no errors", diags.len());
+        eprintln!(
+            "{}",
+            style::status(
+                style::GLYPH_WARN,
+                style::WARN,
+                &format!("[sema] check: {} warning(s), no errors", diags.len()),
+                styled
+            )
+        );
         return ExitCode::SUCCESS;
     }
     ExitCode::FAILURE
@@ -618,5 +952,164 @@ fn cmd_tokens(files: &[String]) -> ExitCode {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! Byte-stability fixtures: with styling OFF (every piped/non-TTY run),
+    //! the human printers must produce the exact pre-styling strings. These
+    //! fixtures were captured from the CLI before the Cortex restyle landed.
+
+    use super::*;
+
+    fn report(pass: bool) -> sema_runtime::AssureReport {
+        sema_runtime::AssureReport {
+            tests: vec![
+                ("answer".into(), true, "ok".into()),
+                ("broken".into(), pass, "assert failed".into()),
+            ],
+            properties: vec![
+                ("prop_total".into(), 64, None),
+                (
+                    "prop_bad".into(),
+                    12,
+                    if pass { None } else { Some("x = -1".into()) },
+                ),
+            ],
+            mutation: Some((3, 4)),
+            mutation_eligible: Some(4),
+            mutation_targets: Vec::new(),
+            inadequacies: Vec::new(),
+            budget: sema_runtime::AssureBudgetReport {
+                executions_used: 130,
+                executions_max: 100_000,
+                exhausted: false,
+            },
+            status: if pass { "green" } else { "red" }.into(),
+            grade: "silver".into(),
+            pass,
+        }
+    }
+
+    #[test]
+    fn usage_line_is_byte_stable() {
+        assert_eq!(
+            USAGE,
+            "usage: sema <tokens|parse|check|run|circuit|debug|lean|infer|doc|assure|repl|dap|add|remove|list|lsp> <args>"
+        );
+    }
+
+    #[test]
+    fn check_summaries_are_byte_stable_unstyled() {
+        assert_eq!(
+            style::status(
+                style::GLYPH_OK,
+                style::OK,
+                "[sema] check: no problems found",
+                false
+            ),
+            "[sema] check: no problems found"
+        );
+        assert_eq!(
+            style::status(
+                style::GLYPH_WARN,
+                style::WARN,
+                &format!("[sema] check: {} warning(s), no errors", 3),
+                false
+            ),
+            "[sema] check: 3 warning(s), no errors"
+        );
+        // The per-diagnostic severity label passes through untouched.
+        assert_eq!(style::paint("warning", style::WARN, true, false), "warning");
+        assert_eq!(style::paint("error", style::ERROR, true, false), "error");
+    }
+
+    #[test]
+    fn run_summaries_are_byte_stable_unstyled() {
+        assert_eq!(
+            style::status(
+                style::GLYPH_OK,
+                style::OK,
+                "[sema] proj completed; journal at /tmp/j.jsonl",
+                false
+            ),
+            "[sema] proj completed; journal at /tmp/j.jsonl"
+        );
+        assert_eq!(
+            style::status(
+                style::GLYPH_ERROR,
+                style::ERROR,
+                "[sema] run failed: boom",
+                false
+            ),
+            "[sema] run failed: boom"
+        );
+    }
+
+    #[test]
+    fn assure_pass_block_is_byte_stable_unstyled() {
+        assert_eq!(
+            assure_lines(&report(true), false),
+            vec![
+                "[sema assure] grade: silver".to_string(),
+                "  tests: 2/2 passed".to_string(),
+                "  properties: 2/2 held".to_string(),
+                "    ✓ prop_total: 64 cases".to_string(),
+                "    ✓ prop_bad: 12 cases".to_string(),
+                "  mutation adequacy: 3/4 mutants killed (75%)".to_string(),
+                "[sema assure] PASS (silver)".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn assure_fail_block_is_byte_stable_unstyled() {
+        assert_eq!(
+            assure_lines(&report(false), false),
+            vec![
+                "[sema assure] grade: silver".to_string(),
+                "  tests: 1/2 passed".to_string(),
+                "    ✗ broken: assert failed".to_string(),
+                "  properties: 1/2 held".to_string(),
+                "    ✓ prop_total: 64 cases".to_string(),
+                "    ✗ prop_bad: falsified — x = -1".to_string(),
+                "  mutation adequacy: 3/4 mutants killed (75%)".to_string(),
+                "[sema assure] FAIL (silver)".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn assure_styled_block_is_boxed_in_verdict_colour() {
+        let pass = assure_lines(&report(true), true);
+        let first = style::strip_sgr(&pass[0]);
+        let last = style::strip_sgr(pass.last().unwrap());
+        assert!(first.starts_with('╭') && first.ends_with('╮'), "{first}");
+        assert!(last.starts_with('╰') && last.ends_with('╯'), "{last}");
+        let widths: Vec<usize> = pass.iter().map(|l| style::visible_len(l)).collect();
+        assert!(widths.iter().all(|w| *w == widths[0]), "{widths:?}");
+        let flat = pass.join("\n");
+        assert!(flat.contains("[sema assure] PASS (silver)"));
+        let fail = assure_lines(&report(false), true).join("\n");
+        assert!(fail.contains("[sema assure] FAIL (silver)"));
+        assert!(fail.contains("falsified — x = -1"));
+    }
+
+    #[test]
+    fn assure_amber_is_reported_as_incomplete_not_falsified() {
+        let mut incomplete = report(true);
+        incomplete.pass = false;
+        incomplete.status = "amber".into();
+        incomplete.inadequacies = vec![(
+            "identity".into(),
+            "unsupported generated parameter domain".into(),
+        )];
+
+        let lines = assure_lines(&incomplete, false).join("\n");
+
+        assert!(lines.contains("identity: incomplete"));
+        assert!(lines.contains("[sema assure] INCOMPLETE (silver)"));
+        assert!(!lines.contains("identity: falsified"));
     }
 }

@@ -648,6 +648,14 @@ monitor baselines, and the training exporter (§6 consumer 6) refuse tainted bra
 The `why` query resolves a digest to its lineage — producer stage, window origin, decode
 attempt, repair rounds — by joining §6.3 records with §6.2's.
 
+**Current native-boundary constraint.** DAP rejects in-process `c.abi` calls with
+`DebugUnsupported`: native stdout cannot share the framed debug stream safely.
+Governed execution rejects the same path because an in-process library cannot be
+policy-confined. The ungoverned, non-DAP slice uses a declaration-derived supported
+signature, a private verified artifact that is unlinked immediately after load, and an
+interpreter-local handle. An isolated native worker is required before either rejection
+can be lifted.
+
 ### 6.5 Log pipeline (LANGUAGE §5.27)
 
 `log.*`/`print` records are §6.1 bus events; **sinks are asynchronous projections of the
@@ -740,9 +748,43 @@ boundary concern.
 #### Circuit observation ABI
 
 The journal is also the single source for live topology views; no viewer owns or
-reconstructs scheduling state independently. The next schema revision extends
-the current lifecycle records with a monotonically ordered, redaction-safe
-projection containing:
+reconstructs scheduling state independently. The first bounded implementation
+slice now emits exact-schema `sema.observation/v1` records through the main
+per-run SHA-256 chain for an outer circuit and isolated parallel-agent fan-out,
+merge, spans, statuses, and agent-budget usage. A dedicated producer-order
+observation cursor avoids transferring the asynchronous writer while the debug
+API resumes by its bounded raw-journal cursor. Each sparse checkpoint also pins
+the preceding typed cursor and every scan requires exact +1 continuity, schema,
+and run identity across page boundaries. Journal-off avoids observation ID and
+record construction; no-journal circuits fail before private run storage is
+created. Parallel setup is preflighted before topology publication, and all
+published statuses/spans close on semantic failure. Occurrence-scoped
+fork/merge/agent IDs and attempts keep repeated callsites unique without
+changing memo identity and stay deterministic across separate resume streams.
+Executed circuit `require` statements emit declared ownership gates with strict
+terminal `passed`/`failed`/`error` outcomes and canonical source links, never
+predicate/value/error payloads. Each gate batch pre-serializes into one bounded
+chained event carrying ordered per-record cursors and uses one live barrier;
+an interrupted sink cannot expose a valid topology prefix.
+Executed ordinary `if` and `match` statements under a circuit reserve one
+occurrence-scoped decision ID and span start before predicate/scrutinee/guard
+evaluation, then emit its ownership edge, terminal status, paired span,
+and canonical selected-arm/else/no-match/error outcome. The six-record batch is
+atomic, links only to the statement AST, and never retains predicate,
+scrutinee, guard, or runtime values. The bytecode VM keeps an active decision
+until terminalization, so condition truth errors produce the same redacted
+`if.error` record as the tree walker; journal-off returns before outcome or ID
+construction.
+Current producers store all six records in one bounded chained event, while the
+UI retains the older single-record stream's exact decision prefix outside
+accepted graph state for replay compatibility. That tail is bounded to five
+records and charged to the global cap; malformed continuations and incomplete
+terminal pages fail closed. Lifecycle is refreshed before observations, and
+terminal presentation is withheld until pagination reports no more raw records
+and no pending typed tail remains.
+
+The complete ABI extends this landed slice with a monotonically ordered,
+redaction-safe projection containing:
 
 - work identity, parent, dependencies, kind (`agent`, `task`, `fork`, `merge`,
   `decision`, `gate`, or `artifact`), derived title, role, status, and attempt;
@@ -761,6 +803,17 @@ keyword. `state.json` remains the atomic current snapshot and segmented JSONL
 remains the replay source. Both expose a versioned neutral schema so a terminal,
 Cortex Control, OMP hook, or another harness can render the same run without
 becoming its scheduler.
+
+Completed isolated fan-out members and memoized resume paths publish
+content-bound artifacts only after terminal completion. The artifact filename,
+record digest, and coupled payload use the SHA-256 of the exact stored bytes;
+byte-identical legacy FNV-64 names migrate fail-closed.
+
+The current producer slice does not yet emit ordinary value-dependency edges,
+decision kinds beyond executed `if`/`match`, non-`require` gate outcomes, typed
+gaps, retries, or cross-process correlation through this ABI. Their exact v1
+record shapes and payload policies are reserved and fail-closed, but
+uninstrumented producers are not represented as if they had emitted evidence.
 
 ---
 

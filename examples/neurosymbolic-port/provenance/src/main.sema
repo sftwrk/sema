@@ -33,3 +33,6 @@ def main() -> str !{}:
     out = out + "\nurls=" + join_str(url_list, ",")
     out = out + "\nrewritten=" + join_str(rewritten, "|")
     return out
+
+test "citation identities remain global and deterministic across documents":
+    ensure main() == "ids=1,2,3\nurls=x.com,y.com,z.com\nrewritten=P [1] Q [2]|R [2] S [3]"

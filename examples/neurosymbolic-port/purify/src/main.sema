@@ -57,3 +57,6 @@ def main() -> str !{}:
         out = out + "\ncmap" + str(k) + "=" + join_ints(cids, ",")
         k = k + 1
     return out
+
+test "purification keeps representative order and unions citations":
+    ensure main() == "count=3\nf1=X|10\nf2=Y|11\nf3=Z|13\ncmap1=10,12\ncmap2=11\ncmap3=13"

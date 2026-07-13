@@ -1,14 +1,25 @@
-from crisis_logistics.domain import DispatchAssignment, DispatchPlan, DispatchStatus, Incident, PublicBriefing, Resource, RouteRisk
+from crisis_logistics.domain import DispatchAssignment, DispatchPlan, DispatchStatus, GeoPoint, Incident, IncidentKind, PublicBriefing, Resource, RouteRisk, Severity, response_deadline
 from crisis_logistics.models import dispatch_embedder, public_briefing_writer, public_safety_judge
 from crisis_logistics.policies import AirspaceCoordination, CrisisService, PublicComms, redact_for_public
+
+import math
 
 native import geos.routing as routing
 
 assure silver
 
-ported def haversine_km(a_lat: f64, a_lon: f64, b_lat: f64, b_lon: f64) -> f64 from "vendor/haversine.py":
+def haversine_km(a_lat: f64, a_lon: f64, b_lat: f64, b_lon: f64) -> f64 !{}:
+    require -90.0 <= a_lat <= 90.0 and -180.0 <= a_lon <= 180.0
+    require -90.0 <= b_lat <= 90.0 and -180.0 <= b_lon <= 180.0
     ensure result >= 0.0
-    differential against source
+    ensure result <= math.pi * 6371.0
+    a_phi = a_lat * math.pi / 180.0
+    b_phi = b_lat * math.pi / 180.0
+    delta_phi = (b_lat - a_lat) * math.pi / 180.0
+    delta_lambda = (b_lon - a_lon) * math.pi / 180.0
+    haversine = math.sin(delta_phi / 2.0) ** 2 + math.cos(a_phi) * math.cos(b_phi) * math.sin(delta_lambda / 2.0) ** 2
+    bounded = min(1.0, max(0.0, haversine))
+    return 2.0 * 6371.0 * math.asin(math.sqrt(bounded))
 
 def score_resource(incident: Incident, resource: Resource, risk: RouteRisk) -> f32 !{model.embed}:
     require resource.capacity >= 0
@@ -16,14 +27,16 @@ def score_resource(incident: Incident, resource: Resource, risk: RouteRisk) -> f
     semantic_fit = incident.summary ~= resource.kind with judge=dispatch_embedder
     return semantic_fit.score - (distance / 500.0) - risk.fire_risk - risk.flood_risk
 
-def feasible_route(incident: Incident, resource: Resource) -> RouteRisk !{ffi.call, net.connect}:
-    # FFI returns are untrusted at the boundary and must satisfy contracts here
-    # before entering dispatch decisions.
-    risk = routing.route_risk(resource.base, incident.location)
-    ensure risk.eta_seconds >= 0
-    ensure 0.0 <= risk.fire_risk <= 1.0
-    ensure 0.0 <= risk.flood_risk <= 1.0
+def validate_route_risk(risk: RouteRisk) -> RouteRisk !{}:
+    ensure result.eta_seconds >= 0
+    ensure 0.0 <= result.fire_risk <= 1.0
+    ensure 0.0 <= result.flood_risk <= 1.0
     return risk
+
+def feasible_route(incident: Incident, resource: Resource) -> RouteRisk !{ffi.call, net.connect}:
+    # FFI returns are untrusted at the boundary and must satisfy the pure,
+    # fuzzed validator before entering dispatch decisions.
+    return validate_route_risk(routing.route_risk(resource.base, incident.location))
 
 def choose_assignment(incident: Incident, resources: list[Resource]) -> Option[DispatchAssignment] !{model.embed, ffi.call, net.connect}:
     mut best_score = -9999.0
@@ -45,6 +58,47 @@ def choose_assignment(incident: Incident, resources: list[Resource]) -> Option[D
                 reason="Best available resource under current route risk and semantic fit",
             )
     return best
+
+def sorted_by_deadline(incidents: list[Incident]) -> list[Incident] !{}:
+    mut ordered = [incident for incident in incidents]
+    mut i = 1
+    while i < len(ordered):
+        mut j = i
+        while j > 0:
+            current = ordered[j]
+            previous = ordered[j - 1]
+            current_deadline = response_deadline(current)
+            previous_deadline = response_deadline(previous)
+            current_first = current_deadline < previous_deadline or (
+                current_deadline == previous_deadline and current.opened_epoch_s < previous.opened_epoch_s
+            ) or (
+                current_deadline == previous_deadline and current.opened_epoch_s == previous.opened_epoch_s and current.id < previous.id
+            )
+            if not current_first:
+                break
+            ordered[j] = previous
+            ordered[j - 1] = current
+            j = j - 1
+        i = i + 1
+    return ordered
+
+test "dispatch ordering is stable, deadline-first, and non-mutating":
+    location = GeoPoint(lat=48.2, lon=16.4, label="fixture")
+    later_watch = Incident(id="z-watch", kind=IncidentKind.road_block, severity=Severity.watch, location=location, summary="watch", evidence_report_ids=["r1"], opened_epoch_s=30, updated_epoch_s=30)
+    critical = Incident(id="critical", kind=IncidentKind.flood, severity=Severity.critical, location=location, summary="critical", evidence_report_ids=["r2"], opened_epoch_s=20, updated_epoch_s=20)
+    life_b = Incident(id="life-b", kind=IncidentKind.medical, severity=Severity.life_safety, location=location, summary="life safety b", evidence_report_ids=["r3"], opened_epoch_s=10, updated_epoch_s=10)
+    life_a = Incident(id="life-a", kind=IncidentKind.medical, severity=Severity.life_safety, location=location, summary="life safety a", evidence_report_ids=["r4"], opened_epoch_s=10, updated_epoch_s=10)
+    source = [later_watch, life_b, critical, life_a]
+    ordered = sorted_by_deadline(source)
+    ensure [incident.id for incident in ordered] == ["life-a", "life-b", "critical", "z-watch"]
+    ensure [incident.id for incident in source] == ["z-watch", "life-b", "critical", "life-a"]
+
+test "haversine is symmetric, zero on identity, and matches the equatorial oracle":
+    ensure haversine_km(48.2082, 16.3738, 48.2082, 16.3738) == 0.0
+    east = haversine_km(0.0, 0.0, 0.0, 1.0)
+    west = haversine_km(0.0, 1.0, 0.0, 0.0)
+    ensure abs(east - 111.19492664455873) < 0.000000001
+    ensure east == west
 
 @CrisisService
 def build_dispatch_plan(incidents: list[Incident], resources: list[Resource], now_epoch_s: i64) -> DispatchPlan !{model.embed, ffi.call, net.connect}:

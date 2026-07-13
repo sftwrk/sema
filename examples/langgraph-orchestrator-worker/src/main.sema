@@ -166,6 +166,6 @@ def main() -> str !{model.invoke, agent.spawn}:
         lines = [run_fanout(1), run_fanout(3), run_fanout(16), run_fanout(64), run_retry(), run_approval(false)]
     else:
         lines = [run_single(SCENARIO)]
-    result = "\n".join(lines)
-    print(result)
-    return result
+    output = "\n".join(lines)
+    print(output)
+    return output

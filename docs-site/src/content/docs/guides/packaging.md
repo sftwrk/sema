@@ -28,12 +28,13 @@ with **uv** (the fast pip) or pip, records the package in `.sema/packages.txt`,
 and points `sema.toml [python] bin` at the env — so the package is immediately
 usable from Sema via `python.import(...)` (see
 [Python Interop](/guides/python-interop/)), classes and methods included. The
-whole PyPI catalogue works today, with the adaptation layer built in.
+generic adaptation layer avoids per-package bindings, but compatibility across
+native extensions, ABIs, worker protocols, and platforms is not universal.
 
 :::note
-The `sema` runtime itself installs with `pip install sema-lang` or
-`uv tool install sema-lang` (a maturin-built wheel) — so Sema lives beside the
-Python packages it can consume.
+The runtime currently installs from source. A maturin `sema-lang` wheel has
+local build/install evidence, but the PyPI project is not published; the pip/uv
+install commands remain a planned release channel.
 :::
 
 ## Native Sema packages
@@ -71,9 +72,11 @@ of the same stem shadows the stdlib one.
 
 An optional `sema.toml` at the project root overrides defaults without touching
 code, and every value is readable from a program via `config.get` /
-`config.model` / `config.temperature`. With **no** configuration, semantic ops,
-`~=`, and long-stream compaction all run on built-in engines — a real local GGUF
-model when the `real-model` backend is linked, a deterministic mock otherwise.
+`config.model` / `config.temperature`. Embedding-driven ops (`~=`) run on a
+built-in engine even unconfigured — the hash embedder. Semantic and generative
+ops use a real local GGUF model when the `real-model` backend is linked and
+configured; without a backend they fail with a typed error unless
+`[engine] deterministic = true` opts into the hermetic deterministic engine.
 
 ```toml
 [engine]

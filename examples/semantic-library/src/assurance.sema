@@ -1,0 +1,105 @@
+from semantic_library.domain import Audience, Book, Chapter, Citation, Claim, ClaimStatus, Paper, book_claim_text, compatible_audience, paper_claim_text, parse_age
+from semantic_library.main import read_book, read_paper, sample_citation, sample_claim
+from semantic_library.operators import integrate, redact
+
+assure gold
+
+test "claim projections preserve the exact book and paper titles":
+    citation = Citation(title="Bounded Schedulers", authors=["Ada Example", "Grace Example"], year=2025, uri="doi:10.1/example")
+    claim = Claim(id="claim-bounded", text="The scheduler terminates within eight steps.", citation=citation, status=ClaimStatus.supported)
+    chapter = Chapter(title="Termination", body="A bounded scheduler terminates.", claims=[claim])
+    book = Book(title="Verified Runtime Systems", audience=Audience.technical, chapters=[chapter], bibliography=[citation])
+    paper = Paper(title="Bounded Scheduler Proofs", abstract="A termination proof.", body="The scheduler terminates within eight steps.", claims=[claim], audience=Audience.scientific)
+    ensure book_claim_text(book) == "Verified Runtime Systems"
+    ensure paper_claim_text(paper) == "Bounded Scheduler Proofs"
+    ensure book_claim_text(book) != paper_claim_text(paper)
+
+test "audience compatibility implements equality plus technical-book widening":
+    citation = Citation(title="Source", authors=["A. Author"], year=2024, uri="doi:source")
+    claim = Claim(id="claim-1", text="A supported claim.", citation=citation, status=ClaimStatus.supported)
+    chapter = Chapter(title="Chapter", body="Body", claims=[claim])
+    technical = Book(title="Technical", audience=Audience.technical, chapters=[chapter], bibliography=[citation])
+    general = Book(title="General", audience=Audience.general, chapters=[chapter], bibliography=[citation])
+    general_paper = Paper(title="General Paper", abstract="Abstract", body="Body", claims=[claim], audience=Audience.general)
+    legal_paper = Paper(title="Legal Paper", abstract="Abstract", body="Body", claims=[claim], audience=Audience.legal)
+    scientific_paper = Paper(title="Scientific Paper", abstract="Abstract", body="Body", claims=[claim], audience=Audience.scientific)
+    ensure compatible_audience(general, general_paper)
+    ensure not compatible_audience(general, legal_paper)
+    ensure not compatible_audience(general, scientific_paper)
+    ensure compatible_audience(technical, general_paper)
+    ensure compatible_audience(technical, legal_paper)
+    ensure compatible_audience(technical, scientific_paper)
+
+test "sample constructors retain nested citation and claim provenance":
+    citation = sample_citation()
+    ensure citation.title == "Scheduler Design"
+    ensure citation.authors == ["A. Example"]
+    ensure citation.year == 2026
+    ensure citation.uri == "doi:mock"
+    claim = sample_claim()
+    ensure claim.id == "claim-1"
+    ensure claim.text == "Schedulers coordinate work safely."
+    ensure claim.status == ClaimStatus.supported
+    ensure claim.citation.title == citation.title
+    ensure claim.citation.year == citation.year
+    ensure claim.citation.uri == citation.uri
+
+test "deterministic readers build complete typed book and paper fixtures":
+    book = read_book("ignored-book-path")
+    ensure book.title == "Runtime Systems"
+    ensure book.audience == Audience.technical
+    ensure len(book.chapters) == 1
+    ensure book.chapters[0].title == "Runtime Scheduling"
+    ensure book.chapters[0].body == "Schedulers coordinate work safely."
+    ensure len(book.chapters[0].claims) == 1
+    ensure book.chapters[0].claims[0].id == "claim-1"
+    ensure len(book.bibliography) == 1
+    ensure book.bibliography[0].uri == "doi:mock"
+    paper = read_paper("ignored-paper-path")
+    ensure paper.title == "New Scheduler Design"
+    ensure paper.abstract == "A scheduler design."
+    ensure paper.body == "Schedulers coordinate work safely."
+    ensure paper.audience == Audience.technical
+    ensure len(paper.claims) == 1
+    ensure paper.claims[0].status == ClaimStatus.supported
+
+test "age normalization preserves an explicit numeric age":
+    ensure parse_age("0") == 0
+    ensure parse_age("42") == 42
+    ensure parse_age("130") == 130
+
+test "low-overlap integration dispatches addition and preserves the incoming citation":
+    base_citation = Citation(title="Base Source", authors=["A. Author"], year=2024, uri="doi:base")
+    incoming_citation = Citation(title="Incoming Source", authors=["B. Author"], year=2025, uri="doi:incoming")
+    base_claim = Claim(id="base", text="A base claim.", citation=base_citation, status=ClaimStatus.supported)
+    incoming_claim = Claim(id="incoming", text="An incoming claim.", citation=incoming_citation, status=ClaimStatus.supported)
+    chapter = Chapter(title="Base", body="A base claim.", claims=[base_claim])
+    book = Book(title="Omega", audience=Audience.technical, chapters=[chapter], bibliography=[base_citation])
+    paper = Paper(title="Novel", abstract="Incoming.", body="An incoming claim.", claims=[incoming_claim], audience=Audience.technical)
+    integrated = integrate(book, paper)
+    ensure integrated.title == book.title
+    ensure incoming_citation in integrated.bibliography
+
+test "high-overlap integration is idempotent":
+    base_citation = Citation(title="Base Source", authors=["A. Author"], year=2024, uri="doi:base")
+    incoming_citation = Citation(title="Incoming Source", authors=["B. Author"], year=2025, uri="doi:incoming")
+    base_claim = Claim(id="base", text="A base claim.", citation=base_citation, status=ClaimStatus.supported)
+    incoming_claim = Claim(id="incoming", text="An incoming claim.", citation=incoming_citation, status=ClaimStatus.supported)
+    chapter = Chapter(title="Base", body="A base claim.", claims=[base_claim])
+    book = Book(title="Omega", audience=Audience.technical, chapters=[chapter], bibliography=[base_citation])
+    paper = Paper(title="Omega", abstract="Already integrated.", body="A base claim.", claims=[incoming_claim], audience=Audience.technical)
+    integrated = integrate(book, paper)
+    ensure integrated == book
+    ensure incoming_citation not in integrated.bibliography
+
+test "redaction does not introduce an absent paper citation":
+    base_citation = Citation(title="Base Source", authors=["A. Author"], year=2024, uri="doi:base")
+    incoming_citation = Citation(title="Incoming Source", authors=["B. Author"], year=2025, uri="doi:incoming")
+    base_claim = Claim(id="base", text="A base claim.", citation=base_citation, status=ClaimStatus.supported)
+    incoming_claim = Claim(id="incoming", text="An incoming claim.", citation=incoming_citation, status=ClaimStatus.supported)
+    chapter = Chapter(title="Base", body="A base claim.", claims=[base_claim])
+    book = Book(title="Omega", audience=Audience.technical, chapters=[chapter], bibliography=[base_citation])
+    paper = Paper(title="Novel", abstract="Absent.", body="An absent claim.", claims=[incoming_claim], audience=Audience.technical)
+    redacted = redact(book, paper)
+    ensure redacted.title == book.title
+    ensure incoming_citation not in redacted.bibliography

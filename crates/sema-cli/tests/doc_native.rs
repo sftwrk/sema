@@ -18,7 +18,7 @@ fn project() -> PathBuf {
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(
         root.join("src/main.sema"),
-        "\"\"\"Fixture module.\"\"\"\n\nimport math\n\ndef main() -> any !{}:\n    return math.sqrt(2.0)\n",
+        "\"\"\"Fixture module with $x^2$ and <img src=\"https://example.invalid/collect\">.\"\"\"\n\nimport math\n\ndef main(value: float) -> any !{}:\n    return math.sqrt(value)\n",
     )
     .unwrap();
     root
@@ -31,6 +31,7 @@ fn doc_emits_native_registry_pages() {
     let status = Command::new(env!("CARGO_BIN_EXE_sema"))
         .arg("doc")
         .arg(&root)
+        .arg("--html")
         .status()
         .unwrap();
     assert!(status.success(), "sema doc failed: {status}");
@@ -44,7 +45,10 @@ fn doc_emits_native_registry_pages() {
         "- domain: x >= 0",
         "- example: `math.factorial(12)`",
     ] {
-        assert!(math.contains(expected), "native-math.md missing {expected:?}");
+        assert!(
+            math.contains(expected),
+            "native-math.md missing {expected:?}"
+        );
     }
 
     let builtins = fs::read_to_string(out.join("native-builtins.md")).unwrap();
@@ -60,10 +64,94 @@ fn doc_emits_native_registry_pages() {
         );
     }
 
+    let lean = fs::read_to_string(out.join("native-lean.md")).unwrap();
+    for expected in [
+        "### `lean.check(source) -> LeanCheckResult`",
+        "- effects: `proc.run`",
+        "exact Lean 4.10.0",
+    ] {
+        assert!(
+            lean.contains(expected),
+            "native-lean.md missing {expected:?}"
+        );
+    }
+
+    let latex = fs::read_to_string(out.join("native-latex.md")).unwrap();
+    for expected in [
+        "### `latex.render(source) -> str`",
+        "### `latex.of(value) -> str`",
+        "pinned txm 0.1.4",
+        "latex.render(latex.of(x)) is the pretty-print path",
+    ] {
+        assert!(
+            latex.contains(expected),
+            "native-latex.md missing {expected:?}"
+        );
+    }
+
     let equation = fs::read_to_string(out.join("native-equation.md")).unwrap();
     for expected in [
+        "### `floor(value) -> int | rational | float | list | tuple | Tensor | Sym | Approx`",
+        "### `ceil(value) -> int | rational | float | list | tuple | Tensor | Sym | Approx`",
+        "### `round(value) -> int | rational | float | list | tuple | Tensor | Sym | Approx`",
+        "### `trunc(value) -> int | rational | float | list | tuple | Tensor | Sym | Approx`",
+        "### `fract(value) -> int | rational | float | list | tuple | Tensor | Sym | Approx`",
         "### `jacobian(target) -> Matrix`",
         "### `hessian(target) -> Matrix`",
+        "### `ode_rk45(rhs, t0, y0, t1, rtol, atol, max_steps) -> tuple[Approx[Vec], int, int]`",
+        "### `mod_inverse(value, modulus) -> int`",
+        "### `crt(moduli, residues) -> tuple[int, int]`",
+        "### `totient(value) -> int`",
+        "### `divisors(value) -> list[int]`",
+        "### `mobius(value) -> int`",
+        "### `prove_bezout(left, right) -> ProofResult`",
+        "### `verify_bezout(left, right, gcd, left_coefficient, right_coefficient) -> ProofResult`",
+        "### `expectation(values) -> float`",
+        "### `E(values) -> float`",
+        "### `mean(values) -> float`",
+        "### `variance(values) -> float`",
+        "### `Var(values) -> float`",
+        "### `std(values) -> float`",
+        "### `covariance(left, right) -> float`",
+        "### `Cov(left, right) -> float`",
+        "### `correlation(left, right) -> float`",
+        "### `Corr(left, right) -> float`",
+        "### `entropy(values) -> float`",
+        "### `H(values) -> float`",
+        "### `cross_entropy(left, right) -> float`",
+        "### `kl_divergence(left, right) -> float`",
+        "### `D_KL(left, right) -> float`",
+        "### `js_divergence(left, right) -> float`",
+        "### `JS(left, right) -> float`",
+        "### `convolution(left, right) -> Vec`",
+        "### `convolve(left, right) -> Vec`",
+        "### `cross_correlation(left, right) -> Vec`",
+        "### `correlate(left, right) -> Vec`",
+        "### `normal_pdf(x, loc, scale) -> float`",
+        "### `normal_logpdf(x, loc, scale) -> float`",
+        "### `normal_cdf(x, loc, scale) -> float`",
+        "### `normal_sf(x, loc, scale) -> float`",
+        "### `normal_logcdf(x, loc, scale) -> float`",
+        "### `normal_logsf(x, loc, scale) -> float`",
+        "### `normal_ppf(p, loc, scale) -> float`",
+        "### `normal_logppf(log_p, loc, scale) -> float`",
+        "### `prime_nth(index) -> int`",
+        "### `prime(index) -> int`",
+        "### `prime_count(value) -> int`",
+        "### `primepi(value) -> int`",
+        "### `interpolate(xs, ys, x) -> int | rational | float`",
+        "### `polynomial_interpolate(xs, ys) -> list[int | rational | float]`",
+        "### `svd(matrix) -> tuple[Matrix, Vec, Matrix]`",
+        "### `rank(matrix) -> int`",
+        "### `pinv(matrix) -> Matrix`",
+        "### `least_squares(matrix, rhs) -> tuple[Vec, float, int, Vec]`",
+        "### `cond(matrix) -> float`",
+        "### `solve(matrix, rhs) -> Vec[float | complex]`",
+        "### `matmul(a, b) -> Matrix[float | complex]`",
+        "### `matvec(a, x) -> Vec[float | complex]`",
+        "### `sparse(rows, cols, row_indices, col_indices, values) -> SparseMatrix`",
+        "### `sparse.matmul(matrix, operand) -> Vec | Matrix`",
+        "### `sparse.solve(matrix, rhs) -> Vec`",
         "equation:` blocks",
     ] {
         assert!(
@@ -76,9 +164,42 @@ fn doc_emits_native_registry_pages() {
     let index = fs::read_to_string(out.join("index.md")).unwrap();
     assert!(index.contains("(main.md)"), "index missing project module");
     assert!(
-        index.contains("## Native modules") && index.contains("(native-math.md)"),
+        index.contains("## Native modules")
+            && index.contains("(native-math.md)")
+            && index.contains("(native-lean.md)")
+            && index.contains("(native-latex.md)"),
         "index missing native section: {index}"
     );
+
+    let html = fs::read_to_string(out.join("main.html")).unwrap();
+    for expected in [
+        "Content-Security-Policy",
+        "default-src 'none'; script-src 'none'",
+        "<style id=\"sema-doc-style\">",
+        "<pre><code class=\"language-sema\">",
+        "<span class=\"math\" role=\"math\">x^2</span>",
+        "<table>",
+        "&lt;img src=&quot;[remote URL omitted]&quot;&gt;",
+    ] {
+        assert!(html.contains(expected), "main.html missing {expected:?}");
+    }
+    assert!(
+        !html.contains("<script"),
+        "main.html contains executable code"
+    );
+    for entry in fs::read_dir(&out).unwrap().flatten() {
+        if entry
+            .path()
+            .extension()
+            .is_some_and(|extension| extension == "html")
+        {
+            let rendered = fs::read_to_string(entry.path()).unwrap();
+            assert!(
+                !rendered.contains("http://") && !rendered.contains("https://"),
+                "generated HTML contains a remote reference"
+            );
+        }
+    }
 
     let _ = fs::remove_dir_all(&root);
 }

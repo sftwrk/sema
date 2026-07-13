@@ -11,7 +11,7 @@ use num_rational::BigRational;
 use num_traits::One;
 
 use sema_core::math_ast::{EqItem, EqItemKind, EquationDef, MathExpr, MathKind};
-use sema_math::{EvalCtx, ItemOutcome, MathError, MathValue, ProofResult, Sym};
+use sema_math::{BezoutCertificate, EvalCtx, ItemOutcome, MathError, MathValue, ProofResult, Sym};
 
 use crate::errors::{ExecResult, Flow, RtError};
 use crate::interp::{Ctx, Interp};
@@ -30,6 +30,15 @@ pub fn to_math(v: &Value) -> Option<MathValue> {
         Value::Rational(value) => Some(MathValue::exact((**value).clone())),
         Value::Float(f) => Some(MathValue::Num(*f)),
         Value::Bool(b) => Some(MathValue::Bool(*b)),
+        Value::Truth(crate::finite::TruthValue::False) => {
+            Some(MathValue::Truth(sema_math::MathTruth::False))
+        }
+        Value::Truth(crate::finite::TruthValue::Unknown(reason)) => Some(MathValue::Truth(
+            sema_math::MathTruth::Unknown(reason.clone()),
+        )),
+        Value::Truth(crate::finite::TruthValue::True) => {
+            Some(MathValue::Truth(sema_math::MathTruth::True))
+        }
         Value::Sim(s) => Some(MathValue::Num(*s)),
         Value::Duration(d) => Some(MathValue::Num(*d)),
         Value::List(items) => {
@@ -46,14 +55,24 @@ pub fn to_math(v: &Value) -> Option<MathValue> {
             }
             Some(MathValue::Tuple(out))
         }
+        Value::FiniteSet(items) => Some(MathValue::Set(
+            items.values().map(to_math).collect::<Option<Vec<_>>>()?,
+        )),
         Value::Embedding(v) => Some(MathValue::Vector((**v).clone())),
-        // Native tensors bridge to the equation engine as vectors/matrices.
-        Value::Tensor(t) => match t.shape.as_slice() {
-            [] | [_] => Some(MathValue::Vector(t.data.clone())),
-            [r, c] => Some(MathValue::Matrix {
+        // Native tensors bridge to the equation engine as vectors/matrices;
+        // rank-1/2 complex tensors bridge to the bounded complex lane.
+        Value::Tensor(t) => match (t.shape.as_slice(), &t.data) {
+            ([_], TensorData::F64(data)) => Some(MathValue::Vector(data.clone())),
+            ([r, c], TensorData::F64(data)) => Some(MathValue::Matrix {
                 rows: *r,
                 cols: *c,
-                data: t.data.clone(),
+                data: data.clone(),
+            }),
+            ([_], TensorData::Complex(data)) => Some(MathValue::ComplexVector(data.clone())),
+            ([r, c], TensorData::Complex(data)) => Some(MathValue::ComplexMatrix {
+                rows: *r,
+                cols: *c,
+                data: data.clone(),
             }),
             _ => None,
         },
@@ -61,9 +80,9 @@ pub fn to_math(v: &Value) -> Option<MathValue> {
     }
 }
 
-/// Math value -> runtime value. Approximation evidence remains a first-class
-/// runtime value; callers must explicitly select `.value` before using it as a
-/// scalar or tensor.
+/// Math value -> runtime value. Approximation evidence exits as an inspectable
+/// result record; it is intentionally not accepted back as authenticated
+/// solver evidence by `to_math`.
 pub fn from_math(v: MathValue) -> Result<Value, String> {
     Ok(match v {
         MathValue::Int(i) => Value::Int(i),
@@ -73,13 +92,75 @@ pub fn from_math(v: MathValue) -> Result<Value, String> {
         MathValue::Exact(exact) => exact_exit(&exact)?,
         MathValue::Num(n) => Value::Float(n),
         MathValue::Bool(b) => Value::Bool(b),
+        MathValue::Truth(sema_math::MathTruth::False) => {
+            Value::Truth(crate::finite::TruthValue::False)
+        }
+        MathValue::Truth(sema_math::MathTruth::Unknown(reason)) => {
+            Value::Truth(crate::finite::TruthValue::Unknown(reason))
+        }
+        MathValue::Truth(sema_math::MathTruth::True) => {
+            Value::Truth(crate::finite::TruthValue::True)
+        }
         // Equation-engine vectors/matrices return as native tensors (§5.32).
         MathValue::Vector(xs) => crate::tensor::try_tensor(vec![xs.len()], xs)
             .map_err(|error| format!("equation vector result is invalid: {error:?}"))?,
         MathValue::Matrix { rows, cols, data } => crate::tensor::try_tensor(vec![rows, cols], data)
             .map_err(|error| format!("equation matrix result is invalid: {error:?}"))?,
-        MathValue::List(items) | MathValue::Set(items) => {
+        MathValue::List(items) => {
             Value::list(items.into_iter().map(from_math).collect::<Result<_, _>>()?)
+        }
+        // Complex equation results return as native complex tensors (§5.32).
+        MathValue::ComplexVector(values) => {
+            let shape = vec![values.len()];
+            crate::tensor::try_complex_tensor(shape, values)
+                .map_err(|error| format!("equation complex vector result is invalid: {error:?}"))?
+        }
+        MathValue::ComplexMatrix { rows, cols, data } => {
+            crate::tensor::try_complex_tensor(vec![rows, cols], data)
+                .map_err(|error| format!("equation complex matrix result is invalid: {error:?}"))?
+        }
+        // Sparse matrices exit as an inspectable tagged record; the runtime
+        // has no sparse tensor value yet, so re-entry is a typed rejection.
+        MathValue::SparseMatrix(matrix) => {
+            let fields = BTreeMap::from([
+                ("schema".into(), Value::str("sema.sparse-matrix/v1")),
+                ("format".into(), Value::str("csr")),
+                ("rows".into(), Value::Int(matrix.rows() as i64)),
+                ("cols".into(), Value::Int(matrix.cols() as i64)),
+                ("nnz".into(), Value::Int(matrix.nnz() as i64)),
+                (
+                    "indptr".into(),
+                    Value::list(
+                        matrix
+                            .indptr()
+                            .iter()
+                            .map(|value| Value::Int(*value as i64))
+                            .collect(),
+                    ),
+                ),
+                (
+                    "indices".into(),
+                    Value::list(
+                        matrix
+                            .indices()
+                            .iter()
+                            .map(|value| Value::Int(*value as i64))
+                            .collect(),
+                    ),
+                ),
+                (
+                    "values".into(),
+                    Value::list(matrix.values().iter().copied().map(Value::Float).collect()),
+                ),
+            ]);
+            Value::Struct(Rc::new(StructVal {
+                ty: "SparseMatrix".into(),
+                fields: RefCell::new(fields),
+            }))
+        }
+        MathValue::Set(items) => {
+            Value::finite_set(items.into_iter().map(from_math).collect::<Result<_, _>>()?)
+                .map_err(|error| format!("equation finite set is invalid: {}", error.message))?
         }
         MathValue::Tuple(items) => {
             Value::tuple(items.into_iter().map(from_math).collect::<Result<_, _>>()?)
@@ -103,7 +184,41 @@ pub fn from_math(v: MathValue) -> Result<Value, String> {
                 fields: RefCell::new(fields),
             }))
         }
-        MathValue::Proof(result) => proof_value(result),
+        MathValue::LinearProgram(result) => {
+            let fields = BTreeMap::from([
+                ("status".into(), Value::str(result.status.as_str())),
+                (
+                    "solution".into(),
+                    result
+                        .solution
+                        .map(|values| crate::tensor::try_tensor(vec![values.len()], values))
+                        .transpose()
+                        .map_err(|error| format!("LP solution is invalid: {error:?}"))?
+                        .unwrap_or(Value::None),
+                ),
+                (
+                    "objective".into(),
+                    result.objective.map(Value::Float).unwrap_or(Value::None),
+                ),
+                (
+                    "primal_residual".into(),
+                    result
+                        .primal_residual
+                        .map(Value::Float)
+                        .unwrap_or(Value::None),
+                ),
+                (
+                    "iterations".into(),
+                    Value::Int(i64::from(result.iterations)),
+                ),
+                ("method".into(), Value::str(result.method)),
+            ]);
+            Value::Struct(Rc::new(StructVal {
+                ty: "LinearProgramResult".into(),
+                fields: RefCell::new(fields),
+            }))
+        }
+        MathValue::Proof(result) => proof_value(result)?,
         MathValue::Sym(value) => match &*value {
             Sym::Exact(exact) => exact_exit(exact)?,
             Sym::Approx(value) if value.is_finite() => Value::Float(*value),
@@ -128,11 +243,13 @@ fn exact_exit(value: &BigRational) -> Result<Value, String> {
         .map_err(|error| format!("equation exact result exceeds runtime limits: {error}"))
 }
 
-fn proof_value(result: ProofResult) -> Value {
+fn proof_value(result: ProofResult) -> Result<Value, String> {
     let mut fields = BTreeMap::from([
         ("accepted".into(), Value::Bool(false)),
         ("proof_ref".into(), Value::None),
+        ("legacy_proof_ref".into(), Value::None),
         ("certificate".into(), Value::None),
+        ("certificate_data".into(), Value::None),
         ("counterexample".into(), Value::None),
         ("reason".into(), Value::None),
     ]);
@@ -145,6 +262,23 @@ fn proof_value(result: ProofResult) -> Value {
             fields.insert("accepted".into(), Value::Bool(true));
             fields.insert("proof_ref".into(), Value::str(proof_ref));
             fields.insert("certificate".into(), Value::str(certificate.render()));
+        }
+        ProofResult::ProvedBezout {
+            proof_ref,
+            certificate,
+        } => {
+            fields.insert("status".into(), Value::str("proved"));
+            fields.insert("accepted".into(), Value::Bool(true));
+            fields.insert("proof_ref".into(), Value::str(proof_ref.clone()));
+            fields.insert(
+                "legacy_proof_ref".into(),
+                Value::str(certificate.legacy_proof_ref()),
+            );
+            fields.insert("certificate".into(), Value::str(certificate.render()));
+            fields.insert(
+                "certificate_data".into(),
+                bezout_certificate_value(&certificate, &proof_ref)?,
+            );
         }
         ProofResult::Disproved { counterexample } => {
             fields.insert("status".into(), Value::str("disproved"));
@@ -159,15 +293,97 @@ fn proof_value(result: ProofResult) -> Value {
             fields.insert("reason".into(), Value::str(reason));
         }
     }
-    Value::Struct(Rc::new(StructVal {
+    Ok(Value::Struct(Rc::new(StructVal {
         ty: "ProofResult".into(),
         fields: RefCell::new(fields),
-    }))
+    })))
+}
+
+fn bezout_certificate_value(
+    certificate: &BezoutCertificate,
+    proof_ref: &str,
+) -> Result<Value, String> {
+    let fields = BTreeMap::from([
+        ("schema".into(), Value::str("sema.bezout-certificate/v1")),
+        ("version".into(), Value::Int(i64::from(certificate.version))),
+        ("domain".into(), Value::str(certificate.domain.clone())),
+        ("algorithm".into(), Value::str("sha256")),
+        ("proof_ref".into(), Value::str(proof_ref)),
+        (
+            "left".into(),
+            Value::integer(certificate.left.clone())
+                .map_err(|error| format!("Bézout certificate left value is invalid: {error}"))?,
+        ),
+        (
+            "right".into(),
+            Value::integer(certificate.right.clone())
+                .map_err(|error| format!("Bézout certificate right value is invalid: {error}"))?,
+        ),
+        (
+            "gcd".into(),
+            Value::integer(certificate.gcd.clone())
+                .map_err(|error| format!("Bézout certificate gcd is invalid: {error}"))?,
+        ),
+        (
+            "left_coefficient".into(),
+            Value::integer(certificate.left_coefficient.clone()).map_err(|error| {
+                format!("Bézout certificate left coefficient is invalid: {error}")
+            })?,
+        ),
+        (
+            "right_coefficient".into(),
+            Value::integer(certificate.right_coefficient.clone()).map_err(|error| {
+                format!("Bézout certificate right coefficient is invalid: {error}")
+            })?,
+        ),
+    ]);
+    Ok(Value::Struct(Rc::new(StructVal {
+        ty: "BezoutCertificate".into(),
+        fields: RefCell::new(fields),
+    })))
+}
+
+fn math_error_flow(error: MathError, location: Option<String>) -> Flow {
+    let (kind, mut message) = match error {
+        MathError::ResourceLimit { msg } => ("ResourceLimit", msg),
+        MathError::ShapeError { expected, got } => {
+            ("ShapeError", format!("expected {expected}, got {got}"))
+        }
+        MathError::DomainError { msg } => ("DomainError", msg),
+        MathError::Undefined { name } => ("Undefined", format!("undefined `{name}`")),
+        MathError::DTypeError { expected, got } => {
+            ("DTypeError", format!("expected {expected}, got {got}"))
+        }
+        MathError::NotDifferentiable { at } => ("NotDifferentiable", at),
+        MathError::NotImplemented { atlas, symbol } => {
+            ("NotImplemented", format!("{symbol} (atlas {atlas})"))
+        }
+        MathError::SingularMatrix { detail } => ("SingularMatrix", detail),
+        MathError::IllConditioned {
+            condition,
+            residual,
+            detail,
+        } => (
+            "IllConditioned",
+            format!("condition={condition:e}, residual={residual:e}: {detail}"),
+        ),
+        MathError::NonSymmetric { max_asymmetry } => (
+            "NonSymmetric",
+            format!("maximum asymmetry {max_asymmetry:e}"),
+        ),
+        MathError::NonFinite { what } => ("NonFinite", what),
+        other => ("MathError", other.to_string()),
+    };
+    if let Some(location) = location {
+        message.push_str(&format!(" [{location}]"));
+    }
+    Flow::Error(RtError::new(kind, message))
 }
 
 impl Interp {
-    /// Build a math context with every program equation registered.
-    fn math_ctx(&self) -> EvalCtx {
+    /// Build a math context with every program equation registered. Shared
+    /// with the `latex` module, which lowers equation values symbolically.
+    pub(crate) fn math_ctx(&self) -> EvalCtx {
         let mut ctx = EvalCtx::new();
         for eq in &self.equations {
             ctx.register(eq);
@@ -234,13 +450,7 @@ impl Interp {
                     _ => Ok(value),
                 }
             }
-            Err(MathError::ResourceLimit { msg }) => {
-                Err(Flow::Error(RtError::new("ResourceLimit", msg)))
-            }
-            Err(e) => Err(Flow::Error(RtError::new(
-                "MathError",
-                format!("{e} [{}]", self.locate(&self.pkg, span)),
-            ))),
+            Err(error) => Err(math_error_flow(error, Some(self.locate(&self.pkg, span)))),
         }
     }
 
@@ -265,7 +475,7 @@ impl Interp {
         for it in items {
             let outcome = mctx
                 .run_item(it)
-                .map_err(|e| Flow::Error(RtError::new("MathError", format!("{e}"))))?;
+                .map_err(|error| math_error_flow(error, None))?;
             if let ItemOutcome::Bound(name, val) = outcome {
                 // `name := expr` flows outward into the runtime scope.
                 if !matches!(val, MathValue::Bool(_)) || name_is_value_binding(it) {
@@ -369,5 +579,19 @@ fn collect_expr_names(e: &MathExpr, out: &mut Vec<String>) {
             collect_expr_names(hi, out);
         }
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rank_zero_tensor_is_not_silently_widened_to_a_vector() {
+        let scalar = Value::Tensor(Rc::new(TensorVal {
+            shape: Vec::new(),
+            data: TensorData::F64(vec![1.5]),
+        }));
+        assert!(to_math(&scalar).is_none());
     }
 }

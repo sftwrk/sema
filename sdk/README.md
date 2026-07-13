@@ -10,7 +10,7 @@ or swap any part.
   agent), `embed_text`, `similarity`, `caption`, `vqa`, `ocr`, `transcribe`,
   `speak`. Each is a clean native function; the backend comes from the config
   registry (§5.38/§5.43).
-- `python/sema_sdk/` — thin Python adapters binding small HuggingFace models
+- `python/sema_lang_sdk/` — thin Python adapters binding small HuggingFace models
   (vision/OCR/STT/TTS) via the Python bridge (§5.44). We bind well-solved models
   rather than reimplement them; the Sema interface is what's native.
 - `models.toml` — the curated default model set (small, laptop-runnable,
@@ -35,7 +35,7 @@ on transformers 5.13 + torch 2.12 (Apple MPS):
 
 | Capability | Backend | Verified output |
 |---|---|---|
-| `chat` / `ask` | candle GGUF via config registry, else mock | agent answered "sunny in Berlin" |
+| `chat` / `ask` | candle GGUF via config registry or a `@provides` provider; else `ModelUnavailable` (deterministic only under `[engine] deterministic`) | agent answered "sunny in Berlin" |
 | `embed_text` / `similarity` | built-in embedder (real one swaps via config) | cosine 0.516 |
 | `caption`, Python | BLIP-base (HF) | "a diagram of the two-dimensional plane" |
 | `caption(path)` **native** | candle BLIP-large (zero Python) | "there is a red square with a red rectangle on it" |

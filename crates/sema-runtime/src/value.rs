@@ -12,6 +12,7 @@ use num_bigint::BigInt;
 use num_rational::BigRational;
 use num_traits::{Signed, ToPrimitive, Zero};
 use sema_core::ast::{AgentDecl, CircuitDecl, Expr, FnDef};
+use sema_math::Complex64;
 
 use crate::dict::DictVal;
 use crate::env::Env;
@@ -28,11 +29,20 @@ pub enum Value {
     /// denominator. Unlike `int`, this variant is preserved when the
     /// denominator is one so the public numeric domain remains observable.
     Rational(Rc<BigRational>),
+    /// Public scientific scalar domains whose checked kernels live in
+    /// `sema-math`. The tagged payload keeps `Value` pointer-sized as domains
+    /// grow beyond complex numbers.
+    Domain(Rc<crate::domains::DomainVal>),
     Float(f64),
     Str(Rc<String>),
     List(Rc<RefCell<Vec<Value>>>),
     Dict(Rc<RefCell<DictVal>>),
     Tuple(Rc<Vec<Value>>),
+    /// Immutable, canonical, bounded mathematical set. Unlike `list`, this
+    /// has extensional equality and never arises from implicit coercion.
+    FiniteSet(Rc<crate::finite::FiniteSetVal>),
+    /// Explicit strong-Kleene truth; `Unknown` has no implicit boolean value.
+    Truth(crate::finite::TruthValue),
     Struct(Rc<StructVal>),
     Enum(Rc<EnumVal>),
     Fn(Rc<FnVal>),
@@ -45,7 +55,7 @@ pub enum Value {
     /// Calibrated similarity score from `~=`.
     Sim(f64),
     Embedding(Rc<Vec<f64>>),
-    /// Native n-dimensional dense f64 tensor (§5.32): row-major `data` with a
+    /// Native n-dimensional dense tensor (§5.32): row-major typed data with a
     /// `shape`. Scalars are shape `[]`, vectors `[n]`, matrices `[r, c]`.
     Tensor(Rc<TensorVal>),
     /// Owned, lazy task handle. The captured expression starts on `join`/
@@ -86,6 +96,7 @@ pub const MAX_EXACT_INTEGER_BITS: u64 = 16_384;
 pub const MAX_EXACT_INTEGER_DECIMAL_DIGITS: usize =
     (MAX_EXACT_INTEGER_BITS as usize * 30_103).div_ceil(100_000);
 pub const MAX_LIST_ELEMENTS: usize = 1_000_000;
+pub const MAX_TENSOR_INDEX_COPY_ELEMENTS: usize = 100_000;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct IntegerLimitError {
@@ -430,11 +441,56 @@ pub struct ErrorVal {
     pub evidence: Vec<Value>,
 }
 
-/// A dense f64 tensor (row-major). The CPU representation; a GPU/accelerated
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TensorDType {
+    F64,
+    Bool,
+    Complex,
+}
+
+impl TensorDType {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::F64 => "f64",
+            Self::Bool => "bool",
+            Self::Complex => "complex",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum TensorData {
+    F64(Vec<f64>),
+    Bool(Vec<u8>),
+    Complex(Vec<Complex64>),
+}
+
+impl TensorData {
+    pub fn len(&self) -> usize {
+        match self {
+            Self::F64(values) => values.len(),
+            Self::Bool(values) => values.len(),
+            Self::Complex(values) => values.len(),
+        }
+    }
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
+/// A dense typed tensor (row-major). The CPU representation; an accelerated
 /// backend swaps in behind the same ops (§5.32, RUNTIME §2.2 discipline).
 pub struct TensorVal {
     pub shape: Vec<usize>,
-    pub data: Vec<f64>,
+    pub data: TensorData,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TensorIndexError {
+    OutOfBounds,
+    ShapeOverflow,
+    ShapeDataMismatch { expected: usize, got: usize },
+    CopyLimit { elements: usize, limit: usize },
 }
 
 impl TensorVal {
@@ -443,6 +499,143 @@ impl TensorVal {
             .iter()
             .product::<usize>()
             .max(if self.shape.is_empty() { 1 } else { 0 })
+    }
+    pub fn len(&self) -> usize {
+        self.data.len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+    pub fn dtype(&self) -> TensorDType {
+        match &self.data {
+            TensorData::F64(_) => TensorDType::F64,
+            TensorData::Bool(_) => TensorDType::Bool,
+            TensorData::Complex(_) => TensorDType::Complex,
+        }
+    }
+    pub fn f64s(&self) -> Option<&[f64]> {
+        match &self.data {
+            TensorData::F64(values) => Some(values),
+            TensorData::Bool(_) | TensorData::Complex(_) => None,
+        }
+    }
+    pub fn bools(&self) -> Option<&[u8]> {
+        match &self.data {
+            TensorData::Bool(values) => Some(values),
+            TensorData::F64(_) | TensorData::Complex(_) => None,
+        }
+    }
+    pub fn complexes(&self) -> Option<&[Complex64]> {
+        match &self.data {
+            TensorData::Complex(values) => Some(values),
+            TensorData::F64(_) | TensorData::Bool(_) => None,
+        }
+    }
+    pub fn flat_values(&self) -> Vec<Value> {
+        match &self.data {
+            TensorData::F64(values) => values.iter().copied().map(Value::Float).collect(),
+            TensorData::Bool(values) => values
+                .iter()
+                .map(|value| Value::Bool(*value != 0))
+                .collect(),
+            TensorData::Complex(values) => values
+                .iter()
+                .map(|value| Value::Domain(Rc::new(crate::domains::DomainVal::Complex(*value))))
+                .collect(),
+        }
+    }
+    pub fn index_axis0(&self, index: usize) -> Result<Value, TensorIndexError> {
+        let first = *self.shape.first().ok_or(TensorIndexError::OutOfBounds)?;
+        if index >= first {
+            return Err(TensorIndexError::OutOfBounds);
+        }
+        let tail_shape = self.shape[1..].to_vec();
+        let stride = if tail_shape.is_empty() {
+            1
+        } else {
+            tail_shape
+                .iter()
+                .try_fold(1_usize, |size, dimension| size.checked_mul(*dimension))
+                .ok_or(TensorIndexError::ShapeOverflow)?
+        };
+        let expected = first
+            .checked_mul(stride)
+            .ok_or(TensorIndexError::ShapeOverflow)?;
+        if expected != self.data.len() {
+            return Err(TensorIndexError::ShapeDataMismatch {
+                expected,
+                got: self.data.len(),
+            });
+        }
+        if stride > MAX_TENSOR_INDEX_COPY_ELEMENTS {
+            return Err(TensorIndexError::CopyLimit {
+                elements: stride,
+                limit: MAX_TENSOR_INDEX_COPY_ELEMENTS,
+            });
+        }
+        let start = index
+            .checked_mul(stride)
+            .ok_or(TensorIndexError::ShapeOverflow)?;
+        if tail_shape.is_empty() {
+            return match &self.data {
+                TensorData::F64(values) => values.get(start).copied().map(Value::Float).ok_or(
+                    TensorIndexError::ShapeDataMismatch {
+                        expected,
+                        got: values.len(),
+                    },
+                ),
+                TensorData::Bool(values) => values
+                    .get(start)
+                    .map(|value| Value::Bool(*value != 0))
+                    .ok_or(TensorIndexError::ShapeDataMismatch {
+                        expected,
+                        got: values.len(),
+                    }),
+                TensorData::Complex(values) => values
+                    .get(start)
+                    .map(|value| Value::Domain(Rc::new(crate::domains::DomainVal::Complex(*value))))
+                    .ok_or(TensorIndexError::ShapeDataMismatch {
+                        expected,
+                        got: values.len(),
+                    }),
+            };
+        }
+        let end = start
+            .checked_add(stride)
+            .ok_or(TensorIndexError::ShapeOverflow)?;
+        let data = match &self.data {
+            TensorData::F64(values) => TensorData::F64(
+                values
+                    .get(start..end)
+                    .ok_or(TensorIndexError::ShapeDataMismatch {
+                        expected,
+                        got: values.len(),
+                    })?
+                    .to_vec(),
+            ),
+            TensorData::Bool(values) => TensorData::Bool(
+                values
+                    .get(start..end)
+                    .ok_or(TensorIndexError::ShapeDataMismatch {
+                        expected,
+                        got: values.len(),
+                    })?
+                    .to_vec(),
+            ),
+            TensorData::Complex(values) => TensorData::Complex(
+                values
+                    .get(start..end)
+                    .ok_or(TensorIndexError::ShapeDataMismatch {
+                        expected,
+                        got: values.len(),
+                    })?
+                    .to_vec(),
+            ),
+        };
+        Ok(Value::Tensor(Rc::new(Self {
+            shape: tail_shape,
+            data,
+        })))
     }
     pub fn shape_str(&self) -> String {
         format!(
@@ -675,6 +868,9 @@ impl Value {
     pub fn tuple(v: Vec<Value>) -> Value {
         Value::Tuple(Rc::new(v))
     }
+    pub fn finite_set(v: Vec<Value>) -> Result<Value, crate::finite::FiniteError> {
+        crate::finite::FiniteSetVal::new(v).map(|set| Value::FiniteSet(Rc::new(set)))
+    }
     pub fn enum_val(enum_name: &str, variant: &str, payload: Vec<Value>) -> Value {
         Value::Enum(Rc::new(EnumVal {
             enum_name: enum_name.to_string(),
@@ -705,11 +901,14 @@ impl Value {
             Value::Bool(_) => "bool".into(),
             Value::Int(_) | Value::BigInt(_) => "int".into(),
             Value::Rational(_) => "rational".into(),
+            Value::Domain(value) => crate::domains::type_name(value).into(),
             Value::Float(_) => "float".into(),
             Value::Str(_) => "str".into(),
             Value::List(_) => "list".into(),
             Value::Dict(_) => "dict".into(),
             Value::Tuple(_) => "tuple".into(),
+            Value::FiniteSet(_) => "FiniteSet".into(),
+            Value::Truth(_) => "Truth".into(),
             Value::Struct(s) => s.ty.clone(),
             Value::Enum(e) => e.enum_name.clone(),
             Value::Fn(_) | Value::Lambda(_) | Value::Builtin(_) | Value::Bound(_) => "fn".into(),
@@ -741,11 +940,16 @@ impl Value {
             Value::Int(i) => *i != 0,
             Value::BigInt(i) => !i.is_zero(),
             Value::Rational(value) => !value.is_zero(),
+            Value::Domain(value) => crate::domains::truthy(value),
             Value::Float(f) => *f != 0.0,
             Value::Str(s) => !s.is_empty(),
             Value::List(l) => !l.borrow().is_empty(),
             Value::Dict(d) => !d.borrow().is_empty(),
             Value::Tuple(t) => !t.is_empty(),
+            Value::FiniteSet(set) => set.len() != 0,
+            Value::Truth(crate::finite::TruthValue::True) => true,
+            Value::Truth(crate::finite::TruthValue::False) => false,
+            Value::Truth(crate::finite::TruthValue::Unknown(_)) => false,
             Value::Sim(s) => *s >= 0.75,
             _ => true,
         }
@@ -760,7 +964,9 @@ impl Value {
             Value::Sim(s) => Some(*s),
             // Only rank-0 tensors are scalars. A one-element vector still has
             // rank one and must participate in exact-shape tensor dispatch.
-            Value::Tensor(t) if t.shape.is_empty() && t.data.len() == 1 => Some(t.data[0]),
+            Value::Tensor(t) if t.shape.is_empty() => {
+                t.f64s().and_then(|values| values.first().copied())
+            }
             _ => None,
         }
     }
@@ -825,6 +1031,7 @@ impl Value {
             Value::List(l) => Value::list(l.borrow().iter().map(|v| v.deep_clone()).collect()),
             Value::Dict(d) => Value::Dict(Rc::new(RefCell::new(d.borrow().deep_clone()))),
             Value::Tuple(t) => Value::tuple(t.iter().map(|v| v.deep_clone()).collect()),
+            Value::FiniteSet(set) => Value::FiniteSet(set.clone()),
             Value::Struct(s) => Value::Struct(Rc::new(StructVal {
                 ty: s.ty.clone(),
                 fields: RefCell::new(
@@ -845,6 +1052,7 @@ impl Value {
             (Value::None, Value::None) => true,
             (Value::Bool(a), Value::Bool(b)) => a == b,
             (Value::Str(a), Value::Str(b)) => a == b,
+            (Value::Domain(_), _) | (_, Value::Domain(_)) => crate::domains::equal(self, other),
             (
                 Value::Int(_)
                 | Value::BigInt(_)
@@ -873,7 +1081,10 @@ impl Value {
             (Value::Tuple(a), Value::Tuple(b)) => {
                 a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| x.eq_val(y))
             }
+            (Value::FiniteSet(a), Value::FiniteSet(b)) => a.len() == b.len() && a.subset_of(b),
+            (Value::Truth(a), Value::Truth(b)) => a == b,
             (Value::Dict(a), Value::Dict(b)) => a.borrow().eq_values(&b.borrow()),
+            (Value::Tensor(a), Value::Tensor(b)) => a.shape == b.shape && a.data == b.data,
             (Value::Struct(a), Value::Struct(b)) => {
                 a.ty == b.ty && {
                     let (fa, fb) = (a.fields.borrow(), b.fields.borrow());
@@ -1073,6 +1284,7 @@ impl Renderer {
                 self.push("/")?;
                 self.push(&value.denom().to_string())
             }
+            Value::Domain(value) => self.push(&crate::domains::display(value)),
             Value::Float(value) => self.push(&display_float(*value, true)),
             Value::Str(value) if repr => self.quoted(value),
             Value::Str(value) => self.push(value),
@@ -1090,6 +1302,17 @@ impl Renderer {
                 self.push("}")
             }
             Value::Tuple(values) => self.values(values, depth, "(", ")"),
+            Value::FiniteSet(values) => {
+                self.push("FiniteSet({")?;
+                for (index, value) in values.values().enumerate() {
+                    if index > 0 {
+                        self.push(", ")?;
+                    }
+                    self.value(value, depth + 1, true)?;
+                }
+                self.push("})")
+            }
+            Value::Truth(value) => self.push(&value.display()),
             Value::Struct(value) => {
                 self.push(&value.ty)?;
                 self.push("(")?;
@@ -1195,6 +1418,11 @@ impl Renderer {
 
     fn tensor(&mut self, tensor: &TensorVal) -> Result<(), ValueRenderError> {
         self.push("Tensor[")?;
+        if tensor.dtype() == TensorDType::Bool {
+            self.push("bool; ")?;
+        } else if tensor.dtype() == TensorDType::Complex {
+            self.push("complex; ")?;
+        }
         for (index, dimension) in tensor.shape.iter().enumerate() {
             if index > 0 {
                 self.push(", ")?;
@@ -1202,13 +1430,33 @@ impl Renderer {
             self.push(&dimension.to_string())?;
         }
         self.push("]([")?;
-        for (index, value) in tensor.data.iter().take(8).enumerate() {
-            if index > 0 {
-                self.push(", ")?;
+        match &tensor.data {
+            TensorData::F64(values) => {
+                for (index, value) in values.iter().take(8).enumerate() {
+                    if index > 0 {
+                        self.push(", ")?;
+                    }
+                    self.push(&display_float(*value, false))?;
+                }
             }
-            self.push(&display_float(*value, false))?;
+            TensorData::Bool(values) => {
+                for (index, value) in values.iter().take(8).enumerate() {
+                    if index > 0 {
+                        self.push(", ")?;
+                    }
+                    self.push(if *value == 0 { "false" } else { "true" })?;
+                }
+            }
+            TensorData::Complex(values) => {
+                for (index, value) in values.iter().take(8).enumerate() {
+                    if index > 0 {
+                        self.push(", ")?;
+                    }
+                    self.push(&format!("complex({}, {})", value.real(), value.imag()))?;
+                }
+            }
         }
-        if tensor.data.len() > 8 {
+        if tensor.len() > 8 {
             self.push(", …")?;
         }
         self.push("])")
@@ -1269,9 +1517,17 @@ impl Renderer {
             Value::Rational(value) => {
                 self.flat_atom(&format!("{}/{}", value.numer(), value.denom()))
             }
+            Value::Domain(value) => self.flat_atom(&crate::domains::display(value)),
             Value::Float(value) => self.flat_atom(&value.to_string()),
             Value::List(values) => self.flat_values(values.borrow().as_slice(), depth),
             Value::Tuple(values) => self.flat_values(values, depth),
+            Value::FiniteSet(values) => {
+                for value in values.values() {
+                    self.flat_value(value, depth + 1)?;
+                }
+                Ok(())
+            }
+            Value::Truth(value) => self.flat_atom(&value.display()),
             Value::Dict(values) => {
                 for (key, value) in values.borrow().entries() {
                     self.flat_value(key, depth + 1)?;
@@ -1376,6 +1632,20 @@ pub(crate) fn aggregate_identity(value: &Value) -> Option<(u8, usize)> {
 /// has not negotiated the `$sema.*` codec. Callers must use an explicitly aware
 /// bridge (the Python/JS workers) or convert to a record/string themselves.
 pub(crate) fn reject_rational_boundary(value: &Value, boundary: &str) -> Result<(), String> {
+    reject_extended_boundary(value, boundary, true)
+}
+
+/// Fail closed before sending public scientific-domain values through a
+/// foreign worker whose codec only negotiates ordinary JSON and exact QQ.
+pub(crate) fn reject_domain_boundary(value: &Value, boundary: &str) -> Result<(), String> {
+    reject_extended_boundary(value, boundary, false)
+}
+
+fn reject_extended_boundary(
+    value: &Value,
+    boundary: &str,
+    reject_rational: bool,
+) -> Result<(), String> {
     const MAX_BOUNDARY_NODES: usize = 100_000;
 
     let mut stack = vec![value.clone()];
@@ -1390,10 +1660,24 @@ pub(crate) fn reject_rational_boundary(value: &Value, boundary: &str) -> Result<
                 "{boundary} value graph exceeds the {MAX_BOUNDARY_NODES}-node limit"
             ));
         }
-        if matches!(value, Value::Rational(_)) {
-            return Err(format!(
-                "{boundary} does not understand exact rational values; convert QQ explicitly to a numerator/denominator record or str"
-            ));
+        match value {
+            Value::Rational(_) if reject_rational => {
+                return Err(format!(
+                    "{boundary} does not understand exact rational values; convert QQ explicitly to a numerator/denominator record or str"
+                ))
+            }
+            Value::Domain(value) => {
+                return Err(format!(
+                    "{boundary} does not understand {} values; convert explicitly to a tagged record or str",
+                    crate::domains::type_name(&value)
+                ))
+            }
+            Value::Tensor(tensor) if tensor.dtype() == TensorDType::Complex => {
+                return Err(format!(
+                    "{boundary} does not understand complex Tensor values; convert explicitly to real/imag records"
+                ))
+            }
+            _ => {}
         }
         if let Some(identity) = aggregate_identity(&value) {
             if !seen.insert(identity) {
@@ -1530,6 +1814,105 @@ mod tests {
 
         let string_only = Value::dict(BTreeMap::from([("key".to_string(), Value::Int(1))]));
         assert!(reject_typed_map_boundary(&string_only, "test boundary").is_ok());
+    }
+
+    #[test]
+    fn complex_tensors_fail_closed_at_unaware_json_boundaries() {
+        let tensor =
+            crate::tensor::complex_tensor(vec![1], vec![Complex64::new(1.0, -2.0).unwrap()]);
+        let error = reject_domain_boundary(&tensor, "test boundary").unwrap_err();
+        assert!(error.contains("complex Tensor"), "{error}");
+        assert!(matches!(
+            crate::json::try_to_json(&tensor),
+            Err(crate::json::JsonEncodeError::Unsupported {
+                type_name: "tensor"
+            })
+        ));
+    }
+
+    #[test]
+    fn tensor_first_axis_indexing_preserves_dtype_and_reduces_rank() {
+        let Value::Tensor(matrix) = crate::tensor::tensor(vec![2, 2], vec![1.0, 2.0, 3.0, 4.0])
+        else {
+            unreachable!();
+        };
+        let Value::Tensor(row) = matrix.index_axis0(1).unwrap() else {
+            panic!("matrix index must return a rank-1 tensor");
+        };
+        assert_eq!(row.shape, vec![2]);
+        assert_eq!(row.f64s(), Some([3.0, 4.0].as_slice()));
+        assert_eq!(
+            matrix.index_axis0(2).unwrap_err(),
+            TensorIndexError::OutOfBounds
+        );
+
+        let Value::Tensor(flags) = crate::tensor::bool_tensor(vec![2], vec![0, 1]) else {
+            unreachable!();
+        };
+        assert!(matches!(flags.index_axis0(1), Ok(Value::Bool(true))));
+
+        let Value::Tensor(empty_row) = crate::tensor::tensor(vec![2, 0], Vec::new()) else {
+            unreachable!();
+        };
+        let Value::Tensor(empty_row) = empty_row.index_axis0(1).unwrap() else {
+            panic!("zero-width row must remain a tensor");
+        };
+        assert_eq!(empty_row.shape, vec![0]);
+        assert_eq!(empty_row.f64s(), Some([].as_slice()));
+
+        let Value::Tensor(empty_bool_plane) = crate::tensor::bool_tensor(vec![2, 0, 3], Vec::new())
+        else {
+            unreachable!();
+        };
+        let Value::Tensor(empty_bool_plane) = empty_bool_plane.index_axis0(0).unwrap() else {
+            panic!("zero-sized bool plane must remain a tensor");
+        };
+        assert_eq!(empty_bool_plane.shape, vec![0, 3]);
+        assert_eq!(empty_bool_plane.bools(), Some([].as_slice()));
+
+        let Value::Tensor(empty_complex_plane) =
+            crate::tensor::complex_tensor(vec![2, 0, 3], Vec::new())
+        else {
+            unreachable!();
+        };
+        let Value::Tensor(empty_complex_plane) = empty_complex_plane.index_axis0(1).unwrap() else {
+            panic!("zero-sized complex plane must remain a tensor");
+        };
+        assert_eq!(empty_complex_plane.shape, vec![0, 3]);
+        assert_eq!(empty_complex_plane.complexes(), Some([].as_slice()));
+
+        let expected_limit = TensorIndexError::CopyLimit {
+            elements: MAX_TENSOR_INDEX_COPY_ELEMENTS + 1,
+            limit: MAX_TENSOR_INDEX_COPY_ELEMENTS,
+        };
+        for tensor in [
+            TensorVal {
+                shape: vec![2, MAX_TENSOR_INDEX_COPY_ELEMENTS + 1],
+                data: TensorData::F64(vec![0.0; 2 * (MAX_TENSOR_INDEX_COPY_ELEMENTS + 1)]),
+            },
+            TensorVal {
+                shape: vec![2, MAX_TENSOR_INDEX_COPY_ELEMENTS + 1],
+                data: TensorData::Bool(vec![0; 2 * (MAX_TENSOR_INDEX_COPY_ELEMENTS + 1)]),
+            },
+            TensorVal {
+                shape: vec![2, MAX_TENSOR_INDEX_COPY_ELEMENTS + 1],
+                data: TensorData::Complex(vec![
+                    Complex64::from_real(0.0).unwrap();
+                    2 * (MAX_TENSOR_INDEX_COPY_ELEMENTS + 1)
+                ]),
+            },
+        ] {
+            assert_eq!(tensor.index_axis0(0).unwrap_err(), expected_limit);
+        }
+
+        let overflowing = TensorVal {
+            shape: vec![2, usize::MAX],
+            data: TensorData::F64(Vec::new()),
+        };
+        assert_eq!(
+            overflowing.index_axis0(0).unwrap_err(),
+            TensorIndexError::ShapeOverflow
+        );
     }
 
     #[test]

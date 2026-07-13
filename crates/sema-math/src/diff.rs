@@ -12,9 +12,7 @@ use num_rational::BigRational;
 use sema_core::math_ast::*;
 
 use crate::eval::{EvalCtx, R};
-use crate::value::{
-    exact_decimal_literal, exact_integer_literal, FuncBody, MathError, MathValue,
-};
+use crate::value::{exact_decimal_literal, exact_integer_literal, FuncBody, MathError, MathValue};
 
 const MAX_AUTODIFF_DIMENSION: usize = 1_000_000;
 const MAX_AUTODIFF_ELEMENTS: usize = 1_000_000;
@@ -107,7 +105,7 @@ impl Dual {
     fn div(&self, o: &Dual) -> Dual {
         let inv = 1.0 / o.v;
         Dual {
-            v: self.v * inv,
+            v: self.v / o.v,
             d: self.zip(o, |a, b| (a * o.v - b * self.v) * inv * inv),
         }
     }
@@ -323,6 +321,54 @@ impl EvalCtx {
         }
     }
 
+    /// Forward Jacobian-vector product over the target's sorted free scalar
+    /// variables. One dual lane carries the supplied direction, so work is
+    /// linear in the target evaluation rather than materializing a Jacobian.
+    pub(crate) fn jvp(&mut self, target: &MathExpr, tangent: &MathExpr) -> R<MathValue> {
+        let tangent = directional_vector(&self.eval(tangent)?)?;
+        checked_dimension(tangent.len(), "jvp")?;
+        let vars = self.free_scalar_vars(target);
+        if vars.is_empty() {
+            return Err(MathError::NotDifferentiable {
+                at: "jvp target has no free scalar variable".into(),
+            });
+        }
+        if tangent.len() != vars.len() {
+            return Err(MathError::ShapeError {
+                expected: format!("tangent of length {} for variables {vars:?}", vars.len()),
+                got: format!("length {}", tangent.len()),
+            });
+        }
+        checked_vector_work(vars.len(), 1, "jvp")?;
+        let mut denv = BTreeMap::new();
+        for ((name, direction), value) in vars.iter().zip(tangent).zip(
+            vars.iter()
+                .map(|name| self.get_var(name).expect("free variable was filtered")),
+        ) {
+            if matches!(value, MathValue::Bool(_)) {
+                return Err(MathError::DTypeError {
+                    expected: "finite real scalar variables".into(),
+                    got: format!("bool variable {name}"),
+                });
+            }
+            denv.insert(
+                name.clone(),
+                DVal::S(Dual {
+                    v: exact_safe_f64(&value, "jvp variable")?,
+                    d: vec![direction],
+                }),
+            );
+        }
+        match self.eval_dual(target, &denv, 1)? {
+            DVal::S(value) => Ok(MathValue::Num(direction_of(value, "scalar jvp")?)),
+            DVal::V(values) => values
+                .into_iter()
+                .map(|value| direction_of(value, "vector jvp"))
+                .collect::<R<Vec<_>>>()
+                .map(MathValue::Vector),
+        }
+    }
+
     /// Hessian via central differences of the exact dual gradient.
     fn hessian(&mut self, target: &MathExpr) -> R<MathValue> {
         let vars = self.free_scalar_vars(target);
@@ -457,8 +503,7 @@ impl EvalCtx {
             }
             MathKind::Index { obj, index } => {
                 let base = self.eval_dual(obj, denv, dim)?;
-                let i = usize::try_from(self.eval_int(index)?)
-                    .map_err(|_| nd("negative index"))?;
+                let i = usize::try_from(self.eval_int(index)?).map_err(|_| nd("negative index"))?;
                 match base {
                     DVal::V(items) => items
                         .get(i)
@@ -844,6 +889,59 @@ fn uses_denv(e: &MathExpr, denv: &BTreeMap<String, DVal>) -> bool {
     names.iter().any(|n| denv.contains_key(n))
 }
 
+fn directional_vector(value: &MathValue) -> R<Vec<f64>> {
+    let values = match value {
+        MathValue::Vector(values) => {
+            checked_dimension(values.len(), "jvp")?;
+            values.clone()
+        }
+        MathValue::List(values) => {
+            checked_dimension(values.len(), "jvp")?;
+            let mut direction = Vec::with_capacity(values.len());
+            for value in values {
+                if matches!(value, MathValue::Bool(_)) {
+                    return Err(MathError::DTypeError {
+                        expected: "one-dimensional finite real tangent".into(),
+                        got: "bool element".into(),
+                    });
+                }
+                direction.push(exact_safe_f64(value, "jvp tangent")?);
+            }
+            direction
+        }
+        MathValue::Approx { value, .. } => return directional_vector(value),
+        other => {
+            return Err(MathError::ShapeError {
+                expected: "one-dimensional finite real tangent".into(),
+                got: other.type_name().into(),
+            })
+        }
+    };
+    if values.iter().any(|value| !value.is_finite()) {
+        return Err(MathError::NonFinite {
+            what: "jvp tangent".into(),
+        });
+    }
+    Ok(values)
+}
+
+fn direction_of(value: Dual, context: &str) -> R<f64> {
+    let direction = value
+        .d
+        .first()
+        .copied()
+        .ok_or_else(|| MathError::ShapeError {
+            expected: "one JVP dual lane".into(),
+            got: "zero lanes".into(),
+        })?;
+    if !value.v.is_finite() || !direction.is_finite() {
+        return Err(MathError::NotDifferentiable {
+            at: format!("{context} has no finite directional derivative"),
+        });
+    }
+    Ok(direction)
+}
+
 fn seed_var(v: &MathValue, dim: usize, operation: &str) -> R<DVal> {
     match v {
         MathValue::Vector(values) => {
@@ -931,10 +1029,7 @@ fn const_dval(v: &MathValue, dim: usize) -> R<DVal> {
             checked_vector_work(items.len(), dim, "forward differentiation")?;
             let mut out = Vec::with_capacity(items.len());
             for it in items {
-                out.push(Dual::cst(
-                    exact_safe_f64(it, "list in diff")?,
-                    dim,
-                ));
+                out.push(Dual::cst(exact_safe_f64(it, "list in diff")?, dim));
             }
             Ok(DVal::V(out))
         }

@@ -31,3 +31,6 @@ def main() -> str !{}:
     r = loop_until(start, len(decisions), step, done)
 
     return "stopped=" + str(r.i) + "\nfacts=" + str(r.facts) + "\nconfidence=" + str(r6(r.belief.confidence()))
+
+test "belief loop converges at the pinned threshold without overshooting":
+    ensure main() == "stopped=4\nfacts=10\nconfidence=0.725"

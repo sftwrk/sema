@@ -64,6 +64,7 @@ fn ergonomics_parse() {
     ok("def opts(**kw) -> int !{}:\n    return 0\n");
     ok("def id[T](x: T) -> T !{}:\n    return x\n");
     ok("def use() -> None !{}:\n    f = lambda x, y: x + y\n    xs = [1, ...rest, 9]\n");
+    ok("def use(xs: list[int]) -> any !{}:\n    return total(...xs, 9)\n");
 }
 
 #[test]
@@ -87,6 +88,28 @@ fn native_agent_and_circuit_declarations() {
 #[test]
 fn agent_and_circuit_remain_soft_identifiers() {
     ok("agent = 1\ncircuit = agent + 1\n");
+}
+
+#[test]
+fn native_and_ported_remain_soft_identifiers() {
+    ok("native = 1\nported = 2\ntotal = native + ported\n");
+}
+
+#[test]
+fn typed_enum_payloads_preserve_parameters() {
+    let module =
+        parse("enum Tree[T]:\n    Leaf(value: T)\n    Node(left: Tree[T], right: Tree[T])\n")
+            .expect("typed enum payloads parse");
+    let DeclKind::Enum(tree) = &module.decls[0].kind else {
+        panic!("expected enum declaration");
+    };
+    assert_eq!(tree.variants[0].params.len(), 1);
+    assert_eq!(tree.variants[1].params.len(), 2);
+    assert!(tree
+        .variants
+        .iter()
+        .flat_map(|variant| &variant.params)
+        .all(|param| param.ty.is_some()));
 }
 
 #[test]

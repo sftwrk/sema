@@ -1,0 +1,343 @@
+//! Equation-level sparse (CSR) and dense complex linear-algebra contracts
+//! across both runtime engines: construction/products/solves, boundary
+//! crossings, typed failures, serialization, and dotted-name dispatch.
+
+use std::fs;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static NEXT: AtomicU64 = AtomicU64::new(0);
+
+fn project(source: &str) -> PathBuf {
+    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("equation-sparse-complex-{}", std::process::id()))
+        .join(NEXT.fetch_add(1, Ordering::Relaxed).to_string());
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(root.join("src/main.sema"), source).unwrap();
+    root
+}
+
+fn run(source: &str, vm: bool) -> Result<String, String> {
+    sema_runtime::run_project_vm(&project(source), vm).map(|outcome| outcome.main_result.display())
+}
+
+fn top_level_equation(expression: &str) -> String {
+    format!(
+        "equation probe() -> any:\n    return {expression}\n\ndef main() -> any !{{}}:\n    return probe()\n"
+    )
+}
+
+#[test]
+fn sparse_construction_products_and_solve_cross_the_boundary() {
+    let source = r#"def main() -> any !{}:
+    equation:
+        s := sparse(2, 2, [1, 0], [1, 0], [4.0, 2.0])
+        applied := sparse.matmul(s, [1.0, 1.0])
+        solved := sparse.solve(s, [2.0, 8.0])
+    checks = (s.schema == "sema.sparse-matrix/v1", s.format == "csr", s.rows == 2, s.cols == 2, s.nnz == 2, s.indptr == [0, 1, 2], s.indices == [0, 1], s.values == [2.0, 4.0])
+    return (checks, applied, solved)
+"#;
+    let tree = run(source, false).unwrap();
+    let vm = run(source, true).unwrap();
+    assert_eq!(tree, vm);
+    // Unsorted COO triplets canonicalized; record fields are all as tagged.
+    assert!(
+        tree.starts_with("((true, true, true, true, true, true, true, true)"),
+        "{tree}"
+    );
+    // [[2, 0], [0, 4]] @ [1, 1] = [2, 4]; solve(..., [2, 8]) = [1, 2].
+    assert!(tree.contains("Tensor[2]([2, 4])"), "{tree}");
+    assert!(tree.contains("Tensor[2]([1, 2])"), "{tree}");
+}
+
+#[test]
+fn sparse_matmul_dense_matrix_operand_returns_a_dense_matrix() {
+    let source = r#"def main() -> any !{}:
+    equation:
+        s := sparse(2, 3, [0, 0, 1], [0, 2, 1], [1.0, 2.0, 3.0])
+        product := sparse.matmul(s, [[1.0, 2.0], [3.0, 4.0], [5.0, 6.0]])
+    return product
+"#;
+    let tree = run(source, false).unwrap();
+    let vm = run(source, true).unwrap();
+    assert_eq!(tree, vm);
+    // [[1,0,2],[0,3,0]] @ [[1,2],[3,4],[5,6]] = [[11,14],[9,12]]
+    assert!(tree.contains("Tensor[2, 2]"), "{tree}");
+    assert!(tree.contains("11, 14, 9, 12"), "{tree}");
+}
+
+#[test]
+fn complex_dense_products_and_solve_cross_the_boundary() {
+    let source = r#"def main() -> any !{}:
+    a = tensor([[complex(2.0, 1.0), complex(0.0, 0.0)], [complex(0.0, 0.0), complex(1.0, -1.0)]])
+    x = tensor([complex(1.0, 0.0), complex(0.0, 1.0)])
+    equation:
+        product := matvec(a, x)
+        solved := solve(a, product)
+        square := matmul(a, a)
+    return (product, solved, square, dtype(product), dtype(square))
+"#;
+    let tree = run(source, false).unwrap();
+    let vm = run(source, true).unwrap();
+    assert_eq!(tree, vm);
+    // product = [(2+i)*1, (1-i)*i] = [2+i, 1+i]
+    assert!(tree.contains("complex(2, 1), complex(1, 1)"), "{tree}");
+    // solved recovers x exactly on this diagonal system.
+    assert!(tree.contains("complex(1, 0), complex(0, 1)"), "{tree}");
+    // square diagonal: (2+i)^2 = 3+4i and (1-i)^2 = -2i.
+    assert!(tree.contains("complex(3, 4)"), "{tree}");
+    assert!(tree.contains("complex(0, -2)"), "{tree}");
+    assert!(tree.ends_with("\"complex\", \"complex\")"), "{tree}");
+}
+
+#[test]
+fn mixed_real_complex_operands_promote_exactly() {
+    let source = r#"def main() -> any !{}:
+    a = tensor([[2.0, 0.0], [0.0, 4.0]])
+    b = tensor([complex(2.0, 2.0), complex(4.0, -4.0)])
+    equation:
+        solved := solve(a, b)
+        scaled := matvec(a, b)
+    return (solved, scaled)
+"#;
+    let tree = run(source, false).unwrap();
+    let vm = run(source, true).unwrap();
+    assert_eq!(tree, vm);
+    assert!(tree.contains("complex(1, 1), complex(1, -1)"), "{tree}");
+    assert!(tree.contains("complex(4, 4), complex(16, -16)"), "{tree}");
+}
+
+#[test]
+fn complex_matrices_flow_through_equation_function_arguments() {
+    let source = r#"equation gram(a: any) -> any:
+    return matmul(a, a)
+
+def main() -> any !{}:
+    a = tensor([[complex(0.0, 1.0), complex(0.0, 0.0)], [complex(0.0, 0.0), complex(1.0, 0.0)]])
+    return gram(a)
+"#;
+    let tree = run(source, false).unwrap();
+    let vm = run(source, true).unwrap();
+    assert_eq!(tree, vm);
+    // [[i, 0], [0, 1]]^2 = [[-1, 0], [0, 1]]
+    assert!(tree.contains("complex(-1, 0)"), "{tree}");
+    assert!(tree.starts_with("Tensor[complex; 2, 2]"), "{tree}");
+}
+
+#[test]
+fn typed_sparse_and_complex_failures_survive_both_engines() {
+    for (expression, kind) in [
+        // Duplicate coordinates are rejected, never summed.
+        ("sparse(2, 2, [0, 0], [1, 1], [1.0, 2.0])", "ShapeError:"),
+        // Out-of-bounds triplets name the offender.
+        ("sparse(2, 2, [0, 5], [0, 0], [1.0, 2.0])", "ShapeError:"),
+        // Non-finite values are typed.
+        ("sparse(2, 2, [0], [0], [inf])", "NonFinite:"),
+        // Sparse x sparse is an honest refusal.
+        (
+            "sparse.matmul(sparse(1, 1, [0], [0], [1.0]), sparse(1, 1, [0], [0], [1.0]))",
+            "NotImplemented:",
+        ),
+        // Structurally singular sparse systems carry the dense LU verdict.
+        (
+            "sparse.solve(sparse(2, 2, [0], [0], [1.0]), [1.0, 1.0])",
+            "SingularMatrix:",
+        ),
+        // Unimplemented sparse decompositions are typed refusals.
+        (
+            "sparse.lu(sparse(1, 1, [0], [0], [1.0]))",
+            "NotImplemented:",
+        ),
+        (
+            "sparse.eigs(sparse(1, 1, [0], [0], [1.0]))",
+            "NotImplemented:",
+        ),
+        (
+            "sparse.lstsq(sparse(1, 1, [0], [0], [1.0]), [1.0])",
+            "NotImplemented:",
+        ),
+        // matmul is strictly rank-2 x rank-2.
+        ("matmul([[1.0]], [1.0])", "ShapeError:"),
+        // matvec is strictly rank-2 x rank-1.
+        ("matvec([1.0], [1.0])", "ShapeError:"),
+    ] {
+        let source = top_level_equation(expression);
+        for vm in [false, true] {
+            let error = run(&source, vm).unwrap_err();
+            assert!(error.starts_with(kind), "{expression}, vm={vm}: {error}");
+        }
+    }
+}
+
+#[test]
+fn complex_inputs_to_real_only_kernels_are_typed_refusals() {
+    for (call, fragment) in [
+        ("det(c)", "complex determinant"),
+        ("svd(c)", "complex SVD"),
+        ("eigh(c)", "complex symmetric eigen decomposition"),
+        ("rank(c)", "complex matrix rank"),
+        ("inv(c)", "complex matrix inverse"),
+        ("qr(c)", "complex QR decomposition"),
+    ] {
+        let source = format!(
+            "def main() -> any !{{}}:\n    c = tensor([[complex(1.0, 2.0)]])\n    equation:\n        result := {call}\n    return result\n"
+        );
+        for vm in [false, true] {
+            let error = run(&source, vm).unwrap_err();
+            assert!(
+                error.starts_with("NotImplemented:") && error.contains(fragment),
+                "{call}, vm={vm}: {error}"
+            );
+        }
+    }
+    // solve on a sparse value directs to the sparse spelling.
+    let source = top_level_equation("solve(sparse(1, 1, [0], [0], [1.0]), [1.0])");
+    for vm in [false, true] {
+        let error = run(&source, vm).unwrap_err();
+        assert!(error.contains("use sparse.solve"), "vm={vm}: {error}");
+    }
+    // sparse.solve refuses complex right-hand sides.
+    let source = r#"def main() -> any !{}:
+    b = tensor([complex(1.0, 1.0)])
+    equation:
+        result := sparse.solve(sparse(1, 1, [0], [0], [1.0]), b)
+    return result
+"#;
+    for vm in [false, true] {
+        let error = run(source, vm).unwrap_err();
+        assert!(
+            error.starts_with("NotImplemented:") && error.contains("complex right-hand side"),
+            "vm={vm}: {error}"
+        );
+    }
+}
+
+#[test]
+fn sparse_records_serialize_tagged_and_complex_tensors_reject() {
+    let source = r#"def main() -> any !{}:
+    equation:
+        s := sparse(2, 2, [0, 1], [0, 1], [2.0, 4.0])
+    return json.dumps(s)
+"#;
+    let tree = run(source, false).unwrap();
+    let vm = run(source, true).unwrap();
+    assert_eq!(tree, vm);
+    for fragment in [
+        "sema.sparse-matrix/v1",
+        "\"format\":\"csr\"",
+        "\"indptr\":[0,1,2]",
+        "\"indices\":[0,1]",
+        "\"values\":[2.0,4.0]",
+    ] {
+        assert!(tree.contains(fragment), "missing {fragment} in {tree}");
+    }
+    // Complex tensors do not serialize: the JSON boundary rejects every
+    // tensor explicitly (real and complex alike), never emitting a lossy form.
+    let source = r#"def main() -> any !{}:
+    c = tensor([complex(1.0, 2.0)])
+    return json.dumps(c)
+"#;
+    for vm in [false, true] {
+        let error = run(source, vm).unwrap_err();
+        assert!(error.contains("tensor"), "vm={vm}: {error}");
+    }
+}
+
+#[test]
+fn sparse_records_do_not_reenter_equations() {
+    // Seeding skips non-numeric runtime values: the second block sees an
+    // undefined name, a typed failure rather than silent coercion.
+    let source = r#"def main() -> any !{}:
+    equation:
+        s := sparse(1, 1, [0], [0], [1.0])
+    equation:
+        t := sparse.matmul(s, [1.0])
+    return t
+"#;
+    for vm in [false, true] {
+        let error = run(source, vm).unwrap_err();
+        assert!(error.contains("Undefined"), "vm={vm}: {error}");
+    }
+    // Direct equation-call arguments reject the record with a typed error.
+    let source = r#"equation apply(m: any, x: any) -> any:
+    return sparse.matmul(m, x)
+
+def main() -> any !{}:
+    equation:
+        s := sparse(1, 1, [0], [0], [1.0])
+    return apply(s, [1.0])
+"#;
+    for vm in [false, true] {
+        let error = run(source, vm).unwrap_err();
+        assert!(
+            error.contains("equation arguments must be numeric"),
+            "vm={vm}: {error}"
+        );
+    }
+}
+
+#[test]
+fn dotted_arity_fails_before_argument_evaluation() {
+    for (expression, expected) in [
+        (
+            "sparse.matmul(missing_matrix)",
+            "expected 2 argument(s) for sparse.matmul",
+        ),
+        (
+            "sparse.solve(missing_matrix)",
+            "expected 2 argument(s) for sparse.solve",
+        ),
+        (
+            "sparse(1, 1, [0], [0])",
+            "expected 5 argument(s) for sparse",
+        ),
+        (
+            "matmul(missing_matrix)",
+            "expected 2 argument(s) for matmul",
+        ),
+    ] {
+        let source = top_level_equation(expression);
+        for vm in [false, true] {
+            let error = run(&source, vm).unwrap_err();
+            assert!(error.contains(expected), "{expression}, vm={vm}: {error}");
+            assert!(
+                !error.contains("Undefined"),
+                "{expression}, vm={vm}: {error}"
+            );
+        }
+    }
+}
+
+#[test]
+fn unknown_namespaced_equation_calls_fail_typed() {
+    for expression in ["sparse.qr([[1.0]])", "linalg.solve([[1.0]], [1.0])"] {
+        let source = top_level_equation(expression);
+        for vm in [false, true] {
+            let error = run(&source, vm).unwrap_err();
+            let name = expression.split('(').next().unwrap();
+            assert!(
+                error.starts_with("Undefined:") && error.contains(name),
+                "{expression}, vm={vm}: {error}"
+            );
+        }
+    }
+}
+
+#[test]
+fn sparse_solve_densification_ceiling_is_typed_at_the_equation_surface() {
+    // 129 x 129 identity: one past the documented 16,384-element ceiling.
+    let n = 129;
+    let indices = (0..n).map(|i| i.to_string()).collect::<Vec<_>>().join(", ");
+    let values = (0..n).map(|_| "1.0").collect::<Vec<_>>().join(", ");
+    let rhs = (0..n).map(|_| "1.0").collect::<Vec<_>>().join(", ");
+    let source = top_level_equation(&format!(
+        "sparse.solve(sparse({n}, {n}, [{indices}], [{indices}], [{values}]), [{rhs}])"
+    ));
+    for vm in [false, true] {
+        let error = run(&source, vm).unwrap_err();
+        assert!(
+            error.starts_with("ResourceLimit:") && error.contains("densification limit"),
+            "vm={vm}: {error}"
+        );
+    }
+}

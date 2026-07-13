@@ -18,10 +18,11 @@ use num_bigint::BigInt;
 use sema_core::ast::*;
 use sema_core::span::Span;
 
+use crate::circuit_exec::CircuitDecisionObservation;
 use crate::dict::DictVal;
 use crate::errors::ExecResult;
 use crate::interp::{lit_value, Ctx, Interp};
-use crate::value::{BoundVal, Value};
+use crate::value::{BoundVal, TensorDType, Value};
 
 /// A compiled function body.
 pub struct Chunk {
@@ -39,26 +40,38 @@ enum Op {
     LoadSlot(u16),
     StoreSlot(u16),
     LoadGlobal(u32),
-    /// Load a name in *call* position — permissive-mode stubs allowed (parity
-    /// with the tree-walker's `lookup_callee`, §5.40).
-    LoadCallee(u32),
+    /// Load a name in *call* position, resolved via the tree-walker's
+    /// `lookup_callee` (methods/prelude; an undefined callee is a loud NameError).
+    LoadCallee(u32, Span),
     Pop,
     Not,
     Neg,
     Bin(BinOp),
     BuildList(u32),
     BuildTuple(u32),
+    BuildSet(u32),
     BuildDict(u32),
     Index,
     StoreIndex,
     GetAttr(u32),
-    Call(u16),
-    CallKw(u16, u32), // argc, kwnames const index (Tuple of Str)
-    CallMethod(u32, u16),
-    CallMethodKw(u32, u16, u32),
+    Call(u16, Span),
+    CallKw(u16, u32, Span), // argc, kwnames const index (Tuple of Str)
+    CallMethod(u32, u16, Span),
+    CallMethodKw(u32, u16, u32, Span),
     Jump(u32),
     JumpIfFalse(u32),
     JumpIfTrue(u32),
+    BeginDecision(Span),
+    ObserveDecision(Span, &'static str),
+    ObserveDecisionArm(Span, &'static str, u32),
+    /// Reserve a loop decision (`while`/`for`) before its guard or iterable
+    /// evaluates; paired 1:1 with `ObserveLoopExit` by compilation structure.
+    BeginLoopDecision(Span, &'static str),
+    /// One admitted iteration on the innermost open loop decision.
+    CountLoopIteration,
+    /// Terminally record the innermost open loop decision with this
+    /// disposition and its admitted-iteration count.
+    ObserveLoopExit(&'static str),
     GetIter,
     Len,
     Return,
@@ -253,15 +266,22 @@ impl Compiler {
             }
             StmtKind::If { arms, else_ } => {
                 let mut end_jumps = Vec::new();
-                for (cond, body) in arms {
+                self.code.push(Op::BeginDecision(s.span));
+                for (arm_index, (cond, body)) in arms.iter().enumerate() {
+                    let arm_index = u32::try_from(arm_index).map_err(|_| Unsupported)?;
                     self.expr(cond)?;
                     let jf = self.emit_jump(Op::JumpIfFalse(0));
+                    self.code
+                        .push(Op::ObserveDecisionArm(s.span, "if", arm_index));
                     self.block(body)?;
                     end_jumps.push(self.emit_jump(Op::Jump(0)));
                     self.patch(jf);
                 }
                 if let Some(body) = else_ {
+                    self.code.push(Op::ObserveDecision(s.span, "if.else"));
                     self.block(body)?;
+                } else {
+                    self.code.push(Op::ObserveDecision(s.span, "if.none"));
                 }
                 for j in end_jumps {
                     self.patch(j);
@@ -269,9 +289,13 @@ impl Compiler {
                 Ok(())
             }
             StmtKind::While { cond, body } => {
+                // Reserve before the first guard evaluation, exactly like the
+                // tree-walker; the count op sits on the guard-true edge.
+                self.code.push(Op::BeginLoopDecision(s.span, "while"));
                 let top = self.code.len();
                 self.expr(cond)?;
                 let jf = self.emit_jump(Op::JumpIfFalse(0));
+                self.code.push(Op::CountLoopIteration);
                 self.loops.push(LoopCtx {
                     break_jumps: Vec::new(),
                     continue_jumps: Vec::new(),
@@ -283,8 +307,14 @@ impl Compiler {
                 }
                 self.code.push(Op::Jump(top as u32));
                 self.patch(jf);
-                for j in lc.break_jumps {
-                    self.patch(j);
+                self.code.push(Op::ObserveLoopExit("exit"));
+                if !lc.break_jumps.is_empty() {
+                    let done = self.emit_jump(Op::Jump(0));
+                    for j in lc.break_jumps {
+                        self.patch(j);
+                    }
+                    self.code.push(Op::ObserveLoopExit("break"));
+                    self.patch(done);
                 }
                 Ok(())
             }
@@ -298,6 +328,8 @@ impl Compiler {
                     PatternKind::Wildcard => "_".to_string(),
                     _ => return Err(Unsupported),
                 };
+                // Reserve before the iterable (the loop's scrutinee) evaluates.
+                self.code.push(Op::BeginLoopDecision(s.span, "for"));
                 self.expr(iter)?;
                 self.code.push(Op::GetIter);
                 let it_slot = self.temp_slot();
@@ -319,6 +351,7 @@ impl Compiler {
                 self.code.push(Op::Index);
                 let var_slot = self.local_slot(&var);
                 self.code.push(Op::StoreSlot(var_slot));
+                self.code.push(Op::CountLoopIteration);
                 self.loops.push(LoopCtx {
                     break_jumps: Vec::new(),
                     continue_jumps: Vec::new(),
@@ -337,8 +370,14 @@ impl Compiler {
                 self.code.push(Op::StoreSlot(idx_slot));
                 self.code.push(Op::Jump(top as u32));
                 self.patch(jf);
-                for j in lc.break_jumps {
-                    self.patch(j);
+                self.code.push(Op::ObserveLoopExit("exit"));
+                if !lc.break_jumps.is_empty() {
+                    let done = self.emit_jump(Op::Jump(0));
+                    for j in lc.break_jumps {
+                        self.patch(j);
+                    }
+                    self.code.push(Op::ObserveLoopExit("break"));
+                    self.patch(done);
                 }
                 Ok(())
             }
@@ -399,6 +438,16 @@ impl Compiler {
                     self.expr(it)?;
                 }
                 self.code.push(Op::BuildTuple(items.len() as u32));
+                Ok(())
+            }
+            ExprKind::Set(items) => {
+                for it in items {
+                    if matches!(it.kind, ExprKind::Spread(_)) {
+                        return Err(Unsupported);
+                    }
+                    self.expr(it)?;
+                }
+                self.code.push(Op::BuildSet(items.len() as u32));
                 Ok(())
             }
             ExprKind::Dict(pairs) => {
@@ -472,12 +521,12 @@ impl Compiler {
                 self.code.push(Op::GetAttr(idx));
                 Ok(())
             }
-            ExprKind::Call { func, args } => self.call(func, args),
+            ExprKind::Call { func, args } => self.call(func, args, e.span),
             _ => Err(Unsupported),
         }
     }
 
-    fn call(&mut self, func: &Expr, args: &CallArgs) -> CR<()> {
+    fn call(&mut self, func: &Expr, args: &CallArgs, span: Span) -> CR<()> {
         // Reject spreads (variadic call flattening) — VM doesn't model them.
         if args
             .args
@@ -511,18 +560,18 @@ impl Compiler {
             }
             let nidx = self.name_idx(name);
             match kw_const {
-                Some(kc) => self.code.push(Op::CallMethodKw(nidx, argc, kc)),
-                None => self.code.push(Op::CallMethod(nidx, argc)),
+                Some(kc) => self.code.push(Op::CallMethodKw(nidx, argc, kc, span)),
+                None => self.code.push(Op::CallMethod(nidx, argc, span)),
             }
             return Ok(());
         }
 
         // A bare-name callee that isn't a local uses call-position resolution
-        // (permissive stubs), matching the tree-walker.
+        // (methods/prelude; an undefined callee is a loud NameError).
         match &func.kind {
             ExprKind::Name(n) if !self.locals.contains_key(n) => {
                 let idx = self.name_idx(n);
-                self.code.push(Op::LoadCallee(idx));
+                self.code.push(Op::LoadCallee(idx, func.span));
             }
             _ => self.expr(func)?,
         }
@@ -533,8 +582,8 @@ impl Compiler {
             self.expr(v)?;
         }
         match kw_const {
-            Some(kc) => self.code.push(Op::CallKw(argc, kc)),
-            None => self.code.push(Op::Call(argc)),
+            Some(kc) => self.code.push(Op::CallKw(argc, kc, span)),
+            None => self.code.push(Op::Call(argc, span)),
         }
         Ok(())
     }
@@ -561,6 +610,15 @@ impl Compiler {
     }
 }
 
+/// One open loop decision in a running chunk: strict compile-time pairing of
+/// `BeginLoopDecision`/`ObserveLoopExit` keeps this stack aligned even when
+/// the journal is off (`observation` is then `None` at zero recording cost).
+struct VmLoopDecision {
+    span: Span,
+    kind: &'static str,
+    admitted: u64,
+    observation: Option<CircuitDecisionObservation>,
+}
 // ---- VM -------------------------------------------------------------------
 
 impl Interp {
@@ -568,6 +626,41 @@ impl Interp {
     /// (via `bind_params`); we seed the VM slots from those names, then run the
     /// stack machine. Globals resolve through `ctx` exactly like the tree-walker.
     pub(crate) fn run_chunk(&mut self, ctx: &Ctx, chunk: &Chunk, span: Span) -> ExecResult<Value> {
+        let mut active_decision = None;
+        let mut loop_decisions = Vec::new();
+        let result =
+            self.run_chunk_inner(ctx, chunk, span, &mut active_decision, &mut loop_decisions);
+        if result.is_err() {
+            if let Some((decision_span, observation)) = active_decision {
+                self.record_circuit_decision(ctx, decision_span, "if.error", Some(observation))?;
+            }
+        }
+        // `Op::Return` legitimately exits the dispatch loop with loop
+        // decisions still open; errors unwind the same way. Close them
+        // innermost-first with the real disposition, exactly as the
+        // tree-walker records on its way out.
+        let disposition = if result.is_err() { "error" } else { "return" };
+        while let Some(entry) = loop_decisions.pop() {
+            self.record_circuit_loop_decision(
+                ctx,
+                entry.span,
+                entry.kind,
+                disposition,
+                entry.admitted,
+                entry.observation,
+            )?;
+        }
+        result
+    }
+
+    fn run_chunk_inner(
+        &mut self,
+        ctx: &Ctx,
+        chunk: &Chunk,
+        span: Span,
+        active_decision: &mut Option<(Span, CircuitDecisionObservation)>,
+        loop_decisions: &mut Vec<VmLoopDecision>,
+    ) -> ExecResult<Value> {
         let mut slots: Vec<Value> = vec![Value::None; chunk.n_slots];
         for (name, slot) in &chunk.param_slots {
             if let Some(v) = ctx.env.get(name) {
@@ -592,9 +685,9 @@ impl Interp {
                     let v = self.lookup(ctx, name, span)?;
                     stack.push(v);
                 }
-                Op::LoadCallee(i) => {
+                Op::LoadCallee(i, call_span) => {
                     let name = chunk.names[*i as usize].clone();
-                    let v = self.lookup_callee(ctx, &name, span)?;
+                    let v = self.lookup_callee(ctx, &name, *call_span)?;
                     stack.push(v);
                 }
                 Op::Pop => {
@@ -602,7 +695,7 @@ impl Interp {
                 }
                 Op::Not => {
                     let v = stack.pop().unwrap();
-                    stack.push(Value::Bool(!v.truthy()));
+                    stack.push(Value::Bool(!self.checked_truth(ctx, span, &v)?));
                 }
                 Op::Neg => {
                     let v = stack.pop().unwrap();
@@ -634,6 +727,18 @@ impl Interp {
                             }
                         },
                         Value::Float(f) => Value::Float(-f),
+                        Value::Tensor(tensor) if tensor.dtype() == TensorDType::Complex => {
+                            match crate::tensor::negate_complex_tensor(&tensor) {
+                                Ok(value) => value,
+                                Err(error) => return self.tensor_build_error(ctx, span, error),
+                            }
+                        }
+                        Value::Domain(value) => match crate::domains::negate(&value) {
+                            Ok(value) => value,
+                            Err(error) => {
+                                return self.err_at(ctx, span, error.kind, &error.message)
+                            }
+                        },
                         other => {
                             return self.err_at(
                                 ctx,
@@ -667,6 +772,14 @@ impl Interp {
                     let items = stack.split_off(at);
                     stack.push(Value::tuple(items));
                 }
+                Op::BuildSet(n) => {
+                    let at = stack.len() - *n as usize;
+                    let items = stack.split_off(at);
+                    match Value::finite_set(items) {
+                        Ok(value) => stack.push(value),
+                        Err(error) => return self.err_at(ctx, span, error.kind, &error.message),
+                    }
+                }
                 Op::BuildDict(n) => {
                     let at = stack.len() - (*n as usize * 2);
                     let items = stack.split_off(at);
@@ -695,20 +808,20 @@ impl Interp {
                     let v = self.eval_attr(ctx, &base, &chunk.names[*i as usize], span)?;
                     stack.push(v);
                 }
-                Op::Call(argc) => {
+                Op::Call(argc, call_span) => {
                     let args = pop_args(&mut stack, *argc as usize);
                     let callee = stack.pop().unwrap();
-                    let v = self.call_value(ctx, &callee, args, Vec::new(), span)?;
+                    let v = self.call_value(ctx, &callee, args, Vec::new(), *call_span)?;
                     stack.push(v);
                 }
-                Op::CallKw(argc, kc) => {
+                Op::CallKw(argc, kc, call_span) => {
                     let (args, kwargs) =
                         pop_args_kw(&mut stack, *argc as usize, &chunk.consts[*kc as usize]);
                     let callee = stack.pop().unwrap();
-                    let v = self.call_value(ctx, &callee, args, kwargs, span)?;
+                    let v = self.call_value(ctx, &callee, args, kwargs, *call_span)?;
                     stack.push(v);
                 }
-                Op::CallMethod(nidx, argc) => {
+                Op::CallMethod(nidx, argc, call_span) => {
                     let args = pop_args(&mut stack, *argc as usize);
                     let recv = stack.pop().unwrap();
                     let v = self.vm_call_method(
@@ -717,11 +830,11 @@ impl Interp {
                         &chunk.names[*nidx as usize],
                         args,
                         Vec::new(),
-                        span,
+                        *call_span,
                     )?;
                     stack.push(v);
                 }
-                Op::CallMethodKw(nidx, argc, kc) => {
+                Op::CallMethodKw(nidx, argc, kc, call_span) => {
                     let (args, kwargs) =
                         pop_args_kw(&mut stack, *argc as usize, &chunk.consts[*kc as usize]);
                     let recv = stack.pop().unwrap();
@@ -731,22 +844,69 @@ impl Interp {
                         &chunk.names[*nidx as usize],
                         args,
                         kwargs,
-                        span,
+                        *call_span,
                     )?;
                     stack.push(v);
                 }
                 Op::Jump(t) => ip = *t as usize,
                 Op::JumpIfFalse(t) => {
                     let v = stack.pop().unwrap();
-                    if !v.truthy() {
+                    if !self.checked_truth(ctx, span, &v)? {
                         ip = *t as usize;
                     }
                 }
                 Op::JumpIfTrue(t) => {
                     let v = stack.pop().unwrap();
-                    if v.truthy() {
+                    if self.checked_truth(ctx, span, &v)? {
                         ip = *t as usize;
                     }
+                }
+                Op::BeginDecision(decision_span) => {
+                    *active_decision = self
+                        .begin_circuit_decision(ctx, *decision_span)?
+                        .map(|observation| (*decision_span, observation));
+                }
+                Op::ObserveDecision(decision_span, outcome) => {
+                    let observation = active_decision.take().map(|(_, observation)| observation);
+                    self.record_circuit_decision(ctx, *decision_span, outcome, observation)?;
+                }
+                Op::ObserveDecisionArm(decision_span, kind, arm_index) => {
+                    let observation = active_decision.take().map(|(_, observation)| observation);
+                    self.record_circuit_decision_arm(
+                        ctx,
+                        *decision_span,
+                        kind,
+                        *arm_index as usize,
+                        observation,
+                    )?;
+                }
+                Op::BeginLoopDecision(decision_span, kind) => {
+                    let observation = self.begin_circuit_decision(ctx, *decision_span)?;
+                    loop_decisions.push(VmLoopDecision {
+                        span: *decision_span,
+                        kind,
+                        admitted: 0,
+                        observation,
+                    });
+                }
+                Op::CountLoopIteration => {
+                    let entry = loop_decisions
+                        .last_mut()
+                        .expect("loop count op inside its compiled loop");
+                    entry.admitted += 1;
+                }
+                Op::ObserveLoopExit(disposition) => {
+                    let entry = loop_decisions
+                        .pop()
+                        .expect("loop exit op paired with its begin op");
+                    self.record_circuit_loop_decision(
+                        ctx,
+                        entry.span,
+                        entry.kind,
+                        disposition,
+                        entry.admitted,
+                        entry.observation,
+                    )?;
                 }
                 Op::GetIter => {
                     let v = stack.pop().unwrap();
@@ -777,6 +937,15 @@ impl Interp {
         span: Span,
     ) -> ExecResult<Value> {
         match &recv {
+            Value::Module(ns)
+                if ns.as_ref() == "math"
+                    && crate::prelude::MATH_CONSTANTS
+                        .iter()
+                        .any(|(constant, _)| constant == &method) =>
+            {
+                let callee = self.eval_attr(ctx, &recv, method, span)?;
+                return self.call_value(ctx, &callee, args, kwargs, span);
+            }
             Value::Module(ns) => {
                 return crate::prelude::call_namespaced(self, ctx, ns, method, args, kwargs, span);
             }

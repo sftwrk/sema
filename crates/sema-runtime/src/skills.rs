@@ -14,7 +14,9 @@
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::io::{BufRead, BufReader, Write};
+use std::fs::{File, OpenOptions};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 
 use sema_core::span::Span;
@@ -24,12 +26,39 @@ use crate::errors::ExecResult;
 use crate::interp::{Ctx, Interp};
 use crate::value::{ModelVal, Value};
 
+const MAX_SKILL_BYTES: u64 = 1 << 20;
+const MAX_SKILL_DIRECTORY_BYTES: usize = 8 << 20;
+const MAX_SKILL_DIRECTORY_ENTRIES: usize = 1024;
+const MAX_SKILL_DIRECTORY_FILES: usize = 256;
+const MAX_SKILL_CONTEXT_BYTES: usize = 8 << 20;
+const MAX_SKILL_FRONTMATTER_FIELDS: usize = 128;
+
+struct SkillFailure {
+    kind: &'static str,
+    message: String,
+}
+
+impl SkillFailure {
+    fn new(kind: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            kind,
+            message: message.into(),
+        }
+    }
+}
+
 /// Parse a Markdown skill: `---\n key: value ...\n---\n body`. Returns a dict
 /// {name, description, instructions, source, <frontmatter keys...>}.
-fn parse_skill(source: &str, text: &str) -> Value {
+fn parse_skill(source: &str, text: &str) -> Result<Value, SkillFailure> {
     let mut map: BTreeMap<String, Value> = BTreeMap::new();
-    let (front, body) = split_frontmatter(text);
+    let (front, body) = split_frontmatter(text)?;
     for (k, v) in front {
+        if map.contains_key(&k) {
+            return Err(SkillFailure::new(
+                "SkillFormatError",
+                format!("skill {source:?} has duplicate frontmatter key {k:?}"),
+            ));
+        }
         map.insert(k, Value::str(v));
     }
     map.entry("name".into())
@@ -38,7 +67,7 @@ fn parse_skill(source: &str, text: &str) -> Value {
         .or_insert_with(|| Value::str(String::new()));
     map.insert("instructions".into(), Value::str(body.trim().to_string()));
     map.insert("source".into(), Value::str(source.to_string()));
-    Value::dict(map)
+    Ok(Value::dict(map))
 }
 
 fn default_name(source: &str) -> String {
@@ -48,49 +77,557 @@ fn default_name(source: &str) -> String {
         .unwrap_or_else(|| "skill".to_string())
 }
 
-fn split_frontmatter(text: &str) -> (Vec<(String, String)>, String) {
+fn split_frontmatter(text: &str) -> Result<(Vec<(String, String)>, String), SkillFailure> {
     let t = text.trim_start();
-    if let Some(rest) = t.strip_prefix("---") {
-        if let Some(end) = rest.find("\n---") {
-            let front = &rest[..end];
-            let body = &rest[end + 4..];
-            let mut pairs = Vec::new();
-            for line in front.lines() {
-                let line = line.trim();
-                if line.is_empty() {
-                    continue;
-                }
-                if let Some((k, v)) = line.split_once(':') {
-                    pairs.push((k.trim().to_string(), v.trim().trim_matches('"').to_string()));
-                }
-            }
-            return (pairs, body.to_string());
+    if !t.starts_with("---") {
+        return Ok((Vec::new(), text.to_string()));
+    }
+    let rest = t
+        .strip_prefix("---\n")
+        .or_else(|| t.strip_prefix("---\r\n"))
+        .ok_or_else(|| {
+            SkillFailure::new(
+                "SkillFormatError",
+                "skill frontmatter opening delimiter must occupy its own line",
+            )
+        })?;
+    let mut front = Vec::new();
+    let mut body_start = None;
+    let mut offset = 0;
+    for line in rest.split_inclusive('\n') {
+        let content = line.trim_end_matches(['\r', '\n']);
+        offset += line.len();
+        if content == "---" {
+            body_start = Some(offset);
+            break;
+        }
+        let content = content.trim();
+        if content.is_empty() {
+            continue;
+        }
+        let (key, value) = content.split_once(':').ok_or_else(|| {
+            SkillFailure::new(
+                "SkillFormatError",
+                format!("skill frontmatter line has no ':' separator: {content:?}"),
+            )
+        })?;
+        let key = key.trim();
+        if key.is_empty() {
+            return Err(SkillFailure::new(
+                "SkillFormatError",
+                "skill frontmatter keys must not be empty",
+            ));
+        }
+        front.push((key.to_string(), value.trim().trim_matches('"').to_string()));
+        if front.len() > MAX_SKILL_FRONTMATTER_FIELDS {
+            return Err(SkillFailure::new(
+                "SkillResourceError",
+                format!("skill frontmatter exceeds {MAX_SKILL_FRONTMATTER_FIELDS} fields"),
+            ));
         }
     }
-    (Vec::new(), text.to_string())
+    let body_start = body_start.ok_or_else(|| {
+        SkillFailure::new(
+            "SkillFormatError",
+            "skill frontmatter is missing its closing delimiter",
+        )
+    })?;
+    Ok((front, rest[body_start..].to_string()))
+}
+
+fn normalized_skill_scope(raw: &str, kind: &str) -> Result<String, SkillFailure> {
+    let path = Path::new(raw);
+    if raw.is_empty() || raw.contains('\0') || path.is_absolute() {
+        return Err(SkillFailure::new(
+            "SkillPathError",
+            format!("{kind} path must be a non-empty project-relative path"),
+        ));
+    }
+    let mut normalized = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::Normal(component) => normalized.push(component),
+            Component::CurDir => {}
+            _ => {
+                return Err(SkillFailure::new(
+                    "SkillPathError",
+                    format!("{kind} path must not contain '..' or a platform prefix: {raw:?}"),
+                ));
+            }
+        }
+    }
+    if normalized.as_os_str().is_empty() {
+        return Ok(".".to_string());
+    }
+    normalized.to_str().map(str::to_string).ok_or_else(|| {
+        SkillFailure::new("SkillPathError", format!("{kind} path is not valid UTF-8"))
+    })
+}
+
+fn open_skill_file(root: &Path, scope: &str) -> Result<File, SkillFailure> {
+    let path = crate::config::confined_project_file(root, scope, "skill").map_err(|error| {
+        SkillFailure::new("SkillPathError", error.replacen("ModelPathError: ", "", 1))
+    })?;
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW);
+    }
+    let file = options.open(&path).map_err(|error| {
+        SkillFailure::new("SkillIoError", format!("open skill {scope:?}: {error}"))
+    })?;
+    let metadata = file.metadata().map_err(|error| {
+        SkillFailure::new("SkillIoError", format!("inspect skill {scope:?}: {error}"))
+    })?;
+    if !metadata.is_file() {
+        return Err(SkillFailure::new(
+            "SkillPathError",
+            format!("skill {scope:?} is not a regular file"),
+        ));
+    }
+    if metadata.len() > MAX_SKILL_BYTES {
+        return Err(SkillFailure::new(
+            "SkillResourceError",
+            format!(
+                "skill {scope:?} is {} bytes; maximum is {MAX_SKILL_BYTES}",
+                metadata.len()
+            ),
+        ));
+    }
+    let canonical_root = std::fs::canonicalize(root).map_err(|error| {
+        SkillFailure::new(
+            "SkillPathError",
+            format!("resolve project root {}: {error}", root.display()),
+        )
+    })?;
+    let final_target = std::fs::canonicalize(&path).map_err(|error| {
+        SkillFailure::new(
+            "SkillPathError",
+            format!("re-resolve skill {scope:?}: {error}"),
+        )
+    })?;
+    if !final_target.starts_with(&canonical_root) {
+        return Err(SkillFailure::new(
+            "SkillPathError",
+            format!("skill {scope:?} changed to outside the project root"),
+        ));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+
+        let final_metadata = std::fs::metadata(&final_target).map_err(|error| {
+            SkillFailure::new(
+                "SkillPathError",
+                format!("revalidate skill {scope:?}: {error}"),
+            )
+        })?;
+        if metadata.dev() != final_metadata.dev() || metadata.ino() != final_metadata.ino() {
+            return Err(SkillFailure::new(
+                "SkillPathError",
+                format!("skill {scope:?} changed while it was authorized"),
+            ));
+        }
+    }
+    Ok(file)
+}
+
+fn read_skill_file(root: &Path, scope: &str) -> Result<String, SkillFailure> {
+    let file = open_skill_file(root, scope)?;
+    let mut bytes = Vec::new();
+    file.take(MAX_SKILL_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| {
+            SkillFailure::new("SkillIoError", format!("read skill {scope:?}: {error}"))
+        })?;
+    if bytes.len() as u64 > MAX_SKILL_BYTES {
+        return Err(SkillFailure::new(
+            "SkillResourceError",
+            format!("skill {scope:?} grew beyond {MAX_SKILL_BYTES} bytes while being read"),
+        ));
+    }
+    String::from_utf8(bytes).map_err(|error| {
+        SkillFailure::new(
+            "SkillEncodingError",
+            format!("skill {scope:?} is not valid UTF-8: {error}"),
+        )
+    })
+}
+
+fn confined_skill_directory(root: &Path, scope: &str) -> Result<PathBuf, SkillFailure> {
+    let canonical_root = std::fs::canonicalize(root).map_err(|error| {
+        SkillFailure::new(
+            "SkillPathError",
+            format!("resolve project root {}: {error}", root.display()),
+        )
+    })?;
+    let mut directory = canonical_root.clone();
+    for component in Path::new(scope).components() {
+        if let Component::Normal(component) = component {
+            directory.push(component);
+            let metadata = std::fs::symlink_metadata(&directory).map_err(|error| {
+                SkillFailure::new(
+                    "SkillIoError",
+                    format!("inspect skill directory {scope:?}: {error}"),
+                )
+            })?;
+            if metadata.file_type().is_symlink() {
+                return Err(SkillFailure::new(
+                    "SkillPathError",
+                    format!("skill directory {scope:?} must not contain symlinks"),
+                ));
+            }
+        }
+    }
+    let canonical = std::fs::canonicalize(&directory).map_err(|error| {
+        SkillFailure::new(
+            "SkillIoError",
+            format!("resolve skill directory {scope:?}: {error}"),
+        )
+    })?;
+    if !canonical.starts_with(&canonical_root) {
+        return Err(SkillFailure::new(
+            "SkillPathError",
+            format!("skill directory {scope:?} escapes the project root"),
+        ));
+    }
+    let metadata = std::fs::symlink_metadata(&canonical).map_err(|error| {
+        SkillFailure::new(
+            "SkillIoError",
+            format!("inspect skill directory {scope:?}: {error}"),
+        )
+    })?;
+    if metadata.file_type().is_symlink() || !metadata.is_dir() {
+        return Err(SkillFailure::new(
+            "SkillPathError",
+            format!("skill directory {scope:?} is not a regular directory"),
+        ));
+    }
+    Ok(canonical)
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn confined_skill_directory_names(
+    root: &Path,
+    scope: &str,
+    directory: &Path,
+) -> Result<Vec<std::ffi::OsString>, SkillFailure> {
+    use std::ffi::CStr;
+    use std::os::fd::IntoRawFd;
+    use std::os::unix::ffi::OsStringExt;
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+
+    let mut options = OpenOptions::new();
+    options
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW);
+    let handle = options.open(directory).map_err(|error| {
+        SkillFailure::new(
+            "SkillIoError",
+            format!("open skill directory {scope:?}: {error}"),
+        )
+    })?;
+    let opened = handle.metadata().map_err(|error| {
+        SkillFailure::new(
+            "SkillIoError",
+            format!("inspect open skill directory {scope:?}: {error}"),
+        )
+    })?;
+    if !opened.is_dir() {
+        return Err(SkillFailure::new(
+            "SkillPathError",
+            format!("skill directory {scope:?} is no longer a directory"),
+        ));
+    }
+    let canonical_root = std::fs::canonicalize(root).map_err(|error| {
+        SkillFailure::new(
+            "SkillPathError",
+            format!("re-resolve project root {}: {error}", root.display()),
+        )
+    })?;
+    let final_target = std::fs::canonicalize(directory).map_err(|error| {
+        SkillFailure::new(
+            "SkillPathError",
+            format!("re-resolve skill directory {scope:?}: {error}"),
+        )
+    })?;
+    if !final_target.starts_with(&canonical_root) {
+        return Err(SkillFailure::new(
+            "SkillPathError",
+            format!("skill directory {scope:?} changed to outside the project root"),
+        ));
+    }
+    let final_metadata = std::fs::metadata(&final_target).map_err(|error| {
+        SkillFailure::new(
+            "SkillPathError",
+            format!("revalidate skill directory {scope:?}: {error}"),
+        )
+    })?;
+    if opened.dev() != final_metadata.dev() || opened.ino() != final_metadata.ino() {
+        return Err(SkillFailure::new(
+            "SkillPathError",
+            format!("skill directory {scope:?} changed while it was authorized"),
+        ));
+    }
+    let descriptor = handle.into_raw_fd();
+    // SAFETY: fdopendir takes ownership of this valid directory descriptor. On
+    // failure it does not close it, so that branch closes it explicitly.
+    let stream = unsafe { libc::fdopendir(descriptor) };
+    if stream.is_null() {
+        // SAFETY: fdopendir failed, so ownership of the valid descriptor remains here.
+        unsafe { libc::close(descriptor) };
+        return Err(SkillFailure::new(
+            "SkillIoError",
+            format!(
+                "open directory stream for skill directory {scope:?}: {}",
+                std::io::Error::last_os_error()
+            ),
+        ));
+    }
+    struct DirectoryStream(*mut libc::DIR);
+    impl Drop for DirectoryStream {
+        fn drop(&mut self) {
+            // SAFETY: the pointer came from a successful fdopendir call and is
+            // owned by this guard exactly once.
+            unsafe { libc::closedir(self.0) };
+        }
+    }
+    let stream = DirectoryStream(stream);
+    let mut names = Vec::new();
+    loop {
+        #[cfg(target_os = "linux")]
+        // SAFETY: libc exposes this thread-local errno pointer for the current thread.
+        let errno = unsafe { libc::__errno_location() };
+        #[cfg(target_os = "macos")]
+        // SAFETY: libc exposes this thread-local errno pointer for the current thread.
+        let errno = unsafe { libc::__error() };
+        // SAFETY: errno belongs to this thread and the directory stream remains owned.
+        unsafe { *errno = 0 };
+        // SAFETY: stream is a live DIR pointer; readdir's result is consumed
+        // before the next call and never retained as a borrowed pointer.
+        let entry = unsafe { libc::readdir(stream.0) };
+        if entry.is_null() {
+            // SAFETY: errno remains the current thread's valid errno pointer.
+            let code = unsafe { *errno };
+            if code == 0 {
+                break;
+            }
+            return Err(SkillFailure::new(
+                "SkillIoError",
+                format!(
+                    "enumerate skill directory {scope:?}: {}",
+                    std::io::Error::from_raw_os_error(code)
+                ),
+            ));
+        }
+        // SAFETY: POSIX guarantees d_name is NUL-terminated in this live dirent.
+        let name = unsafe { CStr::from_ptr((*entry).d_name.as_ptr()) }.to_bytes();
+        if matches!(name, b"." | b"..") {
+            continue;
+        }
+        if names.len() >= MAX_SKILL_DIRECTORY_ENTRIES {
+            return Err(SkillFailure::new(
+                "SkillResourceError",
+                format!("skill directory {scope:?} exceeds {MAX_SKILL_DIRECTORY_ENTRIES} entries"),
+            ));
+        }
+        names.push(std::ffi::OsString::from_vec(name.to_vec()));
+    }
+    Ok(names)
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn confined_skill_directory_names(
+    _root: &Path,
+    scope: &str,
+    directory: &Path,
+) -> Result<Vec<std::ffi::OsString>, SkillFailure> {
+    let entries = std::fs::read_dir(directory).map_err(|error| {
+        SkillFailure::new(
+            "SkillIoError",
+            format!("read skill directory {scope:?}: {error}"),
+        )
+    })?;
+    let mut names = Vec::new();
+    for entry in entries {
+        if names.len() >= MAX_SKILL_DIRECTORY_ENTRIES {
+            return Err(SkillFailure::new(
+                "SkillResourceError",
+                format!("skill directory {scope:?} exceeds {MAX_SKILL_DIRECTORY_ENTRIES} entries"),
+            ));
+        }
+        names.push(
+            entry
+                .map_err(|error| {
+                    SkillFailure::new(
+                        "SkillIoError",
+                        format!("enumerate skill directory {scope:?}: {error}"),
+                    )
+                })?
+                .file_name(),
+        );
+    }
+    Ok(names)
+}
+
+fn load_skill_directory(root: &Path, scope: &str) -> Result<Vec<Value>, SkillFailure> {
+    let directory = confined_skill_directory(root, scope)?;
+    let mut names = confined_skill_directory_names(root, scope, &directory)?;
+    names.retain(|name| {
+        Path::new(name)
+            .extension()
+            .is_some_and(|extension| extension == "md")
+    });
+    if names.len() > MAX_SKILL_DIRECTORY_FILES {
+        return Err(SkillFailure::new(
+            "SkillResourceError",
+            format!("skill directory {scope:?} exceeds {MAX_SKILL_DIRECTORY_FILES} Markdown files"),
+        ));
+    }
+    names.sort();
+    let mut loaded = Vec::with_capacity(names.len());
+    let mut total_bytes = 0_usize;
+    for name in names {
+        let name = name.to_str().ok_or_else(|| {
+            SkillFailure::new(
+                "SkillPathError",
+                format!("skill directory {scope:?} contains a non-UTF-8 Markdown filename"),
+            )
+        })?;
+        let child_scope = if scope == "." {
+            name.to_string()
+        } else {
+            format!("{scope}/{name}")
+        };
+        let text = read_skill_file(root, &child_scope)?;
+        total_bytes = total_bytes.checked_add(text.len()).ok_or_else(|| {
+            SkillFailure::new("SkillResourceError", "skill directory byte count overflow")
+        })?;
+        if total_bytes > MAX_SKILL_DIRECTORY_BYTES {
+            return Err(SkillFailure::new(
+                "SkillResourceError",
+                format!(
+                    "skill directory {scope:?} exceeds {MAX_SKILL_DIRECTORY_BYTES} content bytes"
+                ),
+            ));
+        }
+        loaded.push(parse_skill(&child_scope, &text)?);
+    }
+    Ok(loaded)
+}
+
+fn skill_context_field<'a>(
+    skill: &'a DictVal,
+    name: &str,
+    required: bool,
+) -> Result<&'a str, SkillFailure> {
+    match skill.get(name) {
+        Some(Value::Str(value)) => Ok(value),
+        None if !required => Ok(""),
+        None => Err(SkillFailure::new(
+            "SkillFormatError",
+            format!("skill context entry is missing string field {name:?}"),
+        )),
+        Some(value) => Err(SkillFailure::new(
+            "SkillTypeError",
+            format!(
+                "skill context field {name:?} must be a string, got {}",
+                value.type_name()
+            ),
+        )),
+    }
 }
 
 /// Render a list of skill dicts into one instruction block for a model context.
-fn skills_context(skills: &[Value]) -> String {
+fn skills_context(skills: &[Value]) -> Result<String, SkillFailure> {
+    if skills.len() > MAX_SKILL_DIRECTORY_FILES {
+        return Err(SkillFailure::new(
+            "SkillResourceError",
+            format!("skill context exceeds {MAX_SKILL_DIRECTORY_FILES} skills"),
+        ));
+    }
     let mut out = String::from("# Available skills\n");
     for s in skills {
-        if let Value::Dict(d) = s {
-            let d = d.borrow();
-            let name = d.get("name").map(Value::text).unwrap_or_default();
-            let desc = d.get("description").map(Value::text).unwrap_or_default();
-            let instr = d.get("instructions").map(Value::text).unwrap_or_default();
-            out.push_str(&format!("\n## {name}\n{desc}\n\n{instr}\n"));
+        let Value::Dict(d) = s else {
+            return Err(SkillFailure::new(
+                "SkillTypeError",
+                format!("skill context entries must be dicts, got {}", s.type_name()),
+            ));
+        };
+        let d = d.borrow();
+        let name = skill_context_field(&d, "name", true)?;
+        let description = skill_context_field(&d, "description", false)?;
+        let instructions = skill_context_field(&d, "instructions", true)?;
+        for part in ["\n## ", name, "\n", description, "\n\n", instructions, "\n"] {
+            let next = out.len().checked_add(part.len()).ok_or_else(|| {
+                SkillFailure::new("SkillResourceError", "skill context byte count overflow")
+            })?;
+            if next > MAX_SKILL_CONTEXT_BYTES {
+                return Err(SkillFailure::new(
+                    "SkillResourceError",
+                    format!("skill context exceeds {MAX_SKILL_CONTEXT_BYTES} bytes"),
+                ));
+            }
+            out.push_str(part);
         }
     }
-    out
+    Ok(out)
 }
 
-fn as_list(v: Option<&Value>) -> Vec<Value> {
-    match v {
-        Some(Value::List(l)) => l.borrow().clone(),
-        Some(other) => vec![other.clone()],
-        None => Vec::new(),
+fn skill_list(value: Option<&Value>) -> Result<Vec<Value>, SkillFailure> {
+    match value {
+        Some(Value::List(skills)) => {
+            let skills = skills.borrow();
+            if skills.len() > MAX_SKILL_DIRECTORY_FILES {
+                return Err(SkillFailure::new(
+                    "SkillResourceError",
+                    format!("skill list exceeds {MAX_SKILL_DIRECTORY_FILES} entries"),
+                ));
+            }
+            Ok(skills.clone())
+        }
+        Some(value) => Err(SkillFailure::new(
+            "SkillTypeError",
+            format!(
+                "skills must be supplied as a list, got {}",
+                value.type_name()
+            ),
+        )),
+        None => Err(SkillFailure::new(
+            "SkillTypeError",
+            "skills argument is required",
+        )),
     }
+}
+
+fn exact_skill_args(args: &[Value], op: &str, count: usize) -> Result<(), SkillFailure> {
+    if args.len() == count {
+        Ok(())
+    } else {
+        Err(SkillFailure::new(
+            "TypeError",
+            format!(
+                "skills.{op} expects exactly {count} positional arguments, got {}",
+                args.len()
+            ),
+        ))
+    }
+}
+
+fn skill_path_arg(args: &[Value], op: &str) -> Result<String, SkillFailure> {
+    exact_skill_args(args, op, 1)?;
+    let Value::Str(raw) = &args[0] else {
+        return Err(SkillFailure::new(
+            "TypeError",
+            format!(
+                "skills.{op} path must be a string, got {}",
+                args[0].type_name()
+            ),
+        ));
+    };
+    normalized_skill_scope(raw, "skill")
 }
 
 impl Interp {
@@ -99,65 +636,101 @@ impl Interp {
         ctx: &Ctx,
         op: &str,
         args: Vec<Value>,
+        kwargs: Vec<(String, Value)>,
         span: Span,
     ) -> ExecResult<Value> {
+        if !kwargs.is_empty() {
+            return self.err_at(
+                ctx,
+                span,
+                "TypeError",
+                &format!("skills.{op} does not accept keyword arguments"),
+            );
+        }
         match op {
             "load" => {
-                let rel = args.first().map(Value::text).unwrap_or_default();
-                let path = self.root.join(&rel);
-                match std::fs::read_to_string(&path) {
-                    Ok(text) => Ok(parse_skill(&rel, &text)),
-                    Err(e) => self.err_at(ctx, span, "IoError", &format!("load skill {rel}: {e}")),
+                let scope = match skill_path_arg(&args, op) {
+                    Ok(scope) => scope,
+                    Err(error) => return self.err_at(ctx, span, error.kind, &error.message),
+                };
+                self.check_effect_op_scoped(ctx, span, "fs.read", &scope)?;
+                match read_skill_file(&self.root, &scope)
+                    .and_then(|text| parse_skill(&scope, &text))
+                {
+                    Ok(skill) => Ok(skill),
+                    Err(error) => self.err_at(ctx, span, error.kind, &error.message),
                 }
             }
             "dir" => {
-                let rel = args.first().map(Value::text).unwrap_or_default();
-                let dir = self.root.join(&rel);
-                let mut out = Vec::new();
-                if let Ok(entries) = std::fs::read_dir(&dir) {
-                    let mut paths: Vec<_> =
-                        entries.filter_map(|e| e.ok().map(|e| e.path())).collect();
-                    paths.sort();
-                    for p in paths {
-                        if p.extension().map(|e| e == "md").unwrap_or(false) {
-                            if let Ok(text) = std::fs::read_to_string(&p) {
-                                let src = p
-                                    .strip_prefix(&self.root)
-                                    .unwrap_or(&p)
-                                    .to_string_lossy()
-                                    .to_string();
-                                out.push(parse_skill(&src, &text));
-                            }
-                        }
-                    }
+                let scope = match skill_path_arg(&args, op) {
+                    Ok(scope) => scope,
+                    Err(error) => return self.err_at(ctx, span, error.kind, &error.message),
+                };
+                self.check_effect_op_scoped(ctx, span, "fs.read", &scope)?;
+                match load_skill_directory(&self.root, &scope) {
+                    Ok(skills) => Ok(Value::list(skills)),
+                    Err(error) => self.err_at(ctx, span, error.kind, &error.message),
                 }
-                Ok(Value::list(out))
             }
-            "context" => Ok(Value::str(skills_context(&as_list(args.first())))),
+            "context" => {
+                if let Err(error) = exact_skill_args(&args, op, 1) {
+                    return self.err_at(ctx, span, error.kind, &error.message);
+                }
+                let skills = match skill_list(args.first()) {
+                    Ok(skills) => skills,
+                    Err(error) => return self.err_at(ctx, span, error.kind, &error.message),
+                };
+                match skills_context(&skills) {
+                    Ok(context) => Ok(Value::str(context)),
+                    Err(error) => self.err_at(ctx, span, error.kind, &error.message),
+                }
+            }
             "register" => {
                 // skills.register(model, skills) — attach the merged context to a
                 // model value so its invocations carry the skills.
-                let model = args.first().cloned().unwrap_or(Value::None);
-                let skills = as_list(args.get(1));
-                let context = skills_context(&skills);
-                if let Value::Model(m) = &model {
-                    let mut cfg = match &*m.config.borrow() {
-                        Some(Value::Dict(d)) => d.borrow().clone(),
-                        _ => DictVal::new(),
-                    };
-                    cfg.try_insert_string("skills_context".into(), Value::str(context))
-                        .expect("model skills config is within dictionary limits");
-                    cfg.try_insert_string("skills_count".into(), Value::Int(skills.len() as i64))
-                        .expect("model skills config is within dictionary limits");
-                    let new = ModelVal {
-                        name: m.name.clone(),
-                        id: m.id.clone(),
-                        role: m.role.clone(),
-                        config: RefCell::new(Some(Value::Dict(Rc::new(RefCell::new(cfg))))),
-                    };
-                    return Ok(Value::Model(Rc::new(new)));
+                if let Err(error) = exact_skill_args(&args, op, 2) {
+                    return self.err_at(ctx, span, error.kind, &error.message);
                 }
-                Ok(model)
+                let Value::Model(model) = &args[0] else {
+                    return self.err_at(
+                        ctx,
+                        span,
+                        "SkillTypeError",
+                        &format!(
+                            "skills.register expects a model as its first argument, got {}",
+                            args[0].type_name()
+                        ),
+                    );
+                };
+                let skills = match skill_list(args.get(1)) {
+                    Ok(skills) => skills,
+                    Err(error) => return self.err_at(ctx, span, error.kind, &error.message),
+                };
+                let context = match skills_context(&skills) {
+                    Ok(context) => context,
+                    Err(error) => return self.err_at(ctx, span, error.kind, &error.message),
+                };
+                let mut cfg = match &*model.config.borrow() {
+                    Some(Value::Dict(d)) => d.borrow().clone(),
+                    _ => DictVal::new(),
+                };
+                if let Err(error) =
+                    cfg.try_insert_string("skills_context".into(), Value::str(context))
+                {
+                    return self.err_at(ctx, span, "SkillResourceError", &error.to_string());
+                }
+                if let Err(error) =
+                    cfg.try_insert_string("skills_count".into(), Value::Int(skills.len() as i64))
+                {
+                    return self.err_at(ctx, span, "SkillResourceError", &error.to_string());
+                }
+                let new = ModelVal {
+                    name: model.name.clone(),
+                    id: model.id.clone(),
+                    role: model.role.clone(),
+                    config: RefCell::new(Some(Value::Dict(Rc::new(RefCell::new(cfg))))),
+                };
+                Ok(Value::Model(Rc::new(new)))
             }
             _ => self.err_at(ctx, span, "NameError", &format!("unknown skills.{op}")),
         }
@@ -165,6 +738,23 @@ impl Interp {
 
     fn mcp_session_mut(&mut self, id: usize) -> Option<&mut McpSession> {
         self.mcp_sessions.get_mut(id).and_then(|s| s.as_mut())
+    }
+
+    /// Prepare the only command shape accepted by the MCP spawn boundary.
+    /// Command policy and governed confinement are decided before any child can
+    /// be created; callers cannot pass an unchecked command to `spawn`.
+    fn prepare_mcp_command(&mut self, ctx: &Ctx, span: Span, cmd: &str) -> ExecResult<McpCommand> {
+        let (program, argv) = match parse_mcp_command(cmd) {
+            Ok(command) => command,
+            Err(error) => return self.err_at(ctx, span, "McpError", &error),
+        };
+        if let Some(reason) = self.denied_command_reason(&program, &argv) {
+            return self.err_at(ctx, span, "Denied", &reason);
+        }
+        match self.sandbox_command(program, argv) {
+            Ok((program, argv)) => Ok(McpCommand { program, argv }),
+            Err(reason) => self.err_at(ctx, span, "Denied", &reason),
+        }
     }
 
     pub(crate) fn mcp_op(
@@ -191,7 +781,8 @@ impl Interp {
                     };
                 }
                 let cmd = args.first().map(Value::text).unwrap_or_default();
-                match mcp_list_tools(&self.root, &cmd) {
+                let command = self.prepare_mcp_command(ctx, span, &cmd)?;
+                match mcp_list_tools(&self.root, &command) {
                     Ok(tools) => Ok(tools),
                     Err(e) => self.err_at(ctx, span, "McpError", &e),
                 }
@@ -199,7 +790,8 @@ impl Interp {
             "connect" => {
                 // Open a persistent session; return its handle id (§5.42).
                 let cmd = args.first().map(Value::text).unwrap_or_default();
-                match McpSession::connect(&self.root, &cmd) {
+                let command = self.prepare_mcp_command(ctx, span, &cmd)?;
+                match McpSession::connect(&self.root, &command) {
                     Ok(s) => {
                         let id = self.mcp_sessions.len();
                         self.mcp_sessions.push(Some(s));
@@ -245,7 +837,8 @@ impl Interp {
                     Ok(encoded) => encoded,
                     Err(error) => return self.err_at(ctx, span, "JsonError", &error),
                 };
-                match mcp_call_tool(&self.root, &cmd, &tool, &arg_json) {
+                let command = self.prepare_mcp_command(ctx, span, &cmd)?;
+                match mcp_call_tool(&self.root, &command, &tool, &arg_json) {
                     Ok(v) => Ok(v),
                     Err(e) => self.err_at(ctx, span, "McpError", &e),
                 }
@@ -254,7 +847,8 @@ impl Interp {
                 // Expose an MCP server's tools as skill dicts, so they register
                 // through the same skills.register path (uniform surface).
                 let cmd = args.first().map(Value::text).unwrap_or_default();
-                let tools = mcp_list_tools(&self.root, &cmd).map_err(|e| {
+                let command = self.prepare_mcp_command(ctx, span, &cmd)?;
+                let tools = mcp_list_tools(&self.root, &command).map_err(|e| {
                     crate::errors::Flow::Error(crate::errors::RtError::new("McpError", &e))
                 })?;
                 let mut out = Vec::new();
@@ -296,24 +890,66 @@ fn encode_mcp_args(value: Option<&Value>) -> Result<String, String> {
 
 // ---- minimal MCP stdio JSON-RPC client ------------------------------------
 
-fn spawn(root: &std::path::Path, cmd: &str) -> Result<std::process::Child, String> {
-    let parts: Vec<&str> = cmd.split_whitespace().collect();
-    let (prog, rest) = parts.split_first().ok_or("empty mcp command")?;
-    std::process::Command::new(prog)
-        .args(rest)
-        .current_dir(root) // relative script paths resolve against the project
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .map_err(|e| format!("spawn {prog}: {e}"))
+struct McpCommand {
+    program: String,
+    argv: Vec<String>,
+}
+
+fn parse_mcp_command(cmd: &str) -> Result<(String, Vec<String>), String> {
+    let mut parts = cmd.split_whitespace();
+    let program = parts.next().ok_or("empty mcp command")?.to_string();
+    Ok((program, parts.map(str::to_string).collect()))
+}
+
+struct McpChild {
+    child: Option<std::process::Child>,
+}
+
+impl McpChild {
+    fn spawn(root: &std::path::Path, command: &McpCommand) -> Result<Self, String> {
+        let child = std::process::Command::new(&command.program)
+            .args(&command.argv)
+            .current_dir(root) // relative script paths resolve against the project
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .map_err(|e| format!("spawn {}: {e}", command.program))?;
+        Ok(Self { child: Some(child) })
+    }
+
+    fn take_stdin(&mut self) -> Option<std::process::ChildStdin> {
+        self.child.as_mut()?.stdin.take()
+    }
+
+    fn take_stdout(&mut self) -> Option<std::process::ChildStdout> {
+        self.child.as_mut()?.stdout.take()
+    }
+
+    fn stop(&mut self) {
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+impl Drop for McpChild {
+    fn drop(&mut self) {
+        self.stop();
+    }
 }
 
 /// Run the MCP initialize handshake and return the parsed result of `method`.
-fn mcp_rpc(root: &std::path::Path, cmd: &str, method: &str, params: &str) -> Result<Value, String> {
-    let mut child = spawn(root, cmd)?;
-    let mut stdin = child.stdin.take().ok_or("no stdin")?;
-    let stdout = child.stdout.take().ok_or("no stdout")?;
+fn mcp_rpc(
+    root: &std::path::Path,
+    command: &McpCommand,
+    method: &str,
+    params: &str,
+) -> Result<Value, String> {
+    let mut child = McpChild::spawn(root, command)?;
+    let mut stdin = child.take_stdin().ok_or("no stdin")?;
+    let stdout = child.take_stdout().ok_or("no stdout")?;
     let mut reader = BufReader::new(stdout);
 
     let init = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"sema","version":"0.1"}}}"#;
@@ -349,15 +985,14 @@ fn mcp_rpc(root: &std::path::Path, cmd: &str, method: &str, params: &str) -> Res
             }
         }
     }
-    let _ = child.kill();
-    let _ = child.wait();
+    child.stop();
     crate::value::reject_rational_boundary(&result, "MCP JSON-RPC")?;
     crate::value::reject_typed_map_boundary(&result, "MCP JSON-RPC")?;
     Ok(result)
 }
 
-fn mcp_list_tools(root: &std::path::Path, cmd: &str) -> Result<Value, String> {
-    let result = mcp_rpc(root, cmd, "tools/list", "{}")?;
+fn mcp_list_tools(root: &std::path::Path, command: &McpCommand) -> Result<Value, String> {
+    let result = mcp_rpc(root, command, "tools/list", "{}")?;
     if let Value::Dict(d) = &result {
         if let Some(tools) = d.borrow().get("tools") {
             return Ok(tools.clone());
@@ -368,12 +1003,12 @@ fn mcp_list_tools(root: &std::path::Path, cmd: &str) -> Result<Value, String> {
 
 fn mcp_call_tool(
     root: &std::path::Path,
-    cmd: &str,
+    command: &McpCommand,
     tool: &str,
     arg_json: &str,
 ) -> Result<Value, String> {
     let params = format!(r#"{{"name":"{tool}","arguments":{arg_json}}}"#);
-    mcp_rpc(root, cmd, "tools/call", &params)
+    mcp_rpc(root, command, "tools/call", &params)
 }
 
 // ---- persistent MCP session (§5.42) ---------------------------------------
@@ -382,7 +1017,7 @@ fn mcp_call_tool(
 /// per-call spawn. Held in the interpreter's session registry; the child is
 /// killed on `close` (or when the registry drops at program end).
 pub struct McpSession {
-    child: std::process::Child,
+    child: McpChild,
     stdin: std::process::ChildStdin,
     reader: BufReader<std::process::ChildStdout>,
     next_id: u64,
@@ -390,10 +1025,10 @@ pub struct McpSession {
 
 impl McpSession {
     /// Spawn a server, run the initialize handshake, and return the session.
-    pub fn connect(root: &std::path::Path, cmd: &str) -> Result<McpSession, String> {
-        let mut child = spawn(root, cmd)?;
-        let mut stdin = child.stdin.take().ok_or("no stdin")?;
-        let stdout = child.stdout.take().ok_or("no stdout")?;
+    fn connect(root: &std::path::Path, command: &McpCommand) -> Result<McpSession, String> {
+        let mut child = McpChild::spawn(root, command)?;
+        let mut stdin = child.take_stdin().ok_or("no stdin")?;
+        let stdout = child.take_stdout().ok_or("no stdout")?;
         let mut reader = BufReader::new(stdout);
         let init = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"sema","version":"0.1"}}}"#;
         writeln!(stdin, "{init}").map_err(|e| e.to_string())?;
@@ -439,9 +1074,20 @@ impl McpSession {
         self.rpc("tools/call", &params)
     }
 
+    /// Stop the owned direct child exactly once. Whole-process-tree containment
+    /// belongs to the future production-confined runner, not this lifecycle guard.
+    pub fn stop(&mut self) {
+        self.child.stop();
+    }
+
     pub fn close(mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        self.stop();
+    }
+}
+
+impl Drop for McpSession {
+    fn drop(&mut self) {
+        self.stop();
     }
 }
 
@@ -475,6 +1121,34 @@ mod tests {
 
     use super::*;
 
+    #[cfg(unix)]
+    fn session_fixture(tag: &str) -> (std::path::PathBuf, McpCommand) {
+        let root =
+            std::env::temp_dir().join(format!("sema-mcp-session-{}-{tag}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(
+            root.join("server.sh"),
+            "while IFS= read -r line; do\n  case \"$line\" in\n    *'\"method\":\"initialize\"'*)\n      printf '%s\\n' '{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}'\n      ;;\n  esac\ndone\n",
+        )
+        .unwrap();
+        let command = McpCommand {
+            program: "/bin/sh".to_string(),
+            argv: vec!["server.sh".to_string()],
+        };
+        (root, command)
+    }
+
+    #[cfg(unix)]
+    fn process_exists(pid: u32) -> bool {
+        std::process::Command::new("/bin/kill")
+            .args(["-0", &pid.to_string()])
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(false)
+    }
+
     #[test]
     fn mcp_json_rpc_rejects_outbound_and_inbound_rationals() {
         let rational = Value::rational(BigInt::from(1), BigInt::from(2)).unwrap();
@@ -503,5 +1177,30 @@ mod tests {
         let response = b"{\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{\"$sema.codec\":2,\"$sema.type\":\"map\",\"$sema.value\":[[[\"int\",1],\"value\"]]}}\n";
         let error = read_result(&mut &response[..], 7).unwrap_err();
         assert!(error.contains("string-keyed"), "{error}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn mcp_session_stop_is_idempotent_and_reaps_direct_child() {
+        let (root, command) = session_fixture("stop");
+        let mut session = McpSession::connect(&root, &command).unwrap();
+        let pid = session.child.child.as_ref().unwrap().id();
+        session.stop();
+        session.stop();
+        assert!(session.child.child.is_none());
+        assert!(!process_exists(pid), "MCP direct child {pid} survived stop");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn mcp_session_drop_reaps_direct_child() {
+        let (root, command) = session_fixture("drop");
+        let pid = {
+            let session = McpSession::connect(&root, &command).unwrap();
+            session.child.child.as_ref().unwrap().id()
+        };
+        assert!(!process_exists(pid), "MCP direct child {pid} survived drop");
+        let _ = std::fs::remove_dir_all(root);
     }
 }

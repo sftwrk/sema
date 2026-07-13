@@ -10,9 +10,10 @@ fn ocr_errors_gracefully_without_model() {
     let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("ocrnative");
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(root.join("x.png"), b"input").unwrap();
     fs::write(
         root.join("src/main.sema"),
-        "def main() -> str !{fs.read}:\n    return ocr(\"x.png\")\n",
+        "def main() -> str !{fs.read, model.invoke}:\n    return ocr(\"x.png\")\n",
     )
     .unwrap();
     let err = sema_runtime::run_project(&root)

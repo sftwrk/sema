@@ -1,0 +1,87 @@
+{
+  "schema": "sema.scientific-qualifying-manifest/v1",
+  "operation_id": "domain_ops.construct_modular",
+  "protocol_sha256": "dfb63f54466cb1e7ce39559679502a08e9c267d9e289dbfee187f26c6454ebaf",
+  "qualifying": {
+    "warmups": 3,
+    "samples": 30
+  },
+  "platforms": {
+    "macos-arm64": {
+      "runner": "local-macos-arm64",
+      "target_triple": "aarch64-apple-darwin",
+      "binary_format": "mach-o-arm64"
+    },
+    "linux-x86_64": {
+      "runner": "local-linux-x86_64",
+      "target_triple": "x86_64-unknown-linux-gnu",
+      "binary_format": "elf-x86_64"
+    },
+    "windows-x86_64": {
+      "runner": "local-windows-x86_64",
+      "target_triple": "x86_64-pc-windows-msvc",
+      "binary_format": "pe-x86_64"
+    }
+  },
+  "phases": [
+    "parse-check",
+    "tree-off-first-warm",
+    "vm-off-first-warm",
+    "tree-standard-first-warm",
+    "vm-standard-first-warm",
+    "tagged-serialization",
+    "tensor-rejection",
+    "tensor-rank2-rejection",
+    "bridge-rejection"
+  ],
+  "budgets": {
+    "check_p95_ms": 1000,
+    "first_run_wall_ms": 2500,
+    "warm_p95_ms": 1500,
+    "peak_rss_bytes": 536870912,
+    "trace_median_overhead_pct": 200
+  },
+  "artifacts": {
+    "off": {
+      "events": 0,
+      "bytes": 0,
+      "kind_sequence_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "kind_counts": {},
+      "effect_op_counts": {}
+    },
+    "standard": {
+      "events": 4,
+      "kind_sequence_sha256": "34f3fbc817d54e407fe98f39674e72e157d6697f37efd787d97c003e1bcc4b64",
+      "kind_counts": {
+        "effect": 1,
+        "print": 1,
+        "run.end": 1,
+        "run.start": 1
+      },
+      "effect_op_counts": {}
+    }
+  },
+  "tagged_values": [
+    ["7277079225530582017", "9223372036854775808"],
+    ["5", "97"],
+    ["1", "2"],
+    ["9223372036854775807", "9223372036854775808"]
+  ],
+  "rejections": {
+    "tensor": {
+      "kind": "TypeError",
+      "stage": "runtime-self-repair",
+      "message": "modint value must be an exact integer"
+    },
+    "tensor-rank2": {
+      "kind": "TypeError",
+      "stage": "runtime-self-repair",
+      "message": "modint value must be an exact integer"
+    },
+    "bridge": {
+      "kind": "JsonError",
+      "stage": "runtime-self-repair",
+      "message": "Python bridge does not understand modint values; convert explicitly to a tagged record or str"
+    }
+  }
+}

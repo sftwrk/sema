@@ -1,0 +1,54 @@
+# Directive-shaped statements and clause words: `solve:` / `solve all:`
+# (LANGUAGE §5.51), `loop until ... max_iters` (§5.46), `is` / `is not`
+# type tests (§3.3), and supervise `enter` / `lane` clause words.
+
+trait Scored:
+    def score(self) -> f64
+
+struct Candidate(Scored):
+    weight: f64
+
+    def score(self) -> f64:
+        return self.weight
+
+def pick_pair() -> int !{}:
+    solve:
+        var x in range(1, 10)
+        var y in range(1, 10)
+        constraint x + y == 10
+        constraint x < y
+    return x
+
+def enumerate_pairs() -> int !{}:
+    solve all:
+        var a in range(1, 6)
+        var b in range(1, 6)
+        constraint a + b == 6
+        constraint a <= b
+    return len(solutions)
+
+def settle(target: f64) -> f64 !{}:
+    mut estimate = 1.0
+    loop until abs(estimate - target) < 0.001 max_iters 64:
+        estimate = (estimate + target) / 2.0
+    return estimate
+
+def describe(value: any) -> str !{}:
+    if value is Candidate:
+        return "candidate"
+    if value is not Scored:
+        return "unscored"
+    if value is int:
+        return "plain int"
+    return "other"
+
+def guarded(seed: int) -> int !{}:
+    supervise ranked:
+        lane best_effort
+        enter recovery
+        restart limit=3, window="30s"
+        fallback 0
+        return seed
+
+equation curvature(expr: any) -> any:
+    return (jacobian(expr), hessian(expr))

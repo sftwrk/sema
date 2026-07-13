@@ -1,9 +1,12 @@
 //! Exact bounded polynomial proof data and normalization over `ZZ`.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write;
 
+use num_bigint::BigInt;
 use num_traits::ToPrimitive;
 use sema_core::math_ast::{MathBin, MathExpr, MathKind, MathUnary};
+use sha2::{Digest, Sha256};
 
 pub(crate) type Monomial = Vec<(String, u16)>;
 pub(crate) type Polynomial = BTreeMap<Monomial, i128>;
@@ -12,6 +15,9 @@ const MAX_DEGREE: u16 = 32;
 const MAX_NODES: usize = 10_000;
 const MAX_TERMS: usize = 4_096;
 const MAX_VARIABLES: usize = 8;
+pub const MAX_BEZOUT_INPUT_BITS: u64 = 4_096;
+pub const MAX_BEZOUT_STEPS: usize = 10_000;
+const BEZOUT_PROOF_ID_DOMAIN: &[u8] = b"sema.proof.bezout.certificate.v1\0";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PolynomialTerm {
@@ -48,11 +54,81 @@ impl PolynomialCertificate {
     }
 }
 
+fn digest_bigint(digest: &mut Sha256, label: &[u8], value: &BigInt) {
+    digest_field(digest, label, &value.to_signed_bytes_be());
+}
+
+fn digest_field(digest: &mut Sha256, label: &[u8], value: &[u8]) {
+    digest.update((label.len() as u64).to_be_bytes());
+    digest.update(label);
+    digest.update((value.len() as u64).to_be_bytes());
+    digest.update(value);
+}
+
+/// Replayable exact `ZZ` certificate for Bézout's identity.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BezoutCertificate {
+    pub version: u8,
+    pub domain: String,
+    pub left: BigInt,
+    pub right: BigInt,
+    pub gcd: BigInt,
+    pub left_coefficient: BigInt,
+    pub right_coefficient: BigInt,
+}
+
+impl BezoutCertificate {
+    pub fn render(&self) -> String {
+        format!(
+            "{}:{}:{}*{}+{}*{}={}",
+            self.domain,
+            self.version,
+            self.left,
+            self.left_coefficient,
+            self.right,
+            self.right_coefficient,
+            self.gcd
+        )
+    }
+
+    pub fn proof_ref(&self) -> String {
+        let mut digest = Sha256::new();
+        digest.update(BEZOUT_PROOF_ID_DOMAIN);
+        digest_field(&mut digest, b"version", &[self.version]);
+        digest_field(&mut digest, b"domain", self.domain.as_bytes());
+        digest_bigint(&mut digest, b"left", &self.left);
+        digest_bigint(&mut digest, b"right", &self.right);
+        digest_bigint(&mut digest, b"gcd", &self.gcd);
+        digest_bigint(&mut digest, b"left_coefficient", &self.left_coefficient);
+        digest_bigint(&mut digest, b"right_coefficient", &self.right_coefficient);
+        let mut hex = String::with_capacity(64);
+        for byte in digest.finalize() {
+            write!(&mut hex, "{byte:02x}").expect("writing SHA-256 hex to String cannot fail");
+        }
+        format!("sema:proof:bezout:v1:sha256:{hex}")
+    }
+
+    /// Previous stable FNV identifier retained only for migration. It is not
+    /// a cryptographic proof identity and is never used for verification.
+    pub fn legacy_proof_ref(&self) -> String {
+        let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+        for byte in self.render().bytes() {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        format!("sema:proof:bezout:v1:{hash:016x}")
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ProofResult {
     Proved {
         proof_ref: String,
         certificate: PolynomialCertificate,
+    },
+    ProvedBezout {
+        proof_ref: String,
+        certificate: BezoutCertificate,
     },
     Disproved {
         counterexample: Vec<(String, i64)>,
@@ -60,6 +136,16 @@ pub enum ProofResult {
     Unknown {
         reason: String,
     },
+}
+
+pub(crate) fn validate_bezout_input(value: &BigInt) -> Result<(), String> {
+    if value.bits() > MAX_BEZOUT_INPUT_BITS {
+        Err(format!(
+            "Bézout proof input exceeds the {MAX_BEZOUT_INPUT_BITS}-bit exact bound"
+        ))
+    } else {
+        Ok(())
+    }
 }
 
 pub(crate) fn normalize(expression: &MathExpr) -> Result<Polynomial, String> {
@@ -162,9 +248,7 @@ fn exact_literal_i128(kind: &MathKind) -> Result<i128, String> {
         MathKind::BigInt(text) => crate::value::exact_integer_literal(text)
             .map_err(|error| error.to_string())?
             .to_i128()
-            .ok_or_else(|| {
-                format!("integer literal {text} exceeds the exact i128 proof domain")
-            }),
+            .ok_or_else(|| format!("integer literal {text} exceeds the exact i128 proof domain")),
         MathKind::Decimal(text) => {
             let value =
                 crate::value::exact_decimal_literal(text).map_err(|error| error.to_string())?;

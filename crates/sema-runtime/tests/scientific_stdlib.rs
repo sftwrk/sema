@@ -129,7 +129,7 @@ fn binary_functions_match_python_math() {
 }
 
 #[test]
-fn binary_functions_dispatch_over_tensor_shapes_without_implicit_broadcast() {
+fn binary_functions_share_numpy_trailing_axis_broadcast() {
     let pairs = [(0.0, 1.0), (1.0, 1.0), (-1.0, -1.0)];
     assert_tensor_matches(
         "math.atan2(tensor([0.0, 1.0, -1.0]), tensor([1.0, 1.0, -1.0]))",
@@ -192,9 +192,13 @@ fn binary_functions_dispatch_over_tensor_shapes_without_implicit_broadcast() {
         "[2, 1]"
     );
 
-    let error = run("math.hypot(tensor([[1.0, 2.0]]), tensor([1.0, 2.0]))").unwrap_err();
+    assert_eq!(
+        run("shape(math.hypot(tensor([[1.0, 2.0]]), tensor([1.0, 2.0])))").unwrap(),
+        "[1, 2]"
+    );
+    let error = run("math.hypot(tensor([[1.0, 2.0, 3.0]]), tensor([1.0, 2.0]))").unwrap_err();
     assert!(error.contains("ShapeError"), "{error}");
-    assert!(error.contains("[1, 2]") && error.contains("[2]"), "{error}");
+    assert!(error.contains("[1, 3]") && error.contains("[2]"), "{error}");
 }
 
 #[test]

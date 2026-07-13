@@ -15,26 +15,57 @@ exclude = ["crates/sema-py", "crates/sema-node"]
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
-license = "UNLICENSED"
+license = "LicenseRef-Proprietary"
+publish = false
+repository = "https://github.com/Xpitfire/sema"
 
 [workspace.dependencies]
 sema-core = { path = "crates/sema-core" }
 sema-runtime = { path = "crates/sema-runtime" }
 
-# Prebuilt cross-platform installers (cargo-dist): `dist build` / `dist plan`
-# produce signed macOS (.pkg/.tar.xz), Linux (.tar.xz), and Windows (.msi/.zip)
-# artifacts + a shell/powershell installer, from CI. See docs/INSTALL.md.
+# Optimized artifacts built by cargo-dist.
+[profile.dist]
+inherits = "release"
+lto = "thin"
+
+# Prebuilt cross-platform installers (dist): `dist build` / `dist plan`
+# produce per-target archives plus shell/PowerShell installers from CI. Signing,
+# notarization, and MSI/pkg formats are separate release gates. See docs/INSTALL.md.
 [workspace.metadata.dist]
-cargo-dist-version = "0.28.0"
+cargo-dist-version = "0.32.0"
+allow-dirty = ["ci"]
 ci = "github"
 installers = ["shell", "powershell"]
+# Proprietary releases publish only reviewed binaries/installers; GitHub's tag
+# archive remains available, while cargo-dist must not upload a workspace source bundle.
+source-tarball = false
+# A tag cannot reach artifact publication until the reusable locked test and
+# conformance workflow succeeds.
+plan-jobs = ["./release-gate"]
+# Pull requests build and execute the same native packaged-binary evidence lanes
+# as tags, but never host or announce a release.
+pr-run-mode = "upload"
+# Build only each announced application and its dependencies; a workspace-wide
+# release build would compile the excluded optional model utility as well.
+precise-builds = true
 targets = [
     "aarch64-apple-darwin",
-    "x86_64-apple-darwin",
     "x86_64-unknown-linux-gnu",
-    "aarch64-unknown-linux-gnu",
     "x86_64-pc-windows-msvc",
 ]
+
+[workspace.metadata.dist.github-custom-runners]
+aarch64-apple-darwin = "macos-14"
+x86_64-unknown-linux-gnu = "ubuntu-22.04"
+x86_64-pc-windows-msvc = "windows-2025"
+
 # Default artifacts build the fast, portable runtime (no ML stack). A `real-model`
 # variant is produced separately per-OS (candle links platform GPU backends).
 install-path = "CARGO_HOME"
+
+# Immutable resolutions of checkout v6, upload-artifact v7, and
+# download-artifact v8, verified from their GitHub tag refs on 2026-07-11.
+[workspace.metadata.dist.github-action-commits]
+"actions/checkout" = "df4cb1c069e1874edd31b4311f1884172cec0e10"
+"actions/upload-artifact" = "043fb46d1a93c77aae656e7c1c64a875d1fc6a0a"
+"actions/download-artifact" = "3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c"

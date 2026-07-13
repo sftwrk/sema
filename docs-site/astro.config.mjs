@@ -134,6 +134,10 @@ export default defineConfig({
               label: 'API Reference (generated)',
               items: [{ autogenerate: { directory: 'reference/stdlib-api' } }],
             },
+            {
+              label: 'Native API (generated)',
+              items: [{ autogenerate: { directory: 'reference/native-api' } }],
+            },
           ],
         },
         {

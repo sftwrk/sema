@@ -10,12 +10,246 @@ use std::fs::{self, File, Metadata, OpenOptions};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
+use sha2::{Digest, Sha256};
+
 use crate::journal::{JournalLevel, DEFAULT_RETENTION_DAYS};
 
 const CONFIG_MAX_BYTES: u64 = 256 * 1024;
 const CONFIG_MAX_ENTRIES: usize = 1024;
 const CONFIG_MAX_NESTING: usize = 8;
 const CONFIG_MAX_STRING_BYTES: usize = 64 * 1024;
+const MAX_IMAGE_INPUT_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_AUDIO_INPUT_BYTES: u64 = 512 * 1024 * 1024;
+const MAX_HASH_INPUT_BYTES: u64 = 512 * 1024 * 1024;
+
+pub(crate) struct ConfinedProjectInput {
+    _file: File,
+    backend_path: String,
+    provider_path: String,
+}
+
+impl ConfinedProjectInput {
+    pub(crate) fn backend_path(&self) -> Result<&str, String> {
+        use std::io::{Seek, SeekFrom};
+
+        let mut file = self
+            ._file
+            .try_clone()
+            .map_err(|error| format!("ModelPathError: clone private input snapshot: {error}"))?;
+        file.seek(SeekFrom::Start(0))
+            .map_err(|error| format!("ModelPathError: rewind private input snapshot: {error}"))?;
+        Ok(&self.backend_path)
+    }
+
+    pub(crate) fn provider_path(&self) -> &str {
+        &self.provider_path
+    }
+
+    pub(crate) fn read_to_string(&self) -> Result<String, String> {
+        use std::io::{Read, Seek, SeekFrom};
+
+        let mut file = self
+            ._file
+            .try_clone()
+            .map_err(|error| format!("ModelPathError: clone confined input: {error}"))?;
+        file.seek(SeekFrom::Start(0))
+            .map_err(|error| format!("ModelPathError: rewind confined input: {error}"))?;
+        let mut text = String::new();
+        file.read_to_string(&mut text)
+            .map_err(|error| format!("ModelPathError: read confined text input: {error}"))?;
+        Ok(text)
+    }
+
+    pub(crate) fn sha256_hex(&self) -> Result<String, String> {
+        use std::io::{Read, Seek, SeekFrom};
+
+        let mut file = self
+            ._file
+            .try_clone()
+            .map_err(|error| format!("FileHashError: clone confined input: {error}"))?;
+        file.seek(SeekFrom::Start(0))
+            .map_err(|error| format!("FileHashError: rewind confined input: {error}"))?;
+        let mut digest = Sha256::new();
+        let mut buffer = [0_u8; 64 * 1024];
+        loop {
+            let read = file
+                .read(&mut buffer)
+                .map_err(|error| format!("FileHashError: read confined input: {error}"))?;
+            if read == 0 {
+                break;
+            }
+            digest.update(&buffer[..read]);
+        }
+        Ok(format!("{:x}", digest.finalize()))
+    }
+}
+
+fn snapshot_confined_input(file: &File, max_bytes: u64) -> Result<File, String> {
+    use std::io::{Read, Seek, SeekFrom};
+
+    let mut source = file
+        .try_clone()
+        .map_err(|error| format!("ModelPathError: clone confined input: {error}"))?;
+    source
+        .seek(SeekFrom::Start(0))
+        .map_err(|error| format!("ModelPathError: rewind confined input: {error}"))?;
+    let mut snapshot = tempfile::tempfile()
+        .map_err(|error| format!("ModelPathError: create private input snapshot: {error}"))?;
+    let copied = std::io::copy(&mut source.take(max_bytes + 1), &mut snapshot)
+        .map_err(|error| format!("ModelPathError: copy private input snapshot: {error}"))?;
+    if copied > max_bytes {
+        return Err(format!(
+            "ModelResourceError: confined input grew beyond {max_bytes} bytes"
+        ));
+    }
+    snapshot
+        .seek(SeekFrom::Start(0))
+        .map_err(|error| format!("ModelPathError: rewind private input snapshot: {error}"))?;
+    Ok(snapshot)
+}
+
+pub(crate) fn open_confined_project_input(
+    root: &Path,
+    raw: &str,
+    kind: &str,
+) -> Result<ConfinedProjectInput, String> {
+    let resolved = confined_project_file(root, raw, kind)?;
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW);
+    }
+    let file = options.open(&resolved).map_err(|error| {
+        format!(
+            "ModelPathError: open confined {kind} {}: {error}",
+            resolved.display()
+        )
+    })?;
+    let opened = file.metadata().map_err(|error| {
+        format!(
+            "ModelPathError: inspect confined {kind} {}: {error}",
+            resolved.display()
+        )
+    })?;
+    let max = match kind {
+        "audio" => MAX_AUDIO_INPUT_BYTES,
+        "hash" => MAX_HASH_INPUT_BYTES,
+        "file" => 8 * 1024 * 1024,
+        _ => MAX_IMAGE_INPUT_BYTES,
+    };
+    if opened.len() > max {
+        return Err(format!(
+            "ModelResourceError: {kind} input is {} bytes; maximum is {max}",
+            opened.len()
+        ));
+    }
+    let canonical_root = fs::canonicalize(root)
+        .map_err(|error| format!("ModelPathError: resolve project root: {error}"))?;
+    let final_target = fs::canonicalize(&resolved).map_err(|error| {
+        format!(
+            "ModelPathError: re-resolve confined {kind} {}: {error}",
+            resolved.display()
+        )
+    })?;
+    if !final_target.starts_with(&canonical_root) {
+        return Err(format!(
+            "ModelPathError: {kind} path changed to outside the project root"
+        ));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::fd::AsRawFd;
+        use std::os::unix::fs::MetadataExt;
+
+        let final_metadata = fs::metadata(&final_target)
+            .map_err(|error| format!("ModelPathError: verify confined {kind} identity: {error}"))?;
+        if opened.dev() != final_metadata.dev() || opened.ino() != final_metadata.ino() {
+            return Err(format!(
+                "ModelPathError: {kind} input changed while it was authorized"
+            ));
+        }
+        let snapshot = snapshot_confined_input(&file, max)?;
+        let prefix = if cfg!(target_os = "linux") {
+            "/proc/self/fd"
+        } else {
+            "/dev/fd"
+        };
+        return Ok(ConfinedProjectInput {
+            backend_path: format!("{prefix}/{}", snapshot.as_raw_fd()),
+            provider_path: raw.to_string(),
+            _file: snapshot,
+        });
+    }
+    #[cfg(not(unix))]
+    Err(
+        "ModelUnavailable: descriptor-bound multimodal inputs are unsupported on this platform"
+            .into(),
+    )
+}
+
+pub(crate) fn confined_project_file(root: &Path, raw: &str, kind: &str) -> Result<PathBuf, String> {
+    let relative = Path::new(raw);
+    if raw.is_empty()
+        || relative.is_absolute()
+        || relative.components().any(|component| {
+            !matches!(
+                component,
+                std::path::Component::Normal(_) | std::path::Component::CurDir
+            )
+        })
+    {
+        return Err(format!(
+            "ModelPathError: {kind} path must be project-relative without '..': {raw:?}"
+        ));
+    }
+    let canonical_root = fs::canonicalize(root)
+        .map_err(|error| format!("ModelPathError: resolve project root: {error}"))?;
+    let mut cursor = canonical_root.clone();
+    for component in relative.components() {
+        if let std::path::Component::Normal(component) = component {
+            cursor.push(component);
+            let metadata = fs::symlink_metadata(&cursor).map_err(|error| {
+                format!(
+                    "ModelPathError: inspect {kind} {}: {error}",
+                    cursor.display()
+                )
+            })?;
+            if metadata.file_type().is_symlink() {
+                return Err(format!(
+                    "ModelPathError: {kind} path must not contain symlinks: {}",
+                    cursor.display()
+                ));
+            }
+        }
+    }
+    let resolved = fs::canonicalize(&cursor).map_err(|error| {
+        format!(
+            "ModelPathError: resolve {kind} {}: {error}",
+            cursor.display()
+        )
+    })?;
+    if !resolved.starts_with(&canonical_root) {
+        return Err(format!(
+            "ModelPathError: {kind} path escapes project root: {}",
+            resolved.display()
+        ));
+    }
+    let metadata = fs::symlink_metadata(&resolved).map_err(|error| {
+        format!(
+            "ModelPathError: inspect {kind} {}: {error}",
+            resolved.display()
+        )
+    })?;
+    if !metadata.is_file() {
+        return Err(format!(
+            "ModelPathError: {kind} path is not a regular file: {}",
+            resolved.display()
+        ));
+    }
+    Ok(resolved)
+}
 
 /// How an accepted self-heal patch is applied (§5.11) — the explicit design
 /// choice for how far the runtime may modify itself:
@@ -63,10 +297,23 @@ impl HealApply {
 pub struct Config {
     pub seed: u64,
     pub temperature: f64,
+    /// Explicit deterministic-engine opt-in (`[engine] deterministic = true` or
+    /// `SEMA_DETERMINISTIC=1`). Default OFF: model-backed generation, agent
+    /// loops, `simulate`, and semantic judging have NO silent fallback — an
+    /// unconfigured capability fails loud (`ModelUnavailable`), never fabricated
+    /// output. ON runs the built-in deterministic engine (an explicit "mock
+    /// run"); it is NEVER recovery for a configured-but-failed real backend.
+    pub deterministic: bool,
     pub stream_window: usize,
     pub stream_budget: usize,
     /// capability (embed/generate/summarize/ocr/vision/stt/tts) -> model id.
     pub models: BTreeMap<String, String>,
+    #[cfg(feature = "real-model")]
+    pub legacy_model_paths: Option<(String, String)>,
+    #[cfg(feature = "real-model")]
+    pub model_bundle: Option<String>,
+    #[cfg(feature = "real-model")]
+    pub model_bundle_identity: Option<String>,
     /// Audit-trail verbosity preset (§6.5): `[journal] level = ...`. Default
     /// `standard` — decision-traceable at low overhead; `audit` for compliance.
     pub journal_level: JournalLevel,
@@ -87,13 +334,14 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Config {
-        // Smart defaults: the built-in deterministic engine backs text/embedding;
-        // multimodal capabilities name their intended small default model (loaded
-        // by the corresponding adapter when a real backend is configured, §5.38).
+        // Smart defaults: embedding/summarization have grounded built-in backends;
+        // generate is unconfigured (fails loud until a real model, a provider, or
+        // `[engine] deterministic` is set); multimodal names its intended default
+        // model, loaded by the adapter when a real backend is configured (§5.38).
         let mut models = BTreeMap::new();
         for (cap, id) in [
             ("embed", "builtin-hash-embed"),
-            ("generate", "builtin-mock (or GGUF via real-model)"),
+            ("generate", "unconfigured"),
             ("summarize", "builtin-extractive"),
             ("ocr", "default-ocr-small"),
             ("vision", "default-vision-small"),
@@ -108,6 +356,13 @@ impl Default for Config {
             stream_window: 1000,
             stream_budget: 4000,
             models,
+            deterministic: false,
+            #[cfg(feature = "real-model")]
+            legacy_model_paths: None,
+            #[cfg(feature = "real-model")]
+            model_bundle: None,
+            #[cfg(feature = "real-model")]
+            model_bundle_identity: None,
             journal_level: JournalLevel::Standard,
             source_capture: false,
             retention_days: DEFAULT_RETENTION_DAYS,
@@ -121,10 +376,23 @@ impl Config {
     /// Load `<root>/sema.toml` over defaults; a genuinely missing file is the
     /// only case that returns defaults.
     pub fn load(root: &Path) -> Result<Config, String> {
+        let deterministic = deterministic_env()?;
+        let env_heal_apply = heal_apply_env()?;
         let Some(text) = read_config(root)? else {
-            return Ok(Config::default());
+            let mut cfg = Config::default();
+            cfg.deterministic = deterministic;
+            if let Some(heal_apply) = env_heal_apply {
+                cfg.heal_apply = heal_apply;
+            }
+            return Ok(cfg);
         };
         let flat = parse_config(&text)?;
+        validate_model_settings(&flat)?;
+        #[cfg(feature = "real-model")]
+        let (legacy_model_paths, model_bundle, model_bundle_identity) =
+            validate_explicit_real_model(root, &flat)?;
+        #[cfg(not(feature = "real-model"))]
+        validate_explicit_real_model(root, &flat)?;
         let mut cfg = Config::default();
         for (key, value) in &flat {
             match key.as_str() {
@@ -132,6 +400,7 @@ impl Config {
                 "engine.temperature" => {
                     cfg.temperature = finite_number(key, value)?;
                 }
+                "engine.deterministic" => cfg.deterministic = boolean(key, value)?,
                 "stream.window" => cfg.stream_window = positive_size(key, value)?,
                 "stream.budget" => cfg.stream_budget = positive_size(key, value)?,
                 "journal.level" => cfg.journal_level = journal_level(key, value)?,
@@ -162,12 +431,151 @@ impl Config {
                 }
             }
         }
+        if deterministic {
+            cfg.deterministic = true;
+        }
+        if let Some(heal_apply) = env_heal_apply {
+            cfg.heal_apply = heal_apply;
+        }
         cfg.values = flat
             .into_iter()
             .map(|(key, value)| (key, value.text()))
             .collect();
+        #[cfg(feature = "real-model")]
+        {
+            cfg.legacy_model_paths = legacy_model_paths;
+            cfg.model_bundle = model_bundle;
+            cfg.model_bundle_identity = model_bundle_identity;
+        }
         Ok(cfg)
     }
+}
+
+fn validate_model_settings(flat: &BTreeMap<String, Scalar>) -> Result<(), String> {
+    let bundle = flat.get("models.bundle");
+    let generate = flat.get("models.generate");
+    let tokenizer = flat.get("models.tokenizer");
+    if bundle.is_some() && (generate.is_some() || tokenizer.is_some()) {
+        return Err(
+            "ModelConfigError: models.bundle cannot be combined with legacy generate/tokenizer paths"
+                .into(),
+        );
+    }
+    for (key, value) in [
+        ("models.bundle", bundle),
+        ("models.generate", generate),
+        ("models.tokenizer", tokenizer),
+    ] {
+        if let Some(value) = value {
+            let value =
+                string_value(key, value).map_err(|error| format!("ModelConfigError: {error}"))?;
+            if value.is_empty() {
+                return Err(format!("ModelConfigError: {key} must not be empty"));
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(feature = "real-model")]
+fn validate_explicit_real_model(
+    root: &Path,
+    flat: &BTreeMap<String, Scalar>,
+) -> Result<(Option<(String, String)>, Option<String>, Option<String>), String> {
+    let bundle = flat.get("models.bundle");
+    let generate = flat.get("models.generate");
+    let tokenizer = flat.get("models.tokenizer");
+    if bundle.is_some() && (generate.is_some() || tokenizer.is_some()) {
+        return Err(
+            "ModelConfigError: models.bundle cannot be combined with legacy generate/tokenizer paths"
+                .into(),
+        );
+    }
+    if let Some(bundle) = bundle {
+        let bundle = string_value("models.bundle", bundle)?;
+        if bundle.is_empty() {
+            return Err("ModelConfigError: models.bundle must not be empty".into());
+        }
+        let identity = sema_model::validate_generation_bundle_manifest(root, bundle)
+            .map_err(|error| error.to_string())?;
+        return Ok((None, Some(bundle.to_string()), Some(identity)));
+    }
+    if generate.is_none() && tokenizer.is_none() {
+        return Ok((None, None, None));
+    }
+    let generate = generate
+        .ok_or_else(|| {
+            "ModelConfigError: models.tokenizer requires models.generate (GGUF path)".to_string()
+        })
+        .and_then(|value| string_value("models.generate", value))?;
+    let tokenizer = tokenizer
+        .ok_or_else(|| {
+            "ModelConfigError: models.generate requires models.tokenizer (JSON path)".to_string()
+        })
+        .and_then(|value| string_value("models.tokenizer", value))?;
+    if generate.is_empty() || tokenizer.is_empty() {
+        return Err("ModelConfigError: model artifact paths must not be empty".into());
+    }
+
+    validate_legacy_model_path(generate, "models.generate")?;
+    validate_legacy_model_path(tokenizer, "models.tokenizer")?;
+    Ok((
+        Some((generate.to_string(), tokenizer.to_string())),
+        None,
+        None,
+    ))
+}
+
+#[cfg(feature = "real-model")]
+fn validate_legacy_model_path(path: &str, key: &str) -> Result<(), String> {
+    let path = Path::new(path);
+    if path.is_absolute()
+        || path.as_os_str().is_empty()
+        || path.components().any(|component| {
+            !matches!(
+                component,
+                std::path::Component::Normal(_) | std::path::Component::CurDir
+            )
+        })
+    {
+        return Err(format!(
+            "ModelPathError: {key} must be project-relative without '..'"
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(not(feature = "real-model"))]
+fn validate_explicit_real_model(
+    _root: &Path,
+    flat: &BTreeMap<String, Scalar>,
+) -> Result<(), String> {
+    let bundle = flat.get("models.bundle");
+    let generate = flat.get("models.generate");
+    let tokenizer = flat.get("models.tokenizer");
+    if bundle.is_some() && (generate.is_some() || tokenizer.is_some()) {
+        return Err(
+            "ModelConfigError: models.bundle cannot be combined with legacy generate/tokenizer paths"
+                .into(),
+        );
+    }
+    if bundle.is_none() && generate.is_none() && tokenizer.is_none() {
+        return Ok(());
+    }
+    if bundle.is_some() {
+        return Err("ModelUnavailable: project requests a model bundle, but this sema build does not include the real-model feature".into());
+    }
+    if tokenizer.is_none() {
+        return Err(
+            "ModelConfigError: models.generate requires models.tokenizer (JSON path)".into(),
+        );
+    }
+    if generate.is_none() {
+        return Err(
+            "ModelConfigError: models.tokenizer requires models.generate (GGUF path)".into(),
+        );
+    }
+    Err("ModelUnavailable: project requests a real model, but this sema build does not include the real-model feature".into())
 }
 
 /// Fail-closed `SEMA_DEBUG_SOURCE` parse: `1` opts into immutable source
@@ -186,6 +594,52 @@ pub(crate) fn debug_source_env() -> Result<bool, String> {
         Err(std::env::VarError::NotUnicode(_)) => {
             Err("SEMA_DEBUG_SOURCE must be valid unicode (\"0\" or \"1\")".into())
         }
+    }
+}
+
+/// Fail-closed `SEMA_DETERMINISTIC` parse: `1` forces the built-in deterministic
+/// engine on for this run (an explicit "mock run"); unset/empty/`0` leave the
+/// config decision alone; any other value is a loud error — never a silent
+/// no-op. Mirrors `debug_source_env`.
+pub(crate) fn deterministic_env() -> Result<bool, String> {
+    match std::env::var("SEMA_DETERMINISTIC") {
+        Ok(value) => match value.as_str() {
+            "" | "0" => Ok(false),
+            "1" => Ok(true),
+            other => Err(format!(
+                "SEMA_DETERMINISTIC must be \"0\" or \"1\", not {other:?}"
+            )),
+        },
+        Err(std::env::VarError::NotPresent) => Ok(false),
+        Err(std::env::VarError::NotUnicode(_)) => {
+            Err("SEMA_DETERMINISTIC must be valid unicode (\"0\" or \"1\")".into())
+        }
+    }
+}
+
+/// Fail-closed `SEMA_HEAL_LIVE` parse. Explicit false values force staged
+/// operation, explicit true values allow only ephemeral in-process changes,
+/// and persistence must be named explicitly. Unknown values never grant
+/// self-modification authority.
+pub(crate) fn heal_apply_env() -> Result<Option<HealApply>, String> {
+    match std::env::var("SEMA_HEAL_LIVE") {
+        Ok(value) if value.trim().is_empty() => Ok(None),
+        Ok(value) => parse_heal_apply_env(&value).map(Some),
+        Err(std::env::VarError::NotPresent) => Ok(None),
+        Err(std::env::VarError::NotUnicode(_)) => {
+            Err("SEMA_HEAL_LIVE must be valid unicode (staged|live|persistent)".into())
+        }
+    }
+}
+
+fn parse_heal_apply_env(value: &str) -> Result<HealApply, String> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "0" | "false" | "off" | "staged" => Ok(HealApply::Staged),
+        "1" | "true" | "live" | "inprocess" | "in-process" | "ephemeral" => Ok(HealApply::Live),
+        "persistent" | "persist" | "durable" => Ok(HealApply::Persistent),
+        _ => Err(format!(
+            "SEMA_HEAL_LIVE must be staged|live|persistent (or 0|1), not {value:?}"
+        )),
     }
 }
 
@@ -823,6 +1277,42 @@ fn string_value<'a>(key: &str, value: &'a Scalar) -> Result<&'a str, String> {
     }
 }
 
+#[cfg(all(test, unix))]
+mod confined_input_tests {
+    use super::open_confined_project_input;
+    use std::fs;
+
+    #[test]
+    fn project_growth_cannot_change_private_input_snapshot() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("input.bin"), b"original").unwrap();
+        let input = open_confined_project_input(root.path(), "input.bin", "file").unwrap();
+        fs::write(
+            root.path().join("input.bin"),
+            b"replacement that grows after authorization",
+        )
+        .unwrap();
+        assert_eq!(input.read_to_string().unwrap(), "original");
+        assert_eq!(
+            fs::read(input.backend_path().unwrap()).unwrap(),
+            b"original"
+        );
+    }
+
+    #[test]
+    fn file_hash_uses_the_confined_private_snapshot() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("input.bin"), b"original").unwrap();
+        let input = open_confined_project_input(root.path(), "input.bin", "hash").unwrap();
+        fs::write(root.path().join("input.bin"), b"replacement").unwrap();
+        assert_eq!(
+            input.sha256_hex().unwrap(),
+            "0682c5f2076f099c34cfdd15a9e063849ed437a49677e6fcc5b4198c76575be5"
+        );
+        assert!(open_confined_project_input(root.path(), "../outside", "hash").is_err());
+    }
+}
+
 fn non_negative_integer(key: &str, value: &Scalar) -> Result<i64, String> {
     match value {
         Scalar::Integer(value, _) if *value >= 0 => Ok(*value),
@@ -893,5 +1383,24 @@ fn heal_apply(key: &str, value: &Scalar) -> Result<HealApply, String> {
         _ => Err(format!(
             "invalid sema.toml heal.apply {value:?}; expected staged|live|persistent"
         )),
+    }
+}
+
+#[cfg(test)]
+mod heal_env_tests {
+    use super::{parse_heal_apply_env, HealApply};
+
+    #[test]
+    fn heal_environment_is_explicit_and_fail_closed() {
+        for value in ["0", "false", "off", "staged"] {
+            assert_eq!(parse_heal_apply_env(value).unwrap(), HealApply::Staged);
+        }
+        for value in ["1", "true", "live", "in-process", "ephemeral"] {
+            assert_eq!(parse_heal_apply_env(value).unwrap(), HealApply::Live);
+        }
+        for value in ["persistent", "persist", "durable"] {
+            assert_eq!(parse_heal_apply_env(value).unwrap(), HealApply::Persistent);
+        }
+        assert!(parse_heal_apply_env("typo").is_err());
     }
 }

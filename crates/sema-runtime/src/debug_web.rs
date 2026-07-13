@@ -8,40 +8,56 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use sha2::{Digest, Sha256};
 
 use crate::debug_snapshot::{
-    patch_lineage_digest, source_set_digest, stable_source_id, PatchMode, BASE_AST_REASON,
-    EFFECTIVE_AST_MUTABLE_REASON, EFFECTIVE_AST_OVERLAY_REASON, EFFECTIVE_AST_STABLE_REASON,
-    EXECUTION_PROVENANCE_SCHEMA, MAX_DECLARATIONS_PER_SOURCE, MAX_DECLARATION_NAME_CHARS,
+    ast_node_digest_fields, declaration_ast_digest_fields, parser_build_digest,
+    patch_lineage_digest, source_set_digest, stable_ast_node_id, stable_declaration_node_id,
+    stable_source_id, PatchMode, AST_NODE_DIGEST_DOMAIN, AST_NODE_ID_DOMAIN, AST_NODE_ID_PREFIX,
+    AST_NODE_REASON, BASE_AST_REASON, DECLARATION_AST_DIGEST_DOMAIN, DECLARATION_AST_REASON,
+    DECLARATION_NODE_ID_DOMAIN, DECLARATION_NODE_ID_PREFIX, EFFECTIVE_AST_MUTABLE_REASON,
+    EFFECTIVE_AST_OVERLAY_REASON, EFFECTIVE_AST_STABLE_REASON, EXECUTION_PROVENANCE_SCHEMA,
+    MAX_AST_NODES_PER_SOURCE, MAX_DECLARATIONS_PER_SOURCE, MAX_DECLARATION_NAME_CHARS,
     MAX_EXECUTION_PROVENANCE_BYTES, MAX_MODULE_ID_CHARS, MAX_PATCH_LINEAGE_IDS,
     MAX_PATCH_LINEAGE_ID_CHARS, MAX_PROVENANCE_PATCH_ID_BYTES, MAX_PROVENANCE_STDLIB_LABEL_BYTES,
-    MAX_SNAPSHOT_DECLARATIONS, MAX_SNAPSHOT_SOURCES, MAX_SNAPSHOT_SOURCE_BYTES,
-    MAX_SNAPSHOT_TOTAL_BYTES, MAX_SOURCE_INDEX_BYTES, PARSER_VERSION_REASON,
+    MAX_SNAPSHOT_AST_NODES, MAX_SNAPSHOT_DECLARATIONS, MAX_SNAPSHOT_INDEX_NODES,
+    MAX_SNAPSHOT_SOURCES, MAX_SNAPSHOT_SOURCE_BYTES, MAX_SNAPSHOT_TOTAL_BYTES,
+    MAX_SOURCE_INDEX_BYTES, PARSER_BUILD_DIGEST_DOMAIN, PARSER_VERSION_REASON,
     PATCH_LINEAGE_DIGEST_DOMAIN, PATCH_LIVE_REASON, PATCH_PERSISTENT_REASON, PATCH_STAGED_REASON,
     SOURCE_ID_PREFIX, SOURCE_INDEX_PATH, SOURCE_SET_DIGEST_DOMAIN, SOURCE_SNAPSHOT_SCHEMA,
 };
+#[cfg(test)]
+use crate::journal::journal_chain_hash;
 use crate::journal::{
-    journal_chain_hash, journal_chain_seed, JOURNAL_CHAIN_DOMAIN, JOURNAL_INTEGRITY_SCHEMA,
-    MAX_EVENT_LINE_BYTES,
+    journal_chain_hash_reuse, journal_chain_seed, JOURNAL_CHAIN_DOMAIN, JOURNAL_INTEGRITY_SCHEMA,
+    MAX_EVENT_LINE_BYTES, MAX_RUN_COMPLETION_BYTES, RUN_COMPLETION_PATH, RUN_COMPLETION_SCHEMA,
 };
 use crate::json;
+use crate::observation::{
+    validate_value as validate_observation, MAX_OBSERVATION_BATCH_RECORDS, OBSERVATION_PAGE_SCHEMA,
+};
 use crate::value::Value;
 
-const INDEX_HTML: &str = include_str!("../../../debug-ui/index.html");
-const APP_JS: &str = include_str!("../../../debug-ui/dist/app.js");
-const STYLES_CSS: &str = include_str!("../../../debug-ui/styles.css");
+// Synced from the repository-level debugger bundle by
+// `packaging/pypi/sync_runtime_assets.py`; crate-local copies keep sdists
+// self-contained without changing the bytes served by the runtime.
+const INDEX_HTML: &str = include_str!("../assets/debug-ui/index.html");
+const APP_JS: &str = include_str!("../assets/debug-ui/dist/app.js");
+const STYLES_CSS: &str = include_str!("../assets/debug-ui/styles.css");
 const MANIFEST_SCHEMA: &str = "sema.run-manifest/v1";
 const EVENT_SCHEMA: &str = "sema.journal-event/v0";
 const API_SCHEMA: &str = "sema.debug.events/v1";
+const LIFECYCLE_API_SCHEMA: &str = "sema.debug.lifecycle/v1";
 const SOURCE_API_SCHEMA: &str = "sema.debug.source/v1";
 /// `patch:` prefix plus the maximum patch lineage id length.
 const MAX_ORIGIN_CHARS: usize = 6 + MAX_PATCH_LINEAGE_ID_CHARS;
 const MAX_REQUEST_BYTES: usize = 16 * 1024;
 const MAX_REQUEST_LINE: usize = 4 * 1024;
 const MAX_HEADERS: usize = 64;
+const MAX_REQUEST_WALL_TIME: Duration = Duration::from_secs(5);
+const MAX_REQUEST_IDLE_TIME: Duration = Duration::from_secs(3);
 const MAX_MANIFEST_BYTES: u64 = 64 * 1024;
 const MAX_JOURNAL_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_SCAN_BYTES: usize = 64 * 1024 * 1024;
@@ -71,6 +87,12 @@ pub fn serve_debug_run(run_dir: &Path, port: u16) -> Result<(), String> {
 /// keeps serving the completed run post-mortem until the process is
 /// interrupted. The service reuses the exact `sema debug serve` machinery:
 /// same token, Host/Origin checks, path confinement, and payload caps.
+#[cfg(feature = "no-journal")]
+pub fn debug_run_project(_project_dir: &Path, _port: u16) -> Result<(), String> {
+    Err("JournalUnavailable: this Sema binary was compiled with no-journal".into())
+}
+
+#[cfg(not(feature = "no-journal"))]
 pub fn debug_run_project(project_dir: &Path, port: u16) -> Result<(), String> {
     let worker_slot: Arc<Mutex<Option<thread::JoinHandle<Result<(), String>>>>> =
         Arc::new(Mutex::new(None));
@@ -165,12 +187,9 @@ impl DebugServer {
                             .name("sema-debug-http".into())
                             .spawn(move || {
                                 let _guard = ActiveConnection(worker_active);
-                                if let Err(error) = serve_connection(
-                                    &worker_run,
-                                    &mut stream,
-                                    port,
-                                    &worker_token,
-                                ) {
+                                if let Err(error) =
+                                    serve_connection(&worker_run, &mut stream, port, &worker_token)
+                                {
                                     eprintln!("[sema] debug connection failed: {error}");
                                 }
                             })
@@ -203,7 +222,7 @@ pub fn latest_debug_run(project_root: &Path) -> Result<PathBuf, String> {
     }
     let entries = fs::read_dir(&runs)
         .map_err(|error| format!("cannot read run store {}: {error}", runs.display()))?;
-    let mut latest = None;
+    let mut candidates = Vec::new();
     for entry in entries {
         let entry = entry.map_err(|error| format!("cannot inspect run store entry: {error}"))?;
         let path = entry.path();
@@ -214,6 +233,12 @@ pub fn latest_debug_run(project_root: &Path) -> Result<PathBuf, String> {
             // including leftovers from a terminated older process.
             continue;
         }
+        if name.is_some_and(|name| name.starts_with("run-")) {
+            candidates.push(path);
+        }
+    }
+    candidates.sort_by(|left, right| right.file_name().cmp(&left.file_name()));
+    for path in candidates {
         let metadata = fs::symlink_metadata(&path)
             .map_err(|error| format!("cannot inspect run candidate {}: {error}", path.display()))?;
         if metadata.file_type().is_symlink() {
@@ -222,15 +247,11 @@ pub fn latest_debug_run(project_root: &Path) -> Result<PathBuf, String> {
                 path.display()
             ));
         }
-        let run_named = name.is_some_and(|name| name.starts_with("run-"));
         if !metadata.is_dir() {
-            if run_named {
-                return Err(format!(
-                    "run candidate must be a real directory: {}",
-                    path.display()
-                ));
-            }
-            continue;
+            return Err(format!(
+                "run candidate must be a real directory: {}",
+                path.display()
+            ));
         }
         let resolved = fs::canonicalize(&path)
             .map_err(|error| format!("cannot resolve run candidate {}: {error}", path.display()))?;
@@ -240,17 +261,34 @@ pub fn latest_debug_run(project_root: &Path) -> Result<PathBuf, String> {
                 resolved.display()
             ));
         }
-        if !validate_run_artifacts(&resolved)? {
+        let completion_path = resolved.join(RUN_COMPLETION_PATH);
+        let claims_completion = match fs::symlink_metadata(&completion_path) {
+            Ok(_) => true,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+            Err(error) => {
+                return Err(format!(
+                    "cannot inspect run completion {}: {error}",
+                    completion_path.display()
+                ))
+            }
+        };
+        let artifacts_complete = validate_run_artifacts(&resolved)?;
+        if claims_completion && !artifacts_complete {
+            return Err(format!(
+                "newest claimed-complete run is missing its bound manifest or journal: {}",
+                resolved.display()
+            ));
+        }
+        if !claims_completion || !artifacts_complete {
             continue;
         }
-        if latest
-            .as_ref()
-            .is_none_or(|prior: &PathBuf| resolved.file_name() > prior.file_name())
-        {
-            latest = Some(resolved);
-        }
+        DebugRun::open(&resolved)?.require_completion()?;
+        return Ok(resolved);
     }
-    latest.ok_or_else(|| format!("no interpreter runs found under {}", runs.display()))
+    Err(format!(
+        "no completed interpreter runs found under {}",
+        runs.display()
+    ))
 }
 
 fn require_real_directory(path: &Path, label: &str) -> Result<(), String> {
@@ -322,14 +360,52 @@ impl Drop for ActiveConnection {
 }
 
 pub(crate) struct DebugRun {
+    run_dir: PathBuf,
+    run_id: String,
     manifest: Vec<u8>,
     journal: Mutex<JournalState>,
+    completion: Mutex<Option<RunCompletion>>,
     sources: Option<SourceStore>,
+    /// Cross-process correlation identity from the run manifest: present iff
+    /// this run is an isolated child whose parent declared the child's typed
+    /// member node before spawning it. Every observation event in this run's
+    /// journal must carry exactly this stamp.
+    parent_linkage: Option<ParentLinkage>,
+}
+
+#[derive(Clone)]
+struct RunCompletion {
+    status: String,
+    outcome: Option<String>,
+    finished_at: Option<String>,
+    journal_level: String,
+    replayable: bool,
+    journal_bytes: u64,
+    journal_sha256: String,
+    journal_events: u64,
+    journal_final_hash: String,
+    completion_bytes: u64,
+    completion_sha256: String,
+}
+
+pub(crate) struct JournalSummary {
+    pub(crate) events: u64,
+    pub(crate) bytes: u64,
+    pub(crate) sha256: String,
+    pub(crate) final_hash: [u8; 32],
+    first_kind: Option<String>,
+    first_level: Option<String>,
+    last_kind: Option<String>,
+    last_outcome: Option<String>,
+    last_time: Option<String>,
+    last_run_id: Option<String>,
+    last_events: Option<u64>,
 }
 
 #[derive(Clone)]
 struct JournalCursor {
     seq: u64,
+    observation_cursor: u64,
     offset: u64,
     chain_hash: [u8; 32],
     prefix_digest: Sha256,
@@ -339,6 +415,7 @@ impl Default for JournalCursor {
     fn default() -> JournalCursor {
         JournalCursor {
             seq: 0,
+            observation_cursor: 0,
             offset: 0,
             chain_hash: journal_chain_seed(),
             prefix_digest: Sha256::new(),
@@ -357,23 +434,50 @@ struct FileStamp {
     len: u64,
     modified: Option<SystemTime>,
     #[cfg(unix)]
-    device: u64,
+    changed_seconds: i64,
     #[cfg(unix)]
+    changed_nanoseconds: i64,
+    #[cfg(any(unix, windows))]
+    device: u64,
+    #[cfg(any(unix, windows))]
     inode: u64,
+    #[cfg(windows)]
+    identity_known: bool,
+    #[cfg(windows)]
+    reparse_point: bool,
 }
 
 impl FileStamp {
     fn from_metadata(metadata: &Metadata) -> FileStamp {
         #[cfg(unix)]
         use std::os::unix::fs::MetadataExt;
+        #[cfg(windows)]
+        use std::os::windows::fs::MetadataExt;
+
+        #[cfg(windows)]
+        let volume = metadata.volume_serial_number();
+        #[cfg(windows)]
+        let index = metadata.file_index();
 
         FileStamp {
             len: metadata.len(),
             modified: metadata.modified().ok(),
             #[cfg(unix)]
+            changed_seconds: metadata.ctime(),
+            #[cfg(unix)]
+            changed_nanoseconds: metadata.ctime_nsec(),
+            #[cfg(unix)]
             device: metadata.dev(),
             #[cfg(unix)]
             inode: metadata.ino(),
+            #[cfg(windows)]
+            device: volume.unwrap_or_default() as u64,
+            #[cfg(windows)]
+            inode: index.unwrap_or_default(),
+            #[cfg(windows)]
+            identity_known: volume.is_some() && index.is_some(),
+            #[cfg(windows)]
+            reparse_point: metadata.file_attributes() & 0x400 != 0,
         }
     }
 
@@ -382,11 +486,57 @@ impl FileStamp {
         {
             self.device == other.device && self.inode == other.inode
         }
-        #[cfg(not(unix))]
+        #[cfg(windows)]
         {
-            true
+            self.identity_known
+                && other.identity_known
+                && !self.reparse_point
+                && !other.reparse_point
+                && self.device == other.device
+                && self.inode == other.inode
+        }
+        #[cfg(not(any(unix, windows)))]
+        {
+            false
         }
     }
+
+    #[cfg(unix)]
+    fn same_immutable_content(self, other: FileStamp) -> bool {
+        self.same_identity(other)
+            && self.len == other.len
+            && self.modified.is_some()
+            && self.modified == other.modified
+            && self.changed_seconds == other.changed_seconds
+            && self.changed_nanoseconds == other.changed_nanoseconds
+    }
+}
+
+fn journal_path_stamp(run_dir: &Path) -> Result<FileStamp, JournalReadError> {
+    let path = run_dir.join("journal.jsonl");
+    let metadata = fs::symlink_metadata(&path).map_err(|error| {
+        JournalReadError::new(
+            "journal.io_error",
+            format!("cannot inspect named run journal: {error}"),
+        )
+    })?;
+    if metadata.file_type().is_symlink() || !metadata.is_file() {
+        return Err(JournalReadError::new(
+            "journal.file_replaced",
+            "the named run journal is no longer a regular non-symlink file",
+        ));
+    }
+    Ok(FileStamp::from_metadata(&metadata))
+}
+
+#[cfg(any(unix, windows))]
+fn require_file_identity_support() -> Result<(), String> {
+    Ok(())
+}
+
+#[cfg(not(any(unix, windows)))]
+fn require_file_identity_support() -> Result<(), String> {
+    Err("debug evidence requires stable operating-system file identity support".into())
 }
 
 #[derive(Debug)]
@@ -414,11 +564,26 @@ struct JournalState {
     file: File,
     checkpoints: Vec<JournalCursor>,
     stamp: FileStamp,
+    sealed_cache: Option<SealedJournalCache>,
+    #[cfg(test)]
+    completion_scans: usize,
+    #[cfg(test)]
+    cached_pages: usize,
+    #[cfg(test)]
+    full_digest_scans: usize,
+}
+
+#[derive(Clone, Copy)]
+struct SealedJournalCache {
+    stamp: FileStamp,
+    events: u64,
+    bytes: u64,
 }
 
 struct SourceStore {
     index: Mutex<VerifiedSourceFile>,
     sources: BTreeMap<String, SourceArtifact>,
+    node_sources: BTreeMap<String, String>,
 }
 
 struct SourceArtifact {
@@ -426,6 +591,22 @@ struct SourceArtifact {
     digest_hex: String,
     origin_label: String,
     file: Mutex<VerifiedSourceFile>,
+}
+
+struct StoredDeclaration {
+    node_id: String,
+    kind: String,
+    name: String,
+    start: usize,
+    end: usize,
+}
+
+struct StoredAstNode {
+    node_id: String,
+    parent_id: String,
+    kind: String,
+    start: usize,
+    end: usize,
 }
 
 /// Parsed per-entry lineage from the pinned index: `file`, `stdlib`, or
@@ -495,6 +676,18 @@ impl DebugRun {
     /// source byte, recomputed content ID, origin lineage, and provenance
     /// digest. Shared by the HTTP inspector and the replay verifier.
     pub(crate) fn open(run_dir: &Path) -> Result<DebugRun, String> {
+        Self::open_inner(run_dir, true)
+    }
+
+    /// Replay performs completion validation and projection in one streaming
+    /// pass, so opening must not eagerly consume the sealed journal first.
+    /// Manifest, path, source, and initial-event validation remain identical.
+    pub(crate) fn open_for_replay(run_dir: &Path) -> Result<DebugRun, String> {
+        Self::open_inner(run_dir, false)
+    }
+
+    fn open_inner(run_dir: &Path, validate_completion: bool) -> Result<DebugRun, String> {
+        require_file_identity_support()?;
         let metadata = fs::symlink_metadata(run_dir).map_err(|error| {
             format!(
                 "cannot inspect run directory {}: {error}",
@@ -528,7 +721,15 @@ impl DebugRun {
         for field in ["parent_run_id", "track_id"] {
             optional_bounded_string(&parsed, field, 512)?;
         }
+        let parent_linkage = parse_parent_linkage(&parsed)?;
         let run_id = bounded_string(&parsed, "run_id", 512)?;
+        let journal_level = bounded_string(&parsed, "journal_level", 16)?;
+        if !matches!(
+            journal_level.as_str(),
+            "off" | "minimal" | "standard" | "audit"
+        ) {
+            return Err("run manifest has an unsupported journal level".into());
+        }
         if run_dir.file_name().and_then(|name| name.to_str()) != Some(run_id.as_str()) {
             return Err("run manifest id does not match its directory name".into());
         }
@@ -541,15 +742,36 @@ impl DebugRun {
                 .metadata()
                 .map_err(|error| format!("cannot inspect open run journal: {error}"))?,
         );
-        Ok(DebugRun {
+        let run = DebugRun {
+            run_dir,
+            run_id,
             manifest,
             journal: Mutex::new(JournalState {
                 file: journal,
                 checkpoints: vec![JournalCursor::default()],
                 stamp,
+                sealed_cache: None,
+                #[cfg(test)]
+                completion_scans: 0,
+                #[cfg(test)]
+                cached_pages: 0,
+                #[cfg(test)]
+                full_digest_scans: 0,
             }),
+            completion: Mutex::new(None),
             sources,
-        })
+            parent_linkage,
+        };
+        if validate_completion
+            && run
+                .run_dir
+                .join(RUN_COMPLETION_PATH)
+                .try_exists()
+                .map_err(|error| format!("cannot inspect run completion: {error}"))?
+        {
+            run.require_completion()?;
+        }
+        Ok(run)
     }
 
     /// The exact validated manifest bytes this run was opened with.
@@ -557,19 +779,335 @@ impl DebugRun {
         &self.manifest
     }
 
+    #[cfg(test)]
+    fn sealed_cache_counts(&self) -> (usize, usize, usize) {
+        let journal = self.journal.lock().unwrap();
+        (
+            journal.completion_scans,
+            journal.cached_pages,
+            journal.checkpoints.len(),
+        )
+    }
+
+    pub(crate) fn require_completion(&self) -> Result<(), String> {
+        if self.refresh_completion()?.is_none() {
+            return Err(
+                "journal.incomplete: run has no verified terminal completion seal".to_string(),
+            );
+        }
+        Ok(())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn require_replayable_completion(&self) -> Result<(), String> {
+        self.require_completion()?;
+        let completion = self
+            .completion
+            .lock()
+            .map_err(|_| "run completion lock is poisoned")?;
+        if completion.as_ref().is_some_and(|value| !value.replayable) {
+            return Err(format!(
+                "JournalUnavailable: {} journal evidence has no terminal replay boundary",
+                completion.as_ref().unwrap().journal_level
+            ));
+        }
+        Ok(())
+    }
+
+    /// Validate a terminal replayable completion seal and stream its journal
+    /// projection through the same pass. This is the replay-only equivalent
+    /// of `require_replayable_completion` followed by `scan_events`, without
+    /// reading and parsing every event twice.
+    pub(crate) fn scan_replayable_events(
+        &self,
+        visit: impl FnMut(&ValidatedEvent, &str) -> Result<(), String>,
+    ) -> Result<JournalSummary, String> {
+        let Some((completion, summary)) = self.load_completion_with_scan(visit)? else {
+            return Err(
+                "journal.incomplete: run has no verified terminal completion seal".to_string(),
+            );
+        };
+        if !completion.replayable {
+            return Err(format!(
+                "JournalUnavailable: {} journal evidence has no terminal replay boundary",
+                completion.journal_level
+            ));
+        }
+        // The completion bytes were read before the journal. Re-open them
+        // after the pass so a concurrent replacement cannot bless evidence.
+        self.verify_completion_artifact(&completion)?;
+        *self
+            .completion
+            .lock()
+            .map_err(|_| "run completion lock is poisoned")? = Some(completion);
+        Ok(summary)
+    }
+
+    fn verified_completion(&self) -> Result<Option<RunCompletion>, String> {
+        let completion = self
+            .completion
+            .lock()
+            .map_err(|_| "run completion lock is poisoned")?
+            .clone();
+        if let Some(value) = &completion {
+            self.verify_completion_artifact(value)?;
+        }
+        Ok(completion)
+    }
+
+    fn refresh_completion(&self) -> Result<Option<RunCompletion>, String> {
+        if let Some(completion) = self.verified_completion()? {
+            return Ok(Some(completion));
+        }
+        let Some(completion) = self.load_completion()? else {
+            return Ok(None);
+        };
+        *self
+            .completion
+            .lock()
+            .map_err(|_| "run completion lock is poisoned")? = Some(completion.clone());
+        Ok(Some(completion))
+    }
+
+    fn verify_completion_artifact(&self, completion: &RunCompletion) -> Result<(), String> {
+        let mut file = open_fixed_file(
+            &self.run_dir,
+            RUN_COMPLETION_PATH,
+            MAX_RUN_COMPLETION_BYTES,
+            "run completion",
+        )?;
+        let bytes = read_fixed_file(&mut file, MAX_RUN_COMPLETION_BYTES, "run completion")?;
+        if bytes.len() as u64 != completion.completion_bytes
+            || hex_sha256(&Sha256::digest(&bytes)) != completion.completion_sha256
+        {
+            return Err("run completion changed after it was verified".into());
+        }
+        Ok(())
+    }
+
+    fn load_completion(&self) -> Result<Option<RunCompletion>, String> {
+        self.load_completion_with_scan(|_, _| Ok(()))
+            .map(|loaded| loaded.map(|(completion, _)| completion))
+    }
+
+    fn load_completion_with_scan(
+        &self,
+        visit: impl FnMut(&ValidatedEvent, &str) -> Result<(), String>,
+    ) -> Result<Option<(RunCompletion, JournalSummary)>, String> {
+        let path = self.run_dir.join(RUN_COMPLETION_PATH);
+        match fs::symlink_metadata(&path) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(format!("cannot inspect run completion: {error}")),
+            Ok(_) => {}
+        }
+        let mut file = open_fixed_file(
+            &self.run_dir,
+            RUN_COMPLETION_PATH,
+            MAX_RUN_COMPLETION_BYTES,
+            "run completion",
+        )?;
+        let bytes = read_fixed_file(&mut file, MAX_RUN_COMPLETION_BYTES, "run completion")?;
+        let text = std::str::from_utf8(&bytes)
+            .map_err(|_| "run completion is not valid UTF-8".to_string())?;
+        validate_json_depth(text)?;
+        let parsed =
+            json::parse(text).map_err(|error| format!("invalid run completion JSON: {error}"))?;
+        require_object_fields(
+            &parsed,
+            &[
+                "schema",
+                "run_id",
+                "status",
+                "outcome",
+                "journal_level",
+                "finished_at",
+                "manifest",
+                "journal",
+            ],
+            "run completion",
+        )?;
+        require_string(&parsed, "schema", RUN_COMPLETION_SCHEMA)?;
+        let manifest_text = std::str::from_utf8(&self.manifest)
+            .map_err(|_| "run manifest is not valid UTF-8".to_string())?;
+        let manifest = json::parse(manifest_text)
+            .map_err(|error| format!("invalid run manifest JSON: {error}"))?;
+        let run_id = bounded_string(&manifest, "run_id", 512)?;
+        if bounded_string(&parsed, "run_id", 512)? != run_id {
+            return Err("run completion belongs to a different run".into());
+        }
+        let status = bounded_string(&parsed, "status", 32)?;
+        let outcome = nullable_bounded_string(&parsed, "outcome", 512)?;
+        let finished_at = nullable_bounded_string(&parsed, "finished_at", 128)?;
+        let journal_level = bounded_string(&parsed, "journal_level", 16)?;
+        if !matches!(
+            journal_level.as_str(),
+            "off" | "minimal" | "standard" | "audit"
+        ) {
+            return Err("run completion has an unsupported journal level".into());
+        }
+        let manifest_level = bounded_string(&manifest, "journal_level", 16)?;
+        if manifest_level != journal_level {
+            return Err("run completion journal level does not match the manifest".into());
+        }
+        let manifest_pin = object_field(&parsed, "manifest")?;
+        require_object_fields(
+            &manifest_pin,
+            &["path", "bytes", "sha256"],
+            "run completion manifest pin",
+        )?;
+        require_string(&manifest_pin, "path", "manifest.json")?;
+        let expected_manifest_bytes = unsigned_field(&manifest_pin, "bytes")?;
+        let expected_manifest_sha = digest_field(&manifest_pin, "sha256")?;
+        if expected_manifest_bytes != self.manifest.len() as u64
+            || expected_manifest_sha != hex_sha256(&Sha256::digest(&self.manifest))
+        {
+            return Err("run completion manifest pin does not match the manifest".into());
+        }
+        let journal_pin = object_field(&parsed, "journal")?;
+        require_object_fields(
+            &journal_pin,
+            &["path", "bytes", "sha256", "events", "final_hash"],
+            "run completion journal pin",
+        )?;
+        require_string(&journal_pin, "path", "journal.jsonl")?;
+        let expected_bytes = unsigned_field(&journal_pin, "bytes")?;
+        let expected_sha = digest_field(&journal_pin, "sha256")?;
+        let expected_events = unsigned_field(&journal_pin, "events")?;
+        let expected_hash = digest_field(&journal_pin, "final_hash")?;
+        let replayable = matches!(journal_level.as_str(), "standard" | "audit");
+        let completion = RunCompletion {
+            status: status.clone(),
+            outcome: outcome.clone(),
+            finished_at: finished_at.clone(),
+            journal_level: journal_level.clone(),
+            replayable,
+            journal_bytes: expected_bytes,
+            journal_sha256: expected_sha.clone(),
+            journal_events: expected_events,
+            journal_final_hash: expected_hash.clone(),
+            completion_bytes: bytes.len() as u64,
+            completion_sha256: hex_sha256(&Sha256::digest(&bytes)),
+        };
+        let summary = self
+            .scan_events_with_completion(visit, Some(&completion))
+            .map_err(|error| error.to_string())?;
+        if replayable {
+            let outcome = outcome
+                .as_deref()
+                .ok_or_else(|| "terminal run completion has no outcome".to_string())?;
+            let finished_at = finished_at
+                .as_deref()
+                .ok_or_else(|| "terminal run completion has no finish time".to_string())?;
+            if completion_status(outcome)? != status {
+                return Err("run completion status does not match its outcome".into());
+            }
+            if summary.first_kind.as_deref() != Some("run.start") {
+                return Err("terminal run journal is missing its run.start boundary".into());
+            }
+            if summary.first_level.as_deref() != Some(journal_level.as_str()) {
+                return Err("run.start journal level does not match the manifest".into());
+            }
+            if summary.last_kind.as_deref() != Some("run.end")
+                || summary.last_outcome.as_deref() != Some(outcome)
+                || summary.last_time.as_deref() != Some(finished_at)
+                || summary.last_run_id.as_deref() != Some(run_id.as_str())
+                || summary.last_events.and_then(|value| value.checked_add(1))
+                    != Some(summary.events)
+            {
+                return Err("terminal run boundary does not match the completion seal".into());
+            }
+        } else {
+            if status != "unrecorded" || outcome.is_some() || finished_at.is_some() {
+                return Err("low-detail completion must not assert an unrecorded outcome".into());
+            }
+            if summary.first_kind.as_deref() == Some("run.start")
+                || summary.last_kind.as_deref() == Some("run.end")
+            {
+                return Err("non-standard journal contains an unexpected run boundary".into());
+            }
+        }
+        Ok(Some((completion, summary)))
+    }
+
+    fn lifecycle_bytes(&self) -> Result<Vec<u8>, String> {
+        let manifest = json::parse(
+            std::str::from_utf8(&self.manifest)
+                .map_err(|_| "run manifest is not valid UTF-8".to_string())?,
+        )
+        .map_err(|error| format!("invalid run manifest JSON: {error}"))?;
+        let journal_level = bounded_string(&manifest, "journal_level", 16)?;
+        match self.require_completion() {
+            Ok(()) => {
+                self.scan_events(|_, _| Ok(()))
+                    .map_err(|error| error.to_string())?;
+                let completion = self
+                    .completion
+                    .lock()
+                    .map_err(|_| "run completion lock is poisoned")?
+                    .clone()
+                    .ok_or_else(|| "verified run completion disappeared".to_string())?;
+                let outcome = completion
+                    .outcome
+                    .as_ref()
+                    .map_or_else(|| "null".to_string(), |value| format!("\"{}\"", json::escape(value)));
+                let finished_at = completion
+                    .finished_at
+                    .as_ref()
+                    .map_or_else(|| "null".to_string(), |value| format!("\"{}\"", json::escape(value)));
+                Ok(format!(
+                    "{{\"schema\":\"{LIFECYCLE_API_SCHEMA}\",\"state\":\"terminal\",\"evidence\":\"sealed_complete\",\"status\":\"{}\",\"outcome\":{outcome},\"finished_at\":{finished_at},\"journal_level\":\"{}\",\"replayable\":{}}}",
+                    json::escape(&completion.status),
+                    json::escape(&completion.journal_level),
+                    completion.replayable,
+                )
+                .into_bytes())
+            }
+            Err(error) if error.starts_with("journal.incomplete:") => Ok(format!(
+                "{{\"schema\":\"{LIFECYCLE_API_SCHEMA}\",\"state\":\"unsealed\",\"evidence\":\"partial_prefix_only\",\"journal_level\":\"{}\",\"replayable\":false}}",
+                json::escape(&journal_level),
+            )
+            .into_bytes()),
+            Err(error) => Err(error),
+        }
+    }
+
     /// Sequentially validate every journal record from the chain seed and
     /// hand each validated event to `visit`. Enforces the same byte, line,
     /// identity, sequence, and SHA-256 chain rules as the events API; a
     /// missing terminal newline is a typed failure because replay evidence
     /// requires a completely written journal. Returns the final sequence
-    /// number (the event count).
+    /// fully validated summary.
     pub(crate) fn scan_events(
         &self,
-        mut visit: impl FnMut(&ValidatedEvent) -> Result<(), String>,
-    ) -> Result<u64, JournalReadError> {
+        visit: impl FnMut(&ValidatedEvent, &str) -> Result<(), String>,
+    ) -> Result<JournalSummary, JournalReadError> {
+        let completion = self
+            .refresh_completion()
+            .map_err(|message| JournalReadError::new("journal.completion_changed", message))?;
+        self.scan_events_with_completion(visit, completion.as_ref())
+    }
+
+    fn scan_events_with_completion(
+        &self,
+        visit: impl FnMut(&ValidatedEvent, &str) -> Result<(), String>,
+        completion: Option<&RunCompletion>,
+    ) -> Result<JournalSummary, JournalReadError> {
         let mut journal = self.journal.lock().map_err(|_| {
             JournalReadError::new("journal.unavailable", "debug journal lock is poisoned")
         })?;
+        self.scan_events_locked(&mut journal, visit, completion)
+    }
+
+    fn scan_events_locked(
+        &self,
+        journal: &mut JournalState,
+        mut visit: impl FnMut(&ValidatedEvent, &str) -> Result<(), String>,
+        completion: Option<&RunCompletion>,
+    ) -> Result<JournalSummary, JournalReadError> {
+        #[cfg(test)]
+        if completion.is_some() {
+            journal.completion_scans += 1;
+        }
         let metadata = journal.file.metadata().map_err(|error| {
             JournalReadError::new(
                 "journal.io_error",
@@ -589,40 +1127,242 @@ impl DebugRun {
                 "the open journal file identity changed",
             ));
         }
+        let named_stamp = journal_path_stamp(&self.run_dir)?;
+        if !current_stamp.same_identity(named_stamp) {
+            return Err(JournalReadError::new(
+                "journal.file_replaced",
+                "the named journal no longer identifies the validated open file",
+            ));
+        }
+        if let Some(seal) = completion {
+            if current_stamp.len != seal.journal_bytes {
+                return Err(JournalReadError::new(
+                    "journal.completed_file_changed",
+                    format!(
+                        "sealed journal length changed from {} to {} bytes",
+                        seal.journal_bytes, current_stamp.len
+                    ),
+                ));
+            }
+        }
         journal.file.seek(SeekFrom::Start(0)).map_err(|error| {
             JournalReadError::new(
                 "journal.io_error",
                 format!("cannot seek run journal: {error}"),
             )
         })?;
-        let mut reader = BufReader::new(&mut journal.file);
+        let read_limit = completion
+            .map_or(MAX_JOURNAL_BYTES, |seal| seal.journal_bytes)
+            .checked_add(1)
+            .ok_or_else(|| {
+                JournalReadError::new("journal.size_overflow", "journal read limit overflowed")
+            })?;
+        let mut reader = BufReader::new((&mut journal.file).take(read_limit));
         let mut chain = journal_chain_seed();
         let mut seq = 0_u64;
-        while let Some(line) = read_bounded_line(&mut reader)? {
+        let mut observation_cursor = 0_u64;
+        let mut bytes = 0_u64;
+        let mut digest = Sha256::new();
+        let mut sealed_checkpoints = vec![JournalCursor::default()];
+        let mut first_kind = None;
+        let mut first_level = None;
+        let mut last_event = None;
+        let mut line_bytes = Vec::with_capacity(512);
+        let mut chain_scratch = Vec::with_capacity(512);
+        while let Some(line) = read_bounded_line_into(&mut reader, &mut line_bytes)? {
             if !line.complete {
                 return Err(JournalReadError::new(
                     "journal.truncated_record",
                     "replay evidence requires a complete newline-terminated journal",
                 ));
             }
-            let text = std::str::from_utf8(&line.bytes).map_err(|_| {
+            let text = std::str::from_utf8(&line_bytes).map_err(|_| {
                 JournalReadError::new("journal.invalid_utf8", "journal event is not valid UTF-8")
             })?;
             let expected = seq.checked_add(1).ok_or_else(|| {
                 JournalReadError::new("journal.sequence_overflow", "journal sequence overflowed")
             })?;
-            let event = validate_event(text, expected, chain)?;
+            let event = validate_event_reuse(text, expected, chain, &mut chain_scratch)?;
             chain = event.chain_hash;
             seq = event.seq;
-            visit(&event).map_err(|message| {
-                JournalReadError::new("journal.replay_projection", message)
+            bytes = bytes.checked_add(line.consumed as u64).ok_or_else(|| {
+                JournalReadError::new("journal.size_overflow", "journal byte count overflowed")
             })?;
+            digest.update(&line_bytes);
+            digest.update(b"\n");
+            observation_cursor = self.validate_observation_event(&event, observation_cursor)?;
+            if completion.is_some()
+                && bytes.saturating_sub(
+                    sealed_checkpoints
+                        .last()
+                        .map_or(0, |checkpoint| checkpoint.offset),
+                ) >= CHECKPOINT_STRIDE_BYTES
+                && sealed_checkpoints.len() < MAX_CHECKPOINTS
+            {
+                sealed_checkpoints.push(JournalCursor {
+                    seq,
+                    observation_cursor,
+                    offset: bytes,
+                    chain_hash: chain,
+                    prefix_digest: digest.clone(),
+                });
+            }
+            if first_kind.is_none() {
+                first_kind = Some(event_string(&event.fields, "kind")?);
+                first_level = optional_event_string(&event.fields, "level")?;
+            }
+            self.validate_event_node_link(&event.fields)?;
+            visit(&event, text)
+                .map_err(|message| JournalReadError::new("journal.replay_projection", message))?;
+            last_event = Some(event.fields);
         }
-        Ok(seq)
+        drop(reader);
+        let (last_kind, last_outcome, last_time, last_run_id, last_events) =
+            if let Some(event) = last_event.as_ref() {
+                (
+                    Some(event_string(event, "kind")?),
+                    optional_event_string(event, "outcome")?,
+                    optional_event_string(event, "time")?,
+                    optional_event_string(event, "run_id")?,
+                    optional_event_u64(event, "events")?,
+                )
+            } else {
+                (None, None, None, None, None)
+            };
+        let summary = JournalSummary {
+            events: seq,
+            bytes,
+            sha256: hex_sha256(digest.clone().finalize().as_slice()),
+            final_hash: chain,
+            first_kind,
+            first_level,
+            last_kind,
+            last_outcome,
+            last_time,
+            last_run_id,
+            last_events,
+        };
+        let final_stamp = FileStamp::from_metadata(&journal.file.metadata().map_err(|error| {
+            JournalReadError::new(
+                "journal.io_error",
+                format!("cannot re-inspect open run journal: {error}"),
+            )
+        })?);
+        let final_named_stamp = journal_path_stamp(&self.run_dir)?;
+        if !current_stamp.same_identity(final_stamp)
+            || !final_stamp.same_identity(final_named_stamp)
+            || final_stamp.len != current_stamp.len
+            || (completion.is_some() && final_stamp.modified != current_stamp.modified)
+        {
+            return Err(JournalReadError::new(
+                "journal.file_changed",
+                "run journal changed while sealed evidence was being read",
+            ));
+        }
+        if let Some(seal) = completion {
+            if summary.bytes != seal.journal_bytes
+                || summary.sha256 != seal.journal_sha256
+                || summary.events != seal.journal_events
+                || hex_sha256(&summary.final_hash) != seal.journal_final_hash
+            {
+                return Err(JournalReadError::new(
+                    "journal.completed_file_changed",
+                    "sealed journal content no longer matches its completion seal",
+                ));
+            }
+            journal.checkpoints = sealed_checkpoints;
+            journal.stamp = final_stamp;
+            journal.sealed_cache = Some(SealedJournalCache {
+                stamp: final_stamp,
+                events: summary.events,
+                bytes: summary.bytes,
+            });
+        }
+        Ok(summary)
     }
 
     fn events_page(&self, after: u64, limit: usize) -> Result<Vec<u8>, JournalReadError> {
         self.events_page_with_scan_limit(after, limit, MAX_SCAN_BYTES)
+    }
+
+    /// Project exact-schema observations from one already bounded and
+    /// chain-validated raw-event page. `next_after` remains the raw journal
+    /// cursor, so pages containing no observations still make progress.
+    fn observations_page(&self, after: u64, limit: usize) -> Result<Vec<u8>, JournalReadError> {
+        let page = self.events_page(after, limit)?;
+        let text = std::str::from_utf8(&page).map_err(|_| {
+            JournalReadError::new(
+                "observation.invalid_page",
+                "validated event page is not UTF-8",
+            )
+        })?;
+        let value = json::parse(text).map_err(|error| {
+            JournalReadError::new(
+                "observation.invalid_page",
+                format!("cannot parse validated event page: {error}"),
+            )
+        })?;
+        let Some(Value::List(events)) = field(&value, "events").map_err(observation_page_error)?
+        else {
+            return Err(JournalReadError::new(
+                "observation.invalid_page",
+                "validated event page has no event array",
+            ));
+        };
+        let mut observations = Vec::new();
+        let mut last_observation_cursor = 0;
+        for event in events.borrow().iter() {
+            let (_, event_observations) = observation_event_values(event)?;
+            for observation in event_observations {
+                validate_observation(&observation).map_err(|message| {
+                    JournalReadError::new("observation.invalid_record", message)
+                })?;
+                let cursor = observation_cursor(&observation)?;
+                let record_run = observation_run_id(&observation)?;
+                if record_run != self.run_id {
+                    return Err(JournalReadError::new(
+                        "observation.invalid_record",
+                        "observation run identity differs from its chained event",
+                    ));
+                }
+                if cursor <= last_observation_cursor {
+                    return Err(JournalReadError::new(
+                        "observation.invalid_record",
+                        "observation cursors are duplicated or out of order",
+                    ));
+                }
+                last_observation_cursor = cursor;
+                observations.push(json::try_to_json(&observation).map_err(|error| {
+                    JournalReadError::new("observation.invalid_record", error.to_string())
+                })?);
+            }
+        }
+        let integrity = field(&value, "integrity")
+            .map_err(observation_page_error)?
+            .ok_or_else(|| {
+                JournalReadError::new("observation.invalid_page", "missing integrity")
+            })?;
+        let next_after = page_u64(&value, "next_after")?;
+        let has_more = page_bool(&value, "has_more")?;
+        let scan_truncated = page_bool(&value, "scan_truncated")?;
+        let page_truncated = page_bool(&value, "page_truncated")?;
+        let integrity = json::try_to_json(&integrity).map_err(|error| {
+            JournalReadError::new("observation.invalid_page", error.to_string())
+        })?;
+        let parent_linkage = match &self.parent_linkage {
+            Some(linkage) => format!(
+                "{{\"run_id\":\"{}\",\"circuit_id\":\"{}\",\"node_id\":\"{}\"}}",
+                json::escape(&linkage.run_id),
+                json::escape(&linkage.circuit_id),
+                json::escape(&linkage.node_id),
+            ),
+            None => "null".to_string(),
+        };
+        Ok(format!(
+            "{{\"schema\":\"{OBSERVATION_PAGE_SCHEMA}\",\"integrity\":{integrity},\"parent_linkage\":{parent_linkage},\"observations\":[{}],\"next_after\":{next_after},\"has_more\":{has_more},\"scan_truncated\":{scan_truncated},\"page_truncated\":{page_truncated}}}",
+            observations.join(","),
+        )
+        .into_bytes())
     }
 
     fn events_page_with_scan_limit(
@@ -631,9 +1371,45 @@ impl DebugRun {
         limit: usize,
         max_scan_bytes: usize,
     ) -> Result<Vec<u8>, JournalReadError> {
+        self.events_page_inner(after, limit, max_scan_bytes, None)
+    }
+
+    #[cfg(test)]
+    fn events_page_with_interleave_hook(
+        &self,
+        after: u64,
+        limit: usize,
+        hook: impl FnOnce() + 'static,
+    ) -> Result<Vec<u8>, JournalReadError> {
+        self.events_page_inner(after, limit, MAX_SCAN_BYTES, Some(Box::new(hook)))
+    }
+
+    fn events_page_inner(
+        &self,
+        after: u64,
+        limit: usize,
+        max_scan_bytes: usize,
+        mut interleave_hook: Option<Box<dyn FnOnce()>>,
+    ) -> Result<Vec<u8>, JournalReadError> {
+        let completion = self
+            .refresh_completion()
+            .map_err(|message| JournalReadError::new("journal.completion_changed", message))?;
         let mut journal = self.journal.lock().map_err(|_| {
             JournalReadError::new("journal.unavailable", "debug journal lock is poisoned")
         })?;
+        if let Some(seal) = &completion {
+            return self.sealed_events_page_locked(
+                &mut journal,
+                seal,
+                after,
+                limit,
+                max_scan_bytes,
+                interleave_hook,
+            );
+        }
+        if let Some(hook) = interleave_hook.take() {
+            hook();
+        }
         let metadata = journal.file.metadata().map_err(|error| {
             JournalReadError::new(
                 "journal.io_error",
@@ -653,6 +1429,23 @@ impl DebugRun {
                 "journal.file_replaced",
                 "the open journal file identity changed",
             ));
+        }
+        if !current_stamp.same_identity(journal_path_stamp(&self.run_dir)?) {
+            return Err(JournalReadError::new(
+                "journal.file_replaced",
+                "the named journal no longer identifies the validated open file",
+            ));
+        }
+        if let Some(completion) = &completion {
+            if file_len != completion.journal_bytes {
+                return Err(JournalReadError::new(
+                    "journal.completed_file_changed",
+                    format!(
+                        "sealed journal length changed from {} to {file_len} bytes",
+                        completion.journal_bytes
+                    ),
+                ));
+            }
         }
         if file_len < journal.stamp.len {
             let previous_len = journal.stamp.len;
@@ -705,12 +1498,14 @@ impl DebugRun {
             .checkpoints
             .last()
             .map_or(0, |checkpoint| checkpoint.offset);
-        let mut reader = BufReader::new(&mut journal.file);
+        let page_read_limit = file_len.saturating_sub(start_offset);
+        let mut reader = BufReader::new((&mut journal.file).take(page_read_limit));
         let mut events = Vec::new();
         let mut events_bytes = 512;
         let mut next_after = after;
         let mut scanned = 0;
         let mut prior_seq = start.seq;
+        let mut observation_cursor = start.observation_cursor;
         let mut chain_hash = start.chain_hash;
         let mut prefix_digest = start.prefix_digest.clone();
         let mut new_checkpoints = Vec::new();
@@ -741,6 +1536,8 @@ impl DebugRun {
                 JournalReadError::new("journal.sequence_overflow", "journal sequence overflowed")
             })?;
             let validated = validate_event(text, expected_seq, chain_hash)?;
+            self.validate_event_node_link(&validated.fields)?;
+            observation_cursor = self.validate_observation_event(&validated, observation_cursor)?;
             let seq = validated.seq;
             chain_hash = validated.chain_hash;
             prefix_digest.update(&line.bytes);
@@ -756,6 +1553,7 @@ impl DebugRun {
             if event_offset.saturating_sub(indexed_offset) >= CHECKPOINT_STRIDE_BYTES {
                 new_checkpoints.push(JournalCursor {
                     seq,
+                    observation_cursor,
                     offset: event_offset,
                     chain_hash,
                     prefix_digest: prefix_digest.clone(),
@@ -791,6 +1589,323 @@ impl DebugRun {
         Ok(body.into_bytes())
     }
 
+    fn sealed_events_page_locked(
+        &self,
+        journal: &mut JournalState,
+        seal: &RunCompletion,
+        after: u64,
+        limit: usize,
+        max_scan_bytes: usize,
+        interleave_hook: Option<Box<dyn FnOnce()>>,
+    ) -> Result<Vec<u8>, JournalReadError> {
+        #[cfg(unix)]
+        if journal
+            .sealed_cache
+            .is_some_and(|cache| cache.stamp.modified.is_some())
+        {
+            return self.sealed_events_page_cached_locked(
+                journal,
+                seal,
+                after,
+                limit,
+                max_scan_bytes,
+                interleave_hook,
+            );
+        }
+        self.sealed_events_page_full_scan_locked(
+            journal,
+            seal,
+            after,
+            limit,
+            max_scan_bytes,
+            interleave_hook,
+        )
+    }
+
+    #[cfg(unix)]
+    fn sealed_events_page_cached_locked(
+        &self,
+        journal: &mut JournalState,
+        seal: &RunCompletion,
+        after: u64,
+        limit: usize,
+        max_scan_bytes: usize,
+        mut interleave_hook: Option<Box<dyn FnOnce()>>,
+    ) -> Result<Vec<u8>, JournalReadError> {
+        let cache = journal.sealed_cache.ok_or_else(|| {
+            JournalReadError::new("journal.unavailable", "sealed journal cache disappeared")
+        })?;
+        if cache.bytes != seal.journal_bytes || cache.events != seal.journal_events {
+            return Err(JournalReadError::new(
+                "journal.completed_file_changed",
+                "sealed journal cache no longer matches its completion pins",
+            ));
+        }
+        let initial_stamp =
+            FileStamp::from_metadata(&journal.file.metadata().map_err(|error| {
+                JournalReadError::new(
+                    "journal.io_error",
+                    format!("cannot inspect cached run journal: {error}"),
+                )
+            })?);
+        let initial_named_stamp = journal_path_stamp(&self.run_dir)?;
+        if !cache.stamp.same_immutable_content(initial_stamp)
+            || !initial_stamp.same_immutable_content(initial_named_stamp)
+        {
+            return Err(JournalReadError::new(
+                "journal.completed_file_changed",
+                "sealed journal identity or content stamp changed",
+            ));
+        }
+        let start = journal
+            .checkpoints
+            .iter()
+            .rev()
+            .find(|checkpoint| checkpoint.seq <= after && checkpoint.offset <= cache.bytes)
+            .cloned()
+            .unwrap_or_default();
+        journal
+            .file
+            .seek(SeekFrom::Start(start.offset))
+            .map_err(|error| {
+                JournalReadError::new(
+                    "journal.io_error",
+                    format!("cannot seek cached run journal: {error}"),
+                )
+            })?;
+        if let Some(hook) = interleave_hook.take() {
+            hook();
+        }
+        let mut reader = BufReader::new(&mut journal.file);
+        let mut events = Vec::new();
+        let mut events_bytes = 512;
+        let mut next_after = after;
+        let mut seq = start.seq;
+        let mut observation_cursor = start.observation_cursor;
+        let mut chain_hash = start.chain_hash;
+        let mut scanned = 0_usize;
+        let mut scan_truncated = false;
+        let mut page_truncated = false;
+        let mut line_bytes = Vec::with_capacity(512);
+        let mut chain_scratch = Vec::with_capacity(512);
+        while seq < cache.events && events.len() < limit && !page_truncated {
+            let Some(line) = read_bounded_line_into(&mut reader, &mut line_bytes)? else {
+                return Err(JournalReadError::new(
+                    "journal.completed_file_changed",
+                    "sealed journal ended before its cached event count",
+                ));
+            };
+            scanned = scanned.checked_add(line.consumed).ok_or_else(|| {
+                JournalReadError::new("journal.size_overflow", "cached page scan overflowed")
+            })?;
+            if scanned > max_scan_bytes {
+                scan_truncated = true;
+                break;
+            }
+            if !line.complete {
+                return Err(JournalReadError::new(
+                    "journal.truncated_record",
+                    "sealed journal record is not newline-terminated",
+                ));
+            }
+            let expected_seq = seq.checked_add(1).ok_or_else(|| {
+                JournalReadError::new("journal.sequence_overflow", "journal sequence overflowed")
+            })?;
+            let text = std::str::from_utf8(&line_bytes).map_err(|_| {
+                JournalReadError::new("journal.invalid_utf8", "journal event is not valid UTF-8")
+            })?;
+            let validated =
+                validate_event_reuse(text, expected_seq, chain_hash, &mut chain_scratch)?;
+            self.validate_event_node_link(&validated.fields)?;
+            observation_cursor = self.validate_observation_event(&validated, observation_cursor)?;
+            seq = validated.seq;
+            chain_hash = validated.chain_hash;
+            if seq <= after {
+                continue;
+            }
+            if events_bytes + line_bytes.len() + 1 > MAX_PAGE_BYTES {
+                page_truncated = true;
+                break;
+            }
+            events_bytes += text.len() + 1;
+            events.push(text.to_string());
+            next_after = seq;
+        }
+        drop(reader);
+        let final_stamp = FileStamp::from_metadata(&journal.file.metadata().map_err(|error| {
+            JournalReadError::new(
+                "journal.io_error",
+                format!("cannot re-inspect cached run journal: {error}"),
+            )
+        })?);
+        let final_named_stamp = journal_path_stamp(&self.run_dir)?;
+        if !cache.stamp.same_immutable_content(final_stamp)
+            || !final_stamp.same_immutable_content(final_named_stamp)
+            || !initial_stamp.same_immutable_content(final_stamp)
+        {
+            return Err(JournalReadError::new(
+                "journal.file_changed",
+                "sealed journal changed while a cached page was being read",
+            ));
+        }
+        self.verify_completion_artifact(seal)
+            .map_err(|message| JournalReadError::new("journal.completion_changed", message))?;
+        #[cfg(test)]
+        {
+            journal.cached_pages += 1;
+        }
+        let body = format!(
+            "{{\"schema\":\"{API_SCHEMA}\",\"integrity\":{{\"manifest\":\"{JOURNAL_INTEGRITY_SCHEMA}\",\"sequence\":\"contiguous\",\"chain\":\"sha256_verified\"}},\"events\":[{}],\"next_after\":{next_after},\"has_more\":{},\"scan_truncated\":{scan_truncated},\"page_truncated\":{page_truncated}}}",
+            events.join(","),
+            cache.events > next_after,
+        );
+        Ok(body.into_bytes())
+    }
+
+    fn sealed_events_page_full_scan_locked(
+        &self,
+        journal: &mut JournalState,
+        seal: &RunCompletion,
+        after: u64,
+        limit: usize,
+        max_scan_bytes: usize,
+        mut interleave_hook: Option<Box<dyn FnOnce()>>,
+    ) -> Result<Vec<u8>, JournalReadError> {
+        let max_scan_bytes = u64::try_from(max_scan_bytes).unwrap_or(u64::MAX);
+        if seal.journal_bytes > max_scan_bytes {
+            return Err(JournalReadError::new(
+                "journal.scan_limit_exceeded",
+                format!(
+                    "portable sealed-journal verification requires {} bytes, exceeding the {max_scan_bytes}-byte request scan limit",
+                    seal.journal_bytes
+                ),
+            ));
+        }
+        #[cfg(test)]
+        {
+            journal.full_digest_scans += 1;
+        }
+        let metadata = journal.file.metadata().map_err(|error| {
+            JournalReadError::new(
+                "journal.io_error",
+                format!("cannot inspect open run journal: {error}"),
+            )
+        })?;
+        let initial_stamp = FileStamp::from_metadata(&metadata);
+        if !journal.stamp.same_identity(initial_stamp)
+            || !initial_stamp.same_identity(journal_path_stamp(&self.run_dir)?)
+        {
+            return Err(JournalReadError::new(
+                "journal.file_replaced",
+                "the sealed journal file identity changed",
+            ));
+        }
+        if initial_stamp.len != seal.journal_bytes {
+            return Err(JournalReadError::new(
+                "journal.completed_file_changed",
+                format!(
+                    "sealed journal length changed from {} to {} bytes",
+                    seal.journal_bytes, initial_stamp.len
+                ),
+            ));
+        }
+        journal.file.seek(SeekFrom::Start(0)).map_err(|error| {
+            JournalReadError::new(
+                "journal.io_error",
+                format!("cannot seek run journal: {error}"),
+            )
+        })?;
+        let read_limit = seal.journal_bytes.checked_add(1).ok_or_else(|| {
+            JournalReadError::new("journal.size_overflow", "journal read limit overflowed")
+        })?;
+        let mut reader = BufReader::new((&mut journal.file).take(read_limit));
+        let mut events = Vec::new();
+        let mut events_bytes = 512;
+        let mut next_after = after;
+        let mut page_truncated = false;
+        let mut line_bytes = Vec::with_capacity(512);
+        let mut digest = ring::digest::Context::new(&ring::digest::SHA256);
+        let mut bytes = 0_u64;
+        let mut event_count = 0_u64;
+        let mut observation_cursor = 0_u64;
+        let mut chain_hash = journal_chain_seed();
+        let mut chain_scratch = Vec::with_capacity(512);
+        while let Some(line) = read_bounded_line_into(&mut reader, &mut line_bytes)? {
+            if !line.complete {
+                return Err(JournalReadError::new(
+                    "journal.truncated_record",
+                    "sealed journal record is not newline-terminated",
+                ));
+            }
+            bytes = bytes.checked_add(line.consumed as u64).ok_or_else(|| {
+                JournalReadError::new("journal.size_overflow", "journal byte count overflowed")
+            })?;
+            event_count = event_count.checked_add(1).ok_or_else(|| {
+                JournalReadError::new("journal.sequence_overflow", "journal sequence overflowed")
+            })?;
+            let text = std::str::from_utf8(&line_bytes).map_err(|_| {
+                JournalReadError::new("journal.invalid_utf8", "journal event is not valid UTF-8")
+            })?;
+            let validated =
+                validate_event_reuse(text, event_count, chain_hash, &mut chain_scratch)?;
+            self.validate_event_node_link(&validated.fields)?;
+            observation_cursor = self.validate_observation_event(&validated, observation_cursor)?;
+            chain_hash = validated.chain_hash;
+            digest.update(&line_bytes);
+            digest.update(b"\n");
+            if event_count > after && events.len() < limit && !page_truncated {
+                if events_bytes + line_bytes.len() + 1 > MAX_PAGE_BYTES {
+                    page_truncated = true;
+                } else {
+                    events_bytes += text.len() + 1;
+                    events.push(text.to_string());
+                    next_after = event_count;
+                }
+            }
+            if let Some(hook) = interleave_hook.take() {
+                hook();
+            }
+        }
+        drop(reader);
+        let final_stamp = FileStamp::from_metadata(&journal.file.metadata().map_err(|error| {
+            JournalReadError::new(
+                "journal.io_error",
+                format!("cannot re-inspect open run journal: {error}"),
+            )
+        })?);
+        let final_named_stamp = journal_path_stamp(&self.run_dir)?;
+        if !initial_stamp.same_identity(final_stamp)
+            || !final_stamp.same_identity(final_named_stamp)
+            || final_stamp.len != initial_stamp.len
+            || final_stamp.modified != initial_stamp.modified
+        {
+            return Err(JournalReadError::new(
+                "journal.file_changed",
+                "run journal changed while sealed evidence was being read",
+            ));
+        }
+        // Loading the completion performed the full JSON, sequence, node-link,
+        // and chain validation. Exact digest equality proves this is the same
+        // bounded byte stream, so a page read need not reparse every record.
+        if bytes != seal.journal_bytes
+            || event_count != seal.journal_events
+            || hex_sha256(digest.finish().as_ref()) != seal.journal_sha256
+        {
+            return Err(JournalReadError::new(
+                "journal.completed_file_changed",
+                "sealed journal content no longer matches its completion seal",
+            ));
+        }
+        self.verify_completion_artifact(seal)
+            .map_err(|message| JournalReadError::new("journal.completion_changed", message))?;
+        let body = format!(
+            "{{\"schema\":\"{API_SCHEMA}\",\"integrity\":{{\"manifest\":\"{JOURNAL_INTEGRITY_SCHEMA}\",\"sequence\":\"contiguous\",\"chain\":\"sha256_verified\"}},\"events\":[{}],\"next_after\":{next_after},\"has_more\":{},\"scan_truncated\":false,\"page_truncated\":{page_truncated}}}",
+            events.join(","),
+            event_count > next_after,
+        );
+        Ok(body.into_bytes())
+    }
+
     fn source_index(&self) -> Result<Vec<u8>, SourceReadError> {
         let Some(sources) = &self.sources else {
             return Err(SourceReadError::new(
@@ -809,6 +1924,119 @@ impl DebugRun {
             ));
         };
         sources.read_source(source_id)
+    }
+
+    fn validate_event_node_link(
+        &self,
+        event: &BTreeMap<String, Value>,
+    ) -> Result<(), JournalReadError> {
+        let source_id = event.get("source_id");
+        let node_id = event.get("node_id");
+        if source_id.is_none() && node_id.is_none() {
+            return Ok(());
+        }
+        let (Some(Value::Str(source_id)), Some(Value::Str(node_id))) = (source_id, node_id) else {
+            return Err(JournalReadError::new(
+                "journal.invalid_node_link",
+                "journal event source_id and node_id must be paired strings",
+            ));
+        };
+        if !valid_source_id(source_id) || !valid_ast_node_id(node_id) {
+            return Err(JournalReadError::new(
+                "journal.invalid_node_link",
+                "journal event source/AST node link is not canonical",
+            ));
+        }
+        let Some(sources) = &self.sources else {
+            return Err(JournalReadError::new(
+                "journal.invalid_node_link",
+                "journal event links an AST node without a pinned source snapshot",
+            ));
+        };
+        if sources
+            .node_sources
+            .get(node_id.as_str())
+            .map(String::as_str)
+            != Some(source_id.as_str())
+        {
+            return Err(JournalReadError::new(
+                "journal.invalid_node_link",
+                "journal event links an AST node outside its pinned source",
+            ));
+        }
+        Ok(())
+    }
+
+    fn validate_observation_event(
+        &self,
+        event: &ValidatedEvent,
+        previous_cursor: u64,
+    ) -> Result<u64, JournalReadError> {
+        let (_, observations) = validated_event_observations(event)?;
+        if !observations.is_empty() {
+            self.validate_observation_event_linkage(&event.fields)?;
+        }
+        let mut cursor = previous_cursor;
+        for observation in observations {
+            validate_observation(&observation)
+                .map_err(|message| JournalReadError::new("observation.invalid_record", message))?;
+            let next = observation_cursor(&observation)?;
+            let expected = cursor.checked_add(1).ok_or_else(|| {
+                JournalReadError::new(
+                    "observation.cursor_overflow",
+                    "typed observation cursor overflowed",
+                )
+            })?;
+            if next != expected || observation_run_id(&observation)? != self.run_id {
+                return Err(JournalReadError::new(
+                    "observation.invalid_record",
+                    format!(
+                        "observation cursor {next} must equal {expected} and match its chained event/run identity"
+                    ),
+                ));
+            }
+            cursor = next;
+        }
+        Ok(cursor)
+    }
+
+    /// Fail closed on any disagreement between an observation event's parent
+    /// stamp and the run manifest: a spliced journal from a different parent
+    /// context, a forged stamp on a root run, or a partially stripped stamp
+    /// all poison the page instead of silently joining wrong streams.
+    fn validate_observation_event_linkage(
+        &self,
+        fields: &std::collections::BTreeMap<String, Value>,
+    ) -> Result<(), JournalReadError> {
+        let stamp = |name: &str| match fields.get(name) {
+            Some(Value::Str(text)) => Some(text.as_str()),
+            _ => None,
+        };
+        match &self.parent_linkage {
+            Some(linkage) => {
+                if stamp("parent_run_id") != Some(linkage.run_id.as_str())
+                    || stamp("parent_circuit_id") != Some(linkage.circuit_id.as_str())
+                    || stamp("parent_node_id") != Some(linkage.node_id.as_str())
+                {
+                    return Err(JournalReadError::new(
+                        "observation.linkage_mismatch",
+                        "observation event parent linkage differs from the run manifest",
+                    ));
+                }
+            }
+            None => {
+                if fields.contains_key("parent_run_id")
+                    || fields.contains_key("parent_circuit_id")
+                    || fields.contains_key("parent_node_id")
+                {
+                    return Err(JournalReadError::new(
+                        "observation.linkage_mismatch",
+                        "observation event claims a parent linkage the run manifest does not declare",
+                    ));
+                }
+            }
+        }
+        Ok(())
     }
 }
 
@@ -842,11 +2070,9 @@ impl SourceStore {
             MAX_SOURCE_INDEX_BYTES,
             "source snapshot index",
         )?;
-        // Unix exposes stable device/inode pairs, so the index and every source
-        // must be physically distinct. On other platforms std has no portable
-        // file identity, so bounded fixed-name/digest/reparse checks remain the
-        // enforced guarantees and hardlink alias detection is unavailable.
-        #[cfg(unix)]
+        // Unix and Windows expose stable filesystem/file identity pairs, so the
+        // index and every source must be physically distinct.
+        #[cfg(any(unix, windows))]
         let mut physical_files = BTreeSet::from([(index.stamp.device, index.stamp.inode)]);
         let index_body = index.read().map_err(|error| error.message)?;
         let index_text = std::str::from_utf8(&index_body)
@@ -862,6 +2088,9 @@ impl SourceStore {
                 "source_count",
                 "total_bytes",
                 "declaration_count",
+                "declaration_ast_sha256",
+                "ast_node_count",
+                "ast_node_sha256",
                 "sources",
             ],
             "source snapshot index",
@@ -875,6 +2104,12 @@ impl SourceStore {
             "declaration_count",
             MAX_SNAPSHOT_DECLARATIONS as u64,
         )?;
+        let expected_declaration_ast = bounded_string(&parsed, "declaration_ast_sha256", 64)?;
+        canonical_sha256(&expected_declaration_ast, "declaration AST")?;
+        let expected_ast_nodes =
+            bounded_integer(&parsed, "ast_node_count", MAX_SNAPSHOT_AST_NODES as u64)?;
+        let expected_ast_node_digest = bounded_string(&parsed, "ast_node_sha256", 64)?;
+        canonical_sha256(&expected_ast_node_digest, "AST node index")?;
         let Some(Value::List(source_values)) = field(&parsed, "sources")? else {
             return Err("source snapshot index field \"sources\" must be an array".into());
         };
@@ -887,8 +2122,12 @@ impl SourceStore {
         let mut sources = BTreeMap::new();
         let mut total_bytes = 0_u64;
         let mut declaration_count = 0_u64;
+        let mut ast_node_count = 0_u64;
         let mut source_set = Vec::with_capacity(source_values.len());
         let mut origins = BTreeMap::new();
+        let mut declaration_ast_fields = Vec::with_capacity(source_values.len());
+        let mut ast_node_fields = Vec::with_capacity(source_values.len());
+        let mut node_sources = BTreeMap::new();
         for source in source_values.iter() {
             require_object_fields(
                 source,
@@ -900,6 +2139,7 @@ impl SourceStore {
                     "sha256",
                     "bytes",
                     "declarations",
+                    "ast_nodes",
                 ],
                 "source snapshot entry",
             )?;
@@ -925,6 +2165,7 @@ impl SourceStore {
                 return Err("source snapshot exceeds its aggregate byte limit".into());
             }
             let spans = validate_declarations(source, bytes, &mut declaration_count)?;
+            let nodes = validate_ast_nodes(source, bytes, &mut ast_node_count)?;
             let filename = format!("{source_id}.sema");
             let mut file = VerifiedSourceFile::open(
                 &sources_dir,
@@ -942,21 +2183,85 @@ impl SourceStore {
                     "source snapshot {source_id} does not match its domain-separated module/content identity"
                 ));
             }
-            #[cfg(unix)]
+            #[cfg(any(unix, windows))]
             if !physical_files.insert((file.stamp.device, file.stamp.inode)) {
                 return Err(format!(
                     "source snapshot {source_id} aliases another artifact through a hardlink"
                 ));
             }
-            if spans
+            for declaration in &spans {
+                if !text.is_char_boundary(declaration.start)
+                    || !text.is_char_boundary(declaration.end)
+                {
+                    return Err(format!(
+                        "source snapshot {source_id} has a declaration span inside a UTF-8 code point"
+                    ));
+                }
+                let expected = stable_declaration_node_id(
+                    &source_id,
+                    &declaration.kind,
+                    &declaration.name,
+                    declaration.start as u32,
+                    declaration.end as u32,
+                    text,
+                )?;
+                if declaration.node_id != expected {
+                    return Err(format!(
+                        "source snapshot {source_id} has a declaration node id that does not match its pinned source span"
+                    ));
+                }
+            }
+            let mut known_parents = spans
                 .iter()
-                .any(|(start, end)| !text.is_char_boundary(*start) || !text.is_char_boundary(*end))
-            {
-                return Err(format!(
-                    "source snapshot {source_id} has a declaration span inside a UTF-8 code point"
-                ));
+                .map(|declaration| declaration.node_id.clone())
+                .collect::<BTreeSet<_>>();
+            for (ordinal, node) in nodes.iter().enumerate() {
+                if !known_parents.contains(&node.parent_id) {
+                    return Err(format!(
+                        "source snapshot {source_id} AST node parent is absent or not preorder"
+                    ));
+                }
+                if !text.is_char_boundary(node.start) || !text.is_char_boundary(node.end) {
+                    return Err(format!(
+                        "source snapshot {source_id} has an AST node span inside a UTF-8 code point"
+                    ));
+                }
+                let expected = stable_ast_node_id(
+                    &source_id,
+                    &node.parent_id,
+                    ordinal,
+                    &node.kind,
+                    node.start as u32,
+                    node.end as u32,
+                    text,
+                )?;
+                if node.node_id != expected || !known_parents.insert(node.node_id.clone()) {
+                    return Err(format!(
+                        "source snapshot {source_id} has a duplicate or non-recomputable AST node id"
+                    ));
+                }
+                if node_sources
+                    .insert(node.node_id.clone(), source_id.clone())
+                    .is_some()
+                {
+                    return Err("source snapshot contains duplicate AST node ids".into());
+                }
             }
             source_set.push((module_id.clone(), source_id.clone()));
+            declaration_ast_fields.push((
+                module_id.clone(),
+                source_id.clone(),
+                origin_label.clone(),
+                spans
+                    .iter()
+                    .map(|declaration| declaration.node_id.clone())
+                    .collect(),
+            ));
+            ast_node_fields.push((
+                module_id.clone(),
+                source_id.clone(),
+                nodes.iter().map(|node| node.node_id.clone()).collect(),
+            ));
             origins.insert(module_id.clone(), origin);
             sources.insert(
                 source_id,
@@ -968,13 +2273,34 @@ impl SourceStore {
                 },
             );
         }
-        if total_bytes != expected_total || declaration_count != expected_declarations {
+        if total_bytes != expected_total
+            || declaration_count != expected_declarations
+            || ast_node_count != expected_ast_nodes
+        {
             return Err("source snapshot aggregate counts do not match the index".into());
         }
-        validate_execution_provenance(manifest, &source_set, &origins)?;
+        if declaration_count + ast_node_count > MAX_SNAPSHOT_INDEX_NODES as u64 {
+            return Err("source snapshot exceeds its bounded JSON index node limit".into());
+        }
+        if declaration_ast_digest_fields(&declaration_ast_fields) != expected_declaration_ast {
+            return Err("source snapshot declaration-AST digest does not match its nodes".into());
+        }
+        if ast_node_digest_fields(&ast_node_fields) != expected_ast_node_digest {
+            return Err("source snapshot AST-node digest does not match its nodes".into());
+        }
+        validate_execution_provenance(
+            manifest,
+            &source_set,
+            &origins,
+            &expected_declaration_ast,
+            declaration_count,
+            &expected_ast_node_digest,
+            ast_node_count,
+        )?;
         Ok(Some(SourceStore {
             index: Mutex::new(index),
             sources,
+            node_sources,
         }))
     }
 
@@ -1132,7 +2458,7 @@ fn validate_declarations(
     source: &Value,
     source_bytes: u64,
     aggregate: &mut u64,
-) -> Result<Vec<(usize, usize)>, String> {
+) -> Result<Vec<StoredDeclaration>, String> {
     let Some(Value::List(declarations)) = field(source, "declarations")? else {
         return Err("source snapshot declarations must be an array".into());
     };
@@ -1148,7 +2474,19 @@ fn validate_declarations(
     }
     let mut spans = Vec::with_capacity(declarations.len());
     for declaration in declarations.iter() {
-        require_object_fields(declaration, &["kind", "name", "span"], "source declaration")?;
+        require_object_fields(
+            declaration,
+            &["node_id", "kind", "name", "span"],
+            "source declaration",
+        )?;
+        let node_id = bounded_string(
+            declaration,
+            "node_id",
+            DECLARATION_NODE_ID_PREFIX.len() + 64,
+        )?;
+        if !valid_declaration_node_id(&node_id) {
+            return Err("source declaration has an invalid node id".into());
+        }
         let kind = bounded_string(declaration, "kind", 64)?;
         let name = bounded_string(declaration, "name", MAX_DECLARATION_NAME_CHARS)?;
         if kind.chars().any(char::is_control) || name.chars().any(char::is_control) {
@@ -1163,15 +2501,83 @@ fn validate_declarations(
         if start > end {
             return Err("source declaration span starts after it ends".into());
         }
-        spans.push((start as usize, end as usize));
+        spans.push(StoredDeclaration {
+            node_id,
+            kind,
+            name,
+            start: start as usize,
+            end: end as usize,
+        });
     }
     Ok(spans)
+}
+
+fn validate_ast_nodes(
+    source: &Value,
+    source_bytes: u64,
+    aggregate: &mut u64,
+) -> Result<Vec<StoredAstNode>, String> {
+    let Some(Value::List(nodes)) = field(source, "ast_nodes")? else {
+        return Err("source snapshot ast_nodes must be an array".into());
+    };
+    let nodes = nodes.borrow();
+    if nodes.len() > MAX_AST_NODES_PER_SOURCE {
+        return Err("source snapshot exceeds its per-source AST node limit".into());
+    }
+    *aggregate = aggregate
+        .checked_add(nodes.len() as u64)
+        .ok_or_else(|| "source snapshot AST node count overflowed".to_string())?;
+    if *aggregate > MAX_SNAPSHOT_AST_NODES as u64 {
+        return Err("source snapshot exceeds its aggregate AST node limit".into());
+    }
+    let mut stored = Vec::with_capacity(nodes.len());
+    for node in nodes.iter() {
+        require_object_fields(
+            node,
+            &["node_id", "parent_id", "kind", "span"],
+            "source AST node",
+        )?;
+        let node_id = bounded_string(node, "node_id", AST_NODE_ID_PREFIX.len() + 64)?;
+        if !valid_ast_node_id(&node_id) {
+            return Err("source AST node has an invalid node id".into());
+        }
+        let parent_id = bounded_string(node, "parent_id", DECLARATION_NODE_ID_PREFIX.len() + 64)?;
+        if !valid_declaration_node_id(&parent_id) && !valid_ast_node_id(&parent_id) {
+            return Err("source AST node has an invalid parent id".into());
+        }
+        let kind = bounded_string(node, "kind", 32)?;
+        if !matches!(
+            kind.as_str(),
+            "statement" | "expression" | "equation.item" | "equation.expression"
+        ) {
+            return Err("source AST node has an unsupported kind".into());
+        }
+        let span = required_field(node, "span")?;
+        require_object_fields(&span, &["start", "end"], "source AST node span")?;
+        let start = bounded_integer(&span, "start", source_bytes)?;
+        let end = bounded_integer(&span, "end", source_bytes)?;
+        if start > end {
+            return Err("source AST node span starts after it ends".into());
+        }
+        stored.push(StoredAstNode {
+            node_id,
+            parent_id,
+            kind,
+            start: start as usize,
+            end: end as usize,
+        });
+    }
+    Ok(stored)
 }
 
 fn validate_execution_provenance(
     manifest: &Value,
     source_set: &[(String, String)],
     origins: &BTreeMap<String, StoredOrigin>,
+    declaration_ast_digest: &str,
+    declaration_count: u64,
+    ast_node_digest: &str,
+    ast_node_count: u64,
 ) -> Result<(), String> {
     let Some(provenance) = field(manifest, "execution_provenance")? else {
         return Err("source snapshot is missing execution provenance".into());
@@ -1187,6 +2593,8 @@ fn validate_execution_provenance(
             "parser",
             "stdlib",
             "source_set",
+            "declaration_ast",
+            "ast_nodes",
             "base_ast",
             "effective_ast",
             "patch_lineage",
@@ -1217,13 +2625,21 @@ fn validate_execution_provenance(
             "implementation",
             "version_availability",
             "version",
+            "build_source_domain",
+            "build_source_sha256",
             "reason",
         ],
         "execution provenance parser",
     )?;
     require_string(&parser, "implementation", "sema-core")?;
-    require_string(&parser, "version_availability", "unavailable")?;
-    require_null(&parser, "version")?;
+    require_string(
+        &parser,
+        "version_availability",
+        "workspace_package_and_source_digest",
+    )?;
+    require_string(&parser, "version", sema_core::VERSION)?;
+    require_string(&parser, "build_source_domain", PARSER_BUILD_DIGEST_DOMAIN)?;
+    require_string(&parser, "build_source_sha256", &parser_build_digest())?;
     require_string(&parser, "reason", PARSER_VERSION_REASON)?;
 
     let modules = source_set
@@ -1346,6 +2762,79 @@ fn validate_execution_provenance(
         return Err("execution provenance source-set SHA-256 does not match its sources".into());
     }
 
+    let declaration_ast = required_field(&provenance, "declaration_ast")?;
+    require_object_fields(
+        &declaration_ast,
+        &[
+            "availability",
+            "algorithm",
+            "domain",
+            "sha256",
+            "node_id_domain",
+            "node_count",
+            "scope",
+            "mutable_after_publication",
+            "reason",
+        ],
+        "execution provenance declaration AST",
+    )?;
+    require_string(&declaration_ast, "availability", "pinned_top_level")?;
+    require_string(&declaration_ast, "algorithm", "sha256")?;
+    require_string(&declaration_ast, "domain", DECLARATION_AST_DIGEST_DOMAIN)?;
+    require_string(
+        &declaration_ast,
+        "node_id_domain",
+        DECLARATION_NODE_ID_DOMAIN,
+    )?;
+    require_string(&declaration_ast, "scope", "top_level_declarations")?;
+    require_string(&declaration_ast, "reason", DECLARATION_AST_REASON)?;
+    let ast_digest = bounded_string(&declaration_ast, "sha256", 64)?;
+    canonical_sha256(&ast_digest, "execution provenance declaration AST")?;
+    if ast_digest != declaration_ast_digest {
+        return Err("execution provenance declaration-AST SHA-256 differs from the index".into());
+    }
+    if bounded_integer(
+        &declaration_ast,
+        "node_count",
+        MAX_SNAPSHOT_DECLARATIONS as u64,
+    )? != declaration_count
+    {
+        return Err(
+            "execution provenance declaration-AST node count differs from the index".into(),
+        );
+    }
+
+    let ast_nodes = required_field(&provenance, "ast_nodes")?;
+    require_object_fields(
+        &ast_nodes,
+        &[
+            "availability",
+            "algorithm",
+            "domain",
+            "sha256",
+            "node_id_domain",
+            "node_count",
+            "scope",
+            "mutable_after_publication",
+            "reason",
+        ],
+        "execution provenance AST nodes",
+    )?;
+    require_string(&ast_nodes, "availability", "pinned_nested")?;
+    require_string(&ast_nodes, "algorithm", "sha256")?;
+    require_string(&ast_nodes, "domain", AST_NODE_DIGEST_DOMAIN)?;
+    require_string(&ast_nodes, "node_id_domain", AST_NODE_ID_DOMAIN)?;
+    require_string(&ast_nodes, "scope", "statements_expressions_equations")?;
+    require_string(&ast_nodes, "reason", AST_NODE_REASON)?;
+    let nested_digest = bounded_string(&ast_nodes, "sha256", 64)?;
+    canonical_sha256(&nested_digest, "execution provenance AST nodes")?;
+    if nested_digest != ast_node_digest {
+        return Err("execution provenance AST-node SHA-256 differs from the index".into());
+    }
+    if bounded_integer(&ast_nodes, "node_count", MAX_SNAPSHOT_AST_NODES as u64)? != ast_node_count {
+        return Err("execution provenance AST-node count differs from the index".into());
+    }
+
     let base_ast = required_field(&provenance, "base_ast")?;
     require_unavailable_ast(
         &base_ast,
@@ -1401,6 +2890,14 @@ fn validate_execution_provenance(
     }
     if require_bool(&patch_lineage, "mutable_after_publication")? != expected_mutable {
         return Err("execution provenance patch mutability contradicts its mode".into());
+    }
+    if require_bool(&declaration_ast, "mutable_after_publication")? != expected_mutable {
+        return Err(
+            "execution provenance declaration-AST mutability contradicts patch mode".into(),
+        );
+    }
+    if require_bool(&ast_nodes, "mutable_after_publication")? != expected_mutable {
+        return Err("execution provenance AST-node mutability contradicts patch mode".into());
     }
     require_string(&patch_lineage, "reason", expected_reason)?;
     let patch_digest = bounded_string(&patch_lineage, "sha256", 64)?;
@@ -1562,6 +3059,22 @@ fn valid_source_id(value: &str) -> bool {
             .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
+fn valid_declaration_node_id(value: &str) -> bool {
+    value.len() == DECLARATION_NODE_ID_PREFIX.len() + 64
+        && value.starts_with(DECLARATION_NODE_ID_PREFIX)
+        && value[DECLARATION_NODE_ID_PREFIX.len()..]
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+fn valid_ast_node_id(value: &str) -> bool {
+    value.len() == AST_NODE_ID_PREFIX.len() + 64
+        && value.starts_with(AST_NODE_ID_PREFIX)
+        && value[AST_NODE_ID_PREFIX.len()..]
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
 fn new_attach_token() -> Result<String, String> {
     let mut bytes = [0_u8; 32];
     fill_secure_random(&mut bytes)?;
@@ -1625,6 +3138,13 @@ fn open_fixed_file(
     label: &str,
 ) -> Result<File, String> {
     let path = run_dir.join(name);
+    let named = fs::symlink_metadata(&path)
+        .map_err(|error| format!("cannot inspect named {label}: {error}"))?;
+    if !named.is_file() || named.file_type().is_symlink() || named.len() > max_bytes {
+        return Err(format!(
+            "{label} must be a regular non-symlink file within the {max_bytes}-byte limit"
+        ));
+    }
     let canonical =
         fs::canonicalize(&path).map_err(|error| format!("cannot resolve {label}: {error}"))?;
     if canonical.parent() != Some(run_dir) || canonical.file_name() != path.file_name() {
@@ -1644,13 +3164,11 @@ fn open_fixed_file(
     if !opened.is_file() || opened.len() > max_bytes {
         return Err(format!("opened {label} is not a bounded regular file"));
     }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-
-        if expected.dev() != opened.dev() || expected.ino() != opened.ino() {
-            return Err(format!("{label} changed while it was being opened"));
-        }
+    let named_stamp = FileStamp::from_metadata(&named);
+    let expected_stamp = FileStamp::from_metadata(&expected);
+    let opened_stamp = FileStamp::from_metadata(&opened);
+    if !named_stamp.same_identity(expected_stamp) || !expected_stamp.same_identity(opened_stamp) {
+        return Err(format!("{label} changed while it was being opened"));
     }
     Ok(file)
 }
@@ -1671,6 +3189,121 @@ pub(crate) fn field(value: &Value, name: &str) -> Result<Option<Value>, String> 
         return Err("JSON document must be an object".into());
     };
     Ok(fields.borrow().get(name).cloned())
+}
+
+fn object_field(value: &Value, name: &str) -> Result<Value, String> {
+    let Some(value @ Value::Dict(_)) = field(value, name)? else {
+        return Err(format!("run completion field {name:?} must be an object"));
+    };
+    Ok(value)
+}
+
+fn unsigned_field(value: &Value, name: &str) -> Result<u64, String> {
+    let Some(Value::Int(value)) = field(value, name)? else {
+        return Err(format!("run completion field {name:?} must be an integer"));
+    };
+    u64::try_from(value).map_err(|_| format!("run completion field {name:?} must be non-negative"))
+}
+
+fn digest_field(value: &Value, name: &str) -> Result<String, String> {
+    let Some(Value::Str(value)) = field(value, name)? else {
+        return Err(format!("run completion field {name:?} must be a string"));
+    };
+    if value.len() != 64
+        || !value
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    {
+        return Err(format!(
+            "run completion field {name:?} must be a lowercase SHA-256 digest"
+        ));
+    }
+    Ok(value.to_string())
+}
+
+fn nullable_bounded_string(
+    value: &Value,
+    name: &str,
+    max: usize,
+) -> Result<Option<String>, String> {
+    match field(value, name)? {
+        Some(Value::None) => Ok(None),
+        Some(Value::Str(value)) if value.len() <= max && !value.chars().any(char::is_control) => {
+            Ok(Some(value.to_string()))
+        }
+        Some(Value::Str(_)) => Err(format!("run completion field {name:?} is invalid")),
+        Some(_) => Err(format!(
+            "run completion field {name:?} must be a string or null"
+        )),
+        None => Err(format!("run completion is missing field {name:?}")),
+    }
+}
+
+fn completion_status(outcome: &str) -> Result<&'static str, String> {
+    match outcome {
+        "ok" => Ok("succeeded"),
+        "cancelled" => Ok("cancelled"),
+        "abandoned" => Ok("abandoned"),
+        "session.unused" => Ok("unused"),
+        "error" | "load.error" => Ok("failed"),
+        value if value.starts_with("error: ") && value.len() > 7 => Ok("failed"),
+        _ => Err(format!(
+            "run completion has unsupported outcome {outcome:?}"
+        )),
+    }
+}
+
+fn event_string(fields: &BTreeMap<String, Value>, name: &str) -> Result<String, JournalReadError> {
+    let Some(Value::Str(value)) = fields.get(name) else {
+        return Err(JournalReadError::new(
+            "journal.invalid_event",
+            format!("journal event field {name:?} must be a string"),
+        ));
+    };
+    Ok(value.to_string())
+}
+
+fn optional_event_string(
+    fields: &BTreeMap<String, Value>,
+    name: &str,
+) -> Result<Option<String>, JournalReadError> {
+    match fields.get(name) {
+        None => Ok(None),
+        Some(Value::Str(value)) => Ok(Some(value.to_string())),
+        Some(_) => Err(JournalReadError::new(
+            "journal.invalid_event",
+            format!("journal event field {name:?} must be a string"),
+        )),
+    }
+}
+
+fn optional_event_u64(
+    fields: &BTreeMap<String, Value>,
+    name: &str,
+) -> Result<Option<u64>, JournalReadError> {
+    match fields.get(name) {
+        None => Ok(None),
+        Some(Value::Int(value)) => u64::try_from(*value).map(Some).map_err(|_| {
+            JournalReadError::new(
+                "journal.invalid_event",
+                format!("journal event field {name:?} must be non-negative"),
+            )
+        }),
+        Some(_) => Err(JournalReadError::new(
+            "journal.invalid_event",
+            format!("journal event field {name:?} must be an integer"),
+        )),
+    }
+}
+
+fn hex_sha256(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut encoded = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        encoded.push(HEX[(byte >> 4) as usize] as char);
+        encoded.push(HEX[(byte & 0x0f) as usize] as char);
+    }
+    encoded
 }
 
 fn bounded_string(value: &Value, name: &str, max_chars: usize) -> Result<String, String> {
@@ -1694,6 +3327,62 @@ fn optional_bounded_string(value: &Value, name: &str, max_chars: usize) -> Resul
         return Err(format!("manifest field {name:?} has an invalid length"));
     }
     Ok(())
+}
+
+fn optional_string(value: &Value, name: &str, max_chars: usize) -> Result<Option<String>, String> {
+    let Some(value) = field(value, name)? else {
+        return Ok(None);
+    };
+    let Value::Str(text) = value else {
+        return Err(format!("manifest field {name:?} must be a string"));
+    };
+    if text.is_empty() || text.chars().count() > max_chars {
+        return Err(format!("manifest field {name:?} has an invalid length"));
+    }
+    Ok(Some((*text).clone()))
+}
+
+/// Manifest-declared cross-process observation identity (RT-17 correlation
+/// slice): the parent run, the parent's observation circuit id, and the
+/// parent's typed member node for this child.
+struct ParentLinkage {
+    run_id: String,
+    circuit_id: String,
+    node_id: String,
+}
+
+fn valid_observation_node_id(value: &str) -> bool {
+    value.strip_prefix("obs-").is_some_and(|hex| {
+        hex.len() == 64
+            && hex
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    })
+}
+
+/// Parse the optional parent observation linkage. Partial linkage is never
+/// accepted: either the manifest names the parent run, circuit, and canonical
+/// member node id together, or the run has no observation-level parent.
+fn parse_parent_linkage(manifest: &Value) -> Result<Option<ParentLinkage>, String> {
+    let circuit_id = optional_string(manifest, "parent_circuit_id", 512)?;
+    let node_id = optional_string(manifest, "parent_node_id", 512)?;
+    match (circuit_id, node_id) {
+        (None, None) => Ok(None),
+        (Some(circuit_id), Some(node_id)) => {
+            let run_id = optional_string(manifest, "parent_run_id", 512)?.ok_or_else(|| {
+                "manifest parent observation linkage requires parent_run_id".to_string()
+            })?;
+            if !valid_observation_node_id(&node_id) {
+                return Err("manifest parent_node_id is not a canonical observation id".into());
+            }
+            Ok(Some(ParentLinkage {
+                run_id,
+                circuit_id,
+                node_id,
+            }))
+        }
+        _ => Err("manifest parent linkage must carry both circuit and node ids".into()),
+    }
 }
 
 fn require_string(value: &Value, name: &str, expected: &str) -> Result<(), String> {
@@ -1777,11 +3466,7 @@ pub(crate) struct ValidatedEvent {
     /// The parsed event object — every field, including the volatile
     /// envelope. Consumers (events API, replay digests) project from this one
     /// validated model rather than re-parsing with private semantics.
-    pub(crate) parsed: Value,
-}
-
-fn event_field(value: &Value, name: &str) -> Result<Option<Value>, JournalReadError> {
-    field(value, name).map_err(|error| JournalReadError::new("journal.invalid_event", error))
+    pub(crate) fields: BTreeMap<String, Value>,
 }
 
 pub(crate) fn validate_event(
@@ -1789,30 +3474,52 @@ pub(crate) fn validate_event(
     expected_seq: u64,
     previous_hash: [u8; 32],
 ) -> Result<ValidatedEvent, JournalReadError> {
-    validate_json_depth(text)
-        .map_err(|error| JournalReadError::new("journal.invalid_event", error))?;
-    let parsed = json::parse(text).map_err(|error| {
-        JournalReadError::new(
-            "journal.invalid_json",
-            format!("invalid journal JSON: {error}"),
-        )
+    validate_event_reuse(text, expected_seq, previous_hash, &mut Vec::new())
+}
+
+fn validate_event_reuse(
+    text: &str,
+    expected_seq: u64,
+    previous_hash: [u8; 32],
+    hash_scratch: &mut Vec<u8>,
+) -> Result<ValidatedEvent, JournalReadError> {
+    let fields = json::parse_object_with_limits(
+        text,
+        json::JsonLimits {
+            bytes: MAX_EVENT_LINE_BYTES,
+            depth: MAX_JSON_DEPTH,
+            ..json::DEFAULT_LIMITS
+        },
+    )
+    .map_err(|error| {
+        if error == "JSON document must be an object" {
+            JournalReadError::new("journal.invalid_event", "journal event must be an object")
+        } else if error.starts_with("JSON nesting exceeds") {
+            JournalReadError::new("journal.invalid_event", error)
+        } else {
+            JournalReadError::new(
+                "journal.invalid_json",
+                format!("invalid journal JSON: {error}"),
+            )
+        }
     })?;
-    let Some(Value::Int(seq)) = event_field(&parsed, "seq")? else {
+    let Some(Value::Int(seq)) = fields.get("seq") else {
         return Err(JournalReadError::new(
             "journal.invalid_event",
             "journal event seq must be an integer",
         ));
     };
-    if !(1..=MAX_SAFE_JSON_INT).contains(&seq) {
+    if !(1..=MAX_SAFE_JSON_INT).contains(seq) {
         return Err(JournalReadError::new(
             "journal.invalid_event",
             "journal event seq must be a positive JSON-safe integer",
         ));
     }
-    match event_field(&parsed, "ts")? {
-        Some(Value::Int(value)) if value >= 0 && value as f64 <= MAX_JAVASCRIPT_EPOCH_SECONDS => {}
+    match fields.get("ts") {
+        Some(Value::Int(value)) if *value >= 0 && *value as f64 <= MAX_JAVASCRIPT_EPOCH_SECONDS => {
+        }
         Some(Value::Float(value))
-            if value.is_finite() && (0.0..=MAX_JAVASCRIPT_EPOCH_SECONDS).contains(&value) => {}
+            if value.is_finite() && (0.0..=MAX_JAVASCRIPT_EPOCH_SECONDS).contains(value) => {}
         _ => {
             return Err(JournalReadError::new(
                 "journal.invalid_event",
@@ -1820,7 +3527,7 @@ pub(crate) fn validate_event(
             ));
         }
     }
-    let Some(Value::Str(kind)) = event_field(&parsed, "kind")? else {
+    let Some(Value::Str(kind)) = fields.get("kind") else {
         return Err(JournalReadError::new(
             "journal.invalid_event",
             "journal event kind must be a string",
@@ -1832,7 +3539,33 @@ pub(crate) fn validate_event(
             "journal event kind has an invalid length",
         ));
     }
-    let seq = seq as u64;
+    for name in ["outcome", "time", "run_id"] {
+        if fields
+            .get(name)
+            .is_some_and(|value| !matches!(value, Value::Str(_)))
+        {
+            return Err(JournalReadError::new(
+                "journal.invalid_event",
+                format!("journal event field {name:?} must be a string"),
+            ));
+        }
+    }
+    match fields.get("events") {
+        None | Some(Value::Int(0..)) => {}
+        Some(Value::Int(_)) => {
+            return Err(JournalReadError::new(
+                "journal.invalid_event",
+                "journal event field \"events\" must be non-negative",
+            ));
+        }
+        Some(_) => {
+            return Err(JournalReadError::new(
+                "journal.invalid_event",
+                "journal event field \"events\" must be an integer",
+            ));
+        }
+    }
+    let seq = *seq as u64;
     if seq != expected_seq {
         let (error_kind, relation) = if seq > expected_seq {
             ("journal.sequence_gap", "gap")
@@ -1844,11 +3577,11 @@ pub(crate) fn validate_event(
             format!("journal sequence {relation}: expected event {expected_seq}, found {seq}"),
         ));
     }
-    let chain_hash = verify_required_chain(text, seq, previous_hash)?;
+    let chain_hash = verify_required_chain(text, seq, previous_hash, hash_scratch)?;
     Ok(ValidatedEvent {
         seq,
         chain_hash,
-        parsed,
+        fields,
     })
 }
 
@@ -1856,6 +3589,7 @@ fn verify_required_chain(
     text: &str,
     seq: u64,
     expected_previous: [u8; 32],
+    hash_scratch: &mut Vec<u8>,
 ) -> Result<[u8; 32], JournalReadError> {
     const PREVIOUS_MARKER: &str = ",\"prev\":\"";
     const HASH_MARKER: &str = "\",\"hash\":\"";
@@ -1897,7 +3631,7 @@ fn verify_required_chain(
             format!("audit event {seq} does not link to the preceding event"),
         ));
     }
-    if actual != journal_chain_hash(&expected_previous, prefix) {
+    if actual != journal_chain_hash_reuse(&expected_previous, prefix, hash_scratch) {
         return Err(JournalReadError::new(
             "journal.chain_hash_mismatch",
             format!("audit event {seq} content does not match its SHA-256 hash"),
@@ -1984,10 +3718,29 @@ pub(crate) struct BoundedLine {
     pub(crate) complete: bool,
 }
 
+struct BoundedLineMeta {
+    consumed: usize,
+    complete: bool,
+}
+
 pub(crate) fn read_bounded_line<R: BufRead>(
     reader: &mut R,
 ) -> Result<Option<BoundedLine>, JournalReadError> {
     let mut bytes = Vec::new();
+    Ok(
+        read_bounded_line_into(reader, &mut bytes)?.map(|line| BoundedLine {
+            bytes,
+            consumed: line.consumed,
+            complete: line.complete,
+        }),
+    )
+}
+
+fn read_bounded_line_into<R: BufRead>(
+    reader: &mut R,
+    bytes: &mut Vec<u8>,
+) -> Result<Option<BoundedLineMeta>, JournalReadError> {
+    bytes.clear();
     let mut consumed = 0;
     loop {
         let buffer = reader.fill_buf().map_err(|error| {
@@ -1997,8 +3750,7 @@ pub(crate) fn read_bounded_line<R: BufRead>(
             )
         })?;
         if buffer.is_empty() {
-            return Ok((!bytes.is_empty()).then_some(BoundedLine {
-                bytes,
+            return Ok((!bytes.is_empty()).then_some(BoundedLineMeta {
                 consumed,
                 complete: false,
             }));
@@ -2024,8 +3776,7 @@ pub(crate) fn read_bounded_line<R: BufRead>(
                     "journal records must use the manifest-defined LF encoding",
                 ));
             }
-            return Ok(Some(BoundedLine {
-                bytes,
+            return Ok(Some(BoundedLineMeta {
                 consumed,
                 complete: true,
             }));
@@ -2039,9 +3790,6 @@ fn serve_connection(
     port: u16,
     attach_token: &str,
 ) -> Result<(), String> {
-    stream
-        .set_read_timeout(Some(Duration::from_secs(3)))
-        .map_err(|error| error.to_string())?;
     stream
         .set_write_timeout(Some(Duration::from_secs(5)))
         .map_err(|error| error.to_string())?;
@@ -2064,7 +3812,22 @@ fn serve_connection(
 fn read_request(stream: &mut TcpStream) -> Result<Vec<u8>, Option<Response>> {
     let mut request = Vec::new();
     let mut buffer = [0; 1024];
+    let deadline = Instant::now() + MAX_REQUEST_WALL_TIME;
     loop {
+        let Some(timeout) = remaining_request_time(deadline, Instant::now()) else {
+            return Err((!request.is_empty()).then_some(Response::error(
+                400,
+                "Bad Request",
+                "request deadline exceeded",
+            )));
+        };
+        if stream.set_read_timeout(Some(timeout)).is_err() {
+            return Err(Some(Response::error(
+                400,
+                "Bad Request",
+                "could not bound request read",
+            )));
+        }
         let read = match stream.read(&mut buffer) {
             Ok(read) => read,
             // Nothing was ever sent: browser preconnect or an idle probe.
@@ -2113,6 +3876,13 @@ fn read_request(stream: &mut TcpStream) -> Result<Vec<u8>, Option<Response>> {
             return Ok(request);
         }
     }
+}
+
+fn remaining_request_time(deadline: Instant, now: Instant) -> Option<Duration> {
+    deadline
+        .checked_duration_since(now)
+        .filter(|remaining| !remaining.is_zero())
+        .map(|remaining| remaining.min(MAX_REQUEST_IDLE_TIME))
 }
 
 struct Request<'a> {
@@ -2256,8 +4026,19 @@ fn handle_request(run: &DebugRun, bytes: &[u8], port: u16, attach_token: &str) -
         "api/manifest" if query.is_empty() => {
             Response::ok("application/json; charset=utf-8", run.manifest.clone())
         }
+        "api/lifecycle" if query.is_empty() => match run.lifecycle_bytes() {
+            Ok(body) => Response::ok("application/json; charset=utf-8", body),
+            Err(error) => Response::error(409, "Conflict", &error),
+        },
         "api/events" => match parse_events_query(query) {
             Ok((after, limit)) => match run.events_page(after, limit) {
+                Ok(body) => Response::ok("application/json; charset=utf-8", body),
+                Err(error) => Response::journal_error(&error),
+            },
+            Err(error) => Response::error(400, "Bad Request", &error),
+        },
+        "api/observations" => match parse_events_query(query) {
+            Ok((after, limit)) => match run.observations_page(after, limit) {
                 Ok(body) => Response::ok("application/json; charset=utf-8", body),
                 Err(error) => Response::journal_error(&error),
             },
@@ -2385,6 +4166,134 @@ fn parse_events_query(query: &str) -> Result<(u64, usize), String> {
     Ok((after, limit))
 }
 
+fn observation_page_error(message: String) -> JournalReadError {
+    JournalReadError::new("observation.invalid_page", message)
+}
+
+fn observation_event_values(event: &Value) -> Result<(bool, Vec<Value>), JournalReadError> {
+    match field(event, "kind").map_err(observation_page_error)? {
+        Some(Value::Str(kind)) if kind.as_str() == "observation" => {
+            let observation = field(event, "observation")
+                .map_err(observation_page_error)?
+                .ok_or_else(|| {
+                    JournalReadError::new(
+                        "observation.invalid_record",
+                        "observation event is missing its typed record",
+                    )
+                })?;
+            Ok((false, vec![observation]))
+        }
+        Some(Value::Str(kind)) if kind.as_str() == "observation.batch" => {
+            let Some(Value::List(observations)) =
+                field(event, "observations").map_err(observation_page_error)?
+            else {
+                return Err(JournalReadError::new(
+                    "observation.invalid_record",
+                    "observation batch is missing its typed record array",
+                ));
+            };
+            let observations = observations.borrow();
+            if !(2..=MAX_OBSERVATION_BATCH_RECORDS).contains(&observations.len()) {
+                return Err(JournalReadError::new(
+                    "observation.invalid_record",
+                    "observation batch has an invalid record count",
+                ));
+            }
+            Ok((true, observations.clone()))
+        }
+        _ => Ok((false, Vec::new())),
+    }
+}
+
+fn validated_event_observations(
+    event: &ValidatedEvent,
+) -> Result<(bool, Vec<Value>), JournalReadError> {
+    match event.fields.get("kind") {
+        Some(Value::Str(kind)) if kind.as_str() == "observation" => event
+            .fields
+            .get("observation")
+            .cloned()
+            .map(|observation| (false, vec![observation]))
+            .ok_or_else(|| {
+                JournalReadError::new(
+                    "observation.invalid_record",
+                    "observation event is missing its typed record",
+                )
+            }),
+        Some(Value::Str(kind)) if kind.as_str() == "observation.batch" => {
+            let Some(Value::List(observations)) = event.fields.get("observations") else {
+                return Err(JournalReadError::new(
+                    "observation.invalid_record",
+                    "observation batch is missing its typed record array",
+                ));
+            };
+            let observations = observations.borrow();
+            if !(2..=MAX_OBSERVATION_BATCH_RECORDS).contains(&observations.len()) {
+                return Err(JournalReadError::new(
+                    "observation.invalid_record",
+                    "observation batch has an invalid record count",
+                ));
+            }
+            Ok((true, observations.clone()))
+        }
+        _ => Ok((false, Vec::new())),
+    }
+}
+
+fn observation_cursor(observation: &Value) -> Result<u64, JournalReadError> {
+    match field(observation, "cursor")
+        .map_err(|message| JournalReadError::new("observation.invalid_record", message))?
+    {
+        Some(Value::Int(value)) => u64::try_from(value).map_err(|_| {
+            JournalReadError::new(
+                "observation.invalid_record",
+                "observation cursor is not an exact non-negative integer",
+            )
+        }),
+        _ => Err(JournalReadError::new(
+            "observation.invalid_record",
+            "observation cursor is not an exact integer",
+        )),
+    }
+}
+
+fn observation_run_id(observation: &Value) -> Result<String, JournalReadError> {
+    match field(observation, "run_id")
+        .map_err(|message| JournalReadError::new("observation.invalid_record", message))?
+    {
+        Some(Value::Str(value)) => Ok((*value).clone()),
+        _ => Err(JournalReadError::new(
+            "observation.invalid_record",
+            "observation run id is not a string",
+        )),
+    }
+}
+
+fn page_u64(value: &Value, name: &str) -> Result<u64, JournalReadError> {
+    match field(value, name).map_err(observation_page_error)? {
+        Some(Value::Int(value)) => u64::try_from(value).map_err(|_| {
+            JournalReadError::new(
+                "observation.invalid_page",
+                format!("page field {name:?} must be non-negative"),
+            )
+        }),
+        _ => Err(JournalReadError::new(
+            "observation.invalid_page",
+            format!("page field {name:?} must be an integer"),
+        )),
+    }
+}
+
+fn page_bool(value: &Value, name: &str) -> Result<bool, JournalReadError> {
+    match field(value, name).map_err(observation_page_error)? {
+        Some(Value::Bool(value)) => Ok(value),
+        _ => Err(JournalReadError::new(
+            "observation.invalid_page",
+            format!("page field {name:?} must be a boolean"),
+        )),
+    }
+}
+
 fn parse_source_query(query: &str) -> Result<&str, String> {
     let Some(source_id) = query.strip_prefix("id=") else {
         return Err("source query must contain exactly id=<source-id>".into());
@@ -2501,13 +4410,16 @@ mod tests {
 
     use super::*;
     use crate::journal::{Journal, JournalLevel, RunContext, MAX_EVENT_BODY_BYTES};
+    use crate::observation::{
+        stable_id, ObservationPayload, ObservationRecord, OBSERVATION_SCHEMA,
+    };
 
     static NEXT: AtomicU64 = AtomicU64::new(0);
     const TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
     fn manifest(id: &str) -> String {
         format!(
-            "{{\"schema\":\"{MANIFEST_SCHEMA}\",\"event_schema\":\"{EVENT_SCHEMA}\",\"integrity\":{{\"schema\":\"{JOURNAL_INTEGRITY_SCHEMA}\",\"algorithm\":\"sha256\",\"chain\":\"required\",\"seed\":\"{JOURNAL_CHAIN_DOMAIN}\"}},\"run_id\":\"{id}\",\"project\":\"fixture\",\"started_at\":\"2026-07-10T00:00:00.000Z\",\"journal_path\":\"journal.jsonl\"}}"
+            "{{\"schema\":\"{MANIFEST_SCHEMA}\",\"event_schema\":\"{EVENT_SCHEMA}\",\"integrity\":{{\"schema\":\"{JOURNAL_INTEGRITY_SCHEMA}\",\"algorithm\":\"sha256\",\"chain\":\"required\",\"seed\":\"{JOURNAL_CHAIN_DOMAIN}\"}},\"run_id\":\"{id}\",\"journal_level\":\"standard\",\"project\":\"fixture\",\"started_at\":\"2026-07-10T00:00:00.000Z\",\"journal_path\":\"journal.jsonl\"}}"
         )
     }
 
@@ -2593,14 +4505,245 @@ mod tests {
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
         let _ = fs::remove_dir_all(&root);
-        let mut journal = Journal::new(&root, "fixture", RunContext::default()).unwrap();
+        let mut journal = Journal::new_pending(&root, "fixture", RunContext::default()).unwrap();
         journal.set_level(JournalLevel::Audit);
+        journal.publish(None).unwrap();
         journal.run_start("fixture", "test");
-        journal.record("observation", &[("payload", payload.to_string())]);
+        journal.record("probe", &[("payload", payload.to_string())]);
         journal.finish("ok").unwrap();
         let run_dir = journal.path.parent().unwrap().to_path_buf();
         drop(journal);
         run_dir
+    }
+
+    fn low_detail_journal(level: JournalLevel) -> PathBuf {
+        let root = std::env::temp_dir().join(format!(
+            "sema-debug-low-detail-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = fs::remove_dir_all(&root);
+        let mut journal = Journal::new_pending(&root, "fixture", RunContext::default()).unwrap();
+        journal.set_level(level);
+        journal.publish(None).unwrap();
+        journal.record("probe", &[("payload", "sealed".into())]);
+        journal.finish("ok").unwrap();
+        journal.path.parent().unwrap().to_path_buf()
+    }
+
+    fn typed_observation_journal() -> PathBuf {
+        let root = std::env::temp_dir().join(format!(
+            "sema-debug-observation-producer-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = fs::remove_dir_all(&root);
+        let mut journal = Journal::new_pending(&root, "fixture", RunContext::default()).unwrap();
+        journal.publish(None).unwrap();
+        journal.run_start("fixture", "test");
+        let node = stable_id("node", &["fixture"]);
+        journal
+            .record_observations(
+                "circuit-fixture",
+                None,
+                [
+                    (
+                        ObservationPayload::Redacted,
+                        ObservationRecord::Node {
+                            node_id: node.clone(),
+                            node_kind: "circuit",
+                            title: "fixture circuit".into(),
+                            parent_id: None,
+                            role: None,
+                            attempt: 1,
+                        },
+                    ),
+                    (
+                        ObservationPayload::None,
+                        ObservationRecord::Status {
+                            node_id: node.clone(),
+                            status: "pending",
+                            reason: String::new(),
+                        },
+                    ),
+                    (
+                        ObservationPayload::None,
+                        ObservationRecord::Status {
+                            node_id: node.clone(),
+                            status: "running",
+                            reason: String::new(),
+                        },
+                    ),
+                    (
+                        ObservationPayload::None,
+                        ObservationRecord::Budget {
+                            node_id: node.clone(),
+                            resource: "agents",
+                            used: 1,
+                            limit: 1,
+                        },
+                    ),
+                    (
+                        ObservationPayload::None,
+                        ObservationRecord::Gate {
+                            node_id: node.clone(),
+                            outcome: "passed".into(),
+                        },
+                    ),
+                    (
+                        ObservationPayload::None,
+                        ObservationRecord::Status {
+                            node_id: node,
+                            status: "complete",
+                            reason: String::new(),
+                        },
+                    ),
+                ],
+            )
+            .unwrap();
+        journal
+            .record_observation(
+                "circuit-fixture",
+                None,
+                ObservationPayload::None,
+                ObservationRecord::Gap {
+                    reason: "fixture gap".into(),
+                    lost_records: 1,
+                },
+            )
+            .unwrap();
+        journal.finish("ok").unwrap();
+        journal.path.parent().unwrap().to_path_buf()
+    }
+
+    fn linked_child_journal() -> (PathBuf, String) {
+        let root = std::env::temp_dir().join(format!(
+            "sema-debug-child-linkage-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = fs::remove_dir_all(&root);
+        let parent_node = stable_id("agent", &["parent-member"]);
+        let mut journal = Journal::new_pending(
+            &root,
+            "fixture",
+            RunContext::child_observed("run-parent", "track-1", "circuit-parent", &parent_node),
+        )
+        .unwrap();
+        journal.publish(None).unwrap();
+        journal.run_start("fixture", "test");
+        let node = stable_id("gate", &["linked-child"]);
+        journal
+            .record_observations(
+                "circuit-child",
+                None,
+                [
+                    (
+                        ObservationPayload::None,
+                        ObservationRecord::Node {
+                            node_id: node.clone(),
+                            node_kind: "gate",
+                            title: "require gate".into(),
+                            parent_id: None,
+                            role: None,
+                            attempt: 1,
+                        },
+                    ),
+                    (
+                        ObservationPayload::None,
+                        ObservationRecord::Gate {
+                            node_id: node,
+                            outcome: "passed".into(),
+                        },
+                    ),
+                ],
+            )
+            .unwrap();
+        journal.finish("ok").unwrap();
+        let run_dir = journal.path.parent().unwrap().to_path_buf();
+        drop(journal);
+        (run_dir, parent_node)
+    }
+
+    #[test]
+    fn observation_page_carries_manifest_parent_linkage() {
+        let (run_dir, parent_node) = linked_child_journal();
+        let run = DebugRun::open(&run_dir).unwrap();
+        let page = String::from_utf8(run.observations_page(0, 10).unwrap()).unwrap();
+        assert!(page.contains(
+            "\"parent_linkage\":{\"run_id\":\"run-parent\",\"circuit_id\":\"circuit-parent\""
+        ));
+        assert!(page.contains(&format!("\"node_id\":\"{parent_node}\"")));
+        fs::remove_dir_all(run_dir).unwrap();
+
+        let root_dir = typed_observation_journal();
+        let run = DebugRun::open(&root_dir).unwrap();
+        let page = String::from_utf8(run.observations_page(0, 1).unwrap()).unwrap();
+        assert!(page.contains("\"parent_linkage\":null"));
+        fs::remove_dir_all(root_dir).unwrap();
+    }
+
+    #[test]
+    fn stripped_manifest_linkage_fails_closed_against_stamped_events() {
+        let (run_dir, parent_node) = linked_child_journal();
+        let manifest_path = run_dir.join("manifest.json");
+        let manifest = fs::read_to_string(&manifest_path).unwrap();
+        let stripped = manifest
+            .replace(",\"parent_circuit_id\":\"circuit-parent\"", "")
+            .replace(&format!(",\"parent_node_id\":\"{parent_node}\""), "");
+        assert_ne!(manifest, stripped, "fixture manifest must carry linkage");
+        fs::write(&manifest_path, stripped).unwrap();
+        // A sealed run is already protected by the completion manifest pin;
+        // the event-level check defends the live/unsealed serving mode.
+        fs::remove_file(run_dir.join(RUN_COMPLETION_PATH)).unwrap();
+        let run = DebugRun::open(&run_dir).unwrap();
+        let error = run.observations_page(0, 10).unwrap_err();
+        assert_eq!(error.kind, "observation.linkage_mismatch");
+        fs::remove_dir_all(run_dir).unwrap();
+    }
+
+    #[test]
+    fn forged_manifest_linkage_fails_closed_against_unstamped_events() {
+        let root_dir = typed_observation_journal();
+        let manifest_path = root_dir.join("manifest.json");
+        let manifest = fs::read_to_string(&manifest_path).unwrap();
+        let node = stable_id("agent", &["forged"]);
+        let forged = manifest.replace(
+            "\"run_id\":",
+            &format!(
+                "\"parent_run_id\":\"run-x\",\"parent_circuit_id\":\"circuit-x\",\"parent_node_id\":\"{node}\",\"run_id\":"
+            ),
+        );
+        assert_ne!(
+            manifest, forged,
+            "fixture manifest must gain forged linkage"
+        );
+        fs::write(&manifest_path, forged).unwrap();
+        fs::remove_file(root_dir.join(RUN_COMPLETION_PATH)).unwrap();
+        let run = DebugRun::open(&root_dir).unwrap();
+        let error = run.observations_page(0, 10).unwrap_err();
+        assert_eq!(error.kind, "observation.linkage_mismatch");
+        fs::remove_dir_all(root_dir).unwrap();
+    }
+
+    #[test]
+    fn partial_manifest_linkage_is_rejected_at_open() {
+        let (run_dir, parent_node) = linked_child_journal();
+        let manifest_path = run_dir.join("manifest.json");
+        let manifest = fs::read_to_string(&manifest_path).unwrap();
+        let partial = manifest.replace(&format!(",\"parent_node_id\":\"{parent_node}\""), "");
+        assert_ne!(manifest, partial, "fixture manifest must carry linkage");
+        fs::write(&manifest_path, partial).unwrap();
+        fs::remove_file(run_dir.join(RUN_COMPLETION_PATH)).unwrap();
+        let error = match DebugRun::open(&run_dir) {
+            Ok(_) => panic!("partial manifest linkage must be rejected at open"),
+            Err(error) => error,
+        };
+        assert!(
+            error.contains("parent linkage must carry both circuit and node ids"),
+            "{error}"
+        );
+        fs::remove_dir_all(run_dir).unwrap();
     }
 
     fn snapshot_fixture(source: &str) -> (PathBuf, PathBuf, DebugRun) {
@@ -2628,6 +4771,29 @@ mod tests {
         drop(journal);
         let run = DebugRun::open(&run_dir).unwrap();
         (root, run_dir, run)
+    }
+
+    fn sealed_link_fixture(
+        modules: Option<Vec<(String, String, sema_core::ast::Module)>>,
+        fields: &[(&str, String)],
+    ) -> (PathBuf, PathBuf) {
+        let root = std::env::temp_dir().join(format!(
+            "sema-debug-link-producer-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = fs::remove_dir_all(&root);
+        let mut journal = if let Some(modules) = modules.as_ref() {
+            Journal::new_with_sources(&root, "fixture", RunContext::default(), modules).unwrap()
+        } else {
+            Journal::new(&root, "fixture", RunContext::default()).unwrap()
+        };
+        journal.run_start("fixture", "test");
+        journal.record("linked", fields);
+        journal.finish("ok").unwrap();
+        let run_dir = journal.path.parent().unwrap().to_path_buf();
+        drop(journal);
+        (root, run_dir)
     }
 
     fn finish_interp(mut interp: crate::interp::Interp) -> (PathBuf, String) {
@@ -2680,6 +4846,20 @@ mod tests {
             .to_string()
     }
 
+    fn ast_node_id_for_module(index: &[u8], module: &str) -> String {
+        let index = std::str::from_utf8(index).unwrap();
+        let module_marker = format!("\"module_id\":\"{module}\"");
+        let module_offset = index.find(&module_marker).unwrap();
+        index[module_offset..]
+            .split("\"ast_nodes\":[{\"node_id\":\"")
+            .nth(1)
+            .unwrap()
+            .split('"')
+            .next()
+            .unwrap()
+            .to_string()
+    }
+
     fn request(method: &str, target: &str, extra: &str) -> Vec<u8> {
         format!("{method} {target} HTTP/1.1\r\nHost: 127.0.0.1:7777\r\n{extra}\r\n").into_bytes()
     }
@@ -2715,8 +4895,54 @@ mod tests {
     }
 
     #[test]
+    fn observation_endpoint_projects_chained_cursor_pages_without_raw_payloads() {
+        let run_dir = typed_observation_journal();
+        let run = DebugRun::open(&run_dir).unwrap();
+        let first = String::from_utf8(run.observations_page(0, 1).unwrap()).unwrap();
+        assert!(first.contains(&format!("\"schema\":\"{OBSERVATION_PAGE_SCHEMA}\"")));
+        assert!(first.contains("\"observations\":[]"));
+        assert!(first.contains("\"next_after\":1"));
+        let second = String::from_utf8(run.observations_page(1, 1).unwrap()).unwrap();
+        assert!(second.contains("\"type\":\"node\""));
+        assert!(second.contains("\"policy\":\"redacted\""));
+        assert!(second.contains("\"cursor\":1"));
+        assert!(second.contains("\"cursor\":6"));
+        assert!(second.contains("\"next_after\":2"));
+        assert!(!second.contains("secret"));
+        let third = String::from_utf8(run.observations_page(2, 1).unwrap()).unwrap();
+        assert!(third.contains("\"type\":\"gap\""));
+        assert!(third.contains("\"cursor\":7"));
+        assert!(third.contains("\"next_after\":3"));
+        let target = authorized("/api/observations?after=1&limit=1");
+        let (response, _) = handle_request(&run, &request("GET", &target, ""), 7777, TOKEN);
+        assert_eq!(response.status, 200);
+        assert!(String::from_utf8(response.body)
+            .unwrap()
+            .contains("\"type\":\"node\""));
+    }
+
+    #[test]
+    fn every_event_validates_optional_lifecycle_field_types() {
+        for (field, expected) in [
+            ("\"time\":7", "field \"time\" must be a string"),
+            ("\"run_id\":false", "field \"run_id\" must be a string"),
+            ("\"outcome\":[]", "field \"outcome\" must be a string"),
+            ("\"events\":-1", "field \"events\" must be non-negative"),
+            ("\"events\":\"2\"", "field \"events\" must be an integer"),
+        ] {
+            let first = event(1, "run.start");
+            let middle = format!("{{\"seq\":2,\"ts\":2.0,\"kind\":\"decision\",{field}}}");
+            let last = event(3, "run.end");
+            let (_, run) = fixture(&format!("{first}\n{middle}\n{last}\n"));
+            let error = run.scan_events(|_, _| Ok(())).err().unwrap();
+            assert_eq!(error.kind, "journal.invalid_event");
+            assert!(error.message.contains(expected), "{}", error.message);
+        }
+    }
+
+    #[test]
     fn producer_maximum_body_remains_inspectable_with_a_verified_chain() {
-        let body_overhead = "\"kind\":\"observation\",\"payload\":\"".len() + 1;
+        let body_overhead = "\"kind\":\"probe\",\"payload\":\"".len() + 1;
         let payload = "x".repeat(MAX_EVENT_BODY_BYTES - body_overhead);
         let run_dir = audit_journal(&payload);
         let lines = fs::read_to_string(run_dir.join("journal.jsonl")).unwrap();
@@ -2726,8 +4952,237 @@ mod tests {
 
         let run = DebugRun::open(&run_dir).unwrap();
         let page = String::from_utf8(run.events_page(0, 10).unwrap()).unwrap();
-        assert!(page.contains("\"kind\":\"observation\""));
+        assert!(page.contains("\"kind\":\"probe\""));
         assert!(page.contains("\"chain\":\"sha256_verified\""));
+    }
+
+    #[test]
+    fn unsealed_runs_are_partial_and_cannot_become_replay_evidence() {
+        let run_dir = audit_journal("interrupted");
+        fs::remove_file(run_dir.join(RUN_COMPLETION_PATH)).unwrap();
+        let run = DebugRun::open(&run_dir).unwrap();
+        let lifecycle = String::from_utf8(run.lifecycle_bytes().unwrap()).unwrap();
+        assert!(lifecycle.contains("\"state\":\"unsealed\""));
+        assert!(lifecycle.contains("\"evidence\":\"partial_prefix_only\""));
+        assert!(run
+            .require_completion()
+            .unwrap_err()
+            .contains("journal.incomplete"));
+        let error = crate::replay::run_evidence_digest(&run_dir).unwrap_err();
+        assert!(error.contains("journal.incomplete"), "{error}");
+        fs::remove_dir_all(
+            run_dir
+                .parent()
+                .unwrap()
+                .parent()
+                .unwrap()
+                .parent()
+                .unwrap(),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn corrupt_completion_seals_fail_closed_at_open() {
+        let run_dir = audit_journal("sealed");
+        let path = run_dir.join(RUN_COMPLETION_PATH);
+        let completion = fs::read_to_string(&path).unwrap();
+        let digest = completion.split("\"sha256\":\"").nth(1).unwrap();
+        let first = digest.chars().next().unwrap();
+        let replacement = if first == '0' { '1' } else { '0' };
+        fs::write(
+            &path,
+            completion.replacen(
+                &format!("\"sha256\":\"{first}"),
+                &format!("\"sha256\":\"{replacement}"),
+                1,
+            ),
+        )
+        .unwrap();
+        let error = DebugRun::open(&run_dir).err().unwrap();
+        assert!(error.contains("manifest pin does not match"), "{error}");
+        fs::remove_dir_all(
+            run_dir
+                .parent()
+                .unwrap()
+                .parent()
+                .unwrap()
+                .parent()
+                .unwrap(),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn completion_cannot_relabel_manifest_level_or_unrecorded_outcome() {
+        let audit_dir = audit_journal("sealed");
+        let audit_path = audit_dir.join(RUN_COMPLETION_PATH);
+        let audit = fs::read_to_string(&audit_path).unwrap();
+        fs::write(
+            &audit_path,
+            audit.replace(
+                "\"journal_level\":\"audit\"",
+                "\"journal_level\":\"standard\"",
+            ),
+        )
+        .unwrap();
+        let error = DebugRun::open(&audit_dir).err().unwrap();
+        assert!(error.contains("journal level does not match"), "{error}");
+
+        let off_dir = low_detail_journal(JournalLevel::Off);
+        let off_path = off_dir.join(RUN_COMPLETION_PATH);
+        let off = fs::read_to_string(&off_path).unwrap();
+        assert!(off.contains("\"status\":\"unrecorded\",\"outcome\":null"));
+        let off_run = DebugRun::open(&off_dir).unwrap();
+        let lifecycle = String::from_utf8(off_run.lifecycle_bytes().unwrap()).unwrap();
+        assert!(lifecycle.contains("\"journal_level\":\"off\""));
+        assert!(lifecycle.contains("\"replayable\":false"));
+        assert!(!lifecycle.contains("\"status\":\"succeeded\""));
+        assert!(off_run.require_replayable_completion().is_err());
+        drop(off_run);
+        fs::write(
+            &off_path,
+            off.replace("\"outcome\":null", "\"outcome\":\"ok\""),
+        )
+        .unwrap();
+        let error = DebugRun::open(&off_dir).err().unwrap();
+        assert!(
+            error.contains("must not assert an unrecorded outcome"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn cached_completion_and_every_sealed_page_revalidate_exact_artifacts() {
+        let completion_dir = audit_journal("sealed");
+        let completion_run = DebugRun::open(&completion_dir).unwrap();
+        let completion_path = completion_dir.join(RUN_COMPLETION_PATH);
+        let completion = fs::read_to_string(&completion_path).unwrap();
+        fs::write(
+            &completion_path,
+            completion.replace("\"status\":\"succeeded\"", "\"status\":\"abandoned\""),
+        )
+        .unwrap();
+        let error = completion_run.lifecycle_bytes().unwrap_err();
+        assert!(error.contains("completion changed"), "{error}");
+
+        let append_dir = audit_journal("sealed");
+        let append_run = DebugRun::open(&append_dir).unwrap();
+        OpenOptions::new()
+            .append(true)
+            .open(append_dir.join("journal.jsonl"))
+            .unwrap()
+            .write_all(b"\n")
+            .unwrap();
+        assert_eq!(
+            append_run.events_page(0, 10).unwrap_err().kind,
+            "journal.completed_file_changed"
+        );
+
+        let rewrite_dir = audit_journal("sealed");
+        let rewrite_run = DebugRun::open(&rewrite_dir).unwrap();
+        let journal_path = rewrite_dir.join("journal.jsonl");
+        let content = fs::read_to_string(&journal_path).unwrap();
+        let bodies = content
+            .lines()
+            .map(|line| {
+                let marker = line.rfind(",\"prev\":\"").unwrap();
+                format!("{}}}", &line[..marker])
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+            .replace("sealed", "mutate")
+            + "\n";
+        let rewritten = chain_journal(&bodies);
+        assert_eq!(rewritten.len(), content.len());
+        fs::write(&journal_path, rewritten).unwrap();
+        assert_eq!(
+            rewrite_run.events_page(0, 10).unwrap_err().kind,
+            "journal.completed_file_changed"
+        );
+
+        let interleave_dir = audit_journal("sealed");
+        let interleave_run = DebugRun::open(&interleave_dir).unwrap();
+        let journal_path = interleave_dir.join("journal.jsonl");
+        let content = fs::read_to_string(&journal_path).unwrap();
+        let bodies = content
+            .lines()
+            .map(|line| {
+                let marker = line.rfind(",\"prev\":\"").unwrap();
+                format!("{}}}", &line[..marker])
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+            .replace("sealed", "mutate")
+            + "\n";
+        let rewritten = chain_journal(&bodies);
+        assert_eq!(rewritten.len(), content.len());
+        let original = content.clone();
+        match interleave_run.events_page_with_interleave_hook(0, 10, move || {
+            fs::write(&journal_path, rewritten).unwrap();
+            fs::write(journal_path, original).unwrap();
+        }) {
+            Ok(page) => {
+                let page = String::from_utf8(page).unwrap();
+                assert!(page.contains("sealed"));
+                assert!(!page.contains("mutate"));
+            }
+            Err(error) => assert!(matches!(
+                error.kind,
+                "journal.file_changed" | "journal.completed_file_changed"
+            )),
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn sealed_pages_reuse_the_completion_scan_cache() {
+        let run_dir = audit_journal("cached-page");
+        let run = DebugRun::open(&run_dir).unwrap();
+        assert_eq!(run.sealed_cache_counts(), (1, 0, 1));
+
+        let first = String::from_utf8(run.events_page(0, 1).unwrap()).unwrap();
+        let second = String::from_utf8(run.events_page(1, 10).unwrap()).unwrap();
+        assert!(first.contains("\"kind\":\"run.start\""));
+        assert!(second.contains("cached-page"));
+        assert_eq!(run.sealed_cache_counts(), (1, 2, 1));
+    }
+
+    #[test]
+    fn sealed_full_digest_fallback_rejects_before_an_oversized_scan() {
+        let run_dir = audit_journal("fallback-cap");
+        let run = DebugRun::open(&run_dir).unwrap();
+        let seal = run.refresh_completion().unwrap().unwrap();
+        let mut journal = run.journal.lock().unwrap();
+
+        let error = run
+            .sealed_events_page_full_scan_locked(
+                &mut journal,
+                &seal,
+                0,
+                1,
+                seal.journal_bytes.saturating_sub(1) as usize,
+                None,
+            )
+            .unwrap_err();
+        assert_eq!(error.kind, "journal.scan_limit_exceeded");
+        assert_eq!(journal.full_digest_scans, 0);
+
+        let complete = String::from_utf8(
+            run.sealed_events_page_full_scan_locked(
+                &mut journal,
+                &seal,
+                0,
+                1,
+                seal.journal_bytes as usize,
+                None,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(complete.contains("\"kind\":\"run.start\""));
+        assert!(complete.contains("\"scan_truncated\":false"));
+        assert_eq!(journal.full_digest_scans, 1);
     }
 
     #[test]
@@ -2940,6 +5395,75 @@ mod tests {
     }
 
     #[test]
+    fn real_check_producers_link_to_validated_pinned_ast_nodes() {
+        let root = loader_project(
+            "linked-check-events",
+            Some("[journal]\nsource_capture = true\n[engine]\ndeterministic = true\n"),
+            "def main() -> None !{}:\n    check 2 * 3 == 6\n    check semantics(\"stable\", threshold=0.0)\n",
+        );
+        let outcome = crate::loader::run_project(&root).unwrap();
+        let run_dir = outcome.journal_path.parent().unwrap();
+        let run = DebugRun::open(run_dir).unwrap();
+        let page = String::from_utf8(run.events_page(0, 100).unwrap()).unwrap();
+        assert_eq!(page.matches("\"kind\":\"check\"").count(), 2);
+        assert_eq!(page.matches("\"source_id\":\"source-").count(), 2);
+        assert_eq!(page.matches("\"node_id\":\"ast-").count(), 2);
+        drop(run);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn sealed_replay_rejects_every_invalid_node_link_shape() {
+        let source = "def main():\n    return 1\n";
+        let other = "def other():\n    return 2\n";
+        let modules = vec![
+            ("main".into(), source.into(), parser::parse(source).unwrap()),
+            ("other".into(), other.into(), parser::parse(other).unwrap()),
+        ];
+        let (index_root, _, index_run) = snapshot_fixture_modules(modules.clone());
+        let index = String::from_utf8(index_run.source_index().unwrap()).unwrap();
+        let source_id = source_id_for_module(index.as_bytes(), "main");
+        let other_node_id = ast_node_id_for_module(index.as_bytes(), "other");
+        drop(index_run);
+        fs::remove_dir_all(index_root).unwrap();
+        for fields in [
+            vec![("source_id", source_id.clone())],
+            vec![
+                ("source_id", source_id.clone()),
+                ("node_id", format!("ast-{}", "0".repeat(64))),
+            ],
+            vec![
+                ("source_id", source_id.clone()),
+                ("node_id", other_node_id.clone()),
+            ],
+        ] {
+            let (root, run_dir) = sealed_link_fixture(Some(modules.clone()), &fields);
+            assert!(DebugRun::open(&run_dir)
+                .err()
+                .unwrap()
+                .contains("journal.invalid_node_link"));
+            assert!(crate::replay::run_evidence_digest(&run_dir)
+                .unwrap_err()
+                .contains("journal.invalid_node_link"));
+            fs::remove_dir_all(root).unwrap();
+        }
+
+        let fields = vec![
+            ("source_id", format!("source-{}", "1".repeat(64))),
+            ("node_id", format!("ast-{}", "2".repeat(64))),
+        ];
+        let (root, run_dir) = sealed_link_fixture(None, &fields);
+        assert!(DebugRun::open(&run_dir)
+            .err()
+            .unwrap()
+            .contains("journal.invalid_node_link"));
+        assert!(crate::replay::run_evidence_digest(&run_dir)
+            .unwrap_err()
+            .contains("journal.invalid_node_link"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn old_manifests_remain_valid_and_report_source_unavailable() {
         let (run_dir, run) = fixture(&format!("{}\n", event(1, "run.start")));
         assert_eq!(run.source_index().unwrap_err().kind, "source.unavailable");
@@ -2951,6 +5475,24 @@ mod tests {
             .contains("\"kind\":\"source.unavailable\""));
         drop(run);
         fs::remove_dir_all(run_dir).unwrap();
+    }
+
+    #[test]
+    fn embedded_debug_ui_tracks_the_runtime_snapshot_contract() {
+        for token in [
+            SOURCE_SNAPSHOT_SCHEMA,
+            EXECUTION_PROVENANCE_SCHEMA,
+            DECLARATION_NODE_ID_DOMAIN,
+            DECLARATION_AST_DIGEST_DOMAIN,
+            AST_NODE_ID_DOMAIN,
+            AST_NODE_DIGEST_DOMAIN,
+            "declaration_ast_sha256",
+            "ast_node_sha256",
+            "node_id",
+            "origin",
+        ] {
+            assert!(APP_JS.contains(token), "embedded UI is missing {token:?}");
+        }
     }
 
     #[test]
@@ -3059,6 +5601,37 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
 
+    #[test]
+    fn repinned_index_cannot_forge_declaration_node_or_ast_identity() {
+        let (node_root, node_dir, node_run) = snapshot_fixture("def main():\n    return 1\n");
+        drop(node_run);
+        let index_path = node_dir.join(SOURCE_INDEX_PATH);
+        let index = fs::read_to_string(&index_path).unwrap();
+        let marker = "\"node_id\":\"node-";
+        let start = index.find(marker).unwrap() + marker.len();
+        let mut forged = index.clone();
+        forged.replace_range(start..start + 64, &"0".repeat(64));
+        fs::write(&index_path, forged).unwrap();
+        repin_source_index(&node_dir);
+        let error = DebugRun::open(&node_dir).err().unwrap();
+        assert!(error.contains("node id"), "{error}");
+        fs::remove_dir_all(node_root).unwrap();
+
+        let (ast_root, ast_dir, ast_run) = snapshot_fixture("def main():\n    return 1\n");
+        drop(ast_run);
+        let index_path = ast_dir.join(SOURCE_INDEX_PATH);
+        let index = fs::read_to_string(&index_path).unwrap();
+        let marker = "\"declaration_ast_sha256\":\"";
+        let start = index.find(marker).unwrap() + marker.len();
+        let mut forged = index.clone();
+        forged.replace_range(start..start + 64, &"0".repeat(64));
+        fs::write(&index_path, forged).unwrap();
+        repin_source_index(&ast_dir);
+        let error = DebugRun::open(&ast_dir).err().unwrap();
+        assert!(error.contains("declaration-AST digest"), "{error}");
+        fs::remove_dir_all(ast_root).unwrap();
+    }
+
     #[cfg(unix)]
     #[test]
     fn source_store_rejects_two_entries_aliasing_one_hardlinked_file() {
@@ -3121,6 +5694,11 @@ mod tests {
                     )
                 },
                 "unsupported reason",
+            ),
+            (
+                "parser-build-digest",
+                |manifest| manifest.replacen(&parser_build_digest(), &"0".repeat(64), 1),
+                "unsupported build_source_sha256",
             ),
             (
                 "stdlib-omission",
@@ -3230,32 +5808,45 @@ mod tests {
     }
 
     #[test]
+    fn rejects_event_ast_links_without_a_matching_pinned_snapshot() {
+        let linked = format!(
+            "{{\"seq\":1,\"ts\":1.0,\"kind\":\"linked\",\"source_id\":\"{}{}\",\"node_id\":\"{}{}\"}}\n",
+            SOURCE_ID_PREFIX,
+            "0".repeat(64),
+            AST_NODE_ID_PREFIX,
+            "1".repeat(64),
+        );
+        let (run_dir, run) = fixture(&linked);
+        let error = run.events_page(0, 10).unwrap_err();
+        assert_eq!(error.kind, "journal.invalid_node_link");
+        drop(run);
+        fs::remove_dir_all(run_dir).unwrap();
+    }
+
+    #[test]
     fn rejects_modified_audit_content_previous_links_and_hashes() {
         let content_dir = audit_journal("before");
         let content_path = content_dir.join("journal.jsonl");
         let content = fs::read_to_string(&content_path).unwrap();
         fs::write(&content_path, content.replacen("before", "mutate", 1)).unwrap();
-        let content_run = DebugRun::open(&content_dir).unwrap();
-        assert_eq!(
-            content_run.events_page(0, 10).unwrap_err().kind,
-            "journal.chain_hash_mismatch"
-        );
+        assert!(DebugRun::open(&content_dir)
+            .err()
+            .unwrap()
+            .contains("journal.chain_hash_mismatch"));
 
         let previous_dir = audit_journal("stable");
         mutate_second_chain_digit(&previous_dir.join("journal.jsonl"), "\"prev\":\"");
-        let previous_run = DebugRun::open(&previous_dir).unwrap();
-        assert_eq!(
-            previous_run.events_page(0, 10).unwrap_err().kind,
-            "journal.chain_previous_mismatch"
-        );
+        assert!(DebugRun::open(&previous_dir)
+            .err()
+            .unwrap()
+            .contains("journal.chain_previous_mismatch"));
 
         let hash_dir = audit_journal("stable");
         mutate_second_chain_digit(&hash_dir.join("journal.jsonl"), "\"hash\":\"");
-        let hash_run = DebugRun::open(&hash_dir).unwrap();
-        assert_eq!(
-            hash_run.events_page(0, 10).unwrap_err().kind,
-            "journal.chain_hash_mismatch"
-        );
+        assert!(DebugRun::open(&hash_dir)
+            .err()
+            .unwrap()
+            .contains("journal.chain_hash_mismatch"));
     }
 
     #[test]
@@ -3324,6 +5915,48 @@ mod tests {
             String::from_utf8(run.events_page_with_scan_limit(6, 1, 300 * 1024).unwrap()).unwrap();
         assert!(page.contains("\"kind\":\"event-7\""));
         assert!(page.contains("\"scan_truncated\":false"));
+    }
+
+    #[test]
+    fn typed_observation_cursor_checkpoint_rejects_cross_page_gap() {
+        let id = format!("run-debug-{}", NEXT.fetch_add(1, Ordering::Relaxed));
+        let run_dir = fixture_base().join(&id);
+        let _ = fs::remove_dir_all(&run_dir);
+        fs::create_dir_all(&run_dir).unwrap();
+        fs::write(run_dir.join("manifest.json"), manifest(&id)).unwrap();
+        let node = stable_id("node", &["cross-page"]);
+        let observation = |seq: u64, cursor: u64| {
+            format!(
+                "{{\"seq\":{seq},\"ts\":{seq}.0,\"kind\":\"observation\",\"observation\":{{\"schema\":\"{OBSERVATION_SCHEMA}\",\"cursor\":{cursor},\"run_id\":\"{id}\",\"circuit_id\":\"circuit-cross-page\",\"source_id\":null,\"ast_node_id\":null,\"payload\":{{\"policy\":\"none\",\"algorithm\":\"none\",\"sha256\":null}},\"record\":{{\"type\":\"node\",\"node_id\":\"{node}\",\"node_kind\":\"agent\",\"title\":\"cross page\",\"parent_id\":null,\"role\":null,\"attempt\":1}}}}}}"
+            )
+        };
+        let padding = "x".repeat(200 * 1024);
+        let mut events = vec![event(1, "run.start"), observation(2, 1)];
+        events.extend((3..=8).map(|seq| {
+            format!(
+                "{{\"seq\":{seq},\"ts\":{seq}.0,\"kind\":\"filler\",\"payload\":\"{padding}\"}}"
+            )
+        }));
+        events.push(observation(9, 3));
+        fs::write(
+            run_dir.join("journal.jsonl"),
+            chain_journal(&(events.join("\n") + "\n")),
+        )
+        .unwrap();
+        let run = DebugRun::open(&run_dir).unwrap();
+        run.events_page_with_scan_limit(0, 8, 2 * 1024 * 1024)
+            .unwrap();
+        assert!(run
+            .journal
+            .lock()
+            .unwrap()
+            .checkpoints
+            .iter()
+            .any(|checkpoint| checkpoint.observation_cursor == 1));
+
+        let error = run.events_page(8, 1).unwrap_err();
+        assert_eq!(error.kind, "observation.invalid_record");
+        assert!(error.message.contains("must equal 2"), "{error}");
     }
 
     #[test]
@@ -3412,6 +6045,7 @@ mod tests {
             "/healthz",
             "/api/manifest",
             "/api/events",
+            "/api/observations",
         ] {
             let (response, _) = handle_request(&run, &request("GET", path, ""), 7777, TOKEN);
             assert_eq!(response.status, 403, "unauthorized route {path}");
@@ -3504,6 +6138,51 @@ mod tests {
     }
 
     #[test]
+    fn unauthenticated_request_read_has_an_absolute_deadline() {
+        let now = Instant::now();
+        assert_eq!(remaining_request_time(now, now), None);
+        assert_eq!(
+            remaining_request_time(now + Duration::from_secs(30), now),
+            Some(MAX_REQUEST_IDLE_TIME)
+        );
+    }
+
+    #[test]
+    fn event_object_map_matches_generic_json_and_rejects_adversarial_inputs() {
+        let previous = journal_chain_seed();
+        let (line, expected_hash) = chain_line(
+            r#"{"seq":1,"ts":1.0,"kind":"nested","nested":{"$sema.codec":1,"$sema.type":"int","$sema.value":"9223372036854775808"},"items":[true,{"x":"y"}]}"#,
+            previous,
+        );
+        let event = validate_event(&line, 1, previous).unwrap();
+        assert_eq!(event.chain_hash, expected_hash);
+        let Value::Dict(generic) = json::parse(&line).unwrap() else {
+            panic!("generic event parser did not return an object");
+        };
+        let generic = generic.borrow();
+        assert_eq!(event.fields.len(), generic.len());
+        for (key, value) in &event.fields {
+            assert!(generic.get(key).is_some_and(|other| other.eq_val(value)));
+        }
+
+        for input in ["[]", "null", "1", r#""text""#] {
+            let non_object = validate_event(input, 1, previous).err().unwrap();
+            assert_eq!(non_object.kind, "journal.invalid_event");
+            assert_eq!(non_object.message, "journal event must be an object");
+        }
+        for input in [
+            r#"{"seq":1,"seq":1,"ts":1.0,"kind":"bad"}"#,
+            r#"{"seq":1,"ts":1.0,"kind":"bad","nested":{"$sema.unknown":1}}"#,
+            "[] trailing",
+            "1x",
+            r#""unterminated"#,
+        ] {
+            let error = validate_event(input, 1, previous).err().unwrap();
+            assert_eq!(error.kind, "journal.invalid_json");
+        }
+    }
+
+    #[test]
     fn rejects_schema_drift_and_symlinked_journals() {
         let (run_dir, _) = fixture(&format!("{}\n", event(1, "run.start")));
         let manifest_path = run_dir.join("manifest.json");
@@ -3532,12 +6211,8 @@ mod tests {
             let replacement = held_dir.parent().unwrap().join("replacement-journal.jsonl");
             fs::write(&replacement, format!("{}\n", event(1, "secret"))).unwrap();
             symlink(replacement, &held_path).unwrap();
-            let page = String::from_utf8(held_run.events_page(0, 10).unwrap()).unwrap();
-            assert!(page.contains("\"kind\":\"safe\""));
-            assert!(
-                !page.contains("secret"),
-                "server keeps the validated descriptor"
-            );
+            let error = held_run.events_page(0, 10).unwrap_err();
+            assert_eq!(error.kind, "journal.file_replaced");
         }
     }
 
@@ -3550,12 +6225,16 @@ mod tests {
         ));
         let runs = project.join(".sema/runs");
         fs::create_dir_all(&runs).unwrap();
-        let (first, _) = fixture(&format!("{}\n", event(1, "first")));
-        let (second, _) = fixture(&format!("{}\n", event(1, "second")));
-        let first = runs.join(first.file_name().unwrap());
-        let second = runs.join(second.file_name().unwrap());
-        fs::rename(fixture_base().join(first.file_name().unwrap()), &first).unwrap();
-        fs::rename(fixture_base().join(second.file_name().unwrap()), &second).unwrap();
+        let first_source = audit_journal("first");
+        let second_source = audit_journal("second");
+        let interrupted_source = audit_journal("newer-interrupted");
+        fs::remove_file(interrupted_source.join(RUN_COMPLETION_PATH)).unwrap();
+        let first = runs.join(first_source.file_name().unwrap());
+        let second = runs.join(second_source.file_name().unwrap());
+        let interrupted = runs.join(interrupted_source.file_name().unwrap());
+        fs::rename(first_source, &first).unwrap();
+        fs::rename(second_source, &second).unwrap();
+        fs::rename(interrupted_source, &interrupted).unwrap();
         let circuit = runs.join("circuit-ffffffff");
         fs::create_dir_all(&circuit).unwrap();
         fs::write(circuit.join("state.json"), "{}").unwrap();
@@ -3621,5 +6300,83 @@ mod tests {
             fs::remove_dir_all(outside).unwrap();
         }
         let _ = fs::remove_dir_all(project);
+    }
+
+    #[test]
+    fn latest_run_uses_newest_claimed_completion_without_older_fallback() {
+        let project = std::env::temp_dir().join(format!(
+            "sema-debug-latest-order-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let runs = project.join(".sema/runs");
+        fs::create_dir_all(&runs).unwrap();
+        let older_source = audit_journal("older");
+        let newer_source = audit_journal("newer");
+        let older_root = older_source.ancestors().nth(3).unwrap().to_path_buf();
+        let newer_root = newer_source.ancestors().nth(3).unwrap().to_path_buf();
+        let older = runs.join(older_source.file_name().unwrap());
+        let newer = runs.join(newer_source.file_name().unwrap());
+        assert!(newer.file_name() > older.file_name());
+        fs::rename(&older_source, &older).unwrap();
+        fs::rename(&newer_source, &newer).unwrap();
+        let older_completion = older.join(RUN_COMPLETION_PATH);
+        let content = fs::read_to_string(&older_completion).unwrap();
+        fs::write(
+            &older_completion,
+            content.replace("\"status\":\"succeeded\"", "\"status\":\"abandoned\""),
+        )
+        .unwrap();
+
+        assert_eq!(
+            latest_debug_run(&project).unwrap(),
+            fs::canonicalize(&newer).unwrap()
+        );
+
+        let newer_completion = newer.join(RUN_COMPLETION_PATH);
+        let content = fs::read_to_string(&newer_completion).unwrap();
+        fs::write(
+            &newer_completion,
+            content.replace("\"status\":\"succeeded\"", "\"status\":\"abandoned\""),
+        )
+        .unwrap();
+        let error = latest_debug_run(&project).unwrap_err();
+        assert!(error.contains("status does not match"), "{error}");
+        fs::remove_dir_all(project).unwrap();
+        fs::remove_dir_all(older_root).unwrap();
+        fs::remove_dir_all(newer_root).unwrap();
+    }
+
+    #[test]
+    fn latest_run_never_skips_missing_artifacts_in_newest_completion_claim() {
+        for missing in ["manifest.json", "journal.jsonl"] {
+            let project = std::env::temp_dir().join(format!(
+                "sema-debug-latest-missing-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            let runs = project.join(".sema/runs");
+            fs::create_dir_all(&runs).unwrap();
+            let older_source = audit_journal("older-valid");
+            let newer_source = audit_journal("newer-broken");
+            let older_root = older_source.ancestors().nth(3).unwrap().to_path_buf();
+            let newer_root = newer_source.ancestors().nth(3).unwrap().to_path_buf();
+            let older = runs.join(older_source.file_name().unwrap());
+            let newer = runs.join(newer_source.file_name().unwrap());
+            assert!(newer.file_name() > older.file_name());
+            fs::rename(&older_source, older).unwrap();
+            fs::rename(&newer_source, &newer).unwrap();
+            fs::remove_file(newer.join(missing)).unwrap();
+
+            let error = latest_debug_run(&project).unwrap_err();
+            assert!(error.contains("newest claimed-complete run"), "{error}");
+            assert!(
+                error.contains("missing its bound manifest or journal"),
+                "{error}"
+            );
+            fs::remove_dir_all(project).unwrap();
+            fs::remove_dir_all(older_root).unwrap();
+            fs::remove_dir_all(newer_root).unwrap();
+        }
     }
 }

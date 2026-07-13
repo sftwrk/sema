@@ -6,6 +6,7 @@
 
 use std::collections::BTreeMap;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use num_bigint::BigInt;
 use num_rational::BigRational;
@@ -21,11 +22,18 @@ use crate::tensor::{MAX_TENSOR_ELEMENTS, MAX_TENSOR_RANK, MAX_TENSOR_REDUCTION_W
 use crate::util;
 use crate::value::*;
 
+const HTTP_HEADER_MAX_BYTES: usize = 64 << 10;
+const HTTP_BODY_MAX_BYTES: usize = 8 << 20;
+const HTTP_REQUEST_HEADER_MAX_COUNT: usize = 128;
+const HTTP_RESPONSE_HEADER_MAX_COUNT: usize = 64;
+const HTTP_HEADER_VALUE_MAX_BYTES: usize = 8 << 10;
+const HTTP_REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+
 /// Namespace roots that resolve to a module handle whose members dispatch here.
 const NAMESPACES: &[&str] = &[
     "log", "path", "sql", "db", "clock", "csv", "json", "yaml", "monitors", "fs", "net", "code",
     "proc", "observe", "memory", "event", "env", "config", "package", "ui", "semantic", "protocol",
-    "Agent",
+    "Agent", "Truth",
 ];
 
 /// Standard-library *library* modules — pure/utility APIs (as opposed to the
@@ -34,7 +42,7 @@ const NAMESPACES: &[&str] = &[
 /// library dependencies are declared, and an optimized implementation can be
 /// swapped in behind the name.
 pub const STDLIB_MODULES: &[&str] = &[
-    "math", "io", "http", "stream", "skills", "mcp", "tools", "python",
+    "math", "lean", "latex", "io", "http", "stream", "skills", "mcp", "tools", "python",
 ];
 
 pub fn is_stdlib_module(name: &str) -> bool {
@@ -69,6 +77,9 @@ const BUILTINS: &[&str] = &[
     "divmod",
     "min",
     "max",
+    "prod",
+    "argmin",
+    "argmax",
     "max_abs",
     "clamp",
     "sum",
@@ -89,6 +100,14 @@ const BUILTINS: &[&str] = &[
     "QQ",
     "Rational",
     "rational",
+    "complex",
+    "interval",
+    "quaternion",
+    "modint",
+    "Modular",
+    "decimal",
+    "rotate",
+    "slerp",
     "i64",
     "i32",
     "f32",
@@ -112,9 +131,33 @@ const BUILTINS: &[&str] = &[
     "filter",
     "any",
     "all",
+    "where",
+    "dtype",
     "print",
     "dict",
     "set",
+    "FiniteSet",
+    "subset",
+    "proper_subset",
+    "superset",
+    "union",
+    "intersection",
+    "set_difference",
+    "symmetric_difference",
+    "cartesian_product",
+    "power_set",
+    "indexed_union",
+    "indexed_intersection",
+    "indicator",
+    "logical_not",
+    "logical_and",
+    "logical_or",
+    "logical_xor",
+    "implies",
+    "iff",
+    "forall",
+    "exists",
+    "exists_unique",
     "list",
     "tensor",
     "matmul",
@@ -191,9 +234,6 @@ pub fn call_builtin(
     kwargs: Vec<(String, Value)>,
     span: Span,
 ) -> ExecResult<Value> {
-    if let Some(stub) = name.strip_prefix("__stub__.") {
-        return Ok(extern_stub(interp, stub, args));
-    }
     if let Some((ns, op)) = name.split_once('.') {
         return call_namespaced(interp, ctx, ns, op, args, kwargs, span);
     }
@@ -209,7 +249,9 @@ pub fn call_builtin(
             Some(Value::List(_))
             | Some(Value::Dict(_))
             | Some(Value::Tuple(_))
-            | Some(Value::Str(_)) => Ok(Value::Int(seq_len(args.first()) as i64)),
+            | Some(Value::Str(_))
+            | Some(Value::FiniteSet(_))
+            | Some(Value::Embedding(_)) => Ok(Value::Int(seq_len(args.first()) as i64)),
             Some(other) => interp.err_at(
                 ctx,
                 span,
@@ -223,6 +265,15 @@ pub fn call_builtin(
                 "len() takes exactly one argument (0 given)",
             ),
         },
+        "abs" if args.len() != 1 || !kwargs.is_empty() => interp.err_at(
+            ctx,
+            span,
+            "TypeError",
+            &format!(
+                "abs expects exactly one positional argument, got {}",
+                args.len()
+            ),
+        ),
         "abs" => match args.first() {
             Some(Value::Int(value)) => match value.checked_abs() {
                 Some(value) => Ok(Value::Int(value)),
@@ -238,6 +289,29 @@ pub fn call_builtin(
                 Err(error) => interp.err_at(ctx, span, "ResourceLimit", &error.to_string()),
             },
             Some(Value::Float(value)) => Ok(Value::Float(value.abs())),
+            Some(Value::Tensor(tensor)) if tensor.dtype() == TensorDType::Complex => {
+                let values = tensor.complexes().expect("dtype checked above");
+                let mut output = Vec::with_capacity(values.len());
+                for (index, value) in values.iter().enumerate() {
+                    match value.abs() {
+                        Ok(value) => output.push(value),
+                        Err(error) => {
+                            let (kind, message) = crate::tensor::complex_error_parts(error);
+                            return interp.err_at(
+                                ctx,
+                                span,
+                                kind,
+                                &format!("complex tensor element {index}: {message}"),
+                            );
+                        }
+                    }
+                }
+                Ok(crate::tensor::tensor(tensor.shape.clone(), output))
+            }
+            Some(Value::Domain(value)) => match crate::domains::abs(value) {
+                Ok(value) => Ok(value),
+                Err(error) => interp.err_at(ctx, span, error.kind, &error.message),
+            },
             Some(value) => interp.err_at(
                 ctx,
                 span,
@@ -246,13 +320,286 @@ pub fn call_builtin(
             ),
             None => interp.err_at(ctx, span, "TypeError", "abs expects one argument"),
         },
+        "complex" => {
+            if !kwargs.is_empty() || args.len() > 2 {
+                return interp.err_at(
+                    ctx,
+                    span,
+                    "TypeError",
+                    &format!(
+                        "complex expects zero to two positional arguments, got {}",
+                        args.len()
+                    ),
+                );
+            }
+            if args.is_empty() {
+                return crate::domains::complex(0.0, 0.0).map_or_else(
+                    |error| interp.err_at(ctx, span, error.kind, &error.message),
+                    Ok,
+                );
+            }
+            if args.len() == 1 && matches!(args[0], Value::Domain(_)) {
+                return if args[0].type_name() == "complex" {
+                    Ok(args[0].clone())
+                } else {
+                    interp.err_at(ctx, span, "TypeError", "complex cannot convert this domain")
+                };
+            }
+            let component = |value: &Value| -> Result<f64, (&'static str, String)> {
+                if !value.is_numeric_scalar() {
+                    return Err((
+                        "TypeError",
+                        format!(
+                            "complex components must be real numbers, got {}",
+                            value.type_name()
+                        ),
+                    ));
+                }
+                value.as_f64().filter(|value| value.is_finite()).ok_or((
+                    "DomainError",
+                    "complex components must be finite and f64-representable".into(),
+                ))
+            };
+            let real = match component(&args[0]) {
+                Ok(value) => value,
+                Err((kind, message)) => return interp.err_at(ctx, span, kind, &message),
+            };
+            let imag = match args.get(1).map(component).transpose() {
+                Ok(value) => value.unwrap_or(0.0),
+                Err((kind, message)) => return interp.err_at(ctx, span, kind, &message),
+            };
+            match crate::domains::complex(real, imag) {
+                Ok(value) => Ok(value),
+                Err(error) => interp.err_at(ctx, span, error.kind, &error.message),
+            }
+        }
+        "interval" => {
+            if !kwargs.is_empty() || !matches!(args.len(), 1 | 2) {
+                return interp.err_at(
+                    ctx,
+                    span,
+                    "TypeError",
+                    &format!(
+                        "interval expects one or two positional arguments, got {}",
+                        args.len()
+                    ),
+                );
+            }
+            if args.len() == 1 && matches!(args[0], Value::Domain(_)) {
+                return if args[0].type_name() == "interval" {
+                    Ok(args[0].clone())
+                } else {
+                    interp.err_at(
+                        ctx,
+                        span,
+                        "TypeError",
+                        "interval cannot convert this domain",
+                    )
+                };
+            }
+            let endpoint = |value: &Value| {
+                if !value.is_numeric_scalar() {
+                    return Err((
+                        "TypeError",
+                        format!(
+                            "interval endpoints must be real numbers, got {}",
+                            value.type_name()
+                        ),
+                    ));
+                }
+                value.as_f64().filter(|value| value.is_finite()).ok_or((
+                    "DomainError",
+                    "interval endpoints must be finite and f64-representable".into(),
+                ))
+            };
+            let lower = match endpoint(&args[0]) {
+                Ok(value) => value,
+                Err((kind, message)) => return interp.err_at(ctx, span, kind, &message),
+            };
+            let upper = match args.get(1).map(endpoint).transpose() {
+                Ok(value) => value.unwrap_or(lower),
+                Err((kind, message)) => return interp.err_at(ctx, span, kind, &message),
+            };
+            match crate::domains::interval(lower, upper) {
+                Ok(value) => Ok(value),
+                Err(error) => interp.err_at(ctx, span, error.kind, &error.message),
+            }
+        }
+        "quaternion" => {
+            if !kwargs.is_empty() || args.len() > 4 {
+                return interp.err_at(
+                    ctx,
+                    span,
+                    "TypeError",
+                    &format!(
+                        "quaternion expects zero to four positional arguments, got {}",
+                        args.len()
+                    ),
+                );
+            }
+            if args.len() == 1 && matches!(args[0], Value::Domain(_)) {
+                return if args[0].type_name() == "quaternion" {
+                    Ok(args[0].clone())
+                } else {
+                    interp.err_at(
+                        ctx,
+                        span,
+                        "TypeError",
+                        "quaternion cannot convert this domain",
+                    )
+                };
+            }
+            let mut components = [0.0; 4];
+            for (index, value) in args.iter().enumerate() {
+                if !value.is_numeric_scalar() {
+                    return interp.err_at(
+                        ctx,
+                        span,
+                        "TypeError",
+                        &format!(
+                            "quaternion components must be real numbers, got {}",
+                            value.type_name()
+                        ),
+                    );
+                }
+                let Some(component) = value.as_f64().filter(|value| value.is_finite()) else {
+                    return interp.err_at(
+                        ctx,
+                        span,
+                        "DomainError",
+                        "quaternion components must be finite and f64-representable",
+                    );
+                };
+                components[index] = component;
+            }
+            match crate::domains::quaternion(
+                components[0],
+                components[1],
+                components[2],
+                components[3],
+            ) {
+                Ok(value) => Ok(value),
+                Err(error) => interp.err_at(ctx, span, error.kind, &error.message),
+            }
+        }
+        constructor @ ("modint" | "Modular") => {
+            if !kwargs.is_empty() || args.len() != 2 {
+                return interp.err_at(
+                    ctx,
+                    span,
+                    "TypeError",
+                    &format!(
+                        "{constructor} expects exactly two positional integers, got {}",
+                        args.len()
+                    ),
+                );
+            }
+            match crate::domains::modint(&args[0], &args[1]) {
+                Ok(value) => Ok(value),
+                Err(error) => interp.err_at(ctx, span, error.kind, &error.message),
+            }
+        }
+        "decimal" => {
+            if args.len() != 1 {
+                return interp.err_at(
+                    ctx,
+                    span,
+                    "TypeError",
+                    &format!(
+                        "decimal expects exactly one positional value, got {}",
+                        args.len()
+                    ),
+                );
+            }
+            let (mut precision, mut rounding) = crate::domains::decimal_context(&args[0])
+                .map(|(precision, rounding)| (precision, rounding.to_string()))
+                .unwrap_or((28, "half_even".to_string()));
+            let mut seen_precision = false;
+            let mut seen_rounding = false;
+            for (name, value) in kwargs {
+                match name.as_str() {
+                    "precision" if !seen_precision => {
+                        let Some(exact) = value
+                            .as_u64_exact()
+                            .and_then(|value| u32::try_from(value).ok())
+                        else {
+                            return interp.err_at(
+                                ctx,
+                                span,
+                                "TypeError",
+                                "decimal precision must be an exact u32 integer",
+                            );
+                        };
+                        precision = exact;
+                        seen_precision = true;
+                    }
+                    "rounding" if !seen_rounding => {
+                        let Value::Str(name) = value else {
+                            return interp.err_at(
+                                ctx,
+                                span,
+                                "TypeError",
+                                "decimal rounding must be a string",
+                            );
+                        };
+                        rounding = name.to_string();
+                        seen_rounding = true;
+                    }
+                    "precision" | "rounding" => {
+                        return interp.err_at(ctx, span, "TypeError", "duplicate decimal keyword")
+                    }
+                    _ => return interp.err_at(ctx, span, "TypeError", "unknown decimal keyword"),
+                }
+            }
+            match crate::domains::decimal(&args[0], precision, &rounding) {
+                Ok(value) => Ok(value),
+                Err(error) => interp.err_at(ctx, span, error.kind, &error.message),
+            }
+        }
+        "rotate" => {
+            if !kwargs.is_empty() || args.len() != 2 {
+                return interp.err_at(
+                    ctx,
+                    span,
+                    "TypeError",
+                    &format!(
+                        "rotate expects exactly two positional arguments, got {}",
+                        args.len()
+                    ),
+                );
+            }
+            match crate::domains::rotate(&args[0], &args[1]) {
+                Ok(value) => Ok(value),
+                Err(error) => interp.err_at(ctx, span, error.kind, &error.message),
+            }
+        }
+        "slerp" => {
+            if !kwargs.is_empty() || args.len() != 3 {
+                return interp.err_at(
+                    ctx,
+                    span,
+                    "TypeError",
+                    &format!(
+                        "slerp expects exactly three positional arguments, got {}",
+                        args.len()
+                    ),
+                );
+            }
+            match crate::domains::slerp(&args[0], &args[1], &args[2]) {
+                Ok(value) => Ok(value),
+                Err(error) => interp.err_at(ctx, span, error.kind, &error.message),
+            }
+        }
         "divmod" => {
             if args.len() != 2 || !kwargs.is_empty() {
                 return interp.err_at(
                     ctx,
                     span,
                     "TypeError",
-                    &format!("divmod expects exactly two positional numbers ({} given)", args.len()),
+                    &format!(
+                        "divmod expects exactly two positional numbers ({} given)",
+                        args.len()
+                    ),
                 );
             }
             let (numerator, denominator) = (args[0].clone(), args[1].clone());
@@ -268,13 +615,42 @@ pub fn call_builtin(
                     ),
                 );
             }
-            let quotient =
-                interp.binary_values(ctx, BinOp::FloorDiv, numerator.clone(), denominator.clone(), span)?;
+            let quotient = interp.binary_values(
+                ctx,
+                BinOp::FloorDiv,
+                numerator.clone(),
+                denominator.clone(),
+                span,
+            )?;
             let remainder = interp.binary_values(ctx, BinOp::Mod, numerator, denominator, span)?;
             Ok(Value::Tuple(std::rc::Rc::new(vec![quotient, remainder])))
         }
-        "min" => min_max(interp, ctx, &args, span, false),
-        "max" => min_max(interp, ctx, &args, span, true),
+        "min" => min_max(interp, ctx, &args, &kwargs, span, false),
+        "max" => min_max(interp, ctx, &args, &kwargs, span, true),
+        "prod" => tensor_reduction_builtin(
+            interp,
+            ctx,
+            &args,
+            &kwargs,
+            crate::tensor::TensorReduction::Product,
+            span,
+        ),
+        "argmin" => tensor_reduction_builtin(
+            interp,
+            ctx,
+            &args,
+            &kwargs,
+            crate::tensor::TensorReduction::ArgMin,
+            span,
+        ),
+        "argmax" => tensor_reduction_builtin(
+            interp,
+            ctx,
+            &args,
+            &kwargs,
+            crate::tensor::TensorReduction::ArgMax,
+            span,
+        ),
         "max_abs" => max_abs_values(interp, ctx, &args, &kwargs, span),
         "clamp" => clamp_value(interp, ctx, &args, &kwargs, span),
         "sum" => sum_builtin(interp, ctx, &args, &kwargs, span),
@@ -418,25 +794,56 @@ pub fn call_builtin(
             let items = as_list(args.get(1));
             let mut out = Vec::new();
             for it in items {
-                if interp
-                    .call_value(ctx, &f, vec![it.clone()], Vec::new(), span)?
-                    .truthy()
-                {
+                let value = interp.call_value(ctx, &f, vec![it.clone()], Vec::new(), span)?;
+                if interp.checked_truth(ctx, span, &value)? {
                     out.push(it);
                 }
             }
             Ok(Value::list(out))
         }
-        "any" => Ok(Value::Bool(
-            as_list(args.first()).iter().any(|v| v.truthy()),
-        )),
-        "all" => Ok(Value::Bool(
-            as_list(args.first()).iter().all(|v| v.truthy()),
-        )),
+        "any" | "all" if matches!(args.first(), Some(Value::Tensor(_))) => {
+            tensor_bool_reduction(interp, ctx, name == "all", &args, &kwargs, span)
+        }
+        "any" | "all" => {
+            if args.len() != 1 || !kwargs.is_empty() {
+                return interp.err_at(
+                    ctx,
+                    span,
+                    "TypeError",
+                    &format!("{name} expects exactly one iterable"),
+                );
+            }
+            let values = as_list(args.first());
+            if name == "all" {
+                for value in &values {
+                    if !interp.checked_truth(ctx, span, value)? {
+                        return Ok(Value::Bool(false));
+                    }
+                }
+                Ok(Value::Bool(true))
+            } else {
+                for value in &values {
+                    if interp.checked_truth(ctx, span, value)? {
+                        return Ok(Value::Bool(true));
+                    }
+                }
+                Ok(Value::Bool(false))
+            }
+        }
+        "where" => tensor_where(interp, ctx, &args, &kwargs, span),
+        "dtype" => {
+            if !kwargs.is_empty() || args.len() != 1 {
+                return interp.err_at(ctx, span, "TypeError", "dtype expects exactly one Tensor");
+            }
+            match &args[0] {
+                Value::Tensor(tensor) => Ok(Value::str(tensor.dtype().name())),
+                _ => interp.err_at(ctx, span, "TypeError", "dtype expects a Tensor"),
+            }
+        }
         "compile" => interp.compile_staged(ctx, args, kwargs, span),
         // Native tensors (§5.32).
         "tensor" => {
-            if !kwargs.is_empty() || args.len() != 1 {
+            if args.len() != 1 {
                 return interp.err_at(
                     ctx,
                     span,
@@ -447,10 +854,81 @@ pub fn call_builtin(
                     ),
                 );
             }
+            let requested_dtype = match kwargs.as_slice() {
+                [] => None,
+                [(name, Value::Str(value))] if name == "dtype" => Some(value.as_str()),
+                [(name, _)] if name == "dtype" => {
+                    return interp.err_at(ctx, span, "TypeError", "tensor dtype must be a string")
+                }
+                _ => {
+                    return interp.err_at(
+                        ctx,
+                        span,
+                        "TypeError",
+                        "tensor accepts only one `dtype` keyword",
+                    )
+                }
+            };
             match crate::tensor::from_value(&args[0]) {
-                Ok(tensor) => Ok(tensor),
+                Ok(Value::Tensor(tensor)) => {
+                    if let Some(dtype) = requested_dtype {
+                        if dtype == "bool"
+                            && tensor.is_empty()
+                            && !matches!(&args[0], Value::Tensor(_))
+                        {
+                            return Ok(crate::tensor::bool_tensor(
+                                tensor.shape.clone(),
+                                Vec::new(),
+                            ));
+                        }
+                        if dtype == "complex"
+                            && tensor.is_empty()
+                            && !matches!(&args[0], Value::Tensor(_))
+                        {
+                            return Ok(crate::tensor::complex_tensor(
+                                tensor.shape.clone(),
+                                Vec::new(),
+                            ));
+                        }
+                        match dtype {
+                            "f64" | "bool" | "complex" if dtype != tensor.dtype().name() => {
+                                return interp.err_at(
+                                    ctx,
+                                    span,
+                                    "DTypeError",
+                                    &format!(
+                                        "tensor payload has dtype {}, not {dtype}",
+                                        tensor.dtype().name()
+                                    ),
+                                )
+                            }
+                            "f64" | "bool" | "complex" => {}
+                            "i64" | "f32" | "f16" | "bf16" => {
+                                return interp.err_at(
+                                    ctx,
+                                    span,
+                                    "UnsupportedError",
+                                    "tensor currently supports only f64, bool, and complex dtypes",
+                                )
+                            }
+                            _ => {
+                                return interp.err_at(
+                                    ctx,
+                                    span,
+                                    "ValueError",
+                                    "unknown tensor dtype",
+                                )
+                            }
+                        }
+                    }
+                    Ok(Value::Tensor(tensor))
+                }
+                Ok(_) => unreachable!("tensor construction returns Tensor"),
                 Err(crate::tensor::TensorBuildError::Shape(error)) => {
                     interp.err_at(ctx, span, "ShapeError", &error)
+                }
+                Err(crate::tensor::TensorBuildError::DType(error)) => {
+                    interp.err_at(ctx, span, "DTypeError", &error)
                 }
                 Err(crate::tensor::TensorBuildError::Resource(error)) => {
                     interp.err_at(ctx, span, "ResourceLimit", &error)
@@ -495,21 +973,33 @@ pub fn call_builtin(
                 Err(error) => return interp.tensor_build_error(ctx, span, error),
             };
             if a.shape.len() == 1 && a.shape == b.shape {
-                if a.data.len() > MAX_TENSOR_REDUCTION_WORK {
+                let a_data = match a.f64s() {
+                    Some(data) => data,
+                    None => {
+                        return interp.err_at(ctx, span, "DTypeError", "dot requires f64 tensors")
+                    }
+                };
+                let b_data = match b.f64s() {
+                    Some(data) => data,
+                    None => {
+                        return interp.err_at(ctx, span, "DTypeError", "dot requires f64 tensors")
+                    }
+                };
+                if a_data.len() > MAX_TENSOR_REDUCTION_WORK {
                     return interp.err_at(
                         ctx,
                         span,
                         "ResourceLimit",
                         &format!(
                             "dot() requires {} reductions, exceeding the {MAX_TENSOR_REDUCTION_WORK}-operation limit",
-                            a.data.len()
+                            a_data.len()
                         ),
                     );
                 }
                 let sum = match crate::tensor::checked_dot_sum(
-                    &a.data,
-                    &b.data,
-                    a.data.len(),
+                    a_data,
+                    b_data,
+                    a_data.len(),
                     |index| index,
                     |index| index,
                 ) {
@@ -568,7 +1058,11 @@ pub fn call_builtin(
         }
         "embed" => {
             let s = args.first().map(Value::text).unwrap_or_default();
-            let v = interp.embed_seam(&s);
+            authorize_configured_model(interp, ctx, span, "embed", "embed")?;
+            let v = match interp.embed_seam(&s) {
+                Ok(values) => values,
+                Err(error) => return interp.model_err_at(ctx, span, &error),
+            };
             let n = v.len();
             match crate::tensor::try_tensor(vec![n], v) {
                 Ok(value) => Ok(value),
@@ -578,47 +1072,52 @@ pub fn call_builtin(
         // Native speech-to-text (candle Whisper) when [models] stt is configured
         // (§5.43). Falls back to a typed error so callers can use the SDK path.
         "transcribe" => {
-            let path = args.first().map(Value::text).unwrap_or_default();
-            match interp.transcribe_seam(&path) {
-                Some(text) => Ok(Value::str(text)),
-                None => interp.err_at(ctx, span, "SttError", "no native STT model configured ([models] stt) — use the SDK python path or set sema.toml"),
+            let path = model_input_route(interp, ctx, span, args.first(), "audio", "transcribe")?;
+            authorize_configured_model(interp, ctx, span, "transcribe", "stt")?;
+            match interp.transcribe_seam(path.provider_path(), path.backend_path()) {
+                Ok(Some(text)) => Ok(Value::str(text)),
+                Ok(None) => interp.err_at(ctx, span, "SttError", "no native STT model configured ([models] stt) — use the SDK python path or set sema.toml"),
+                Err(error) => interp.model_err_at(ctx, span, &error),
             }
         }
         // Streaming STT (§5.25): emit each 30 s window's transcript live and return
         // the list of segments — a long recording transcribes progressively.
         "transcribe_stream" => {
             use std::io::Write;
-            let path = args.first().map(Value::text).unwrap_or_default();
+            let path = model_input_route(interp, ctx, span, args.first(), "audio", "transcribe")?;
+            authorize_configured_model(interp, ctx, span, "transcribe", "stt")?;
             let mut segs: Vec<Value> = Vec::new();
             let debug = interp.debug_protocol_active();
             let mut streamed = String::new();
-            let full = interp.transcribe_stream_seam(&path, |seg| {
-                if debug {
-                    streamed.push_str(seg);
-                    streamed.push(' ');
-                } else {
-                    print!("{seg} ");
-                    let _ = std::io::stdout().flush();
-                }
-                segs.push(Value::str(seg.to_string()));
-            });
+            let full =
+                interp.transcribe_stream_seam(path.provider_path(), path.backend_path(), |seg| {
+                    if debug {
+                        streamed.push_str(seg);
+                        streamed.push(' ');
+                    } else {
+                        print!("{seg} ");
+                        let _ = std::io::stdout().flush();
+                    }
+                    segs.push(Value::str(seg.to_string()));
+                });
             if debug && !streamed.is_empty() {
                 streamed.push('\n');
                 interp.dbg_output("stdout", &streamed);
             }
             match full {
-                Some(_) => {
+                Ok(Some(_)) => {
                     if !debug {
                         println!();
                     }
                     Ok(Value::list(segs))
                 }
-                None => interp.err_at(
+                Ok(None) => interp.err_at(
                     ctx,
                     span,
                     "SttError",
                     "no native STT model configured ([models] stt)",
                 ),
+                Err(error) => interp.model_err_at(ctx, span, &error),
             }
         }
         // Raw text generation through the config-registry seam (§5.43): real GGUF
@@ -627,12 +1126,14 @@ pub fn call_builtin(
         // piece live and returning the list of streamed chunks.
         "generate" => {
             let prompt = args.first().map(Value::text).unwrap_or_default();
-            let max = args
-                .get(1)
-                .and_then(|v| v.as_f64())
-                .map(|x| x as usize)
-                .unwrap_or(128);
-            let out = interp.agent_generate(&prompt, max, || mock_completion(&prompt));
+            validate_model_prompt(interp, ctx, span, &prompt)?;
+            let max = model_max_tokens(interp, ctx, span, args.get(1), 128)?;
+            authorize_configured_model(interp, ctx, span, "generate", "generate")?;
+            let out =
+                match interp.agent_generate(&prompt, max, || deterministic_completion(&prompt)) {
+                    Ok(out) => out,
+                    Err(error) => return interp.model_err_at(ctx, span, &error),
+                };
             // A `with budget(...)` scope that this call pushed over its cap fails
             // loudly (§3.6) rather than silently overspending.
             if let Some(reason) = interp.budget_exceeded() {
@@ -648,29 +1149,29 @@ pub fn call_builtin(
                 Some(v) => vec![v.text()],
                 None => Vec::new(),
             };
-            let max = args
-                .get(1)
-                .and_then(|v| v.as_f64())
-                .map(|x| x as usize)
-                .unwrap_or(128);
-            let outs = interp.generate_batch(&prompts, max);
+            for prompt in &prompts {
+                validate_model_prompt(interp, ctx, span, prompt)?;
+            }
+            let max = model_max_tokens(interp, ctx, span, args.get(1), 128)?;
+            let outs = interp.generate_batch(ctx, span, &prompts, max)?;
+            if let Some(reason) = interp.budget_exceeded() {
+                return interp.err_at(ctx, span, "BudgetExceeded", &reason);
+            }
             Ok(Value::list(outs.into_iter().map(Value::str).collect()))
         }
         "generate_stream" => {
             use std::io::Write;
             let prompt = args.first().map(Value::text).unwrap_or_default();
-            let max = args
-                .get(1)
-                .and_then(|v| v.as_f64())
-                .map(|x| x as usize)
-                .unwrap_or(128);
+            validate_model_prompt(interp, ctx, span, &prompt)?;
+            let max = model_max_tokens(interp, ctx, span, args.get(1), 128)?;
+            authorize_configured_model(interp, ctx, span, "generate", "generate")?;
             let mut chunks: Vec<Value> = Vec::new();
             let debug = interp.debug_protocol_active();
             let mut streamed = String::new();
-            interp.agent_generate_stream(
+            let generated = interp.agent_generate_stream(
                 &prompt,
                 max,
-                || mock_completion(&prompt),
+                || deterministic_completion(&prompt),
                 |piece| {
                     if debug {
                         streamed.push_str(piece);
@@ -681,6 +1182,9 @@ pub fn call_builtin(
                     chunks.push(Value::str(piece.to_string()));
                 },
             );
+            if let Err(error) = generated {
+                return interp.model_err_at(ctx, span, &error);
+            }
             if debug {
                 streamed.push('\n');
                 interp.dbg_output("stdout", &streamed);
@@ -722,27 +1226,33 @@ pub fn call_builtin(
         }
         // Native VQA (candle moondream) when [models] vqa is set (§5.43).
         "vqa" => {
-            let path = args.first().map(Value::text).unwrap_or_default();
+            let path = model_input_route(interp, ctx, span, args.first(), "image", "vqa")?;
+            authorize_configured_model(interp, ctx, span, "vqa", "vqa")?;
             let q = args.get(1).map(Value::text).unwrap_or_default();
-            match interp.vqa_seam(&path, &q) {
-                Some(text) => Ok(Value::str(text)),
-                None => interp.err_at(ctx, span, "VqaError", "no native VQA model configured ([models] vqa) — use the SDK python path or set sema.toml"),
+            match interp.vqa_seam(path.provider_path(), path.backend_path(), &q) {
+                Ok(Some(text)) => Ok(Value::str(text)),
+                Ok(None) => interp.err_at(ctx, span, "VqaError", "no native VQA model configured ([models] vqa) — use the SDK python path or set sema.toml"),
+                Err(error) => interp.model_err_at(ctx, span, &error),
             }
         }
         // Native OCR (candle TrOCR) when [models] ocr is set (§5.43).
         "ocr" => {
-            let path = args.first().map(Value::text).unwrap_or_default();
-            match interp.ocr_seam(&path) {
-                Some(text) => Ok(Value::str(text)),
-                None => interp.err_at(ctx, span, "OcrError", "no native OCR model configured ([models] ocr) — use the SDK python path or set sema.toml"),
+            let path = model_input_route(interp, ctx, span, args.first(), "image", "ocr")?;
+            authorize_configured_model(interp, ctx, span, "ocr", "ocr")?;
+            match interp.ocr_seam(path.provider_path(), path.backend_path()) {
+                Ok(Some(text)) => Ok(Value::str(text)),
+                Ok(None) => interp.err_at(ctx, span, "OcrError", "no native OCR model configured ([models] ocr) — use the SDK python path or set sema.toml"),
+                Err(error) => interp.model_err_at(ctx, span, &error),
             }
         }
         // Native image captioning (candle BLIP) when [models] vision is set (§5.43).
         "caption" => {
-            let path = args.first().map(Value::text).unwrap_or_default();
-            match interp.caption_seam(&path) {
-                Some(text) => Ok(Value::str(text)),
-                None => interp.err_at(ctx, span, "VisionError", "no native vision model configured ([models] vision) — use the SDK python path or set sema.toml"),
+            let path = model_input_route(interp, ctx, span, args.first(), "image", "caption")?;
+            authorize_configured_model(interp, ctx, span, "caption", "vision")?;
+            match interp.caption_seam(path.provider_path(), path.backend_path()) {
+                Ok(Some(text)) => Ok(Value::str(text)),
+                Ok(None) => interp.err_at(ctx, span, "VisionError", "no native vision model configured ([models] vision) — use the SDK python path or set sema.toml"),
+                Err(error) => interp.model_err_at(ctx, span, &error),
             }
         }
         "mean" => mean_builtin(interp, ctx, &args, &kwargs, span),
@@ -758,14 +1268,58 @@ pub fn call_builtin(
             Ok(Value::None)
         }
         "list" => Ok(Value::list(as_list(args.first()))),
-        "set" => {
-            let mut out: Vec<Value> = Vec::new();
-            for v in as_list(args.first()) {
-                if !out.iter().any(|x| x.eq_val(&v)) {
-                    out.push(v);
-                }
+        "FiniteSet" => {
+            if !kwargs.is_empty() {
+                return interp.err_at(
+                    ctx,
+                    span,
+                    "TypeError",
+                    "FiniteSet does not accept keyword arguments",
+                );
             }
-            Ok(Value::list(out))
+            finite_result(interp, ctx, span, Value::finite_set(args))
+        }
+        "set" => {
+            if args.len() > 1 || !kwargs.is_empty() {
+                return interp.err_at(ctx, span, "TypeError", "set expects at most one iterable");
+            }
+            let values = match args.first() {
+                None => Vec::new(),
+                Some(Value::List(values)) => values.borrow().clone(),
+                Some(Value::Tuple(values)) => values.to_vec(),
+                Some(Value::FiniteSet(values)) => values.values().cloned().collect(),
+                Some(value) => {
+                    return interp.err_at(
+                        ctx,
+                        span,
+                        "TypeError",
+                        &format!(
+                            "set expects an explicit iterable, got {}",
+                            value.type_name()
+                        ),
+                    )
+                }
+            };
+            finite_result(interp, ctx, span, Value::finite_set(values))
+        }
+        "subset"
+        | "proper_subset"
+        | "superset"
+        | "union"
+        | "intersection"
+        | "set_difference"
+        | "symmetric_difference"
+        | "cartesian_product" => finite_binary_builtin(interp, ctx, name, &args, &kwargs, span),
+        "power_set" => finite_unary_builtin(interp, ctx, name, &args, &kwargs, span),
+        "indexed_union" | "indexed_intersection" => {
+            indexed_set_builtin(interp, ctx, name, &args, &kwargs, span)
+        }
+        "indicator" => indicator_builtin(interp, ctx, &args, &kwargs, span),
+        "logical_not" | "logical_and" | "logical_or" | "logical_xor" | "implies" | "iff" => {
+            truth_builtin(interp, ctx, name, &args, &kwargs, span)
+        }
+        "forall" | "exists" | "exists_unique" => {
+            quantifier_builtin(interp, ctx, name, &args, &kwargs, span)
         }
         "dict" => {
             if args.len() > 1 || !kwargs.is_empty() {
@@ -882,9 +1436,10 @@ pub fn call_builtin(
         "str" => Ok(Value::str(
             args.first().map(Value::text).unwrap_or_default(),
         )),
-        "bool" => Ok(Value::Bool(
-            args.first().map(|v| v.truthy()).unwrap_or(false),
-        )),
+        "bool" => Ok(Value::Bool(match args.first() {
+            Some(value) => interp.checked_truth(ctx, span, value)?,
+            None => false,
+        })),
         "Some" => Ok(Value::some(args.into_iter().next().unwrap_or(Value::None))),
         "Ok" => Ok(Value::ok(args.into_iter().next().unwrap_or(Value::None))),
         "Err" => Ok(Value::err(args.into_iter().next().unwrap_or(Value::None))),
@@ -898,13 +1453,16 @@ pub fn call_builtin(
             .unwrap_or(Value::None)),
         "flag" => Ok(Value::Bool(false)),
         "file_sha256" => {
+            interp.check_effect_op(ctx, span, "fs.read")?;
             let p = args.first().map(Value::text).unwrap_or_default();
-            let path = interp.root.join(&p);
-            let hex = match std::fs::read(&path) {
-                Ok(bytes) => util::sha256_hex(&bytes),
-                Err(_) => format!("missing:{p}"),
+            let input = match crate::config::open_confined_project_input(&interp.root, &p, "hash") {
+                Ok(input) => input,
+                Err(error) => return interp.err_at(ctx, span, "Denied", &error),
             };
-            Ok(Value::str(hex))
+            match input.sha256_hex() {
+                Ok(digest) => Ok(Value::str(digest)),
+                Err(error) => interp.err_at(ctx, span, "FileHashError", &error),
+            }
         }
         // Word tokenization (lowercased maximal [a-z0-9_-] runs) as a list —
         // matches Python `re.findall(r"[a-z0-9_-]+", text.lower())` for parity.
@@ -945,71 +1503,6 @@ pub fn call_builtin(
     }
 }
 
-/// An undefined corpus helper called in permissive run mode. Journaled as a
-/// boundary crossing; the return shape is guessed from the verb so pipelines
-/// stay well-typed: read/fetch/load/list/query/collect -> empty list;
-/// write/persist/submit/publish/send/sync/notice -> None (unit sink);
-/// otherwise None.
-fn extern_stub(interp: &mut Interp, name: &str, args: Vec<Value>) -> Value {
-    interp.journal.record(
-        "extern.stub",
-        &[("fn", name.to_string()), ("arity", args.len().to_string())],
-    );
-    let parts: Vec<&str> = name.split('_').collect();
-    let verb = parts.first().copied().unwrap_or(name);
-    let reader = matches!(
-        verb,
-        "read" | "fetch" | "load" | "list" | "import" | "query" | "collect" | "labs" | "flatten"
-    );
-    if reader && parts.len() > 1 {
-        let noun = &parts[1..];
-        // `read_book` -> struct `Book` (singular typed value).
-        let singular = pascal(noun, false);
-        if interp.structs.contains_key(&singular) {
-            return interp.zero_value(&named_type(&singular));
-        }
-        // `read_papers` / `fetch_agency_reports` -> list[Struct] (one element).
-        let plural = pascal(noun, true);
-        if interp.structs.contains_key(&plural) {
-            return Value::list(vec![interp.zero_value(&named_type(&plural))]);
-        }
-    }
-    if reader {
-        Value::list(Vec::new())
-    } else {
-        Value::None
-    }
-}
-
-/// PascalCase a noun phrase; `singularize` strips a trailing plural 's' from
-/// the last word (`agency_reports` -> `AgencyReport`).
-fn pascal(words: &[&str], singularize: bool) -> String {
-    let mut out = String::new();
-    for (i, w) in words.iter().enumerate() {
-        let w = if singularize && i + 1 == words.len() {
-            w.strip_suffix('s').unwrap_or(w)
-        } else {
-            w
-        };
-        let mut chars = w.chars();
-        if let Some(c) = chars.next() {
-            out.extend(c.to_uppercase());
-            out.push_str(chars.as_str());
-        }
-    }
-    out
-}
-
-fn named_type(name: &str) -> sema_core::ast::Type {
-    sema_core::ast::Type {
-        span: Span::dummy(),
-        kind: sema_core::ast::TypeKind::Named {
-            path: vec![name.to_string()],
-            args: Vec::new(),
-        },
-    }
-}
-
 pub(crate) fn call_namespaced(
     interp: &mut Interp,
     ctx: &Ctx,
@@ -1020,10 +1513,46 @@ pub(crate) fn call_namespaced(
     span: Span,
 ) -> ExecResult<Value> {
     if let Some(effect) = namespaced_effect(ns, op) {
-        interp.check_effect_op(ctx, span, effect)?;
+        if ns == "observe" && op == "record" {
+            interp.check_effect_op_deferred(ctx, span, effect)?;
+        } else {
+            interp.check_effect_op(ctx, span, effect)?;
+        }
     }
     match (ns, op) {
         ("Agent", "build") => interp.agent_build(ctx, args, kwargs, span),
+        ("Truth", "unknown") => {
+            if !kwargs.is_empty() || args.len() > 1 {
+                return interp.err_at(
+                    ctx,
+                    span,
+                    "TypeError",
+                    "Truth.unknown expects zero or one reason string",
+                );
+            }
+            let reason = match args.first() {
+                None => Rc::<str>::from("explicit unknown"),
+                Some(Value::Str(reason)) => Rc::from(reason.as_str()),
+                Some(value) => {
+                    return interp.err_at(
+                        ctx,
+                        span,
+                        "TypeError",
+                        &format!(
+                            "Truth.unknown reason must be str, got {}",
+                            value.type_name()
+                        ),
+                    )
+                }
+            };
+            match crate::finite::TruthValue::unknown(reason) {
+                Ok(value) => Ok(Value::Truth(value)),
+                Err(error) => interp.err_at(ctx, span, error.kind, &error.message),
+            }
+        }
+        ("Truth", "not" | "and" | "or" | "xor" | "implies" | "iff") => {
+            truth_builtin(interp, ctx, &format!("logical_{op}"), &args, &kwargs, span)
+        }
         ("log", level) => {
             let msg = args.first().map(|v| v.display()).unwrap_or_default();
             let mut fields = String::new();
@@ -1045,6 +1574,8 @@ pub(crate) fn call_namespaced(
         ("fs", op) => interp.fs_op(ctx, op, args, span),
         ("env", op) => interp.env_op(ctx, op, args, span),
         ("memory", op) => interp.memory_op(ctx, op, args, span),
+        ("lean", op) => interp.lean_op(ctx, op, args, kwargs, span),
+        ("latex", op) => interp.latex_op(ctx, op, args, kwargs, span),
         ("proc", op) => interp.proc_op(ctx, op, args, span),
         ("code", op) => interp.code_op(ctx, op, args, span),
         ("ui", op) => interp.ui_op(ctx, op, args, span),
@@ -1184,6 +1715,12 @@ pub(crate) fn call_namespaced(
                     );
                 }
                 let v = args.first().cloned().unwrap_or(Value::None);
+                if let Value::Domain(value) = &v {
+                    return match crate::domains::math_unary(func, value) {
+                        Ok(value) => Ok(value),
+                        Err(error) => interp.err_at(ctx, span, error.kind, &error.message),
+                    };
+                }
                 // Scalar domain check: a finite input yielding NaN/±inf is a
                 // domain error (sqrt of a negative, log of a non-positive, asin
                 // out of range, exp overflow). Surface it rather than propagate
@@ -1213,8 +1750,52 @@ pub(crate) fn call_namespaced(
                         Ok(tensor) => tensor,
                         Err(error) => return interp.tensor_build_error(ctx, span, error),
                     };
-                    let mut output = Vec::with_capacity(tensor.data.len());
-                    for (index, input) in tensor.data.iter().copied().enumerate() {
+                    if let Some(data) = tensor.complexes() {
+                        let mut output = Vec::with_capacity(data.len());
+                        for (index, input) in data.iter().copied().enumerate() {
+                            let result = match func {
+                                "sqrt" => input.sqrt(),
+                                "exp" => input.exp(),
+                                "log" | "ln" => input.log(),
+                                "sin" => input.sin(),
+                                "cos" => input.cos(),
+                                "tan" => input.tan(),
+                                _ => {
+                                    return interp.err_at(
+                                        ctx,
+                                        span,
+                                        "DomainError",
+                                        &format!("math.{func} is not defined for complex tensors"),
+                                    )
+                                }
+                            };
+                            match result {
+                                Ok(value) => output.push(value),
+                                Err(error) => {
+                                    let (kind, message) = crate::tensor::complex_error_parts(error);
+                                    return interp.err_at(
+                                        ctx,
+                                        span,
+                                        kind,
+                                        &format!(
+                                            "math.{func} complex tensor element {index}: {message}"
+                                        ),
+                                    );
+                                }
+                            }
+                        }
+                        return Ok(crate::tensor::complex_tensor(tensor.shape.clone(), output));
+                    }
+                    let Some(data) = tensor.f64s() else {
+                        return interp.err_at(
+                            ctx,
+                            span,
+                            "DTypeError",
+                            &format!("math.{func} requires an f64 tensor"),
+                        );
+                    };
+                    let mut output = Vec::with_capacity(data.len());
+                    for (index, input) in data.iter().copied().enumerate() {
                         let result = f(input);
                         if (input.is_finite() && !result.is_finite())
                             || (!input.is_nan() && result.is_nan())
@@ -1249,7 +1830,7 @@ pub(crate) fn call_namespaced(
         // Native long-stream processing with compaction (§5.37).
         ("stream", op) => interp.stream_op(ctx, op, args, kwargs, span),
         // Native skills + MCP (§5.39).
-        ("skills", op) => interp.skills_op(ctx, op, args, span),
+        ("skills", op) => interp.skills_op(ctx, op, args, kwargs, span),
         ("mcp", op) => interp.mcp_op(ctx, op, args, span),
         // Native tool calling (§5.41).
         ("tools", op) => interp.tools_op(ctx, op, args, kwargs, span),
@@ -1301,9 +1882,23 @@ pub(crate) fn call_namespaced(
                 }
             };
             eprintln!("[sema] http.serve listening on http://{host}:{port}");
+            use std::io::Write as _;
             for stream in listener.incoming() {
                 let Ok(mut stream) = stream else { continue };
-                let (method, path, query, headers, body) = read_request(&mut stream);
+                if stream
+                    .set_write_timeout(Some(HTTP_REQUEST_TIMEOUT))
+                    .is_err()
+                {
+                    continue;
+                }
+                let (method, path, query, headers, body) = match read_request(&mut stream) {
+                    Ok(request) => request,
+                    Err(_) => {
+                        let response = trusted_http_error(400, "{\"error\":\"bad request\"}");
+                        let _ = stream.write_all(response.as_bytes());
+                        continue;
+                    }
+                };
                 let mut map: std::collections::BTreeMap<String, Value> =
                     std::collections::BTreeMap::new();
                 map.insert("method".into(), Value::str(method));
@@ -1353,17 +1948,14 @@ pub(crate) fn call_namespaced(
                             "{\"error\":\"handler failed\"}".to_string(),
                         ),
                     };
-                let mut resp = format!(
-                    "HTTP/1.1 {status} {}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n",
-                    http_reason(status),
-                    resp_body.as_bytes().len(),
-                );
-                for (k, v) in &extra_headers {
-                    resp.push_str(&format!("{k}: {v}\r\n"));
-                }
-                resp.push_str("\r\n");
-                resp.push_str(&resp_body);
-                use std::io::Write as _;
+                let resp =
+                    match build_http_response(status, &content_type, &extra_headers, &resp_body) {
+                        Ok(response) => response,
+                        Err(error) => {
+                            eprintln!("[sema] rejected unsafe HTTP response: {error}");
+                            trusted_http_error(500, "{\"error\":\"invalid handler response\"}")
+                        }
+                    };
                 let _ = stream.write_all(resp.as_bytes());
             }
             Ok(Value::None)
@@ -1534,9 +2126,13 @@ pub(crate) fn call_namespaced(
                     &format!("unknown operation '{ns}.{op}' — not a recognized {ns} operation"),
                 );
             }
-            interp
-                .journal
-                .record("effect", &[("op", format!("{ns}.{op}"))]);
+            if ns == "observe" && op == "record" {
+                interp.journal.record_observe_boundary();
+            } else {
+                interp
+                    .journal
+                    .record("effect", &[("op", format!("{ns}.{op}"))]);
+            }
             Ok(Value::None)
         }
         _ => {
@@ -1567,9 +2163,532 @@ pub(crate) fn call_namespaced(
 fn builtin_effect(name: &str) -> Option<&'static str> {
     match name {
         "embed" => Some("model.embed"),
-        "generate" | "generate_batch" | "generate_stream" => Some("model.invoke"),
+        "generate" | "generate_batch" | "generate_stream" | "caption" | "ocr" | "vqa"
+        | "transcribe" | "transcribe_stream" => Some("model.invoke"),
         _ => None,
     }
+}
+
+fn finite_result(
+    interp: &Interp,
+    ctx: &Ctx,
+    span: Span,
+    result: Result<Value, crate::finite::FiniteError>,
+) -> ExecResult<Value> {
+    result.map_err(|error| {
+        crate::errors::Flow::Error(crate::errors::RtError::new(
+            error.kind,
+            format!("{} [{}]", error.message, interp.locate(&ctx.module, span)),
+        ))
+    })
+}
+
+fn finite_set<'a>(
+    interp: &Interp,
+    ctx: &Ctx,
+    span: Span,
+    value: &'a Value,
+    operation: &str,
+) -> ExecResult<&'a crate::finite::FiniteSetVal> {
+    match value {
+        Value::FiniteSet(value) => Ok(value),
+        other => interp.err_at(
+            ctx,
+            span,
+            "TypeError",
+            &format!("{operation} expects FiniteSet, got {}", other.type_name()),
+        ),
+    }
+}
+
+fn exact_arity(
+    interp: &Interp,
+    ctx: &Ctx,
+    span: Span,
+    name: &str,
+    args: &[Value],
+    kwargs: &[(String, Value)],
+    count: usize,
+) -> ExecResult<()> {
+    if args.len() == count && kwargs.is_empty() {
+        Ok(())
+    } else {
+        interp.err_at(
+            ctx,
+            span,
+            "TypeError",
+            &format!("{name} expects exactly {count} positional argument(s)"),
+        )
+    }
+}
+
+fn finite_binary_builtin(
+    interp: &Interp,
+    ctx: &Ctx,
+    name: &str,
+    args: &[Value],
+    kwargs: &[(String, Value)],
+    span: Span,
+) -> ExecResult<Value> {
+    exact_arity(interp, ctx, span, name, args, kwargs, 2)?;
+    let left = finite_set(interp, ctx, span, &args[0], name)?;
+    let right = finite_set(interp, ctx, span, &args[1], name)?;
+    match name {
+        "subset" => Ok(Value::Bool(left.subset_of(right))),
+        "proper_subset" => Ok(Value::Bool(left.proper_subset_of(right))),
+        "superset" => Ok(Value::Bool(right.subset_of(left))),
+        "union" => finite_result(
+            interp,
+            ctx,
+            span,
+            left.union(right).map(|v| Value::FiniteSet(Rc::new(v))),
+        ),
+        "intersection" => finite_result(
+            interp,
+            ctx,
+            span,
+            left.intersection(right)
+                .map(|v| Value::FiniteSet(Rc::new(v))),
+        ),
+        "set_difference" => finite_result(
+            interp,
+            ctx,
+            span,
+            left.difference(right).map(|v| Value::FiniteSet(Rc::new(v))),
+        ),
+        "symmetric_difference" => finite_result(
+            interp,
+            ctx,
+            span,
+            left.symmetric_difference(right)
+                .map(|v| Value::FiniteSet(Rc::new(v))),
+        ),
+        "cartesian_product" => finite_result(
+            interp,
+            ctx,
+            span,
+            left.cartesian_product(right)
+                .map(|v| Value::FiniteSet(Rc::new(v))),
+        ),
+        _ => unreachable!("validated finite binary builtin"),
+    }
+}
+
+fn finite_unary_builtin(
+    interp: &Interp,
+    ctx: &Ctx,
+    name: &str,
+    args: &[Value],
+    kwargs: &[(String, Value)],
+    span: Span,
+) -> ExecResult<Value> {
+    exact_arity(interp, ctx, span, name, args, kwargs, 1)?;
+    let set = finite_set(interp, ctx, span, &args[0], name)?;
+    finite_result(
+        interp,
+        ctx,
+        span,
+        set.power_set().map(|v| Value::FiniteSet(Rc::new(v))),
+    )
+}
+
+fn set_family(
+    interp: &Interp,
+    ctx: &Ctx,
+    span: Span,
+    value: &Value,
+    operation: &str,
+) -> ExecResult<Vec<Rc<crate::finite::FiniteSetVal>>> {
+    let values: Vec<Value> = match value {
+        Value::List(values) if values.borrow().len() <= crate::finite::MAX_FINITE_SET_ELEMENTS => {
+            values.borrow().clone()
+        }
+        Value::Tuple(values) if values.len() <= crate::finite::MAX_FINITE_SET_ELEMENTS => {
+            values.to_vec()
+        }
+        Value::FiniteSet(values) => values.values().cloned().collect(),
+        Value::List(_) | Value::Tuple(_) => {
+            return interp.err_at(
+                ctx,
+                span,
+                "ResourceLimit",
+                &format!("{operation} family exceeds the 4096-set limit"),
+            )
+        }
+        other => {
+            return interp.err_at(
+                ctx,
+                span,
+                "TypeError",
+                &format!(
+                    "{operation} expects an iterable family of FiniteSet, got {}",
+                    other.type_name()
+                ),
+            )
+        }
+    };
+    let sets = values
+        .into_iter()
+        .map(|value| match value {
+            Value::FiniteSet(set) => Ok(set),
+            other => interp.err_at(
+                ctx,
+                span,
+                "TypeError",
+                &format!(
+                    "{operation} family contains {}, expected FiniteSet",
+                    other.type_name()
+                ),
+            ),
+        })
+        .collect::<ExecResult<Vec<_>>>()?;
+    if sets
+        .iter()
+        .try_fold(0usize, |work, set| work.checked_add(set.len()))
+        .is_none_or(|work| work > 1_000_000)
+    {
+        return interp.err_at(
+            ctx,
+            span,
+            "ResourceLimit",
+            &format!("{operation} exceeds the 1000000-element family-work limit"),
+        );
+    }
+    Ok(sets)
+}
+
+fn indexed_set_builtin(
+    interp: &Interp,
+    ctx: &Ctx,
+    name: &str,
+    args: &[Value],
+    kwargs: &[(String, Value)],
+    span: Span,
+) -> ExecResult<Value> {
+    exact_arity(interp, ctx, span, name, args, kwargs, 1)?;
+    let family = set_family(interp, ctx, span, &args[0], name)?;
+    if family.is_empty() && name == "indexed_intersection" {
+        return interp.err_at(
+            ctx,
+            span,
+            "UnknownUniverse",
+            "indexed_intersection of an empty family needs an explicit universe",
+        );
+    }
+    let mut acc = if name == "indexed_union" {
+        crate::finite::FiniteSetVal::new(Vec::new()).expect("empty finite set")
+    } else {
+        (*family[0]).clone()
+    };
+    for set in family
+        .iter()
+        .skip(usize::from(name == "indexed_intersection"))
+    {
+        acc = if name == "indexed_union" {
+            acc.union(set)
+        } else {
+            acc.intersection(set)
+        }
+        .map_err(|error| {
+            crate::errors::Flow::Error(crate::errors::RtError::new(error.kind, error.message))
+        })?;
+    }
+    Ok(Value::FiniteSet(Rc::new(acc)))
+}
+
+fn indicator_builtin(
+    interp: &Interp,
+    ctx: &Ctx,
+    args: &[Value],
+    kwargs: &[(String, Value)],
+    span: Span,
+) -> ExecResult<Value> {
+    exact_arity(interp, ctx, span, "indicator", args, kwargs, 2)?;
+    let set = finite_set(interp, ctx, span, &args[0], "indicator")?;
+    match set.contains(&args[1]) {
+        Ok(found) => Ok(Value::Int(i64::from(found))),
+        Err(error) => interp.err_at(ctx, span, error.kind, &error.message),
+    }
+}
+
+fn truth_value(
+    interp: &Interp,
+    ctx: &Ctx,
+    span: Span,
+    value: &Value,
+) -> ExecResult<crate::finite::TruthValue> {
+    match value {
+        Value::Truth(value) => Ok(value.clone()),
+        Value::Bool(value) => Ok(if *value {
+            crate::finite::TruthValue::True
+        } else {
+            crate::finite::TruthValue::False
+        }),
+        other => interp.err_at(
+            ctx,
+            span,
+            "TypeError",
+            &format!(
+                "three-valued logic expects bool or Truth, got {}",
+                other.type_name()
+            ),
+        ),
+    }
+}
+
+fn truth_builtin(
+    interp: &Interp,
+    ctx: &Ctx,
+    name: &str,
+    args: &[Value],
+    kwargs: &[(String, Value)],
+    span: Span,
+) -> ExecResult<Value> {
+    let unary = name == "logical_not";
+    exact_arity(
+        interp,
+        ctx,
+        span,
+        name,
+        args,
+        kwargs,
+        if unary { 1 } else { 2 },
+    )?;
+    let left = truth_value(interp, ctx, span, &args[0])?;
+    let result = match name {
+        "logical_not" => left.not(),
+        "logical_and" => left.and(truth_value(interp, ctx, span, &args[1])?),
+        "logical_or" => left.or(truth_value(interp, ctx, span, &args[1])?),
+        "logical_xor" => left.xor(truth_value(interp, ctx, span, &args[1])?),
+        "implies" | "logical_implies" => left.implies(truth_value(interp, ctx, span, &args[1])?),
+        "iff" | "logical_iff" => left.iff(truth_value(interp, ctx, span, &args[1])?),
+        _ => unreachable!("validated truth builtin"),
+    };
+    Ok(Value::Truth(result))
+}
+
+fn quantifier_builtin(
+    interp: &mut Interp,
+    ctx: &Ctx,
+    name: &str,
+    args: &[Value],
+    kwargs: &[(String, Value)],
+    span: Span,
+) -> ExecResult<Value> {
+    exact_arity(interp, ctx, span, name, args, kwargs, 2)?;
+    let values = finite_set(interp, ctx, span, &args[0], name)?
+        .values()
+        .cloned()
+        .collect::<Vec<_>>();
+    let predicate = args[1].clone();
+    let mut true_count = 0usize;
+    let mut unknown = Option::<crate::finite::TruthValue>::None;
+    for value in values {
+        let predicate_value = interp.call_value(ctx, &predicate, vec![value], Vec::new(), span)?;
+        match truth_value(interp, ctx, span, &predicate_value)? {
+            crate::finite::TruthValue::True => true_count += 1,
+            crate::finite::TruthValue::Unknown(reason) => {
+                let next = crate::finite::TruthValue::Unknown(reason);
+                unknown = Some(match unknown.take() {
+                    Some(previous) => previous.and(next),
+                    None => next,
+                });
+            }
+            crate::finite::TruthValue::False if name == "forall" => {
+                return Ok(Value::Truth(crate::finite::TruthValue::False))
+            }
+            crate::finite::TruthValue::False => {}
+        }
+        if name == "exists" && true_count != 0 {
+            return Ok(Value::Truth(crate::finite::TruthValue::True));
+        }
+        if name == "exists_unique" && true_count > 1 {
+            return Ok(Value::Truth(crate::finite::TruthValue::False));
+        }
+    }
+    let result = match name {
+        "forall" if unknown.is_none() => crate::finite::TruthValue::True,
+        "forall" => unknown.unwrap(),
+        "exists" if unknown.is_none() => crate::finite::TruthValue::False,
+        "exists" => unknown.unwrap(),
+        "exists_unique" if unknown.is_some() => unknown.unwrap(),
+        "exists_unique" if true_count == 1 => crate::finite::TruthValue::True,
+        "exists_unique" => crate::finite::TruthValue::False,
+        _ => unreachable!("validated finite quantifier"),
+    };
+    Ok(Value::Truth(result))
+}
+
+fn validate_model_prompt(interp: &Interp, ctx: &Ctx, span: Span, prompt: &str) -> ExecResult<()> {
+    if prompt.len() > crate::realmodel::MAX_PROMPT_BYTES {
+        return interp.err_at(
+            ctx,
+            span,
+            "ModelResourceError",
+            &format!(
+                "prompt is {} bytes; maximum is {}",
+                prompt.len(),
+                crate::realmodel::MAX_PROMPT_BYTES
+            ),
+        );
+    }
+    Ok(())
+}
+
+pub(crate) fn model_input_path(
+    interp: &mut Interp,
+    ctx: &Ctx,
+    span: Span,
+    value: Option<&Value>,
+    kind: &str,
+) -> ExecResult<crate::config::ConfinedProjectInput> {
+    interp.check_effect_op(ctx, span, "fs.read")?;
+    let raw = value.map(Value::text).unwrap_or_default();
+    match crate::config::open_confined_project_input(&interp.root, &raw, kind) {
+        Ok(input) => Ok(input),
+        Err(error) => interp.model_err_at(ctx, span, &error),
+    }
+}
+
+pub(crate) fn authorize_configured_model(
+    interp: &mut Interp,
+    ctx: &Ctx,
+    span: Span,
+    provider: &str,
+    capability: &str,
+) -> ExecResult<()> {
+    if interp.capability_providers.contains_key(provider)
+        && !interp.active_providers.contains(provider)
+    {
+        return Ok(());
+    }
+    let configured = (capability == "generate"
+        && interp.config.values.contains_key("models.bundle"))
+        || interp
+            .config
+            .values
+            .get(&format!("models.{capability}"))
+            .is_some_and(|model| !model.is_empty());
+    if configured {
+        if capability == "embed"
+            && interp
+                .config
+                .values
+                .get("models.embed")
+                .is_some_and(|model| model == "builtin-hash-embed")
+        {
+            return Ok(());
+        }
+        if capability != "generate" {
+            return interp.err_at(
+                ctx,
+                span,
+                "ModelConfigError",
+                &format!(
+                    "models.{capability} repository IDs are disabled; install a manifest-bound capability"
+                ),
+            );
+        }
+        interp.check_effect_op(ctx, span, "model.load")?;
+    }
+    Ok(())
+}
+
+pub(crate) struct ModelInputRoute {
+    provider_path: String,
+    backend_path: String,
+    _snapshot: Option<crate::config::ConfinedProjectInput>,
+}
+
+impl ModelInputRoute {
+    pub(crate) fn provider_path(&self) -> &str {
+        &self.provider_path
+    }
+
+    pub(crate) fn backend_path(&self) -> &str {
+        &self.backend_path
+    }
+}
+
+pub(crate) fn model_input_route(
+    interp: &mut Interp,
+    ctx: &Ctx,
+    span: Span,
+    value: Option<&Value>,
+    kind: &str,
+    provider: &str,
+) -> ExecResult<ModelInputRoute> {
+    let raw = value.map(Value::text).unwrap_or_default();
+    if interp.capability_providers.contains_key(provider)
+        && !interp.active_providers.contains(provider)
+    {
+        return Ok(ModelInputRoute {
+            provider_path: raw.clone(),
+            backend_path: raw,
+            _snapshot: None,
+        });
+    }
+    let snapshot = model_input_path(interp, ctx, span, value, kind)?;
+    let provider_path = snapshot.provider_path().to_string();
+    let backend_path = match snapshot.backend_path() {
+        Ok(path) => path.to_string(),
+        Err(error) => return interp.model_err_at(ctx, span, &error),
+    };
+    Ok(ModelInputRoute {
+        provider_path,
+        backend_path,
+        _snapshot: Some(snapshot),
+    })
+}
+
+fn model_max_tokens(
+    interp: &Interp,
+    ctx: &Ctx,
+    span: Span,
+    value: Option<&Value>,
+    default: usize,
+) -> ExecResult<usize> {
+    let Some(value) = value else {
+        return Ok(default);
+    };
+    let parsed = match value {
+        Value::Int(value) if *value >= 0 => usize::try_from(*value).ok(),
+        Value::BigInt(value) if value.sign() != num_bigint::Sign::Minus => value.to_usize(),
+        Value::Rational(value) if value.is_integer() && value.as_ref() >= &BigRational::zero() => {
+            value.to_integer().to_usize()
+        }
+        Value::Float(value) if value.is_finite() && *value >= 0.0 && value.fract() == 0.0 => {
+            value.to_usize()
+        }
+        _ => {
+            return interp.err_at(
+                ctx,
+                span,
+                "ModelArgumentError",
+                "max_tokens must be a finite, integral, non-negative number",
+            );
+        }
+    };
+    let Some(parsed) = parsed else {
+        return interp.err_at(
+            ctx,
+            span,
+            "ModelResourceError",
+            "max_tokens cannot be represented as a platform size",
+        );
+    };
+    if parsed > crate::realmodel::MAX_GENERATION_TOKENS {
+        return interp.err_at(
+            ctx,
+            span,
+            "ModelResourceError",
+            &format!(
+                "max_tokens {parsed} exceeds {}",
+                crate::realmodel::MAX_GENERATION_TOKENS
+            ),
+        );
+    }
+    Ok(parsed)
 }
 
 fn namespaced_effect(ns: &str, op: &str) -> Option<&'static str> {
@@ -1603,6 +2722,9 @@ fn namespaced_effect(ns: &str, op: &str) -> Option<&'static str> {
             "run" | "spawn" | "exec" | "shell" => Some("proc.run"),
             _ => None,
         },
+        // `lean.check` owns a two-phase source/pin-bound resource gate after
+        // pure arity/type/size/fragment validation and before toolchain I/O.
+        "lean" => None,
         "net" => match op {
             "connect" | "get" | "delete" | "head" | "post" | "put" | "patch" | "request"
             | "fetch" => Some("net.connect"),
@@ -1660,7 +2782,14 @@ fn namespaced_effect(ns: &str, op: &str) -> Option<&'static str> {
         "event" => Some("event.emit"),
         "config" => Some("config.read"),
         "package" => Some("package.install"),
-        "tools" | "skills" | "mcp" | "python" => Some("ffi.call"),
+        // skills.load/dir perform their resource-aware fs.read check after
+        // validating and canonicalizing the project-relative path. Context and
+        // registration are pure in-memory operations.
+        "skills" => None,
+        "tools" | "mcp" => Some("ffi.call"),
+        // Python operations own a resource-aware gate after their module,
+        // callable, or object identity has been validated.
+        "python" => None,
         _ => None,
     }
 }
@@ -1801,59 +2930,46 @@ fn scalarize(raw: &str) -> Value {
 /// headers is not lost (the original GET-only parser dropped it).
 fn read_request(
     stream: &mut std::net::TcpStream,
-) -> (
+) -> Result<
+    (
+        String,
+        String,
+        String,
+        std::collections::BTreeMap<String, Value>,
+        String,
+    ),
     String,
-    String,
-    String,
-    std::collections::BTreeMap<String, Value>,
-    String,
-) {
-    use std::io::Read as _;
+> {
     let mut raw: Vec<u8> = Vec::new();
     let mut tmp = [0u8; 4096];
     let mut header_end = None;
+    let deadline = Instant::now() + HTTP_REQUEST_TIMEOUT;
     while header_end.is_none() {
-        let n = stream.read(&mut tmp).unwrap_or(0);
+        let n = read_http_chunk(stream, &mut tmp, deadline)?;
         if n == 0 {
             break;
         }
         raw.extend_from_slice(&tmp[..n]);
         header_end = find_crlf2(&raw);
-        if raw.len() > (1 << 20) {
-            break;
+        if header_end.unwrap_or(raw.len()) > HTTP_HEADER_MAX_BYTES {
+            return Err("HTTP request headers exceed the 64 KiB limit".into());
         }
     }
-    let split = header_end.unwrap_or(raw.len());
-    let head = String::from_utf8_lossy(&raw[..split]).to_string();
-    let mut lines = head.split("\r\n");
-    let line = lines.next().unwrap_or("");
-    let mut it = line.split_whitespace();
-    let method = it.next().unwrap_or("GET").to_string();
-    let target = it.next().unwrap_or("/");
+    let split = header_end.ok_or_else(|| "incomplete HTTP request headers".to_string())?;
+    let head = std::str::from_utf8(&raw[..split])
+        .map_err(|_| "HTTP request headers must be valid UTF-8".to_string())?;
+    let (method, target, headers, content_length) = parse_http_head(head)?;
     let (path, query) = match target.split_once('?') {
         Some((p, q)) => (p.to_string(), q.to_string()),
         None => (target.to_string(), String::new()),
     };
-    let mut headers: std::collections::BTreeMap<String, Value> = std::collections::BTreeMap::new();
-    let mut content_length = 0usize;
-    for h in lines {
-        if let Some((k, v)) = h.split_once(':') {
-            let key = k.trim().to_ascii_lowercase();
-            let val = v.trim().to_string();
-            if key == "content-length" {
-                content_length = val.parse().unwrap_or(0);
-            }
-            headers.insert(key, Value::str(val));
-        }
-    }
-    let mut body_bytes: Vec<u8> = match header_end {
-        Some(end) => raw[(end + 4)..].to_vec(),
-        None => Vec::new(),
-    };
+    let mut body_bytes: Vec<u8> = raw[(split + 4)..].to_vec();
     while body_bytes.len() < content_length {
-        let n = stream.read(&mut tmp).unwrap_or(0);
+        let remaining = content_length - body_bytes.len();
+        let chunk_len = remaining.min(tmp.len());
+        let n = read_http_chunk(stream, &mut tmp[..chunk_len], deadline)?;
         if n == 0 {
-            break;
+            return Err("incomplete HTTP request body".into());
         }
         body_bytes.extend_from_slice(&tmp[..n]);
     }
@@ -1861,7 +2977,169 @@ fn read_request(
         body_bytes.truncate(content_length);
     }
     let body = String::from_utf8_lossy(&body_bytes).to_string();
-    (method, url_decode(&path), url_decode(&query), headers, body)
+    Ok((method, url_decode(&path), url_decode(&query), headers, body))
+}
+
+fn read_http_chunk(
+    stream: &mut std::net::TcpStream,
+    buffer: &mut [u8],
+    deadline: Instant,
+) -> Result<usize, String> {
+    use std::io::Read as _;
+    let now = Instant::now();
+    if now >= deadline {
+        return Err("HTTP request deadline exceeded".into());
+    }
+    stream
+        .set_read_timeout(Some(deadline.duration_since(now)))
+        .map_err(|error| format!("cannot set HTTP read timeout: {error}"))?;
+    stream
+        .read(buffer)
+        .map_err(|error| format!("cannot read HTTP request: {error}"))
+}
+
+fn parse_http_head(
+    head: &str,
+) -> Result<
+    (
+        String,
+        String,
+        std::collections::BTreeMap<String, Value>,
+        usize,
+    ),
+    String,
+> {
+    let mut lines = head.split("\r\n");
+    let mut request = lines
+        .next()
+        .ok_or_else(|| "missing HTTP request line".to_string())?
+        .split_ascii_whitespace();
+    let method = request.next().unwrap_or_default();
+    let target = request.next().unwrap_or_default();
+    let version = request.next().unwrap_or_default();
+    if request.next().is_some()
+        || !valid_http_header_name(method)
+        || target.is_empty()
+        || target.bytes().any(|byte| byte.is_ascii_control())
+        || !matches!(version, "HTTP/1.0" | "HTTP/1.1")
+    {
+        return Err("invalid HTTP request line".into());
+    }
+    let mut headers = std::collections::BTreeMap::new();
+    let mut content_length = 0usize;
+    for line in lines {
+        if headers.len() >= HTTP_REQUEST_HEADER_MAX_COUNT {
+            return Err("HTTP request has more than 128 headers".into());
+        }
+        let (name, value) = line
+            .split_once(':')
+            .ok_or_else(|| "malformed HTTP request header".to_string())?;
+        let value = value.trim_matches([' ', '\t']);
+        if !valid_http_header_name(name) || !valid_http_header_value(value) {
+            return Err("invalid HTTP request header".into());
+        }
+        let name = name.to_ascii_lowercase();
+        if headers.contains_key(&name) {
+            return Err("duplicate HTTP request header".into());
+        }
+        if name == "transfer-encoding" {
+            return Err("HTTP transfer encoding is unsupported".into());
+        }
+        if name == "content-length" {
+            content_length = value
+                .parse::<usize>()
+                .map_err(|_| "invalid HTTP Content-Length".to_string())?;
+            if content_length > HTTP_BODY_MAX_BYTES {
+                return Err("HTTP request body exceeds the 8 MiB limit".into());
+            }
+        }
+        headers.insert(name, Value::str(value.to_string()));
+    }
+    Ok((
+        method.to_string(),
+        target.to_string(),
+        headers,
+        content_length,
+    ))
+}
+
+fn valid_http_header_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric()
+                || matches!(
+                    byte,
+                    b'!' | b'#'
+                        | b'$'
+                        | b'%'
+                        | b'&'
+                        | b'\''
+                        | b'*'
+                        | b'+'
+                        | b'-'
+                        | b'.'
+                        | b'^'
+                        | b'_'
+                        | b'`'
+                        | b'|'
+                        | b'~'
+                )
+        })
+}
+
+fn valid_http_header_value(value: &str) -> bool {
+    value.len() <= HTTP_HEADER_VALUE_MAX_BYTES
+        && !value.bytes().any(|byte| {
+            byte == b'\r' || byte == b'\n' || (byte.is_ascii_control() && byte != b'\t')
+        })
+}
+
+fn build_http_response(
+    status: u16,
+    content_type: &str,
+    extra_headers: &[(String, String)],
+    body: &str,
+) -> Result<String, String> {
+    if !(200..=599).contains(&status) {
+        return Err("HTTP response status must be between 200 and 599".into());
+    }
+    if !valid_http_header_value(content_type) || content_type.is_empty() {
+        return Err("invalid HTTP response content type".into());
+    }
+    if extra_headers.len() > HTTP_RESPONSE_HEADER_MAX_COUNT {
+        return Err("HTTP response has more than 64 extra headers".into());
+    }
+    if body.len() > HTTP_BODY_MAX_BYTES {
+        return Err("HTTP response body exceeds the 8 MiB limit".into());
+    }
+    let mut response = format!(
+        "HTTP/1.1 {status} {}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n",
+        http_reason(status),
+        body.len(),
+    );
+    for (name, value) in extra_headers {
+        if !valid_http_header_name(name) || !valid_http_header_value(value) {
+            return Err("invalid HTTP response header".into());
+        }
+        if matches!(
+            name.to_ascii_lowercase().as_str(),
+            "content-length" | "content-type" | "transfer-encoding" | "connection"
+        ) {
+            return Err("HTTP response header conflicts with server-owned framing".into());
+        }
+        response.push_str(name);
+        response.push_str(": ");
+        response.push_str(value);
+        response.push_str("\r\n");
+    }
+    response.push_str("\r\n");
+    response.push_str(body);
+    Ok(response)
+}
+
+fn trusted_http_error(status: u16, body: &str) -> String {
+    build_http_response(status, "application/json", &[], body)
+        .expect("trusted bounded HTTP error response must be valid")
 }
 
 /// Index of the CRLF-CRLF terminator that ends the HTTP header block.
@@ -1941,7 +3219,7 @@ fn max_abs_values(
                 Ok(tensor) => tensor,
                 Err(error) => return interp.tensor_build_error(ctx, span, error),
             };
-            if tensor.data.is_empty() {
+            if tensor.is_empty() {
                 return interp.err_at(
                     ctx,
                     span,
@@ -1949,7 +3227,10 @@ fn max_abs_values(
                     "max_abs is undefined for an empty tensor",
                 );
             }
-            reduction_work = match reduction_work.checked_add(tensor.data.len()) {
+            let Some(data) = tensor.f64s() else {
+                return interp.err_at(ctx, span, "DTypeError", "max_abs requires f64 tensors");
+            };
+            reduction_work = match reduction_work.checked_add(data.len()) {
                 Some(work) => work,
                 None => {
                     return interp.err_at(
@@ -1970,7 +3251,7 @@ fn max_abs_values(
                     ),
                 );
             }
-            for (index, value) in tensor.data.iter().copied().enumerate() {
+            for (index, value) in data.iter().copied().enumerate() {
                 if value.is_nan() {
                     return interp.err_at(
                         ctx,
@@ -2095,11 +3376,12 @@ fn clamp_value(
             Ok(tensor) => tensor,
             Err(error) => return interp.tensor_build_error(ctx, span, error),
         };
+        let Some(data) = tensor.f64s() else {
+            return interp.err_at(ctx, span, "DTypeError", "clamp requires an f64 tensor");
+        };
         return Ok(crate::tensor::tensor(
             tensor.shape.clone(),
-            tensor
-                .data
-                .iter()
+            data.iter()
                 .map(|value| {
                     if value.is_nan() {
                         *value
@@ -2148,7 +3430,7 @@ fn iterable_values(value: &Value, name: &str) -> Result<Vec<Value>, String> {
     match value {
         Value::List(values) => Ok(values.borrow().clone()),
         Value::Tuple(values) => Ok(values.to_vec()),
-        Value::Tensor(values) => Ok(values.data.iter().copied().map(Value::Float).collect()),
+        Value::Tensor(values) => Ok(values.flat_values()),
         Value::Embedding(values) => Ok(values.iter().copied().map(Value::Float).collect()),
         other => Err(format!(
             "{name} expects an iterable, got {}",
@@ -2164,6 +3446,24 @@ fn sum_builtin(
     kwargs: &[(String, Value)],
     span: Span,
 ) -> ExecResult<Value> {
+    if let Some(Value::Tensor(tensor)) = args.first() {
+        if args.len() != 1 {
+            return interp.err_at(
+                ctx,
+                span,
+                "TypeError",
+                "tensor sum does not accept a start value",
+            );
+        }
+        return tensor_reduction(
+            interp,
+            ctx,
+            tensor,
+            kwargs,
+            crate::tensor::TensorReduction::Sum,
+            span,
+        );
+    }
     if !matches!(args.len(), 1 | 2) {
         return interp.err_at(
             ctx,
@@ -2307,6 +3607,19 @@ fn mean_builtin(
     kwargs: &[(String, Value)],
     span: Span,
 ) -> ExecResult<Value> {
+    if let Some(Value::Tensor(tensor)) = args.first() {
+        if args.len() != 1 {
+            return interp.err_at(ctx, span, "TypeError", "tensor mean expects one tensor");
+        }
+        return tensor_reduction(
+            interp,
+            ctx,
+            tensor,
+            kwargs,
+            crate::tensor::TensorReduction::Mean,
+            span,
+        );
+    }
     if !kwargs.is_empty() || args.len() != 1 {
         return interp.err_at(ctx, span, "TypeError", "mean expects exactly one iterable");
     }
@@ -2340,6 +3653,189 @@ fn mean_builtin(
             }
         }
         _ => unreachable!("sum_numeric returns a numeric scalar"),
+    }
+}
+
+fn tensor_reduction_builtin(
+    interp: &Interp,
+    ctx: &Ctx,
+    args: &[Value],
+    kwargs: &[(String, Value)],
+    reduction: crate::tensor::TensorReduction,
+    span: Span,
+) -> ExecResult<Value> {
+    let [Value::Tensor(tensor)] = args else {
+        return interp.err_at(
+            ctx,
+            span,
+            "TypeError",
+            &format!("{} expects exactly one Tensor", reduction.name()),
+        );
+    };
+    tensor_reduction(interp, ctx, tensor, kwargs, reduction, span)
+}
+
+fn tensor_reduction(
+    interp: &Interp,
+    ctx: &Ctx,
+    tensor: &TensorVal,
+    kwargs: &[(String, Value)],
+    reduction: crate::tensor::TensorReduction,
+    span: Span,
+) -> ExecResult<Value> {
+    let (axis, keepdims) = tensor_reduction_options(interp, ctx, kwargs, span)?;
+    if tensor.dtype() == TensorDType::Complex {
+        return match crate::tensor::reduce_complex(tensor, axis, keepdims, reduction) {
+            Ok((Some(shape), data)) => Ok(crate::tensor::complex_tensor(shape, data)),
+            Ok((None, data)) => Ok(Value::Domain(
+                crate::domains::DomainVal::Complex(data[0]).into(),
+            )),
+            Err(error) => tensor_reduction_error(interp, ctx, span, error),
+        };
+    }
+    match crate::tensor::reduce_f64(tensor, axis, keepdims, reduction) {
+        Ok((Some(shape), data)) => Ok(crate::tensor::tensor(shape, data)),
+        Ok((None, data))
+            if matches!(
+                reduction,
+                crate::tensor::TensorReduction::ArgMin | crate::tensor::TensorReduction::ArgMax
+            ) =>
+        {
+            Ok(Value::Int(data[0] as i64))
+        }
+        Ok((None, data)) => Ok(Value::Float(data[0])),
+        Err(error) => tensor_reduction_error(interp, ctx, span, error),
+    }
+}
+
+fn tensor_reduction_error(
+    interp: &Interp,
+    ctx: &Ctx,
+    span: Span,
+    error: crate::tensor::TensorReductionError,
+) -> ExecResult<Value> {
+    let (kind, message) = match error {
+        crate::tensor::TensorReductionError::Shape(message) => ("ShapeError", message),
+        crate::tensor::TensorReductionError::DType(message) => ("DTypeError", message),
+        crate::tensor::TensorReductionError::Domain(message) => ("DomainError", message),
+        crate::tensor::TensorReductionError::Resource(message) => ("ResourceLimit", message),
+        crate::tensor::TensorReductionError::Overflow(message) => ("OverflowError", message),
+    };
+    interp.err_at(ctx, span, kind, &message)
+}
+
+fn tensor_reduction_options(
+    interp: &Interp,
+    ctx: &Ctx,
+    kwargs: &[(String, Value)],
+    span: Span,
+) -> ExecResult<(Option<i64>, bool)> {
+    let mut axis = None;
+    let mut keepdims = false;
+    let mut seen_keepdims = false;
+    for (name, value) in kwargs {
+        match name.as_str() {
+            "axis" if axis.is_none() => {
+                axis = match value {
+                    Value::None => Some(None),
+                    Value::Int(value) => Some(Some(*value)),
+                    Value::BigInt(value) => value.to_i64().map(Some),
+                    _ => None,
+                };
+                if axis.is_none() {
+                    return interp.err_at(
+                        ctx,
+                        span,
+                        "TypeError",
+                        "tensor axis must be an integer or None",
+                    );
+                }
+            }
+            "keepdims" if !seen_keepdims => match value {
+                Value::Bool(value) => {
+                    keepdims = *value;
+                    seen_keepdims = true;
+                }
+                _ => return interp.err_at(ctx, span, "TypeError", "keepdims must be bool"),
+            },
+            "axis" | "keepdims" => {
+                return interp.err_at(ctx, span, "TypeError", "duplicate tensor reduction keyword")
+            }
+            _ => return interp.err_at(ctx, span, "TypeError", "unknown tensor reduction keyword"),
+        }
+    }
+    Ok((axis.flatten(), keepdims))
+}
+
+fn tensor_bool_reduction(
+    interp: &Interp,
+    ctx: &Ctx,
+    all: bool,
+    args: &[Value],
+    kwargs: &[(String, Value)],
+    span: Span,
+) -> ExecResult<Value> {
+    let [Value::Tensor(tensor)] = args else {
+        return interp.err_at(ctx, span, "TypeError", "any/all expects exactly one Tensor");
+    };
+    let (axis, keepdims) = tensor_reduction_options(interp, ctx, kwargs, span)?;
+    match crate::tensor::reduce_bool(tensor, axis, keepdims, all) {
+        Ok((Some(shape), data)) => Ok(crate::tensor::bool_tensor(shape, data)),
+        Ok((None, data)) => Ok(Value::Bool(data[0] != 0)),
+        Err(crate::tensor::TensorReductionError::Shape(message)) => {
+            interp.err_at(ctx, span, "ShapeError", &message)
+        }
+        Err(crate::tensor::TensorReductionError::DType(message)) => {
+            interp.err_at(ctx, span, "DTypeError", &message)
+        }
+        Err(crate::tensor::TensorReductionError::Domain(message)) => {
+            interp.err_at(ctx, span, "DomainError", &message)
+        }
+        Err(crate::tensor::TensorReductionError::Resource(message)) => {
+            interp.err_at(ctx, span, "ResourceLimit", &message)
+        }
+        Err(crate::tensor::TensorReductionError::Overflow(message)) => {
+            interp.err_at(ctx, span, "OverflowError", &message)
+        }
+    }
+}
+
+fn tensor_where(
+    interp: &Interp,
+    ctx: &Ctx,
+    args: &[Value],
+    kwargs: &[(String, Value)],
+    span: Span,
+) -> ExecResult<Value> {
+    if args.len() != 3 || !kwargs.is_empty() {
+        return interp.err_at(
+            ctx,
+            span,
+            "TypeError",
+            "where expects condition, when_true, when_false",
+        );
+    }
+    let mut tensors = Vec::with_capacity(3);
+    for value in args {
+        match crate::tensor::coerce_tensor(value) {
+            Ok(tensor) => tensors.push(tensor),
+            Err(error) => return interp.tensor_build_error(ctx, span, error),
+        }
+    }
+    match crate::tensor::where_tensor(&tensors[0], &tensors[1], &tensors[2]) {
+        Ok((shape, TensorData::F64(data))) => Ok(crate::tensor::tensor(shape, data)),
+        Ok((shape, TensorData::Bool(data))) => Ok(crate::tensor::bool_tensor(shape, data)),
+        Ok((shape, TensorData::Complex(data))) => Ok(crate::tensor::complex_tensor(shape, data)),
+        Err(crate::tensor::BroadcastError::Shape(message)) => {
+            interp.err_at(ctx, span, "ShapeError", &message)
+        }
+        Err(crate::tensor::BroadcastError::DType(message)) => {
+            interp.err_at(ctx, span, "DTypeError", &message)
+        }
+        Err(crate::tensor::BroadcastError::Resource(message)) => {
+            interp.err_at(ctx, span, "ResourceLimit", &message)
+        }
+        Err(crate::tensor::BroadcastError::Element(never)) => match never {},
     }
 }
 
@@ -2581,8 +4077,8 @@ pub(crate) const BINARY_MATH_KERNELS: &[(&str, fn(f64, f64) -> f64)] = &[
     ("log", f64::log),
 ];
 
-/// Binary scientific functions use scalar broadcast and otherwise require
-/// identical tensor shapes. The dispatcher owns domain checks.
+/// Binary scientific functions use NumPy trailing-axis broadcast. The
+/// dispatcher owns domain checks.
 fn math_binary_fn(name: &str) -> Option<fn(f64, f64) -> f64> {
     BINARY_MATH_KERNELS
         .iter()
@@ -2668,9 +4164,17 @@ fn call_integer_round(
                 Ok(tensor) => tensor,
                 Err(error) => return interp.tensor_build_error(ctx, span, error),
             };
+            let Some(data) = tensor.f64s() else {
+                return interp.err_at(
+                    ctx,
+                    span,
+                    "DTypeError",
+                    &format!("{name} requires an f64 tensor"),
+                );
+            };
             Ok(crate::tensor::tensor(
                 tensor.shape.clone(),
-                tensor.data.iter().copied().map(round).collect(),
+                data.iter().copied().map(round).collect(),
             ))
         }
         value => interp.err_at(
@@ -2740,39 +4244,36 @@ fn call_binary_math(
     };
     match (left_tensor, right_tensor) {
         (Some(left), Some(right)) => {
-            if left.shape != right.shape {
-                return interp.err_at(
-                    ctx,
-                    span,
-                    "ShapeError",
-                    &format!(
-                        "math.{name} requires equal tensor shapes, got {} and {}",
-                        left.shape_str(),
-                        right.shape_str()
-                    ),
-                );
+            match crate::tensor::broadcast_binary_f64(&left, &right, |index, a, b| {
+                checked_binary_math(interp, ctx, name, a, b, function, Some(index), span)
+            }) {
+                Ok((shape, output)) => Ok(crate::tensor::tensor(shape, output)),
+                Err(crate::tensor::BroadcastError::Shape(message)) => {
+                    interp.err_at(ctx, span, "ShapeError", &format!("math.{name}: {message}"))
+                }
+                Err(crate::tensor::BroadcastError::DType(message)) => {
+                    interp.err_at(ctx, span, "DTypeError", &message)
+                }
+                Err(crate::tensor::BroadcastError::Resource(message)) => {
+                    interp.err_at(ctx, span, "ResourceLimit", &message)
+                }
+                Err(crate::tensor::BroadcastError::Element(error)) => Err(error),
             }
-            let mut output = Vec::with_capacity(left.data.len());
-            for (index, (a, b)) in left.data.iter().zip(&right.data).enumerate() {
-                output.push(checked_binary_math(
-                    interp,
-                    ctx,
-                    name,
-                    *a,
-                    *b,
-                    function,
-                    Some(index),
-                    span,
-                )?);
-            }
-            Ok(crate::tensor::tensor(left.shape.clone(), output))
         }
         (Some(tensor), None) => {
             let Some(scalar) = args[1].as_f64() else {
                 return binary_math_type_error(interp, ctx, name, &args[1], span);
             };
-            let mut output = Vec::with_capacity(tensor.data.len());
-            for (index, value) in tensor.data.iter().copied().enumerate() {
+            let Some(data) = tensor.f64s() else {
+                return interp.err_at(
+                    ctx,
+                    span,
+                    "DTypeError",
+                    &format!("math.{name} requires f64 tensors"),
+                );
+            };
+            let mut output = Vec::with_capacity(data.len());
+            for (index, value) in data.iter().copied().enumerate() {
                 output.push(checked_binary_math(
                     interp,
                     ctx,
@@ -2790,8 +4291,16 @@ fn call_binary_math(
             let Some(scalar) = args[0].as_f64() else {
                 return binary_math_type_error(interp, ctx, name, &args[0], span);
             };
-            let mut output = Vec::with_capacity(tensor.data.len());
-            for (index, value) in tensor.data.iter().copied().enumerate() {
+            let Some(data) = tensor.f64s() else {
+                return interp.err_at(
+                    ctx,
+                    span,
+                    "DTypeError",
+                    &format!("math.{name} requires f64 tensors"),
+                );
+            };
+            let mut output = Vec::with_capacity(data.len());
+            for (index, value) in data.iter().copied().enumerate() {
                 output.push(checked_binary_math(
                     interp,
                     ctx,
@@ -3088,6 +4597,8 @@ fn seq_len(v: Option<&Value>) -> usize {
         Some(Value::Dict(d)) => d.borrow().len(),
         Some(Value::Tuple(t)) => t.len(),
         Some(Value::Str(s)) => s.chars().count(),
+        Some(Value::FiniteSet(set)) => set.len(),
+        Some(Value::Embedding(e)) => e.len(),
         _ => 0,
     }
 }
@@ -3096,7 +4607,8 @@ fn as_list(v: Option<&Value>) -> Vec<Value> {
     match v {
         Some(Value::List(l)) => l.borrow().clone(),
         Some(Value::Tuple(t)) => t.to_vec(),
-        Some(Value::Tensor(t)) => t.data.iter().map(|x| Value::Float(*x)).collect(),
+        Some(Value::Tensor(t)) => t.flat_values(),
+        Some(Value::FiniteSet(set)) => set.values().cloned().collect(),
         Some(other) => vec![other.clone()],
         None => Vec::new(),
     }
@@ -3159,9 +4671,32 @@ fn min_max(
     interp: &mut Interp,
     ctx: &Ctx,
     args: &[Value],
+    kwargs: &[(String, Value)],
     span: Span,
     want_max: bool,
 ) -> ExecResult<Value> {
+    if let [Value::Tensor(tensor)] = args {
+        return tensor_reduction(
+            interp,
+            ctx,
+            tensor,
+            kwargs,
+            if want_max {
+                crate::tensor::TensorReduction::Max
+            } else {
+                crate::tensor::TensorReduction::Min
+            },
+            span,
+        );
+    }
+    if !kwargs.is_empty() {
+        return interp.err_at(
+            ctx,
+            span,
+            "TypeError",
+            "min/max keywords require one Tensor",
+        );
+    }
     let items: Vec<Value> = if args.len() == 1 {
         as_list(args.first())
     } else {
@@ -3230,9 +4765,9 @@ fn min_max(
 /// Deterministic mock completion for `generate`/`generate_stream` when no real
 /// model is configured — a labelled, prompt-derived reply so streaming is
 /// demonstrable and tests are stable without a model.
-pub(crate) fn mock_completion(prompt: &str) -> String {
+pub(crate) fn deterministic_completion(prompt: &str) -> String {
     let head: Vec<&str> = prompt.split_whitespace().take(12).collect();
-    format!("(mock) Acknowledged: {}", head.join(" "))
+    format!("(deterministic) Acknowledged: {}", head.join(" "))
 }
 
 fn check_exact_sum_limit(
@@ -3337,5 +4872,38 @@ fn id_of(v: &Value) -> i64 {
             .map(|f| f as i64)
             .unwrap_or(i64::MAX),
         _ => i64::MAX,
+    }
+}
+
+#[cfg(test)]
+mod http_security_tests {
+    use super::{build_http_response, parse_http_head};
+
+    #[test]
+    fn request_framing_is_bounded_and_unambiguous() {
+        assert!(parse_http_head("POST / HTTP/1.1\r\nContent-Length: 8388609").is_err());
+        assert!(
+            parse_http_head("POST / HTTP/1.1\r\nContent-Length: 1\r\nContent-Length: 1").is_err()
+        );
+        assert!(parse_http_head("POST / HTTP/1.1\r\nTransfer-Encoding: chunked").is_err());
+    }
+
+    #[test]
+    fn response_headers_cannot_split_or_override_framing() {
+        assert!(build_http_response(200, "text/plain\r\nX-Injected: yes", &[], "").is_err());
+        assert!(build_http_response(
+            200,
+            "text/plain",
+            &[("X-Test".into(), "ok\r\nX-Injected: yes".into())],
+            ""
+        )
+        .is_err());
+        assert!(build_http_response(
+            200,
+            "text/plain",
+            &[("Content-Length".into(), "0".into())],
+            "body"
+        )
+        .is_err());
     }
 }

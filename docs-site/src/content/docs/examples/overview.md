@@ -14,8 +14,10 @@ SEMA_STRICT=1 sema run examples/finops-ledger  # execute, failing hard on any de
 sema assure examples/finops-ledger --grade gold  # run tests + fuzz properties + mutation-test
 ```
 
-They run on the deterministic mock engine out of the box (no model download, no
-network), so the deterministic core of every example is reproducible. Where a
+They run hermetically under the opt-in deterministic engine (`[engine]
+deterministic = true` in `sema.toml`, or `SEMA_DETERMINISTIC=1`) — no model
+download, no network — so the deterministic core of every example is
+reproducible. Where a
 project uses generative constructs (`simulate def`, `semantic.*`, `~=`), those
 calls are covered by contracts (`ensure` / `check semantics`) rather than by
 exact-output comparison.

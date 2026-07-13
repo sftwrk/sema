@@ -2,7 +2,7 @@
 title: "robotics-cell"
 description: "A robotics work-cell controller with protocols, supervision, and self-healing."
 sidebar:
-  order: 24
+  order: 30
 ---
 
 > A robotics work-cell controller with protocols, supervision, and self-healing.
@@ -136,13 +136,38 @@ def plan_duration_budget(order: WorkOrder) -> int !{}:
 
 def is_hard_fault(fault: FaultEvent) -> bool !{}:
     return fault.kind == FaultKind.collision_risk or fault.kind == FaultKind.plc_timeout
+
+test "cell bounds include the envelope and reject every escaped axis":
+    ensure within_cell_bounds(Pose(x_mm=-1200.0, y_mm=-800.0, z_mm=0.0, roll_rad=0.0, pitch_rad=0.0, yaw_rad=0.0))
+    ensure within_cell_bounds(Pose(x_mm=1200.0, y_mm=800.0, z_mm=1800.0, roll_rad=0.0, pitch_rad=0.0, yaw_rad=0.0))
+    ensure not within_cell_bounds(Pose(x_mm=-1200.1, y_mm=0.0, z_mm=1.0, roll_rad=0.0, pitch_rad=0.0, yaw_rad=0.0))
+    ensure not within_cell_bounds(Pose(x_mm=1200.1, y_mm=0.0, z_mm=1.0, roll_rad=0.0, pitch_rad=0.0, yaw_rad=0.0))
+    ensure not within_cell_bounds(Pose(x_mm=0.0, y_mm=-800.1, z_mm=1.0, roll_rad=0.0, pitch_rad=0.0, yaw_rad=0.0))
+    ensure not within_cell_bounds(Pose(x_mm=0.0, y_mm=800.1, z_mm=1.0, roll_rad=0.0, pitch_rad=0.0, yaw_rad=0.0))
+    ensure not within_cell_bounds(Pose(x_mm=0.0, y_mm=0.0, z_mm=-0.1, roll_rad=0.0, pitch_rad=0.0, yaw_rad=0.0))
+    ensure not within_cell_bounds(Pose(x_mm=0.0, y_mm=0.0, z_mm=1800.1, roll_rad=0.0, pitch_rad=0.0, yaw_rad=0.0))
+
+test "duration budgeting preserves small deadlines and caps large ones":
+    short = WorkOrder(id="short", source_bin="a", target_bin="b", sku="s", max_latency_ms=1)
+    long = WorkOrder(id="long", source_bin="a", target_bin="b", sku="s", max_latency_ms=45000)
+    ensure plan_duration_budget(short) == 1
+    ensure plan_duration_budget(long) == 30000
+
+test "only collision and PLC timeout are hard faults":
+    pose = Pose(x_mm=0.0, y_mm=0.0, z_mm=100.0, roll_rad=0.0, pitch_rad=0.0, yaw_rad=0.0)
+    frame = TelemetryFrame(epoch_us=1, pose=pose, joints=JointVector(values_rad=[0.0, 0.0, 0.0, 0.0, 0.0, 0.0]), gripper_force_n=10.0, vibration_rms=0.1, state=RobotState.idle)
+    ensure is_hard_fault(FaultEvent(order_id="o", kind=FaultKind.collision_risk, observed=frame, message="outside bounds"))
+    ensure is_hard_fault(FaultEvent(order_id="o", kind=FaultKind.plc_timeout, observed=frame, message="PLC timeout"))
+    ensure not is_hard_fault(FaultEvent(order_id="o", kind=FaultKind.slip, observed=frame, message="slip"))
 ```
 
 ### `src/interop.sema`
 
 ```sema
-from robotics_cell.domain import JointVector, MotionPlan, MotionSegment, Pose, TelemetryFrame, within_cell_bounds
+from robotics_cell.domain import JointVector, MotionPlan, MotionSegment, Pose, RobotState, TelemetryFrame, within_cell_bounds
 from robotics_cell.policies import CellRuntime, OfflineSafeMode
+
+import math
 
 native import robot.vendor.motion as motion
 native import robot.vendor.plc as plc
@@ -150,16 +175,28 @@ native import robot.vendor.vision as vision
 
 assure gold
 
-ported def trapezoid_profile(distance_mm: f64, vmax_mm_s: f64, accel_mm_s2: f64) -> list[f64] from "vendor/profile.py":
-    ensure len(result) >= 2
+def trapezoid_profile(distance_mm: f64, vmax_mm_s: f64, accel_mm_s2: f64) -> list[f64] !{}:
+    require distance_mm >= 0.0
+    require vmax_mm_s > 0.0 and accel_mm_s2 > 0.0
+    ensure len(result) == 3 or len(result) == 4
+    ensure result[0] == 0.0
     ensure all(t >= 0.0 for t in result)
-    differential against source
+    ensure all(result[i] <= result[i + 1] for i in range(len(result) - 1))
+    accel_time = vmax_mm_s / accel_mm_s2
+    accel_distance = 0.5 * accel_mm_s2 * accel_time ** 2
+    if 2.0 * accel_distance >= distance_mm:
+        peak_time = math.sqrt(distance_mm / accel_mm_s2)
+        return [0.0, peak_time, 2.0 * peak_time]
+    cruise_time = (distance_mm - 2.0 * accel_distance) / vmax_mm_s
+    return [0.0, accel_time, accel_time + cruise_time, 2.0 * accel_time + cruise_time]
 
 @CellRuntime
 def inverse_kinematics(target: Pose) -> JointVector !{ffi.call}:
     require within_cell_bounds(target)
-    joints = motion.inverse_kinematics(target)
-    ensure len(joints.values_rad) == 6
+    return validate_joint_vector(motion.inverse_kinematics(target))
+
+def validate_joint_vector(joints: JointVector) -> JointVector !{}:
+    require len(joints.values_rad) == 6
     return joints
 
 @CellRuntime
@@ -184,8 +221,29 @@ def read_telemetry() -> TelemetryFrame !{ffi.call, net.connect}:
         vibration_rms=raw.vibration_rms,
         state=raw.state,
     )
-    ensure frame.epoch_us >= 0
+    return validate_telemetry_frame(frame)
+
+def validate_telemetry_frame(frame: TelemetryFrame) -> TelemetryFrame !{}:
+    require frame.epoch_us >= 0
     return frame
+
+test "native joint and telemetry fixtures cross validators unchanged":
+    pose = Pose(x_mm=10.0, y_mm=20.0, z_mm=30.0, roll_rad=0.1, pitch_rad=0.2, yaw_rad=0.3)
+    joints = JointVector(values_rad=[0.0, 0.1, 0.2, 0.3, 0.4, 0.5])
+    frame = TelemetryFrame(epoch_us=7, pose=pose, joints=joints, gripper_force_n=12.0, vibration_rms=0.2, state=RobotState.moving)
+    checked_joints = validate_joint_vector(joints)
+    checked_frame = validate_telemetry_frame(frame)
+    ensure checked_joints.values_rad == joints.values_rad
+    ensure checked_frame.epoch_us == 7
+    ensure checked_frame.pose == pose
+    ensure checked_frame.state == RobotState.moving
+
+test "motion profile selects bounded triangular and trapezoidal regimes":
+    triangular = trapezoid_profile(100.0, 600.0, 1200.0)
+    trapezoidal = trapezoid_profile(1200.0, 600.0, 1200.0)
+    ensure len(triangular) == 3
+    ensure abs(triangular[-1] - 0.5773502691896257) < 0.000000001
+    ensure trapezoidal == [0.0, 0.5, 2.0, 2.5]
 ```
 
 ### `src/models.sema`
@@ -262,18 +320,25 @@ monitor recovery_plan_drift on propose_recovery:
 ### `src/planner.sema`
 
 ```sema
-from robotics_cell.domain import FaultEvent, FaultKind, MotionPlan, MotionSegment, Pose, RecoveryPlan, RobotState, TelemetryFrame, WorkOrder, is_hard_fault, plan_duration_budget, within_cell_bounds
+from robotics_cell.domain import FaultEvent, FaultKind, JointVector, MotionPlan, MotionSegment, Pose, RecoveryPlan, RobotState, TelemetryFrame, WorkOrder, is_hard_fault, plan_duration_budget, within_cell_bounds
 from robotics_cell.interop import inverse_kinematics, send_motion_plan, trapezoid_profile
 from robotics_cell.models import recovery_writer, safety_judge
 from robotics_cell.policies import CellRuntime, MaintenanceReview
 
+import math
+
 assure gold
 
-def build_nominal_plan(order: WorkOrder, pick: Pose, place: Pose) -> MotionPlan !{ffi.call}:
+def distance_between(left: Pose, right: Pose) -> f64 !{}:
+    ensure result >= 0.0
+    dx = right.x_mm - left.x_mm
+    dy = right.y_mm - left.y_mm
+    dz = right.z_mm - left.z_mm
+    return math.sqrt(dx ** 2 + dy ** 2 + dz ** 2)
+
+def build_nominal_plan(order: WorkOrder, pick: Pose, place: Pose) -> MotionPlan !{}:
     require within_cell_bounds(pick)
     require within_cell_bounds(place)
-    _pick_joints = inverse_kinematics(pick)
-    _place_joints = inverse_kinematics(place)
     profile = trapezoid_profile(distance_between(pick, place), 600.0, 1200.0)
     segment = MotionSegment(
         start=pick,
@@ -290,12 +355,72 @@ def build_nominal_plan(order: WorkOrder, pick: Pose, place: Pose) -> MotionPlan 
 
 def detect_fault(order: WorkOrder, frame: TelemetryFrame) -> Option[FaultEvent] !{}:
     if frame.vibration_rms > 2.4:
-        return Some(FaultEvent(order_id=order.id, kind=FaultKind.vision_drift, observed=frame, message="Vibration exceeded calibrated operating envelope"))
+        return FaultEvent(order_id=order.id, kind=FaultKind.vision_drift, observed=frame, message="Vibration exceeded calibrated operating envelope")
     if frame.gripper_force_n < 1.0 and frame.state == RobotState.gripping:
-        return Some(FaultEvent(order_id=order.id, kind=FaultKind.slip, observed=frame, message="Gripper force dropped during carry"))
+        return FaultEvent(order_id=order.id, kind=FaultKind.slip, observed=frame, message="Gripper force dropped during carry")
     if not within_cell_bounds(frame.pose):
-        return Some(FaultEvent(order_id=order.id, kind=FaultKind.collision_risk, observed=frame, message="Observed pose outside verified cell bounds"))
+        return FaultEvent(order_id=order.id, kind=FaultKind.collision_risk, observed=frame, message="Observed pose outside verified cell bounds")
     return None
+
+test "fault detection is deterministic and priority ordered":
+    order = WorkOrder(id="order-9", source_bin="a", target_bin="b", sku="fixture", max_latency_ms=1000)
+    pose = Pose(x_mm=0.0, y_mm=0.0, z_mm=100.0, roll_rad=0.0, pitch_rad=0.0, yaw_rad=0.0)
+    joints = JointVector(values_rad=[0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+    nominal = TelemetryFrame(epoch_us=1, pose=pose, joints=joints, gripper_force_n=8.0, vibration_rms=0.1, state=RobotState.idle)
+    vibration = TelemetryFrame(epoch_us=2, pose=pose, joints=joints, gripper_force_n=0.1, vibration_rms=2.5, state=RobotState.gripping)
+    slip = TelemetryFrame(epoch_us=3, pose=pose, joints=joints, gripper_force_n=0.5, vibration_rms=0.1, state=RobotState.gripping)
+    escaped = TelemetryFrame(epoch_us=4, pose=Pose(x_mm=1200.1, y_mm=0.0, z_mm=100.0, roll_rad=0.0, pitch_rad=0.0, yaw_rad=0.0), joints=joints, gripper_force_n=8.0, vibration_rms=0.1, state=RobotState.moving)
+    vibration_boundary = TelemetryFrame(epoch_us=5, pose=pose, joints=joints, gripper_force_n=8.0, vibration_rms=2.4, state=RobotState.idle)
+    force_boundary = TelemetryFrame(epoch_us=6, pose=pose, joints=joints, gripper_force_n=1.0, vibration_rms=0.1, state=RobotState.gripping)
+    match detect_fault(order, nominal):
+        case Some(_):
+            ensure false
+        case None:
+            ensure true
+    match detect_fault(order, vibration):
+        case Some(fault):
+            ensure fault.kind == FaultKind.vision_drift
+            ensure fault.message == "Vibration exceeded calibrated operating envelope"
+        case None:
+            ensure false
+    match detect_fault(order, slip):
+        case Some(fault):
+            ensure fault.kind == FaultKind.slip
+        case None:
+            ensure false
+    match detect_fault(order, escaped):
+        case Some(fault):
+            ensure fault.kind == FaultKind.collision_risk
+        case None:
+            ensure false
+    match detect_fault(order, vibration_boundary):
+        case Some(_):
+            ensure false
+        case None:
+            ensure true
+    match detect_fault(order, force_boundary):
+        case Some(_):
+            ensure false
+        case None:
+            ensure true
+
+test "nominal planning preserves motion data and exercises both duration bounds":
+    pick = Pose(x_mm=0.0, y_mm=0.0, z_mm=100.0, roll_rad=0.0, pitch_rad=0.0, yaw_rad=0.0)
+    place = Pose(x_mm=0.0, y_mm=0.0, z_mm=200.0, roll_rad=0.0, pitch_rad=0.0, yaw_rad=0.0)
+    high_budget = WorkOrder(id="high-budget", source_bin="a", target_bin="b", sku="fixture", max_latency_ms=1000)
+    low_budget = WorkOrder(id="low-budget", source_bin="a", target_bin="b", sku="fixture", max_latency_ms=500)
+    high_plan = build_nominal_plan(high_budget, pick, place)
+    low_plan = build_nominal_plan(low_budget, pick, place)
+    ensure distance_between(pick, place) == 100.0
+    ensure distance_between(pick, place) == distance_between(place, pick)
+    ensure high_plan.order_id == "high-budget"
+    ensure high_plan.segments == [MotionSegment(start=pick, finish=place, max_velocity_mm_s=600.0, max_accel_mm_s2=1200.0)]
+    ensure high_plan.expected_duration_ms == 866
+    ensure high_plan.safety_margin_mm == 75.0
+    ensure low_plan.order_id == "low-budget"
+    ensure low_plan.segments == high_plan.segments
+    ensure low_plan.expected_duration_ms == 500
+    ensure low_plan.safety_margin_mm == 75.0
 
 simulate def propose_recovery(fault: FaultEvent, recent_frames: list[TelemetryFrame]) -> RecoveryPlan by recovery_writer:
     sem "Draft a conservative recovery procedure for a trained operator"
@@ -313,6 +438,10 @@ simulate def propose_recovery(fault: FaultEvent, recent_frames: list[TelemetryFr
 
 @CellRuntime
 def execute_order(order: WorkOrder, pick: Pose, place: Pose) -> None !{ffi.call, net.connect, model.invoke, model.embed}:
+    # Keep provider-backed reachability validation at the actuation boundary;
+    # deterministic plan construction remains independently verifiable.
+    _pick_joints = inverse_kinematics(pick)
+    _place_joints = inverse_kinematics(place)
     plan = build_nominal_plan(order, pick, place)
     send_motion_plan(plan)
     scope:
@@ -440,12 +569,40 @@ def run_supervised_order(order: WorkOrder, pick: Pose, place: Pose) -> CellRunSu
             require monitors.conforming_after_burnin
             rollout shadow -> canary -> full
         execute_order(order, pick, place)
-        return CellRunSummary(order_id=order.id, completed=true, faulted=false, recovery_ticket=None)
+        return completed_summary(order.id)
 
 def handle_fault(order: WorkOrder, fault: FaultEvent, frames: list[TelemetryFrame]) -> CellRunSummary !{ffi.call, model.invoke, model.embed, fs.write}:
     safe_stop()
     ticket = draft_recovery_ticket(fault, frames)
-    return CellRunSummary(order_id=order.id, completed=false, faulted=true, recovery_ticket=Some(ticket))
+    return fault_summary(order.id, ticket)
+
+def completed_summary(order_id: str) -> CellRunSummary !{}:
+    return CellRunSummary(order_id=order_id, completed=true, faulted=false, recovery_ticket=None)
+
+def fault_summary(order_id: str, ticket: RecoveryPlan) -> CellRunSummary !{}:
+    return CellRunSummary(order_id=order_id, completed=false, faulted=true, recovery_ticket=ticket)
+
+test "supervision summaries distinguish completion from operator recovery":
+    ticket = RecoveryPlan(summary="inspect gripper", safe_steps=["safe stop", "inspect"], requires_operator=true, affected_order_id="order-9")
+    completed = completed_summary("order-8")
+    faulted = fault_summary("order-9", ticket)
+    ensure completed.order_id == "order-8"
+    ensure completed.completed
+    ensure not completed.faulted
+    match completed.recovery_ticket:
+        case Some(_):
+            ensure false
+        case None:
+            ensure true
+    ensure faulted.order_id == "order-9"
+    ensure not faulted.completed
+    ensure faulted.faulted
+    match faulted.recovery_ticket:
+        case Some(recovery):
+            ensure recovery.summary == "inspect gripper"
+            ensure recovery.affected_order_id == "order-9"
+        case None:
+            ensure false
 ```
 
 ## Reflected API
@@ -629,7 +786,7 @@ def is_hard_fault(fault: FaultEvent) -> bool !{}
 # `def trapezoid_profile`
 
 ```sema
-def trapezoid_profile(distance_mm: f64, vmax_mm_s: f64, accel_mm_s2: f64) -> list[f64]
+def trapezoid_profile(distance_mm: f64, vmax_mm_s: f64, accel_mm_s2: f64) -> list[f64] !{}
 ```
 
 **Parameters**
@@ -641,6 +798,8 @@ def trapezoid_profile(distance_mm: f64, vmax_mm_s: f64, accel_mm_s2: f64) -> lis
 | `accel_mm_s2` | `f64` |
 
 **Returns** `list[f64]`
+
+**Effects** `!{}`
 
 # `def inverse_kinematics`
 
@@ -657,6 +816,22 @@ def inverse_kinematics(target: Pose) -> JointVector !{ffi.call}
 **Returns** `JointVector`
 
 **Effects** `!{ffi.call}`
+
+# `def validate_joint_vector`
+
+```sema
+def validate_joint_vector(joints: JointVector) -> JointVector !{}
+```
+
+**Parameters**
+
+| name | type |
+|---|---|
+| `joints` | `JointVector` |
+
+**Returns** `JointVector`
+
+**Effects** `!{}`
 
 # `def send_motion_plan`
 
@@ -693,6 +868,22 @@ def read_telemetry() -> TelemetryFrame !{ffi.call, net.connect}
 **Returns** `TelemetryFrame`
 
 **Effects** `!{ffi.call, net.connect}`
+
+# `def validate_telemetry_frame`
+
+```sema
+def validate_telemetry_frame(frame: TelemetryFrame) -> TelemetryFrame !{}
+```
+
+**Parameters**
+
+| name | type |
+|---|---|
+| `frame` | `TelemetryFrame` |
+
+**Returns** `TelemetryFrame`
+
+**Effects** `!{}`
 
 
 
@@ -734,804 +925,29 @@ def main() -> None !{fs.read, fs.write, ffi.call, net.connect, model.invoke, mod
 
 
 
-# native builtins
-
-Ambient constructors and tensor/embedding builtins — no import required.
-
-# rational
-
-## `QQ(value, denominator?) -> rational`
-
-Exact rational constructor: canonical coprime form, positive denominator.
-
-- domain: one finite number (exact binary-rational conversion for floats), or int numerator and nonzero int denominator
-- shape: constructor
-- returns: `rational`
-- example: `QQ(1, 3)`
-
-## `Rational(value, denominator?) -> rational`
-
-Exact rational constructor: canonical coprime form, positive denominator.
-
-- domain: one finite number (exact binary-rational conversion for floats), or int numerator and nonzero int denominator
-- shape: constructor
-- returns: `rational`
-- example: `Rational(2, 4)`
-
-## `rational(value, denominator?) -> rational`
-
-Exact rational constructor: canonical coprime form, positive denominator.
-
-- domain: one finite number (exact binary-rational conversion for floats), or int numerator and nonzero int denominator
-- shape: constructor
-- returns: `rational`
-- example: `rational(0.5)`
-
-# tensor
-
-## `tensor(data) -> Tensor`
-
-Build a Tensor from nested numeric data.
-
-- domain: nested numeric lists/tuples with a consistent shape, or a scalar (rank 0); bounded rank/elements
-- shape: constructor
-- returns: `Tensor`
-- example: `tensor([1.0, 2.0])`
-
-## `matmul(a, b) -> Tensor`
-
-Matrix product (or matrix·vector), shape-checked.
-
-- domain: 2-D shapes (m,k)·(k,n), or matrix·vector; typed ShapeError otherwise
-- shape: contraction
-- returns: `Tensor`
-- example: `matmul(eye(2), ones([2, 2]))`
-
-## `dot(a, b) -> float`
-
-Dot product of two vectors.
-
-- domain: two equal-length 1-D vectors (bounded reduction work)
-- shape: reduction
-- returns: `float`
-- example: `dot(tensor([1.0, 2.0]), tensor([3.0, 4.0]))`
-
-## `zeros(shape) -> Tensor`
-
-Tensor of zeros with the given shape.
-
-- domain: nonnegative exact int or list/tuple of them (bounded elements)
-- shape: constructor
-- returns: `Tensor`
-- example: `zeros([2, 3])`
-
-## `ones(shape) -> Tensor`
-
-Tensor of ones with the given shape.
-
-- domain: nonnegative exact int or list/tuple of them (bounded elements)
-- shape: constructor
-- returns: `Tensor`
-- example: `ones(3)`
-
-## `eye(n) -> Tensor`
-
-n×n identity matrix.
-
-- domain: one nonnegative exact int dimension (bounded elements)
-- shape: constructor
-- returns: `Tensor`
-- example: `eye(2)`
-
-## `arange(stop) -> Tensor`
-
-1-D tensor of 0.0..stop-1.
-
-- domain: exact integer stop (negative yields an empty tensor; bounded elements)
-- shape: constructor
-- returns: `Tensor`
-- example: `arange(4)`
-
-## `shape(value) -> list[int]`
-
-Dimensions of a tensor as a list of ints.
-
-- domain: a Tensor/Embedding/list (scalars report [])
-- shape: introspection
-- returns: `list[int]`
-- example: `shape(zeros([2, 3]))`
-
-# embedding
-
-## `embed(text) -> Tensor`
-
-Embed text as a rank-1 tensor via the configured embedding seam.
-
-- domain: any string (deterministic hash embedder unless a model is configured)
-- shape: constructor
-- returns: `Tensor`
-- effects: `model.embed`
-- example: `embed("sema native registry")`
-
-# reduction
-
-## `mean(values) -> int | rational | float`
-
-Mean; exact rational for exact inputs, float once any float enters.
-
-- domain: non-empty iterable of finite numbers
-- shape: reduction
-- returns: `int | rational | float`
-- example: `mean([1.0, 2.0, 4.0])`
-
-## `sum(values, start?) -> int | rational | float`
-
-Sum; exact for exact inputs, float once any float enters.
-
-- domain: iterable of finite numbers, plus an optional start value
-- shape: reduction
-- returns: `int | rational | float`
-- keywords: `start`
-- example: `sum([1, 2, 3], start=4)`
-
-
-
-# equation operators
-
-Differential operators available inside `equation:` blocks (LANGUAGE §5.28) — not `math.` members.
-
-# equation
-
-## `jacobian(target) -> Matrix`
-
-Jacobian matrix ∂f_i/∂x_j via forward-mode dual numbers.
-
-- domain: vector-valued expression over free scalar variables (bounded seed/work)
-- shape: differential
-- returns: `Matrix`
-- example: `jacobian([x^2, x * y])`
-
-## `hessian(target) -> Matrix`
-
-Hessian matrix via central differences of the exact dual gradient.
-
-- domain: scalar expression with &gt;= 1 free variable (bounded cubic work)
-- shape: differential
-- returns: `Matrix`
-- example: `hessian(x^2 + y^2)`
-
-
-
-# math (native)
-
-Scientific stdlib namespace — bring it in with `import math` (LANGUAGE §5.32).
-
-# unary
-
-## `math.cos(x) -> float | Tensor`
-
-Cosine of x.
-
-- domain: finite real x (radians)
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.cos(0.5)`
-
-## `math.sin(x) -> float | Tensor`
-
-Sine of x.
-
-- domain: finite real x (radians)
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.sin(0.5)`
-
-## `math.tan(x) -> float | Tensor`
-
-Tangent of x.
-
-- domain: finite real x (radians)
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.tan(0.5)`
-
-## `math.acos(x) -> float | Tensor`
-
-Arc cosine, in radians.
-
-- domain: x in [-1, 1]
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.acos(0.5)`
-
-## `math.asin(x) -> float | Tensor`
-
-Arc sine, in radians.
-
-- domain: x in [-1, 1]
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.asin(0.5)`
-
-## `math.atan(x) -> float | Tensor`
-
-Arc tangent, in radians.
-
-- domain: finite real x
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.atan(0.5)`
-
-## `math.cosh(x) -> float | Tensor`
-
-Hyperbolic cosine.
-
-- domain: finite real x; result must stay finite
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.cosh(0.5)`
-
-## `math.sinh(x) -> float | Tensor`
-
-Hyperbolic sine.
-
-- domain: finite real x; result must stay finite
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.sinh(0.5)`
-
-## `math.tanh(x) -> float | Tensor`
-
-Hyperbolic tangent.
-
-- domain: finite real x
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.tanh(0.5)`
-
-## `math.acosh(x) -> float | Tensor`
-
-Inverse hyperbolic cosine.
-
-- domain: x &gt;= 1
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.acosh(1.5)`
-
-## `math.asinh(x) -> float | Tensor`
-
-Inverse hyperbolic sine.
-
-- domain: finite real x
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.asinh(0.5)`
-
-## `math.atanh(x) -> float | Tensor`
-
-Inverse hyperbolic tangent.
-
-- domain: x in (-1, 1)
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.atanh(0.5)`
-
-## `math.exp(x) -> float | Tensor`
-
-e raised to x.
-
-- domain: finite real x; result must stay finite
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.exp(1.0)`
-
-## `math.exp2(x) -> float | Tensor`
-
-2 raised to x.
-
-- domain: finite real x; result must stay finite
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.exp2(3.0)`
-
-## `math.expm1(x) -> float | Tensor`
-
-exp(x) - 1, accurate near zero.
-
-- domain: finite real x; result must stay finite
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.expm1(0.5)`
-
-## `math.ln(x) -> float | Tensor`
-
-Natural logarithm.
-
-- domain: x &gt; 0
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.ln(2.0)`
-
-## `math.log2(x) -> float | Tensor`
-
-Base-2 logarithm.
-
-- domain: x &gt; 0
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.log2(8.0)`
-
-## `math.log10(x) -> float | Tensor`
-
-Base-10 logarithm.
-
-- domain: x &gt; 0
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.log10(100.0)`
-
-## `math.log1p(x) -> float | Tensor`
-
-ln(1 + x), accurate near zero.
-
-- domain: x &gt; -1
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.log1p(0.5)`
-
-## `math.sqrt(x) -> float | Tensor`
-
-Square root.
-
-- domain: x &gt;= 0
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.sqrt(2.0)`
-
-## `math.cbrt(x) -> float | Tensor`
-
-Cube root (defined for negative x).
-
-- domain: finite real x
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.cbrt(-8.0)`
-
-## `math.abs(x) -> float | Tensor`
-
-Absolute value (float kernel).
-
-- domain: finite real x
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.abs(-2.5)`
-
-## `math.fabs(x) -> float | Tensor`
-
-Absolute value (float kernel; alias of abs).
-
-- domain: finite real x
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.fabs(-2.5)`
-
-## `math.fract(x) -> float | Tensor`
-
-Fractional part (x - trunc(x)).
-
-- domain: finite real x
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.fract(2.75)`
-
-## `math.degrees(x) -> float | Tensor`
-
-Radians to degrees.
-
-- domain: finite real x (radians)
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.degrees(1.0)`
-
-## `math.rad2deg(x) -> float | Tensor`
-
-Radians to degrees (alias of degrees).
-
-- domain: finite real x (radians)
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.rad2deg(1.0)`
-
-## `math.radians(x) -> float | Tensor`
-
-Degrees to radians.
-
-- domain: finite real x (degrees)
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.radians(180.0)`
-
-## `math.deg2rad(x) -> float | Tensor`
-
-Degrees to radians (alias of radians).
-
-- domain: finite real x (degrees)
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.deg2rad(180.0)`
-
-## `math.recip(x) -> float | Tensor`
-
-Reciprocal 1/x.
-
-- domain: x != 0
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.recip(4.0)`
-
-## `math.sign(x) -> float | Tensor`
-
-Sign of x as -1.0, 0.0 (signed zero), or 1.0.
-
-- domain: finite real x
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.sign(-3.5)`
-
-## `math.sgn(x) -> float | Tensor`
-
-Sign of x (alias of sign).
-
-- domain: finite real x
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.sgn(-3.5)`
-
-## `math.erf(x) -> float | Tensor`
-
-Gauss error function.
-
-- domain: finite real x
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.erf(0.5)`
-
-## `math.erfc(x) -> float | Tensor`
-
-Complementary error function 1 - erf(x).
-
-- domain: finite real x
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.erfc(0.5)`
-
-## `math.gamma(x) -> float | Tensor`
-
-Gamma function Γ(x).
-
-- domain: finite real x, not a nonpositive integer; result must stay finite
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.gamma(4.5)`
-
-## `math.lgamma(x) -> float | Tensor`
-
-Natural log of |Γ(x)|.
-
-- domain: finite real x, not a nonpositive integer
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.lgamma(4.5)`
-
-## `math.log(x, base?) -> float | Tensor`
-
-Natural logarithm, or the base-`base` logarithm with two arguments.
-
-- domain: x &gt; 0; base &gt; 0 and base != 1 when given
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.log(81.0, 3.0)`
-
-# binary
-
-## `math.atan2(y, x) -> float | Tensor`
-
-Arc tangent of y/x using both signs to pick the quadrant.
-
-- domain: finite reals (signed zeros respected)
-- shape: elementwise (binary broadcast)
-- returns: `float | Tensor`
-- example: `math.atan2(0.75, -0.25)`
-
-## `math.hypot(x, y) -> float | Tensor`
-
-Euclidean norm sqrt(x² + y²) without intermediate overflow.
-
-- domain: finite reals; result must stay finite
-- shape: elementwise (binary broadcast)
-- returns: `float | Tensor`
-- example: `math.hypot(3.0, 4.0)`
-
-## `math.copysign(magnitude, sign) -> float | Tensor`
-
-Magnitude of the first argument with the sign of the second.
-
-- domain: finite reals
-- shape: elementwise (binary broadcast)
-- returns: `float | Tensor`
-- example: `math.copysign(3.0, -0.0)`
-
-## `math.pow(base, exponent) -> float | Tensor`
-
-base raised to exponent (float power).
-
-- domain: finite reals; negative base needs an integral exponent; result must stay finite
-- shape: elementwise (binary broadcast)
-- returns: `float | Tensor`
-- example: `math.pow(2.0, 10.5)`
-
-## `math.fmod(x, y) -> float | Tensor`
-
-C-style remainder with the sign of x.
-
-- domain: finite reals, y != 0
-- shape: elementwise (binary broadcast)
-- returns: `float | Tensor`
-- example: `math.fmod(-7.5, 2.0)`
-
-## `math.remainder(x, y) -> float | Tensor`
-
-IEEE 754 remainder (nearest-multiple, ties to even).
-
-- domain: finite reals, y != 0
-- shape: elementwise (binary broadcast)
-- returns: `float | Tensor`
-- example: `math.remainder(7.0, 2.0)`
-
-## `math.nextafter(x, toward) -> float | Tensor`
-
-Next representable f64 after x toward the second argument.
-
-- domain: finite reals
-- shape: elementwise (binary broadcast)
-- returns: `float | Tensor`
-- example: `math.nextafter(1.0, 2.0)`
-
-# integer
-
-## `math.factorial(n) -> int`
-
-n! with checked i64 overflow.
-
-- domain: int 0 &lt;= n &lt;= 20 (i64 result)
-- shape: scalar
-- returns: `int`
-- example: `math.factorial(12)`
-
-## `math.comb(n, k) -> int`
-
-Binomial coefficient C(n, k) with checked i64 overflow.
-
-- domain: ints n &gt;= 0, k &gt;= 0 (0 when k &gt; n)
-- shape: scalar
-- returns: `int`
-- example: `math.comb(10, 3)`
-
-## `math.perm(n, k?) -> int`
-
-Partial permutations P(n, k) with checked i64 overflow.
-
-- domain: ints n &gt;= 0, k &gt;= 0 (k defaults to n; 0 when k &gt; n)
-- shape: scalar
-- returns: `int`
-- example: `math.perm(10, 3)`
-
-## `math.gcd(values...) -> int`
-
-Greatest common divisor of the arguments.
-
-- domain: any i64 ints (absolute values; 0 with no arguments)
-- shape: scalar
-- returns: `int`
-- example: `math.gcd(12, 18, 30)`
-
-## `math.lcm(values...) -> int`
-
-Least common multiple of the arguments with checked i64 overflow.
-
-- domain: any i64 ints (0 if any argument is 0); checked overflow
-- shape: scalar
-- returns: `int`
-- example: `math.lcm(4, 6)`
-
-## `math.isqrt(n) -> int`
-
-Integer square root: floor of the exact square root.
-
-- domain: int n &gt;= 0
-- shape: scalar
-- returns: `int`
-- example: `math.isqrt(17)`
-
-# rounding
-
-## `math.floor(x) -> int | Tensor`
-
-Largest integer &lt;= x.
-
-- domain: finite scalar (exact for int/rational; i64-checked result) or tensor (stays f64)
-- shape: elementwise
-- returns: `int | Tensor`
-- example: `math.floor(2.75)`
-
-## `math.ceil(x) -> int | Tensor`
-
-Smallest integer &gt;= x.
-
-- domain: finite scalar (exact for int/rational; i64-checked result) or tensor (stays f64)
-- shape: elementwise
-- returns: `int | Tensor`
-- example: `math.ceil(2.25)`
-
-## `math.trunc(x) -> int | Tensor`
-
-Integer part of x (toward zero).
-
-- domain: finite scalar (exact for int/rational; i64-checked result) or tensor (stays f64)
-- shape: elementwise
-- returns: `int | Tensor`
-- example: `math.trunc(-2.75)`
-
-## `math.round(x) -> int | Tensor`
-
-Nearest integer, ties to even.
-
-- domain: finite scalar (exact for int/rational; i64-checked result) or tensor (stays f64)
-- shape: elementwise
-- returns: `int | Tensor`
-- example: `math.round(2.5)`
-
-# tensor
-
-## `math.tensor(data) -> Tensor`
-
-Build a Tensor from nested numeric data.
-
-- domain: nested numeric lists/tuples with a consistent shape, or a scalar (rank 0); bounded rank/elements
-- shape: constructor
-- returns: `Tensor`
-- example: `math.tensor([1.0, 2.0])`
-
-## `math.matmul(a, b) -> Tensor`
-
-Matrix product (or matrix·vector), shape-checked.
-
-- domain: 2-D shapes (m,k)·(k,n), or matrix·vector; typed ShapeError otherwise
-- shape: contraction
-- returns: `Tensor`
-- example: `math.matmul(math.eye(2), math.ones([2, 2]))`
-
-## `math.dot(a, b) -> float`
-
-Dot product of two vectors.
-
-- domain: two equal-length 1-D vectors (bounded reduction work)
-- shape: reduction
-- returns: `float`
-- example: `math.dot(math.tensor([1.0, 2.0]), math.tensor([3.0, 4.0]))`
-
-## `math.zeros(shape) -> Tensor`
-
-Tensor of zeros with the given shape.
-
-- domain: nonnegative exact int or list/tuple of them (bounded elements)
-- shape: constructor
-- returns: `Tensor`
-- example: `math.zeros([2, 3])`
-
-## `math.ones(shape) -> Tensor`
-
-Tensor of ones with the given shape.
-
-- domain: nonnegative exact int or list/tuple of them (bounded elements)
-- shape: constructor
-- returns: `Tensor`
-- example: `math.ones(3)`
-
-## `math.eye(n) -> Tensor`
-
-n×n identity matrix.
-
-- domain: one nonnegative exact int dimension (bounded elements)
-- shape: constructor
-- returns: `Tensor`
-- example: `math.eye(2)`
-
-## `math.arange(stop) -> Tensor`
-
-1-D tensor of 0.0..stop-1.
-
-- domain: exact integer stop (negative yields an empty tensor; bounded elements)
-- shape: constructor
-- returns: `Tensor`
-- example: `math.arange(4)`
-
-# reduction
-
-## `math.mean(values) -> int | rational | float`
-
-Mean; exact rational for exact inputs, float once any float enters.
-
-- domain: non-empty iterable of finite numbers
-- shape: reduction
-- returns: `int | rational | float`
-- example: `math.mean([1.0, 2.0, 4.0])`
-
-## `math.sum(values, start?) -> int | rational | float`
-
-Sum; exact for exact inputs, float once any float enters.
-
-- domain: iterable of finite numbers, plus an optional start value
-- shape: reduction
-- returns: `int | rational | float`
-- keywords: `start`
-- example: `math.sum([1, 2, 3], start=4)`
-
-# constant
-
-## `math.pi: float`
-
-The circle constant π.
-
-- domain: attribute read; not callable
-- shape: scalar
-- returns: `float`
-- example: `math.pi`
-
-## `math.e: float`
-
-Euler's number e.
-
-- domain: attribute read; not callable
-- shape: scalar
-- returns: `float`
-- example: `math.e`
-
-## `math.tau: float`
-
-The circle constant τ = 2π.
-
-- domain: attribute read; not callable
-- shape: scalar
-- returns: `float`
-- example: `math.tau`
-
-## `math.inf: float`
-
-Positive infinity (f64).
-
-- domain: attribute read; not callable
-- shape: scalar
-- returns: `float`
-- example: `math.inf`
-
-## `math.nan: float`
-
-Quiet NaN (f64).
-
-- domain: attribute read; not callable
-- shape: scalar
-- returns: `float`
-- example: `math.nan`
-
-
-
 # `planner`
+
+# `def distance_between`
+
+```sema
+def distance_between(left: Pose, right: Pose) -> f64 !{}
+```
+
+**Parameters**
+
+| name | type |
+|---|---|
+| `left` | `Pose` |
+| `right` | `Pose` |
+
+**Returns** `f64`
+
+**Effects** `!{}`
 
 # `def build_nominal_plan`
 
 ```sema
-def build_nominal_plan(order: WorkOrder, pick: Pose, place: Pose) -> MotionPlan !{ffi.call}
+def build_nominal_plan(order: WorkOrder, pick: Pose, place: Pose) -> MotionPlan !{}
 ```
 
 **Parameters**
@@ -1544,7 +960,7 @@ def build_nominal_plan(order: WorkOrder, pick: Pose, place: Pose) -> MotionPlan 
 
 **Returns** `MotionPlan`
 
-**Effects** `!{ffi.call}`
+**Effects** `!{}`
 
 # `def detect_fault`
 
@@ -1671,5 +1087,38 @@ def handle_fault(order: WorkOrder, fault: FaultEvent, frames: list[TelemetryFram
 **Returns** `CellRunSummary`
 
 **Effects** `!{ffi.call, model.invoke, model.embed, fs.write}`
+
+# `def completed_summary`
+
+```sema
+def completed_summary(order_id: str) -> CellRunSummary !{}
+```
+
+**Parameters**
+
+| name | type |
+|---|---|
+| `order_id` | `str` |
+
+**Returns** `CellRunSummary`
+
+**Effects** `!{}`
+
+# `def fault_summary`
+
+```sema
+def fault_summary(order_id: str, ticket: RecoveryPlan) -> CellRunSummary !{}
+```
+
+**Parameters**
+
+| name | type |
+|---|---|
+| `order_id` | `str` |
+| `ticket` | `RecoveryPlan` |
+
+**Returns** `CellRunSummary`
+
+**Effects** `!{}`
 
 

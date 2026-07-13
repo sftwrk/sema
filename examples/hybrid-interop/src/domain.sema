@@ -39,7 +39,7 @@ struct DocumentInput:
 
 struct TextFeatures:
     sem "Text statistics computed by trusted Python adapter code"
-    normalized_title: str sem "Whitespace-normalized title"
+    normalized_title: str sem "Nonempty whitespace-normalized title with a stable Untitled fallback"
     token_count: int sem "Approximate word-token count" where value >= 0
     spanish_hint_count: int sem "Count of lightweight Spanish function-word hints" where value >= 0
     url_count: int sem "Number of URL-like substrings" where value >= 0

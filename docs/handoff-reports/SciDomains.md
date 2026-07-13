@@ -1,10 +1,59 @@
 # SciDomains — Wave 2 handoff (public scientific domains)
 
 Lane: complex / quaternion / interval / decimal / modint as PUBLIC Sema domains.
-Status at budget wrap-up: **design + full recon complete, ZERO code edits landed.**
-The tree contains no changes from this lane; nothing to un-break.
+Status after continuation: **all five scoped public scalar-domain slices landed
+and are integration-gate verified; broader tensor/symbolic/performance work remains.**
 
-## DONE (evidence)
+## CONTINUATION DONE (2026-07-11)
+
+- Public finite `complex` value, constructor, mixed-real checked arithmetic,
+  unary negation, attributes, magnitude, and checked math dispatch.
+- Structural annotations, deterministic tagged JSON/session round trips,
+  native registry checker/docs/LSP metadata, and explicit Python/JavaScript and
+  unaware-protocol rejection.
+- Evidence: 320 seeded Python 3.12.12 `cmath` cases at `1e-13` relative/absolute
+  scale tolerance, exact tree/VM bit parity,
+  signed-zero branch cuts, typed failures, focused registry/interop tests, full
+  `sema-runtime`, full `sema-math`, full workspace tests, real-model build,
+  tree-sitter example parse, grammar drift, 21/21 release-binary
+  check/strict-run/silver-assure, and the scientific ledger validator green.
+- Honest gaps: no complex tensors, powers, string construction,
+  inverse/hyperbolic/special functions, symbolic complex algebra/AD,
+  performance, or multi-platform evidence.
+- Public finite closed `interval` value with point/two-bound construction,
+  mixed-real outward-rounded `+ - * /`, exact-i32 powers, negation, `abs`,
+  scalar/subinterval membership, `.lo/.hi/.mid/.width`, and certified
+  `math.sqrt/exp/log/ln`.
+- Interval structural annotations, strict tagged JSON/session transport,
+  registry checker/docs/LSP metadata, and existing explicit domain-boundary
+  rejection are green. The focused gate encloses 1,216 seeded Python 3.12.12
+  results and requires bit-identical tree/VM endpoints; 8/8 combined public
+  domain tests and 7/7 registry tests pass.
+- Honest interval gaps: finite connected closed scalar intervals only; no
+  empty/unbounded/disconnected/ball forms, trig, tensor/symbolic dispatch,
+  benchmark, or multi-platform evidence.
+- Public finite `quaternion` now covers zero-to-four-component construction,
+  same-domain Hamilton `+ - * /`, negation, norm/conjugate/inverse/normalization,
+  vector rotation, shortest slerp, annotations, strict tagged JSON, boundary
+  rejection, and registry metadata. The gate matches 320 seeded SymPy 1.14.0
+  algebra/rotation cases with exact tree/VM bits; scalar multiplication, powers,
+  axis-angle construction, tensor/symbolic/AD, benchmark, and platform rows stay
+  explicit gaps.
+- Public exact bounded `modint` now covers canonical reduction through modulus
+  `2^63`, same-modulus arithmetic/division, signed powers, inverse/negation,
+  annotations, strict canonical JSON, boundary rejection, and registry metadata.
+  The gate matches 320 seeded Python exact cases in both engines. General finite
+  fields/polynomial rings/CRT, tensor/symbolic dispatch, benchmarks, and
+  platforms remain open.
+- Public exact-input `decimal` now carries precision `1..=4933` plus half-even
+  or half-up rounding, with strict same-context arithmetic/division, bounded
+  integer powers, negation/abs, annotations, canonical JSON, boundary rejection,
+  and registry metadata. The gate matches 240 seeded Python `decimal` cases
+  exactly across precisions 7/28/50 and both modes. Trailing-zero significance,
+  traps/status, ordering/conversions, sqrt/functions, tensors/symbolics,
+  benchmarks, and platforms remain explicit gaps.
+
+## HISTORICAL RECON (completed; retained for provenance)
 
 - No source edits (deliberate: wrap-up directive arrived at end of recon, before first edit).
 - Coordination: agreed with `TensorLinalg` (IRC, delivered) that they edit `value.rs` `TensorVal` block + its display fn; this lane's plan adds a single new `Value::Domain(Rc<DomainVal>)` variant + arms, no TensorVal overlap. Re-read `value.rs` fresh before editing — their change may land first.
@@ -52,16 +101,16 @@ The tree contains no changes from this lane; nothing to un-break.
 - Case contracts: complex ≥200 (branch-cut sides ±0.0 im on negative real axis: assert sign bits exactly; near-overflow exp; tolerance 1e-13 rel elsewhere); quaternion ≥100 vs sympy.algebras.Quaternion incl. rotation-matrix parity (rotate basis vectors); interval 1000 seeded point-containment samples per op (+,-,*,/ with f64 point ops — containment provable; sqrt/exp/log assert kernel point-enclosure ⊆ F(X) isotonicity, libm-point containment secondary); decimal ≥200 across prec∈{7,28,50}×{half_even,half_up}, compare via Fraction; modint ≥200 vs pow(v,-1,m)/(a*b)%m.
 
 ## IN-TREE-BUT-UNVERIFIED
-Nothing. This lane wrote no source files. Only this report exists.
+
+- No scoped scalar constructor remains unimplemented; post-D98 broad gates and
+  every documented domain-specific gap remain unverified.
+- Post-D98 workspace tests, all-target checks, real-model build, grammar drift,
+  Tree-sitter 71/71 current example sources plus 5/5 corpus fixtures, and the
+  21/21 release-binary check/strict-run/Silver-assure gate pass on native arm64.
+  Performance and multi-platform evidence are still not recorded.
 
 ## NEXT-ACTIONS (ordered, for successor)
 Env for every cargo command: `RUSTC=/opt/homebrew/bin/rustc RUSTDOC=/opt/homebrew/bin/rustdoc CARGO_TARGET_DIR=/tmp/sema-target-scidomains /opt/homebrew/bin/cargo ...` (cwd sema/).
-1. IRC `TensorLinalg` for value.rs state, then re-read value.rs fresh (TensorVal payload enum may have landed).
-2. Create `sema-runtime/src/domains.rs` with DomainVal + all op fns per decisions above; `mod domains;` + re-export in lib.rs. Implement Complex fully first; Quaternion; Interval; then Decimal/ModInt ONLY if they will also get oracle tests this pass (no half-shipped surface: constructor+registry+oracle land together or not at all).
-3. value.rs: add `Domain(Rc<DomainVal>)` variant; `cargo check -q -p sema-runtime` (expect exhaustive-match fallout ONLY in value.rs Renderer; most other matches have catch-alls); add arms per anchor list above incl. `reject_rational_boundary`.
-4. interp.rs binary_values early dispatch + In-interval arm + unary-neg arms (locate neg first).
-5. calls.rs eval_attr Domain arm; prelude.rs BUILTINS + constructors + rotate/slerp + math-unary complex/interval hook.
-6. native_registry.rs: `ReturnKind::Domain(&'static str)` + lane-marked rows (only shipped names); json.rs encode/decode arms; pybridge marshal rejection (+ jsbridge equivalent — locate its marshal).
-7. Write tests/scientific_domains.rs per harness design. Run: `cargo test -q -p sema-runtime --test scientific_domains` then `--test native_registry` (row examples + both-direction consistency), `--test vm_parity`, and `cargo test -q -p sema-math` (kernel suites). `cargo build -q` must be 0-warning.
-8. Update this report: per-domain oracle case counts + honest gaps (expected gaps: no complex tensors; decimal ordering/sqrt unimplemented; decimal display drops trailing-zero significance; quaternion⊗scalar mixed arithmetic rejected).
-9. Acceptance: scientific_domains green under both engines with oracle executions recorded; sema-math suites green; 0 warnings; registry consistency green.
+1. Extend the operation ledger so per-domain arithmetic evidence is represented
+   without promoting unsupported domains, then add tensor/symbolic dispatch and
+   dedicated performance/platform rows.

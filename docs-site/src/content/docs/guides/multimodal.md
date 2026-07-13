@@ -71,23 +71,23 @@ registry. The whole surface is ordinary Sema with declared effects:
 ```sema
 def caption(image_path: str) -> str !{proc.run, fs.read}:
     sem "Describe an image in natural language"
-    return python.call("sema_sdk.vision", "caption", [image_path])
+    return python.call("sema_lang_sdk.vision", "caption", [image_path])
 
 def vqa(image_path: str, question: str) -> str !{proc.run, fs.read}:
     sem "Answer a question about an image"
-    return python.call("sema_sdk.vision", "vqa", [image_path, question])
+    return python.call("sema_lang_sdk.vision", "vqa", [image_path, question])
 
 def ocr(image_path: str) -> str !{proc.run, fs.read}:
     sem "Extract text from an image (OCR)"
-    return python.call("sema_sdk.ocr", "read", [image_path])
+    return python.call("sema_lang_sdk.ocr", "read", [image_path])
 
 def transcribe(audio_path: str) -> str !{proc.run, fs.read}:
     sem "Transcribe speech from an audio file to text (STT)"
-    return python.call("sema_sdk.stt", "transcribe", [audio_path])
+    return python.call("sema_lang_sdk.stt", "transcribe", [audio_path])
 
 def speak(text: str, out_path: str) -> str !{proc.run, fs.write}:
     sem "Synthesize speech audio from text (TTS); returns the output path"
-    return python.call("sema_sdk.tts", "speak", [text, out_path])
+    return python.call("sema_lang_sdk.tts", "speak", [text, out_path])
 ```
 
 Using them is a short program — vision, OCR, and VQA on an image, then a speech
@@ -143,8 +143,9 @@ sema check examples/sdk-multimodal
 SEMA_STRICT=1 sema run examples/sdk-multimodal
 ```
 
-Runs for real once the model extras are installed; otherwise the deterministic
-mock backends keep the program runnable and testable.
+Runs for real once the model extras are installed; otherwise model-backed calls
+fail with a typed `ModelUnavailable` error — opt into `[engine] deterministic =
+true` for a hermetic, testable run.
 
 ## Variations
 

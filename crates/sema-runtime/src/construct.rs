@@ -75,7 +75,7 @@ impl Interp {
         for stmt in &decl.items {
             match &stmt.kind {
                 StmtKind::Invariant(e) => {
-                    if !self.eval(&scope, e)?.truthy() {
+                    if !self.eval_truth(&scope, e)? {
                         return self.err_at(
                             ctx,
                             span,
@@ -164,6 +164,20 @@ impl Interp {
         }
     }
 
+    pub(crate) fn parse_struct_json_decl(
+        &mut self,
+        ctx: &Ctx,
+        decl: Rc<StructDecl>,
+        module: &str,
+        raw: Value,
+    ) -> Value {
+        match self.try_parse_struct_json_decl(ctx, decl, module, raw) {
+            Ok(v) => Value::ok(v),
+            Err(Flow::Error(e)) => Value::err(e.value),
+            Err(_) => Value::err(Value::error("ContractViolation", "parse aborted")),
+        }
+    }
+
     fn try_parse_struct_json(&mut self, ctx: &Ctx, name: &str, raw: Value) -> ExecResult<Value> {
         let (decl, module) = match self.structs.get(name) {
             Some(info) => (info.decl.clone(), info.module.clone()),
@@ -174,6 +188,17 @@ impl Interp {
                 )))
             }
         };
+        self.try_parse_struct_json_decl(ctx, decl, &module, raw)
+    }
+
+    fn try_parse_struct_json_decl(
+        &mut self,
+        ctx: &Ctx,
+        decl: Rc<StructDecl>,
+        module: &str,
+        raw: Value,
+    ) -> ExecResult<Value> {
+        let name = &decl.name;
         let src = match &raw {
             Value::Dict(map) => match map.borrow().string_entries() {
                 Ok(entries) => entries
@@ -194,8 +219,8 @@ impl Interp {
             _ => BTreeMap::new(),
         };
         let scope = Ctx {
-            module: module.clone(),
-            env: self.menv(&module).child(),
+            module: module.to_string(),
+            env: self.menv(module).child(),
         };
         let mut fields = BTreeMap::new();
         for f in &decl.fields {
@@ -219,7 +244,7 @@ impl Interp {
                     env: scope.env.child(),
                 };
                 wscope.env.declare("value", v.clone());
-                if !self.eval(&wscope, w)?.truthy() {
+                if !self.eval_truth(&wscope, w)? {
                     return Err(Flow::Error(RtError::new(
                         "ContractViolation",
                         format!("{name}.{} failed its where-clause during parse", f.name),
@@ -232,7 +257,7 @@ impl Interp {
             ty: name.to_string(),
             fields: RefCell::new(fields),
         }));
-        self.check_invariants(ctx, &decl, module.as_str(), &val, f_span(&decl))?;
+        self.check_invariants(ctx, &decl, module, &val, f_span(&decl))?;
         Ok(val)
     }
 

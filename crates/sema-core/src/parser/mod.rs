@@ -867,59 +867,42 @@ impl Parser {
                 items: Vec::new(),
             })));
         }
-        let items = self.block()?;
         let mut variants = Vec::new();
-        let mut rest = Vec::new();
-        for s in items {
-            match s.kind {
-                // Variant lines parse as Expr(Name) or Expr(Call).
-                StmtKind::Expr(Expr {
-                    kind: ExprKind::Name(n),
-                    span,
-                }) => variants.push(Variant {
-                    span,
-                    name: n,
-                    params: Vec::new(),
-                }),
-                StmtKind::Expr(Expr {
-                    kind: ExprKind::Call { func, args },
-                    span,
-                }) if matches!(func.kind, ExprKind::Name(_)) => {
-                    let name = match func.kind {
-                        ExprKind::Name(n) => n,
-                        _ => unreachable!(),
-                    };
-                    // Payload variants: `Fee(minor_units: int, currency: str)`
-                    // parse as calls whose args re-read as params at lowering;
-                    // keep arg names for construction.
-                    let params = args
-                        .kwargs
-                        .iter()
-                        .map(|(k, _)| Param {
-                            span,
-                            name: k.clone(),
-                            ty: None,
-                            default: None,
-                            kind: ParamKind::Normal,
-                        })
-                        .collect();
-                    variants.push(Variant { span, name, params });
-                }
-                // A `|`-separated line of bare names (block form written as
-                // `a | b | c` on one indented line) flattens into variants.
-                StmtKind::Expr(Expr {
-                    kind:
-                        ExprKind::Binary {
-                            op: BinOp::BitOr, ..
-                        },
-                    ..
-                }) => {
-                    if let StmtKind::Expr(e) = &s.kind {
-                        collect_bitor_names(e, &mut variants);
-                    }
-                }
-                _ => rest.push(s),
+        let mut items = Vec::new();
+        self.expect_newline()?;
+        self.eat_newlines();
+        self.expect_tok(&Tok::Indent, "an indented enum body")?;
+        loop {
+            self.eat_newlines();
+            if self.eat(&Tok::Dedent) || matches!(self.peek(), Tok::Eof) {
+                break;
             }
+            let variant_line = matches!(
+                (self.peek(), self.peek_at(1)),
+                (Tok::Ident(_), Tok::Newline | Tok::LParen | Tok::Pipe)
+            );
+            if !variant_line {
+                items.push(self.stmt()?);
+                continue;
+            }
+            loop {
+                let start = self.span();
+                let name = self.ident("variant name")?;
+                let params = if self.eat(&Tok::LParen) {
+                    self.params()?
+                } else {
+                    Vec::new()
+                };
+                variants.push(Variant {
+                    span: start.merge(self.prev_span()),
+                    name,
+                    params,
+                });
+                if !self.eat(&Tok::Pipe) {
+                    break;
+                }
+            }
+            self.expect_newline()?;
         }
         Ok(DeclKind::Enum(Box::new(EnumDecl {
             pub_,
@@ -927,7 +910,7 @@ impl Parser {
             type_params,
             traits,
             variants,
-            items: rest,
+            items,
         })))
     }
 
@@ -1602,7 +1585,7 @@ impl Parser {
                 | Tok::BigInt(_)
                 | Tok::Float(..)
                 | Tok::Str(_)
-                | Tok::FStr(_)
+                | Tok::FStr(..)
                 | Tok::SqlStr(_)
                 | Tok::ReStr(_)
                 | Tok::LParen
@@ -1620,7 +1603,7 @@ impl Parser {
             self.peek_at(1),
             Tok::Ident(_)
                 | Tok::Str(_)
-                | Tok::FStr(_)
+                | Tok::FStr(..)
                 | Tok::Int(_)
                 | Tok::BigInt(_)
                 | Tok::Float(..)
@@ -2046,26 +2029,5 @@ impl Parser {
             span: start,
             kind: PatternKind::Bind(first),
         })
-    }
-}
-
-/// Flatten a left-nested `a | b | c` bit-or chain of bare names into enum
-/// variants (block-form enum body written on one indented line).
-fn collect_bitor_names(e: &Expr, out: &mut Vec<Variant>) {
-    match &e.kind {
-        ExprKind::Binary {
-            op: BinOp::BitOr,
-            left,
-            right,
-        } => {
-            collect_bitor_names(left, out);
-            collect_bitor_names(right, out);
-        }
-        ExprKind::Name(n) => out.push(Variant {
-            span: e.span,
-            name: n.clone(),
-            params: Vec::new(),
-        }),
-        _ => {}
     }
 }

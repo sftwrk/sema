@@ -9,6 +9,7 @@ optional median/p95 overhead gates.
 
 import argparse
 import os
+import tempfile
 from pathlib import Path
 
 import lanelib
@@ -26,7 +27,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--rustc", default=os.environ.get("RUSTC", "rustc"))
     parser.add_argument("--cargo", default=os.environ.get("CARGO", "cargo"))
     parser.add_argument("--warmups", type=int, default=3)
-    parser.add_argument("--samples", type=int, default=20)
+    parser.add_argument("--samples", type=int, default=60)
     parser.add_argument(
         "--trace-level",
         choices=("minimal", "standard", "audit"),
@@ -60,9 +61,7 @@ def parse_args() -> argparse.Namespace:
 
 
 def measure_check(binary: Path, project: Path, environment: dict[str, str]) -> float:
-    return lanelib.run_measured(
-        [str(binary), "check", str(project)], environment
-    ).elapsed_ms
+    return lanelib.run_measured([str(binary), "check", str(project)], environment).elapsed_ms
 
 
 def measure_run(binary: Path, project: Path, environment: dict[str, str]):
@@ -123,7 +122,10 @@ def report_text(result: dict[str, object]) -> None:
         print(f"gate      : {verdict} (maximum {result['threshold_pct']:.2f}% median overhead)")
     if result["threshold_p95_pct"] is not None:
         verdict = "PASS" if result["p95_gate_passed"] else "FAIL"
-        print(f"gate      : {verdict} (maximum {result['threshold_p95_pct']:.2f}% p95 overhead)")
+        print(
+            f"gate      : {verdict} (strictly below "
+            f"{result['threshold_p95_pct']:.2f}% p95 overhead)"
+        )
 
 
 def main() -> int:
@@ -140,8 +142,6 @@ def main() -> int:
         )
 
     environment = lanelib.controlled_environment()
-    import tempfile
-
     with tempfile.TemporaryDirectory(prefix="sema-runtime-tracing-") as temporary:
         root = Path(temporary)
         off_project = lanelib.prepare_project(root, WORKLOAD_DIR, "journal-off", "off")
@@ -159,23 +159,43 @@ def main() -> int:
         trace_samples = lanelib.SampleSet()
         off_stdout: set[str] = set()
         trace_stdout: set[str] = set()
-        last_runs: dict[str, Path] = {}
+        trace_kind_digests: set[str] = set()
+        artifact_pairs: list[dict[str, object]] = []
         for index in range(args.samples):
             check_times.append(measure_check(binary, off_project, environment))
             projects = (
                 (off_project, trace_project) if index % 2 == 0 else (trace_project, off_project)
             )
+            pair: dict[str, object] = {"index": index}
+            pair_stdout: dict[str, str] = {}
             for project in projects:
                 reaped, run_dir = measure_run(binary, project, environment)
+                artifact = lanelib.artifact_identity(run_dir)
                 if project is off_project:
                     off_samples.add(reaped)
-                    off_stdout.add(lanelib.digest_text(reaped.stdout))
-                    last_runs["off"] = run_dir
+                    pair_stdout["off"] = lanelib.digest_text(reaped.stdout)
+                    off_stdout.add(pair_stdout["off"])
+                    pair["off"] = artifact
                 else:
                     trace_samples.add(reaped)
-                    trace_stdout.add(lanelib.digest_text(reaped.stdout))
-                    last_runs["trace"] = run_dir
-        artifacts = {name: lanelib.journal_stats(path) for name, path in last_runs.items()}
+                    pair_stdout["trace"] = lanelib.digest_text(reaped.stdout)
+                    trace_stdout.add(pair_stdout["trace"])
+                    trace_kind_digests.add(str(artifact["kind_sequence_sha256"]))
+                    pair["trace"] = artifact
+            if pair_stdout["off"] != pair_stdout["trace"]:
+                raise LaneError(f"pair {index} stdout digests differ")
+            if pair["off"]["events"] != 0:
+                raise LaneError(f"pair {index} journal-off control emitted events")
+            if pair["trace"]["events"] < WORKLOAD_ITERATIONS:
+                raise LaneError(f"pair {index} trace emitted too few events")
+            artifact_pairs.append(pair)
+        artifacts = {
+            arm: {
+                "events": artifact_pairs[-1][arm]["events"],
+                "bytes": artifact_pairs[-1][arm]["bytes"],
+            }
+            for arm in ("off", "trace")
+        }
 
     if artifacts["off"]["events"] != 0:
         raise SystemExit("journal-off control emitted events; the comparison is invalid")
@@ -186,60 +206,91 @@ def main() -> int:
             f"result identity violated: stdout digests off={sorted(off_stdout)} "
             f"trace={sorted(trace_stdout)}"
         )
+    if len(trace_kind_digests) != 1:
+        raise LaneError("trace journal kind sequence changed across measured pairs")
+    trace_artifact_identities = {
+        lanelib.artifact_semantic_identity(pair["trace"]) for pair in artifact_pairs
+    }
+    if len(trace_artifact_identities) != 1:
+        raise LaneError("trace event/op identity changed across measured pairs")
 
     off_summary = off_samples.summary()
     trace_summary = trace_samples.summary()
     lane_overhead = lanelib.overhead(off_summary, trace_summary)
     ratio = lane_overhead["median_ratio"]
     overhead_pct = lane_overhead["median_overhead_pct"]
-    median_gate_passed = (
-        args.max_overhead_pct is None or overhead_pct <= args.max_overhead_pct
-    )
+    median_gate_passed = args.max_overhead_pct is None or overhead_pct <= args.max_overhead_pct
     p95_gate_passed = (
         args.max_p95_overhead_pct is None
-        or lane_overhead["p95_overhead_pct"] <= args.max_p95_overhead_pct
+        or lane_overhead["p95_overhead_pct"] < args.max_p95_overhead_pct
     )
     gate_passed = median_gate_passed and p95_gate_passed
-    result = {
-        "schema": "sema.runtime-tracing-benchmark/v2",
-        "lane": f"event_dense_{args.trace_level}",
-        "machine": lanelib.machine_identity(),
-        "toolchain": lanelib.toolchain_identity(binary, args.rustc, args.cargo),
-        "source": lanelib.source_revision(),
-        "workload": {
-            "path": str(WORKLOAD_DIR / "src/main.sema"),
-            "sha256": lanelib.digest_file(WORKLOAD_DIR / "src/main.sema"),
-            "iterations": WORKLOAD_ITERATIONS,
+    lane = f"event_dense_{args.trace_level}"
+    protocol = lanelib.protocol_config(
+        lane,
+        lanelib.MARGINAL_QUANTILE_PROTOCOL,
+        "tree-walker",
+        args.warmups,
+        args.samples,
+        {
+            "artifact_validation": "every measured pair",
+            "interleaving": "off/trace flipped every sample",
+            "minimum_trace_events": WORKLOAD_ITERATIONS,
             "observation_boundaries_per_run": WORKLOAD_ITERATIONS,
-            "runtime": "tree-walker",
+            "required_effect_count": None,
+            "required_effect_op": None,
+            "trace_level": args.trace_level,
         },
-        "protocol": {
-            "interleaved": True,
-            "alternations": args.samples,
-            "order": "off/trace flipped every sample",
+    )
+    result = lanelib.lane_result(
+        lane,
+        binary,
+        args.rustc,
+        args.cargo,
+        [WORKLOAD_DIR / "src/main.sema", WORKLOAD_DIR / "sema.toml"],
+        {
+            "workload": {
+                "path": str(WORKLOAD_DIR / "src/main.sema"),
+                "sha256": lanelib.digest_file(WORKLOAD_DIR / "src/main.sema"),
+                "iterations": WORKLOAD_ITERATIONS,
+                "observation_boundaries_per_run": WORKLOAD_ITERATIONS,
+                "runtime": "tree-walker",
+            },
+            "protocol": {
+                "interleaved": True,
+                "alternations": args.samples,
+                "order": "off/trace flipped every sample",
+            },
+            "protocol_config": protocol,
+            "warmups": args.warmups,
+            "samples": args.samples,
+            "trace_level": args.trace_level,
+            "measurements": {
+                "check": lanelib.distribution(check_times),
+                "journal_off": off_summary,
+                "trace": trace_summary,
+            },
+            "artifacts": artifacts,
+            "overhead": lane_overhead,
+            "identity_checks": {
+                "stdout_digest": next(iter(off_stdout)),
+                "stdout_match": True,
+                "artifact_pairs": artifact_pairs,
+                "artifact_pairs_sha256": lanelib.digest_json(artifact_pairs),
+                "artifact_pairs_validated": len(artifact_pairs),
+                "trace_kind_sequence_sha256": next(iter(trace_kind_digests)),
+                "trace_kind_sequence_stable": True,
+                "trace_artifact_semantic_sha256": next(iter(trace_artifact_identities)),
+            },
+            "trace_ratio": ratio,
+            "trace_overhead_pct": overhead_pct,
+            "threshold_pct": args.max_overhead_pct,
+            "threshold_p95_pct": args.max_p95_overhead_pct,
+            "median_gate_passed": median_gate_passed,
+            "p95_gate_passed": p95_gate_passed,
+            "gate_passed": gate_passed,
         },
-        "warmups": args.warmups,
-        "samples": args.samples,
-        "trace_level": args.trace_level,
-        "measurements": {
-            "check": lanelib.distribution(check_times),
-            "journal_off": off_summary,
-            "trace": trace_summary,
-        },
-        "artifacts": artifacts,
-        "overhead": lane_overhead,
-        "identity_checks": {
-            "stdout_digest": next(iter(off_stdout)),
-            "stdout_match": True,
-        },
-        "trace_ratio": ratio,
-        "trace_overhead_pct": overhead_pct,
-        "threshold_pct": args.max_overhead_pct,
-        "threshold_p95_pct": args.max_p95_overhead_pct,
-        "median_gate_passed": median_gate_passed,
-        "p95_gate_passed": p95_gate_passed,
-        "gate_passed": gate_passed,
-    }
+    )
     report_text(result)
     if args.json_out:
         lanelib.write_json(args.json_out, result)

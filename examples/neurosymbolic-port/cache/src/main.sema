@@ -20,3 +20,6 @@ def main() -> str !{memory.read, memory.write}:
     for x in [1, 1, 2, 1, 2, 3]:
         results.append(double(x))
     return "results=" + join_ints(results, ",") + "\nmisses=" + str(memory.get("misses"))
+
+test "memoization executes once per distinct key":
+    ensure main() == "results=2,2,4,2,4,6\nmisses=3"

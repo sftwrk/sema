@@ -1,7 +1,7 @@
 # Sema is neurosymbolic by construction
 
-> **The first general-purpose programming language where statistical (neural)
-> inference and formal (symbolic) reasoning are native peers** — not a logic DSL
+> **A general-purpose programming language where statistical (neural) inference
+> and formal (symbolic) reasoning are designed as native peers** — not a logic DSL
 > with neural predicates bolted on, and not an ordinary language with a model
 > called through a library, but one language in which "ask a model" and "prove a
 > property" are equally first-class.
@@ -32,8 +32,11 @@ programming language — you write ordinary programs in it — in which **neural
 inference is a first-class native construct woven through the whole surface**,
 sitting *beside* an equally native body of **formal machinery**. Neither is the
 host and neither is the guest. That combination — general-purpose host, neural
-and symbolic as co-native — is, to our knowledge, new. The honest one-liner:
-**"the first general-purpose neurosymbolic programming language."**
+and symbolic as co-native — is Sema's intended differentiator. We have not
+completed an exhaustive priority search and do not use novelty as release
+evidence. The honest one-liner is: **"a general-purpose neurosymbolic
+programming language with neural and formal constructs designed as native
+peers."**
 
 ## The two halves, both native
 

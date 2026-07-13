@@ -127,7 +127,7 @@ replace a lot of hand-rolled code:
   backend is pluggable behind the same call.
 
 From the verified corpus, this is `dedup`/`cluster` behaving deterministically under
-the mock engine (a real embedder plugs into the same `~=` path):
+the opt-in deterministic engine (a real embedder plugs into the same `~=` path):
 
 ```sema
 items = ["cat", "cat", "dog", "cat", "dog"]
@@ -195,10 +195,12 @@ no repair.
   `model.invoke`. Results are `untrusted` until a validating post-processor (a
   contract / `as_json[T]`) endorses them — the same trust lattice as every other
   model output. See [/governance/effects/](/governance/effects/).
-- **Dynamic.** The tier-0 runtime dispatches semantic inference through a
-  deterministic mock engine, so the *mechanics* — operator dispatch, pre/post hooks,
-  validation and self-repair — are exact and replayable; a real model engine swaps
-  in behind the same interface. Every semantic op journals a `semantic.op` record
+- **Dynamic.** With `[engine] deterministic = true` (or `SEMA_DETERMINISTIC=1`) the
+  runtime dispatches semantic inference through the hermetic deterministic engine,
+  so the *mechanics* — operator dispatch, pre/post hooks, validation and
+  self-repair — are exact and replayable; a real model engine swaps in behind the
+  same interface, and without a backend or that opt-in, semantic ops fail with a
+  typed error. Every semantic op journals a `semantic.op` record
   (verb, query digest, repair round, status), so the debugger shows exactly what was
   asked, how it was pre/post-processed, and how many repair rounds it took.
 
@@ -218,8 +220,9 @@ no repair.
 - `sema check` verifies verb arity and options, `pipeline` scoping, and that a `~`
   op's effect row admits `model.invoke`; it flags a misplaced pipeline clause as an
   unrecognized directive.
-- `sema run` (and `SEMA_STRICT=1 sema run`) executes the deterministic mock engine
-  so pipeline behavior — hooks, validation, repair rounds — is exactly reproducible.
+- `sema run` under `[engine] deterministic = true` executes the deterministic
+  engine so pipeline behavior — hooks, validation, repair rounds — is exactly
+  reproducible.
 - `sema assure` verifies the deterministic post-processor contracts and any
   `as_json[T]` schema ladder attached to a pipeline.
 

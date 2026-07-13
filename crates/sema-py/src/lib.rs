@@ -1,8 +1,7 @@
-//! `sema` — a CPython extension embedding the Sema runtime in-process
-//! (INTEROP.md §4.1). `import sema` in Python, load a Sema project once, and call
-//! its exported functions directly — no subprocess, no socket. This is the
-//! native transport that sits under the same `SemaModule` surface as the
-//! serve-mode bridge.
+//! `sema_lang_native` — a CPython extension embedding the Sema runtime
+//! in-process (INTEROP.md §4.1). Load a Sema project once and call its exported
+//! functions directly — no subprocess, no socket. This is the native transport
+//! that sits under the same `SemaModule` surface as the serve-mode bridge.
 
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
@@ -61,7 +60,7 @@ impl SemaProject {
 }
 
 #[pymodule]
-fn sema(m: &Bound<'_, PyModule>) -> PyResult<()> {
+fn sema_lang_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<SemaProject>()?;
     m.add(
         "__doc__",

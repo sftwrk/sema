@@ -39,3 +39,27 @@ fn function_call_example_is_skipped_not_flagged() {
     let r = run("policy P:\n    allow:\n        model.invoke\n    examples:\n        allow:\n            helper(\"x\")\n\ndef helper(s: str) -> str !{}:\n    return s\n\ndef main() -> str !{}:\n    return \"ok\"\n");
     assert_eq!(r.unwrap(), "ok");
 }
+
+#[test]
+fn matching_exact_scoped_allow_example_loads() {
+    let r = run("policy P:\n    allow:\n        ffi.call(\"numpy.fft.rfft\")\n    examples:\n        allow:\n            ffi.call(\"numpy.fft.rfft\")\n\ndef main() -> str !{}:\n    return \"ok\"\n");
+    assert_eq!(r.unwrap(), "ok");
+}
+
+#[test]
+fn adjacent_scoped_allow_example_errors() {
+    let err = run("policy P:\n    allow:\n        ffi.call(\"numpy.fft\")\n    examples:\n        allow:\n            ffi.call(\"numpy.fftpack.rfft\")\n\ndef main() -> str !{}:\n    return \"ok\"\n").unwrap_err();
+    assert!(
+        err.contains("example claims `allow") && err.contains("ffi.call"),
+        "{err}"
+    );
+}
+
+#[test]
+fn adjacent_scoped_forbid_example_errors() {
+    let err = run("policy P:\n    forbid:\n        ffi.call(\"numpy.fft\")\n    examples:\n        deny:\n            ffi.call(\"numpy.fftpack.rfft\")\n\ndef main() -> str !{}:\n    return \"ok\"\n").unwrap_err();
+    assert!(
+        err.contains("example claims `deny") && err.contains("ffi.call"),
+        "{err}"
+    );
+}

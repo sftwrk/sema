@@ -129,6 +129,7 @@ h2 { font-size: 17px; font-weight: 650; }
 
 #transition-graph, #timeline { display: block; width: 100%; min-height: 280px; }
 .graph-edge { stroke: #42516a; stroke-opacity: .7; fill: none; }
+.graph-edge.dependency { stroke: #6ca6ff; stroke-opacity: .55; }
 .graph-node { stroke: rgba(255,255,255,.4); stroke-width: 1; fill: #172235; }
 .graph-label, .lane-label { fill: #c6d1df; font: 10px ui-monospace, SFMono-Regular, Menlo, monospace; }
 .graph-count { fill: var(--muted); font: 9px ui-monospace, SFMono-Regular, Menlo, monospace; }

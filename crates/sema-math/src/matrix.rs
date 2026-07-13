@@ -61,6 +61,33 @@ fn vector_shape(v: &MathValue) -> Option<usize> {
     }
 }
 
+fn contains_bool(v: &MathValue) -> bool {
+    match v {
+        MathValue::Bool(_) => true,
+        MathValue::List(values) => values.iter().any(contains_bool),
+        MathValue::Approx { value, .. } => contains_bool(value),
+        _ => false,
+    }
+}
+
+fn numeric_vector(v: &MathValue) -> Option<Vec<f64>> {
+    match v {
+        MathValue::Vector(values) => Some(values.clone()),
+        MathValue::List(values) if !contains_bool(v) => {
+            values.iter().map(MathValue::as_f64).collect()
+        }
+        MathValue::Approx { value, .. } => numeric_vector(value),
+        _ => None,
+    }
+}
+
+fn dtype_error(expected: &str, got: &str) -> MathError {
+    MathError::DTypeError {
+        expected: expected.into(),
+        got: got.into(),
+    }
+}
+
 /// Whether `v` has the structural shape accepted by the matrix kernels.
 pub fn is_matrix(v: &MathValue) -> bool {
     match v {
@@ -73,16 +100,43 @@ pub fn is_matrix(v: &MathValue) -> bool {
     }
 }
 
-fn checked_vector(v: &MathValue, operation: &str) -> R<Option<Vec<f64>>> {
+pub(crate) fn checked_vector(v: &MathValue, operation: &str) -> R<Option<Vec<f64>>> {
+    reject_outside_dense_real(v, operation)?;
     let Some(len) = vector_shape(v) else {
         return Ok(None);
     };
     checked_dimension(len, operation)?;
-    Ok(v.as_vector())
+    if contains_bool(v) {
+        return Err(dtype_error("real-valued vector", "bool-valued vector"));
+    }
+    Ok(numeric_vector(v))
+}
+
+/// Typed refusal for values the dense-real kernels can never accept: the
+/// bounded complex slice only covers `matmul`/`matvec`/`solve` (routed before
+/// these conversions), and sparse matrices only their `sparse.*` spellings.
+fn reject_outside_dense_real(v: &MathValue, operation: &str) -> R<()> {
+    match v {
+        MathValue::ComplexVector(_) | MathValue::ComplexMatrix { .. } => {
+            Err(MathError::NotImplemented {
+                atlas: "§30 dense linear algebra".into(),
+                symbol: format!("complex {operation}"),
+            })
+        }
+        MathValue::SparseMatrix(_) => Err(MathError::NotImplemented {
+            atlas: "§30 sparse linear algebra".into(),
+            symbol: format!("sparse {operation}"),
+        }),
+        _ => Ok(()),
+    }
 }
 
 /// Checked `(rows, cols, row-major data)` conversion for matrix kernels.
-fn checked_matrix(v: &MathValue, operation: &str) -> R<Option<(usize, usize, Vec<f64>)>> {
+pub(crate) fn checked_matrix(
+    v: &MathValue,
+    operation: &str,
+) -> R<Option<(usize, usize, Vec<f64>)>> {
+    reject_outside_dense_real(v, operation)?;
     match v {
         MathValue::Matrix { rows, cols, data } => {
             let elements = checked_shape(*rows, *cols, operation)?;
@@ -106,9 +160,12 @@ fn checked_matrix(v: &MathValue, operation: &str) -> R<Option<(usize, usize, Vec
             if rows.iter().any(|row| vector_shape(row) != Some(cols)) {
                 return Ok(None);
             }
+            if rows.iter().any(contains_bool) {
+                return Err(dtype_error("real-valued matrix", "bool-valued matrix"));
+            }
             let mut data = Vec::with_capacity(elements);
             for row in rows {
-                let Some(rv) = row.as_vector() else {
+                let Some(rv) = numeric_vector(row) else {
                     return Ok(None);
                 };
                 data.extend(rv);
@@ -289,36 +346,39 @@ fn square(v: &MathValue, operation: &str) -> R<(usize, Vec<f64>)> {
     Ok((r, d))
 }
 
-pub fn determinant(v: &MathValue) -> R<f64> {
-    let (n, mut a) = square(v, "determinant")?;
-    checked_work("determinant", &[n, n, n])?;
-    let mut det = 1.0;
-    for col in 0..n {
-        // partial pivot
-        let mut piv = col;
-        for r in (col + 1)..n {
-            if a[r * n + col].abs() > a[piv * n + col].abs() {
-                piv = r;
-            }
+fn linalg_error(operation: &str, error: crate::LinalgError) -> MathError {
+    match error {
+        crate::LinalgError::Shape { detail } => MathError::ShapeError {
+            expected: "valid dense matrix dimensions".into(),
+            got: detail,
+        },
+        crate::LinalgError::Singular { detail } => MathError::SingularMatrix { detail },
+        crate::LinalgError::IllConditioned {
+            condition,
+            residual,
+            detail,
+        } => MathError::IllConditioned {
+            condition,
+            residual,
+            detail,
+        },
+        crate::LinalgError::NonSymmetric { max_asymmetry } => {
+            MathError::NonSymmetric { max_asymmetry }
         }
-        if a[piv * n + col].abs() < 1e-14 {
-            return Ok(0.0);
-        }
-        if piv != col {
-            for k in 0..n {
-                a.swap(piv * n + k, col * n + k);
-            }
-            det = -det;
-        }
-        det *= a[col * n + col];
-        for r in (col + 1)..n {
-            let f = a[r * n + col] / a[col * n + col];
-            for k in col..n {
-                a[r * n + k] -= f * a[col * n + k];
-            }
-        }
+        crate::LinalgError::NonFinite { what } => MathError::NonFinite { what },
+        crate::LinalgError::Unsupported { what } => MathError::NotImplemented {
+            atlas: "§30 dense linear algebra".into(),
+            symbol: what,
+        },
+        crate::LinalgError::Resource { detail } => MathError::ResourceLimit {
+            msg: format!("{operation}: {detail}"),
+        },
     }
-    Ok(det)
+}
+
+pub fn determinant(v: &MathValue) -> R<f64> {
+    let (n, data) = square(v, "determinant")?;
+    crate::dense_determinant(n, &data).map_err(|error| linalg_error("determinant", error))
 }
 
 pub fn trace(v: &MathValue) -> R<f64> {
@@ -327,125 +387,86 @@ pub fn trace(v: &MathValue) -> R<f64> {
 }
 
 pub fn matrix_rank(v: &MathValue) -> R<usize> {
-    let (rows, cols, mut a) = checked_matrix(v, "matrix rank")?.ok_or(shape_err("matrix"))?;
-    checked_work("matrix rank", &[rows, cols, rows.min(cols)])?;
-    let mut rank = 0;
-    let mut row = 0;
-    for col in 0..cols {
-        if row >= rows {
-            break;
-        }
-        let mut piv = row;
-        for r in (row + 1)..rows {
-            if a[r * cols + col].abs() > a[piv * cols + col].abs() {
-                piv = r;
-            }
-        }
-        if a[piv * cols + col].abs() < 1e-10 {
-            continue;
-        }
-        for k in 0..cols {
-            a.swap(piv * cols + k, row * cols + k);
-        }
-        let pivval = a[row * cols + col];
-        for r in 0..rows {
-            if r != row {
-                let f = a[r * cols + col] / pivval;
-                for k in 0..cols {
-                    a[r * cols + k] -= f * a[row * cols + k];
-                }
-            }
-        }
-        row += 1;
-        rank += 1;
-    }
-    Ok(rank)
+    let (rows, cols, matrix) =
+        checked_matrix(v, "matrix rank")?.ok_or_else(|| shape_err("matrix"))?;
+    crate::dense_rank(rows, cols, &matrix).map_err(|error| linalg_error("matrix rank", error))
 }
 
-/// Solve `A x = b` by Gauss-Jordan with partial pivoting.
+pub fn pseudoinverse(value: &MathValue) -> R<MathValue> {
+    let (rows, cols, matrix) =
+        checked_matrix(value, "pseudoinverse")?.ok_or_else(|| shape_err("matrix"))?;
+    crate::dense_pseudoinverse(rows, cols, &matrix)
+        .map(|data| mat(cols, rows, data))
+        .map_err(|error| linalg_error("pseudoinverse", error))
+}
+
+pub fn condition_number(value: &MathValue) -> R<f64> {
+    let (rows, cols, matrix) =
+        checked_matrix(value, "condition number")?.ok_or_else(|| shape_err("matrix"))?;
+    crate::dense_condition_number(rows, cols, &matrix)
+        .map_err(|error| linalg_error("condition number", error))
+}
+
+pub fn least_squares(matrix: &MathValue, rhs: &MathValue) -> R<MathValue> {
+    let (rows, cols, matrix) =
+        checked_matrix(matrix, "least squares")?.ok_or_else(|| shape_err("matrix"))?;
+    let rhs = checked_vector(rhs, "least squares")?.ok_or_else(|| shape_err("vector"))?;
+    crate::dense_least_squares(rows, cols, &matrix, &rhs)
+        .map(|result| {
+            MathValue::Tuple(vec![
+                MathValue::Vector(result.solution),
+                MathValue::Num(result.residual_norm),
+                MathValue::Int(result.rank as i64),
+                MathValue::Vector(result.singular_values),
+            ])
+        })
+        .map_err(|error| linalg_error("least squares", error))
+}
+
 pub fn solve(a: &MathValue, b: &MathValue) -> R<MathValue> {
-    let (n, mut m) = square(a, "linear solve")?;
-    checked_work("linear solve", &[n, n, n])?;
-    let mut rhs = checked_vector(b, "linear solve")?.ok_or(shape_err("vector b"))?;
+    let (n, matrix) = square(a, "linear solve")?;
+    let rhs = checked_vector(b, "linear solve")?.ok_or(shape_err("vector b"))?;
     if rhs.len() != n {
         return Err(shape_err(&format!("b length {n}")));
     }
-    for col in 0..n {
-        let mut piv = col;
-        for r in (col + 1)..n {
-            if m[r * n + col].abs() > m[piv * n + col].abs() {
-                piv = r;
-            }
-        }
-        if m[piv * n + col].abs() < 1e-14 {
-            return Err(MathError::DomainError {
-                msg: "singular matrix in solve".into(),
-            });
-        }
-        for k in 0..n {
-            m.swap(piv * n + k, col * n + k);
-        }
-        rhs.swap(piv, col);
-        let pivval = m[col * n + col];
-        for r in 0..n {
-            if r != col {
-                let f = m[r * n + col] / pivval;
-                for k in col..n {
-                    m[r * n + k] -= f * m[col * n + k];
-                }
-                rhs[r] -= f * rhs[col];
-            }
-        }
-    }
-    for i in 0..n {
-        rhs[i] /= m[i * n + i];
-    }
-    Ok(MathValue::Vector(rhs))
+    crate::dense_solve(n, &matrix, &rhs)
+        .map(MathValue::Vector)
+        .map_err(|error| linalg_error("linear solve", error))
 }
 
 pub fn inverse(a: &MathValue) -> R<MathValue> {
-    let (n, mut m) = square(a, "matrix inverse")?;
-    let elements = checked_shape(n, n, "matrix inverse")?;
-    checked_work("matrix inverse", &[2, n, n, n])?;
-    let mut out = vec![0.0; elements];
-    for i in 0..n {
-        out[i * n + i] = 1.0;
-    }
-    for col in 0..n {
-        let mut piv = col;
-        for r in (col + 1)..n {
-            if m[r * n + col].abs() > m[piv * n + col].abs() {
-                piv = r;
-            }
-        }
-        if m[piv * n + col].abs() < 1e-14 {
-            return Err(MathError::DomainError {
-                msg: "singular matrix in inverse".into(),
-            });
-        }
-        if piv != col {
-            for k in 0..n {
-                m.swap(piv * n + k, col * n + k);
-                out.swap(piv * n + k, col * n + k);
-            }
-        }
-        let pivval = m[col * n + col];
-        for k in 0..n {
-            m[col * n + k] /= pivval;
-            out[col * n + k] /= pivval;
-        }
-        for r in 0..n {
-            if r == col {
-                continue;
-            }
-            let factor = m[r * n + col];
-            for k in 0..n {
-                m[r * n + k] -= factor * m[col * n + k];
-                out[r * n + k] -= factor * out[col * n + k];
-            }
-        }
-    }
-    Ok(mat(n, n, out))
+    let (n, matrix) = square(a, "matrix inverse")?;
+    crate::dense_inverse(n, &matrix)
+        .map(|data| mat(n, n, data))
+        .map_err(|error| linalg_error("matrix inverse", error))
+}
+
+pub fn qr_decomposition(value: &MathValue) -> R<MathValue> {
+    let (rows, cols, matrix) =
+        checked_matrix(value, "QR decomposition")?.ok_or_else(|| shape_err("matrix"))?;
+    crate::dense_qr(rows, cols, &matrix)
+        .map(|factor| MathValue::Tuple(vec![mat(rows, rows, factor.q), mat(rows, cols, factor.r)]))
+        .map_err(|error| linalg_error("QR decomposition", error))
+}
+
+pub fn singular_value_decomposition(value: &MathValue) -> R<MathValue> {
+    let (rows, cols, matrix) = checked_matrix(value, "SVD")?.ok_or_else(|| shape_err("matrix"))?;
+    crate::dense_svd(rows, cols, &matrix)
+        .map(|factor| {
+            let k = factor.singular_values.len();
+            MathValue::Tuple(vec![
+                mat(rows, k, factor.u),
+                MathValue::Vector(factor.singular_values),
+                mat(k, cols, factor.vt),
+            ])
+        })
+        .map_err(|error| linalg_error("SVD", error))
+}
+
+pub fn symmetric_eigen(value: &MathValue) -> R<crate::SymmetricEigen> {
+    let (dimension, matrix) = square(value, "symmetric eigen decomposition")?;
+    crate::dense_eigh(dimension, &matrix)
+        .map_err(|error| linalg_error("symmetric eigen decomposition", error))
 }
 
 pub fn outer(a: &MathValue, b: &MathValue) -> R<MathValue> {
@@ -488,27 +509,114 @@ pub fn projection(v: &MathValue, u: &MathValue) -> R<MathValue> {
 }
 
 pub fn convolution(a: &MathValue, b: &MathValue) -> R<MathValue> {
-    let operation = "convolution";
-    let (x, y) = (
-        checked_vector(a, operation)?.ok_or(shape_err("vector"))?,
-        checked_vector(b, operation)?.ok_or(shape_err("vector"))?,
+    full_product(a, b, "convolution", false)
+}
+
+pub fn cross_correlation(a: &MathValue, b: &MathValue) -> R<MathValue> {
+    full_product(a, b, "cross-correlation", true)
+}
+
+fn full_product(
+    a: &MathValue,
+    b: &MathValue,
+    operation: &str,
+    reverse_right: bool,
+) -> R<MathValue> {
+    let (x_len, y_len) = (
+        convolution_len(a, operation)?,
+        convolution_len(b, operation)?,
     );
-    if x.is_empty() || y.is_empty() {
-        return Ok(MathValue::Vector(Vec::new()));
+    if x_len == 0 || y_len == 0 {
+        return Err(MathError::DomainError {
+            msg: format!("{operation} expects two non-empty vectors"),
+        });
     }
-    let output_len = x
-        .len()
-        .checked_add(y.len())
+    let output_len = x_len
+        .checked_add(y_len)
         .and_then(|length| length.checked_sub(1))
         .ok_or_else(|| resource_limit(operation, "element", MAX_MATRIX_ELEMENTS))?;
     checked_dimension(output_len, operation)?;
     let elements = checked_elements(operation, &[output_len])?;
-    checked_work(operation, &[x.len(), y.len()])?;
+    checked_work(operation, &[x_len, y_len])?;
+    let (x, y) = (
+        convolution_vector(a, operation)?,
+        convolution_vector(b, operation)?,
+    );
+    debug_assert_eq!(x.len(), x_len);
+    debug_assert_eq!(y.len(), y_len);
+    for (side, values) in [("left", &x), ("right", &y)] {
+        if let Some(index) = values.iter().position(|value| !value.is_finite()) {
+            return Err(MathError::NonFinite {
+                what: format!("{operation} {side} input at index {index}"),
+            });
+        }
+    }
     let mut out = vec![0.0; elements];
+    let mut correction = vec![0.0; elements];
     for (i, xi) in x.iter().enumerate() {
-        for (j, yj) in y.iter().enumerate() {
-            out[i + j] += xi * yj;
+        for j in 0..y.len() {
+            let yj = if reverse_right {
+                &y[y.len() - 1 - j]
+            } else {
+                &y[j]
+            };
+            let index = i + j;
+            let term = xi * yj;
+            let next = out[index] + term;
+            if !term.is_finite() || !next.is_finite() {
+                return Err(MathError::NonFinite {
+                    what: format!("{operation} result at index {index}"),
+                });
+            }
+            let delta = if out[index].abs() >= term.abs() {
+                (out[index] - next) + term
+            } else {
+                (term - next) + out[index]
+            };
+            correction[index] += delta;
+            if !correction[index].is_finite() {
+                return Err(MathError::NonFinite {
+                    what: format!("{operation} correction at index {index}"),
+                });
+            }
+            out[index] = next;
+        }
+    }
+    for (index, (value, correction)) in out.iter_mut().zip(correction).enumerate() {
+        *value += correction;
+        if !value.is_finite() {
+            return Err(MathError::NonFinite {
+                what: format!("{operation} result at index {index}"),
+            });
         }
     }
     Ok(MathValue::Vector(out))
+}
+
+fn convolution_len(value: &MathValue, operation: &str) -> R<usize> {
+    let len = if let MathValue::Tuple(values) = value {
+        values.len()
+    } else {
+        vector_shape(value).ok_or_else(|| shape_err("vector"))?
+    };
+    checked_dimension(len, operation)?;
+    Ok(len)
+}
+
+fn convolution_vector(value: &MathValue, operation: &str) -> R<Vec<f64>> {
+    if let MathValue::Tuple(values) = value {
+        checked_dimension(values.len(), operation)?;
+        if values
+            .iter()
+            .any(|value| matches!(value, MathValue::Bool(_)))
+        {
+            return Err(dtype_error("real-valued vector", "bool-valued vector"));
+        }
+        return values
+            .iter()
+            .map(MathValue::as_f64)
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(|| shape_err("vector"));
+    }
+    checked_vector(value, operation)?.ok_or_else(|| shape_err("vector"))
 }

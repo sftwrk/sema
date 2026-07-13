@@ -4,9 +4,10 @@
  * Modeled on docs/LANGUAGE.md §6 "Core grammar sketch (EBNF)" and validated
  * against the example corpus under examples/<project>/src/*.sema.
  *
- * Indentation (INDENT/DEDENT/NEWLINE), string scanning (plain / f"" / sql"" /
- * re"" / triple-quoted, with {expr} interpolation) and `begin <lang> ... end
- * <lang>` foreign blocks are handled by the external scanner in src/scanner.c.
+ * Indentation (INDENT/DEDENT/NEWLINE), string scanning (plain / f / rf / fr /
+ * r / re / sql prefixes over "…" or '…' plus triple-quoted, with {expr}
+ * interpolation) and `begin <lang> ... end <lang>` foreign blocks are handled
+ * by the external scanner in src/scanner.c.
  */
 
 const PREC = {
@@ -14,10 +15,13 @@ const PREC = {
   conditional: -2,
   pipeline: 1,
   sim: 2,
-  or: 3,
-  and: 4,
-  not: 5,
-  compare: 6,
+  iff: 2,
+  implies: 3,
+  or: 4,
+  and: 5,
+  not: 6,
+  compare: 7,
+  set: 8,
   plus: 10,
   times: 11,
   unary: 12,
@@ -116,6 +120,7 @@ module.exports = grammar({
       $.expect_statement,
       $.scope_statement,
       $.supervise_statement,
+      $.solve_statement,
       $.decorated_definition,
       $.function_definition,
       $.agent_definition,
@@ -275,7 +280,13 @@ module.exports = grammar({
 
     _left_hand_side: $ => choice($._target, $.target_list),
     target_list: $ => prec(-1, seq($._target, repeat1(seq(',', $._target)))),
-    _target: $ => choice($.identifier, $.attribute, $.subscript),
+    _target: $ => choice(
+      $.identifier,
+      alias('native', $.identifier),
+      alias('ported', $.identifier),
+      $.attribute,
+      $.subscript,
+    ),
 
     // --- compound statements ---
 
@@ -417,6 +428,8 @@ module.exports = grammar({
         $.restart_clause,
         $.fallback_clause,
         $.heal_clause,
+        $.enter_clause,
+        $.lane_clause,
         $._statement,
       )),
       $._dedent,
@@ -424,6 +437,7 @@ module.exports = grammar({
 
     restart_clause: $ => seq('restart', commaSep1($.keyword_argument), $._newline),
     fallback_clause: $ => seq('fallback', $.expression, $._newline),
+    enter_clause: $ => seq('enter', field('name', $.identifier), $._newline),
 
     heal_clause: $ => seq(
       'heal',
@@ -439,6 +453,36 @@ module.exports = grammar({
       'rollout',
       $.identifier,
       repeat1(seq('->', $.identifier)),
+      $._newline,
+    ),
+
+    // Neurosymbolic constraint solving (§5.51): `solve:` / `solve all:` with
+    // `var <name> in <domain>` and `constraint <expr>` lines.
+    solve_statement: $ => seq(
+      'solve',
+      optional(field('mode', 'all')),
+      ':',
+      $._newline,
+      $._indent,
+      repeat1(choice(
+        $.var_clause,
+        $.constraint_clause,
+        $._statement,
+      )),
+      $._dedent,
+    ),
+
+    var_clause: $ => seq(
+      'var',
+      field('name', $.identifier),
+      'in',
+      field('domain', $.expression),
+      $._newline,
+    ),
+
+    constraint_clause: $ => seq(
+      'constraint',
+      field('condition', $.expression),
       $._newline,
     ),
 
@@ -1356,7 +1400,7 @@ module.exports = grammar({
       // Unicode math operators (§5.28); codepoints match grammar/math.ebnf.
       '¬', '²', '×', 'Δ', 'Π', 'Σ', '⇒', '⇔', '∀', '∂', '∃', '∇', '∈', '∉',
       '∘', '√', '∞', '∧', '∨', '∩', '∪', '∫', '∮', '≠', '≤', '≥', '⊂', '⊆',
-      '⊕', '⊗', '⊙', '⋂', '⋃', '⟨', '⟩', '‖', '→',
+      '⊕', '⊗', '⊙', '⊇', '∖', '△', '⋂', '⋃', '⟨', '⟩', '‖', '→',
     ),
 
     // --- validate ---
@@ -1400,6 +1444,7 @@ module.exports = grammar({
       $.xor_operator,
       $.bitnot_operator,
       $.boolean_operator,
+      $.finite_set_operator,
       $.not_operator,
       $.comparison_operator,
       $.binary_operator,
@@ -1477,16 +1522,24 @@ module.exports = grammar({
     )),
 
     boolean_operator: $ => choice(
-      prec.left(PREC.or, seq($.expression, 'or', $.expression)),
-      prec.left(PREC.and, seq($.expression, 'and', $.expression)),
+      prec.left(PREC.iff, seq($.expression, '⇔', $.expression)),
+      prec.right(PREC.implies, seq($.expression, '⇒', $.expression)),
+      prec.left(PREC.or, seq($.expression, choice('or', '∨', '⊕'), $.expression)),
+      prec.left(PREC.and, seq($.expression, choice('and', '∧'), $.expression)),
     ),
 
-    not_operator: $ => prec(PREC.not, seq('not', $.expression)),
+    not_operator: $ => prec(PREC.not, seq(choice('not', '¬'), $.expression)),
+
+    finite_set_operator: $ => prec.left(PREC.set, seq(
+      $.expression,
+      field('operator', choice('∪', '∩', '∖', '△')),
+      $.expression,
+    )),
 
     comparison_operator: $ => prec.left(PREC.compare, seq(
       $.expression,
       repeat1(seq(
-        field('operator', choice('<', '<=', '==', '!=', '>=', '>', 'in', seq('not', 'in'), 'is', seq('is', 'not'))),
+        field('operator', choice('<', '<=', '==', '!=', '>=', '>', 'in', '∈', '∉', '⊆', '⊂', '⊇', seq('not', 'in'), 'is', seq('is', 'not'))),
         $.expression,
       )),
     )),
@@ -1543,6 +1596,10 @@ module.exports = grammar({
       $.try_expression,
       $.list,
       $.list_comprehension,
+      $.dictionary,
+      $.dictionary_comprehension,
+      $.set,
+      $.set_comprehension,
       $.tuple,
       $.parenthesized_expression,
     ),
@@ -1641,6 +1698,40 @@ module.exports = grammar({
       ']',
     ),
 
+    dictionary: $ => seq(
+      '{',
+      commaSep(seq(
+        field('key', $.expression),
+        ':',
+        field('value', $.expression),
+      )),
+      optional(','),
+      '}',
+    ),
+
+    dictionary_comprehension: $ => seq(
+      '{',
+      field('key', $.expression),
+      ':',
+      field('value', $.expression),
+      repeat1($.for_in_clause),
+      '}',
+    ),
+
+    set: $ => seq(
+      '{',
+      commaSep1(choice($.expression, $.spread_element)),
+      optional(','),
+      '}',
+    ),
+
+    set_comprehension: $ => seq(
+      '{',
+      field('body', $.expression),
+      repeat1($.for_in_clause),
+      '}',
+    ),
+
     tuple: $ => seq(
       '(',
       optional(seq(
@@ -1664,7 +1755,18 @@ module.exports = grammar({
       $.string_end,
     ),
 
-    interpolation: $ => seq('{', field('expression', $.expression), '}'),
+    interpolation: $ => seq(
+      '{',
+      field('expression', $.expression),
+      optional(field('format', $.format_specifier)),
+      '}',
+    ),
+
+    // `{x:>8.2f}` — the `:` and everything up to the closing `}` is an opaque
+    // format spec (the real lexer splits on the first top-level `:`). Only
+    // valid after the interpolation expression has reduced, so it never
+    // competes with dictionary/lambda/slice colons.
+    format_specifier: _ => token(seq(':', /[^{}\n]*/)),
 
     // ------------------------------------------------------------------
     // Types & names

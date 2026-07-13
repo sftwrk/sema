@@ -17,9 +17,11 @@ and_expr        = not_expr { ("∧" | "and") not_expr } ;
 not_expr        = ("¬" | "not") not_expr | cmp_expr ;
 cmp_expr        = range_expr [ cmp_op range_expr ] ;
 cmp_op          = "=" | "==" | "≠" | "!=" | "<" | "≤" | "<=" | ">" | "≥" | ">="
-                | "∈" | "in" | "∉" | "⊆" | "⊂" ;
+                | "∈" | "in" | "∉" | "⊆" | "⊂" | "⊇" ;
 range_expr      = set_expr [ ".." set_expr ] ;
-set_expr        = add_expr { ("∪" | "union" | "∩" | "intersect" | "setminus") add_expr } ;
+set_expr        = add_expr { ("∪" | "union" | "∩" | "intersect" | "intersection"
+                            | "∖" | "setminus" | "set_difference"
+                            | "△" | "symmetric_difference") add_expr } ;
 add_expr        = mul_expr { ("+" | "-") mul_expr } ;
 mul_expr        = unary_expr { ("*" | "/" | "//" | "%" | "⊙" | "⊗" | "×" | "∘") unary_expr } ;
 unary_expr      = "-" unary_expr | "√" unary_expr | pow_expr ;

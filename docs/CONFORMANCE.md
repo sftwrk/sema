@@ -76,3 +76,72 @@ headings do not have a stable one-to-one relationship with semantic features.
 The validator guarantees internal completeness and live evidence, while review
 must still add a catalog row when the normative specification introduces a new
 construct, operator family, or scientific production domain.
+
+## Advertised release profile (v0.1)
+
+`impl/advertised-profile-v0.1.json` is the machine-readable, reviewable
+proposal for the v0.1 release boundary sanctioned by
+[PRODUCTION-READINESS.md](./PRODUCTION-READINESS.md): the per-row shipping bar
+applies to the rows the release advertises, while every documented construct
+outside the profile keeps its honest `partial`/`planned` ledger status instead
+of a silent claim. The artifact never changes a ledger status; it only names,
+by exact row id, which ledger rows the release advertises.
+
+- Language rows are advertised by `impl/conformance.json` row id
+  (`construct.*`, `operator.*`, `math.*`).
+- Scientific rows are advertised by resolved spelling-row id
+  (`<operation_id>#<spelling_index>`) and additionally pin the spelling text,
+  so a moved spelling index fails closed instead of silently advertising a
+  different spelling.
+- Every entry records the ledger status it was advertised at plus
+  `missing_evidence`: the evidence classes still blocking that row's shipping
+  flip. The validator recomputes both from the live ledgers and rejects any
+  drift, so a ledger change that touches an advertised row forces a
+  re-reviewed profile update.
+- The boundary is a proposal, not a decree: `metadata.status` is `proposed`
+  with `review_required` exactly `true`; flipping it to `approved` requires
+  naming at least one reviewer. Those are the only two states. An in-profile
+  `planned` row is an error; out-of-profile rows must still carry an honest
+  ledger status.
+
+From `sema/`:
+
+```sh
+python3 scripts/validate_advertised_profile.py
+python3 scripts/test_validate_advertised_profile.py
+```
+
+The validator fails closed on: duplicate JSON keys, unknown or missing fields,
+unknown row ids or evidence classes, unsorted or duplicate entries, an
+in-profile `planned` row, status/spelling/missing-evidence drift against the
+ledgers, a broken ledger binding, invalid metadata, and any error from either
+ledger's own fail-closed validator (both are re-validated on every run).
+
+On success it prints a deterministic summary: in-profile counts by status for
+both ledgers, `language-gaps`/`scientific-gaps` histograms (how many
+in-profile rows lack each evidence class), and one `remaining-to-ship` line.
+The computation is exact:
+
+- a language row's missing classes are the coverage layers (lexer, parser,
+  ast, runtime, checker, grammar, tree_sitter, textmate, lsp, tests,
+  evidence) whose resolved state (coverage profile plus overrides) is neither
+  `implemented` nor `not_applicable`;
+- a scientific row's missing classes mirror the scientific ledger's shipping
+  bar over (runtime, vm, checker, docs, lsp, tests, oracle, comparator,
+  benchmark, platform): every class needs at least one evidence anchor bound
+  exclusively to the row's operation; the six implementation layers must be
+  `implemented`; the referenced oracle/comparator/benchmark/platform registry
+  cells must be `implemented`; and the platform matrix must verify every
+  required platform;
+- a row is blocked while its ledger status is not `implemented` or any class
+  gap remains; `remaining-to-ship` totals blocked rows and class gaps across
+  both ledgers.
+
+Driving `remaining-to-ship` to zero is necessary but not sufficient: flipping
+a row to `shipping` still runs the ledgers' own shipping validation,
+including exact `sema.scientific-machine-evidence/v2` artifacts for
+scientific rows. `scripts/validate_advertised_profile.py --propose
+--proposer <name> --date <iso-date> --out <path>` regenerates a fresh
+conservative proposal (every ledger-green `implemented`/`partial` row, every
+`planned` row excluded) when the boundary must be re-drawn; the regenerated
+file is still a `proposed` artifact that review must accept.

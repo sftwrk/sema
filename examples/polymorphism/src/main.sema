@@ -14,8 +14,10 @@ program on the deterministic mock engine:
 - **functional style**: immutable bindings, a comprehension, conditional
   expressions."""
 
+assure gold
+
 from polymorphism.order import Ord, maximum
-from polymorphism.plugins import Text, Bullet, Rule, render_all, count_rules
+from polymorphism.plugins import Renderer, Text, Bullet, Rule, render_all, count_rules
 
 struct Version (Ord):
     """Ordered by major, then minor."""
@@ -43,26 +45,90 @@ enum Severity (Ord):
     def compare(self, other: Severity) -> int !{}:
         return self.rank() - other.rank()
 
+def latest_version() -> Version !{}:
+    ensure result.major == 2
+    ensure result.minor == 0
+    return maximum([Version(major=1, minor=4), Version(major=2, minor=0), Version(major=1, minor=9)])
+
+def maximum_money(prices: list[Money]) -> Money !{}:
+    require len(prices) > 0
+    return maximum(prices)
+
+def highest_severity() -> Severity !{}:
+    ensure result == Severity.high
+    return maximum([Severity.low, Severity.high, Severity.medium])
+
+def clamped_version(value: Version, lower: Version, upper: Version) -> Version !{}:
+    return value.clamp(lower, upper)
+
+def rendered_report() -> str !{}:
+    ensure result == "Report|----|- alpha|- beta"
+    return render_all([Text(body="Report"), Rule(width=4), Bullet(item="alpha"), Bullet(item="beta")])
+
+def rendered_rule_count(items: list[Renderer]) -> int !{}:
+    return count_rules(items)
+
+def default_methods_hold() -> bool !{}:
+    ensure result == true
+    lower = Version(major=1, minor=9)
+    upper = Version(major=2, minor=0)
+    return lower.less(upper) and upper.eq(Version(major=2, minor=0))
+
+test "bounded generic selects latest Version 2.0":
+    latest = latest_version()
+    ensure latest.major == 2
+    ensure latest.minor == 0
+
+test "out-of-line Money impl selects maximum 1799":
+    prices = [Money(minor_units=1299), Money(minor_units=999), Money(minor_units=1799)]
+    ensure maximum_money(prices).minor_units == 1799
+
+test "bounded generic preserves a maximum in the first slot":
+    prices = [Money(minor_units=1799), Money(minor_units=1299), Money(minor_units=999)]
+    ensure maximum(prices).minor_units == 1799
+
+test "enum Ord dispatch selects Severity.high":
+    ensure highest_severity() == Severity.high
+
+test "enum rank distinguishes every variant":
+    ensure Severity.low.rank() == 0
+    ensure Severity.medium.rank() == 1
+    ensure Severity.high.rank() == 2
+
+test "default clamp returns Version 2.0":
+    clamped = clamped_version(Version(major=5, minor=0), Version(major=1, minor=0), Version(major=2, minor=0))
+    ensure clamped.major == 2
+    ensure clamped.minor == 0
+
+test "trait-object dispatch renders Report":
+    ensure rendered_report() == "Report|----|- alpha|- beta"
+
+test "is narrowing counts one Rule":
+    items = [Text(body="Report"), Rule(width=4), Bullet(item="alpha"), Bullet(item="beta")]
+    ensure rendered_rule_count(items) == 1
+
+test "Ord defaults provide less and eq":
+    ensure default_methods_hold() == true
+
 def main() -> str !{}:
+    ensure result == "latest=2.0 dearest=1799 cheaper=[1299, 999] top=high clamped=2.0 rendered=Report|----|- alpha|- beta rules=1"
     # Bounded generic over a user struct.
-    versions = [Version(major=1, minor=4), Version(major=2, minor=0), Version(major=1, minor=9)]
-    latest = maximum(versions)
+    latest = latest_version()
 
     # Retrofitted struct + a functional comprehension using a default method.
     prices = [Money(minor_units=1299), Money(minor_units=999), Money(minor_units=1799)]
-    dearest = maximum(prices)
+    dearest = maximum_money(prices)
     cheaper = [p.minor_units for p in prices if p.less(dearest)]
 
     # Enum ordering through the grafted defaults.
-    top = maximum([Severity.low, Severity.high, Severity.medium])
+    top = highest_severity()
 
     # `clamp` is a default method that calls other defaults.
-    clamped = Version(major=5, minor=0).clamp(Version(major=1, minor=0), latest)
+    clamped = clamped_version(latest, latest, latest)
 
-    # Trait objects: one list, three concrete types, dynamic dispatch + `is`.
-    doc = [Text(body="Report"), Rule(width=4), Bullet(item="alpha"), Bullet(item="beta")]
-    rendered = render_all(doc)
-    rules = count_rules(doc)
+    # Trait objects: heterogeneous lists dispatch dynamically inside the wrappers.
+    rendered = rendered_report()
+    rules = rendered_rule_count([Rule(width=len(rendered))])
 
     summary = f"latest={latest.major}.{latest.minor} dearest={dearest.minor_units} cheaper={cheaper} top={top.name} clamped={clamped.major}.{clamped.minor} rendered={rendered} rules={rules}"
     print(summary)

@@ -36,6 +36,18 @@ fn decorator_with_arguments() {
 }
 
 #[test]
+fn decorator_keyword_arguments_fail_loudly() {
+    let error = run(
+        "def prefix(fn, args, tag: str) -> any !{}:\n    return tag + call(fn, args)\n\n@prefix(tag=\"LOG\")\ndef status() -> str !{}:\n    return \"ok\"\n\ndef main() -> str !{}:\n    return status()\n",
+    )
+    .unwrap_err();
+    assert!(
+        error.contains("does not support keyword arguments"),
+        "{error}"
+    );
+}
+
+#[test]
 fn stacked_decorators_nest_bottom_up() {
     let out = run(
         "def shout(fn, args) -> any !{}:\n    return \"<<\" + call(fn, args) + \">>\"\ndef prefix(fn, args, t: str) -> any !{}:\n    return t + \":\" + call(fn, args)\n\n@shout\n@prefix(\"A\")\ndef f() -> str !{}:\n    return \"core\"\n\ndef main() -> str !{}:\n    return f()\n",
@@ -51,6 +63,51 @@ fn decorator_can_short_circuit() {
     )
     .unwrap();
     assert_eq!(out, "got hi");
+}
+
+#[test]
+fn short_circuiting_decorator_cannot_bypass_function_contracts() {
+    let out = run(
+        "def ShortCircuit(fn, args) -> any !{}:\n    return 0\n\n@ShortCircuit\ndef identity(value: int) -> int !{}:\n    require value > 0\n    ensure result == value\n    check result == value\n    return value\n\ndef main() -> str !{}:\n    expect first = identity(-1):\n        return \"require bypassed\"\n    except ContractViolation as e:\n        expect second = identity(2):\n            return \"ensure bypassed\"\n        except ContractViolation as e:\n            return \"enforced\"\n",
+    )
+    .unwrap();
+    assert_eq!(out, "enforced");
+}
+
+#[test]
+fn stacked_short_circuiting_method_cannot_bypass_contracts() {
+    let out = run(
+        "def PassThrough(fn, args) -> any !{}:\n    return call(fn, args)\n\ndef ShortCircuit(fn, args) -> any !{}:\n    return 0\n\nstruct Box:\n    value: int\n    @ShortCircuit\n    @PassThrough\n    def identity(self, input: int) -> int !{}:\n        require input > 0\n        ensure result == self.value + input\n        check result == self.value + input\n        return self.value + input\n\ndef main() -> str !{}:\n    box = Box(value=5)\n    expect first = box.identity(-1):\n        return \"require bypassed\"\n    except ContractViolation as e:\n        expect second = box.identity(2):\n            return \"ensure bypassed\"\n        except ContractViolation as e:\n            return \"enforced\"\n",
+    )
+    .unwrap();
+    assert_eq!(out, "enforced");
+}
+
+#[test]
+fn short_circuiting_decorator_executes_public_check() {
+    let error = run(
+        "def ShortCircuit(fn, args) -> any !{}:\n    return 0\n\n@ShortCircuit\ndef checked() -> int !{}:\n    ensure result == 0\n    check 1 / 0 == 0\n    return 1\n\ndef main() -> int !{}:\n    return checked()\n",
+    )
+    .unwrap_err();
+    assert!(error.contains("division by zero"), "{error}");
+}
+
+#[test]
+fn decorator_execution_does_not_suppress_unrelated_contracts() {
+    let error = run(
+        "def fail() -> int !{}:\n    ensure false\n    return 1\n\ndef ShortCircuit(fn, args) -> any !{}:\n    return fail()\n\n@ShortCircuit\ndef wrapped() -> int !{}:\n    ensure result == 1\n    return 1\n\ndef main() -> int !{}:\n    return wrapped()\n",
+    )
+    .unwrap_err();
+    assert!(error.contains("ensure failed in fail()"), "{error}");
+}
+
+#[test]
+fn decorated_generic_uses_ordinary_runtime_annotation_coercion() {
+    let out = run(
+        "def Replace(fn, args) -> any !{}:\n    return args[0]\n\n@Replace\ndef identity[T](value: T) -> T !{}:\n    ensure result == value\n    return value\n\ndef main() -> str !{}:\n    return identity(\"ok\")\n",
+    )
+    .unwrap();
+    assert_eq!(out, "ok");
 }
 
 #[test]

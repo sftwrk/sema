@@ -112,6 +112,7 @@ impl Interp {
         source: &str,
         reason: &str,
     ) -> Result<String, String> {
+        let run_id = self.journal.run_id()?.to_string();
         validate_module_identifier(module)?;
         if !self.module_envs.contains_key(module) {
             return Err(format!("no live module '{module}'"));
@@ -160,7 +161,6 @@ impl Interp {
         let source_path = dir.join(format!("{id}.sema"));
         create_patch_source(&source_path, &dir, source.as_bytes())?;
 
-        let run_id = self.journal.run_id().to_string();
         validate_run_identifier(&run_id)?;
         let record = patch_record_value(
             state.next_seq,
@@ -258,6 +258,7 @@ impl Interp {
 
     /// Append a verified revert marker. Errors are surfaced by `code.revert()`.
     pub(crate) fn revert_patches(&mut self) -> Result<i64, String> {
+        let run_id = self.journal.run_id()?.to_string();
         let Some(dir) = self.existing_patches_dir()? else {
             return Ok(0);
         };
@@ -266,7 +267,6 @@ impl Interp {
         if count == 0 {
             return Ok(0);
         }
-        let run_id = self.journal.run_id().to_string();
         validate_run_identifier(&run_id)?;
         let record = revert_record_value(
             verified.state.next_seq,

@@ -24,9 +24,37 @@ def run_supervised_order(order: WorkOrder, pick: Pose, place: Pose) -> CellRunSu
             require monitors.conforming_after_burnin
             rollout shadow -> canary -> full
         execute_order(order, pick, place)
-        return CellRunSummary(order_id=order.id, completed=true, faulted=false, recovery_ticket=None)
+        return completed_summary(order.id)
 
 def handle_fault(order: WorkOrder, fault: FaultEvent, frames: list[TelemetryFrame]) -> CellRunSummary !{ffi.call, model.invoke, model.embed, fs.write}:
     safe_stop()
     ticket = draft_recovery_ticket(fault, frames)
-    return CellRunSummary(order_id=order.id, completed=false, faulted=true, recovery_ticket=Some(ticket))
+    return fault_summary(order.id, ticket)
+
+def completed_summary(order_id: str) -> CellRunSummary !{}:
+    return CellRunSummary(order_id=order_id, completed=true, faulted=false, recovery_ticket=None)
+
+def fault_summary(order_id: str, ticket: RecoveryPlan) -> CellRunSummary !{}:
+    return CellRunSummary(order_id=order_id, completed=false, faulted=true, recovery_ticket=ticket)
+
+test "supervision summaries distinguish completion from operator recovery":
+    ticket = RecoveryPlan(summary="inspect gripper", safe_steps=["safe stop", "inspect"], requires_operator=true, affected_order_id="order-9")
+    completed = completed_summary("order-8")
+    faulted = fault_summary("order-9", ticket)
+    ensure completed.order_id == "order-8"
+    ensure completed.completed
+    ensure not completed.faulted
+    match completed.recovery_ticket:
+        case Some(_):
+            ensure false
+        case None:
+            ensure true
+    ensure faulted.order_id == "order-9"
+    ensure not faulted.completed
+    ensure faulted.faulted
+    match faulted.recovery_ticket:
+        case Some(recovery):
+            ensure recovery.summary == "inspect gripper"
+            ensure recovery.affected_order_id == "order-9"
+        case None:
+            ensure false

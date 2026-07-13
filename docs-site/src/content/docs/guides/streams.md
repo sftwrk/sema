@@ -103,8 +103,9 @@ log.info("streamed", chunks=len(streamed))
 window's transcript live and returning the segment list — so a long recording
 transcribes progressively. `generate(prompt, max_tokens)` is the non-streaming
 form. The real GGUF backend streams true model tokens on-device; with no model
-configured a deterministic mock streams word-by-word so the behavior stays
-testable. The [`ai-console`](/reference/examples-api/ai-console/) example
+configured streaming fails typed (`ModelUnavailable`); under the opt-in
+deterministic engine a word-by-word deterministic stream keeps tests hermetic.
+The [`ai-console`](/reference/examples-api/ai-console/) example
 exercises `generate_stream` alongside batched generation.
 
 :::note
@@ -143,8 +144,8 @@ holding only a line plus the current window plus the digest. Measured: an 11 MB 
 2.8-million-token book folds to a 127-token digest at 3.4 MB peak RSS.
 
 The compaction is driven by the *configured engine* — a real model summarizes
-semantically; the deterministic mock gives a reproducible proxy so tests are
-stable. It is model-agnostic: the same code works whether the engine is a 360M
+semantically; the opt-in deterministic engine gives a reproducible proxy so
+tests are stable. It is model-agnostic: the same code works whether the engine is a 360M
 local model or a frontier API, and `window` / `budget` adapt it to any context
 size. Set the defaults once in `sema.toml` (see
 [Packaging & Providers](/guides/packaging/)):

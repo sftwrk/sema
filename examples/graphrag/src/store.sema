@@ -94,3 +94,21 @@ def build_index(lines: list[str], dim: int, kdim: int, kn: int) -> GraphRAG !{}:
             i = i + 1
         adj.set(str(c.id), neigh)
     return GraphRAG(chunks=chunks, adj=adj, proj=proj, dim=dim, kdim=kdim)
+
+test "index construction, graph uniqueness, retrieval, and lexical search are bounded":
+    lines = ["graph retrieval uses neighbors", "rust provides memory safety", "cosine ranks normalized vectors"]
+    graph = build_index(lines, 16, 4, 1)
+    ensure len(graph.chunks) == 3
+    ensure len(graph.adj.get("0")) == 1
+    seen = dict([])
+    ids: list[int] = []
+    add_unique(seen, ids, 2)
+    add_unique(seen, ids, 2)
+    add_unique(seen, ids, 1)
+    ensure ids == [2, 1]
+    ensure graph.full_text_search("MEMORY") == [1]
+    ensure graph.full_text_search("missing") == []
+    answer = graph.query("graph retrieval", 2)
+    ensure len(answer.sources) == 2
+    ensure len(answer.scores) == 2
+    ensure answer.answer in lines

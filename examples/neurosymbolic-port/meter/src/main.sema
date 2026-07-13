@@ -36,3 +36,6 @@ def main() -> str !{model.invoke}:
         raised = 1
 
     return "calls=" + str(calls) + "\nprompt_tokens=" + str(prompt) + "\nbudget_raised=" + str(raised)
+
+test "ambient usage is attributed and budget overflow is typed":
+    ensure main() == "calls=2\nprompt_tokens=5\nbudget_raised=1"

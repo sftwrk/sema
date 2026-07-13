@@ -296,8 +296,8 @@ impl<'a> Lexer<'a> {
                 }
             }
             b'#' => self.skip_comment(),
-            b'"' => {
-                let s = self.lex_string(start)?;
+            b'"' | b'\'' => {
+                let s = self.lex_string(start, b, false)?;
                 self.push(Tok::Str(s), start);
             }
             b'0'..=b'9' => self.lex_number(start)?,
@@ -317,8 +317,10 @@ impl<'a> Lexer<'a> {
                     '∑' => Tok::Math('Σ'),
                     '∏' => Tok::Math('Π'),
                     '∀' | '∃' | 'Σ' | 'Π' | '∫' | '∮' | '⋃' | '⋂' | '∇' | '∂' | 'Δ' | '√' | '∈'
-                    | '∉' | '⊆' | '⊂' | '⊇' | '∪' | '∩' | '∧' | '∨' | '¬' | '⊕' | '⇒' | '⇔'
-                    | '⟨' | '⟩' | '‖' | '⊗' | '⊙' | '∘' | '×' | '∞' => Tok::Math(ch),
+                    | '∉' | '⊆' | '⊂' | '⊇' | '∪' | '∩' | '∖' | '△' | '∧' | '∨' | '¬' | '⊕'
+                    | '⇒' | '⇔' | '⟨' | '⟩' | '‖' | '⊗' | '⊙' | '∘' | '×' | '∞' => {
+                        Tok::Math(ch)
+                    }
                     _ => {
                         return Err(self.err(
                             format!("unexpected character '{ch}' outside a string"),
@@ -342,22 +344,39 @@ impl<'a> Lexer<'a> {
             }
         }
         let word = &self.src[start..self.pos];
-        // String-prefix forms: f"..." and sql"..." bind only when the quote
-        // is immediately adjacent.
-        if self.peek() == Some(b'"') {
+        // String-prefix forms bind only when the quote is immediately adjacent
+        // (either quote character): f/sql/re plus raw r and the rf/fr combos.
+        if let Some(quote @ (b'"' | b'\'')) = self.peek() {
             match word {
                 "f" => {
-                    let s = self.lex_string(start)?;
-                    self.push(Tok::FStr(s), start);
+                    let s = self.lex_string(start, quote, false)?;
+                    self.push(Tok::FStr(s, false), start);
+                    return Ok(());
+                }
+                // Raw f-string (Python `rf`/`fr`): backslashes stay literal;
+                // `{expr}` interpolation still applies and `{{`/`}}` spell
+                // literal braces.
+                "rf" | "fr" => {
+                    let s = self.lex_string(start, quote, true)?;
+                    self.push(Tok::FStr(s, true), start);
+                    return Ok(());
+                }
+                // Raw string (Python `r"..."`): no escape processing; a
+                // backslash before the delimiter keeps both characters.
+                "r" => {
+                    let s = self.lex_string(start, quote, true)?;
+                    self.push(Tok::Str(s), start);
                     return Ok(());
                 }
                 "sql" => {
-                    let s = self.lex_string(start)?;
+                    let s = self.lex_string(start, quote, false)?;
                     self.push(Tok::SqlStr(s), start);
                     return Ok(());
                 }
+                // Regex literals are raw (Python's `r"\d+"` habit built in):
+                // the pattern text reaches the regex engine untouched.
                 "re" => {
-                    let s = self.lex_string(start)?;
+                    let s = self.lex_string(start, quote, true)?;
                     self.push(Tok::ReStr(s), start);
                     return Ok(());
                 }
@@ -371,23 +390,36 @@ impl<'a> Lexer<'a> {
         Ok(())
     }
 
-    /// Lexes a double-quoted string body starting at the opening quote
-    /// (self.pos points at `"`). Resolves standard escapes; leaves `{`/`}`
-    /// untouched for f-string interpolation splitting in the parser.
-    /// Triple-quoted `"""..."""` bodies are raw and may span lines.
-    fn lex_string(&mut self, err_start: usize) -> Result<String, LexError> {
-        debug_assert_eq!(self.peek(), Some(b'"'));
-        if self.peek2() == Some(b'"') && self.peek3() == Some(b'"') {
-            return self.lex_triple_string(err_start);
+    /// Lexes a string body starting at the opening quote (`"` or `'`;
+    /// self.pos points at it). Non-raw bodies resolve escapes (see the match
+    /// below — a Python-oriented set; unknown escapes are loud errors, never
+    /// silently kept); raw bodies keep every byte, with a backslash escaping
+    /// only the delimiter for termination purposes (both characters kept,
+    /// Python's raw-string rule). `{`/`}` are left untouched for f-string
+    /// interpolation splitting in the parser. Triple-quoted bodies
+    /// (`"""…"""`/`'''…'''`) are raw and may span lines.
+    fn lex_string(&mut self, err_start: usize, quote: u8, raw: bool) -> Result<String, LexError> {
+        debug_assert_eq!(self.peek(), Some(quote));
+        if self.peek2() == Some(quote) && self.peek3() == Some(quote) {
+            return self.lex_triple_string(err_start, quote);
         }
         self.pos += 1;
         let mut out = String::new();
         loop {
             match self.bump() {
                 None => return Err(self.err("unterminated string literal", err_start)),
-                Some(b'"') => break,
+                Some(b) if b == quote => break,
                 Some(b'\n') => {
                     return Err(self.err("newline inside string literal", err_start));
+                }
+                Some(b'\\') if raw => {
+                    // Raw: the backslash is literal; it additionally keeps a
+                    // following delimiter from terminating the string.
+                    out.push('\\');
+                    if self.peek() == Some(quote) {
+                        out.push(quote as char);
+                        self.pos += 1;
+                    }
                 }
                 Some(b'\\') => match self.bump() {
                     Some(b'n') => out.push('\n'),
@@ -395,7 +427,24 @@ impl<'a> Lexer<'a> {
                     Some(b'r') => out.push('\r'),
                     Some(b'\\') => out.push('\\'),
                     Some(b'"') => out.push('"'),
+                    Some(b'\'') => out.push('\''),
                     Some(b'0') => out.push('\0'),
+                    Some(b'a') => out.push('\x07'),
+                    Some(b'b') => out.push('\x08'),
+                    Some(b'f') => out.push('\x0C'),
+                    Some(b'v') => out.push('\x0B'),
+                    Some(b'x') => out.push(self.hex_escape(2, err_start)?),
+                    Some(b'u') => out.push(self.hex_escape(4, err_start)?),
+                    Some(b'U') => out.push(self.hex_escape(8, err_start)?),
+                    // Escaped physical newline: line continuation — the
+                    // string keeps flowing on the next source line with
+                    // nothing inserted (Python's `\<newline>`).
+                    Some(b'\n') => {}
+                    Some(b'\r') => {
+                        if self.peek() == Some(b'\n') {
+                            self.pos += 1;
+                        }
+                    }
                     Some(b'{') => out.push_str("\\{"), // literal brace in f-strings
                     Some(b'}') => out.push_str("\\}"),
                     Some(c) => {
@@ -430,14 +479,43 @@ impl<'a> Lexer<'a> {
         Ok(out)
     }
 
-    /// Raw multi-line body between `"""` fences; no escape processing.
-    fn lex_triple_string(&mut self, err_start: usize) -> Result<String, LexError> {
+    /// `\xHH` / `\uXXXX` / `\UXXXXXXXX`: exactly `count` hex digits naming a
+    /// Unicode scalar value; anything else is a loud error.
+    fn hex_escape(&mut self, count: usize, err_start: usize) -> Result<char, LexError> {
+        let mut value: u32 = 0;
+        for _ in 0..count {
+            let digit = match self.bump() {
+                None => return Err(self.err("unterminated string literal", err_start)),
+                Some(b) => match (b as char).to_digit(16) {
+                    Some(d) if b.is_ascii_hexdigit() => d,
+                    _ => {
+                        return Err(self.err(
+                            format!(
+                                "escape sequence expects exactly {count} hex digits"
+                            ),
+                            err_start,
+                        ))
+                    }
+                },
+            };
+            value = value * 16 + digit;
+        }
+        char::from_u32(value).ok_or_else(|| {
+            self.err(
+                format!("escape sequence names invalid Unicode scalar U+{value:04X}"),
+                err_start,
+            )
+        })
+    }
+
+    /// Raw multi-line body between `"""`/`'''` fences; no escape processing.
+    fn lex_triple_string(&mut self, err_start: usize, quote: u8) -> Result<String, LexError> {
         self.pos += 3;
         let body_start = self.pos;
         loop {
             match self.peek() {
                 None => return Err(self.err("unterminated triple-quoted string", err_start)),
-                Some(b'"') if self.peek2() == Some(b'"') && self.peek3() == Some(b'"') => {
+                Some(b) if b == quote && self.peek2() == Some(quote) && self.peek3() == Some(quote) => {
                     let body = self.src[body_start..self.pos].to_string();
                     self.pos += 3;
                     return Ok(body);
@@ -448,6 +526,7 @@ impl<'a> Lexer<'a> {
             }
         }
     }
+
 
     fn lex_number(&mut self, start: usize) -> Result<(), LexError> {
         let mut is_float = false;
@@ -708,7 +787,7 @@ mod tests {
     #[test]
     fn fstring_prefix_binds_adjacent_only() {
         let toks = kinds("f\"hi {name}\"\n");
-        assert!(matches!(toks[0], Tok::FStr(_)));
+        assert!(matches!(toks[0], Tok::FStr(_, false)));
         let toks = kinds("f (1)\n");
         assert!(matches!(&toks[0], Tok::Ident(i) if i == "f"));
     }

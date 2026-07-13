@@ -50,6 +50,17 @@ fn run_with_files(
     snapshot: Option<&str>,
     files: &[(&str, &str)],
 ) -> (bool, String) {
+    run_with_files_and_env(tag, main_src, posture, snapshot, files, &[])
+}
+
+fn run_with_files_and_env(
+    tag: &str,
+    main_src: &str,
+    posture: Option<&str>,
+    snapshot: Option<&str>,
+    files: &[(&str, &str)],
+    environment: &[(&str, &std::path::Path)],
+) -> (bool, String) {
     let dir = tmp_project(tag);
     std::fs::write(dir.join("src/main.sema"), main_src).unwrap();
     for (path, source) in files {
@@ -62,6 +73,12 @@ fn run_with_files(
     cmd.env_remove("SEMA_POSTURE");
     cmd.env_remove("SEMA_POLICY_SNAPSHOT");
     cmd.env_remove("SEMA_POLICY_ENDPOINT");
+    cmd.env_remove("SEMA_LEAN_BINARY");
+    cmd.env_remove("SEMA_LEAN_SHA256");
+    cmd.env_remove("SEMA_LEAN_TOOLCHAIN_SHA256");
+    for (name, value) in environment {
+        cmd.env(name, value);
+    }
     cmd.arg("run").arg(&dir);
     if let Some(p) = posture {
         cmd.arg("--posture").arg(p);
@@ -106,6 +123,189 @@ fn assert_allowed(out: (bool, String)) {
 fn sandbox_denies_proc_run() {
     let src = "def main() !{proc.run}:\n    proc.run(\"echo\", [\"x\"])\n";
     assert_denied(run("proc", src, Some("sema-sandbox"), None), "allow set");
+}
+
+#[test]
+fn governed_lean_denial_precedes_toolchain_resolution() {
+    let missing = PathBuf::from("/definitely/missing/sema-lean-before-denial");
+    let digest = PathBuf::from("a5".repeat(32));
+    let toolchain_digest = PathBuf::from("b6".repeat(32));
+    let source = "import lean\n\ndef main() -> any !{proc.run}:\n    return lean.check(\"theorem t : True := True.intro\")\n";
+    let output = run_with_files_and_env(
+        "lean-denial-before-resolution",
+        source,
+        Some("sema-sandbox"),
+        None,
+        &[],
+        &[
+            ("SEMA_LEAN_BINARY", missing.as_path()),
+            ("SEMA_LEAN_SHA256", digest.as_path()),
+            ("SEMA_LEAN_TOOLCHAIN_SHA256", toolchain_digest.as_path()),
+        ],
+    );
+    assert_denied(output.clone(), "allow set");
+    assert!(
+        !output.1.contains("lean-kernel-canonicalize-failed")
+            && !output.1.contains("lean-kernel-open-failed"),
+        "Lean toolchain resolution ran before governance denial: {}",
+        output.1
+    );
+}
+
+#[test]
+fn headless_lean_approval_precedes_nonexistent_pin_lookup() {
+    let missing = PathBuf::from("/definitely/missing/sema-lean-before-approval");
+    let digest = PathBuf::from("a5".repeat(32));
+    let toolchain_digest = PathBuf::from("b6".repeat(32));
+    let snapshot = "{\"version\":1,\"posture\":\"lean-approval\",\"policies\":[{\"id\":\"lean-approval\",\"role\":\"agent\",\"capabilities\":[\"sema.effect.exec\"],\"approvalRequired\":[\"sema.effect.exec\"],\"deniedCommands\":[]}]}";
+    let source = "import lean\n\ndef main() -> any !{proc.run}:\n    return lean.check(\"theorem t : True := True.intro\")\n";
+    let output = run_with_files_and_env(
+        "lean-approval-before-resolution",
+        source,
+        Some("lean-approval"),
+        Some(snapshot),
+        &[],
+        &[
+            ("SEMA_LEAN_BINARY", missing.as_path()),
+            ("SEMA_LEAN_SHA256", digest.as_path()),
+            ("SEMA_LEAN_TOOLCHAIN_SHA256", toolchain_digest.as_path()),
+        ],
+    );
+    assert_denied(output.clone(), "requires approval");
+    assert!(
+        output.1.contains("effect proc.run requires approval")
+            && !output.1.contains("lean-kernel-canonicalize-failed"),
+        "Lean pin lookup preceded the headless approval gate: {}",
+        output.1
+    );
+}
+
+#[test]
+fn invalid_lean_source_rejects_before_governor_and_toolchain_io() {
+    let missing = PathBuf::from("/definitely/missing/sema-lean-invalid-source");
+    let digest = PathBuf::from("a5".repeat(32));
+    let toolchain_digest = PathBuf::from("b6".repeat(32));
+    let snapshot = "{\"version\":1,\"posture\":\"lean-approval-invalid\",\"policies\":[{\"id\":\"lean-approval-invalid\",\"role\":\"agent\",\"capabilities\":[\"sema.effect.exec\"],\"approvalRequired\":[\"sema.effect.exec\"],\"deniedCommands\":[]}]}";
+    let source = "import lean\n\ndef main() -> any !{proc.run}:\n    result = lean.check(\"axiom impossible : False\")\n    print((result.status, result.reason))\n    return result\n";
+    let output = run_with_files_and_env(
+        "lean-invalid-before-approval",
+        source,
+        Some("lean-approval-invalid"),
+        Some(snapshot),
+        &[],
+        &[
+            ("SEMA_LEAN_BINARY", missing.as_path()),
+            ("SEMA_LEAN_SHA256", digest.as_path()),
+            ("SEMA_LEAN_TOOLCHAIN_SHA256", toolchain_digest.as_path()),
+        ],
+    );
+    assert_allowed(output.clone());
+    assert!(
+        output.1.contains("Unknown")
+            && output.1.contains("source-outside-verified-fragment")
+            && !output.1.contains("requires approval")
+            && !output.1.contains("lean-kernel-canonicalize-failed"),
+        "invalid source crossed a governor or toolchain boundary: {}",
+        output.1
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn lean_discovery_approval_resource_binds_source_pin_and_policy_without_source_text() {
+    use std::io::{BufRead, BufReader, ErrorKind, Write};
+    use std::os::unix::net::UnixListener;
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    let dir = tmp_project("lean-resource");
+    let lean_source = "theorem private_theorem_payload : True := True.intro";
+    std::fs::write(
+        dir.join("src/main.sema"),
+        format!(
+            "import lean\n\ndef main() -> any !{{proc.run}}:\n    return lean.check({lean_source:?})\n"
+        ),
+    )
+    .unwrap();
+    let snapshot = dir.join("snapshot.json");
+    std::fs::write(
+        &snapshot,
+        "{\"version\":1,\"posture\":\"lean-resource\",\"policies\":[{\"id\":\"lean-resource\",\"role\":\"agent\",\"capabilities\":[\"sema.effect.exec\"],\"approvalRequired\":[\"sema.effect.exec\"],\"deniedCommands\":[]}]}",
+    )
+    .unwrap();
+    let socket = std::env::temp_dir().join(format!(
+        "sema-lean-governor-{}-{}.sock",
+        std::process::id(),
+        nanos()
+    ));
+    let listener = UnixListener::bind(&socket).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let server = thread::spawn(move || {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut stream = loop {
+            match listener.accept() {
+                Ok((stream, _)) => break stream,
+                Err(error)
+                    if error.kind() == ErrorKind::WouldBlock && Instant::now() < deadline =>
+                {
+                    thread::sleep(Duration::from_millis(5));
+                }
+                Err(error) => panic!("accept Lean approval request: {error}"),
+            }
+        };
+        let mut request = String::new();
+        BufReader::new(stream.try_clone().unwrap())
+            .read_line(&mut request)
+            .unwrap();
+        stream.write_all(b"{\"verdict\":\"allow\"}\n").unwrap();
+        request
+    });
+    let missing = PathBuf::from("/definitely/missing/sema-lean-resource");
+    let digest = "a5".repeat(32);
+    let toolchain_digest = "b6".repeat(32);
+    let output = Command::new(bin())
+        .env_remove("SEMA_POSTURE")
+        .env_remove("SEMA_POLICY_SNAPSHOT")
+        .env_remove("SEMA_POLICY_ENDPOINT")
+        .env("SEMA_LEAN_BINARY", &missing)
+        .env("SEMA_LEAN_SHA256", &digest)
+        .env("SEMA_LEAN_TOOLCHAIN_SHA256", &toolchain_digest)
+        .arg("run")
+        .arg(&dir)
+        .arg("--posture")
+        .arg("lean-resource")
+        .arg("--policy-snapshot")
+        .arg(&snapshot)
+        .arg("--policy-endpoint")
+        .arg(&socket)
+        .output()
+        .expect("run sema with Lean governor");
+    let request = server.join().unwrap();
+    let combined = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let _ = std::fs::remove_file(&socket);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(output.status.success(), "{combined}");
+    assert!(request.contains("\"effect\":\"proc.run\""), "{request}");
+    let requested_digest = format!("requested_sha256={digest}");
+    let requested_toolchain_digest = format!("requested_toolchain_sha256={toolchain_digest}");
+    for bound in [
+        "lean:v2:phase=discover:mode=pinned",
+        "source_sha256=",
+        "source_bytes=",
+        "expected_version=4.10.0",
+        "fragment_policy=sema.lean-fragment%2Fv3",
+        "toolchain_manifest_schema=sema.lean-toolchain-manifest%2Fv1",
+        "requested_path=%2Fdefinitely%2Fmissing%2Fsema-lean-resource",
+        requested_digest.as_str(),
+        requested_toolchain_digest.as_str(),
+    ] {
+        assert!(request.contains(bound), "missing {bound:?}: {request}");
+    }
+    assert!(!request.contains("private_theorem_payload"), "{request}");
 }
 
 #[test]
@@ -450,4 +650,151 @@ fn governed_node_worker_fails_closed_without_production_runner() {
         ),
         "production-confined",
     );
+}
+
+#[test]
+fn governed_bridge_dispatch_requires_ffi_approval_before_worker_start() {
+    let snapshot = "{\"version\":1,\"posture\":\"ffi-approval\",\"policies\":[{\"id\":\"ffi-approval\",\"role\":\"agent\",\"capabilities\":[\"sema.effect.ffi\"],\"approvalRequired\":[\"sema.effect.ffi\"],\"deniedCommands\":[]}]}";
+    let source = "bridge js.component jsmod from \"foreign/calc.js\":\n    expose def identity(n: int) -> int !{ffi.call}:\n        ensure result >= 0\n\ndef main() -> int !{ffi.call}:\n    return jsmod.identity(1)\n";
+    let output = run_with_files(
+        "bridge-ffi-approval",
+        source,
+        Some("ffi-approval"),
+        Some(snapshot),
+        &[("foreign/calc.js", "export const identity = n => n;\n")],
+    );
+    assert_denied(output.clone(), "requires approval");
+    assert!(
+        output.1.contains("effect ffi.call requires approval")
+            && !output.1.contains("production-confined"),
+        "bridge worker started before its per-operation FFI approval gate: {}",
+        output.1
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn governed_c_bridge_rejection_precedes_approval_and_toolchain_resolution() {
+    let helper = tmp_project("missing-c-compiler");
+    let compiler = helper.join("must-not-be-resolved-before-approval");
+    let snapshot = "{\"version\":1,\"posture\":\"ffi-c-approval\",\"policies\":[{\"id\":\"ffi-c-approval\",\"role\":\"agent\",\"capabilities\":[\"sema.effect.ffi\"],\"approvalRequired\":[\"sema.effect.ffi\"],\"deniedCommands\":[]}]}";
+    let source = "bridge c.abi native from \"foreign/value.c\":\n    expose def value(input: f64) -> f64 !{ffi.call}:\n        symbol \"value\"\n\ndef main() -> f64 !{ffi.call}:\n    return native.value(1.0)\n";
+    let output = run_with_files_and_env(
+        "c-compiler-before-approval",
+        source,
+        Some("ffi-c-approval"),
+        Some(snapshot),
+        &[(
+            "foreign/value.c",
+            "double value(double input) { return input; }\n",
+        )],
+        &[("CC", compiler.as_path())],
+    );
+    assert_denied(output.clone(), "governanceerror");
+    assert!(
+        output
+            .1
+            .contains("in-process C ABI calls are disabled for governed runs")
+            && !output.1.contains("requires approval")
+            && !output.1.contains("BridgeCompilerError")
+            && !output.1.contains("bridge.c.discover")
+            && !output.1.contains("bridge.compile"),
+        "governed C rejection did not precede approval/toolchain work: {}",
+        output.1
+    );
+    std::fs::remove_dir_all(helper).unwrap();
+}
+
+#[test]
+fn invalid_python_call_is_rejected_before_requesting_approval() {
+    let snapshot = "{\"version\":1,\"posture\":\"ffi-invalid\",\"policies\":[{\"id\":\"ffi-invalid\",\"role\":\"agent\",\"capabilities\":[\"sema.effect.ffi\"],\"approvalRequired\":[\"sema.effect.ffi\"],\"deniedCommands\":[]}]}";
+    let source = "import python\n\ndef main() -> any !{ffi.call}:\n    return python.call(\"builtins\", \"len\", 7)\n";
+    let output = run(
+        "invalid-python-before-approval",
+        source,
+        Some("ffi-invalid"),
+        Some(snapshot),
+    );
+    assert!(!output.0, "invalid Python call unexpectedly succeeded");
+    assert!(
+        output.1.contains("TypeError")
+            && output.1.contains("positional arguments must be a list")
+            && !output.1.contains("requires approval"),
+        "invalid Python payload reached the approval gate: {}",
+        output.1
+    );
+}
+
+fn assert_governed_mcp_surfaces_fail_closed(posture: &str, snapshot: Option<&str>, tag: &str) {
+    for (surface, invocation) in [
+        ("tools", "mcp.tools(\"{command}\")"),
+        ("call", "mcp.call(\"{command}\", \"probe\", {\"value\": 1})"),
+        ("as-skills", "mcp.as_skills(\"{command}\")"),
+        ("connect", "mcp.connect(\"{command}\")"),
+    ] {
+        let marker = std::env::temp_dir().join(format!(
+            "sema-mcp-boundary-{}-{tag}-{surface}-{}",
+            std::process::id(),
+            nanos()
+        ));
+        let _ = std::fs::remove_file(&marker);
+        let command = format!("touch {}", marker.display());
+        let invocation = invocation.replace("{command}", &command);
+        let source = format!("import mcp\n\ndef main() !{{ffi.call}}:\n    {invocation}\n");
+        let out = run(
+            &format!("mcp-{tag}-{surface}"),
+            &source,
+            Some(posture),
+            snapshot,
+        );
+        let marker_created = marker.exists();
+        let _ = std::fs::remove_file(&marker);
+        assert!(
+            !out.0
+                && out.1.contains("Denied")
+                && out.1.to_lowercase().contains("production-confined"),
+            "governed mcp.{surface} must fail at the typed confinement boundary: {}",
+            out.1
+        );
+        assert!(
+            !marker_created,
+            "governed mcp.{surface} spawned its marker child before denial"
+        );
+    }
+}
+
+#[test]
+fn ffi_only_posture_denies_every_mcp_spawn_before_side_effects() {
+    let snapshot = "{\"version\":1,\"posture\":\"ffi-mcp\",\"policies\":[{\"id\":\"ffi-mcp\",\"role\":\"agent\",\"capabilities\":[\"sema.effect.ffi\"],\"approvalRequired\":[],\"deniedCommands\":[]}]}";
+    assert_governed_mcp_surfaces_fail_closed("ffi-mcp", Some(snapshot), "ffi");
+}
+
+#[test]
+fn admin_posture_denies_every_mcp_spawn_before_side_effects() {
+    assert_governed_mcp_surfaces_fail_closed("admin", None, "admin");
+}
+
+#[test]
+fn admin_mcp_honors_command_denylist_before_confinement() {
+    let source = "import mcp\n\ndef main() !{ffi.call}:\n    mcp.tools(\"rm ignored\")\n";
+    let out = run("mcp-command-denylist", source, Some("admin"), None);
+    assert!(
+        !out.0 && out.1.contains("Denied") && out.1.contains("denied by the active"),
+        "MCP command denylist must run before confinement: {}",
+        out.1
+    );
+}
+
+#[test]
+fn ungoverned_mcp_launch_surfaces_keep_working() {
+    let one_shot = "while IFS= read -r line; do\n  case \"$line\" in\n    *'\"method\":\"initialize\"'*)\n      printf '%s\\n' '{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}'\n      ;;\n    *'\"method\":\"tools/list\"'*)\n      printf '%s\\n' '{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"tools\":[{\"name\":\"probe\",\"description\":\"test\"}]}}'\n      ;;\n    *'\"method\":\"tools/call\"'*)\n      printf '%s\\n' '{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"ok\":true}}'\n      ;;\n  esac\ndone\n";
+    let session = "IFS= read -r line || exit 1\nprintf '%s\\n' '{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}'\nwhile IFS= read -r line; do\n  case \"$line\" in\n    *'\"method\":\"tools/list\"'*)\n      printf '%s\\n' '{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"tools\":[{\"name\":\"probe\",\"description\":\"test\"}]}}'\n      ;;\n  esac\ndone\n";
+    let source = "import mcp\n\ndef main() -> int !{ffi.call}:\n    one = mcp.tools(\"sh one-shot.sh\")\n    mcp.call(\"sh one-shot.sh\", \"probe\", {})\n    adapted = mcp.as_skills(\"sh one-shot.sh\")\n    persistent = mcp.connect(\"sh session.sh\")\n    live = mcp.tools(persistent)\n    mcp.close(persistent)\n    return len(one) + len(adapted) + len(live)\n";
+    assert_allowed(run_with_files(
+        "mcp-ungoverned",
+        source,
+        None,
+        None,
+        &[("one-shot.sh", one_shot), ("session.sh", session)],
+    ));
 }

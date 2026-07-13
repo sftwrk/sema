@@ -6,6 +6,7 @@
 //! oracle is NOT green — the test fails closed when the interpreter is absent.
 
 use std::io::Write;
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 use sema_core::ast::DeclKind;
@@ -24,7 +25,9 @@ fn equation(src: &str) -> EquationDef {
 }
 
 fn eval_expr(expr_src: &str) -> Result<MathValue, MathError> {
-    let eq = equation(&format!("equation probe() -> f64:\n    return {expr_src}\n"));
+    let eq = equation(&format!(
+        "equation probe() -> f64:\n    return {expr_src}\n"
+    ));
     let mut ctx = EvalCtx::new();
     for item in &eq.body {
         if let EqItemKind::Return(e) = &item.kind {
@@ -121,8 +124,8 @@ fn equation_integer_arithmetic_has_no_f64_roundtrip() {
     assert_true("(2^53 + 1) == 9007199254740993");
     assert_true("(2^100 + 1) - 2^100 == 1");
     assert_true("(2^100) // (2^50) == 2^50");
-    assert_true("(2^100) % 7 == 2");     // pow(2,100,7) == 2
-    assert_true("2^(0 - 3) == 1/8");     // exact rational, ordinary-runtime parity
+    assert_true("(2^100) % 7 == 2"); // pow(2,100,7) == 2
+    assert_true("2^(0 - 3) == 1/8"); // exact rational, ordinary-runtime parity
 }
 
 // ---- exact rationals and decimal literals ---------------------------------
@@ -151,8 +154,8 @@ fn exact_rational_identities() {
 fn rounding_matches_python_including_negative_halves() {
     // (expr, python: floor, ceil, trunc, round) — round is banker's.
     let table: &[(&str, i64, i64, i64, i64)] = &[
-        ("7/2", 3, 4, 3, 4),        // 3.5
-        ("5/2", 2, 3, 2, 2),        // 2.5 → even
+        ("7/2", 3, 4, 3, 4), // 3.5
+        ("5/2", 2, 3, 2, 2), // 2.5 → even
         ("0 - 5/2", -3, -2, -2, -2),
         ("0 - 7/2", -4, -3, -3, -4),
         ("1/2", 0, 1, 0, 0),
@@ -172,11 +175,7 @@ fn rounding_matches_python_including_negative_halves() {
             ("round", round),
         ] {
             let out = eval_expr(&format!("{name}({expr})")).unwrap();
-            assert_eq!(
-                out.display(),
-                expected.to_string(),
-                "{name}({expr})"
-            );
+            assert_eq!(out.display(), expected.to_string(), "{name}({expr})");
         }
     }
     // fract keeps the sign of the input and stays exact.
@@ -185,7 +184,7 @@ fn rounding_matches_python_including_negative_halves() {
     assert_true("fract(3) == 0");
     // Rounding of big exact values stays exact (Python round(2**100+1/2)).
     assert_true("floor(2^100 + 1/2) == 2^100");
-    assert_true("round(2^100 + 1/2) == 2^100");     // ties to even
+    assert_true("round(2^100 + 1/2) == 2^100"); // ties to even
     assert_true("ceil(2^100 + 1/2) == 2^100 + 1");
     // `1e300` is the EXACT integer 10^300 in equations (not the f64 value),
     // so rounding it is the identity.
@@ -200,6 +199,10 @@ fn rounding_matches_python_including_negative_halves() {
     assert_true("ceil(pi) == 4");
     assert_true("trunc(0 - pi) == 0 - 3");
     assert_true("round(pi) == 3");
+    match eval_expr("subst(round(\"x\"), \"x\", inf)") {
+        Err(MathError::DomainError { msg }) => assert!(msg.contains("non-finite"), "{msg}"),
+        other => panic!("non-finite symbolic substitution must fail, got {other:?}"),
+    }
 }
 
 // ---- resource ceilings -----------------------------------------------------
@@ -242,7 +245,12 @@ fn resource_ceilings_are_typed() {
 
 // ---- Python int/Fraction differential oracle -------------------------------
 
-const ORACLE_PYTHON: &str = "/Users/xpitfire/workspace/cortex/.venv/bin/python3";
+fn oracle_python() -> PathBuf {
+    if let Some(path) = std::env::var_os("SEMA_PYTHON") {
+        return path.into();
+    }
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../.venv/bin/python3")
+}
 
 const ORACLE_SCRIPT: &str = r#"
 import sys
@@ -302,22 +310,34 @@ fn rational_src(numer: &str, denom: &str) -> String {
 
 #[test]
 fn python_fraction_oracle_parity() {
+    let oracle_python = oracle_python();
     assert!(
-        std::path::Path::new(ORACLE_PYTHON).exists(),
-        "pinned Python oracle interpreter missing at {ORACLE_PYTHON}; \
-         a skipped oracle is not a green run (PRODUCTION-READINESS §3.2)"
+        oracle_python.exists(),
+        "pinned Python oracle interpreter missing at {}; \
+         a skipped oracle is not a green run (PRODUCTION-READINESS §3.2)",
+        oracle_python.display()
     );
 
     // Seeded numerator/denominator pools: i64 boundaries, >2^53, 30+ digit
     // integers, small rationals, negatives, and decimal-literal fractions.
     let numerators: Vec<String> = [
-        "0", "1", "-1", "2", "-3", "7", "10", "97", "-128",
-        "9007199254740992", "9007199254740993",              // 2^53 boundary
-        "9223372036854775807", "-9223372036854775808",       // i64 boundary
-        "9223372036854775808",                               // i64::MAX + 1
-        "1267650600228229401496703205376",                   // 2^100
+        "0",
+        "1",
+        "-1",
+        "2",
+        "-3",
+        "7",
+        "10",
+        "97",
+        "-128",
+        "9007199254740992",
+        "9007199254740993", // 2^53 boundary
+        "9223372036854775807",
+        "-9223372036854775808",            // i64 boundary
+        "9223372036854775808",             // i64::MAX + 1
+        "1267650600228229401496703205376", // 2^100
         "-1267650600228229401496703205377",
-        "340282366920938463463374607431768211456",           // 2^128
+        "340282366920938463463374607431768211456", // 2^128
         "123456789012345678901234567890123456789",
     ]
     .iter()
@@ -327,7 +347,9 @@ fn python_fraction_oracle_parity() {
         .iter()
         .map(|s| s.to_string())
         .collect();
-    let ops = ["add", "sub", "mul", "div", "floordiv", "mod", "pow", "lt", "le"];
+    let ops = [
+        "add", "sub", "mul", "div", "floordiv", "mod", "pow", "lt", "le",
+    ];
 
     let mut rng = Rng(0x5EED_2026_0710);
     let mut cases: Vec<(String, String, String, String, String)> = Vec::new();
@@ -340,7 +362,10 @@ fn python_fraction_oracle_parity() {
             let exp = (rng.next() % 25) as i64 - 8;
             (exp.to_string(), "1".to_string())
         } else {
-            (rng.pick(&numerators).to_string(), rng.pick(&denominators).to_string())
+            (
+                rng.pick(&numerators).to_string(),
+                rng.pick(&denominators).to_string(),
+            )
         };
         // Skip 0^negative (both sides raise; not a parity case).
         if op == "pow" && an == "0" && bn.starts_with('-') {
@@ -350,7 +375,7 @@ fn python_fraction_oracle_parity() {
     }
 
     // One batch subprocess: write every case, read every verdict.
-    let mut child = Command::new(ORACLE_PYTHON)
+    let mut child = Command::new(&oracle_python)
         .arg("-c")
         .arg(ORACLE_SCRIPT)
         .stdin(Stdio::piped())
@@ -373,8 +398,14 @@ fn python_fraction_oracle_parity() {
     let stdout = String::from_utf8(output.stdout).expect("utf8 oracle output");
     let mut lines = stdout.lines();
     let version = lines.next().expect("oracle version header");
-    assert!(version.starts_with("PYTHON 3."), "unexpected oracle: {version}");
-    println!("oracle interpreter: {version} at {ORACLE_PYTHON}");
+    assert!(
+        version.starts_with("PYTHON 3.12."),
+        "unexpected oracle: {version}"
+    );
+    println!(
+        "oracle interpreter: {version} at {}",
+        oracle_python.display()
+    );
 
     let verdicts: Vec<&str> = lines.collect();
     assert_eq!(verdicts.len(), cases.len(), "oracle verdict count");

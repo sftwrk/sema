@@ -109,7 +109,7 @@ impl Interp {
                                 .unwrap_or(Value::None);
                             if let Value::List(ps) = parts {
                                 for part in ps.borrow().iter() {
-                                    let text = self.resolve_part(part)?;
+                                    let text = self.resolve_part(ctx, span, part)?;
                                     if !text.is_empty() {
                                         lines.push((role.clone(), text));
                                     }
@@ -135,7 +135,7 @@ impl Interp {
     /// resolved by kind through the seams (audio→transcript, image→caption/OCR,
     /// file→contents). Never crashes: an unresolved modality becomes a labelled
     /// placeholder so composition is always observable (§5.40).
-    fn resolve_part(&mut self, part: &Value) -> ExecResult<String> {
+    fn resolve_part(&mut self, ctx: &Ctx, span: Span, part: &Value) -> ExecResult<String> {
         match part {
             Value::Str(s) => Ok((**s).clone()),
             Value::Struct(s) if s.ty == "Content" => {
@@ -162,23 +162,62 @@ impl Interp {
                     "audio" => {
                         // Native Whisper transcript (the synergy: a text model
                         // "hears" the audio).
-                        match self.transcribe_seam(&src) {
-                            Some(t) => Ok(format!("[audio transcript] {t}")),
-                            None => Ok(format!("[audio: {src} — transcription unavailable; configure [models] stt]")),
+                        self.check_effect_op(ctx, span, "model.invoke")?;
+                        let input = crate::prelude::model_input_route(
+                            self,
+                            ctx,
+                            span,
+                            Some(&Value::str(src.clone())),
+                            "audio",
+                            "transcribe",
+                        )?;
+                        crate::prelude::authorize_configured_model(
+                            self,
+                            ctx,
+                            span,
+                            "transcribe",
+                            "stt",
+                        )?;
+                        match self.transcribe_seam(
+                            input.provider_path(),
+                            input.backend_path(),
+                        ) {
+                            Ok(Some(text)) => Ok(format!("[audio transcript] {text}")),
+                            Ok(None) => self.err_at(ctx, span, "SttError", &format!("no native STT model configured for audio {src} — configure [models] stt or register an @provides(\"transcribe\") provider (multimodal composition never fabricates a transcript)")),
+                            Err(error) => self.model_err_at(ctx, span, &error),
                         }
                     }
                     "image" => {
                         // Native caption (the synergy: a text model "sees" the image).
-                        match self.caption_seam(&src) {
-                            Some(c) => Ok(format!("[image description] {c}")),
-                            None => Ok(format!("[image: {src} — description unavailable; configure [models] vision]")),
+                        self.check_effect_op(ctx, span, "model.invoke")?;
+                        let input = crate::prelude::model_input_route(
+                            self,
+                            ctx,
+                            span,
+                            Some(&Value::str(src.clone())),
+                            "image",
+                            "caption",
+                        )?;
+                        crate::prelude::authorize_configured_model(
+                            self, ctx, span, "caption", "vision",
+                        )?;
+                        match self.caption_seam(input.provider_path(), input.backend_path()) {
+                            Ok(Some(caption)) => Ok(format!("[image description] {caption}")),
+                            Ok(None) => self.err_at(ctx, span, "VisionError", &format!("no native vision model configured for image {src} — configure [models] vision or register an @provides(\"caption\") provider (multimodal composition never fabricates a description)")),
+                            Err(error) => self.model_err_at(ctx, span, &error),
                         }
                     }
                     "file" => {
-                        let path = self.root.join(&src);
-                        match std::fs::read_to_string(&path) {
+                        let input = crate::prelude::model_input_path(
+                            self,
+                            ctx,
+                            span,
+                            Some(&Value::str(src.clone())),
+                            "file",
+                        )?;
+                        match input.read_to_string() {
                             Ok(body) => Ok(format!("[file {src}]\n{body}")),
-                            Err(_) => Ok(format!("[file: {src} — unreadable]")),
+                            Err(error) => self.model_err_at(ctx, span, &error),
                         }
                     }
                     other => Ok(format!("[{other}: {src}]")),

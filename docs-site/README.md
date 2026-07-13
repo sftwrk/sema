@@ -9,10 +9,12 @@ reference that is **generated from the compiler itself**, so it never drifts.
 
 - **Hand-authored guides** (`src/content/docs/{start,language,neurosymbolic,governance,stdlib,guides,examples}/`)
   teach the language — the novel, neurosymbolic parts in depth.
-- **Generated reference** (`src/content/docs/reference/`) is produced by
-  `scripts/generate-reference.mjs` from three sources and **committed**:
+- **Generated reference** (`src/content/docs/reference/`) is produced from
+  authoritative language/compiler sources by `scripts/generate-reference.mjs`
+  and **committed**:
   - `../docs/LANGUAGE.md` → `reference/language-spec/` (the normative spec, per §)
   - `sema doc` over the embedded stdlib → `reference/stdlib-api/`
+  - `sema doc` over the compiler registry → `reference/native-api/`
   - `sema doc` + source over `../examples/*` → `reference/examples-api/`
   - `../grammar/sema.ebnf` → `reference/grammar.md`
 - **Sema syntax highlighting** reuses the very TextMate grammar the VS Code

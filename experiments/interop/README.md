@@ -33,7 +33,7 @@ subprocess/serve transport — both behind the same `SemaModule` surface.
 
 | Direction | How | Build/run |
 |---|---|---|
-| Python → Sema (in-process) | PyO3 extension `import sema` | `experiments/interop/build-native.sh`, then `python/demo.py` |
+| Python → Sema (in-process) | PyO3 extension `import sema_lang_native` | `experiments/interop/build-native.sh`, then `python/demo.py` |
 | Node/TS → Sema (in-process) | napi addon `require('./sema.node')` | `experiments/interop/build-node.sh` (runs `node/demo.mjs`) |
 | Sema → Python | `python.call(module, func, args)` (subprocess v0) | any `sema run` with `import python` |
 

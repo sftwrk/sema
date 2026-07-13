@@ -10,6 +10,10 @@
 import python
 import tools
 
+def backend_profile() -> str !{proc.run, ffi.call}:
+    sem "Report the explicit fixture or real multimodal bridge profile"
+    return python.call("multimodal_bridge", "profile", [])
+
 # ---- text ----------------------------------------------------------------
 
 def chat(prompt: str) -> str !{model.invoke}:
@@ -34,24 +38,24 @@ def similarity(a: str, b: str) -> f64 !{model.embed}:
 
 def caption(image_path: str) -> str !{proc.run, fs.read, ffi.call}:
     sem "Describe an image in natural language"
-    return python.call("sema_sdk.vision", "caption", [image_path])
+    return python.call("multimodal_bridge", "caption", [image_path])
 
 def vqa(image_path: str, question: str) -> str !{proc.run, fs.read, ffi.call}:
     sem "Answer a question about an image"
-    return python.call("sema_sdk.vision", "vqa", [image_path, question])
+    return python.call("multimodal_bridge", "vqa", [image_path, question])
 
 # ---- OCR -----------------------------------------------------------------
 
 def ocr(image_path: str) -> str !{proc.run, fs.read, ffi.call}:
     sem "Extract text from an image (OCR)"
-    return python.call("sema_sdk.ocr", "read", [image_path])
+    return python.call("multimodal_bridge", "ocr", [image_path])
 
 # ---- speech --------------------------------------------------------------
 
 def transcribe(audio_path: str) -> str !{proc.run, fs.read, ffi.call}:
     sem "Transcribe speech from an audio file to text (STT)"
-    return python.call("sema_sdk.stt", "transcribe", [audio_path])
+    return python.call("multimodal_bridge", "transcribe", [audio_path])
 
 def speak(text: str, out_path: str) -> str !{proc.run, fs.write, ffi.call}:
     sem "Synthesize speech audio from text (TTS); returns the output path"
-    return python.call("sema_sdk.tts", "speak", [text, out_path])
+    return python.call("multimodal_bridge", "speak", [text, out_path])

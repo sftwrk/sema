@@ -32,7 +32,8 @@ pub trait Ord (Eq):
 # declared obligation that the element type provides `Ord`, so the body may use
 # `max2`. Works uniformly for structs and enums that conform.
 pub def maximum[T: Ord](xs: list[T]) -> T !{}:
+    require len(xs) > 0
     mut best = xs[0]
-    for x in xs:
+    for x in xs[1:]:
         best = best.max2(x)
     return best

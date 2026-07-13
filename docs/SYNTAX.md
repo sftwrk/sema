@@ -147,7 +147,7 @@ def is_serious(e: AdverseEvent) -> bool !{}:            # provably pure
     return e.seriousness == Seriousness.death
 
 def transcribe(p: str) -> str !{proc.run, fs.read}:    # exactly these caps
-    return python.call("sema_sdk.stt", "transcribe", [p])
+    return python.call("sema_lang_sdk.stt", "transcribe", [p])
 ```
 
 ## 4. Semantic Operators
@@ -1052,7 +1052,7 @@ equation ridge_loss(w: Vec[f64], X: Matrix[f64], y: Vec[f64], lam: f64) -> f64:
     L(w) := (1/n) * Σ_{i ∈ 0..n} (⟨X[i], w⟩ - y[i])^2 + lam * ‖w‖_2^2
     return L(w)
 
-equation fit(X: Matrix[f64], y: Vec[f64]) -> Vec[f64]:
+equation fit(X: Matrix[f64], y: Vec[f64]) -> Approx[Vec[f64]]:
     return argmin_{w ∈ Reals(cols(X))} ridge_loss(w, X, y, 0.01) s.t. ‖w‖_1 ≤ 10.0
 
 def step(w: Vec[f64], lr: f64) -> Vec[f64] !{}:

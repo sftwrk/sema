@@ -134,9 +134,23 @@ fn reductions_and_tensor_shapes_never_drop_or_truncate_exact_values() {
         ("dot(zeros([2]), zeros([2]), QQ(1, 2))", "TypeError"),
         ("dot(eye(2), eye(2))", "ShapeError"),
         ("dot(zeros([2, 2]), zeros([4]))", "ShapeError"),
-        ("tensor([1.0]) + tensor([2.0, 3.0])", "ShapeError"),
-        ("tensor([1.0]) / tensor([0.0, 0.0])", "ShapeError"),
+        ("tensor([1.0, 2.0]) + tensor([2.0, 3.0, 4.0])", "ShapeError"),
+        (
+            "tensor([1.0, 2.0]) / tensor([[0.0, 1.0, 2.0]])",
+            "ShapeError",
+        ),
         ("tensor([1e308]) * tensor([1e308])", "OverflowError"),
+        ("zeros([1000, 1]) + zeros([1, 1001])", "ResourceLimit"),
+        ("sum(zeros([2, 3]), axis=2)", "ShapeError"),
+        ("mean(zeros([2, 0]), axis=1)", "DomainError"),
+        ("min(zeros([2, 0]), axis=1)", "DomainError"),
+        ("max(zeros([2, 0]), axis=1)", "DomainError"),
+        ("argmin(zeros([2, 0]), axis=1)", "DomainError"),
+        ("argmax(zeros([2, 0]), axis=1)", "DomainError"),
+        ("prod(tensor([1e308, 2.0]))", "OverflowError"),
+        ("min(tensor([float(\"NaN\")]))", "DomainError"),
+        ("prod([1, 2, 3])", "TypeError"),
+        ("sum([1, 2], axis=0)", "TypeError"),
         ("tensor([[0.0] * 1001] * 1000)", "ResourceLimit"),
         ("max_abs(tensor([]))", "DomainError"),
         (
@@ -167,6 +181,32 @@ fn reductions_and_tensor_shapes_never_drop_or_truncate_exact_values() {
         }
         assert_eq!(eval("max_abs(QQ(1, 1), 1.0)", vm).unwrap(), "1.0");
         assert_eq!(eval("max_abs(1.0, QQ(1, 1))", vm).unwrap(), "1.0");
+        assert_eq!(
+            eval(
+                "(shape(tensor([[10.0], [20.0]]) + tensor([[1.0, 2.0, 3.0]])), sum(tensor([[10.0], [20.0]]) + tensor([[1.0, 2.0, 3.0]])))",
+                vm,
+            )
+            .unwrap(),
+            "([2, 3], 102.0)"
+        );
+        let math_broadcast = "import math\n\ndef main() -> any !{}:\n    value = math.copysign(tensor([[1.0], [2.0]]), tensor([[-1.0, 1.0, 1.0]]))\n    return (shape(value), sum(value))\n";
+        assert_eq!(run_source(math_broadcast, vm).unwrap(), "([2, 3], 3.0)");
+        assert_eq!(
+            eval(
+                "(sum(tensor([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]), axis=0), sum(tensor([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]), axis=1, keepdims=true), mean(tensor([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]), axis=-1), shape(sum(tensor([[1.0, 2.0], [3.0, 4.0]]), keepdims=true)))",
+                vm,
+            )
+            .unwrap(),
+            "(Tensor[3]([5, 7, 9]), Tensor[2, 1]([6, 15]), Tensor[2]([2, 5]), [1, 1])"
+        );
+        assert_eq!(
+            eval(
+                "(prod(tensor([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]), axis=0), min(tensor([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]), axis=1), max(tensor([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]), axis=0, keepdims=true), argmin(tensor([[3.0, 1.0, 2.0], [6.0, 4.0, 5.0]]), axis=-1), argmax(tensor([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]), axis=0), argmin(tensor([2.0, 1.0, 1.0])), prod(zeros([2, 0]), axis=1))",
+                vm,
+            )
+            .unwrap(),
+            "(Tensor[3]([4, 10, 18]), Tensor[2]([1, 4]), Tensor[1, 3]([4, 5, 6]), Tensor[2]([1, 1]), Tensor[3]([1, 1, 1]), 1, Tensor[2]([1, 1]))"
+        );
     }
 }
 
@@ -330,7 +370,7 @@ fn equation_calls_keep_exact_rationals_in_the_symbolic_lane() {
         assert_eq!(run_source(source, vm).unwrap(), "2/3");
         for invalid in [extra, missing] {
             let error = run_source(invalid, vm).unwrap_err();
-            assert!(error.contains("MathError"), "vm={vm}: {error}");
+            assert!(error.contains("ShapeError"), "vm={vm}: {error}");
             assert!(
                 error.contains("expected 1 equation arguments"),
                 "vm={vm}: {error}"
@@ -338,10 +378,7 @@ fn equation_calls_keep_exact_rationals_in_the_symbolic_lane() {
         }
         for invalid in [keyword, bool_argument] {
             let error = run_source(invalid, vm).unwrap_err();
-            assert!(
-                error.contains("TypeError") || error.contains("MathError"),
-                "vm={vm}: {error}"
-            );
+            assert!(error.contains("TypeError"), "vm={vm}: {error}");
         }
         // Equation decimal literals are exact rationals (§5.28): `0.5` is a
         // valid QQ return and round-trips as canonical 1/2.
@@ -468,6 +505,124 @@ fn unaware_http_sqlite_and_c_boundaries_reject_rationals() {
             Ok(_) => panic!("C boundary accepted an exact rational"),
             Err(error) => error,
         };
-        assert!(error.contains("requires a runtime f64 value"), "{error}");
+        // The declared bridge signature now rejects QQ before the native
+        // marshaller can observe it; this is a stricter fail-closed boundary.
+        assert!(error.contains("TypeError"), "{error}");
+        assert!(error.contains("expected f64, got rational"), "{error}");
+    }
+}
+
+#[test]
+fn boolean_tensor_comparisons_where_and_reductions_match_in_tree_and_vm() {
+    let source = "def main() -> any !{}:\n    values = tensor([[1.0, 2.0], [3.0, 4.0]], dtype=\"f64\")\n    mask = values > 2.0\n    return (dtype(values), dtype(mask), mask, where(mask, values, 0.0), any(mask), all(mask), any(mask, axis=0), all(mask, axis=-1, keepdims=true), tensor([true, false], dtype=\"bool\") == false)\n";
+    let expected = "(\"f64\", \"bool\", Tensor[bool; 2, 2]([false, false, true, true]), Tensor[2, 2]([0, 0, 3, 4]), true, false, Tensor[bool; 2]([true, true]), Tensor[bool; 2, 1]([false, true]), Tensor[bool; 2]([false, true]))";
+    for vm in [false, true] {
+        assert_eq!(run_source(source, vm).unwrap(), expected, "vm={vm}");
+    }
+}
+
+#[test]
+fn boolean_tensor_truth_empty_ordering_and_identity_are_stable_in_tree_and_vm() {
+    let source = "def main() -> any !{}:\n    left = tensor([false, true], dtype=\"bool\")\n    right = tensor([true, false], dtype=\"bool\")\n    empty = tensor([], dtype=\"bool\")\n    return (dtype(empty), empty, left < right, left >= right, where(left, right, true), left in [left], [left].contains(left), [left].count(left), shape(zeros([0, 1000000, 1000000, 1000000, 1000000]) == 0.0))\n";
+    let expected = "(\"bool\", Tensor[bool; 0]([]), Tensor[bool; 2]([true, false]), Tensor[bool; 2]([false, true]), Tensor[bool; 2]([true, false]), true, true, 1, [0, 1000000, 1000000, 1000000, 1000000])";
+    for vm in [false, true] {
+        assert_eq!(run_source(source, vm).unwrap(), expected, "vm={vm}");
+    }
+}
+
+#[test]
+fn boolean_tensor_truth_contexts_require_explicit_reduction_in_tree_and_vm() {
+    let expressions = [
+        "1 if tensor([false]) else 0",
+        "1 if tensor([true, false]) else 0",
+        "1 if tensor([1.0]) == tensor([2.0]) else 0",
+        "not tensor([false])",
+        "bool(tensor([false]))",
+        "tensor([false]) and true",
+        "false or tensor([false])",
+        "tensor([false]) xor false",
+        "tensor([false]) ~and true",
+        "~not tensor([false])",
+        "any([tensor([false])])",
+        "all([tensor([true])])",
+    ];
+    let filter = "def predicate(value: any) -> any !{}:\n    return tensor([true, false])\n\ndef main() -> any !{}:\n    return filter(predicate, [1])\n";
+    for vm in [false, true] {
+        for expression in expressions {
+            let error = eval(expression, vm).unwrap_err();
+            assert!(
+                error.contains("DTypeError"),
+                "{expression}, vm={vm}: {error}"
+            );
+            assert!(
+                error.contains("any(tensor)"),
+                "{expression}, vm={vm}: {error}"
+            );
+            assert!(
+                error.contains("all(tensor)"),
+                "{expression}, vm={vm}: {error}"
+            );
+        }
+        let error = run_source(filter, vm).unwrap_err();
+        assert!(error.contains("DTypeError"), "filter, vm={vm}: {error}");
+        assert!(error.contains("any(tensor)"), "filter, vm={vm}: {error}");
+        assert!(error.contains("all(tensor)"), "filter, vm={vm}: {error}");
+    }
+}
+
+#[test]
+fn boolean_tensor_contracts_and_large_reduction_fail_closed_in_tree_and_vm() {
+    let false_contract =
+        "def main() -> int !{}:\n    ensure tensor([1.0]) == tensor([2.0])\n    return 7\n";
+    let mixed_contract = "def main() -> int !{}:\n    ensure tensor([1.0, 2.0]) == tensor([1.0, 3.0])\n    return 7\n";
+    let explicit_true_contract = "def main() -> int !{}:\n    ensure all(tensor([1.0, 2.0]) == tensor([1.0, 2.0]))\n    return 7\n";
+    let explicit_mixed_contract = "def main() -> int !{}:\n    ensure all(tensor([1.0, 2.0]) == tensor([1.0, 3.0]))\n    return 7\n";
+    let reduction =
+        "def main() -> any !{}:\n    return any(zeros([1001, 0, 1001]) == 0.0, axis=1)\n";
+    for vm in [false, true] {
+        for contract in [false_contract, mixed_contract] {
+            let error = run_source(contract, vm).unwrap_err();
+            assert!(error.contains("DTypeError"), "vm={vm}: {error}");
+            assert!(error.contains("any(tensor)"), "vm={vm}: {error}");
+            assert!(error.contains("all(tensor)"), "vm={vm}: {error}");
+        }
+        assert_eq!(run_source(explicit_true_contract, vm).unwrap(), "7");
+        let error = run_source(explicit_mixed_contract, vm).unwrap_err();
+        assert!(error.contains("ContractViolation"), "vm={vm}: {error}");
+        let error = run_source(reduction, vm).unwrap_err();
+        assert!(error.contains("ResourceLimit"), "vm={vm}: {error}");
+    }
+}
+
+#[test]
+fn boolean_tensor_domain_failures_are_typed_in_tree_and_vm() {
+    let failures = [
+        ("tensor([true, 1.0])", "DTypeError"),
+        ("tensor([true]) + tensor([false])", "DTypeError"),
+        (
+            "where(tensor([1.0]), tensor([2.0]), tensor([3.0]))",
+            "DTypeError",
+        ),
+        (
+            "where(tensor([true]), tensor([2.0]), tensor([false]))",
+            "DTypeError",
+        ),
+        (
+            "where(tensor([true, false]), tensor([2.0, 3.0, 4.0]), 0.0)",
+            "ShapeError",
+        ),
+        ("any(tensor([1.0, 0.0]))", "DTypeError"),
+        ("all(tensor([true]), axis=1)", "ShapeError"),
+        ("dtype(1.0)", "TypeError"),
+        ("tensor([true], dtype=\"f64\")", "DTypeError"),
+        ("tensor([1.0], dtype=\"bool\")", "DTypeError"),
+        ("tensor([1.0], dtype=\"f32\")", "UnsupportedError"),
+        ("tensor([1.0], dtype=\"mystery\")", "ValueError"),
+    ];
+    for vm in [false, true] {
+        for (expression, kind) in failures {
+            let error = eval(expression, vm).unwrap_err();
+            assert!(error.contains(kind), "{expression}, vm={vm}: {error}");
+        }
     }
 }

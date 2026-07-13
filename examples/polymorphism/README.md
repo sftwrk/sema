@@ -7,7 +7,9 @@ polymorphism comes from **traits** (ad-hoc) and **generics** (parametric).
 
 ```
 sema run examples/polymorphism
-# latest=2.0 dearest=1799 cheaper=[1299, 999] top=high clamped=2.0
+# latest=2.0 dearest=1799 cheaper=[1299, 999] top=high clamped=2.0 rendered=Report|----|- alpha|- beta rules=1
+sema assure examples/polymorphism --grade gold
+# 9/9 tests, 5/5 generated properties, 33/38 mutants killed (87%)
 ```
 
 ## What it shows
@@ -25,6 +27,7 @@ sema run examples/polymorphism
 | **`is`** narrowing / conformance test | `plugins.sema` — `1 if it is Rule else 0` |
 | **Conditional expressions** in default bodies | `then if cond else else_` |
 | Functional style: immutable data + comprehension | `main.sema` — `[p.minor_units for p in prices if p.less(dearest)]` |
+| Gold assurance without unsupported trait-law instantiation | `main.sema` — fixed boundary tests + concrete wrapper properties |
 
 ## The idea
 

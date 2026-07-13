@@ -22,3 +22,11 @@ def main() -> str !{}:
         conclusion="In summary, the evidence converges.",
     )
     return "report=" + render(r, nl)
+
+test "document rendering preserves every authored section":
+    report = main()
+    ensure report.startswith("report=# Research Findings\\n\\n_A synthesized overview._")
+    ensure report.contains("## Key Takeaways")
+    ensure report.contains("## Alpha\\n\\nBody A [1].")
+    ensure report.contains("## Beta\\n\\nBody B [2].")
+    ensure report.endswith("In summary, the evidence converges.")

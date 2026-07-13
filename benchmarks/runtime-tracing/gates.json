@@ -1,28 +1,133 @@
 {
-  "schema": "sema.runtime-tracing-gates/v1",
+  "schema": "sema.runtime-tracing-gates/v2",
   "contract": "sema/docs/PRODUCTION-READINESS.md §W7 + wave-1.5 performance brief",
-  "note": "Fixed contract gates. They are never derived from the run they grade.",
+  "note": "Fixed contract gates. Thresholds and evidence bindings are never derived from the run they grade.",
+  "required_lanes": [
+    "event_dense_audit",
+    "event_dense_standard",
+    "kernel_standard_release",
+    "kernel_dominant_audit",
+    "model_seam_audit",
+    "dap_attached",
+    "debug_web_serving",
+    "replay_verification",
+    "nojournal_binary_baseline"
+  ],
   "gates": [
     {
       "name": "event_dense_audit_median",
       "lane": "event_dense_audit",
       "metric": "median_overhead_pct",
+      "comparison": "lte",
       "max": 350.0,
+      "binding": {
+        "lane_schema": "sema.runtime-benchmark-lane/v2",
+        "protocol_schema": "sema.runtime-benchmark-protocol/v1",
+        "protocol_config_sha256": "6cba5099cdc4bee2530fa8e8490b2cf8d00f0e6acbf2c7d20c3cc5867a8503e4",
+        "workload_fingerprint_sha256": "25852a0ade464532b1b2ac19f143616ba9157788ea7cb2d88a7e152fecdae744",
+        "samples": 60,
+        "warmups": 3,
+        "trace_level": "audit",
+        "metric_protocol": "arm-summary-quantile-ratio/v1",
+        "runtime_engine": "tree-walker",
+        "artifact_validation": "every measured pair",
+        "minimum_trace_events": 12000,
+        "required_effect_op": null,
+        "required_effect_count": null
+      },
       "source": "calibrated audit ceiling (release build, this runner)"
     },
     {
       "name": "event_dense_standard_p95",
       "lane": "event_dense_standard",
       "metric": "p95_overhead_pct",
+      "comparison": "lt",
       "max": 5.0,
-      "source": "contract: standard <5% p95 on the release benchmark"
+      "binding": {
+        "lane_schema": "sema.runtime-benchmark-lane/v2",
+        "protocol_schema": "sema.runtime-benchmark-protocol/v1",
+        "protocol_config_sha256": "c1699012aa2d88a1d8f8ab8ad67e25daf5a0c53875bb448fba2ad49bb144640e",
+        "workload_fingerprint_sha256": "25852a0ade464532b1b2ac19f143616ba9157788ea7cb2d88a7e152fecdae744",
+        "samples": 60,
+        "warmups": 3,
+        "trace_level": "standard",
+        "metric_protocol": "arm-summary-quantile-ratio/v1",
+        "runtime_engine": "tree-walker",
+        "artifact_validation": "every measured pair",
+        "minimum_trace_events": 12000,
+        "required_effect_op": null,
+        "required_effect_count": null
+      },
+      "source": "existing contract: standard <5% p95; retained as an honest failure pending an explicit workload-scope ruling"
     },
     {
-      "name": "journal_off_vs_nojournal_binary",
+      "name": "kernel_standard_representative_p95",
+      "lane": "kernel_standard_release",
+      "metric": "p95_overhead_pct",
+      "comparison": "lt",
+      "max": 5.0,
+      "binding": {
+        "lane_schema": "sema.runtime-benchmark-lane/v2",
+        "protocol_schema": "sema.runtime-benchmark-protocol/v1",
+        "protocol_config_sha256": "8d1d4aeaa04324cb42bbf81df73c9e72621d21f4ae3d8030b79f553537910fa9",
+        "workload_fingerprint_sha256": "ba9193d7a0a6029ff1dd1adc37c341ae476a40ccd5b9bb7ba47aa1557e394236",
+        "samples": 60,
+        "warmups": 3,
+        "trace_level": "standard",
+        "metric_protocol": "interleaved-paired-ratio-quantiles/v1",
+        "runtime_engine": "tree-walker",
+        "artifact_validation": "every measured pair",
+        "minimum_trace_events": 24,
+        "required_effect_op": "observe.record",
+        "required_effect_count": 24
+      },
+      "source": "representative kernel-dominant evidence; additive and does not replace the failing event-dense contract"
+    },
+    {
+      "name": "nojournal_vs_journal_off_binary_median",
       "lane": "nojournal_binary_baseline",
       "metric": "median_overhead_pct",
+      "comparison": "lt",
       "max": 1.0,
-      "source": "contract: tracing disabled <1% vs a no-journal binary, if measurable"
+      "binding": {
+        "lane_schema": "sema.runtime-benchmark-lane/v2",
+        "protocol_schema": "sema.runtime-benchmark-protocol/v1",
+        "protocol_config_sha256": "6fe39ee069ed11f3b594ef2d079432166f855e2597fb5bccb9fe750e0a921f9f",
+        "workload_fingerprint_sha256": "ba9193d7a0a6029ff1dd1adc37c341ae476a40ccd5b9bb7ba47aa1557e394236",
+        "samples": 60,
+        "warmups": 3,
+        "trace_level": "compile-time-no-journal",
+        "metric_protocol": "interleaved-paired-ratio-quantiles/v1",
+        "runtime_engine": "tree-walker",
+        "artifact_validation": "every measured pair",
+        "minimum_trace_events": 0,
+        "required_effect_op": null,
+        "required_effect_count": null
+      },
+      "source": "release contract: compile-time no-journal binary <1% median overhead relative to journal-off default"
+    },
+    {
+      "name": "nojournal_vs_journal_off_binary_p95",
+      "lane": "nojournal_binary_baseline",
+      "metric": "p95_overhead_pct",
+      "comparison": "lt",
+      "max": 1.0,
+      "binding": {
+        "lane_schema": "sema.runtime-benchmark-lane/v2",
+        "protocol_schema": "sema.runtime-benchmark-protocol/v1",
+        "protocol_config_sha256": "6fe39ee069ed11f3b594ef2d079432166f855e2597fb5bccb9fe750e0a921f9f",
+        "workload_fingerprint_sha256": "ba9193d7a0a6029ff1dd1adc37c341ae476a40ccd5b9bb7ba47aa1557e394236",
+        "samples": 60,
+        "warmups": 3,
+        "trace_level": "compile-time-no-journal",
+        "metric_protocol": "interleaved-paired-ratio-quantiles/v1",
+        "runtime_engine": "tree-walker",
+        "artifact_validation": "every measured pair",
+        "minimum_trace_events": 0,
+        "required_effect_op": null,
+        "required_effect_count": null
+      },
+      "source": "release contract: compile-time no-journal binary <1% p95 overhead relative to journal-off default"
     }
   ]
 }

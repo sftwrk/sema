@@ -1,0 +1,4 @@
+[[IgnoredVulns]]
+id = "RUSTSEC-2024-0436"
+ignoreUntil = 2026-10-11
+reason = "paste is an unmaintained build-time proc-macro dependency reached through Candle/GEMM and tokenizers, not a vulnerability; Candle 0.11.0 has no patched upstream route as of 2026-07-11. Security owner must revisit by 2026-10-11."

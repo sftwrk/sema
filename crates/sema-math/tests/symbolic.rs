@@ -46,6 +46,39 @@ fn power_combination() {
 }
 
 #[test]
+fn exact_rational_powers_reduce_only_for_perfect_roots() {
+    assert_eq!(
+        r(&Sym::checked_pow(Sym::int(8), Sym::ratio(1, 3).unwrap()).unwrap()),
+        "2"
+    );
+    assert_eq!(
+        r(&Sym::checked_pow(Sym::int(-8), Sym::ratio(1, 3).unwrap()).unwrap()),
+        "-2"
+    );
+    assert_eq!(
+        r(&Sym::checked_pow(Sym::ratio(16, 81).unwrap(), Sym::ratio(3, 4).unwrap(),).unwrap()),
+        "8/27"
+    );
+    assert_eq!(
+        r(&Sym::checked_pow(Sym::int(-16), Sym::ratio(1, 4).unwrap()).unwrap()),
+        "(-16)^(1/4)"
+    );
+    assert_eq!(
+        r(&Sym::checked_pow(Sym::int(2), Sym::ratio(1, 3).unwrap()).unwrap()),
+        "2^(1/3)"
+    );
+    assert_eq!(
+        r(&Sym::checked_pow(Sym::int(-8), Sym::ratio(-1, 3).unwrap()).unwrap()),
+        "-1/2"
+    );
+    assert!(Sym::checked_pow(Sym::int(0), Sym::ratio(-1, 2).unwrap()).is_err());
+    assert!(matches!(
+        Sym::checked_pow(Sym::int(8), Sym::ratio(20_000, 3).unwrap()),
+        Err(sema_math::MathError::ResourceLimit { .. })
+    ));
+}
+
+#[test]
 fn differentiation() {
     let x = Sym::var("x");
     // d/dx x^2 = 2*x

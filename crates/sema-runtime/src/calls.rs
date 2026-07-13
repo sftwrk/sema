@@ -14,7 +14,7 @@ use sema_core::span::Span;
 use crate::dict::DictVal;
 use crate::engine;
 use crate::errors::{ExecResult, Flow, RtError};
-use crate::interp::{mentions_name, type_last_name, Ctx, Interp};
+use crate::interp::{type_last_name, Ctx, Interp};
 use crate::value::*;
 
 fn decorated_base_fn(value: &Value) -> Option<Rc<FnVal>> {
@@ -50,18 +50,25 @@ impl Interp {
                     crate::prelude::is_prelude_name(n).then(|| crate::prelude::prelude_value(n))
                 });
                 if let Some(Value::Module(ns)) = m {
-                    let pos = self.eval_seq(ctx, &args.args)?;
-                    let mut kw = Vec::new();
-                    for (k, v) in &args.kwargs {
-                        kw.push((k.clone(), self.eval(ctx, v)?));
+                    let is_constant = ns.as_ref() == "math"
+                        && crate::prelude::MATH_CONSTANTS
+                            .iter()
+                            .any(|(constant, _)| constant == name);
+                    if !is_constant {
+                        let pos = self.eval_seq(ctx, &args.args)?;
+                        let mut kw = Vec::new();
+                        for (k, v) in &args.kwargs {
+                            kw.push((k.clone(), self.eval(ctx, v)?));
+                        }
+                        return crate::prelude::call_namespaced(
+                            self, ctx, &ns, name, pos, kw, span,
+                        );
                     }
-                    return crate::prelude::call_namespaced(self, ctx, &ns, name, pos, kw, span);
                 }
             }
         }
-        // A bare-name callee resolves through `lookup_callee`, so an undefined
-        // helper in permissive mode becomes a stub *only here* (call position),
-        // while an undefined value reference stays a NameError (§5.40).
+        // A bare-name callee resolves through `lookup_callee` (methods/prelude);
+        // an undefined callee is a loud NameError, never a fabricated stub.
         let callee = match &func.kind {
             ExprKind::Name(n) => self.lookup_callee(ctx, n, func.span)?,
             _ => self.eval(ctx, func)?,
@@ -238,6 +245,99 @@ impl Interp {
         Ok(normalized)
     }
 
+    fn decorated_contract_context(&mut self, function: &FnVal, args: &[Value]) -> ExecResult<Ctx> {
+        let parent = function
+            .captured
+            .clone()
+            .unwrap_or_else(|| self.menv(&function.module));
+        let ctx = Ctx {
+            module: function.module.clone(),
+            env: parent.child(),
+        };
+        let (args, kwargs) =
+            self.inject_trailing(&ctx, &function.def, args.to_vec(), Vec::new())?;
+        self.bind_params(&ctx, &function.def.params, args, kwargs, &function.def.name)?;
+        Ok(ctx)
+    }
+
+    fn enforce_decorated_preconditions(
+        &mut self,
+        function: &FnVal,
+        args: &[Value],
+    ) -> ExecResult<()> {
+        let signature = callable_signature_preamble(&function.def.body);
+        if self.contract_depth > 0
+            || !signature
+                .iter()
+                .any(|statement| matches!(statement.kind, StmtKind::Require(_)))
+        {
+            return Ok(());
+        }
+        let ctx = self.decorated_contract_context(function, args)?;
+        self.contract_depth += 1;
+        let result = (|| {
+            for statement in signature {
+                if let StmtKind::Require(expr) = &statement.kind {
+                    if !self.eval_truth(&ctx, expr)? {
+                        return self.err_at(
+                            &ctx,
+                            expr.span,
+                            "ContractViolation",
+                            &format!("require failed in {}()", function.def.name),
+                        );
+                    }
+                }
+            }
+            Ok(())
+        })();
+        self.contract_depth -= 1;
+        result
+    }
+
+    fn enforce_decorated_postconditions(
+        &mut self,
+        function: &FnVal,
+        args: &[Value],
+        result: &Value,
+    ) -> ExecResult<()> {
+        let signature = callable_signature_preamble(&function.def.body);
+        if self.contract_depth > 0
+            || !signature
+                .iter()
+                .any(|statement| matches!(statement.kind, StmtKind::Ensure(_) | StmtKind::Check(_)))
+        {
+            return Ok(());
+        }
+        let ctx = self.decorated_contract_context(function, args)?;
+        ctx.env.declare("result", result.clone());
+        self.contract_depth += 1;
+        let outcome = (|| {
+            for statement in signature {
+                if let StmtKind::Ensure(expr) = &statement.kind {
+                    if !self.eval_truth(&ctx, expr)? {
+                        return self.err_at(
+                            &ctx,
+                            expr.span,
+                            "ContractViolation",
+                            &format!(
+                                "decorated {}() public postcondition failed",
+                                function.def.name
+                            ),
+                        );
+                    }
+                }
+            }
+            for statement in signature {
+                if let StmtKind::Check(expr) = &statement.kind {
+                    self.run_check(&ctx, expr)?;
+                }
+            }
+            Ok(())
+        })();
+        self.contract_depth -= 1;
+        outcome
+    }
+
     pub fn call_value(
         &mut self,
         ctx: &Ctx,
@@ -247,14 +347,9 @@ impl Interp {
         span: Span,
     ) -> ExecResult<Value> {
         // Calling a Python object handle (§5.44) — e.g. a bound method or class
-        // — dispatches to the worker.
+        // — dispatches to the worker. The bridge owns the unconditional,
+        // resource-aware effect check so every entry path shares one gate.
         if crate::pybridge::is_pyobj(callee) {
-            // Governed FFI: a Python handle call is a foreign effect (ffi.call).
-            // Gate + journal it under governance so the one-time import toll is
-            // not a per-use bypass (§3 Component B, gap 2.2#2).
-            if self.governed() {
-                self.check_effect_op(ctx, span, "ffi.call")?;
-            }
             return self.py_call_obj(ctx, callee, args, kwargs, span);
         }
         match callee {
@@ -325,14 +420,20 @@ impl Interp {
             // params) so the positional `(fn, args)` protocol forwards them.
             Value::Decorated(d) => {
                 let d = d.clone();
-                let signature = decorated_base_fn(&d.inner).map(|function| function.def.clone());
+                let signature = decorated_base_fn(&d.inner);
                 let args = self.flatten_kwargs(&d.inner, args, kwargs, ctx)?;
+                if let Some(function) = &signature {
+                    self.enforce_decorated_preconditions(function, &args)?;
+                }
                 let mut dargs = Vec::with_capacity(2 + d.dec_args.len());
                 dargs.push(d.inner.clone());
-                dargs.push(Value::list(args));
+                dargs.push(Value::list(args.clone()));
                 dargs.extend(d.dec_args.iter().cloned());
                 let result = self.call_value(ctx, &d.decorator, dargs, Vec::new(), span)?;
-                match signature.and_then(|def| def.ret.clone()) {
+                let result = match signature
+                    .as_ref()
+                    .and_then(|function| function.def.ret.clone())
+                {
                     Some(ty) => self
                         .coerce_runtime_annotation(result, &ty)
                         .map_err(|reason| {
@@ -340,9 +441,13 @@ impl Interp {
                                 "TypeError",
                                 annotation_return_error("decorated call", &ty, reason),
                             ))
-                        }),
-                    _ => Ok(result),
+                        })?,
+                    _ => result,
+                };
+                if let Some(function) = &signature {
+                    self.enforce_decorated_postconditions(function, &args, &result)?;
                 }
+                Ok(result)
             }
             other => self.err_at(
                 ctx,
@@ -453,12 +558,19 @@ impl Interp {
                     Some(ty) => match self.coerce_runtime_annotation(v, ty) {
                         Ok(value) => value,
                         Err(reason) => {
-                            return self.err_at(
+                            let error = self.err_at(
                                 &ctx,
                                 def.span,
                                 "TypeError",
                                 &annotation_return_error(&format!("{}()", def.name), ty, reason),
-                            )
+                            );
+                            return match error {
+                                Err(Flow::Error(mut error)) => {
+                                    error.trace.push(def.name.clone());
+                                    Err(Flow::Error(error))
+                                }
+                                other => other,
+                            };
                         }
                     },
                     _ => v,
@@ -770,6 +882,41 @@ impl Interp {
             TypeKind::Named { path, args } => {
                 let name = path.last().map(String::as_str).unwrap_or_default();
                 is_exact_rational_annotation(ty)
+                    || matches!(
+                        name,
+                        "int"
+                            | "Int"
+                            | "ZZ"
+                            | "i64"
+                            | "i32"
+                            | "u64"
+                            | "u32"
+                            | "i16"
+                            | "u16"
+                            | "i8"
+                            | "u8"
+                            | "f32"
+                            | "f64"
+                            | "float"
+                            | "bool"
+                            | "str"
+                            | "String"
+                    )
+                    || matches!(
+                        name,
+                        "complex"
+                            | "Complex"
+                            | "interval"
+                            | "Interval"
+                            | "quaternion"
+                            | "Quaternion"
+                            | "modint"
+                            | "ModInt"
+                            | "decimal"
+                            | "Decimal"
+                            | "FiniteSet"
+                            | "Truth"
+                    )
                     || matches!(name, "dict" | "Dict" | "Map")
                         && args.len() == 2
                         && args
@@ -820,6 +967,18 @@ impl Interp {
                             | "float"
                             | "Tensor"
                             | "tensor"
+                            | "complex"
+                            | "Complex"
+                            | "interval"
+                            | "Interval"
+                            | "quaternion"
+                            | "Quaternion"
+                            | "modint"
+                            | "ModInt"
+                            | "decimal"
+                            | "Decimal"
+                            | "FiniteSet"
+                            | "Truth"
                             | "bool"
                             | "str"
                             | "String"
@@ -843,13 +1002,40 @@ impl Interp {
     }
 
     fn call_fn_body(&mut self, ctx: &Ctx, def: &Rc<FnDef>) -> ExecResult<Value> {
-        if def.simulate {
+        let model_backed = def.simulate || def.by.is_some();
+        let bridge_exposed = self
+            .bridge_target_for(&ctx.module, &def.name, def.span)
+            .is_some();
+        if def.from.is_some() && bridge_exposed {
+            return self.err_at(
+                ctx,
+                def.span,
+                "DefinitionError",
+                &format!(
+                    "{}() declares conflicting foreign implementations",
+                    def.name
+                ),
+            );
+        }
+        let foreign = def.from.is_some() || bridge_exposed;
+        if model_backed && foreign {
+            return self.err_at(
+                ctx,
+                def.span,
+                "DefinitionError",
+                &format!(
+                    "{}() declares conflicting model-backed and foreign implementations",
+                    def.name
+                ),
+            );
+        }
+        if model_backed {
             return engine::simulate_call(self, ctx, def);
         }
-        // Contract-only bodies are native/foreign boundaries. Dispatch them
-        // before the bytecode fast path: compiling `pass` would otherwise turn
-        // a real bridge call into a silent `None` result in VM mode.
-        if !body_has_executable(&def.body) && def.ret.is_some() && !def.sig_only {
+        // Foreign boundaries dispatch by declaration identity, never by body
+        // shape: an invalid executable body must not become a Sema fallback for
+        // a ported or bridge-exposed declaration.
+        if foreign {
             return self.call_extern(ctx, def);
         }
         // Bytecode VM fast path (§5.36): compilable functions (no simulate/
@@ -868,26 +1054,55 @@ impl Interp {
         // require/ensure/check, so a self-referential property (`ensure f(x) ==
         // f(y)`) neither recurses nor re-checks (§5.7).
         let enforce_contracts = self.contract_depth == 0;
-        let mut deferred_ensures: Vec<Expr> = Vec::new();
-        let mut deferred_checks: Vec<Expr> = Vec::new();
+        let signature = callable_signature_preamble(&def.body);
+        let deferred_ensures = enforce_contracts
+            .then(|| {
+                signature
+                    .iter()
+                    .filter_map(|statement| match &statement.kind {
+                        StmtKind::Ensure(expr) => Some(expr.clone()),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        let deferred_checks = enforce_contracts
+            .then(|| {
+                signature
+                    .iter()
+                    .filter_map(|statement| match &statement.kind {
+                        StmtKind::Check(expr) => Some(expr.clone()),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        if enforce_contracts {
+            for statement in signature {
+                if matches!(statement.kind, StmtKind::Require(_)) {
+                    self.exec_stmt(ctx, statement)?;
+                }
+            }
+        }
         let mut flow_result = Value::None;
         let mut returned = false;
-        for stmt in &def.body {
-            match &stmt.kind {
-                StmtKind::Ensure(e) if enforce_contracts => deferred_ensures.push(e.clone()),
-                StmtKind::Ensure(_) => {}
-                StmtKind::Check(e) if enforce_contracts && mentions_name(e, "result") => {
-                    deferred_checks.push(e.clone())
+        for (index, stmt) in def.body.iter().enumerate() {
+            if index < signature.len()
+                && matches!(
+                    stmt.kind,
+                    StmtKind::Require(_) | StmtKind::Ensure(_) | StmtKind::Check(_)
+                )
+            {
+                continue;
+            }
+            match self.exec_stmt(ctx, stmt) {
+                Ok(()) => {}
+                Err(Flow::Return(v)) => {
+                    flow_result = v;
+                    returned = true;
+                    break;
                 }
-                _ => match self.exec_stmt(ctx, stmt) {
-                    Ok(()) => {}
-                    Err(Flow::Return(v)) => {
-                        flow_result = v;
-                        returned = true;
-                        break;
-                    }
-                    Err(other) => return Err(other),
-                },
+                Err(other) => return Err(other),
             }
         }
         if def.stream && !returned {
@@ -914,7 +1129,7 @@ impl Interp {
         self.contract_depth += 1;
         let ensure_result = (|| {
             for e in &deferred_ensures {
-                if !self.eval(ctx, e)?.truthy() {
+                if !self.eval_truth(ctx, e)? {
                     return self.err_at(
                         ctx,
                         e.span,
@@ -940,17 +1155,44 @@ impl Interp {
     /// Ported defs and bridge-exposed defs: contract-only bodies dispatched to
     /// the native registry, with require/ensure enforced on the boundary.
     fn call_extern(&mut self, ctx: &Ctx, def: &Rc<FnDef>) -> ExecResult<Value> {
-        for stmt in &def.body {
-            if let StmtKind::Require(e) = &stmt.kind {
-                if !self.eval(ctx, e)?.truthy() {
-                    return self.err_at(
-                        ctx,
-                        e.span,
-                        "ContractViolation",
-                        &format!("require failed in {}()", def.name),
-                    );
+        let signature = callable_signature_preamble(&def.body);
+        let tail = &def.body[signature.len()..];
+        if !tail.is_empty() && !is_lone_pass_callable_placeholder(&def.body) {
+            let kind = if def.from.is_some() {
+                "ported"
+            } else {
+                "bridge"
+            };
+            return self.err_at(
+                ctx,
+                tail[0].span,
+                "DefinitionError",
+                &format!(
+                    "{kind} {}() has an executable or unrecognized body statement; {kind} bodies are declarative",
+                    def.name
+                ),
+            );
+        }
+        let enforce_contracts = self.contract_depth == 0;
+        if enforce_contracts {
+            self.contract_depth += 1;
+            let preconditions = (|| {
+                for stmt in signature {
+                    if let StmtKind::Require(e) = &stmt.kind {
+                        if !self.eval_truth(ctx, e)? {
+                            return self.err_at(
+                                ctx,
+                                e.span,
+                                "ContractViolation",
+                                &format!("require failed in {}()", def.name),
+                            );
+                        }
+                    }
                 }
-            }
+                Ok(())
+            })();
+            self.contract_depth -= 1;
+            preconditions?;
         }
         let params: Vec<Value> = def
             .params
@@ -959,25 +1201,33 @@ impl Interp {
             .collect();
         let result = crate::native::call_native(self, ctx, &def.name, &params, def)?;
         ctx.env.declare("result", result.clone());
-        for stmt in &def.body {
-            match &stmt.kind {
-                StmtKind::Ensure(e) => {
-                    if !self.eval(ctx, e)?.truthy() {
-                        return self.err_at(
-                            ctx,
-                            e.span,
-                            "ContractViolation",
-                            &format!(
-                                "extern ensure failed in {}(): {}",
-                                def.name,
-                                self.span_text(&ctx.module, e.span)
-                            ),
-                        );
+        if enforce_contracts {
+            self.contract_depth += 1;
+            let postconditions = (|| {
+                for stmt in signature {
+                    match &stmt.kind {
+                        StmtKind::Ensure(e) => {
+                            if !self.eval_truth(ctx, e)? {
+                                return self.err_at(
+                                    ctx,
+                                    e.span,
+                                    "ContractViolation",
+                                    &format!(
+                                        "extern ensure failed in {}(): {}",
+                                        def.name,
+                                        self.span_text(&ctx.module, e.span)
+                                    ),
+                                );
+                            }
+                        }
+                        StmtKind::Check(e) => self.run_check(ctx, e)?,
+                        _ => {}
                     }
                 }
-                StmtKind::Check(e) => self.run_check(ctx, e)?,
-                _ => {}
-            }
+                Ok(())
+            })();
+            self.contract_depth -= 1;
+            postconditions?;
         }
         Ok(result)
     }
@@ -1679,12 +1929,9 @@ impl Interp {
         span: Span,
     ) -> ExecResult<Value> {
         // A Python object handle (§5.44): `obj.attr` routes to the worker, so
-        // Python attributes/methods are accessed natively.
+        // Python attributes/methods are accessed natively. `py_getattr` owns
+        // the unconditional, resource-aware effect check.
         if crate::pybridge::is_pyobj(base) {
-            // Governed FFI: attribute access on a Python handle is a foreign call.
-            if self.governed() {
-                self.check_effect_op(ctx, span, "ffi.call")?;
-            }
             return self.py_getattr(ctx, base, name, span);
         }
         match base {
@@ -1735,6 +1982,19 @@ impl Interp {
                         return Ok(Value::Float(*value));
                     }
                 }
+                if ns.as_ref() == "Truth" {
+                    let truth = match name {
+                        "false" => Some(crate::finite::TruthValue::False),
+                        "unknown" => Some(crate::finite::TruthValue::Unknown(Rc::from(
+                            "explicit unknown",
+                        ))),
+                        "true" => Some(crate::finite::TruthValue::True),
+                        _ => None,
+                    };
+                    if let Some(value) = truth {
+                        return Ok(Value::Truth(value));
+                    }
+                }
                 Ok(Value::Builtin(Rc::from(format!("{ns}.{name}").as_str())))
             }
             Value::Suite(s) => match s.kw.as_str() {
@@ -1766,6 +2026,16 @@ impl Interp {
                     span,
                     "AttributeError",
                     &format!("rational has no attribute '{name}'"),
+                ),
+            },
+            Value::Domain(value) => match crate::domains::attribute(value, name) {
+                Some(Ok(value)) => Ok(value),
+                Some(Err(error)) => self.err_at(ctx, span, error.kind, &error.message),
+                None => self.err_at(
+                    ctx,
+                    span,
+                    "AttributeError",
+                    &format!("{} has no attribute '{name}'", base.type_name()),
                 ),
             },
             Value::Prompt(p) => match name {
@@ -1810,7 +2080,13 @@ impl Interp {
                 _ => Ok(Value::str(format!("{}:{}", e.kind, name))),
             },
             Value::Str(s) => match name {
-                "embedding" => Ok(Value::Embedding(Rc::new(self.engine.embed(s)))),
+                "embedding" => {
+                    crate::prelude::authorize_configured_model(self, ctx, span, "embed", "embed")?;
+                    match self.embed_seam(s) {
+                        Ok(vector) => Ok(Value::Embedding(Rc::new(vector))),
+                        Err(error) => self.model_err_at(ctx, span, &error),
+                    }
+                }
                 _ => Ok(Value::Bound(Rc::new(BoundVal {
                     recv: base.clone(),
                     method: name.to_string(),
@@ -1838,7 +2114,8 @@ impl Interp {
                 ),
             },
             Value::Bridge(b) => {
-                let (decl, module) = match self.bridges.get(&b.name) {
+                let bridge_key = format!("{}::{}", b.module, b.name);
+                let (decl, module) = match self.bridges.get(&bridge_key) {
                     Some(info) => (info.decl.clone(), info.module.clone()),
                     None => {
                         return self.err_at(
@@ -1960,14 +2237,23 @@ impl Interp {
     /// `net.connect` forbid/allow rules on the target host, denying with a typed
     /// `Denied` error when a policy does not admit the endpoint.
     pub fn check_endpoint(&mut self, ctx: &Ctx, url: &str, span: Span) -> ExecResult<()> {
-        let host = url
-            .split("://")
-            .nth(1)
-            .unwrap_or(url)
-            .split('/')
-            .next()
-            .unwrap_or(url)
-            .to_string();
+        let host = url::Url::parse(url)
+            .ok()
+            .and_then(|parsed| {
+                parsed.host_str().map(|host| match parsed.port() {
+                    Some(port) => format!("{host}:{port}"),
+                    None => host.to_string(),
+                })
+            })
+            .unwrap_or_else(|| {
+                url.split("://")
+                    .nth(1)
+                    .unwrap_or(url)
+                    .split('/')
+                    .next()
+                    .unwrap_or(url)
+                    .to_string()
+            });
         for policy in self.policies.clone() {
             for pat in &policy.forbid {
                 if pat.path == "net.connect"
@@ -2012,6 +2298,47 @@ impl Interp {
     }
 
     pub(crate) fn check_effect_op(&mut self, ctx: &Ctx, span: Span, path: &str) -> ExecResult<()> {
+        self.check_effect_op_inner(ctx, span, path, "", true)
+    }
+
+    pub(crate) fn check_effect_op_resource(
+        &mut self,
+        ctx: &Ctx,
+        span: Span,
+        path: &str,
+        resource: &str,
+    ) -> ExecResult<()> {
+        self.check_effect_op_inner(ctx, span, path, resource, true)
+    }
+
+    pub(crate) fn check_effect_op_scoped_resource(
+        &mut self,
+        ctx: &Ctx,
+        span: Span,
+        path: &str,
+        scope: &str,
+        resource: &str,
+    ) -> ExecResult<()> {
+        self.check_effect_op_scoped_inner(ctx, span, path, scope, resource)
+    }
+
+    pub(crate) fn check_effect_op_deferred(
+        &mut self,
+        ctx: &Ctx,
+        span: Span,
+        path: &str,
+    ) -> ExecResult<()> {
+        self.check_effect_op_inner(ctx, span, path, "", false)
+    }
+
+    fn check_effect_op_inner(
+        &mut self,
+        ctx: &Ctx,
+        span: Span,
+        path: &str,
+        resource: &str,
+        record: bool,
+    ) -> ExecResult<()> {
         if let Some(row) = self.effect_stack.last() {
             if !row_declares(row, path) {
                 return self.err_at(
@@ -2064,7 +2391,7 @@ impl Interp {
             // endpoint is attached; headless (no endpoint) fails closed to deny.
             if self.root_approval.iter().any(|e| e == path) {
                 if self.policy_endpoint.is_some() {
-                    if !self.governor_decision(path, "") {
+                    if !self.governor_decision(path, resource) {
                         return self.err_at(
                             ctx,
                             span,
@@ -2078,6 +2405,7 @@ impl Interp {
                         &[
                             ("verdict", "deny".to_string()),
                             ("effect", path.to_string()),
+                            ("resource", resource.to_string()),
                             ("reason", "approval-required-headless".to_string()),
                         ],
                     );
@@ -2091,7 +2419,9 @@ impl Interp {
                 }
             }
         }
-        self.journal.record("effect", &[("path", path.to_string())]);
+        if record {
+            self.journal.record_effect_path(path);
+        }
         Ok(())
     }
 
@@ -2102,12 +2432,37 @@ impl Interp {
         path: &str,
         scope: &str,
     ) -> ExecResult<()> {
+        self.check_effect_op_scoped_inner(ctx, span, path, scope, scope)
+    }
+
+    fn check_effect_op_scoped_inner(
+        &mut self,
+        ctx: &Ctx,
+        span: Span,
+        path: &str,
+        scope: &str,
+        resource: &str,
+    ) -> ExecResult<()> {
         if let Some(row) = self.effect_scope_stack.last() {
             let declared = row.iter().any(|(declared_path, args)| {
                 declared_path == "*"
-                    || (declared_path == path && args.iter().any(|arg| arg == scope))
+                    || (declared_path == path
+                        && (args.is_empty()
+                            || args
+                                .iter()
+                                .any(|declared| scope_matches(path, declared, scope))))
             });
             if !declared {
+                self.journal.decision(
+                    "effect",
+                    &[
+                        ("verdict", "deny".to_string()),
+                        ("effect", path.to_string()),
+                        ("scope", scope.to_string()),
+                        ("resource", resource.to_string()),
+                        ("reason", "outside-active-effect-row".to_string()),
+                    ],
+                );
                 return self.err_at(
                     ctx,
                     span,
@@ -2119,16 +2474,35 @@ impl Interp {
             }
         }
         for policy in self.policies.clone() {
+            let unscoped_allow = policy
+                .allow
+                .iter()
+                .any(|pattern| pattern.path == path && pattern.args.is_empty());
             let scoped_allows = policy
                 .allow
                 .iter()
                 .filter(|pattern| pattern.path == path && !pattern.args.is_empty())
                 .collect::<Vec<_>>();
-            if !scoped_allows.is_empty()
-                && !scoped_allows
-                    .iter()
-                    .any(|pattern| pattern.args.iter().any(|arg| arg == scope))
+            if !unscoped_allow
+                && !scoped_allows.is_empty()
+                && !scoped_allows.iter().any(|pattern| {
+                    pattern
+                        .args
+                        .iter()
+                        .any(|allowed| scope_matches(path, allowed, scope))
+                })
             {
+                self.journal.decision(
+                    "policy",
+                    &[
+                        ("verdict", "deny".to_string()),
+                        ("policy", policy.name.clone()),
+                        ("effect", path.to_string()),
+                        ("scope", scope.to_string()),
+                        ("resource", resource.to_string()),
+                        ("reason", "outside-scoped-allow".to_string()),
+                    ],
+                );
                 return self.err_at(
                     ctx,
                     span,
@@ -2136,11 +2510,33 @@ impl Interp {
                     &format!("policy {} does not allow {path}(\"{scope}\")", policy.name),
                 );
             }
-            if policy
-                .forbid
-                .iter()
-                .any(|pattern| pattern.path == path && pattern.args.iter().any(|arg| arg == scope))
-            {
+            let forbidden = policy.forbid.iter().any(|pattern| {
+                if pattern.path != path {
+                    return false;
+                }
+                pattern
+                    .args
+                    .iter()
+                    .any(|forbidden| scope_matches(path, forbidden, scope))
+                    || pattern.args.is_empty()
+                        && !pattern.excepts.is_empty()
+                        && !pattern
+                            .excepts
+                            .iter()
+                            .any(|allowed| scope_matches(path, allowed, scope))
+            });
+            if forbidden {
+                self.journal.decision(
+                    "policy",
+                    &[
+                        ("verdict", "deny".to_string()),
+                        ("policy", policy.name.clone()),
+                        ("effect", path.to_string()),
+                        ("scope", scope.to_string()),
+                        ("resource", resource.to_string()),
+                        ("reason", "scoped-forbid".to_string()),
+                    ],
+                );
                 return self.err_at(
                     ctx,
                     span,
@@ -2149,7 +2545,7 @@ impl Interp {
                 );
             }
         }
-        self.check_effect_op(ctx, span, path)
+        self.check_effect_op_inner(ctx, span, path, resource, true)
     }
 
     fn check_callee_effects(&mut self, ctx: &Ctx, def: &FnDef, row: &[String]) -> ExecResult<()> {
@@ -2167,6 +2563,45 @@ impl Interp {
                         def.name
                     ),
                 );
+            }
+        }
+        if let Some(parent_scopes) = self.effect_scope_stack.last() {
+            for (child_path, child_args) in effect_row_scopes(def) {
+                let admitted = parent_scopes.iter().any(|(parent_path, parent_args)| {
+                    if parent_path == "*" {
+                        return true;
+                    }
+                    if parent_path != &child_path
+                        && !child_path.starts_with(&format!("{parent_path}."))
+                    {
+                        return false;
+                    }
+                    if child_args.is_empty() {
+                        return parent_args.is_empty();
+                    }
+                    parent_args.is_empty()
+                        || child_args.iter().all(|child_scope| {
+                            parent_args.iter().any(|parent_scope| {
+                                scope_matches(&child_path, parent_scope, child_scope)
+                            })
+                        })
+                });
+                if !admitted {
+                    let display = if child_args.is_empty() {
+                        child_path.clone()
+                    } else {
+                        format!("{child_path}({})", child_args.join(", "))
+                    };
+                    return self.err_at(
+                        ctx,
+                        def.span,
+                        "Denied",
+                        &format!(
+                            "call to {}() requires effect {display}, which exceeds the caller's scoped authority",
+                            def.name
+                        ),
+                    );
+                }
             }
         }
         Ok(())
@@ -2330,14 +2765,21 @@ impl Interp {
                 Err(other) => return Err(other),
             },
             ExpectHead::Expr(e) => match self.eval(&scope, e) {
-                Ok(v) if v.truthy() => None,
-                Ok(_) => Some(Value::error(
-                    "SemanticsViolation",
-                    format!(
-                        "expect predicate failed: {}",
-                        self.span_text(&scope.module, e.span)
-                    ),
-                )),
+                Ok(value) => match self.checked_truth(&scope, e.span, &value) {
+                    Ok(true) => None,
+                    Ok(false) => Some(Value::error(
+                        "SemanticsViolation",
+                        format!(
+                            "expect predicate failed: {}",
+                            self.span_text(&scope.module, e.span)
+                        ),
+                    )),
+                    Err(Flow::Error(err)) => {
+                        self.capture_error(&err);
+                        Some(err.value)
+                    }
+                    Err(other) => return Err(other),
+                },
                 Err(Flow::Error(err)) => {
                     self.capture_error(&err);
                     Some(err.value)
@@ -2516,6 +2958,13 @@ impl Interp {
                 _ => work.push(stmt),
             }
         }
+        let supervise_depth = self.begin_supervise_observation(
+            ctx,
+            args.first()
+                .map(|a| a.span)
+                .or_else(|| work.first().map(|s| s.span)),
+            restart_limit,
+        )?;
 
         // Run the work, retrying on error up to `restart_limit` times.
         let mut attempt = 0i64;
@@ -2532,7 +2981,10 @@ impl Interp {
                     }
                     // A real control-flow signal (return/break/continue) is not a
                     // fault — propagate it.
-                    Err(other) => return Err(other),
+                    Err(other) => {
+                        self.finish_supervise_observation(supervise_depth, None)?;
+                        return Err(other);
+                    }
                 }
             }
             let Some(err) = failed else {
@@ -2542,6 +2994,7 @@ impl Interp {
                         &[("scope", label.clone()), ("attempt", attempt.to_string())],
                     );
                 }
+                self.finish_supervise_observation(supervise_depth, None)?;
                 return Ok(());
             };
             // Capture the repair packet and record the failure.
@@ -2554,6 +3007,7 @@ impl Interp {
                     ("error", format!("{}: {}", err.kind(), err.message())),
                 ],
             );
+            self.record_supervise_attempt_failure(supervise_depth, &err)?;
             // Restart first (transient-fault assumption) — a governed decision.
             if attempt < restart_limit {
                 attempt += 1;
@@ -2565,6 +3019,7 @@ impl Interp {
                         ("of", restart_limit.to_string()),
                     ],
                 );
+                self.record_supervise_retry(supervise_depth, true)?;
                 continue;
             }
             // Restarts exhausted → last resort: the governed self-heal gauntlet.
@@ -2576,7 +3031,7 @@ impl Interp {
             if let Some((kwargs, hbody)) = heal {
                 if !heal_used {
                     heal_used = true;
-                    if self.run_heal_gauntlet(ctx, &label, kwargs, hbody) {
+                    if self.run_heal_gauntlet(ctx, &label, kwargs, hbody)? {
                         self.journal.decision(
                             "heal",
                             &[
@@ -2585,10 +3040,12 @@ impl Interp {
                                 ("action", "retry".to_string()),
                             ],
                         );
+                        self.record_supervise_retry(supervise_depth, false)?;
                         continue; // re-run the work with the hot-swapped code
                     }
                 }
             }
+            self.finish_supervise_observation(supervise_depth, Some(&err))?;
             if let Some(fb) = &fallback {
                 let v = self.eval(ctx, fb)?;
                 self.journal.decision(
@@ -2619,7 +3076,7 @@ impl Interp {
         scope: &str,
         kwargs: &[(String, Expr)],
         body: Option<&Block>,
-    ) -> bool {
+    ) -> ExecResult<bool> {
         let eval_kw = |me: &mut Self, key: &str| -> Option<String> {
             kwargs
                 .iter()
@@ -2638,7 +3095,7 @@ impl Interp {
             ],
         );
         // The healer proposes the minimal fix (model-backed, bounded).
-        let patch_source = self.emit_heal_suggestion(ctx, scope);
+        let patch_source = self.emit_heal_suggestion(ctx, scope)?;
 
         // Evaluate the acceptance gauntlet: every `require` gate must hold.
         let mut all_pass = true;
@@ -2648,16 +3105,24 @@ impl Interp {
                 match &stmt.kind {
                     StmtKind::Require(expr) => {
                         let gate = self.span_text(&ctx.module, expr.span);
-                        let ok = self.eval(ctx, expr).map(|v| v.truthy()).unwrap_or(false);
+                        let (result, error) = match self.eval_truth(ctx, expr) {
+                            Ok(true) => ("pass", None),
+                            Ok(false) => ("fail", None),
+                            Err(Flow::Error(err)) => {
+                                ("error", Some(format!("{}: {}", err.kind(), err.message())))
+                            }
+                            Err(flow) => return Err(flow),
+                        };
                         self.journal.decision(
                             "heal.gate",
                             &[
                                 ("scope", scope.to_string()),
                                 ("gate", gate),
-                                ("result", if ok { "pass" } else { "fail" }.to_string()),
+                                ("result", result.to_string()),
+                                ("error", error.unwrap_or_default()),
                             ],
                         );
-                        if !ok {
+                        if result != "pass" {
                             all_pass = false;
                         }
                     }
@@ -2684,7 +3149,7 @@ impl Interp {
                     ),
                 ],
             );
-            return false;
+            return Ok(false);
         }
         // Every gate held. In `live` mode, hot-swap the proposed source into the
         // running module — the runtime rewrites its own code. Otherwise stage it.
@@ -2714,14 +3179,13 @@ impl Interp {
                 ],
             );
         }
-        applied
+        Ok(applied)
     }
 
     /// Hand the captured repair packet to a configured heal/generate model and
     /// journal + return its suggested fix (bounded, best-effort). The suggestion
     /// is what the gauntlet installs in `live` mode.
-    fn emit_heal_suggestion(&mut self, ctx: &Ctx, scope: &str) -> String {
-        let _ = ctx;
+    fn emit_heal_suggestion(&mut self, ctx: &Ctx, scope: &str) -> ExecResult<String> {
         let packet = match self.build_trace() {
             Value::Struct(t) => t
                 .fields
@@ -2732,13 +3196,23 @@ impl Interp {
             _ => String::new(),
         };
         if packet.is_empty() {
-            return String::new();
+            return Ok(String::new());
         }
         let prompt =
             format!("A supervised Sema scope failed. Propose the minimal fix.\n\n{packet}");
-        let suggestion = self.agent_generate(&prompt, 128, || {
+        crate::prelude::authorize_configured_model(
+            self,
+            ctx,
+            Span::dummy(),
+            "generate",
+            "generate",
+        )?;
+        let suggestion = match self.agent_generate(&prompt, 128, || {
             "(configure [models] generate for a heal suggestion)".to_string()
-        });
+        }) {
+            Ok(suggestion) => suggestion,
+            Err(error) => return self.model_err_at(ctx, Span::dummy(), &error),
+        };
         self.journal.decision(
             "heal.suggestion",
             &[
@@ -2746,7 +3220,7 @@ impl Interp {
                 ("patch_preview", crate::interp::preview(&suggestion, 160)),
             ],
         );
-        suggestion
+        Ok(suggestion)
     }
 
     pub fn exec_directive(
@@ -2874,7 +3348,7 @@ impl Interp {
         for e in &deferred {
             if matches!(e.kind, ExprKind::Semantics(_)) {
                 self.run_check(&ctx, e)?;
-            } else if !self.eval(&ctx, e)?.truthy() {
+            } else if !self.eval_truth(&ctx, e)? {
                 return self.err_at(
                     &ctx,
                     e.span,
@@ -3006,7 +3480,7 @@ impl Interp {
                             }
                         }
                         StmtKind::Ensure(e) => {
-                            if !self.eval(&scope, e)?.truthy() {
+                            if !self.eval_truth(&scope, e)? {
                                 return self.err_at(
                                     &scope,
                                     e.span,
@@ -3337,7 +3811,7 @@ impl Interp {
                                 env: scope.env.child(),
                             };
                             wscope.env.declare("value", v.clone());
-                            if !self.eval(&wscope, w)?.truthy() {
+                            if !self.eval_truth(&wscope, w)? {
                                 return self.err_at(
                                     &wscope,
                                     w.span,
@@ -3451,7 +3925,7 @@ impl Interp {
         }
         // 4. Cross-field `require` clauses, checked on the final overlaid values.
         for e in &requires {
-            if !self.eval(&scope, e)?.truthy() {
+            if !self.eval_truth(&scope, e)? {
                 return self.err_at(
                     &scope,
                     e.span,
@@ -3962,13 +4436,57 @@ fn row_declares(row: &[String], path: &str) -> bool {
         .any(|p| p == "*" || p == path || path.starts_with(&format!("{p}.")))
 }
 
+pub(crate) fn scope_matches(path: &str, declared: &str, actual: &str) -> bool {
+    if path != "ffi.call" {
+        return declared == actual;
+    }
+    if matches!(declared, "python" | "py") {
+        return actual == "python" || actual.starts_with("python:");
+    }
+    if matches!(declared, "js" | "ts") {
+        return matches!(actual, "js" | "ts")
+            || actual.starts_with("js:")
+            || actual.starts_with("ts:");
+    }
+    if declared == "c" {
+        return actual == "c" || actual.starts_with("c:");
+    }
+    declared == actual
+}
+
+#[cfg(test)]
+mod effect_scope_tests {
+    use super::scope_matches;
+
+    #[test]
+    fn foreign_scopes_are_exact_except_for_explicit_family_grants() {
+        let target = "python:v1:module=numpy.fft:member=rfft";
+        assert!(scope_matches("ffi.call", "python", target));
+        assert!(!scope_matches("ffi.call", "numpy.fft", target));
+        assert!(!scope_matches("ffi.call", "builtins", "builtins.str"));
+        assert!(scope_matches("ffi.call", target, target));
+        assert!(!scope_matches(
+            "ffi.call",
+            "python:v1:module=numpy:attr=fft:attr=rfft",
+            target
+        ));
+        assert!(!scope_matches(
+            "ffi.call",
+            "builtins.str",
+            "builtins.strength"
+        ));
+        assert!(!scope_matches("ffi.call", "python", "js"));
+        assert!(!scope_matches("fs.read", "allowed.md", "allowed.md.secret"));
+    }
+}
+
 /// Row-level policy verdict for one declared effect path. Forbid entries with
 /// excepts pass here (their endpoints are checked at the operation).
 fn deny_reason(policy: &PolicyVal, path: &str) -> Option<String> {
     let mut has_scoped_forbid = false;
     for pat in &policy.forbid {
         if pat.path == path {
-            if pat.excepts.is_empty() {
+            if pat.args.is_empty() && pat.excepts.is_empty() {
                 return Some("forbidden capability".into());
             }
             has_scoped_forbid = true;
@@ -4004,26 +4522,6 @@ fn find_bridge_def(decl: &BridgeDecl, name: &str) -> Option<FnDef> {
         }
     }
     None
-}
-
-pub fn body_has_executable(body: &Block) -> bool {
-    body.iter().any(|s| {
-        matches!(
-            s.kind,
-            StmtKind::Expr(_)
-                | StmtKind::Assign { .. }
-                | StmtKind::Return(_)
-                | StmtKind::Yield(_)
-                | StmtKind::If { .. }
-                | StmtKind::While { .. }
-                | StmtKind::LoopUntil { .. }
-                | StmtKind::For { .. }
-                | StmtKind::Match { .. }
-                | StmtKind::With { .. }
-                | StmtKind::Expect { .. }
-                | StmtKind::Emit { .. }
-        )
-    })
 }
 
 /// Char-index of `needle` in `haystack` (first or last), or -1 if absent — the

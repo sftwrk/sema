@@ -1,25 +1,34 @@
 # Sema Interop Architecture — the Adoption Bridge
 
-> **Status:** design doc, research-and-design phase (no implementation). Requirements: [BRIEF §5](./BRIEF.md) (interop is adoption-critical), §3.7 (`native`), §4 (true parallelism), §9 (on-device north star).
+> **Status:** design plus bounded implementation. Real Python, JavaScript/TypeScript, and C bridge adapters exist; the broader compile-target, isolation, zero-copy, and admitted-translation architecture remains staged. Requirements: [BRIEF §5](./BRIEF.md) (interop is adoption-critical), §3.7 (`native`), §4 (true parallelism), §9 (on-device north star).
 > **Primary evidence:** [./research/07-interop.md](./research/07-interop.md) (bridges, case studies), [./research/06-runtime-substrate.md](./research/06-runtime-substrate.md) (host language, C ABI, engines), [./research/12-syntax-dx.md](./research/12-syntax-dx.md) (packaging, adoption empirics, keyword ergonomics).
 > Code examples follow **canonical LANGUAGE.md syntax** except where foreign-language or manifest fragments are shown.
 
-Scope note: this document covers the three *in-process* membranes — `bridge` (foreign code),
+Scope note: this document covers the three foreign-code membranes — `bridge` (foreign code),
 `ported` (translated code), `native import` (bound libraries). The fourth membrane,
 **`service` (separate process/machine, wire ABI = the LANGUAGE §5.22 schema mapping), is
 specified in LANGUAGE §5.24** with its transport profile in RUNTIME §8.1; it reuses this
 document's data plane (§6) for Sema-to-Sema bulk payloads.
 
-> **Implementation status (2026-07-08):** the full architecture below is the
-> design; a **working v0 bridge exists today** via `service`-membrane serve mode
-> (§0), proving the Python→Sema direction end-to-end. The in-process native
-> paths (§4, §5) are the next step and are intended to be *call-site identical*
-> to the v0, so switching transports won't change user code.
+> **Implementation status (2026-07-13):** the full architecture below is still
+> the target, but the runtime now executes real persistent-worker Python and
+> JavaScript/TypeScript bridges and a bounded declaration-derived C ABI. The JS
+> worker executes an exact dependency-free source snapshot in a code-generation-
+> disabled realm; imports/re-exports and asynchronous returns fail typed. Qualified
+> macOS C source builds bind the direct compiler, linker, SDK settings, resource
+> closure, preprocessed translation, and artifact across discovery, preparation,
+> and execution approvals. Signed Unix prebuilt libraries remain available under
+> the documented host-loader TCB; Linux source compilation and every Windows C
+> path fail before compiler discovery or loading. Missing or unsupported adapters
+> and unadmitted plain ports fail typed; the runtime never fabricates a foreign
+> result. The Python and Node host addons and the historical serve-mode bridge
+> (§0) cover host→Sema. Isolation breadth, the general porting pipeline, public
+> packaging, and multi-platform qualification remain incomplete.
 
-## 0. What is built today — the serve-mode bridge (v0)
+## 0. Historical first slice — the serve-mode bridge (v0)
 
 The `service` membrane (separate process, local socket) is the lowest-risk
-transport and it already works, so it is the first bridge shipped. A Sema
+transport and was the first working bridge slice. A Sema
 project run with `SEMA_SERVE=1` exposes its functions over a local HTTP endpoint
 (`http.serve`, LANGUAGE §5.34) on a host-chosen port (`SEMA_PORT`). A thin
 client in the host language spawns that process **once**, calls it many times
@@ -41,8 +50,8 @@ The Python caller never sees Sema. **Verified:** the demo returns the same
 results as the native Sema run (retrieval + full-text parity), and no `sema`
 subprocess survives the Python process. This is a real polyglot-microservice
 transport (subprocess + loopback), honest about its cost (a socket hop); it is
-the bridge you can use now while the in-process addon (§4.1) lands underneath the
-same `SemaModule` surface.
+the compatibility bridge retained alongside the current in-process addon
+candidate (§4.1) behind the same `SemaModule` surface.
 
 ### 0.1 Swappable libraries — ours or theirs, explicitly
 
@@ -63,9 +72,9 @@ is untouched. When they are **not** compatible — a type that can't cross the
 membrane, an effect the bound library would introduce — that is surfaced at the
 boundary, not hidden: `native import` carries the foreign effect into the callee's
 effect row (so the mismatch is type/effect-visible and `sema check`-flaggable),
-and non-mappable types degrade explicitly per the §7 contract rather than
-silently. The default is *ours* (native, governed, memory-safe); reaching for a
-foreign implementation is deliberate and legible. This is the honest form of "use
+and non-mappable types either fail typed or cross only under the named loss in
+the §7 contract. The default is *ours* (native, governed, memory-safe); reaching
+for a foreign implementation is deliberate and legible. This is the honest form of "use
 Python here, or use ours" — the choice is explicit, the compatible case is
 seamless, the incompatible case is flagged.
 
@@ -135,6 +144,39 @@ artifact with its own source hash and stack frames. It is never parsed as Sema
 and never inherits Sema guarantees internally. The only trusted surface is the
 `expose def` membrane.
 
+The current runtime boundary is deliberately narrower than the target design:
+
+- JavaScript/TypeScript runs in a dependency-free `vm.SourceTextModule` realm
+  with string/wasm code generation disabled. The scanner rejects static imports,
+  re-exports, and dynamic imports, including adversarial regex/division and
+  postfix `++`/`--` spellings. Inputs and outputs cross through the bounded JSON
+  codec, host objects are cloned into the guest realm, sandbox failures are guest-
+  realm errors, and Promise/thenable returns fail because this adapter is
+  synchronous.
+- A C source call passes three distinct gates: cheap source/symbol/ABI discovery
+  approval before toolchain I/O; preparation approval bound to the toolchain
+  identity; and execution approval bound to the exact preprocessed translation
+  and compiled artifact. On macOS only the direct Command Line Tools clang path
+  is qualified; xcrun launchers are rejected, and compiler, linker, canonical SDK
+  settings, `libLTO`, and the bounded Clang resource tree are hashed. Compiler
+  subprocesses have cleared environments plus CPU, memory, file, output, process-
+  group, and wall-time bounds.
+- C artifacts use unique private directories and are unlinked immediately after
+  successful or failed `dlopen` on Unix; handles are interpreter-local. Signed
+  Unix prebuilt libraries bind the primary image bytes, while transitive dynamic
+  dependencies remain part of the host loader/system-runtime TCB. Linux source
+  compilation is disabled until the full driver/linker/assembler/specs/resource/
+  sysroot closure is bound. Windows source and prebuilt execution are disabled
+  until safe dependency search, private ACLs, cleanup, and toolchain identity are
+  implemented. Governed and DAP C calls reject before discovery on every host.
+
+An optimized arm64 macOS diagnostic measured a cold C source call at 1.95–2.47 s
+(2.03 s median, three fresh processes, about 38.2 MiB peak RSS); 1.339 s was
+toolchain hashing, while a second interpreter-local call was below 1 ms. This is
+workstation evidence, not a controlled performance qualification. Same-UID/process
+isolation, a governed native worker, Linux `memfd`/`noexec` portability, hosted
+Linux/Windows checks, and controlled performance remain release work.
+
 When one bridge exposes several functions, `expose:` groups signatures without
 changing the membrane: each nested `def` still has its own contracts, effects,
 source span, and blame label. The formatter may expand it back to repeated
@@ -157,6 +199,16 @@ only best-effort confined inside the process. Generated or policy-critical
 foreign code must run in `python.isolated`, `js.component`, or the
 out-of-process `node.host` tier. C and C++ enter through stable C ABI wrappers;
 raw C++ ABI binding is not a Sema surface.
+
+The current `c.abi` slice is intentionally narrower than that target. It accepts
+only declaration-derived homogeneous scalar/vector signatures. Qualified macOS
+source is compiled from the admitted translation; signed Unix prebuilt bytes are
+copied into a private unique artifact. Unix loads immediately unlink the image and
+keep the handle only for the interpreter lifetime. It never trusts a persistent
+`.sema/native` cache. Linux source and Windows C execution fail before toolchain or
+loader entry. Governed runs and DAP sessions reject in-process C even earlier,
+until an isolated worker can provide a real policy boundary and keep native stdout
+away from framed debug traffic.
 
 ---
 
@@ -201,13 +253,18 @@ The C ABI is simultaneously the **export surface** (what PyO3/napi-rs shells con
 
 ## 4. The Python bridge
 
-### 4.1 Python → Sema: `import sema` as a native extension
+### 4.1 Python → Sema: `import sema_lang_native` as a native extension
 
-**Decision: maturin-built PyO3 wheels, free-threading-native from day one.**
+**Current candidate: a maturin-built, CPython 3.12-only, GIL-bound PyO3 wheel.**
 
-- **Wheel matrix** (per OS/arch, per [PyO3's own guidance](https://pyo3.rs/main/building-and-distribution/multiple-python-versions), [./research/07-interop.md](./research/07-interop.md) §1.3): one **abi3** wheel (GIL builds ≥3.10), one **3.14t** version-specific wheel, one **abi3t** wheel (3.15+, both builds, per approved [PEP 803](https://peps.python.org/pep-0803/)). Converges to abi3t-only by ~2027–28. Limited API only; never touch CPython internals.
-- **`gil_used = false` from the first release.** Sema's core is GIL-independent by construction; free-threaded users (officially supported since [PEP 779](https://peps.python.org/pep-0779/)/3.14) are exactly Sema's target audience. Sema's "parallel-by-default" claim dies publicly if `import sema` convoys on the GIL ([./research/07-interop.md](./research/07-interop.md) Implications #3).
-- **Runtime residency**: importing `sema` starts the Sema scheduler in-process (threads live outside Python). Python-side calls are non-blocking submissions returning either sync-blocking results or `asyncio`-compatible awaitables. Zero interpreter warmup on the importing side — the anti-Julia requirement ([./research/07-interop.md](./research/07-interop.md) §4.2: Julia's failure was deployment shape, not bridge quality).
+- **Wheel contract today:** version-specific `cp312-cp312` wheels only. The
+  abi3/3.14t/abi3t matrix remains a target, not shipped capability.
+- **GIL contract today:** `SemaProject` is `#[pyclass(unsendable)]`, `Session`
+  uses `Rc`, and the module does not declare `gil_used = false`. Enabling that
+  flag before thread-safe ownership is implemented would be unsound.
+- **Release blocker:** make runtime ownership thread-safe, then qualify separate
+  3.14t and 3.15 abi3t artifacts. Until then this bridge makes no free-threaded,
+  abi3, or asynchronous-scheduler claim.
 - **Data**: Sema values expose `__dlpack__` (embeddings/tensors → `torch.from_dlpack` is free) and `__arrow_c_array__`/`__arrow_c_stream__` (records/streams, [Arrow PyCapsule protocol](https://arrow.apache.org/docs/format/CDataInterface/PyCapsuleInterface.html)) — §6.
 - **Callbacks** (Python functions used inside Sema circuits) are foreign ops with declared blocking class, routed to the GIL executor pool (§4.2) and visible as a distinct queue in `sema top`.
 
@@ -227,10 +284,11 @@ def spectral_features(signal: Tensor) -> Tensor:
     return np.fft.rfft(signal).abs()
 ```
 
-**Concurrency contract (the free-threading reality):**
+**Concurrency target (not implemented by the current candidate):**
 
 - On **GIL builds** (the majority for 3–5 years, [./research/07-interop.md](./research/07-interop.md) §1.1): *all* Python calls flow through a bounded attach-pool; the GIL is modeled as one more semaphore in Sema's resource manager, visible in `sema top`. Parallel Sema branches never convoy — they queue, observably.
-- On **free-threaded builds** (`python3.14t`+): detected at init; the pool widens automatically.
+- On future **free-threaded builds** (`python3.14t`+): widen only after the
+  ownership model and module declaration are independently verified.
 - **Sub-interpreters** ([PEP 734](https://peps.python.org/pep-0734/)) are used only for module-state isolation of mutually incompatible libraries — **never as a policy/security boundary**; the PEP itself warns extension modules can violate isolation.
 - **Signals**: Sema owns SIGINT and forwards cooperatively; Python signal handlers disabled by default (documented, overridable) — the embedder hazard PyO3 documents ([pyo3 marker docs](https://docs.rs/pyo3/latest/pyo3/marker/struct.Python.html)).
 
@@ -377,8 +435,9 @@ native import X          # or: ported import X (forces translation intent)
 │    │    → BIND via embedded CPython (§4.2). Translation would sever the
 │    │      ecosystem — the exact thing BRIEF §5 forbids.
 │    └─ self-contained algorithmic code (ideally with tests)
-│         → PORT: the translation pipeline (§8.3). On verification failure:
-│           automatic fallback to BIND, with a diagnostic explaining why.
+│         → PORT: the translation pipeline (§8.3). A missing or failed
+│           admission gate is a typed error; binding requires an explicit
+│           `native` declaration rather than an execution-regime fallback.
 │
 ├─ X is TypeScript/JS source
 │    ├─ npm-ecosystem-dependent → BIND (component or Node-host tier, §5.2)
@@ -401,7 +460,12 @@ Translation is a **comptime effect** executed by the compiler's IR-interpreter s
    c. contract conformance for any contracts declared at the import site;
    d. mutation-adequacy sampling on the synthesized suite so weak tests cannot launder a wrong translation (EvalPlus lesson, [./research/09-verification-testing.md](./research/09-verification-testing.md)).
 3. **Content-addressed caching.** The accepted translation artifact is written to the lockfile keyed by `hash(source) × hash(translator model+prompt+seed) × hash(grammar+toolchain version)`. Rebuilds replay the artifact; the model is never consulted again unless an input hash changes. CI without model access builds from the lockfile bit-for-bit.
-4. **Fallback.** Any gauntlet failure ⇒ automatic BIND with a diagnostic naming the failing stage and counterexample. A translation that cannot be proven equivalent does not ship — anything weaker recreates the LLM-laziness failure mode the language exists to kill ([./research/07-interop.md](./research/07-interop.md) Implications #7).
+4. **Failure is terminal for the port.** Any gauntlet failure returns a typed
+   diagnostic naming the failing stage and counterexample. The runtime does not
+   silently switch to BIND: choosing the live foreign implementation requires an
+   explicit `native`/`bridge` declaration. A translation that cannot be proven
+   equivalent does not ship — anything weaker recreates the LLM-laziness failure
+   mode the language exists to kill ([./research/07-interop.md](./research/07-interop.md) Implications #7).
 5. **Byproduct:** every verified Python↔Sema translation pair is MultiPL-T-grade training/few-shot data for the LLM-fluency pipeline ([./research/12-syntax-dx.md](./research/12-syntax-dx.md) §6) — the porting toolchain feeds the docs-as-spec corpus mechanically.
 
 ```python
@@ -409,8 +473,8 @@ Translation is a **comptime effect** executed by the compiler's IR-interpreter s
 native import "sqlite3.h" as sql          # BIND: C ABI, capability-wrapped
 native import numpy as np                 # BIND: embedded CPython (ecosystem)
 ported import "./legacy/dedupe.py" as dedupe  # PORT: translated, gauntlet-verified,
-                                              # pinned in sema.lock; falls back to BIND
-                                              # with a diagnostic if verification fails
+                                              # pinned in sema.lock; fails typed if
+                                              # verification/admission is unavailable
 ```
 
 **Rejected alternatives:** runtime/on-the-fly translation (violates BRIEF §3.7 and the determinism posture); trust-the-model translation without differential gates (Olausson/Huang self-repair evidence, [./research/10-self-healing-drift.md](./research/10-self-healing-drift.md)); translating NumPy-class ecosystem code (severs the ecosystem; forbidden by BRIEF §5 itself).
@@ -494,7 +558,7 @@ This budget, staffing implications, and per-phase negatives/risks belong in [ROA
 |---|---|---|---|
 | D1 | One Rust core behind a versioned `libsema` C ABI; thin generated shells with zero logic | Polars-proven; N ecosystems ≠ N implementations ([07 §5.0](./research/07-interop.md)) | logic-bearing per-ecosystem ports; gRPC/IPC-first substrate |
 | D2 | Bridge artifacts (`py-wheel`, `npm`) are first-class compiler targets from v0.1 | Gleam dual-target evidence ([07 §4.5](./research/07-interop.md)) | bridges as post-1.0 add-ons |
-| D3 | Python→Sema via PyO3/maturin; abi3 + 3.14t + abi3t wheel matrix; `gil_used=false` day one | PEP 779/803 timeline; Polars-class precedent ([07 §1.2–1.3](./research/07-interop.md)) | version-specific wheels only; waiting out free-threading |
+| D3 | Python→Sema currently ships only as a GIL-bound CPython 3.12 candidate; thread-safe ownership and a qualified 3.14t/abi3t matrix are blockers | Current `unsendable`/`Rc` implementation; future PEP 779/803 target ([07 §1.2–1.3](./research/07-interop.md)) | unsafely declaring `gil_used=false`; claiming unbuilt ABI matrices |
 | D4 | Sema→Python: embed libpython via dlopen; uv-provisioned pinned interpreters; GIL as a scheduler semaphore visible in `sema top` | reimplementation wall (GraalPy/HPy/Mojo, [07 §4](./research/07-interop.md)); Julia linking hell ([07 §4.2](./research/07-interop.md)) | reimplementing Python; static linking; sub-interpreters as isolation |
 | D5 | Two Python modes: `python.inline` (trusted, best-effort confinement, documented) and `python.isolated` (out-of-process, capability-exact, mandatory for generated/policy-critical code) — **explicitly weakening the brief's "as if native" to ergonomics-only** | PEP 734 isolation warning; process-level confinement reality ([07 §5.c](./research/07-interop.md)) | pretending in-process confinement holds; isolated-only (kills ergonomics/perf) |
 | D6 | JS→Sema via one napi-rs Node-API addon (Node/Bun/Deno) + WASM fallback; generated `.d.ts` | Bun/Deno run Node-API; napi-rs v3 pipeline ([07 §2.1](./research/07-interop.md)) | per-runtime bridges; `bun:ffi` primary (experimental per Bun docs) |
@@ -502,7 +566,7 @@ This budget, staffing implications, and per-phase negatives/risks belong in [ROA
 | D8 | Data plane: Arrow C Data (records) + DLPack (tensors/embeddings) + serde (small copies); crossing regime recorded in the knowledge graph | zero-copy standards adoption ([07 §3](./research/07-interop.md)); BRIEF §3.9 provenance | pickle/JSON-everything; pyarrow hard dependency |
 | D9 | Boundary is a membrane: contracts re-validated at re-entry; `Text<untrusted>` blocked from export by default; capabilities never cross; every degradation named in the type-mapping tables | blame-sound boundaries ([09](./research/09-verification-testing.md)); taint discipline ([08](./research/08-policy-governance.md)) | trusting returning values; silent semantic-type decay |
 | D10 | Split BRIEF §3.7's `native` into `native` (bind) + `ported` (translate); compiler executes the bind-vs-translate decision tree | Java `native` precedent ([12 §2.3](./research/12-syntax-dx.md)); "binding preserves ecosystems, translation preserves guarantees" ([07 §5.e](./research/07-interop.md)) | one overloaded keyword; user-chosen translation of ecosystem code |
-| D11 | `ported` = comptime effect: grammar/type-constrained generation → deterministic differential gauntlet → content-addressed lockfile artifact → auto-fallback to bind | Mojo comptime architecture ([06 §2](./research/06-runtime-substrate.md)); self-repair-needs-external-feedback evidence ([10](./research/10-self-healing-drift.md)); EvalPlus weak-suite laundering ([09](./research/09-verification-testing.md)) | on-the-fly translation; LLM-judged acceptance; uncached translation |
+| D11 | `ported` = comptime effect: grammar/type-constrained generation → deterministic differential gauntlet → content-addressed lockfile artifact; absent/failed admission is typed and terminal, while binding is an explicit `native` choice | Mojo comptime architecture ([06 §2](./research/06-runtime-substrate.md)); self-repair-needs-external-feedback evidence ([10](./research/10-self-healing-drift.md)); EvalPlus weak-suite laundering ([09](./research/09-verification-testing.md)) | on-the-fly translation; LLM-judged acceptance; uncached translation; silent bind fallback |
 | D12 | Distribution: no install scripts, content-addressed registry, CI-provenance checksummed prebuilt artifacts only, per-package capability manifests covering foreign payloads; one lockfile pins the polyglot closure | Shai-Hulud root cause ([12 §5.3](./research/12-syntax-dx.md)); rustler_precompiled ([07 §4.3](./research/07-interop.md)) | npm-style lifecycle scripts; source-build default; manifests advisory-only |
 | D13 | Sequencing: Phase 0 libraries-first (uv wedge) → Phase 1 py-wheel+npm targets → Phase 2 component tier + `ported` + isolation → Phase 3 embedded | uv/Mojo/Julia/Gleam case studies ([07 §4](./research/07-interop.md), [12 §7](./research/12-syntax-dx.md)) | language-first launch; all-bridges-at-once |
 | D14 | Phase-0 libraries carry only runtime-bound honest capabilities (`~=`/embeddings, scheduler, journal/replay, diagnostics); contracts/policy excluded or explicitly advisory-labeled, with enforcement arriving only with the language | library enforcement is bypassable by construction — SymbolicAI `@contract` advisory failure ([VISION V1](./VISION.md); [01 §6, §14](./research/01-symbolicai.md)); absorbability trap ([12 §7](./research/12-syntax-dx.md)) | advisory contracts/policy as first brand contact; full-surface library (proves Python can absorb it) |

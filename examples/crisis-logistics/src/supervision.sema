@@ -21,13 +21,37 @@ struct CrisisCycleResult:
     incidents: list[Incident]
     plan: DispatchPlan
 
+def degraded_cycle_result(reports_seen: int, prior_incidents: list[Incident], now_epoch_s: i64) -> CrisisCycleResult !{}:
+    require reports_seen >= 0
+    require now_epoch_s >= 0
+    plan = DispatchPlan(
+        generated_epoch_s=now_epoch_s,
+        assignments=[],
+        unfilled_incident_ids=[incident.id for incident in prior_incidents],
+        operator_notes=["coordination cycle degraded; no new assignments approved"],
+    )
+    snapshot = CrisisSnapshot(
+        reports_seen=reports_seen,
+        incidents_open=len(prior_incidents),
+        assignments_open=0,
+        degraded=true,
+    )
+    return CrisisCycleResult(snapshot=snapshot, incidents=prior_incidents, plan=plan)
+
+def persist_cycle(incidents: list[Incident], plan: DispatchPlan) -> None !{fs.write}:
+    fs.write("state/last-cycle.json", json.stringify({
+        "incidents_open": len(incidents),
+        "assignments_open": len(plan.assignments),
+        "generated_epoch_s": plan.generated_epoch_s,
+    }))
+
 @CrisisService
 def run_coordination_cycle(raw_reports: list[Report], resources: list[Resource], prior_incidents: list[Incident], now_epoch_s: i64) -> CrisisCycleResult !{model.invoke, model.embed, fs.write, net.connect, ffi.call, code.patch}:
     # Supervision scopes are structural. The healer cannot modify policy and can
     # only patch the blamed Sema region after replay and verification.
     supervise crisis_cycle:
         restart limit=3, window="90s"
-        fallback last_good_snapshot()
+        fallback degraded_cycle_result(len(raw_reports), prior_incidents, now_epoch_s)
         heal budget=1, window="4h", scope=patch:
             require passes(pre_patch_assure)
             require passes(new_obligations)
@@ -44,3 +68,4 @@ def run_coordination_cycle(raw_reports: list[Report], resources: list[Resource],
             degraded=false,
         )
         return CrisisCycleResult(snapshot=snapshot, incidents=incidents, plan=plan)
+    return degraded_cycle_result(len(raw_reports), prior_incidents, now_epoch_s)

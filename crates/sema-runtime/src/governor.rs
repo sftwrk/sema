@@ -812,6 +812,7 @@ impl Interp {
                     },
                 ),
                 ("effect", effect.to_string()),
+                ("resource", resource.to_string()),
                 ("reason", "governor".to_string()),
             ],
         );
@@ -977,6 +978,39 @@ mod tests {
         fs::write(&target, r#"{"secret":"must-not-be-read"}"#).unwrap();
         symlink(&target, &snapshot).unwrap();
         assert!(read_snapshot(&snapshot).is_err());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn governor_request_preserves_the_exact_stable_resource() {
+        use std::io::{BufRead, BufReader, Write};
+        use std::os::unix::net::UnixListener;
+
+        let root = temp_project("request-resource");
+        let socket = root.join("governor.sock");
+        let listener = UnixListener::bind(&socket).unwrap();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = String::new();
+            BufReader::new(stream.try_clone().unwrap())
+                .read_line(&mut request)
+                .unwrap();
+            assert_eq!(
+                request,
+                "{\"effect\":\"ffi.call\",\"resource\":\"python:call:builtins.len\"}\n"
+            );
+            stream.write_all(b"{\"verdict\":\"allow\"}\n").unwrap();
+        });
+        assert_eq!(
+            ask_governor(
+                socket.to_str().unwrap(),
+                "ffi.call",
+                "python:call:builtins.len"
+            ),
+            Some(true)
+        );
+        server.join().unwrap();
         let _ = fs::remove_dir_all(root);
     }
 }

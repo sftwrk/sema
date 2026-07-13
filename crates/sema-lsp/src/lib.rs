@@ -8,8 +8,10 @@ use std::io::{Read, Write};
 use serde_json::{json, Value};
 
 use sema_core::ast::{Decl, DeclKind, ExprKind, Lit, Module, StmtKind, TypeKind};
+use sema_core::lexer;
 use sema_core::parser;
 use sema_core::span::{SourceMap, Span};
+use sema_core::token::{Kw, Tok, Token};
 
 /// Run the stdio LSP server loop until the client sends `exit`.
 pub fn run() {
@@ -84,6 +86,10 @@ impl Server {
                 }
                 "textDocument/documentSymbol" => {
                     let r = self.document_symbols(&msg["params"]);
+                    self.reply(id, r);
+                }
+                "textDocument/semanticTokens/full" => {
+                    let r = self.semantic_tokens(&msg["params"]);
                     self.reply(id, r);
                 }
                 _ => {
@@ -176,26 +182,59 @@ impl Server {
             "while",
             "for",
             "in",
+            "break",
+            "continue",
+            "and",
+            "or",
+            "not",
+            "xor",
+            "bitnot",
+            "is",
+            "lambda",
+            "true",
+            "false",
             "mut",
             "import",
             "from",
+            "as",
             "pass",
             "require",
             "ensure",
             "check",
             "invariant",
+            "repair",
+            "where",
+            "use",
             "sem",
             "budget",
             "simulate",
+            "by",
             "stream",
             "policy",
+            "attach",
+            "allow",
+            "deny",
+            "forbid",
+            "examples",
+            "justification",
             "monitor",
             "supervise",
+            "heal",
+            "restart",
+            "fallback",
+            "enter",
+            "lane",
+            "rollout",
+            "on",
             "event",
             "subscriber",
             "emit",
             "template",
+            "role",
+            "text",
+            "context",
             "model",
+            "equation",
             "assure",
             "test",
             "service",
@@ -205,15 +244,23 @@ impl Server {
             "component",
             "provide",
             "inject",
+            "expose",
+            "handle",
+            "transition",
             "config",
             "args",
             "protocol",
+            "law",
             "bridge",
             "parallel",
             "spawn",
             "scope",
             "validate",
+            "when",
             "semantics",
+            "solve",
+            "differential",
+            "symbol",
             "breakpoint",
             "operator",
             "native",
@@ -235,13 +282,16 @@ impl Server {
                 }
             }
         }
-        // Exact-rational constructors (§3.1), from the native signature
-        // registry — always ambient, so always offered.
+        // Registry-backed ambient constructors. Keep this list deliberately
+        // bounded to the statically-routed exact rational, modular, and set
+        // surfaces rather than exposing unvalidated builtin rows.
         for signature in sema_runtime::native_registry::members(
             sema_runtime::native_registry::NativeModule::Builtin,
         )
-        .filter(|signature| signature.family == "rational")
-        {
+        .filter(|signature| {
+            matches!(signature.family, "rational" | "sets_logic")
+                || matches!(signature.name, "modint" | "Modular")
+        }) {
             items.push(json!({
                 "label": signature.name,
                 "kind": 4, // Constructor
@@ -249,10 +299,23 @@ impl Server {
                 "documentation": signature.doc,
             }));
         }
+        // Equation operators are ambient inside the math sublanguage. Their
+        // registry detail makes callback and evidence contracts discoverable;
+        // `sema check` still rejects their use through `math.<name>`.
+        for signature in sema_runtime::native_registry::members(
+            sema_runtime::native_registry::NativeModule::Equation,
+        ) {
+            items.push(json!({
+                "label": signature.name,
+                "kind": 3, // Function
+                "detail": signature.signature(),
+                "documentation": signature.doc,
+            }));
+        }
         json!(items)
     }
 
-    /// `math.` member completion (§5.32): items come from the native signature
+    /// `math.` / `lean.` member completion: items come from the native signature
     /// registry — the same authoritative table `sema check` validates against
     /// and `sema doc` renders — when the document imports `math` and the
     /// cursor follows a `math.` prefix.
@@ -262,14 +325,23 @@ impl Server {
         let src = self.docs.get(uri)?;
         let offset = position_to_offset(src, params["position"].clone()) as usize;
         let (head, segs) = member_chain_before(src, offset)?;
-        if head != "math" || !segs.is_empty() {
+        let module = match head.as_str() {
+            "math" => NativeModule::Math,
+            "lean" => NativeModule::Lean,
+            "latex" => NativeModule::Latex,
+            _ => return None,
+        };
+        if !segs.is_empty() {
             return None;
         }
-        // Same bar as the static checker: an explicit unaliased `import math`.
-        if !src.lines().any(|line| line.trim() == "import math") {
+        // Same bar as the static checker: an explicit unaliased import.
+        if !src
+            .lines()
+            .any(|line| line.trim() == format!("import {head}"))
+        {
             return None;
         }
-        let items: Vec<Value> = native_registry::members(NativeModule::Math)
+        let items: Vec<Value> = native_registry::members(module)
             .map(|signature| {
                 json!({
                     "label": signature.name,
@@ -357,6 +429,29 @@ impl Server {
         } else {
             Some(items)
         }
+    }
+
+    /// `textDocument/semanticTokens/full` — a bounded, layout-aware pass over
+    /// the REAL lexer's token stream. Emits only what the TextMate grammar
+    /// cannot resolve exactly (declaration names, signature parameters,
+    /// effect-row capabilities, decorators); strings, keywords, and numbers
+    /// are deliberately left to the grammar so its finer escape/interpolation
+    /// scopes are never overridden by a flat semantic token. Positions and
+    /// lengths are UTF-16 code units (the LSP default encoding) — Sema
+    /// sources legitimately carry Unicode math, so byte columns would drift.
+    fn semantic_tokens(&self, params: &Value) -> Value {
+        let Some(uri) = params["textDocument"]["uri"].as_str() else {
+            return Value::Null;
+        };
+        let Some(src) = self.docs.get(uri) else {
+            return Value::Null;
+        };
+        let Ok(tokens) = lexer::lex(src) else {
+            // A document that does not lex gets diagnostics, not tokens.
+            return json!({"data": []});
+        };
+        let spans = semantic_spans(&tokens);
+        json!({"data": encode_semantic_tokens(src, spans)})
     }
 }
 
@@ -757,6 +852,221 @@ fn span_contains(span: Span, offset: u32) -> bool {
     offset >= span.start && offset < span.end.max(span.start + 1)
 }
 
+/// Semantic-token legend (LSP 3.16 standard names, so stock themes style
+/// them): the indices below are the `tokenTypes` positions.
+const SEMANTIC_TOKEN_TYPES: &[&str] = &[
+    "function",  // 0 — def/provide/agent/circuit/equation names
+    "struct",    // 1 — struct names
+    "enum",      // 2 — enum names
+    "interface", // 3 — trait names
+    "type",      // 4 — impl targets + suite (policy/monitor/…) names
+    "parameter", // 5 — signature parameter names
+    "namespace", // 6 — effect-row capability segments (!{fs.read, …})
+    "decorator", // 7 — @name decorators
+];
+
+const SEM_FUNCTION: u32 = 0;
+const SEM_STRUCT: u32 = 1;
+const SEM_ENUM: u32 = 2;
+const SEM_INTERFACE: u32 = 3;
+const SEM_TYPE: u32 = 4;
+const SEM_PARAMETER: u32 = 5;
+const SEM_NAMESPACE: u32 = 6;
+const SEM_DECORATOR: u32 = 7;
+
+/// Soft suite keywords whose following identifier names a type-like
+/// declaration (`policy Gate:`); gated on line-start position so ordinary
+/// expressions using these words are never mislabeled.
+const SEM_SUITE_WORDS: &[&str] = &[
+    "policy",
+    "monitor",
+    "collector",
+    "protocol",
+    "template",
+    "context",
+    "config",
+    "container",
+    "component",
+    "service",
+    "worker",
+    "event",
+    "subscriber",
+    "model",
+];
+
+/// Layout-aware single pass over the lexer's token stream collecting
+/// (span, token-type) pairs for the legend above. Soft-keyword forms only
+/// bind at line start (after NEWLINE/INDENT/DEDENT), mirroring the parser's
+/// statement-position rule, so this never fires inside expressions.
+fn semantic_spans(tokens: &[Token]) -> Vec<(Span, u32)> {
+    let mut spans: Vec<(Span, u32)> = Vec::new();
+    let mut line_start = true;
+    let mut i = 0;
+    while i < tokens.len() {
+        let token = &tokens[i];
+        let at_line_start = line_start;
+        let is_layout = matches!(token.tok, Tok::Newline | Tok::Indent | Tok::Dedent);
+        match &token.tok {
+            Tok::At => {
+                if let Some(next) = tokens.get(i + 1) {
+                    if matches!(next.tok, Tok::Ident(_)) {
+                        spans.push((next.span, SEM_DECORATOR));
+                    }
+                }
+            }
+            Tok::Kw(Kw::Def) => {
+                if let Some(next) = tokens.get(i + 1) {
+                    if matches!(next.tok, Tok::Ident(_)) {
+                        spans.push((next.span, SEM_FUNCTION));
+                        mark_parameters(tokens, i + 2, &mut spans);
+                    }
+                }
+            }
+            Tok::Kw(Kw::Struct) => mark_next_ident(tokens, i, SEM_STRUCT, &mut spans),
+            Tok::Kw(Kw::Enum) => mark_next_ident(tokens, i, SEM_ENUM, &mut spans),
+            Tok::Kw(Kw::Impl) => {
+                // `impl Type:` / `impl Trait for Type:` — every named segment
+                // up to the colon is type-like.
+                let mut j = i + 1;
+                while let Some(next) = tokens.get(j) {
+                    match &next.tok {
+                        Tok::Ident(_) => spans.push((next.span, SEM_TYPE)),
+                        Tok::Colon | Tok::Newline => break,
+                        _ => {}
+                    }
+                    j += 1;
+                }
+            }
+            // Effect row `!{cap.op, …}`: capability path segments.
+            Tok::Bang if matches!(tokens.get(i + 1).map(|t| &t.tok), Some(Tok::LBrace)) => {
+                let mut j = i + 2;
+                while let Some(next) = tokens.get(j) {
+                    match &next.tok {
+                        Tok::Ident(_) => spans.push((next.span, SEM_NAMESPACE)),
+                        Tok::RBrace | Tok::Newline => break,
+                        _ => {}
+                    }
+                    j += 1;
+                }
+            }
+            Tok::Ident(word) if at_line_start => match word.as_str() {
+                "trait" => mark_next_ident(tokens, i, SEM_INTERFACE, &mut spans),
+                "agent" | "circuit" | "provide" | "equation" => {
+                    if let Some(next) = tokens.get(i + 1) {
+                        if matches!(next.tok, Tok::Ident(_)) {
+                            spans.push((next.span, SEM_FUNCTION));
+                            mark_parameters(tokens, i + 2, &mut spans);
+                        }
+                    }
+                }
+                word if SEM_SUITE_WORDS.contains(&word) => {
+                    mark_next_ident(tokens, i, SEM_TYPE, &mut spans);
+                }
+                _ => {}
+            },
+            _ => {}
+        }
+        line_start = is_layout;
+        i += 1;
+    }
+    spans
+}
+
+fn mark_next_ident(tokens: &[Token], i: usize, ty: u32, spans: &mut Vec<(Span, u32)>) {
+    if let Some(next) = tokens.get(i + 1) {
+        if matches!(next.tok, Tok::Ident(_)) {
+            spans.push((next.span, ty));
+        }
+    }
+}
+
+/// Mark parameter names in the `(…)` group starting at `start` (if it is one):
+/// an identifier directly followed by `:` at group depth 1, plus the bare
+/// `*args` / `**kwargs` forms.
+fn mark_parameters(tokens: &[Token], start: usize, spans: &mut Vec<(Span, u32)>) {
+    // Skip generic type parameters `[T, U: Ord]` between name and `(`.
+    let mut i = start;
+    if matches!(tokens.get(i).map(|t| &t.tok), Some(Tok::LBracket)) {
+        let mut depth = 0usize;
+        while let Some(token) = tokens.get(i) {
+            match token.tok {
+                Tok::LBracket => depth += 1,
+                Tok::RBracket => {
+                    depth -= 1;
+                    if depth == 0 {
+                        i += 1;
+                        break;
+                    }
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+    }
+    if !matches!(tokens.get(i).map(|t| &t.tok), Some(Tok::LParen)) {
+        return;
+    }
+    let mut depth = 0usize;
+    while let Some(token) = tokens.get(i) {
+        match &token.tok {
+            Tok::LParen | Tok::LBracket | Tok::LBrace => depth += 1,
+            Tok::RParen | Tok::RBracket | Tok::RBrace => {
+                depth -= 1;
+                if depth == 0 {
+                    return;
+                }
+            }
+            Tok::Ident(_) if depth == 1 => {
+                let named = matches!(tokens.get(i + 1).map(|t| &t.tok), Some(Tok::Colon));
+                let starred = matches!(
+                    tokens.get(i.wrapping_sub(1)).map(|t| &t.tok),
+                    Some(Tok::Star | Tok::StarStar)
+                );
+                if named || starred {
+                    spans.push((token.span, SEM_PARAMETER));
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+}
+
+fn utf16_len(text: &str) -> u32 {
+    text.chars().map(|c| c.len_utf16() as u32).sum()
+}
+
+/// Relative-encode (line, col, len, type, modifiers) quintuples per the LSP
+/// semantic-token wire format, in UTF-16 code units.
+fn encode_semantic_tokens(src: &str, mut spans: Vec<(Span, u32)>) -> Vec<u32> {
+    spans.sort_by_key(|(span, _)| span.start);
+    spans.dedup_by_key(|(span, _)| span.start);
+    let map = SourceMap::new(src);
+    let lines: Vec<&str> = src.split('\n').collect();
+    let mut data = Vec::with_capacity(spans.len() * 5);
+    let (mut prev_line, mut prev_col) = (0u32, 0u32);
+    for (span, ty) in spans {
+        let (line1, byte_col1) = map.locate(span.start);
+        let line0 = line1 - 1;
+        let Some(line_text) = lines.get(line0 as usize) else {
+            continue;
+        };
+        let byte_col0 = (byte_col1 as usize - 1).min(line_text.len());
+        let col = utf16_len(&line_text[..byte_col0]);
+        let text = &src[span.start as usize..(span.end as usize).min(src.len())];
+        let length = utf16_len(text);
+        let (delta_line, delta_col) = if line0 == prev_line {
+            (0, col - prev_col)
+        } else {
+            (line0 - prev_line, col)
+        };
+        data.extend([delta_line, delta_col, length, ty, 0]);
+        prev_line = line0;
+        prev_col = col;
+    }
+    data
+}
+
 fn initialize_result() -> Value {
     json!({
         "capabilities": {
@@ -764,6 +1074,10 @@ fn initialize_result() -> Value {
             "hoverProvider": true,
             "completionProvider": {"triggerCharacters": ["."]},
             "documentSymbolProvider": true,
+            "semanticTokensProvider": {
+                "legend": {"tokenTypes": SEMANTIC_TOKEN_TYPES, "tokenModifiers": []},
+                "full": true,
+            },
         },
         "serverInfo": {"name": "sema-lsp", "version": env!("CARGO_PKG_VERSION")},
     })
@@ -800,4 +1114,30 @@ fn read_message<R: Read>(reader: &mut R) -> Option<Value> {
     let mut body = vec![0u8; len];
     reader.read_exact(&mut body).ok()?;
     serde_json::from_slice(&body).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn semantic_token_positions_are_utf16_not_bytes() {
+        // `🚀` is 4 UTF-8 bytes but 2 UTF-16 code units; `π` is 2 bytes / 1
+        // unit. A span after them must report UTF-16 columns and lengths.
+        let src = "π🚀 = mid\n";
+        let start = src.find("mid").unwrap() as u32;
+        let span = Span {
+            start,
+            end: start + 3,
+        };
+        let data = encode_semantic_tokens(src, vec![(span, SEM_FUNCTION)]);
+        // Byte column would be 9 (2 + 4 + 3); UTF-16 column is 1 + 2 + 3 = 6.
+        assert_eq!(data, vec![0, 6, 3, SEM_FUNCTION, 0]);
+
+        // A marked span containing a non-BMP char reports UTF-16 length.
+        let src = "x🚀y = 1\n";
+        let span = Span { start: 0, end: 6 }; // bytes of `x🚀y`
+        let data = encode_semantic_tokens(src, vec![(span, SEM_TYPE)]);
+        assert_eq!(data, vec![0, 0, 4, SEM_TYPE, 0]);
+    }
 }

@@ -1,8 +1,64 @@
 # CasCalc — W3/W5/W6 CAS/AD/numerics lane (handoff report)
 
-Status: DESIGN + RECON COMPLETE, ZERO EDITS LANDED. Budget wrap-up directive arrived before
-implementation started. The tree is untouched by this lane; everything below is a verified
-map + exact build plan for a successor.
+Status: **D104 conditional calculus plus bounded public `limit`, `series`,
+`jvp`, and `ode_rk45` vertical slices are green across tree/VM and static
+metadata. Required SymPy/PyTorch/SciPy volume gates are green; number theory,
+interpolation/Lean, wider AD/ODE, and general CAS remain open.** The original design map below is retained as
+historical successor context.
+
+## CONTINUATION DONE (2026-07-11)
+
+- Generalized exact symbolic powers to perfect rational roots, including
+  negative odd roots, while checked execution propagates domain/resource
+  failures under the shared 16,384-bit ceiling.
+- Added bounded `CalcError`, `Condition`, and `CondSym` APIs. Opt-in
+  `conditional_simplify` performs domain-aware cancellation and identities
+  (`x/x`, `sqrt(x)^2`, `sqrt(x^2)`, `exp(ln(x))`, `ln(exp(x))`) while returning
+  normalized `NonZero`/`NonNegative`/`Positive` obligations. Additive
+  cancellation pre-collects source definedness, zero products collapse only
+  for expressible domains, exact condition checks avoid `f64` underflow, and
+  every result is revalidated against exact-resource bounds.
+- Added exact `integrate`/`integrate_definite` over expanded QQ polynomials and
+  rational powers of the integration variable. Hidden negative/fractional
+  factors preserve conditions; `x^-1` produces `ln(abs(x))`; definite intervals
+  are checked against every condition; unsupported functions fail typed.
+- Equation `cancel(expr)` and `integrate(expr, variable[, lo, hi])` return
+  `(Sym, list[condition Sym])` in both tree-walker and VM. Native signature rows
+  expose arity/domain/result metadata to checker/docs/LSP.
+- Evidence: calculus 14/14, symbolic 16/16, equation calculus runtime 4/4,
+  equation AD 2/2, equation ODE 3/3, registry 7/7,
+  and integrated full `sema-math` green. An independent audit found and drove
+  fixes for domain-erasing additive cancellation, swallowed exact-power
+  resource errors, zero-product conditions, exact-condition underflow, and
+  unchecked simplifier result growth.
+- The pinned SymPy 1.14.0 gate executes 11,000 exact cases: 10,000 QQ/ZZ polynomial cases plus 500 finite-point rational limits and 500 order-12 Taylor series in
+  one subprocess: 2,500 each expand/differentiate/substitute/factor. All factor
+  cases are deliberately split rational quadratics; 1,250 repeat a root, and
+  canonical roots/multiplicities must match, so an identity factorer fails.
+  Zero divergences; 81.402 s in the final required release run. The corpus found
+  and fixed bounded nested-power expansion after substitutions such as
+  `p(x^2)`.
+- The pinned PyTorch 2.12.1 derivative gate sends a fixed 900-candidate corpus upstream
+  before evaluating Sema. Acceptance classification matches all 900; 744 joint
+  value/first-derivative and 142 smooth second-derivative comparisons have zero
+  divergence. A second public-JVP gate matches 256 scalar/vector float64 cases.
+  It found and fixed an unstable `Dual::div` primal calculation.
+- The pinned SciPy 1.17.1 / NumPy 2.4.6 gate covers 250 integrations (exactly
+  200 tightly converged and 50 honestly non-converged singular cases) plus 60
+  non-stiff RK45 systems / 90 components. It found and fixed false Simpson
+  convergence caused by oscillatory sample aliasing. Public equation
+  `ode_rk45` now crosses tree/VM/checker/docs/LSP through pure equation callbacks.
+- All three workers have hard kill+wait deadlines and exact version headers.
+  `scripts/run_scientific_release_gates.sh` forces required mode; its final run
+  passes CAS, derivative AD, public JVP, SciPy, dense-linalg, and public
+  calculus/AD/ODE runtime targets.
+
+Honest boundary: these are strong bounded scalar-real/exact-rational slices,
+not SymPy/Wolfram-class completion. Number theory, interpolation/splines,
+multivariate/general integration, transcendental/algebraic/complex/path limits,
+Laurent/Big-O series, complex/tensor/reverse AD, ordinary ODE callbacks,
+stiff/implicit methods, events/dense trajectories, DAE/PDE, Lean, benchmarks, and
+platform evidence remain stop-ship work.
 
 ## DONE (with evidence)
 
@@ -49,11 +105,12 @@ map + exact build plan for a successor.
    tests, never strings; (c) SymPy factor gate covers degree 0-8 via `expand(factor(p))` roundtrip
    coefficient parity (engine `Sym::factor` returns input for non-quadratics — still exercises all 10k).
 
-## IN-TREE-BUT-UNVERIFIED
+## REMAINING AFTER VERIFIED VOLUME GATES
 
-None. This lane landed zero edits. (`sema-math` files were last touched by sibling lanes
-SciDomains/EqBigInt ~20-30 min ago; re-read line anchors before editing — tags in this report
-may have drifted.)
+- D104 and the three volume gates are verified on native arm64, but have no
+  calibrated scientific-kernel benchmark or multi-platform evidence.
+- The remaining historical designs below are unimplemented unless a later
+  continuation explicitly updates this report.
 
 ## NEXT-ACTIONS (exact, ordered; for successor)
 

@@ -11,7 +11,7 @@ per-command reference, verified against the binary. For a task-oriented tour see
 Running `sema` with no arguments prints the command list:
 
 ```
-usage: sema <tokens|parse|check|run|infer|doc|assure|repl|dap|add|remove|list|lsp> <args>
+usage: sema <tokens|parse|check|run|circuit|debug|infer|doc|assure|repl|dap|add|remove|list|lsp> <args>
 ```
 
 Most commands take a **project directory** — the folder that contains `src/`.
@@ -31,6 +31,8 @@ meantime.
 |---|---|---|
 | `check` | `sema check <project \| files…>` | Static checks: parse, arity, struct fields, effect-row discipline, unrecognized-directive and policy-example warnings. |
 | `run` | `sema run <project>` | Execute `main()`. Honors `SEMA_STRICT=1` and `SEMA_VM=1`. |
+| `circuit` | `sema circuit <run\|resume\|list\|show\|cancel>` | Durable runs: `run` executes like `sema run`; `resume`/`list`/`show`/`cancel` manage recorded runs under `.sema/runs/`. |
+| `debug` | `sema debug <serve\|run\|replay>` | Localhost token-protected run-inspector web UI; `replay` verifies determinism against a recorded run. |
 | `assure` | `sema assure <project> [--grade bronze\|silver\|gold]` | Verification engine: `test` blocks, fuzzed `ensure` properties, mutation testing at `gold`. |
 | `doc` | `sema doc <project> [--out DIR] [--skills] [--html]` | Reflected documentation from signatures + docstrings. |
 | `parse` | `sema parse <files…> [--ast]` | Parse; `--ast` dumps the parse tree. |
@@ -100,6 +102,40 @@ Two environment variables change its behavior:
   ```bash
   SEMA_VM=1 sema run myproject
   ```
+
+## `sema circuit`
+
+```
+sema circuit <run|resume|list|show|cancel>
+```
+
+Durable, resumable runs. `sema circuit run <project>` executes the project like
+`sema run` while recording a durable run under `.sema/runs/`; `resume` picks a
+recorded run back up, and `list` / `show` / `cancel` manage the recorded runs.
+
+```bash
+sema circuit run myproject
+sema circuit list myproject
+```
+
+## `sema debug`
+
+```
+sema debug serve <run-dir | project-dir> [--latest] [--port N]
+sema debug run <project-dir> [--port N]
+sema debug replay <project-dir> --against <run-dir>
+```
+
+The run inspector — a localhost, token-protected web UI over a run's journal.
+`serve` inspects an existing run directory (or a project's runs, `--latest` for
+the most recent); `run` executes the project and serves the inspector for the
+fresh run; `replay` re-executes the project and verifies determinism against a
+previously recorded run.
+
+```bash
+sema debug serve myproject --latest
+sema debug replay myproject --against myproject/.sema/runs/<run-id>
+```
 
 ## `sema assure`
 

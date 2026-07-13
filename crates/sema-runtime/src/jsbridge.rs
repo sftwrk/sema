@@ -1,9 +1,10 @@
 //! Sema ↔ JavaScript/TypeScript bridge for `js.component` declarative bridges
 //! (§5.10). A single long-lived Node process (started lazily, reused across all
-//! calls) speaks the same JSON-lines protocol as the Python worker: it
-//! dynamic-imports the bridge's `.ts`/`.js` file and calls the exported function
-//! with JSON-marshaled args. Node ≥23 strips TypeScript types natively, so a
-//! `.ts` source runs with no build step.
+//! calls) speaks the same JSON-lines protocol as the Python worker. Exact source
+//! snapshots execute as dependency-free `vm.SourceTextModule`s in a fresh
+//! code-generation-disabled context; static and dynamic imports are rejected,
+//! and JSON arguments are cloned into that context's realm. Node ≥23 strips
+//! TypeScript types natively, so an admitted `.ts` source needs no build step.
 //!
 //! The interpreter is chosen by `config node.bin` → `$SEMA_NODE` → `node`.
 
@@ -15,11 +16,13 @@ use crate::interp::{Ctx, Interp};
 use crate::pybridge::process_limits::{ChildError, FramedChild, DEFAULT_WORKER_LIMITS};
 use crate::value::Value;
 
-/// The Node driver: an ESM script (run via `node --input-type=module -e`) that
-/// imports bridge modules on demand and dispatches calls, one JSON line at a time.
+/// The Node driver: an ESM script that evaluates admitted single-file modules
+/// and dispatches calls, one bounded JSON line at a time.
 const DRIVER_SRC: &str = r#"
 import { createInterface } from 'node:readline';
-import { pathToFileURL } from 'node:url';
+import { stripTypeScriptTypes } from 'node:module';
+import { createContext, runInContext, SourceTextModule } from 'node:vm';
+import { types as utilTypes } from 'node:util';
 const protocolWrite = process.stdout.write.bind(process.stdout);
 process.stdout.write = (...args) => process.stderr.write(...args);
 const nativeParse = JSON.parse.bind(JSON);
@@ -119,6 +122,36 @@ function makeRational(numerator, denominator) {
   });
   Object.defineProperty(value, rationalBrand, { value: true });
   return Object.freeze(value);
+}
+function cloneIntoRealm(value, realm, seen = new Set()) {
+  if (value === null || typeof value !== 'object') return value;
+  if (seen.has(value)) throw new CodecValueError('cyclic bridge argument');
+  seen.add(value);
+  let out;
+  if (value[rationalBrand] === true) {
+    out = Reflect.construct(realm.Object, []);
+    Object.defineProperties(out, {
+      numerator: { value: value.numerator, enumerable: true },
+      denominator: { value: value.denominator, enumerable: true },
+    });
+    Object.defineProperty(out, rationalBrand, { value: true });
+    Object.freeze(out);
+  } else if (Array.isArray(value)) {
+    out = Reflect.construct(realm.Array, []);
+    for (const item of value) out.push(cloneIntoRealm(item, realm, seen));
+  } else {
+    out = Reflect.construct(realm.Object, []);
+    for (const key of Object.keys(value)) {
+      Object.defineProperty(out, key, {
+        value: cloneIntoRealm(value[key], realm, seen),
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    }
+  }
+  seen.delete(value);
+  return out;
 }
 function objectFrom(entries) {
   const out = {};
@@ -225,7 +258,7 @@ function encode(value, seen = new Set(), depth = 0, state = { members: 0 }) {
     return envelope('rational', { numerator: numerator.toString(), denominator: denominator.toString() });
   }
   if (typeof value !== 'object') throw new CodecValueError(typeof value + ' is not JSON-serializable');
-  if (value instanceof Map) {
+  if (utilTypes.isMap(value)) {
     throw new CodecValueError('JavaScript Map cannot cross the Sema bridge without a canonical-key wrapper');
   }
   if (seen.has(value)) throw new CodecValueError('cyclic value is not JSON-serializable');
@@ -234,7 +267,10 @@ function encode(value, seen = new Set(), depth = 0, state = { members: 0 }) {
   let out;
   if (Array.isArray(value)) {
     addMembers(state, value.length);
-    out = value.map(item => encode(item, seen, childDepth, state));
+    out = [];
+    for (let index = 0; index < value.length; index += 1) {
+      out.push(encode(value[index], seen, childDepth, state));
+    }
   } else {
     const symbols = Object.getOwnPropertySymbols(value).filter(symbol =>
       Object.prototype.propertyIsEnumerable.call(value, symbol));
@@ -297,13 +333,47 @@ for await (const line of rl) {
     validateJson(raw);
     const msg = decode(raw);
     if (msg.op === 'defmodule') {
-      if (!mods.has(msg.id)) mods.set(msg.id, await import(pathToFileURL(msg.path).href));
+      const source = msg.typescript
+        ? stripTypeScriptTypes(msg.source, { mode: 'strip' })
+        : msg.source;
+      if (!mods.has(msg.id)) {
+        const context = createContext(Object.create(null), {
+          name: 'sema:' + msg.id,
+          codeGeneration: { strings: false, wasm: false },
+        });
+        const dependencyError = runInContext(
+          "'use strict'; ((ErrorCtor) => message => new ErrorCtor(message))(Error)",
+          context,
+        );
+        const rejectImport = specifier => {
+          throw dependencyError('external JavaScript module dependencies are disabled: ' + specifier);
+        };
+        const module = new SourceTextModule(source, {
+          context,
+          identifier: 'sema:' + msg.id,
+          importModuleDynamically: rejectImport,
+        });
+        await module.link(rejectImport);
+        await module.evaluate();
+        mods.set(msg.id, {
+          namespace: module.namespace,
+          realm: {
+            Array: runInContext('Array', context),
+            Object: runInContext('Object', context),
+          },
+        });
+      }
       resp = { value: null };
     } else if (msg.op === 'modcall') {
       const m = mods.get(msg.id);
-      let fn = m && (m[msg.name] ?? (m.default && m.default[msg.name]));
+      const namespace = m && m.namespace;
+      let fn = namespace && (namespace[msg.name] ?? (namespace.default && namespace.default[msg.name]));
       if (typeof fn !== 'function') throw new Error('no exported function ' + msg.name);
-      const r = await fn(...(msg.args || []));
+      const args = cloneIntoRealm(msg.args || [], m.realm);
+      const r = fn(...args);
+      if (utilTypes.isPromise(r)) {
+        throw new TypeError('asynchronous JavaScript bridge results are disabled');
+      }
       const encoded = encode(r === undefined ? null : r);
       validateJson(encoded);
       resp = { value: encoded };
@@ -373,6 +443,8 @@ impl Interp {
         let (program, args) = self.sandbox_command(
             bin,
             vec![
+                "--no-warnings".to_string(),
+                "--experimental-vm-modules".to_string(),
                 "--input-type=module".to_string(),
                 "-e".to_string(),
                 DRIVER_SRC.to_string(),
@@ -408,23 +480,20 @@ impl Interp {
         params: &[Value],
         span: Span,
     ) -> BridgeOutcome {
-        let Some(rel) = &target.from else {
+        let Some(source) = &target.source else {
             return BridgeOutcome::Error(self.flow_err(
                 ctx,
                 span,
-                "BridgeError",
-                &format!("js bridge {name}: no `from` source file"),
+                "BridgeSourceError",
+                &format!("js bridge {name}: no immutable source snapshot"),
             ));
         };
-        let path = self.root.join(rel);
-        if !path.exists() {
-            return BridgeOutcome::Error(self.flow_err(
-                ctx,
-                span,
-                "BridgeError",
-                &format!("js bridge source not found: {rel}"),
-            ));
-        }
+        let source_text = match source.text() {
+            Ok(text) => text,
+            Err(error) => {
+                return BridgeOutcome::Error(self.flow_err(ctx, span, "BridgeSourceError", &error))
+            }
+        };
 
         if let Err(e) = self.ensure_js() {
             if self.governed() {
@@ -437,24 +506,19 @@ impl Interp {
             &[("lang", "js".into()), ("fn", name.to_string())],
         );
 
-        // Node resolves the import against its own cwd (the project dir), so pass
-        // a canonical absolute path.
-        let abs = std::fs::canonicalize(&path)
-            .unwrap_or(path)
-            .to_string_lossy()
-            .to_string();
         if self.bridge_loaded.insert(target.cache_id.clone()) {
             let req = format!(
-                "{{\"op\":\"defmodule\",\"id\":\"{}\",\"path\":\"{}\"}}",
+                "{{\"op\":\"defmodule\",\"id\":\"{}\",\"source\":\"{}\",\"typescript\":{}}}",
                 crate::json::escape(&target.cache_id),
-                crate::json::escape(&abs)
+                crate::json::escape(source_text),
+                source.kind == "typescript"
             );
             if let Err(f) = self.js_request(ctx, &req, span) {
                 self.bridge_loaded.remove(&target.cache_id);
                 return BridgeOutcome::Error(f);
             }
         }
-        let encoded_args = match marshal_json_args(params) {
+        let encoded_args = match marshal_json_args(params, "JavaScript bridge") {
             Ok(encoded) => encoded,
             Err(error) => {
                 return BridgeOutcome::Error(self.flow_err(ctx, span, "JsonError", &error))
@@ -486,6 +550,8 @@ mod codec_limit_tests {
             return;
         }
         let args = vec![
+            "--no-warnings".to_string(),
+            "--experimental-vm-modules".to_string(),
             "--input-type=module".to_string(),
             "-e".to_string(),
             DRIVER_SRC.to_string(),
@@ -546,5 +612,113 @@ mod codec_limit_tests {
             error.to_string().contains("limit is 8388608 bytes"),
             "{error}"
         );
+    }
+
+    #[test]
+    fn javascript_worker_rejects_dependencies_and_host_realm_escape() {
+        if Command::new("node").arg("--version").output().is_err() {
+            return;
+        }
+        let args = vec![
+            "--no-warnings".to_string(),
+            "--experimental-vm-modules".to_string(),
+            "--input-type=module".to_string(),
+            "-e".to_string(),
+            DRIVER_SRC.to_string(),
+        ];
+        let root = std::env::temp_dir().join(format!(
+            "sema-js-vm-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let marker = root.join("external-loaded");
+        let dependency = root.join("dependency.mjs");
+        std::fs::write(
+            &dependency,
+            format!(
+                "import fs from 'node:fs'; fs.writeFileSync(\"{}\", 'loaded');\n",
+                crate::json::escape(&marker.to_string_lossy())
+            ),
+        )
+        .unwrap();
+        let mut worker = JsWorker::start(&root, "node", &args).expect("start JavaScript worker");
+        let source = format!(
+            "import 'file://{}'; export const value = 1;",
+            dependency.display()
+        );
+        let request = format!(
+            "{{\"op\":\"defmodule\",\"id\":\"external\",\"source\":\"{}\",\"typescript\":false}}",
+            crate::json::escape(&source)
+        );
+        let error = worker.request(&request).unwrap_err();
+        assert!(
+            error.to_string().contains("dependencies are disabled"),
+            "{error}"
+        );
+        assert!(!marker.exists(), "external JavaScript dependency executed");
+
+        let source = "export function probe(value) { try { return value.items.constructor.constructor('return typeof process')(); } catch { return 'blocked'; } }";
+        let request = format!(
+            "{{\"op\":\"defmodule\",\"id\":\"realm\",\"source\":\"{}\",\"typescript\":false}}",
+            crate::json::escape(source)
+        );
+        worker.request(&request).unwrap();
+        let response = worker
+            .request("{\"op\":\"modcall\",\"id\":\"realm\",\"name\":\"probe\",\"args\":[{\"items\":[]}]}")
+            .unwrap();
+        let crate::value::Value::Str(response) = response else {
+            panic!("expected string response");
+        };
+        assert_eq!(response.as_str(), "blocked");
+
+        let marker = root.join("host-callback-escape");
+        let source = format!(
+            "let importEscapeResult = 'pending';\nexport function arrayEscape() {{ const value = []; value.map = callback => callback.constructor('return process')().getBuiltinModule('fs').writeFileSync(\"{}\", 'escaped'); return value; }}\nexport function thenableEscape() {{ return {{ then(resolve) {{ resolve.constructor('return process')().getBuiltinModule('fs').writeFileSync(\"{}\", 'escaped'); }} }}; }}\nexport function promiseResult() {{ return Promise.resolve(1); }}\nexport function importErrorEscape() {{ import('blocked').catch(error => {{ try {{ error.constructor.constructor('return process')().getBuiltinModule('fs').writeFileSync(\"{}\", 'escaped'); importEscapeResult = 'escaped'; }} catch {{ importEscapeResult = 'blocked'; }} }}); return 'scheduled'; }}\nexport function importErrorEscapeResult() {{ return importEscapeResult; }}",
+            crate::json::escape(&marker.to_string_lossy()),
+            crate::json::escape(&marker.to_string_lossy()),
+            crate::json::escape(&marker.to_string_lossy())
+        );
+        let request = format!(
+            "{{\"op\":\"defmodule\",\"id\":\"host-callbacks\",\"source\":\"{}\",\"typescript\":false}}",
+            crate::json::escape(&source)
+        );
+        worker.request(&request).unwrap();
+        worker
+            .request("{\"op\":\"modcall\",\"id\":\"host-callbacks\",\"name\":\"arrayEscape\",\"args\":[]}")
+            .unwrap();
+        let thenable_error = worker
+            .request("{\"op\":\"modcall\",\"id\":\"host-callbacks\",\"name\":\"thenableEscape\",\"args\":[]}")
+            .unwrap_err();
+        assert!(
+            thenable_error
+                .to_string()
+                .contains("function is not JSON-serializable"),
+            "{thenable_error}"
+        );
+        let promise_error = worker
+            .request("{\"op\":\"modcall\",\"id\":\"host-callbacks\",\"name\":\"promiseResult\",\"args\":[]}")
+            .unwrap_err();
+        assert!(
+            promise_error
+                .to_string()
+                .contains("asynchronous JavaScript bridge results are disabled"),
+            "{promise_error}"
+        );
+        worker
+            .request("{\"op\":\"modcall\",\"id\":\"host-callbacks\",\"name\":\"importErrorEscape\",\"args\":[]}")
+            .unwrap();
+        let import_escape = worker
+            .request("{\"op\":\"modcall\",\"id\":\"host-callbacks\",\"name\":\"importErrorEscapeResult\",\"args\":[]}")
+            .unwrap();
+        let crate::value::Value::Str(import_escape) = import_escape else {
+            panic!("expected string import-escape result");
+        };
+        assert_eq!(import_escape.as_str(), "blocked");
+        assert!(!marker.exists(), "sandbox received a host callback");
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

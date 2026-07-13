@@ -8,10 +8,24 @@
 (comment) @comment
 
 (string) @string
+(string_start) @string
+(string_content) @string
+(string_end) @string
+
+; Escape sequences are not distinct nodes: the external scanner keeps escapes
+; inside _string_content, so there is deliberately no @string.escape capture.
+
 (interpolation) @string.special
 (interpolation
   "{" @punctuation.special
   "}" @punctuation.special)
+
+; Interpolated variables read as code, not string ({x}, {x:>8.2f}).
+(interpolation
+  expression: (identifier) @variable)
+
+; `{expr:>8.2f}` format spec.
+(format_specifier) @string.special
 
 (number) @number
 
@@ -137,13 +151,13 @@
 (modifier) @keyword
 
 [
-  "def" "operator" "struct" "enum" "impl" "return" "yield" "pass" "break"
-  "continue" "if" "elif" "else" "while" "for" "in" "match" "case" "with"
-  "mut" "from" "import" "as" "lambda" "equation"
+  "def" "operator" "struct" "enum" "trait" "impl" "return" "yield" "pass" "break"
+  "continue" "if" "elif" "else" "while" "loop" "until" "max_iters" "for" "in"
+  "match" "case" "with" "mut" "from" "import" "as" "lambda" "equation"
 ] @keyword
 
 [
-  "and" "or" "not" "xor" "bitnot"
+  "and" "or" "not" "xor" "bitnot" "is"
 ] @keyword.operator
 
 [
@@ -156,7 +170,7 @@
 
 [
   "require" "ensure" "invariant" "check" "budget" "repair" "use" "symbol"
-  "differential" "against" "by" "where" "coerce"
+  "differential" "against" "by" "where" "coerce" "solve" "var" "constraint"
 ] @keyword
 
 [
@@ -164,7 +178,7 @@
 ] @keyword
 
 [
-  "restart" "fallback" "heal" "rollout" "capture" "baseline" "on" "handle"
+  "restart" "fallback" "heal" "enter" "rollout" "capture" "baseline" "on" "handle"
   "queue" "key" "state" "slot" "transition" "replace" "append" "drop"
   "retention"
 ] @keyword
@@ -247,7 +261,7 @@
   (#eq? @namespace "semantic"))
 
 ; Generic type parameters (§5.29) read as types.
-(type_parameters (identifier) @type)
+(type_parameter (identifier) @type)
 
 ; `lambda x, y:` parameters (§5.29).
 (lambda_keyword_parameters (identifier) @variable.parameter)
@@ -255,9 +269,9 @@
 ; Equation ASCII quantifier / operator spellings (§5.28) read as keywords.
 ((eq_item (identifier) @keyword.operator)
   (#any-of? @keyword.operator
-    "forall" "exists" "sum" "prod" "integral" "grad" "argmin" "argmax"
-    "min" "max" "sup" "inf" "lim" "iff" "implies" "union" "intersect"
-    "setminus" "subject" "to"))
+    "forall" "exists" "sum" "prod" "integral" "grad" "jacobian" "hessian"
+    "argmin" "argmax" "min" "max" "sup" "inf" "lim" "iff" "implies" "union"
+    "intersect" "setminus" "subject" "to"))
 
 ; Symbolic-algebra CAS verbs inside equations (§5.31).
 ((eq_item (identifier) @function.builtin)

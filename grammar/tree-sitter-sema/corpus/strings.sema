@@ -1,0 +1,38 @@
+# String literals (§5.13): quote parity, prefixes, escapes, interpolation.
+# Every spelling mirrors sema-core/tests/strings.rs — forms the real lexer accepts.
+
+a = 'hi'
+b = "hi"
+c = 'say "hi"'
+d = "don't"
+e = 'don\'t'
+g = "say \"hi\""
+
+esc = "a\n\t\r\\b"
+hex = "\x41\u00e9\U0001F600"
+ctl = "\a\b\f\v\0"
+cont = "a \
+b"
+
+x = 1
+plain_interp = f'{x}'
+spec = f'{x:>8.2f}'
+raw_f = rf"\n{x}"
+raw_f_alias = fr'\t{x}'
+braces = f"{{literal}} {x} \{escaped\}"
+
+raw = r'\d+'
+raw_dq = r"\n"
+raw_quote = r"a\"b"
+rx = re"^\d+$"
+rx_sq = re'^\w{2,4}$'
+
+q = sql'select 1 where a = {b}'
+q_dq = sql"select {x}"
+
+t = '''
+multi 'line' body stays raw \n
+'''
+t_dq = """a\nb"""
+ft = f"""head {x} tail"""
+ft_sq = f'''head {x:>8.2f} tail'''

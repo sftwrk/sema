@@ -10,10 +10,13 @@ def main() -> None !{ffi.call, model.embed, model.invoke, observe.record}:
 
 def run_batch(raw_docs: list[DocumentInput]) -> list[DocumentReview] !{ffi.call, model.embed, model.invoke, observe.record}:
     sem "Review a batch of documents through the hybrid interop membrane"
-    require len(raw_docs) >= 1
+    require has_reviewable_batch(raw_docs)
     # parallel is fail_fast by default (LANGUAGE §5.17): one failed review cancels
     # the batch and propagates as a typed ParallelError.
     return parallel [review_document(doc) for doc in raw_docs]
+
+def has_reviewable_batch(raw_docs: list[DocumentInput]) -> bool !{}:
+    return len(raw_docs) >= 1
 
 def sample_document() -> DocumentInput !{}:
     locale = LocaleProfile(
@@ -28,3 +31,15 @@ def sample_document() -> DocumentInput !{}:
         source_uri="app://support/inbox/doc-001",
         locale=locale,
     )
+
+test "sample document is stable non-sensitive operator input":
+    doc = sample_document()
+    ensure doc.id == "doc-001"
+    ensure doc.title == "Incident update"
+    ensure doc.locale.languages == [LanguageTag.en]
+    ensure doc.locale.region_hint == "operator-provided"
+    ensure doc.locale.protected_inference_allowed == false
+
+test "batch admission rejects emptiness without crossing a foreign boundary":
+    ensure not has_reviewable_batch([])
+    ensure has_reviewable_batch([sample_document()])

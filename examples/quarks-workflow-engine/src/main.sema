@@ -136,11 +136,11 @@ def copied(items: list[str]) -> list[str] !{}:
 
 def first_n(items: list[str], count: int) -> list[str] !{}:
     require count >= 0
-    mut result = []
+    mut prefix = []
     for value in items:
-        if len(result) < count:
-            result.append(value)
-    return result
+        if len(prefix) < count:
+            prefix.append(value)
+    return prefix
 
 def subset_of(items: list[str], container: list[str]) -> bool !{}:
     for item in items:
@@ -286,22 +286,22 @@ def run_scenario(scenario: str, profile: str, loop_budget: int, seg1_budget: int
             # phases' materials. Fail closed when no checkpoint was recorded.
             segment = 2
             workspace = []
-            require checkpoint_label != ""
+            ensure checkpoint_label != ""
             workspace = copied(checkpoint_ws)
             rehydrations.append(render_rehydration(checkpoint_label, segment))
         phase = next_ready(completed)
         if phase == "":
-            require is_complete(completed)
+            ensure is_complete(completed)
             status = "completed"
             continue
         # Fail-closed materials gate: every dependency's explored materials must be
         # live in the workspace (fresh execution or rehydrated checkpoint).
-        require subset_of(deps_of(phase), workspace)
+        ensure subset_of(deps_of(phase), workspace)
         seq = seq + 1
         turn = execute_phase(scenario, phase, loop_iterations)
         parts = turn.split("|")
-        require len(parts) == 3
-        require parts[0] == "passed"
+        ensure len(parts) == 3
+        ensure parts[0] == "passed"
         executions.append(render_execution(loop_iterations, phase, segment, seq))
         outputs = appended_unique(outputs, phase)
         workspace = appended_unique(workspace, phase)
@@ -341,7 +341,7 @@ def run_scenario(scenario: str, profile: str, loop_budget: int, seg1_budget: int
             checkpoint_label = label
         if phase == "packaging_release":
             status = "completed"
-    require status != "running"
+    ensure status != "running"
     return render_trace(scenario, checkpoints, completed, executions, invalidations, contexts, loop_budget, loop_iterations, rehydrations, settle, status)
 
 circuit run_suite() -> list[str] !{model.invoke}:

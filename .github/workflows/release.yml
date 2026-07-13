@@ -1,0 +1,491 @@
+# This workflow is derived from dist 0.32.0 and security-owned by Sema.
+# Cargo.toml sets allow-dirty=["ci"] so regeneration cannot overwrite it.
+#
+# Copyright 2022-2024, axodotdev
+# SPDX-License-Identifier: MIT or Apache-2.0
+#
+# CI that:
+#
+# * checks for a Git Tag that looks like a release
+# * builds artifacts with dist (archives, installers, hashes)
+# * uploads those artifacts to temporary workflow zip
+# * on success, uploads the artifacts to a GitHub Release
+#
+# Note that the GitHub Release will be created with a generated
+# title/body based on your changelogs.
+
+name: Release
+permissions:
+  contents: read
+
+# This task will run whenever you push a git tag that looks like a version
+# like "1.0.0", "v0.1.0-prerelease.1", "my-app/0.1.0", "releases/v1.0.0", etc.
+# Various formats will be parsed into a VERSION and an optional PACKAGE_NAME, where
+# PACKAGE_NAME must be the name of a Cargo package in your workspace, and VERSION
+# must be a Cargo-style SemVer Version (must have at least major.minor.patch).
+#
+# If PACKAGE_NAME is specified, then the announcement will be for that
+# package (erroring out if it doesn't have the given version or isn't dist-able).
+#
+# If PACKAGE_NAME isn't specified, then the announcement will be for all
+# (dist-able) packages in the workspace with that version (this mode is
+# intended for workspaces with only one dist-able package, or with all dist-able
+# packages versioned/released in lockstep).
+#
+# If you push multiple tags at once, separate instances of this workflow will
+# spin up, creating an independent announcement for each one. However, GitHub
+# will hard limit this to 3 tags per commit, as it will assume more tags is a
+# mistake.
+#
+# If there's a prerelease-style suffix to the version, then the release(s)
+# will be marked as a prerelease.
+on:
+  pull_request:
+  push:
+    tags:
+      - '**[0-9]+.[0-9]+.[0-9]+*'
+
+jobs:
+  # Run 'dist plan' (or host) to determine what tasks we need to do
+  plan:
+    runs-on: "ubuntu-22.04"
+    outputs:
+      val: ${{ steps.plan.outputs.manifest }}
+      tag: ${{ !github.event.pull_request && github.ref_name || '' }}
+      publishing: ${{ !github.event.pull_request }}
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      DIST_PUBLISHING: ${{ !github.event.pull_request }}
+      DIST_TAG: ${{ !github.event.pull_request && github.ref_name || '' }}
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          persist-credentials: false
+          submodules: recursive
+      - name: Install dist
+        shell: bash
+        run: bash scripts/install-cargo-dist.sh
+      - name: Cache dist
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: cargo-dist-cache
+          path: ~/.cargo/bin/dist
+      # sure would be cool if github gave us proper conditionals...
+      # so here's a doubly-nested ternary-via-truthiness to try to provide the best possible
+      # functionality based on whether this is a pull_request, and whether it's from a fork.
+      # (PRs run on the *source* but secrets are usually on the *target* -- that's *good*
+      # but also really annoying to build CI around when it needs secrets to work right.)
+      - id: plan
+        shell: bash
+        run: |
+          if [ "$DIST_PUBLISHING" = true ]; then
+            dist host --steps=create --tag="$DIST_TAG" --output-format=json \
+              --no-local-paths > plan-dist-manifest.json
+          else
+            dist plan --output-format=json --no-local-paths > plan-dist-manifest.json
+          fi
+          echo "dist ran successfully"
+          cat plan-dist-manifest.json
+          echo "manifest=$(jq -c "." plan-dist-manifest.json)" >> "$GITHUB_OUTPUT"
+      - name: "Upload dist-manifest.json"
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: artifacts-plan-dist-manifest
+          path: plan-dist-manifest.json
+
+  custom-release-gate:
+    uses: ./.github/workflows/release-gate.yml
+
+  # Build and packages all the platform-specific things
+  build-local-artifacts:
+    name: build-local-artifacts (${{ join(matrix.targets, ', ') }})
+    # Let the initial task tell us to not run (currently very blunt)
+    needs:
+      - plan
+      - custom-release-gate
+    if: ${{ fromJson(needs.plan.outputs.val).ci.github.artifacts_matrix.include != null && (needs.plan.outputs.publishing == 'true' || fromJson(needs.plan.outputs.val).ci.github.pr_run_mode == 'upload') }}
+    strategy:
+      fail-fast: false
+      # Target platforms/runners are computed by dist in create-release.
+      # Each member of the matrix has the following arguments:
+      #
+      # - runner: the github runner
+      # - dist-args: cli flags to pass to dist
+      # - install-dist: ignored; Sema installs its checksum-pinned binary below
+      #
+      # Typically there will be:
+      # - 1 "global" task that builds universal installers
+      # - N "local" tasks that build each platform's binaries and platform-specific installers
+      matrix: ${{ fromJson(needs.plan.outputs.val).ci.github.artifacts_matrix }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    container: ${{ matrix.container && matrix.container.image || null }}
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      BUILD_MANIFEST_NAME: target/distrib/${{ join(matrix.targets, '-') }}-dist-manifest.json
+      DIST_TAG: ${{ needs.plan.outputs.tag }}
+    steps:
+      - name: enable windows longpaths
+        run: |
+          git config --global core.longpaths true
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          persist-credentials: false
+          submodules: recursive
+      - name: Select pinned Rust 1.92.0 from the provisioned rustup
+        shell: bash
+        run: |
+          command -v rustup >/dev/null 2>&1 || {
+            echo 'rustup must be provisioned by the pinned runner/container' >&2
+            exit 1
+          }
+          rustup toolchain install 1.92.0 --profile minimal --no-self-update
+          rustup default 1.92.0
+          rustc --version | grep -F 'rustc 1.92.0 '
+      - name: Install checksum-pinned dist
+        shell: bash
+        run: bash scripts/install-cargo-dist.sh
+      # Get the dist-manifest
+      - name: Fetch local artifacts
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          pattern: artifacts-*
+          path: target/distrib/
+          merge-multiple: true
+      - name: Install dependencies
+        run: |
+          ${{ matrix.packages_install }}
+      - name: Build artifacts
+        shell: bash
+        run: |
+          # Actually do builds and make zips and whatnot
+          tag_args=()
+          if [ -n "$DIST_TAG" ]; then
+            tag_args+=("--tag=$DIST_TAG")
+          fi
+          dist build "${tag_args[@]}" --print=linkage --output-format=json ${{ matrix.dist_args }} > dist-manifest.json
+          echo "dist ran successfully"
+      - name: Set up pinned native Python for scientific evidence
+        if: ${{ (matrix.runner == 'macos-14' && contains(matrix.targets, 'aarch64-apple-darwin')) || (matrix.runner == 'ubuntu-22.04' && contains(matrix.targets, 'x86_64-unknown-linux-gnu')) || (matrix.runner == 'windows-2025' && contains(matrix.targets, 'x86_64-pc-windows-msvc')) }}
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: 3.12.12
+          architecture: ${{ matrix.runner == 'macos-14' && 'arm64' || 'x64' }}
+      - id: scientific-evidence
+        name: Execute packaged install and scientific boundaries
+        if: ${{ (matrix.runner == 'macos-14' && contains(matrix.targets, 'aarch64-apple-darwin')) || (matrix.runner == 'ubuntu-22.04' && contains(matrix.targets, 'x86_64-unknown-linux-gnu')) || (matrix.runner == 'windows-2025' && contains(matrix.targets, 'x86_64-pc-windows-msvc')) }}
+        shell: bash
+        env:
+          NATIVE_RUNNER: ${{ matrix.runner }}
+        run: |
+          case "$NATIVE_RUNNER" in
+            macos-14)
+              platform=macos-arm64
+              target=aarch64-apple-darwin
+              binary_name=sema
+              ;;
+            ubuntu-22.04)
+              platform=linux-x86_64
+              target=x86_64-unknown-linux-gnu
+              binary_name=sema
+              ;;
+            windows-2025)
+              platform=windows-x86_64
+              target=x86_64-pc-windows-msvc
+              binary_name=sema.exe
+              ;;
+            *)
+              echo "unsupported scientific evidence runner: $NATIVE_RUNNER" >&2
+              exit 1
+              ;;
+          esac
+          evidence_dir="target/scientific-evidence/$platform"
+          mkdir -p "$evidence_dir"
+          python scripts/scientific_machine_evidence.py extract \
+            --manifest dist-manifest.json \
+            --target-triple "$target" \
+            --out "$evidence_dir/$binary_name" \
+            --metadata "$evidence_dir/archive.json"
+          binary_sha256="$(python -c \
+            'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["binary_sha256"])' \
+            "$evidence_dir/archive.json")"
+          python packaging/validate_installed_cli.py \
+            --root . \
+            --binary "$evidence_dir/$binary_name" \
+            --expected-sha256 "$binary_sha256"
+          python_path="$(python -c 'import sys; print(sys.executable)')"
+          python scripts/scientific_machine_evidence.py shard \
+            --root . \
+            --binary "$evidence_dir/$binary_name" \
+            --python "$python_path" \
+            --platform "$platform" \
+            --runner "$NATIVE_RUNNER" \
+            --target-triple "$target" \
+            --out "$evidence_dir/shard.json" \
+            --report "$evidence_dir/report.json" \
+            --archive-metadata "$evidence_dir/archive.json"
+          echo "platform=$platform" >> "$GITHUB_OUTPUT"
+          echo "path=$evidence_dir" >> "$GITHUB_OUTPUT"
+      - name: Upload internal scientific evidence shard
+        if: ${{ steps.scientific-evidence.outcome == 'success' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: scientific-platform-evidence-${{ steps.scientific-evidence.outputs.platform }}
+          path: ${{ steps.scientific-evidence.outputs.path }}
+          if-no-files-found: error
+          retention-days: 1
+      - id: cargo-dist
+        name: Post-build
+        # We force bash here just because github makes it really hard to get values up
+        # to "real" actions without writing to env-vars, and writing to env-vars has
+        # inconsistent syntax between shell and powershell.
+        shell: bash
+        run: |
+          # Parse out what we just built and upload it to scratch storage
+          echo "paths<<EOF" >> "$GITHUB_OUTPUT"
+          dist print-upload-files-from-manifest --manifest dist-manifest.json >> "$GITHUB_OUTPUT"
+          echo "EOF" >> "$GITHUB_OUTPUT"
+
+          cp dist-manifest.json "$BUILD_MANIFEST_NAME"
+      - name: "Upload artifacts"
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: artifacts-build-local-${{ join(matrix.targets, '_') }}
+          path: |
+            ${{ steps.cargo-dist.outputs.paths }}
+            ${{ env.BUILD_MANIFEST_NAME }}
+
+  # Execute the packaged Sema CLI natively on every required platform and merge
+  # only coherent, same-tree shards into the canonical release evidence.
+  scientific-machine-evidence:
+    needs:
+      - plan
+      - build-local-artifacts
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          persist-credentials: false
+          submodules: recursive
+      - name: Set up pinned Python 3.12.12
+        id: evidence-python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: 3.12.12
+      - name: Download macOS-arm64 scientific shard
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: scientific-platform-evidence-macos-arm64
+          path: target/scientific-input/macos-arm64
+      - name: Download Linux-x86_64 scientific shard
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: scientific-platform-evidence-linux-x86_64
+          path: target/scientific-input/linux-x86_64
+      - name: Download Windows-x86_64 scientific shard
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: scientific-platform-evidence-windows-x86_64
+          path: target/scientific-input/windows-x86_64
+      - name: Merge exact three-platform evidence
+        shell: bash
+        run: |
+          chmod 0755 \
+            target/scientific-input/macos-arm64/sema \
+            target/scientific-input/linux-x86_64/sema
+          mkdir -p target/distrib
+          "${{ steps.evidence-python.outputs.python-path }}" \
+            scripts/scientific_machine_evidence.py merge \
+            --root . \
+            --shard target/scientific-input/macos-arm64/shard.json \
+            --shard target/scientific-input/linux-x86_64/shard.json \
+            --shard target/scientific-input/windows-x86_64/shard.json \
+            --binary macos-arm64=target/scientific-input/macos-arm64/sema \
+            --binary linux-x86_64=target/scientific-input/linux-x86_64/sema \
+            --binary windows-x86_64=target/scientific-input/windows-x86_64/sema.exe \
+            --out target/distrib/domain_ops.construct_modular-machine-evidence-v2.json
+      - name: Upload canonical scientific machine evidence
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: artifacts-scientific-machine-evidence
+          path: |
+            target/distrib/domain_ops.construct_modular-machine-evidence-v2.json
+            target/distrib/domain_ops.construct_modular-machine-evidence-v2.*.report.json
+          if-no-files-found: error
+          retention-days: 1
+
+  # Build and package all the platform-agnostic(ish) things
+  build-global-artifacts:
+    needs:
+      - plan
+      - build-local-artifacts
+    runs-on: "ubuntu-22.04"
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      BUILD_MANIFEST_NAME: target/distrib/global-dist-manifest.json
+      DIST_TAG: ${{ needs.plan.outputs.tag }}
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          persist-credentials: false
+          submodules: recursive
+      - name: Install cached dist
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: cargo-dist-cache
+          path: ~/.cargo/bin/
+      - run: chmod +x ~/.cargo/bin/dist
+      - name: Assert cached dist version
+        run: ~/.cargo/bin/dist --version | grep -Fx 'cargo-dist 0.32.0'
+      # Get all the local artifacts for the global tasks to use (for e.g. checksums)
+      - name: Fetch local artifacts
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          pattern: artifacts-*
+          path: target/distrib/
+          merge-multiple: true
+      - id: cargo-dist
+        shell: bash
+        run: |
+          tag_args=()
+          if [ -n "$DIST_TAG" ]; then
+            tag_args+=("--tag=$DIST_TAG")
+          fi
+          dist build "${tag_args[@]}" --output-format=json "--artifacts=global" > dist-manifest.json
+          (
+            cd target/distrib
+            sha256sum -b \
+              sema-cli-installer.ps1 \
+              sema-cli-installer.sh \
+              sema-lsp-installer.ps1 \
+              sema-lsp-installer.sh > sema-installers.sha256
+          )
+          echo "dist ran successfully"
+
+          # Parse out what we just built and upload it to scratch storage
+          echo "paths<<EOF" >> "$GITHUB_OUTPUT"
+          jq --raw-output ".upload_files[]" dist-manifest.json >> "$GITHUB_OUTPUT"
+          realpath target/distrib/sema-installers.sha256 >> "$GITHUB_OUTPUT"
+          echo "EOF" >> "$GITHUB_OUTPUT"
+
+          cp dist-manifest.json "$BUILD_MANIFEST_NAME"
+      - name: "Upload artifacts"
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: artifacts-build-global
+          path: |
+            ${{ steps.cargo-dist.outputs.paths }}
+            ${{ env.BUILD_MANIFEST_NAME }}
+  # Determines if we should publish/announce
+  host:
+    needs:
+      - plan
+      - build-local-artifacts
+      - build-global-artifacts
+      - scientific-machine-evidence
+    # Only run if we're "publishing", and only if plan, local and global didn't fail (skipped is fine)
+    if: ${{ always() && needs.plan.result == 'success' && needs.plan.outputs.publishing == 'true' && needs.scientific-machine-evidence.result == 'success' && (needs.build-global-artifacts.result == 'skipped' || needs.build-global-artifacts.result == 'success') && (needs.build-local-artifacts.result == 'skipped' || needs.build-local-artifacts.result == 'success') }}
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      DIST_TAG: ${{ needs.plan.outputs.tag }}
+    permissions:
+      contents: write
+    runs-on: "ubuntu-22.04"
+    timeout-minutes: 30
+    outputs:
+      val: ${{ steps.host.outputs.manifest }}
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          persist-credentials: false
+          submodules: recursive
+      - name: Install cached dist
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: cargo-dist-cache
+          path: ~/.cargo/bin/
+      - run: chmod +x ~/.cargo/bin/dist
+      - name: Assert cached dist version
+        run: ~/.cargo/bin/dist --version | grep -Fx 'cargo-dist 0.32.0'
+      # Fetch artifacts from scratch-storage
+      - name: Fetch artifacts
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          pattern: artifacts-*
+          path: target/distrib/
+          merge-multiple: true
+      - name: Set up pinned Python for release-evidence verification
+        id: release-python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: 3.12.12
+      - id: host
+        shell: bash
+        run: |
+          "${{ steps.release-python.outputs.python-path }}" \
+            scripts/validate_non_rust_licenses.py \
+            --surface github-cargo-dist \
+            --dist-manifest target/distrib/plan-dist-manifest.json \
+            --artifacts-dir target/distrib \
+            --artifact-phase prehost \
+            --prepare-host
+          "${{ steps.release-python.outputs.python-path }}" \
+            scripts/scientific_machine_evidence.py verify-release \
+            --root . \
+            --evidence target/distrib/domain_ops.construct_modular-machine-evidence-v2.json \
+            --artifacts-dir target/distrib
+          dist host --tag="$DIST_TAG" --steps=upload --steps=release \
+            --output-format=json --no-local-paths > dist-manifest.json
+          echo "artifacts uploaded and released successfully"
+          cat dist-manifest.json
+          echo "manifest=$(jq -c "." dist-manifest.json)" >> "$GITHUB_OUTPUT"
+      - name: "Upload dist-manifest.json"
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          # Overwrite the previous copy
+          name: artifacts-dist-manifest
+          path: |
+            dist-manifest.json
+            target/distrib/sema-installers.sha256
+      # Create a GitHub Release while uploading all files to it
+      - name: "Download GitHub Artifacts"
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          pattern: artifacts-*
+          path: artifacts
+          merge-multiple: true
+      - name: Cleanup
+        run: |
+          # Remove the granular manifests
+          rm -f artifacts/*-dist-manifest.json
+      - name: Create GitHub Release
+        env:
+          PRERELEASE_FLAG: "${{ fromJson(steps.host.outputs.manifest).announcement_is_prerelease && '--prerelease' || '' }}"
+          ANNOUNCEMENT_TITLE: "${{ fromJson(steps.host.outputs.manifest).announcement_title }}"
+          ANNOUNCEMENT_BODY: "${{ fromJson(steps.host.outputs.manifest).announcement_github_body }}"
+          RELEASE_COMMIT: "${{ github.sha }}"
+          RELEASE_TAG: "${{ needs.plan.outputs.tag }}"
+        run: |
+          "${{ steps.release-python.outputs.python-path }}" \
+            scripts/validate_non_rust_licenses.py \
+            --surface github-cargo-dist \
+            --dist-manifest artifacts/dist-manifest.json \
+            --artifacts-dir artifacts \
+            --artifact-phase hosted
+          "${{ steps.release-python.outputs.python-path }}" \
+            scripts/scientific_machine_evidence.py verify-release \
+            --root . \
+            --evidence artifacts/domain_ops.construct_modular-machine-evidence-v2.json \
+            --artifacts-dir artifacts
+          # Write and read notes from a file to avoid quoting breaking things
+          printf '%s\n' "$ANNOUNCEMENT_BODY" > "$RUNNER_TEMP/notes.txt"
+
+          prerelease_args=()
+          if [ -n "$PRERELEASE_FLAG" ]; then
+            prerelease_args+=("$PRERELEASE_FLAG")
+          fi
+          gh release create --target "$RELEASE_COMMIT" \
+            "${prerelease_args[@]}" --title "$ANNOUNCEMENT_TITLE" \
+            --notes-file "$RUNNER_TEMP/notes.txt" -- "$RELEASE_TAG" artifacts/*

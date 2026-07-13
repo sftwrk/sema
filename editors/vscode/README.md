@@ -1,7 +1,7 @@
 # Sema for Visual Studio Code
 
-Syntax highlighting (TextMate grammar) and a language-server client for the
-Sema programming language (`.sema` files).
+Syntax highlighting, a language-server client, and a debugger for the Sema
+programming language (`.sema` files).
 
 ## Features
 
@@ -9,13 +9,21 @@ Sema programming language (`.sema` files).
   `!{...}`, contract clauses (`require` / `ensure` / `check` / `invariant` /
   `sem` / `budget` / `repair`), decorators, `f"..."` interpolation,
   `sql"..."` templates (single and triple-quoted), `re"..."` regex strings,
-  PascalCase types, snake_case function defs/calls, `~=` and `|>` operators,
-  `semantics(...)` guards, and `begin <lang> ... end <lang>` foreign blocks.
+  equation math words, PascalCase types, snake_case function defs/calls,
+  `~=` and `|>` operators, `semantics(...)` guards, and
+  `begin <lang> ... end <lang>` foreign blocks.
 - `#` line comments, bracket/quote auto-closing, and `:`-driven indentation.
-- LSP client: activates on Sema files and spawns `sema lsp --stdio`. If the
-  `sema` binary is not installed the extension logs a note to the
-  "Sema Language Server" output channel and highlighting keeps working
-  standalone. Configure via `sema.lsp.path` / `sema.lsp.enabled`.
+- Language server: auto-starts `sema lsp --stdio` when the `sema` CLI is on
+  PATH (or wherever `sema.lsp.path` points). Diagnostics, hover, completion.
+  Configure via `sema.lsp.path` / `sema.lsp.enabled`.
+- Debugging: full DAP support via `sema dap`. Press `F5` with a launch
+  config like `{ "type": "sema", "request": "launch", "program":
+  "${workspaceFolder}" }` to get line breakpoints, step in/over/out, call
+  stack, Locals, pure-expression evaluate, and `stopOnEntry`.
+
+Highlighting works standalone: if the `sema` binary is not installed, the
+extension logs a note to the "Sema Language Server" output channel and
+LSP/debug features are simply unavailable.
 
 ## Development
 
@@ -35,6 +43,3 @@ repo to see the highlighting.
 npm run package                # runs @vscode/vsce via npx
 code --install-extension sema-language-0.1.0.vsix
 ```
-
-The language server is optional: until the `sema` CLI ships `lsp --stdio`,
-the extension is highlight-only.

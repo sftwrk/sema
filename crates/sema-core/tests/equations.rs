@@ -26,6 +26,10 @@ fn argmin_with_constraints() {
         "equation fit(X: Matrix[f64], y: Vec[f64]) -> Vec[f64]:\n\
          \x20   return argmin_{w ∈ Reals(cols(X))} loss(w, X, y) s.t. ‖w‖_1 ≤ 10.0, w[0] = 0.0\n",
     );
+    parses(
+        "equation fit_ascii(xs: list[f64]) -> f64:\n\
+         \x20   return argmin (x in xs) score(x) s.t. x >= 0.0\n",
+    );
 }
 
 #[test]
@@ -155,6 +159,17 @@ fn jacobian_and_hessian_reject_extra_arguments() {
         "{}",
         error.message
     );
+}
+
+#[test]
+fn jvp_has_a_fixed_two_argument_equation_contract() {
+    parses("equation f(x: f64, y: f64) -> Vec[f64]:\n    return jvp([x^2, x*y], [1.0, -0.5])\n");
+    for source in [
+        "equation f(x: f64) -> f64:\n    return jvp(x)\n",
+        "equation f(x: f64) -> f64:\n    return jvp(x, [1.0], missing)\n",
+    ] {
+        assert!(parse(source).is_err(), "{source}");
+    }
 }
 
 #[test]

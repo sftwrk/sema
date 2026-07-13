@@ -7,7 +7,9 @@
 //! defense in depth, not a production confinement boundary. Governed runs
 //! therefore deny every subprocess-backed path until a separately isolated,
 //! production-confined runner is available; an admin posture does not bypass
-//! that boundary.
+//! that boundary. The pinned Lean adapter contains an unqualified prototype
+//! built on [`confined_wrap`], but it remains unavailable until read/process/
+//! IPC isolation and complete resource quotas are deny-by-default and tested.
 //!
 //! External-binary based (no new crate dependencies), matching Cortex's
 //! `cortex_cli.code.sandbox`. Ungoverned development runs retain the existing,
@@ -173,7 +175,93 @@ fn protected_paths(root: &std::path::Path) -> Vec<PathBuf> {
         .collect()
 }
 
-#[cfg(target_os = "macos")]
 fn seatbelt_literal(path: &str) -> String {
     path.replace('\\', "\\\\").replace('"', "\\\"")
+}
+
+/// Stable identity of the confinement-profile family rendered by
+/// [`render_confined_profile`]. It is recorded inside Lean certificates and
+/// re-rendered byte-for-byte during replay verification, so ANY change to the
+/// rendered profile text MUST bump this version.
+pub const CONFINED_PROFILE_ID: &str = "sema.confined-workdir-seatbelt/v1";
+
+/// The macOS production confinement launcher. The confined runner revalidates
+/// this exact path (symlink-free, root-owned, non-writable, executable) and
+/// digests it before every use; there is no PATH discovery and no fallback.
+#[cfg(target_os = "macos")]
+pub const CONFINED_LAUNCHER: &str = "/usr/bin/sandbox-exec";
+
+/// A prototype confined launcher invocation prepared by [`confined_wrap`].
+/// The exact profile text is retained so callers can journal and certify the
+/// confinement identity (`sha256(profile)`) that actually executed.
+pub struct ConfinedCommand {
+    pub launcher: String,
+    pub argv: Vec<String>,
+    pub profile: String,
+}
+
+/// Deterministically render the deny-ordered Seatbelt profile that confines a
+/// production child to `workdir`: reads keep the permissive base (the pinned
+/// program must load system libraries and its own toolchain), the network is
+/// denied unconditionally, filesystem writes are denied everywhere except
+/// `workdir` plus the stdio/null devices, and every `readonly_roots` entry is
+/// write-denied *last* — Seatbelt evaluates rules in order with last match
+/// winning (see [`wrap`]) — so no write allowance can shadow toolchain
+/// immutability. Pure text: identical inputs render identical bytes on every
+/// platform, which is what lets certificate replay re-render and hash-compare
+/// the profile instead of trusting the producer's copy.
+pub fn render_confined_profile(workdir: &str, readonly_roots: &[String]) -> String {
+    let mut profile =
+        String::from("(version 1)\n(allow default)\n(deny network*)\n(deny file-write*)\n");
+    profile.push_str(&format!(
+        "(allow file-write* (subpath \"{}\"))\n",
+        seatbelt_literal(workdir)
+    ));
+    profile.push_str("(allow file-write* (literal \"/dev/null\"))\n");
+    profile.push_str("(allow file-write* (literal \"/dev/stdout\"))\n");
+    profile.push_str("(allow file-write* (literal \"/dev/stderr\"))\n");
+    for root in readonly_roots {
+        let root = seatbelt_literal(root);
+        profile.push_str(&format!("(deny file-write* (literal \"{root}\"))\n"));
+        profile.push_str(&format!("(deny file-write* (subpath \"{root}\"))\n"));
+    }
+    profile
+}
+
+/// Prepare a prototype confined command for the pinned `program`. Returns
+/// `None` when the platform has no production launcher; callers MUST fail
+/// closed (`Unavailable`) — never fall back to PATH discovery or unconfined
+/// execution. This is the opposite contract from the best-effort
+/// [`Interp::sandbox_command`] development wrapper above.
+#[cfg(target_os = "macos")]
+pub fn confined_wrap(
+    program: &str,
+    argv: &[String],
+    workdir: &str,
+    readonly_roots: &[String],
+) -> Option<ConfinedCommand> {
+    if !std::path::Path::new(CONFINED_LAUNCHER).is_file() {
+        return None;
+    }
+    let profile = render_confined_profile(workdir, readonly_roots);
+    let mut wrapped = Vec::with_capacity(argv.len() + 3);
+    wrapped.push("-p".to_string());
+    wrapped.push(profile.clone());
+    wrapped.push(program.to_string());
+    wrapped.extend(argv.iter().cloned());
+    Some(ConfinedCommand {
+        launcher: CONFINED_LAUNCHER.to_string(),
+        argv: wrapped,
+        profile,
+    })
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn confined_wrap(
+    _program: &str,
+    _argv: &[String],
+    _workdir: &str,
+    _readonly_roots: &[String],
+) -> Option<ConfinedCommand> {
+    None
 }

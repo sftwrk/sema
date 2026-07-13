@@ -1,9 +1,1968 @@
 {
+  "evidence_generation": "post-repair/v2",
+  "evidence_snapshot": {
+    "binary_guards": {
+      "/private/var/folders/td/pd9pjcm97n3byxf_rkbzr0vm0000gn/T/sema-runtime-snapshot.MolDev/snapshot-527647f272f837166d2742461ca46448370209508c6c0c51743ab009d3d68775/sema/bin/sema-888abffad5d14b224791ff46aa47c3e32f38cbf29f2f32f657554d4926e50cde": {
+        "device": 16777234,
+        "inode": 444362046,
+        "mode": 33088,
+        "mtime_ns": 1783837788063973435,
+        "size": 12236704
+      }
+    },
+    "binary_sha256": {
+      "/private/var/folders/td/pd9pjcm97n3byxf_rkbzr0vm0000gn/T/sema-runtime-snapshot.MolDev/snapshot-527647f272f837166d2742461ca46448370209508c6c0c51743ab009d3d68775/sema/bin/sema-888abffad5d14b224791ff46aa47c3e32f38cbf29f2f32f657554d4926e50cde": "888abffad5d14b224791ff46aa47c3e32f38cbf29f2f32f657554d4926e50cde"
+    },
+    "execution_snapshot": {
+      "harness_root": "/private/var/folders/td/pd9pjcm97n3byxf_rkbzr0vm0000gn/T/sema-runtime-snapshot.MolDev/snapshot-527647f272f837166d2742461ca46448370209508c6c0c51743ab009d3d68775/sema",
+      "identity_sha256": "527647f272f837166d2742461ca46448370209508c6c0c51743ab009d3d68775",
+      "manifest_path": "/private/var/folders/td/pd9pjcm97n3byxf_rkbzr0vm0000gn/T/sema-runtime-snapshot.MolDev/snapshot-527647f272f837166d2742461ca46448370209508c6c0c51743ab009d3d68775/sema/snapshot.json",
+      "source_root": "/Users/xpitfire/workspace/cortex/sema"
+    },
+    "measurement_harness_sha256": "effdb0858cc7c8dd62fb536da42caa2b38886136da18c52befa4e1c8e73566b0",
+    "phase": "pre-execution",
+    "schema": "sema.runtime-benchmark-evidence-snapshot/v1",
+    "source_identity_sha256": "f3c3e2a9c6922625b30c14845f4f1c93a7fd410d0b3af5c73ef7550ada755376"
+  },
   "gate_passed": true,
+  "host_health": {
+    "load_average_15m": 5.57275390625,
+    "load_average_1m": 5.5966796875,
+    "load_average_5m": 5.990234375,
+    "load_per_logical_cpu_1m": 0.34979248046875,
+    "logical_cpus": 16,
+    "note": "Point-in-time host snapshot captured after the lane; background CPU, thermal, Gatekeeper, and scheduler activity remain uncontrolled.",
+    "recorded_at_epoch_s": 1783837920.3520188
+  },
   "identity_checks": {
+    "artifact_pairs": [
+      {
+        "attached": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "dap_event_sequence": "initialized|output|output|exited|terminated",
+        "direct": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "index": 0
+      },
+      {
+        "attached": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "dap_event_sequence": "initialized|output|output|exited|terminated",
+        "direct": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "index": 1
+      },
+      {
+        "attached": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "dap_event_sequence": "initialized|output|output|exited|terminated",
+        "direct": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "index": 2
+      },
+      {
+        "attached": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "dap_event_sequence": "initialized|output|output|exited|terminated",
+        "direct": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "index": 3
+      },
+      {
+        "attached": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "dap_event_sequence": "initialized|output|output|exited|terminated",
+        "direct": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "index": 4
+      },
+      {
+        "attached": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "dap_event_sequence": "initialized|output|output|exited|terminated",
+        "direct": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "index": 5
+      },
+      {
+        "attached": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "dap_event_sequence": "initialized|output|output|exited|terminated",
+        "direct": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "index": 6
+      },
+      {
+        "attached": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "dap_event_sequence": "initialized|output|output|exited|terminated",
+        "direct": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "index": 7
+      },
+      {
+        "attached": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "dap_event_sequence": "initialized|output|output|exited|terminated",
+        "direct": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "index": 8
+      },
+      {
+        "attached": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "dap_event_sequence": "initialized|output|output|exited|terminated",
+        "direct": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "index": 9
+      },
+      {
+        "attached": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "dap_event_sequence": "initialized|output|output|exited|terminated",
+        "direct": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "index": 10
+      },
+      {
+        "attached": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "dap_event_sequence": "initialized|output|output|exited|terminated",
+        "direct": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "index": 11
+      },
+      {
+        "attached": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "dap_event_sequence": "initialized|output|output|exited|terminated",
+        "direct": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "index": 12
+      },
+      {
+        "attached": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "dap_event_sequence": "initialized|output|output|exited|terminated",
+        "direct": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "index": 13
+      },
+      {
+        "attached": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "dap_event_sequence": "initialized|output|output|exited|terminated",
+        "direct": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "index": 14
+      },
+      {
+        "attached": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "dap_event_sequence": "initialized|output|output|exited|terminated",
+        "direct": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "index": 15
+      },
+      {
+        "attached": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "dap_event_sequence": "initialized|output|output|exited|terminated",
+        "direct": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "index": 16
+      },
+      {
+        "attached": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "dap_event_sequence": "initialized|output|output|exited|terminated",
+        "direct": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "index": 17
+      },
+      {
+        "attached": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "dap_event_sequence": "initialized|output|output|exited|terminated",
+        "direct": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "index": 18
+      },
+      {
+        "attached": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "dap_event_sequence": "initialized|output|output|exited|terminated",
+        "direct": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "index": 19
+      },
+      {
+        "attached": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "dap_event_sequence": "initialized|output|output|exited|terminated",
+        "direct": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "index": 20
+      },
+      {
+        "attached": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "dap_event_sequence": "initialized|output|output|exited|terminated",
+        "direct": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "index": 21
+      },
+      {
+        "attached": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "dap_event_sequence": "initialized|output|output|exited|terminated",
+        "direct": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "index": 22
+      },
+      {
+        "attached": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "dap_event_sequence": "initialized|output|output|exited|terminated",
+        "direct": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "index": 23
+      },
+      {
+        "attached": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "dap_event_sequence": "initialized|output|output|exited|terminated",
+        "direct": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "index": 24
+      },
+      {
+        "attached": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "dap_event_sequence": "initialized|output|output|exited|terminated",
+        "direct": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "index": 25
+      },
+      {
+        "attached": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "dap_event_sequence": "initialized|output|output|exited|terminated",
+        "direct": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "index": 26
+      },
+      {
+        "attached": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "dap_event_sequence": "initialized|output|output|exited|terminated",
+        "direct": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "index": 27
+      },
+      {
+        "attached": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "dap_event_sequence": "initialized|output|output|exited|terminated",
+        "direct": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "index": 28
+      },
+      {
+        "attached": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "dap_event_sequence": "initialized|output|output|exited|terminated",
+        "direct": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "index": 29
+      },
+      {
+        "attached": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "dap_event_sequence": "initialized|output|output|exited|terminated",
+        "direct": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "index": 30
+      },
+      {
+        "attached": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "dap_event_sequence": "initialized|output|output|exited|terminated",
+        "direct": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "index": 31
+      },
+      {
+        "attached": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "dap_event_sequence": "initialized|output|output|exited|terminated",
+        "direct": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "index": 32
+      },
+      {
+        "attached": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "dap_event_sequence": "initialized|output|output|exited|terminated",
+        "direct": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "index": 33
+      },
+      {
+        "attached": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "dap_event_sequence": "initialized|output|output|exited|terminated",
+        "direct": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "index": 34
+      },
+      {
+        "attached": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "dap_event_sequence": "initialized|output|output|exited|terminated",
+        "direct": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "index": 35
+      },
+      {
+        "attached": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "dap_event_sequence": "initialized|output|output|exited|terminated",
+        "direct": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "index": 36
+      },
+      {
+        "attached": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "dap_event_sequence": "initialized|output|output|exited|terminated",
+        "direct": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "index": 37
+      },
+      {
+        "attached": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "dap_event_sequence": "initialized|output|output|exited|terminated",
+        "direct": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "index": 38
+      },
+      {
+        "attached": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "dap_event_sequence": "initialized|output|output|exited|terminated",
+        "direct": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "index": 39
+      },
+      {
+        "attached": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "dap_event_sequence": "initialized|output|output|exited|terminated",
+        "direct": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "index": 40
+      },
+      {
+        "attached": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "dap_event_sequence": "initialized|output|output|exited|terminated",
+        "direct": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "index": 41
+      },
+      {
+        "attached": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "dap_event_sequence": "initialized|output|output|exited|terminated",
+        "direct": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "index": 42
+      },
+      {
+        "attached": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "dap_event_sequence": "initialized|output|output|exited|terminated",
+        "direct": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "index": 43
+      },
+      {
+        "attached": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "dap_event_sequence": "initialized|output|output|exited|terminated",
+        "direct": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "index": 44
+      },
+      {
+        "attached": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "dap_event_sequence": "initialized|output|output|exited|terminated",
+        "direct": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "index": 45
+      },
+      {
+        "attached": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "dap_event_sequence": "initialized|output|output|exited|terminated",
+        "direct": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "index": 46
+      },
+      {
+        "attached": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "dap_event_sequence": "initialized|output|output|exited|terminated",
+        "direct": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "index": 47
+      },
+      {
+        "attached": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "dap_event_sequence": "initialized|output|output|exited|terminated",
+        "direct": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "index": 48
+      },
+      {
+        "attached": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "dap_event_sequence": "initialized|output|output|exited|terminated",
+        "direct": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "index": 49
+      },
+      {
+        "attached": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "dap_event_sequence": "initialized|output|output|exited|terminated",
+        "direct": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "index": 50
+      },
+      {
+        "attached": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "dap_event_sequence": "initialized|output|output|exited|terminated",
+        "direct": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "index": 51
+      },
+      {
+        "attached": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "dap_event_sequence": "initialized|output|output|exited|terminated",
+        "direct": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "index": 52
+      },
+      {
+        "attached": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "dap_event_sequence": "initialized|output|output|exited|terminated",
+        "direct": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "index": 53
+      },
+      {
+        "attached": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "dap_event_sequence": "initialized|output|output|exited|terminated",
+        "direct": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "index": 54
+      },
+      {
+        "attached": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "dap_event_sequence": "initialized|output|output|exited|terminated",
+        "direct": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "index": 55
+      },
+      {
+        "attached": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "dap_event_sequence": "initialized|output|output|exited|terminated",
+        "direct": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "index": 56
+      },
+      {
+        "attached": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "dap_event_sequence": "initialized|output|output|exited|terminated",
+        "direct": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "index": 57
+      },
+      {
+        "attached": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "dap_event_sequence": "initialized|output|output|exited|terminated",
+        "direct": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "index": 58
+      },
+      {
+        "attached": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "dap_event_sequence": "initialized|output|output|exited|terminated",
+        "direct": {
+          "bytes": 880312,
+          "effect_op_counts": {
+            "observe.record": 2000
+          },
+          "events": 4005,
+          "kind_counts": {
+            "effect": 4002,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d134848b2dfd4c4b7cb8fa542fe31f9ab29bf8ea97d77c224fc24207e257114d"
+        },
+        "index": 59
+      }
+    ],
+    "artifact_pairs_sha256": "6de9a58845c9703a015ab4ff9b7160db57a6a6805cc45f27281dc67e25c44644",
+    "artifact_pairs_validated": 60,
     "dap_event_sequences": [
       "initialized|output|output|exited|terminated"
     ],
+    "journal_artifact_semantic_sha256": "69901bcacccf46564d734ef4f33f31656b3514b65757205e7ca3bbbe6ab9eac2",
     "journal_events": {
       "attached": 4005,
       "direct": 4005
@@ -22,294 +1981,515 @@
     "driver_architecture": "arm64",
     "processor": "arm",
     "python": "3.12.12",
-    "python_binary_file": "/Users/xpitfire/workspace/cortex/.venv/bin/python3: Mach-O 64-bit executable arm64",
+    "python_binary_file": "/opt/homebrew/opt/python@3.12/bin/python3.12: Mach-O 64-bit executable arm64",
     "release": "25.1.0",
     "rss_units": "bytes (ru_maxrss normalized: raw on Darwin, KiB*1024 on Linux)",
     "system": "Darwin",
     "uname_machine": "arm64",
     "version": "Darwin Kernel Version 25.1.0: Mon Oct 20 19:30:01 PDT 2025; root:xnu-12377.41.6~2/RELEASE_ARM64_T6031"
   },
+  "measurement_harness": {
+    "complete": true,
+    "files": {
+      "benchmarks/runtime-tracing/benchmark.py": "b8f87a717bed5adc09a5764168308971f88533d6c863560bf6e537a3a971be07",
+      "benchmarks/runtime-tracing/bootstrap_snapshot.py": "3fdad7a5a9ea2676efaa21e4b654681b3c5474a128e7f10a8a58836aca55f1f5",
+      "benchmarks/runtime-tracing/lane_dap.py": "bd9368a06b2c59d4c31216051330239e2f6bdc13a8957f0ac8e2431d2e6df84c",
+      "benchmarks/runtime-tracing/lane_debug_web.py": "f9140fe46185f7e5df254bf529430e765bb6972c3244cd616bcc24184d1fe9f3",
+      "benchmarks/runtime-tracing/lane_nojournal.py": "593b682dd48fc727f11a300752d7db71bfc3302332087c56bde65da9249626ff",
+      "benchmarks/runtime-tracing/lane_replay.py": "f12b2cf67e5c75309ad5b6a98caacc2cc434397763276e27460ea97b9fcbe4a8",
+      "benchmarks/runtime-tracing/lane_runtime.py": "66db89585fcb70fec25fc04ab9409e0854a151691c959d872e1e8625b351e6ab",
+      "benchmarks/runtime-tracing/lanelib.py": "92f5cab3ab086fab544b28059b889dca6e72accef39c0996d55fb613d80e73a4",
+      "benchmarks/runtime-tracing/run-all.sh": "8e4254b3860e6e4be40d25be3dd9655892b3b961ca7b3b68606337146fce44fd"
+    },
+    "fingerprint_sha256": "effdb0858cc7c8dd62fb536da42caa2b38886136da18c52befa4e1c8e73566b0"
+  },
   "measurements": {
     "dap_attached": {
       "allocation_proxy": {
         "major_faults_median": 0.0,
-        "minor_faults_median": 627.0,
+        "minor_faults_median": 670.0,
         "note": "rusage page faults; minor faults track first-touch pages"
       },
       "cpu": {
-        "max_ms": 18.898,
-        "median_ms": 14.854999999999999,
-        "min_ms": 14.052999999999999,
-        "p95_ms": 18.898,
+        "max_ms": 10.87,
+        "median_ms": 9.8295,
+        "min_ms": 8.886999999999999,
+        "p95_ms": 10.366,
         "samples_ms": [
-          15.937999999999999,
-          17.605,
-          14.876999999999999,
-          14.602999999999998,
-          18.218,
-          18.898,
-          15.199,
-          14.832999999999998,
-          14.052999999999999,
-          14.538999999999998,
-          14.213999999999999,
-          14.114
+          10.87,
+          10.312,
+          9.699,
+          10.122,
+          9.946,
+          9.883,
+          9.341000000000001,
+          8.886999999999999,
+          9.186,
+          9.454999999999998,
+          9.634,
+          10.418,
+          10.143,
+          10.213999999999999,
+          9.872,
+          9.946,
+          9.668999999999999,
+          9.713,
+          9.821,
+          9.883,
+          9.855,
+          9.772,
+          9.818,
+          10.288,
+          9.885,
+          9.73,
+          9.892999999999999,
+          9.882,
+          9.841999999999999,
+          9.968,
+          9.741,
+          9.785,
+          9.57,
+          9.833,
+          9.835999999999999,
+          9.788,
+          10.152,
+          9.828,
+          10.366,
+          9.908999999999999,
+          9.76,
+          9.802,
+          9.745,
+          9.689,
+          9.797,
+          9.816,
+          10.013,
+          10.061,
+          10.030999999999999,
+          9.715,
+          9.727,
+          9.651,
+          10.02,
+          9.831,
+          9.794999999999998,
+          9.774999999999999,
+          9.802,
+          9.771999999999998,
+          10.363,
+          10.693999999999999
         ]
       },
       "peak_rss": {
-        "max_bytes": 6782976,
-        "median_bytes": 6717440.0,
-        "min_bytes": 6619136,
-        "p95_bytes": 6782976,
+        "max_bytes": 7192576,
+        "median_bytes": 7110656.0,
+        "min_bytes": 7028736,
+        "p95_bytes": 7176192,
         "samples_bytes": [
-          6701056,
-          6717440,
-          6701056,
-          6717440,
-          6766592,
-          6701056,
-          6782976,
-          6717440,
-          6619136,
-          6782976,
-          6750208,
-          6717440
+          7028736,
+          7143424,
+          7094272,
+          7077888,
+          7143424,
+          7176192,
+          7127040,
+          7176192,
+          7110656,
+          7028736,
+          7077888,
+          7094272,
+          7127040,
+          7028736,
+          7061504,
+          7110656,
+          7127040,
+          7094272,
+          7143424,
+          7110656,
+          7176192,
+          7110656,
+          7110656,
+          7127040,
+          7159808,
+          7127040,
+          7094272,
+          7110656,
+          7094272,
+          7061504,
+          7176192,
+          7159808,
+          7127040,
+          7110656,
+          7127040,
+          7110656,
+          7094272,
+          7176192,
+          7110656,
+          7110656,
+          7028736,
+          7077888,
+          7110656,
+          7094272,
+          7094272,
+          7077888,
+          7094272,
+          7077888,
+          7110656,
+          7045120,
+          7110656,
+          7077888,
+          7028736,
+          7110656,
+          7192576,
+          7127040,
+          7077888,
+          7094272,
+          7110656,
+          7127040
         ]
       },
       "wall": {
-        "max_ms": 64.382542,
-        "median_ms": 55.237792,
-        "min_ms": 38.119958,
-        "p95_ms": 64.382542,
+        "max_ms": 53.191875,
+        "median_ms": 31.7988335,
+        "min_ms": 27.167458,
+        "p95_ms": 36.777958,
         "samples_ms": [
-          61.594833,
-          61.014167,
-          58.428875,
-          60.419542,
-          63.35325,
-          64.382542,
-          52.046709,
-          47.359666,
-          49.39525,
-          41.751041,
-          38.119958,
-          47.785458
+          32.712,
+          30.965959,
+          30.1765,
+          30.500291,
+          32.103292,
+          32.394125,
+          29.024583,
+          27.644333,
+          27.167458,
+          33.05025,
+          42.569584,
+          31.875166,
+          37.167417,
+          32.179292,
+          30.85525,
+          31.239,
+          30.9905,
+          31.381375,
+          31.799917,
+          32.219125,
+          31.79775,
+          34.142166,
+          31.872542,
+          32.03575,
+          31.639792,
+          31.19825,
+          31.780583,
+          31.052167,
+          31.585958,
+          31.082666,
+          30.767667,
+          36.777958,
+          31.513708,
+          32.434375,
+          31.83925,
+          31.592375,
+          32.695083,
+          31.93025,
+          32.786208,
+          29.804458,
+          30.771708,
+          30.988875,
+          32.29675,
+          31.896292,
+          31.428583,
+          31.795125,
+          32.660334,
+          31.690417,
+          31.707959,
+          30.871917,
+          32.777459,
+          31.886542,
+          32.679917,
+          32.6345,
+          33.181166,
+          31.724291,
+          30.532458,
+          32.733292,
+          53.191875,
+          32.28125
         ]
       }
     },
     "direct_run": {
       "allocation_proxy": {
         "major_faults_median": 0.0,
-        "minor_faults_median": 611.5,
+        "minor_faults_median": 664.0,
         "note": "rusage page faults; minor faults track first-touch pages"
       },
       "cpu": {
-        "max_ms": 18.057,
-        "median_ms": 14.410499999999999,
-        "min_ms": 13.395,
-        "p95_ms": 18.057,
+        "max_ms": 11.383999999999999,
+        "median_ms": 9.672,
+        "min_ms": 8.886,
+        "p95_ms": 10.012,
         "samples_ms": [
-          13.895999999999997,
-          17.046,
-          15.289000000000001,
-          14.117,
-          15.372,
-          18.057,
-          16.83,
-          14.564,
-          13.686999999999998,
-          14.256999999999998,
-          13.934,
-          13.395
+          11.383999999999999,
+          9.815,
+          9.594999999999999,
+          9.432,
+          9.5,
+          9.661999999999999,
+          9.879,
+          8.931999999999999,
+          9.612,
+          8.886,
+          9.155,
+          10.097999999999999,
+          9.821,
+          9.819999999999999,
+          9.655,
+          9.774,
+          9.78,
+          9.795,
+          9.584999999999999,
+          9.577,
+          9.67,
+          9.766,
+          9.722999999999999,
+          9.745000000000001,
+          9.674,
+          9.616999999999999,
+          9.611,
+          9.61,
+          9.585,
+          9.553999999999998,
+          9.655,
+          9.796,
+          9.678999999999998,
+          9.841,
+          9.751,
+          10.012,
+          9.913,
+          9.565999999999999,
+          9.677999999999999,
+          9.326999999999998,
+          9.546,
+          9.86,
+          9.957999999999998,
+          9.51,
+          9.583,
+          9.591,
+          9.623000000000001,
+          9.498999999999999,
+          9.54,
+          9.558,
+          9.43,
+          9.741999999999999,
+          9.674,
+          9.779,
+          9.668,
+          9.684,
+          9.7,
+          9.709,
+          9.777999999999999,
+          10.104999999999999
         ]
       },
       "peak_rss": {
-        "max_bytes": 6488064,
-        "median_bytes": 6447104.0,
-        "min_bytes": 6389760,
-        "p95_bytes": 6488064,
+        "max_bytes": 7127040,
+        "median_bytes": 7028736.0,
+        "min_bytes": 6930432,
+        "p95_bytes": 7077888,
         "samples_bytes": [
-          6455296,
-          6389760,
-          6471680,
-          6422528,
-          6438912,
-          6455296,
-          6422528,
-          6455296,
-          6455296,
-          6488064,
-          6438912,
-          6438912
+          7028736,
+          6930432,
+          7045120,
+          7012352,
+          6995968,
+          7045120,
+          7110656,
+          6930432,
+          7061504,
+          7012352,
+          6995968,
+          7061504,
+          7028736,
+          7012352,
+          7077888,
+          6995968,
+          7061504,
+          6995968,
+          7061504,
+          7077888,
+          7012352,
+          6995968,
+          7028736,
+          7012352,
+          6995968,
+          7012352,
+          6995968,
+          7012352,
+          7127040,
+          6995968,
+          7028736,
+          7061504,
+          7012352,
+          7028736,
+          6995968,
+          7077888,
+          7028736,
+          6946816,
+          7061504,
+          7045120,
+          7028736,
+          7045120,
+          7012352,
+          6995968,
+          7028736,
+          7028736,
+          7012352,
+          6995968,
+          7012352,
+          7094272,
+          7045120,
+          7045120,
+          7045120,
+          7061504,
+          6995968,
+          7012352,
+          7061504,
+          6995968,
+          7061504,
+          7061504
         ]
       },
       "wall": {
-        "max_ms": 64.025,
-        "median_ms": 55.529438,
-        "min_ms": 47.784666,
-        "p95_ms": 64.025,
+        "max_ms": 43.947833,
+        "median_ms": 32.0712915,
+        "min_ms": 27.694917,
+        "p95_ms": 36.429166,
         "samples_ms": [
-          55.258167,
-          63.058583,
-          59.478791,
-          58.261792,
-          55.800709,
-          64.025,
-          60.505875,
-          51.352125,
-          47.899875,
-          51.538125,
-          47.89525,
-          47.784666
+          43.947833,
+          31.118667,
+          31.341209,
+          30.587459,
+          30.452875,
+          31.297917,
+          30.358292,
+          27.694917,
+          35.141041,
+          29.581458,
+          31.386833,
+          36.429166,
+          37.63425,
+          32.227708,
+          32.103833,
+          31.475,
+          32.04275,
+          32.5525,
+          31.035167,
+          30.042458,
+          32.154541,
+          31.133459,
+          31.066334,
+          32.224,
+          32.13625,
+          32.257375,
+          30.941042,
+          33.406958,
+          31.551208,
+          31.247625,
+          32.960125,
+          32.978666,
+          31.627417,
+          33.554084,
+          32.402541,
+          31.98125,
+          32.607167,
+          32.223458,
+          32.547084,
+          30.313625,
+          30.95,
+          42.406334,
+          32.099833,
+          30.87475,
+          32.776875,
+          30.938667,
+          33.689292,
+          32.142458,
+          32.637416,
+          31.046708,
+          29.741875,
+          32.984042,
+          31.692875,
+          32.147625,
+          33.640916,
+          30.762333,
+          31.71325,
+          36.377667,
+          35.306625,
+          30.43975
         ]
       }
     }
   },
   "overhead": {
-    "median_overhead_pct": -0.5252097094877839,
-    "median_ratio": 0.9947479029051222,
-    "p95_overhead_pct": 0.5584412338929923,
-    "p95_ratio": 1.00558441233893,
-    "peak_rss_median_ratio": 1.0419313850063532
+    "median_overhead_pct": -0.8495385974712,
+    "median_ratio": 0.991504614025288,
+    "p95_overhead_pct": 0.9574526081656654,
+    "p95_ratio": 1.0095745260816567,
+    "peak_rss_median_ratio": 1.0116550116550116,
+    "protocol": "arm-summary-quantile-ratio/v1"
   },
   "protocol": {
-    "alternations": 12,
+    "alternations": 60,
     "breakpoints": 0,
     "dap_script": "initialize, launch, configurationDone, drain events, disconnect",
     "interleaved": true,
     "order": "direct/attached flipped every sample"
   },
-  "recorded_at_epoch_s": 1783718175.60642,
-  "run_id": "f1b68cd0-a266-4c9c-90bc-c08e3e0f66a3",
-  "samples": 12,
-  "schema": "sema.runtime-benchmark-lane/v1",
+  "protocol_config": {
+    "config": {
+      "artifact_validation": "every measured pair",
+      "breakpoints": 0,
+      "dap_script": "initialize, launch, configurationDone, drain events, disconnect",
+      "interleaving": "direct/attached flipped every sample",
+      "journal_level": "standard"
+    },
+    "fingerprint_sha256": "6f57a07b2773c81b622ba968bd52eb79efedd3b6b86436040d4420a32ad6933c",
+    "lane": "dap_attached",
+    "metric_protocol": "arm-summary-quantile-ratio/v1",
+    "runtime_engine": "tree-walker-dap",
+    "samples": 60,
+    "schema": "sema.runtime-benchmark-protocol/v1",
+    "warmups": 3
+  },
+  "recorded_at_epoch_s": 1783837920.505601,
+  "run_id": "e3c0718c-a87c-4ff3-b037-716b91817f4d",
+  "samples": 60,
+  "schema": "sema.runtime-benchmark-lane/v2",
   "source": {
+    "content_identity": {
+      "complete": true,
+      "file_count": 773,
+      "files_sha256": "02a08ce8c8605c83772016231081a1b987e12fdea3b69fa210f0197fc2b205c3",
+      "guards_sha256": "77ce15203402dca280ebf20fd855e2b98fd3d6850e3f992aec6857a5f7121e25",
+      "revision": "57d0061f9e53ad9153e40bdad4048426534382b4"
+    },
     "dirty": true,
-    "dirty_paths": [
-      "argo.lock",
-      "benchmarks/runtime-tracing/README.md",
-      "benchmarks/runtime-tracing/benchmark.py",
-      "benchmarks/runtime-tracing/consolidate.py",
-      "benchmarks/runtime-tracing/gates.json",
-      "benchmarks/runtime-tracing/lane_dap.py",
-      "benchmarks/runtime-tracing/lane_debug_web.py",
-      "benchmarks/runtime-tracing/lane_replay.py",
-      "benchmarks/runtime-tracing/lane_runtime.py",
-      "benchmarks/runtime-tracing/lanelib.py",
-      "benchmarks/runtime-tracing/results/",
-      "benchmarks/runtime-tracing/run-all.sh",
-      "benchmarks/runtime-tracing/workload/src/main.sema",
-      "benchmarks/runtime-tracing/workloads/",
-      "crates/sema-cli/src/doc.rs",
-      "crates/sema-cli/src/main.rs",
-      "crates/sema-cli/src/pkg.rs",
-      "crates/sema-cli/tests/doc_native.rs",
-      "crates/sema-cli/tests/pkg_lifecycle.rs",
-      "crates/sema-core/src/lexer.rs",
-      "crates/sema-core/src/math_ast.rs",
-      "crates/sema-core/src/parser/expr.rs",
-      "crates/sema-core/src/parser/math.rs",
-      "crates/sema-core/src/parser/mod.rs",
-      "crates/sema-core/src/token.rs",
-      "crates/sema-core/tests/equations.rs",
-      "crates/sema-core/tests/fuzz_parser.rs",
-      "crates/sema-lsp/Cargo.toml",
-      "crates/sema-lsp/src/lib.rs",
-      "crates/sema-lsp/tests/",
-      "crates/sema-math/src/diff.rs",
-      "crates/sema-math/src/eval.rs",
-      "crates/sema-math/src/lib.rs",
-      "crates/sema-math/src/proof.rs",
-      "crates/sema-math/src/smt.rs",
-      "crates/sema-math/src/solvers.rs",
-      "crates/sema-math/src/symbolic.rs",
-      "crates/sema-math/src/value.rs",
-      "crates/sema-math/tests/equation_exact.rs",
-      "crates/sema-math/tests/smt.rs",
-      "crates/sema-math/tests/symbolic.rs",
-      "crates/sema-runtime/src/calls.rs",
-      "crates/sema-runtime/src/config.rs",
-      "crates/sema-runtime/src/debug_snapshot.rs",
-      "crates/sema-runtime/src/debug_web.rs",
-      "crates/sema-runtime/src/journal.rs",
-      "crates/sema-runtime/src/ledger.rs",
-      "crates/sema-runtime/src/lib.rs",
-      "crates/sema-runtime/src/loader.rs",
-      "crates/sema-runtime/src/math_bridge.rs",
-      "crates/sema-runtime/src/native_ops.rs",
-      "crates/sema-runtime/src/native_registry.rs",
-      "crates/sema-runtime/src/prelude.rs",
-      "crates/sema-runtime/src/replay.rs",
-      "crates/sema-runtime/src/solver.rs",
-      "crates/sema-runtime/src/typecheck.rs",
-      "crates/sema-runtime/src/yaml.rs",
-      "crates/sema-runtime/tests/config_confinement.rs",
-      "crates/sema-runtime/tests/debug_source_capture.rs",
-      "crates/sema-runtime/tests/fixtures/equations/src/main.sema",
-      "crates/sema-runtime/tests/fixtures/numeric_oracle.py",
-      "crates/sema-runtime/tests/fuzz_gate.rs",
-      "crates/sema-runtime/tests/langgraph_parity.rs",
-      "crates/sema-runtime/tests/native_registry.rs",
-      "crates/sema-runtime/tests/numeric_release_gate.rs",
-      "crates/sema-runtime/tests/patch_ledger.rs",
-      "crates/sema-runtime/tests/quarks_workflow_parity.rs",
-      "crates/sema-runtime/tests/rational_parity.rs",
-      "crates/sema-runtime/tests/run_store.rs",
-      "crates/sema-runtime/tests/solver.rs",
-      "docs-site/src/content/docs/reference/examples-api/agent-research.md",
-      "docs-site/src/content/docs/reference/examples-api/agent-scientific.md",
-      "docs-site/src/content/docs/reference/examples-api/agent-software.md",
-      "docs-site/src/content/docs/reference/examples-api/ai-console.md",
-      "docs-site/src/content/docs/reference/examples-api/crisis-logistics.md",
-      "docs-site/src/content/docs/reference/examples-api/finops-ledger.md",
-      "docs-site/src/content/docs/reference/examples-api/graphrag.md",
-      "docs-site/src/content/docs/reference/examples-api/hybrid-interop.md",
-      "docs-site/src/content/docs/reference/examples-api/langgraph-orchestrator-worker.md",
-      "docs-site/src/content/docs/reference/examples-api/os-simulator-world-model.md",
-      "docs-site/src/content/docs/reference/examples-api/polymorphism.md",
-      "docs-site/src/content/docs/reference/examples-api/proof-polynomial.md",
-      "docs-site/src/content/docs/reference/examples-api/quarks-workflow-engine.md",
-      "docs-site/src/content/docs/reference/examples-api/research-agent.md",
-      "docs-site/src/content/docs/reference/examples-api/robotics-cell.md",
-      "docs-site/src/content/docs/reference/examples-api/sdk-demo.md",
-      "docs-site/src/content/docs/reference/examples-api/sdk-multimodal.md",
-      "docs-site/src/content/docs/reference/examples-api/semantic-library.md",
-      "docs-site/src/content/docs/reference/examples-api/trial-safety.md",
-      "docs-site/src/content/docs/reference/language-spec/03-type-system.md",
-      "docs-site/src/content/docs/reference/language-spec/08-decision-record.md",
-      "examples/dentate-os-simulator/",
-      "examples/langgraph-orchestrator-worker/README.md",
-      "examples/langgraph-orchestrator-worker/reference/oracle.py",
-      "examples/langgraph-orchestrator-worker/sema.toml",
-      "examples/langgraph-orchestrator-worker/src/main.sema",
-      "examples/polymorphism/src/main.sema",
-      "examples/polymorphism/src/order.sema",
-      "examples/polymorphism/src/plugins.sema",
-      "examples/quarks-workflow-engine/README.md",
-      "examples/quarks-workflow-engine/oracle/",
-      "examples/quarks-workflow-engine/reference/oracle.py",
-      "examples/quarks-workflow-engine/src/main.sema",
-      "examples/sdk-multimodal/src/ai.sema",
-      "examples/sdk-multimodal/src/main.sema"
-    ],
-    "note": "concurrent wave lanes edit this tree; the binary sha256 above is the authoritative artifact identity",
-    "revision": "ee64bf98fe1540f7ea8a613e7142a89bb3451e4d"
+    "identity_sha256": "f3c3e2a9c6922625b30c14845f4f1c93a7fd410d0b3af5c73ef7550ada755376",
+    "revision": "57d0061f9e53ad9153e40bdad4048426534382b4"
   },
   "toolchain": {
-    "binary": "/private/tmp/sema-target-perflanes-main/release/sema",
-    "binary_file": "/private/tmp/sema-target-perflanes-main/release/sema: Mach-O 64-bit executable arm64",
-    "binary_sha256": "3f502ee2d6bdbafa2978a1ce8a74e10b148e943272c4fd5398b5dce466e9bf6d",
+    "binary": "/private/var/folders/td/pd9pjcm97n3byxf_rkbzr0vm0000gn/T/sema-runtime-snapshot.MolDev/snapshot-527647f272f837166d2742461ca46448370209508c6c0c51743ab009d3d68775/sema/bin/sema-888abffad5d14b224791ff46aa47c3e32f38cbf29f2f32f657554d4926e50cde",
+    "binary_file": "/private/var/folders/td/pd9pjcm97n3byxf_rkbzr0vm0000gn/T/sema-runtime-snapshot.MolDev/snapshot-527647f272f837166d2742461ca46448370209508c6c0c51743ab009d3d68775/sema/bin/sema-888abffad5d14b224791ff46aa47c3e32f38cbf29f2f32f657554d4926e50cde: Mach-O 64-bit executable arm64",
+    "binary_sha256": "888abffad5d14b224791ff46aa47c3e32f38cbf29f2f32f657554d4926e50cde",
     "cargo": "cargo 1.92.0 (Homebrew)",
     "rustc": "rustc 1.92.0 (ded5c06cf 2025-12-08) (Homebrew)\nbinary: rustc\ncommit-hash: ded5c06cf21d2b93bffd5d884aa6e96934ee4234\ncommit-date: 2025-12-08\nhost: aarch64-apple-darwin\nrelease: 1.92.0\nLLVM version: 21.1.7",
     "sema_version": "sema 0.1.0"
   },
-  "warmups": 2,
+  "warmups": 3,
   "workload": {
-    "path": "/Users/xpitfire/workspace/cortex/sema/benchmarks/runtime-tracing/workloads/dap/src/main.sema",
+    "path": "/private/var/folders/td/pd9pjcm97n3byxf_rkbzr0vm0000gn/T/sema-runtime-snapshot.MolDev/snapshot-527647f272f837166d2742461ca46448370209508c6c0c51743ab009d3d68775/sema/benchmarks/runtime-tracing/workloads/dap/src/main.sema",
     "runtime": "tree-walker (DAP forces the reference interpreter)"
   },
   "workload_files": {
     "benchmarks/runtime-tracing/workloads/dap/sema.toml": "39b7dac2daa12a1d7a86df251f5ee08e9c872acf7a70682bc2b025eb2e8d4064",
     "benchmarks/runtime-tracing/workloads/dap/src/main.sema": "e24c77831269d3f7f8ef85fc40b2ee046f9721f317a7e16ab1651bbb15aa33e3"
-  }
+  },
+  "workload_fingerprint_sha256": "41e4c33712b7a6ee2e04ef1c66bae50be9b41702fb14ee310495afd1cb9533a1"
 }

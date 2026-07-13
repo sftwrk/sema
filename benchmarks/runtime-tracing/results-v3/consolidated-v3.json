@@ -1,0 +1,503 @@
+{
+  "host_preflight": {
+    "evidence": {
+      "host": {
+        "architecture": "arm64",
+        "commands": {
+          "cpu_window": {
+            "command": [
+              "top",
+              "-l",
+              "2",
+              "-n",
+              "0",
+              "-s",
+              "60"
+            ],
+            "error": null,
+            "output": "Processes: 999 total, 4 running, 995 sleeping, 7159 threads \n2026/07/12 10:08:02\nLoad Avg: 5.27, 5.88, 5.92 \nCPU usage: 12.62% user, 11.98% sys, 75.38% idle \nSharedLibs: 1268M resident, 189M data, 160M linkedit.\nMemRegions: 1445279 total, 24G resident, 627M private, 19G shared.\nPhysMem: 113G used (7558M wired, 44G compressor), 14G unused.\nVM: 512T vsize, 5226M framework vsize, 11319252(0) swapins, 25250878(0) swapouts.\nNetworks: packets: 238413812/334G in, 97658242/114G out.\nDisks: 167827564/2073G read, 135922639/2795G written.\n\n\nProcesses: 999 total, 6 running, 993 sleeping, 7170 threads \n2026/07/12 10:09:03\nLoad Avg: 4.09, 5.41, 5.74 \nCPU usage: 9.55% user, 6.14% sys, 84.29% idle \nSharedLibs: 1268M resident, 189M data, 160M linkedit.\nMemRegions: 36206 total, 85M resident, 627M private, 19G shared.\nPhysMem: 113G used (7623M wired, 44G compressor), 14G unused.\nVM: 515T vsize, 5226M framework vsize, 11319252(0) swapins, 25250878(0) swapouts.\nNetworks: packets: 238418496/334G in, 97662151/114G out.\nDisks: 167827625/2073G read, 135930115/2795G written.\n\n\n",
+            "returncode": 0
+          },
+          "hardware_model": {
+            "command": [
+              "sysctl",
+              "hw.model"
+            ],
+            "error": null,
+            "output": "hw.model: Mac15,9\n",
+            "returncode": 0
+          },
+          "memory_pressure": {
+            "command": [
+              "sysctl",
+              "vm.memory_pressure"
+            ],
+            "error": null,
+            "output": "vm.memory_pressure: 0\n",
+            "returncode": 0
+          },
+          "os_build_version": {
+            "command": [
+              "sw_vers",
+              "-buildVersion"
+            ],
+            "error": null,
+            "output": "25B78\n",
+            "returncode": 0
+          },
+          "os_product_version": {
+            "command": [
+              "sw_vers",
+              "-productVersion"
+            ],
+            "error": null,
+            "output": "26.1\n",
+            "returncode": 0
+          },
+          "power": {
+            "command": [
+              "pmset",
+              "-g",
+              "batt"
+            ],
+            "error": null,
+            "output": "Now drawing from 'AC Power'\n -InternalBattery-0 (id=22675555)\t100%; charged; 0:00 remaining present: true\n",
+            "returncode": 0
+          },
+          "power_mode": {
+            "command": [
+              "pmset",
+              "-g",
+              "custom"
+            ],
+            "error": null,
+            "output": "Battery Power:\n Sleep On Power Button 1\n powermode            0\n standby              1\n ttyskeepawake        1\n hibernatemode        3\n powernap             0\n hibernatefile        /var/vm/sleepimage\n displaysleep         0\n womp                 0\n networkoversleep     0\n sleep                10\n lessbright           1\n tcpkeepalive         1\n disksleep            10\nAC Power:\n Sleep On Power Button 1\n powermode            0\n standby              1\n ttyskeepawake        1\n hibernatemode        3\n powernap             1\n hibernatefile        /var/vm/sleepimage\n displaysleep         0\n womp                 1\n networkoversleep     0\n sleep                0\n tcpkeepalive         1\n disksleep            0\n",
+            "returncode": 0
+          },
+          "swap_after": {
+            "command": [
+              "sysctl",
+              "vm.swapusage"
+            ],
+            "error": null,
+            "output": "vm.swapusage: total = 2048.00M  used = 746.69M  free = 1301.31M  (encrypted)\n",
+            "returncode": 0
+          },
+          "swap_before": {
+            "command": [
+              "sysctl",
+              "vm.swapusage"
+            ],
+            "error": null,
+            "output": "vm.swapusage: total = 2048.00M  used = 746.69M  free = 1301.31M  (encrypted)\n",
+            "returncode": 0
+          },
+          "thermal": {
+            "command": [
+              "pmset",
+              "-g",
+              "therm"
+            ],
+            "error": null,
+            "output": "Note: No thermal warning level has been recorded\nNote: No performance warning level has been recorded\nNote: No CPU power status has been recorded\n",
+            "returncode": 0
+          },
+          "vm_after": {
+            "command": [
+              "vm_stat"
+            ],
+            "error": null,
+            "output": "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:                              738650.\nPages active:                           2029938.\nPages inactive:                         1997563.\nPages speculative:                       185320.\nPages throttled:                              0.\nPages wired down:                        487799.\nPages purgeable:                          37849.\n\"Translation faults\":               12058338048.\nPages copy-on-write:                  413888105.\nPages zero filled:                   5225155878.\nPages reactivated:                     23090784.\nPages purged:                         109067380.\nFile-backed pages:                      1465120.\nAnonymous pages:                        2747701.\nPages stored in compressor:             3927535.\nPages occupied by compressor:           2871441.\nDecompressions:                       122925978.\nCompressions:                         216411514.\nPageins:                               89283099.\nPageouts:                                143478.\nSwapins:                               11319252.\nSwapouts:                              25250878.\n",
+            "returncode": 0
+          },
+          "vm_before": {
+            "command": [
+              "vm_stat"
+            ],
+            "error": null,
+            "output": "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:                              777733.\nPages active:                           2064762.\nPages inactive:                         1997439.\nPages speculative:                       185315.\nPages throttled:                              0.\nPages wired down:                        413706.\nPages purgeable:                          64399.\n\"Translation faults\":               12057375796.\nPages copy-on-write:                  413835508.\nPages zero filled:                   5224895029.\nPages reactivated:                     23090424.\nPages purged:                         109065092.\nFile-backed pages:                      1465119.\nAnonymous pages:                        2782397.\nPages stored in compressor:             3927929.\nPages occupied by compressor:           2871520.\nDecompressions:                       122925540.\nCompressions:                         216411514.\nPageins:                               89283055.\nPageouts:                                143478.\nSwapins:                               11319252.\nSwapouts:                              25250878.\n",
+            "returncode": 0
+          }
+        },
+        "hardware_model": "Mac15,9",
+        "identity_sha256": "3c82b9ab06902cbb96961c3ec44a94e471f05f4b7bbaf55f0914c032cc9744f6",
+        "load_average_1m": 4.091796875,
+        "load_per_logical_cpu_1m": 0.2557373046875,
+        "logical_cpus": 16,
+        "os_build_version": "25B78",
+        "os_product_version": "26.1",
+        "recorded_at_epoch_s": 1783843743.171983,
+        "system": "Darwin"
+      },
+      "issues": [
+        "CPU idle percentage is below policy",
+        "high-power performance mode is disabled or unavailable",
+        "one-minute load per logical CPU exceeds policy"
+      ],
+      "policy_sha256": "cc909d2d4010432069ccd05ed4b5aa59c342151ad63930452aac38f08f140148",
+      "schema": "sema.runtime-tracing-host-preflight/v3",
+      "status": "INVALID"
+    },
+    "issues": [
+      "host preflight is INVALID",
+      "controlled-host evidence fails policy recomputation"
+    ],
+    "sha256": "a1880685fc2f8cabce4101f26592d2169a25c6d9d7ffa1223228769b34a803ce",
+    "status": "INVALID"
+  },
+  "identity": {
+    "issues": [
+      "cross-lane records must be non-empty JSON objects"
+    ],
+    "status": "NOT_COMPARABLE"
+  },
+  "lanes": {
+    "noise_control": {
+      "issues": [
+        "noise-control lane is missing"
+      ],
+      "metrics": {
+        "baseline_first_vs_last_drift_pct": null,
+        "p95_absolute_delta_ms": null
+      },
+      "status": "NOT_COMPARABLE"
+    }
+  },
+  "legacy_v2": {
+    "file": "/private/var/folders/td/pd9pjcm97n3byxf_rkbzr0vm0000gn/T/sema-runtime-snapshot-v3.yB9wzi/snapshot-677c758d674591569b7c0d2bc9a3a6ed2c4941449fc7ed4b7d2c0b8b2c077638/sema/evidence/legacy-v2-5dcfcb99bf287410694f121ca87b03edb55fa0bc74bb47fec07ba475ed25897a.json",
+    "issues": [],
+    "recorded_at_utc": "2026-07-12T06:33:20Z",
+    "regraded": false,
+    "reported_overall": "FAIL",
+    "schema": "sema.runtime-tracing-consolidated/v1",
+    "sha256": "5dcfcb99bf287410694f121ca87b03edb55fa0bc74bb47fec07ba475ed25897a",
+    "treatment": "IMMUTABLE_NOT_REGRADED_NONBLOCKING_APPENDIX"
+  },
+  "manifest": {
+    "issues": [
+      "lane manifest differs from policy required lanes"
+    ],
+    "missing": [
+      "dap_attached",
+      "debug_web_serving",
+      "event_dense_audit",
+      "event_dense_standard",
+      "kernel_dominant_audit",
+      "kernel_standard_release",
+      "model_seam_audit",
+      "noise_control",
+      "nojournal_binary_baseline",
+      "replay_verification"
+    ],
+    "required": [
+      "noise_control",
+      "event_dense_audit",
+      "event_dense_standard",
+      "kernel_standard_release",
+      "kernel_dominant_audit",
+      "model_seam_audit",
+      "dap_attached",
+      "debug_web_serving",
+      "replay_verification",
+      "nojournal_binary_baseline"
+    ],
+    "unexpected": []
+  },
+  "noise_control": {
+    "issues": [
+      "noise-control lane is missing"
+    ],
+    "status": "FAIL"
+  },
+  "policy": {
+    "id": "sha256:d60c66a32a9f9a57228bd456c7a274b7e3705fc053ae1fdd0649c1f13707f0dc",
+    "qualification_mode": "active-v3",
+    "sha256": "cc909d2d4010432069ccd05ed4b5aa59c342151ad63930452aac38f08f140148",
+    "status": "active"
+  },
+  "recorded_at_utc": "2026-07-12T08:09:03Z",
+  "rules": [
+    {
+      "blocking": true,
+      "comparison": "lte",
+      "id": "noise-p95-absolute-delta",
+      "lane": "noise_control",
+      "max": 2.0,
+      "measured": null,
+      "metric": "p95_absolute_delta_ms",
+      "status": "NOT_COMPARABLE",
+      "unit": "ms"
+    },
+    {
+      "blocking": true,
+      "comparison": "lte",
+      "id": "noise-baseline-drift",
+      "lane": "noise_control",
+      "max": 2.0,
+      "measured": null,
+      "metric": "baseline_first_vs_last_drift_pct",
+      "status": "NOT_COMPARABLE",
+      "unit": "percent"
+    },
+    {
+      "blocking": true,
+      "comparison": "lte",
+      "id": "kernel-standard-median",
+      "lane": "kernel_standard_release",
+      "max": 2.0,
+      "measured": null,
+      "metric": "median_overhead_pct",
+      "status": "NOT_COMPARABLE",
+      "unit": "percent"
+    },
+    {
+      "blocking": true,
+      "comparison": "lt",
+      "id": "kernel-standard-p95",
+      "lane": "kernel_standard_release",
+      "max": 5.0,
+      "measured": null,
+      "metric": "p95_overhead_pct",
+      "status": "NOT_COMPARABLE",
+      "unit": "percent"
+    },
+    {
+      "blocking": true,
+      "comparison": "lte",
+      "id": "dense-standard-wall",
+      "lane": "event_dense_standard",
+      "max": 500,
+      "measured": null,
+      "metric": "median_wall_delta_ns_per_observation",
+      "status": "NOT_COMPARABLE",
+      "unit": "ns/observation"
+    },
+    {
+      "blocking": true,
+      "comparison": "lte",
+      "id": "dense-standard-cpu-median",
+      "lane": "event_dense_standard",
+      "max": 500,
+      "measured": null,
+      "metric": "median_cpu_delta_ns_per_public_effect_record",
+      "status": "NOT_COMPARABLE",
+      "unit": "ns/public-effect-record"
+    },
+    {
+      "blocking": true,
+      "comparison": "lte",
+      "id": "dense-standard-cpu-p95",
+      "lane": "event_dense_standard",
+      "max": 600,
+      "measured": null,
+      "metric": "p95_cpu_delta_ns_per_public_effect_record",
+      "status": "NOT_COMPARABLE",
+      "unit": "ns/public-effect-record"
+    },
+    {
+      "blocking": true,
+      "comparison": "lte",
+      "id": "dense-audit-median",
+      "lane": "event_dense_audit",
+      "max": 350.0,
+      "measured": null,
+      "metric": "median_overhead_pct",
+      "status": "NOT_COMPARABLE",
+      "unit": "percent"
+    },
+    {
+      "blocking": true,
+      "comparison": "lte",
+      "id": "dap-median-delta",
+      "lane": "dap_attached",
+      "max": 2.0,
+      "measured": null,
+      "metric": "median_signed_delta_ms",
+      "status": "NOT_COMPARABLE",
+      "unit": "ms"
+    },
+    {
+      "blocking": true,
+      "comparison": "lte",
+      "id": "dap-p95-delta",
+      "lane": "dap_attached",
+      "max": 5.0,
+      "measured": null,
+      "metric": "p95_signed_delta_ms",
+      "status": "NOT_COMPARABLE",
+      "unit": "ms"
+    },
+    {
+      "blocking": true,
+      "comparison": "lte",
+      "id": "debug-web-median-delta",
+      "lane": "debug_web_serving",
+      "max": 2.0,
+      "measured": null,
+      "metric": "median_signed_delta_ms",
+      "status": "NOT_COMPARABLE",
+      "unit": "ms"
+    },
+    {
+      "blocking": true,
+      "comparison": "lte",
+      "id": "debug-web-p95-delta",
+      "lane": "debug_web_serving",
+      "max": 7.5,
+      "measured": null,
+      "metric": "p95_signed_delta_ms",
+      "status": "NOT_COMPARABLE",
+      "unit": "ms"
+    },
+    {
+      "blocking": true,
+      "comparison": "lte",
+      "id": "debug-health-p95",
+      "lane": "debug_web_serving",
+      "max": 2.0,
+      "measured": null,
+      "metric": "http_read_classes.health.p95_ms",
+      "minimum_retained_samples": 120,
+      "status": "NOT_COMPARABLE",
+      "unit": "ms"
+    },
+    {
+      "blocking": true,
+      "comparison": "lte",
+      "id": "debug-manifest-p95",
+      "lane": "debug_web_serving",
+      "max": 5.0,
+      "measured": null,
+      "metric": "http_read_classes.manifest.p95_ms",
+      "minimum_retained_samples": 120,
+      "status": "NOT_COMPARABLE",
+      "unit": "ms"
+    },
+    {
+      "blocking": true,
+      "comparison": "lte",
+      "id": "debug-sources-p95",
+      "lane": "debug_web_serving",
+      "max": 5.0,
+      "measured": null,
+      "metric": "http_read_classes.sources.p95_ms",
+      "minimum_retained_samples": 120,
+      "status": "NOT_COMPARABLE",
+      "unit": "ms"
+    },
+    {
+      "blocking": true,
+      "comparison": "lte",
+      "id": "debug-cold-first-page-p95",
+      "lane": "debug_web_serving",
+      "max": 25.0,
+      "measured": null,
+      "metric": "http_read_classes.cold_first_page.p95_ms",
+      "minimum_retained_samples": 121,
+      "status": "NOT_COMPARABLE",
+      "unit": "ms"
+    },
+    {
+      "blocking": true,
+      "comparison": "lte",
+      "id": "debug-warm-event-pages-p95",
+      "lane": "debug_web_serving",
+      "max": 10.0,
+      "measured": null,
+      "metric": "http_read_classes.warm_event_pages.p95_ms",
+      "minimum_retained_samples": 1920,
+      "status": "NOT_COMPARABLE",
+      "unit": "ms"
+    },
+    {
+      "blocking": true,
+      "comparison": "lte",
+      "id": "model-seam-median-delta",
+      "lane": "model_seam_audit",
+      "max": 2.0,
+      "measured": null,
+      "metric": "median_signed_delta_ms",
+      "status": "NOT_COMPARABLE",
+      "unit": "ms"
+    },
+    {
+      "blocking": true,
+      "comparison": "lte",
+      "id": "model-seam-p95-delta",
+      "lane": "model_seam_audit",
+      "max": 6.0,
+      "measured": null,
+      "metric": "p95_signed_delta_ms",
+      "status": "NOT_COMPARABLE",
+      "unit": "ms"
+    },
+    {
+      "blocking": true,
+      "comparison": "lte",
+      "id": "replay-median-delta",
+      "lane": "replay_verification",
+      "max": 28.0,
+      "measured": null,
+      "metric": "median_signed_delta_ms",
+      "status": "NOT_COMPARABLE",
+      "unit": "ms"
+    },
+    {
+      "blocking": true,
+      "comparison": "lte",
+      "id": "replay-p95-delta",
+      "lane": "replay_verification",
+      "max": 35.0,
+      "measured": null,
+      "metric": "p95_signed_delta_ms",
+      "status": "NOT_COMPARABLE",
+      "unit": "ms"
+    },
+    {
+      "blocking": true,
+      "comparison": "lte",
+      "id": "kernel-audit-median",
+      "lane": "kernel_dominant_audit",
+      "max": 2.9,
+      "measured": null,
+      "metric": "median_overhead_pct",
+      "status": "NOT_COMPARABLE",
+      "unit": "percent"
+    },
+    {
+      "blocking": true,
+      "comparison": "lte",
+      "id": "kernel-audit-p95",
+      "lane": "kernel_dominant_audit",
+      "max": 9.3,
+      "measured": null,
+      "metric": "p95_overhead_pct",
+      "status": "NOT_COMPARABLE",
+      "unit": "percent"
+    },
+    {
+      "blocking": true,
+      "comparison": "lt",
+      "id": "nojournal-median",
+      "lane": "nojournal_binary_baseline",
+      "max": 1.0,
+      "measured": null,
+      "metric": "median_overhead_pct",
+      "status": "NOT_COMPARABLE",
+      "unit": "percent"
+    },
+    {
+      "blocking": true,
+      "comparison": "lt",
+      "id": "nojournal-p95",
+      "lane": "nojournal_binary_baseline",
+      "max": 1.0,
+      "measured": null,
+      "metric": "p95_overhead_pct",
+      "status": "NOT_COMPARABLE",
+      "unit": "percent"
+    }
+  ],
+  "schema": "sema.runtime-tracing-consolidated/v3",
+  "v3_verdict": "FAIL"
+}

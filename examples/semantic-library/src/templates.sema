@@ -66,10 +66,3 @@ context LibraryEditorContext:
         ensure tokens(self) <= 8192
         check semantics("context is scoped to redacting this paper from this book",
                         self, book, paper, judge=coherence_judge, alpha=0.01)
-    # integrate-then-redact is a valid caller sequence (see main.sema), so the
-    # machine needs a transition out of integrating.
-    transition integrating -> redacting on redact(book: Book, paper: Paper):
-        replace slot task role user = redact_book_task(book, paper)
-        ensure tokens(self) <= 8192
-        check semantics("context is scoped to redacting this paper from this book",
-                        self, book, paper, judge=coherence_judge, alpha=0.01)

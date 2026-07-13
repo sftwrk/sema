@@ -183,7 +183,7 @@ impl Parser {
     }
 
     fn tap_expr(&mut self) -> Result<Expr, ParseError> {
-        let mut left = self.or_expr()?;
+        let mut left = self.iff_expr()?;
         while self.at(&Tok::TapPipe) {
             self.bump();
             let sink = self.postfix_expr()?;
@@ -199,6 +199,25 @@ impl Parser {
         Ok(left)
     }
 
+    fn iff_expr(&mut self) -> Result<Expr, ParseError> {
+        let mut left = self.implies_expr()?;
+        while self.at(&Tok::Math('⇔')) {
+            self.bump();
+            let right = self.implies_expr()?;
+            left = bin(BinOp::Iff, left, right);
+        }
+        Ok(left)
+    }
+
+    fn implies_expr(&mut self) -> Result<Expr, ParseError> {
+        let left = self.or_expr()?;
+        if self.at(&Tok::Math('⇒')) {
+            self.bump();
+            return Ok(bin(BinOp::Implies, left, self.implies_expr()?));
+        }
+        Ok(left)
+    }
+
     fn or_expr(&mut self) -> Result<Expr, ParseError> {
         let mut left = self.and_expr()?;
         loop {
@@ -206,6 +225,12 @@ impl Parser {
             let op = if self.at(&Tok::Kw(Kw::Or)) {
                 self.bump();
                 BinOp::Or
+            } else if self.at(&Tok::Math('∨')) {
+                self.bump();
+                BinOp::TruthOr
+            } else if self.at(&Tok::Math('⊕')) {
+                self.bump();
+                BinOp::TruthXor
             } else if self.at_ident("xor") {
                 self.bump();
                 BinOp::Xor
@@ -233,6 +258,9 @@ impl Parser {
             let op = if self.at(&Tok::Kw(Kw::And)) {
                 self.bump();
                 BinOp::And
+            } else if self.at(&Tok::Math('∧')) {
+                self.bump();
+                BinOp::TruthAnd
             } else if self.at(&Tok::Tilde) && matches!(self.peek_at(1), Tok::Kw(Kw::And)) {
                 self.bump();
                 self.bump();
@@ -251,6 +279,8 @@ impl Parser {
         // semantic sigil, bitwise NOT is spelled `bitnot`, §5.29/§5.30).
         let op = if self.at(&Tok::Kw(Kw::Not)) {
             Some(UnaryOp::Not)
+        } else if self.at(&Tok::Math('¬')) {
+            Some(UnaryOp::TruthNot)
         } else if self.at(&Tok::Tilde) && matches!(self.peek_at(1), Tok::Kw(Kw::Not)) {
             Some(UnaryOp::SemNot)
         } else if self.at_ident("bitnot") {
@@ -277,7 +307,7 @@ impl Parser {
     }
 
     fn comparison(&mut self) -> Result<Expr, ParseError> {
-        let mut left = self.bitor_expr()?;
+        let mut left = self.set_expr()?;
         // Track only comparisons consumed by this invocation. Inspecting
         // `left.kind` mistakes a parenthesized comparison for the first leg of
         // a chain: `(a < b) == expected` must compare the boolean result.
@@ -296,18 +326,23 @@ impl Parser {
                 Tok::SemGe => BinOp::SemGe,
                 Tok::SemNe => BinOp::SemNe,
                 Tok::Kw(Kw::In) => BinOp::In,
+                Tok::Math('∈') => BinOp::In,
+                Tok::Math('∉') => BinOp::NotIn,
+                Tok::Math('⊆') => BinOp::Subset,
+                Tok::Math('⊂') => BinOp::ProperSubset,
+                Tok::Math('⊇') => BinOp::Superset,
                 // `~in` — semantic membership (Tilde followed by `in`).
                 Tok::Tilde if matches!(self.peek_at(1), Tok::Kw(Kw::In)) => {
                     self.bump();
                     self.bump();
-                    let right = self.bitor_expr()?;
+                    let right = self.set_expr()?;
                     left = bin(BinOp::SemIn, left, right);
                     previous_comparison_right = None;
                     continue;
                 }
                 Tok::SimEq => {
                     self.bump();
-                    let right = self.bitor_expr()?;
+                    let right = self.set_expr()?;
                     let mut with = Vec::new();
                     if self.at(&Tok::Kw(Kw::With)) {
                         self.bump();
@@ -336,7 +371,7 @@ impl Parser {
                 Tok::Kw(Kw::Not) if matches!(self.peek_at(1), Tok::Kw(Kw::In)) => {
                     self.bump();
                     self.bump();
-                    let right = self.bitor_expr()?;
+                    let right = self.set_expr()?;
                     left = bin(BinOp::NotIn, left, right);
                     previous_comparison_right = None;
                     continue;
@@ -364,7 +399,7 @@ impl Parser {
                 _ => break,
             };
             self.bump();
-            let right = self.bitor_expr()?;
+            let right = self.set_expr()?;
             // Chained comparisons `0.0 <= s <= 1.0` desugar to `and`.
             left = if is_cmp(op) {
                 let next_middle = right.clone();
@@ -378,6 +413,23 @@ impl Parser {
                 previous_comparison_right = None;
                 bin(op, left, right)
             };
+        }
+        Ok(left)
+    }
+
+    fn set_expr(&mut self) -> Result<Expr, ParseError> {
+        let mut left = self.bitor_expr()?;
+        loop {
+            let op = match self.peek() {
+                Tok::Math('∪') => BinOp::SetUnion,
+                Tok::Math('∩') => BinOp::SetIntersection,
+                Tok::Math('∖') => BinOp::SetDifference,
+                Tok::Math('△') => BinOp::SymmetricDifference,
+                _ => break,
+            };
+            self.bump();
+            let right = self.bitor_expr()?;
+            left = bin(op, left, right);
         }
         Ok(left)
     }
@@ -630,7 +682,7 @@ impl Parser {
                 let v = self.expr()?;
                 kwargs.push((k, v));
             } else {
-                let e = self.expr()?;
+                let e = self.list_elem()?;
                 // Bare generator argument: `all(t >= 0.0 for t in result)`.
                 if self.at(&Tok::Kw(Kw::For)) {
                     let comp = self.comprehension_tail(
@@ -672,9 +724,9 @@ impl Parser {
                 self.bump();
                 ExprKind::Lit(Lit::Str(s))
             }
-            Tok::FStr(s) => {
+            Tok::FStr(s, raw) => {
                 self.bump();
-                ExprKind::FString(self.split_fstring(&s, start)?)
+                ExprKind::FString(self.split_fstring(&s, start, raw)?)
             }
             Tok::SqlStr(s) => {
                 self.bump();
@@ -808,7 +860,8 @@ impl Parser {
                 if self.eat(&Tok::RBrace) {
                     ExprKind::Dict(Vec::new())
                 } else {
-                    let first = self.expr()?;
+                    let first_is_spread = self.at(&Tok::Ellipsis);
+                    let first = self.list_elem()?;
                     if self.eat(&Tok::Colon) {
                         let value = self.expr()?;
                         if self.at(&Tok::Kw(Kw::For)) {
@@ -832,7 +885,7 @@ impl Parser {
                         }
                         self.expect_tok(&Tok::RBrace, "'}'")?;
                         ExprKind::Dict(pairs)
-                    } else if self.at(&Tok::Kw(Kw::For)) {
+                    } else if !first_is_spread && self.at(&Tok::Kw(Kw::For)) {
                         return self.comprehension_tail(
                             start,
                             ComprehensionKind::Set,
@@ -846,7 +899,7 @@ impl Parser {
                             if self.at(&Tok::RBrace) {
                                 break;
                             }
-                            items.push(self.expr()?);
+                            items.push(self.list_elem()?);
                         }
                         self.expect_tok(&Tok::RBrace, "'}'")?;
                         ExprKind::Set(items)
@@ -866,7 +919,7 @@ impl Parser {
     fn spawnable_at(&self, n: usize) -> bool {
         matches!(
             self.peek_at(n),
-            Tok::Ident(_) | Tok::SqlStr(_) | Tok::FStr(_) | Tok::Str(_)
+            Tok::Ident(_) | Tok::SqlStr(_) | Tok::FStr(..) | Tok::Str(_)
         )
     }
 
@@ -964,15 +1017,27 @@ impl Parser {
     }
 
     /// Splits an f-string body into literal and `{expr[:format]}` parts,
-    /// sub-parsing each interpolation with a fresh mini-parser.
-    fn split_fstring(&mut self, raw: &str, span: Span) -> Result<Vec<FStringPart>, ParseError> {
+    /// sub-parsing each interpolation with a fresh mini-parser. `{{`/`}}`
+    /// always spell literal braces. In the non-raw form `\{`/`\}` (kept
+    /// verbatim by the lexer) also spell literal braces — a Sema extension.
+    /// In the raw form (`rf`/`fr`) a backslash is an ordinary character and
+    /// a following `{` still opens an interpolation, Python's raw-f rule.
+    fn split_fstring(
+        &mut self,
+        raw: &str,
+        span: Span,
+        raw_form: bool,
+    ) -> Result<Vec<FStringPart>, ParseError> {
         let mut parts = Vec::new();
         let mut lit = String::new();
         let bytes = raw.as_bytes();
         let mut i = 0;
         while i < bytes.len() {
             match bytes[i] {
-                b'\\' if i + 1 < bytes.len() && (bytes[i + 1] == b'{' || bytes[i + 1] == b'}') => {
+                b'\\' if !raw_form
+                    && i + 1 < bytes.len()
+                    && (bytes[i + 1] == b'{' || bytes[i + 1] == b'}') =>
+                {
                     lit.push(bytes[i + 1] as char);
                     i += 2;
                 }
@@ -1297,7 +1362,17 @@ fn bin(op: BinOp, left: Expr, right: Expr) -> Expr {
 fn is_cmp(op: BinOp) -> bool {
     matches!(
         op,
-        BinOp::Eq | BinOp::NotEq | BinOp::Lt | BinOp::LtEq | BinOp::Gt | BinOp::GtEq
+        BinOp::Eq
+            | BinOp::NotEq
+            | BinOp::Lt
+            | BinOp::LtEq
+            | BinOp::Gt
+            | BinOp::GtEq
+            | BinOp::In
+            | BinOp::NotIn
+            | BinOp::Subset
+            | BinOp::ProperSubset
+            | BinOp::Superset
     )
 }
 

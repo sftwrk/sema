@@ -30,7 +30,7 @@ def candidate_score(bank: BankLine, entry: LedgerEntry) -> f32 !{model.embed}:
     timing_penalty = min(0.3, abs(bank.posted_epoch_s - entry.booked_epoch_s) / 604800.0)
     return clamp(semantic_score - amount_penalty - timing_penalty, 0.0, 1.0)
 
-def propose_candidates(bank: BankLine, ledger: list[LedgerEntry]) -> list[MatchCandidate] !{model.embed, observe.record}:
+def propose_candidates(bank: BankLine, ledger: list[LedgerEntry]) -> list[MatchCandidate] !{fs.read, model.embed, observe.record}:
     mut candidates: list[MatchCandidate] = []
     for entry in ledger:
         if not same_currency(bank.amount, entry.amount):
@@ -52,7 +52,7 @@ def propose_candidates(bank: BankLine, ledger: list[LedgerEntry]) -> list[MatchC
             candidates.append(candidate)
     return sort_by_score_desc(candidates)
 
-def decide_match(bank: BankLine, ledger: list[LedgerEntry]) -> ReconciliationDecision !{model.embed, observe.record}:
+def decide_match(bank: BankLine, ledger: list[LedgerEntry]) -> ReconciliationDecision !{fs.read, model.embed, observe.record}:
     candidates = propose_candidates(bank, ledger)
     if len(candidates) == 0:
         decision = ReconciliationDecision(
@@ -86,7 +86,7 @@ def decide_match(bank: BankLine, ledger: list[LedgerEntry]) -> ReconciliationDec
     return decision |> ReconciliationMetrics.decision(bank_line_id=bank.id)
 
 @LedgerOps
-def reconcile_statement(lines: list[BankLine], ledger: list[LedgerEntry]) -> list[ReconciliationDecision] !{model.embed, observe.record}:
+def reconcile_statement(lines: list[BankLine], ledger: list[LedgerEntry]) -> list[ReconciliationDecision] !{fs.read, model.embed, observe.record}:
     return parallel lines map line => decide_match(line, ledger) by ReconcileWorkers
 
 monitor reconciliation_drift on decide_match:

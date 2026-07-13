@@ -11,6 +11,8 @@ use num_rational::BigRational;
 use num_traits::{One, ToPrimitive, Zero};
 use sema_core::math_ast::{EqItem, MathExpr};
 
+use crate::approx_domains::Complex64;
+
 #[derive(Clone)]
 pub enum MathValue {
     Int(i64),
@@ -22,6 +24,7 @@ pub enum MathValue {
     Exact(BigRational),
     Num(f64),
     Bool(bool),
+    Truth(MathTruth),
     Vector(Vec<f64>),
     /// Row-major dense matrix.
     Matrix {
@@ -29,6 +32,16 @@ pub enum MathValue {
         cols: usize,
         data: Vec<f64>,
     },
+    /// Dense complex vector (finite `Complex64` components by construction).
+    ComplexVector(Vec<Complex64>),
+    /// Row-major dense complex matrix.
+    ComplexMatrix {
+        rows: usize,
+        cols: usize,
+        data: Vec<Complex64>,
+    },
+    /// Canonical validated CSR sparse matrix (shared, immutable).
+    SparseMatrix(Rc<crate::sparse::CsrMatrix>),
     Set(Vec<MathValue>),
     List(Vec<MathValue>),
     Tuple(Vec<MathValue>),
@@ -48,6 +61,83 @@ pub enum MathValue {
         method: String,
         iterations: u32,
     },
+    /// Bounded dense-real LP verdict. Non-optimal statuses keep absent fields
+    /// absent instead of using NaN or a fabricated optimum.
+    LinearProgram(crate::optimization::LpSolution),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MathTruth {
+    False,
+    Unknown(Rc<str>),
+    True,
+}
+
+impl MathTruth {
+    pub fn not(self) -> Self {
+        match self {
+            Self::False => Self::True,
+            Self::Unknown(reason) => Self::Unknown(reason),
+            Self::True => Self::False,
+        }
+    }
+
+    pub fn and(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::False, _) | (_, Self::False) => Self::False,
+            (Self::True, Self::True) => Self::True,
+            (Self::Unknown(left), Self::Unknown(right)) => {
+                Self::Unknown(merge_unknown_reasons(&left, &right))
+            }
+            (Self::Unknown(reason), _) | (_, Self::Unknown(reason)) => Self::Unknown(reason),
+        }
+    }
+
+    pub fn or(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::True, _) | (_, Self::True) => Self::True,
+            (Self::False, Self::False) => Self::False,
+            (Self::Unknown(left), Self::Unknown(right)) => {
+                Self::Unknown(merge_unknown_reasons(&left, &right))
+            }
+            (Self::Unknown(reason), _) | (_, Self::Unknown(reason)) => Self::Unknown(reason),
+        }
+    }
+
+    pub fn xor(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Unknown(left), Self::Unknown(right)) => {
+                Self::Unknown(merge_unknown_reasons(&left, &right))
+            }
+            (Self::Unknown(reason), _) | (_, Self::Unknown(reason)) => Self::Unknown(reason),
+            (Self::True, Self::False) | (Self::False, Self::True) => Self::True,
+            _ => Self::False,
+        }
+    }
+
+    pub fn implies(self, other: Self) -> Self {
+        self.not().or(other)
+    }
+
+    pub fn iff(self, other: Self) -> Self {
+        self.clone().implies(other.clone()).and(other.implies(self))
+    }
+}
+
+fn merge_unknown_reasons(left: &str, right: &str) -> Rc<str> {
+    const MAX_ATOMS: usize = 15;
+    const OMITTED: &str = "<additional reasons omitted>";
+    let atoms = left
+        .split(" | ")
+        .chain(right.split(" | "))
+        .filter(|reason| *reason != OMITTED)
+        .collect::<std::collections::BTreeSet<_>>();
+    let omitted = atoms.len() > MAX_ATOMS || left.contains(OMITTED) || right.contains(OMITTED);
+    let mut reasons = atoms.iter().take(MAX_ATOMS).copied().collect::<Vec<_>>();
+    if omitted {
+        reasons.push(OMITTED);
+    }
+    Rc::from(reasons.join(" | "))
 }
 
 /// A callable defined by an equation (top-level `equation f(..):` or a local
@@ -68,14 +158,50 @@ pub enum FuncBody {
 
 #[derive(Debug, Clone)]
 pub enum MathError {
-    NotDifferentiable { at: String },
-    ShapeError { expected: String, got: String },
+    NotDifferentiable {
+        at: String,
+    },
+    ShapeError {
+        expected: String,
+        got: String,
+    },
+    DTypeError {
+        expected: String,
+        got: String,
+    },
+    SingularMatrix {
+        detail: String,
+    },
+    IllConditioned {
+        condition: f64,
+        residual: f64,
+        detail: String,
+    },
+    NonSymmetric {
+        max_asymmetry: f64,
+    },
+    NonFinite {
+        what: String,
+    },
     UnboundedDomain,
-    Diverged { residual: f64 },
-    NotImplemented { atlas: String, symbol: String },
-    Undefined { name: String },
-    DomainError { msg: String },
-    ResourceLimit { msg: String },
+    UnknownUniverse,
+    UnknownTruth,
+    Diverged {
+        residual: f64,
+    },
+    NotImplemented {
+        atlas: String,
+        symbol: String,
+    },
+    Undefined {
+        name: String,
+    },
+    DomainError {
+        msg: String,
+    },
+    ResourceLimit {
+        msg: String,
+    },
 }
 
 impl fmt::Display for MathError {
@@ -85,9 +211,33 @@ impl fmt::Display for MathError {
             MathError::ShapeError { expected, got } => {
                 write!(f, "ShapeError: expected {expected}, got {got}")
             }
+            MathError::DTypeError { expected, got } => {
+                write!(f, "DTypeError: expected {expected}, got {got}")
+            }
+            MathError::SingularMatrix { detail } => write!(f, "SingularMatrix: {detail}"),
+            MathError::IllConditioned {
+                condition,
+                residual,
+                detail,
+            } => write!(
+                f,
+                "IllConditioned: condition={condition:e}, residual={residual:e}: {detail}"
+            ),
+            MathError::NonSymmetric { max_asymmetry } => {
+                write!(f, "NonSymmetric: maximum asymmetry {max_asymmetry:e}")
+            }
+            MathError::NonFinite { what } => write!(f, "NonFinite: {what}"),
             MathError::UnboundedDomain => write!(
                 f,
                 "UnboundedDomain: quantifier/aggregate needs a finite domain"
+            ),
+            MathError::UnknownUniverse => write!(
+                f,
+                "UnknownUniverse: indexed intersection of an empty family needs an explicit universe"
+            ),
+            MathError::UnknownTruth => write!(
+                f,
+                "UnknownTruth: an exact finite-set construction cannot decide an unknown predicate"
             ),
             MathError::Diverged { residual } => write!(f, "Diverged: residual {residual:.3e}"),
             MathError::NotImplemented { atlas, symbol } => {
@@ -164,13 +314,18 @@ impl MathValue {
             MathValue::Exact(_) => "exact",
             MathValue::Num(_) => "num",
             MathValue::Bool(_) => "bool",
+            MathValue::Truth(_) => "Truth",
             MathValue::Vector(_) => "vector",
             MathValue::Matrix { .. } => "matrix",
+            MathValue::ComplexVector(_) => "complex vector",
+            MathValue::ComplexMatrix { .. } => "complex matrix",
+            MathValue::SparseMatrix(_) => "sparse matrix",
             MathValue::Set(_) => "set",
             MathValue::List(_) => "list",
             MathValue::Tuple(_) => "tuple",
             MathValue::Func(_) => "func",
             MathValue::Approx { .. } => "approx",
+            MathValue::LinearProgram(_) => "LinearProgramResult",
             MathValue::Sym(_) => "sym",
             MathValue::Proof(_) => "proof",
         }
@@ -188,6 +343,9 @@ impl MathValue {
             }
             MathValue::Num(n) => fmt_num(*n),
             MathValue::Bool(b) => b.to_string(),
+            MathValue::Truth(MathTruth::False) => "Truth.false".into(),
+            MathValue::Truth(MathTruth::Unknown(reason)) => format!("Truth.unknown({reason:?})"),
+            MathValue::Truth(MathTruth::True) => "Truth.true".into(),
             MathValue::Vector(v) => {
                 format!(
                     "[{}]",
@@ -203,6 +361,31 @@ impl MathValue {
                 }
                 format!("[{}]", lines.join(", "))
             }
+            MathValue::ComplexVector(values) => {
+                format!(
+                    "[{}]",
+                    values
+                        .iter()
+                        .map(|z| fmt_complex(*z))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+            }
+            MathValue::ComplexMatrix { rows, cols, data } => {
+                let mut lines = Vec::new();
+                for r in 0..*rows {
+                    let row: Vec<String> =
+                        (0..*cols).map(|c| fmt_complex(data[r * cols + c])).collect();
+                    lines.push(format!("[{}]", row.join(", ")));
+                }
+                format!("[{}]", lines.join(", "))
+            }
+            MathValue::SparseMatrix(matrix) => format!(
+                "sparse[{}x{}](nnz={}, csr)",
+                matrix.rows(),
+                matrix.cols(),
+                matrix.nnz()
+            ),
             MathValue::Set(items) => {
                 format!(
                     "{{{}}}",
@@ -239,6 +422,9 @@ impl MathValue {
                 crate::proof::ProofResult::Proved { proof_ref, .. } => {
                     format!("Proved({proof_ref})")
                 }
+                crate::proof::ProofResult::ProvedBezout { proof_ref, .. } => {
+                    format!("Proved({proof_ref})")
+                }
                 crate::proof::ProofResult::Disproved { counterexample } => {
                     format!("Disproved({counterexample:?})")
                 }
@@ -258,6 +444,22 @@ impl MathValue {
                     value.display()
                 )
             }
+            MathValue::LinearProgram(result) => format!(
+                "LinearProgramResult(status={}, solution={}, objective={}, primal_residual={}, iterations={}, method={})",
+                result.status.as_str(),
+                result
+                    .solution
+                    .as_ref()
+                    .map(|values| MathValue::Vector(values.clone()).display())
+                    .unwrap_or_else(|| "none".into()),
+                result.objective.map(fmt_num).unwrap_or_else(|| "none".into()),
+                result
+                    .primal_residual
+                    .map(fmt_num)
+                    .unwrap_or_else(|| "none".into()),
+                result.iterations,
+                result.method,
+            ),
         }
     }
 
@@ -281,6 +483,7 @@ impl MathValue {
             | (MathValue::Num(float), MathValue::Int(integer)) => exact_float(*float)
                 .is_some_and(|value| value == BigRational::from_integer(BigInt::from(*integer))),
             (MathValue::Bool(a), MathValue::Bool(b)) => a == b,
+            (MathValue::Truth(a), MathValue::Truth(b)) => a == b,
             (MathValue::Sym(a), MathValue::Sym(b)) => symbolic_eq(a, b),
             (MathValue::Sym(symbol), value) | (value, MathValue::Sym(symbol)) => {
                 symbolic_value_eq(symbol, value).unwrap_or(false)
@@ -298,6 +501,20 @@ impl MathValue {
                     data: b,
                 },
             ) => ar == br && ac == bc && a == b,
+            (MathValue::ComplexVector(a), MathValue::ComplexVector(b)) => a == b,
+            (
+                MathValue::ComplexMatrix {
+                    rows: ar,
+                    cols: ac,
+                    data: a,
+                },
+                MathValue::ComplexMatrix {
+                    rows: br,
+                    cols: bc,
+                    data: b,
+                },
+            ) => ar == br && ac == bc && a == b,
+            (MathValue::SparseMatrix(a), MathValue::SparseMatrix(b)) => a == b,
             (MathValue::List(a), MathValue::List(b)) => {
                 a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.eq_val(y))
             }
@@ -309,6 +526,7 @@ impl MathValue {
             }
             (MathValue::Proof(a), MathValue::Proof(b)) => a == b,
             (MathValue::Approx { value: a, .. }, MathValue::Approx { value: b, .. }) => a.eq_val(b),
+            (MathValue::LinearProgram(a), MathValue::LinearProgram(b)) => a == b,
             _ => false,
         }
     }
@@ -378,6 +596,11 @@ impl fmt::Debug for MathValue {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}", self.display())
     }
+}
+
+/// Compact complex rendering matching the runtime spelling: `complex(re, im)`.
+pub fn fmt_complex(z: Complex64) -> String {
+    format!("complex({}, {})", fmt_num(z.real()), fmt_num(z.imag()))
 }
 
 /// Compact float rendering: integers without trailing zeros, else short.
@@ -532,9 +755,10 @@ pub(crate) fn exact_decimal_literal(text: &str) -> Result<BigRational, MathError
     if negative {
         numerator = -numerator;
     }
-    let scale_factor = BigInt::from(10).pow(u32::try_from(power.unsigned_abs()).expect(
-        "scale magnitude is bounded by the literal ceilings and always fits u32",
-    ));
+    let scale_factor = BigInt::from(10).pow(
+        u32::try_from(power.unsigned_abs())
+            .expect("scale magnitude is bounded by the literal ceilings and always fits u32"),
+    );
     let value = if power >= 0 {
         BigRational::from_integer(numerator * scale_factor)
     } else {

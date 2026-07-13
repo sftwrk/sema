@@ -199,14 +199,23 @@ impl Interp {
                     for (j, (vn, _)) in vars.iter().enumerate().take(i + 1) {
                         scope.env.declare(vn, assignment[j].clone());
                     }
-                    if !self.eval(&scope, expr)?.truthy() {
+                    if !self.eval_truth(&scope, expr)? {
                         ok = false;
                         break;
                     }
                 }
             }
             if ok
-                && self.backtrack(ctx, vars, checkpoints, i + 1, assignment, all, solutions, span)?
+                && self.backtrack(
+                    ctx,
+                    vars,
+                    checkpoints,
+                    i + 1,
+                    assignment,
+                    all,
+                    solutions,
+                    span,
+                )?
             {
                 return Ok(true); // first solution found, unwind
             }
@@ -237,7 +246,7 @@ impl Interp {
             scope.env.declare(name, assignment[j].clone());
         }
         for (_, expr) in checkpoints {
-            if !self.eval(&scope, expr)?.truthy() {
+            if !self.eval_truth(&scope, expr)? {
                 return self.err_at(
                     ctx,
                     span,

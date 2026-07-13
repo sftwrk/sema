@@ -36,6 +36,8 @@ fn subprocess_error_class(error: &ChildError, proc_namespace: bool) -> &'static 
     match (proc_namespace, error.kind) {
         (true, ChildErrorKind::Timeout) => "ProcTimeout",
         (false, ChildErrorKind::Timeout) => "CodeTimeout",
+        (true, ChildErrorKind::MemoryTooLarge) => "ProcMemoryLimit",
+        (false, ChildErrorKind::MemoryTooLarge) => "CodeMemoryLimit",
         (true, ChildErrorKind::OutputTooLarge(_)) => "ProcOutputTooLarge",
         (false, ChildErrorKind::OutputTooLarge(_)) => "CodeOutputTooLarge",
         (true, _) => "ProcError",
@@ -1024,9 +1026,13 @@ impl Interp {
             // Model-backed code generation routes through the generate seam (§5.43).
             "gen" => {
                 let prompt = s(&args, 0);
-                let text = self
-                    .agent_generate(&prompt, 512, || format!("// (no model) generate: {prompt}"));
-                Ok(Value::str(text))
+                crate::prelude::authorize_configured_model(
+                    self, ctx, span, "generate", "generate",
+                )?;
+                match self.agent_generate(&prompt, 512, || format!("// [deterministic] {prompt}")) {
+                    Ok(text) => Ok(Value::str(text)),
+                    Err(error) => self.model_err_at(ctx, span, &error),
+                }
             }
             // LIVE hot-patch of the running program (§5.11 frontier): reparse
             // `source` and swap the named functions/methods in the running
@@ -1073,6 +1079,9 @@ impl Interp {
             // Durably revert the persistent patch overlay (§5.11): the next load
             // runs the base source. Returns the number of patches deactivated.
             "revert" => {
+                if let Err(error) = self.journal.run_id() {
+                    return self.err_at(ctx, span, "CodeError", &format!("code.revert: {error}"));
+                }
                 if !self.live_patch_enabled() {
                     return self.err_at(
                         ctx,
@@ -1211,7 +1220,7 @@ impl Interp {
         };
 
         // A registered backend (§5.52) handles it: `def backend(op, sql, params)`.
-        if let Some(r) = self.dispatch_provider(
+        match self.dispatch_provider(
             "db",
             vec![
                 Value::str(op),
@@ -1219,7 +1228,9 @@ impl Interp {
                 Value::list(params.clone()),
             ],
         ) {
-            return Ok(r);
+            Ok(Some(result)) => return Ok(result),
+            Ok(None) => {}
+            Err(error) => return self.err_at(ctx, span, "DbProviderError", &error),
         }
 
         // Built-in embedded SQLite.

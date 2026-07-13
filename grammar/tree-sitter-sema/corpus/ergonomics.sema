@@ -3,6 +3,9 @@
 inc = lambda x: x + 1
 scaled = lambda x, k: x * k
 noop = lambda: 0
+native = 1
+ported = 2
+soft_keyword_total = native + ported
 
 def total(*nums) -> int !{}:
     mut acc = 0
@@ -29,6 +32,11 @@ enum Tree[T]:
 def build() -> int !{}:
     base = [2, 3]
     merged = [1, ...base, 4]
+    empty = {}
+    mapping = {"first": 1, "second": 2}
+    unique = {1, 2, 3}
+    squares = {n: n * n for n in merged if n > 1}
+    positive = {n for n in merged if n > 0}
     all_args = total(...merged, 5)
     doubled = map(merged, lambda x: x * 2)
     floored = -7 // 3

@@ -6,6 +6,9 @@ version = "0.1.0-design"
 [assurance]
 default = "silver"
 
+[engine]
+deterministic = true
+
 [models]
 lockfile = "models.lock"
 
@@ -14,4 +17,4 @@ root = "CrisisService"
 registry_trust = "threshold+transparency"
 
 [notes]
-status = "illustrative source; not executable"
+status = "bounded executable demo; external integrations require providers"

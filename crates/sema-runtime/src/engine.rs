@@ -1,4 +1,4 @@
-//! Deterministic seeded mock model engine + `simulate def` dispatch.
+//! Deterministic seeded engine (explicit `[engine] deterministic` opt-in) + `simulate def` dispatch.
 //!
 //! Determinism rule (STATUS.md): scores/verdicts derive from a stable hash of
 //! (claim/site, inputs). `simulate` results construct the declared return type
@@ -18,13 +18,13 @@ use crate::interp::{type_last_name, Ctx, Interp};
 use crate::util;
 use crate::value::*;
 
-pub struct MockEngine {
+pub struct DeterministicEngine {
     pub seed: u64,
 }
 
-impl MockEngine {
-    pub fn new(seed: u64) -> MockEngine {
-        MockEngine { seed }
+impl DeterministicEngine {
+    pub fn new(seed: u64) -> DeterministicEngine {
+        DeterministicEngine { seed }
     }
 
     fn flat(v: &Value) -> String {
@@ -33,18 +33,9 @@ impl MockEngine {
         s
     }
 
-    /// Calibrated similarity from `~=`: high, deterministic, overlap-aware so
-    /// amount-matched ledger lines reconcile in the examples.
-    pub fn sim_score(&self, a: &Value, b: &Value) -> f64 {
-        let (ta, tb) = (Self::flat(a), Self::flat(b));
-        let jac = util::jaccard(&ta, &tb);
-        let jitter = util::hash_unit(&format!("{}|{ta}|{tb}", self.seed));
-        // Band [0.82, 0.99]; token overlap raises it.
-        (0.82 + 0.11 * jac + 0.06 * jitter).min(0.99)
-    }
-
-    /// Semantic judge verdict. High scores so `expect`/`check` happy paths run
-    /// deterministically; verdict = score >= threshold.
+    /// Deterministic verdict for an explicit `[engine] deterministic` run (the
+    /// only path that reaches it): a stable hash of (claim, inputs); verdict =
+    /// score >= threshold. NEVER a fallback substituted for a real judge.
     pub fn judge(&self, claim: &str, inputs: &[Value], threshold: f64) -> (f64, bool) {
         let mut seed = format!("{}|{claim}", self.seed);
         for v in inputs {
@@ -94,6 +85,47 @@ fn usage_text(interp: &Interp, ctx: &Ctx, span: Span, value: &Value) -> ExecResu
 
 /// Dispatch a `simulate def` / `simulate operator` through the mock engine.
 pub fn simulate_call(interp: &mut Interp, ctx: &Ctx, def: &Rc<FnDef>) -> ExecResult<Value> {
+    let signature = callable_signature_preamble(&def.body);
+    let tail = &def.body[signature.len()..];
+    let internal_agent_marker = matches!(
+        tail,
+        [Stmt {
+            kind: StmtKind::Directive { name, args, kwargs, body: None },
+            ..
+        }] if name == "__agent_runtime" && args.is_empty() && kwargs.is_empty()
+    );
+    if !tail.is_empty() && !internal_agent_marker && !is_lone_pass_callable_placeholder(&def.body) {
+        return interp.err_at(
+            ctx,
+            tail[0].span,
+            "DefinitionError",
+            &format!(
+                "simulate {}() has an executable or unrecognized body statement; simulate bodies are declarative",
+                def.name
+            ),
+        );
+    }
+    let enforce_contracts = interp.contract_depth == 0;
+    if enforce_contracts {
+        interp.contract_depth += 1;
+        let preconditions = (|| {
+            for stmt in signature {
+                if let StmtKind::Require(e) = &stmt.kind {
+                    if !interp.eval_truth(ctx, e)? {
+                        return interp.err_at(
+                            ctx,
+                            e.span,
+                            "ContractViolation",
+                            &format!("simulate {}() require failed", def.name),
+                        );
+                    }
+                }
+            }
+            Ok(())
+        })();
+        interp.contract_depth -= 1;
+        preconditions?;
+    }
     let model = def
         .by
         .as_ref()
@@ -110,7 +142,7 @@ pub fn simulate_call(interp: &mut Interp, ctx: &Ctx, def: &Rc<FnDef>) -> ExecRes
     // Run body directives for effect. `use context` drives the state machine;
     // `budget` is journaled (advisory under the mock — enforced when a real model
     // backs the call and reports tokens — but recorded, never silently dropped).
-    for stmt in &def.body {
+    for stmt in signature {
         if let StmtKind::Directive {
             name, args, kwargs, ..
         } = &stmt.kind
@@ -162,9 +194,10 @@ pub fn simulate_call(interp: &mut Interp, ctx: &Ctx, def: &Rc<FnDef>) -> ExecRes
     // Base value: when a real generation backend exists (a `@provides("generate")`
     // provider or a configured real model), `simulate` runs for real — the prompt
     // is rendered from the sem descriptor, the inputs, and the return schema, then
-    // generated and decoded into the declared type. With no backend (the default
-    // deterministic mock) we keep the byte-identical schema-fill so existing runs
-    // and the neurosymbolic-port equivalence tests are unchanged (§5.5, D-log).
+    // generated and decoded into the declared type. With no backend, `simulate`
+    // fails loud (`SimulationUnavailable`) unless `[engine] deterministic` is set
+    // — then the byte-identical schema-fill runs so the neurosymbolic-port
+    // equivalence tests stay reproducible (§5.5, D-log). Never a silent mock.
     let base = match agent_executor_generate(interp, ctx, def, &ret_name)? {
         Some(value) => value,
         None => match agent_tools_generate(interp, ctx, def, &ret_name)? {
@@ -172,6 +205,17 @@ pub fn simulate_call(interp: &mut Interp, ctx: &Ctx, def: &Rc<FnDef>) -> ExecRes
             None => match simulate_generate(interp, ctx, def, &ret_name)? {
                 Some(value) => value,
                 None => {
+                    if !interp.config.deterministic {
+                        return interp.err_at(
+                            ctx,
+                            def.span,
+                            "SimulationUnavailable",
+                            &format!(
+                                "simulate {}() has no model backend — configure [models] generate + tokenizer, register an @provides(\"generate\") provider, or set [engine] deterministic = true for an explicit deterministic run",
+                                def.name
+                            ),
+                        );
+                    }
                     let value = build_base_result(interp, ctx, def, &ret_name);
                     if is_runtime_agent(def) && usage_meter_active(interp) {
                         let (prompt, _) = render_simulate_prompt(interp, ctx, def, &ret_name);
@@ -188,39 +232,38 @@ pub fn simulate_call(interp: &mut Interp, ctx: &Ctx, def: &Rc<FnDef>) -> ExecRes
     };
     ctx.env.declare("result", base.clone());
 
-    // Repair pass over ensure clauses, then verify; run check semantics.
+    // Repair and verify only public signature contracts.  Statement-position
+    // assertions belong to executable bodies and are never generation hints.
     let mut result = base;
-    for stmt in &def.body {
-        match &stmt.kind {
-            StmtKind::Ensure(e) => {
-                repair_for_ensure(interp, ctx, e, &result)?;
-                result = ctx.env.get("result").unwrap_or(result);
-                if !interp.eval(ctx, e)?.truthy() {
-                    return interp.err_at(
-                        ctx,
-                        e.span,
-                        "ContractViolation",
-                        &format!(
-                            "simulate {}() could not satisfy ensure: {}",
-                            def.name,
-                            interp.span_text(&ctx.module, e.span)
-                        ),
-                    );
+    if enforce_contracts {
+        interp.contract_depth += 1;
+        let postconditions = (|| {
+            for stmt in signature {
+                match &stmt.kind {
+                    StmtKind::Ensure(e) => {
+                        repair_for_ensure(interp, ctx, e, &result)?;
+                        result = ctx.env.get("result").unwrap_or(result.clone());
+                        if !interp.eval_truth(ctx, e)? {
+                            return interp.err_at(
+                                ctx,
+                                e.span,
+                                "ContractViolation",
+                                &format!(
+                                    "simulate {}() could not satisfy ensure: {}",
+                                    def.name,
+                                    interp.span_text(&ctx.module, e.span)
+                                ),
+                            );
+                        }
+                    }
+                    StmtKind::Check(e) => interp.run_check(ctx, e)?,
+                    _ => {}
                 }
             }
-            StmtKind::Check(e) => interp.run_check(ctx, e)?,
-            StmtKind::Require(e) => {
-                if !interp.eval(ctx, e)?.truthy() {
-                    return interp.err_at(
-                        ctx,
-                        e.span,
-                        "ContractViolation",
-                        &format!("simulate {}() require failed", def.name),
-                    );
-                }
-            }
-            _ => {}
-        }
+            Ok(())
+        })();
+        interp.contract_depth -= 1;
+        postconditions?;
     }
     Ok(result)
 }
@@ -258,8 +301,10 @@ fn agent_executor_generate(
     packet.insert("return_type".to_string(), Value::str(ret_name));
     packet.insert("inputs".to_string(), Value::dict(inputs));
     let packet = Value::dict(packet);
-    let Some(output) = interp.dispatch_provider("agent.execute", vec![packet.clone()]) else {
-        return Ok(None);
+    let output = match interp.dispatch_provider("agent.execute", vec![packet.clone()]) {
+        Ok(Some(output)) => output,
+        Ok(None) => return Ok(None),
+        Err(error) => return interp.model_err_at(ctx, def.span, &error),
     };
     if usage_meter_active(interp) {
         let packet_text = usage_text(interp, ctx, def.span, &packet)?;
@@ -289,28 +334,6 @@ fn is_runtime_agent(def: &FnDef) -> bool {
     def.body.iter().any(
         |stmt| matches!(&stmt.kind, StmtKind::Directive { name, .. } if name == "__agent_runtime"),
     )
-}
-
-/// Synthesize a return value for a signature-only extern (ported def / bridge
-/// expose) by building a base of the declared type and running the same
-/// ensure-directed repair pass `simulate` uses. Caller (native::call_native)
-/// journals the call and re-verifies the boundary contracts.
-pub(crate) fn synthesize_result(
-    interp: &mut Interp,
-    ctx: &Ctx,
-    def: &Rc<FnDef>,
-) -> ExecResult<Value> {
-    let ret_name = def.ret.as_ref().map(type_last_name).unwrap_or_default();
-    let base = build_base_result(interp, ctx, def, &ret_name);
-    ctx.env.declare("result", base.clone());
-    let mut result = base;
-    for stmt in &def.body {
-        if let StmtKind::Ensure(e) = &stmt.kind {
-            repair_for_ensure(interp, ctx, e, &result)?;
-            result = ctx.env.get("result").unwrap_or(result);
-        }
-    }
-    Ok(result)
 }
 
 fn build_base_result(interp: &mut Interp, ctx: &Ctx, def: &FnDef, ret_name: &str) -> Value {
@@ -404,22 +427,9 @@ fn has_generate_backend(interp: &Interp) -> bool {
     if interp.capability_providers.contains_key("generate") {
         return true;
     }
-    let gguf = interp
-        .config
-        .models
-        .get("generate")
-        .cloned()
-        .unwrap_or_default();
-    let tok = interp
-        .config
-        .models
-        .get("tokenizer")
-        .cloned()
-        .unwrap_or_default();
-    !gguf.is_empty()
-        && !tok.is_empty()
-        && interp.root.join(&gguf).exists()
-        && interp.root.join(&tok).exists()
+    interp.config.values.contains_key("models.bundle")
+        || interp.config.values.contains_key("models.generate")
+        || interp.config.values.contains_key("models.tokenizer")
 }
 
 /// Render the prompt a `simulate def` sends to the generation seam. A stable
@@ -554,8 +564,12 @@ fn simulate_generate(
     let Some(ret_ty) = def.ret.as_ref() else {
         return Ok(None);
     };
+    crate::prelude::authorize_configured_model(interp, ctx, def.span, "generate", "generate")?;
     let (prompt, max_tokens) = render_simulate_prompt(interp, ctx, def, ret_name);
-    let text = interp.agent_generate(&prompt, max_tokens, String::new);
+    let text = match interp.agent_generate(&prompt, max_tokens, String::new) {
+        Ok(text) => text,
+        Err(error) => return interp.model_err_at(ctx, def.span, &error),
+    };
     if let Some(reason) = interp.budget_exceeded() {
         return interp.err_at(ctx, def.span, "BudgetExceeded", &reason);
     }
@@ -765,7 +779,7 @@ fn repair_for_ensure(interp: &mut Interp, ctx: &Ctx, e: &Expr, result: &Value) -
                     BinOp::Gt => want as usize + 1,
                     _ => want.max(0.0) as usize,
                 };
-                grow_result_list(result, &field, need);
+                grow_result_list(interp, ctx, e.span, result, &field, need)?;
             } else if is_result(left) {
                 // scalar range bound: clamp `result`
                 let bound = interp.eval(ctx, right)?.as_f64();
@@ -860,6 +874,7 @@ fn set_result_field(
     value: Value,
 ) -> ExecResult<()> {
     if let Value::Struct(s) = result {
+        interp.ensure_mutable_struct(ctx, span, s)?;
         interp.ensure_acyclic_mutation(ctx, span, result, &value)?;
         s.fields.borrow_mut().insert(field.to_string(), value);
     }
@@ -875,6 +890,7 @@ fn append_result_list(
     item: Value,
 ) -> ExecResult<()> {
     if let Value::Struct(s) = result {
+        interp.ensure_mutable_struct(ctx, span, s)?;
         let current = s.fields.borrow().get(field).cloned();
         match current {
             Some(Value::List(l)) => {
@@ -893,8 +909,16 @@ fn append_result_list(
     Ok(())
 }
 
-fn grow_result_list(result: &Value, field: &str, need: usize) {
+fn grow_result_list(
+    interp: &Interp,
+    ctx: &Ctx,
+    span: Span,
+    result: &Value,
+    field: &str,
+    need: usize,
+) -> ExecResult<()> {
     if let Value::Struct(s) = result {
+        interp.ensure_mutable_struct(ctx, span, s)?;
         let mut fields = s.fields.borrow_mut();
         match fields.get(field) {
             Some(Value::List(l)) => {
@@ -917,6 +941,7 @@ fn grow_result_list(result: &Value, field: &str, need: usize) {
             _ => {}
         }
     }
+    Ok(())
 }
 
 fn clamp_result(ctx: &Ctx, result: &Value, bound: Option<f64>, is_upper: bool) {

@@ -43,8 +43,15 @@ fn plan_sections(count: usize, forked: bool) -> Vec<String> {
 // --- project scaffolding -----------------------------------------------------
 
 fn project(scenario: &str) -> PathBuf {
-    let source = SOURCE.replace("SCENARIO = \"matrix00\"", &format!("SCENARIO = \"{scenario}\""));
-    assert_eq!(source.len(), SOURCE.len(), "scenario spellings keep spans stable");
+    let source = SOURCE.replace(
+        "SCENARIO = \"matrix00\"",
+        &format!("SCENARIO = \"{scenario}\""),
+    );
+    assert_eq!(
+        source.len(),
+        SOURCE.len(),
+        "scenario spellings keep spans stable"
+    );
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
     let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
         .join("langgraph-parity")
@@ -89,9 +96,7 @@ fn oracle_document() -> Value {
         candidates.push(PathBuf::from(explicit));
     }
     // The cortex monorepo venv that pins langgraph, relative to this crate.
-    candidates.push(
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../.venv/bin/python3"),
-    );
+    candidates.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../.venv/bin/python3"));
     candidates.push(PathBuf::from("python3"));
 
     let mut causes = Vec::new();
@@ -238,19 +243,30 @@ fn sema_events(
     let mut workers: Vec<(usize, u64, String)> = Vec::new();
     for key in &segment.reused {
         let section = section_of(root, run_id, key, plan);
-        workers.push((section, 0, format!(
+        workers.push((
+            section,
+            0,
+            format!(
             "{{\"attempt\":0,\"outcome\":\"reused\",\"phase\":\"worker\",\"section\":{section}}}"
-        )));
+        ),
+        ));
     }
     let failed_sections: Vec<usize> = segment.failed.iter().map(|_| FLAKY_SECTION).collect();
     for section in &failed_sections {
-        workers.push((*section, 1, format!(
+        workers.push((
+            *section,
+            1,
+            format!(
             "{{\"attempt\":1,\"outcome\":\"failed\",\"phase\":\"worker\",\"section\":{section}}}"
-        )));
+        ),
+        ));
     }
     for key in &segment.executed {
         let section = section_of(root, run_id, key, plan);
-        let attempt = 1 + failed_sections.iter().filter(|failed| **failed == section).count() as u64;
+        let attempt = 1 + failed_sections
+            .iter()
+            .filter(|failed| **failed == section)
+            .count() as u64;
         workers.push((section, attempt, format!(
             "{{\"attempt\":{attempt},\"outcome\":\"executed\",\"phase\":\"worker\",\"section\":{section}}}"
         )));
@@ -319,7 +335,11 @@ fn resume_record(root: &Path, run_id: &str) -> Value {
 
 fn only_run(root: &Path) -> String {
     let mut runs = sema_runtime::list_circuit_runs(root).unwrap();
-    assert_eq!(runs.len(), 1, "single-scenario processes own one circuit run");
+    assert_eq!(
+        runs.len(),
+        1,
+        "single-scenario processes own one circuit run"
+    );
     runs.pop().unwrap()
 }
 
@@ -454,7 +474,10 @@ fn pinned_langgraph_oracle_and_sema_circuits_agree() {
     {
         let segments = journal_segments(&root, &run_id);
         assert_eq!(segments.len(), 2);
-        assert!(segments[1].executed.is_empty(), "replay executes no workers");
+        assert!(
+            segments[1].executed.is_empty(),
+            "replay executes no workers"
+        );
         assert_eq!(segments[1].reused.len(), 3);
         assert_parity(
             "replay",
@@ -530,7 +553,10 @@ fn pinned_langgraph_oracle_and_sema_circuits_agree() {
     {
         let segments = journal_segments(&root, &run_id);
         assert_eq!(segments.len(), 2);
-        assert!(segments[1].executed.is_empty(), "resume executes no workers");
+        assert!(
+            segments[1].executed.is_empty(),
+            "resume executes no workers"
+        );
         assert_parity(
             "approval/resume",
             &oracle,

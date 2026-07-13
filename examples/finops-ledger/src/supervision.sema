@@ -15,11 +15,20 @@ struct LedgerRunSummary:
     invariant decisions >= 0
     invariant drafts >= 0
 
+def degraded_summary(statement_lines: int) -> LedgerRunSummary !{}:
+    require statement_lines >= 0
+    return LedgerRunSummary(
+        statement_lines=statement_lines,
+        decisions=0,
+        drafts=0,
+        degraded=true,
+    )
+
 @LedgerOps
 def run_reconciliation_batch(statement_path: str, ledger_path: str) -> LedgerRunSummary !{fs.read, fs.write, ffi.call, model.invoke, model.embed, net.connect, code.patch, observe.record}:
     supervise ledger_batch:
         restart limit=2, window="60s"
-        fallback last_reconciliation_summary()
+        fallback degraded_summary(0)
         heal budget=1, window="8h", scope=patch:
             require passes(pre_patch_assure)
             require passes(new_obligations)
@@ -39,6 +48,8 @@ def run_reconciliation_batch(statement_path: str, ledger_path: str) -> LedgerRun
             )
         except ContractViolation as violation:
             # A snapshot row that fails its typed boundary aborts the batch;
-            # the supervisor keeps the last good summary.
+            # report an explicit degraded result without claiming decisions or
+            # drafts were produced from rejected ledger data.
             alert("ledger snapshot failed its typed boundary", evidence=violation)
-            return last_reconciliation_summary()
+            return degraded_summary(len(statement.lines))
+    return degraded_summary(0)

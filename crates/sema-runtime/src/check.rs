@@ -1,7 +1,7 @@
 //! Static checks that don't require execution: parse errors, duplicate
 //! top-level definitions, and imports that reference a name a sibling module
-//! doesn't export. Undefined *call* targets are intentionally not flagged —
-//! the corpus references illustrative helper stubs (see loader auto-handling).
+//! doesn't export. Undefined *call* targets are not flagged here — they surface
+//! as loud runtime NameErrors (there is no permissive stub fallback).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -80,9 +80,12 @@ pub fn check_file(path: &Path) -> Vec<Diagnostic> {
     };
     let mut diags = Vec::new();
     duplicate_defs(&file, &src, &module, &mut diags);
-    effect_rows(&file, &src, &module, &mut diags);
-    agentic_declarations(&file, &src, &module, &mut diags);
+    let grade = module_grade(&file, &src, &module, Grade::Bronze, &mut diags);
+    effect_rows(&file, &src, &module, grade, &mut diags);
+    agentic_declarations(&file, &src, &module, grade, &mut diags);
+    contract_positions(&file, &src, &module, &mut diags);
     decorator_contracts(&file, &src, &module, &mut diags);
+    policy_examples(&file, &src, &module, &mut diags);
     // Single-file view: check conformance/bounds against what this file can see
     // (no cross-module traits), so unknown-name warnings are suppressed.
     let mods = [&module];
@@ -96,6 +99,7 @@ pub fn check_file(path: &Path) -> Vec<Diagnostic> {
 pub fn check_project(root: &Path) -> Result<Vec<Diagnostic>, String> {
     let mut modules: Vec<(String, String, String, Module)> = Vec::new(); // (module, file, src, ast)
     let mut diags = Vec::new();
+    let manifest_grade = manifest_grade(root)?;
 
     let paths: Vec<std::path::PathBuf> = crate::loader::discover_project_modules(root, true)?
         .into_iter()
@@ -109,9 +113,12 @@ pub fn check_project(root: &Path) -> Result<Vec<Diagnostic>, String> {
         match parser::parse(&src) {
             Ok(module) => {
                 duplicate_defs(&file, &src, &module, &mut diags);
-                effect_rows(&file, &src, &module, &mut diags);
-                agentic_declarations(&file, &src, &module, &mut diags);
+                let grade = module_grade(&file, &src, &module, manifest_grade, &mut diags);
+                effect_rows(&file, &src, &module, grade, &mut diags);
+                agentic_declarations(&file, &src, &module, grade, &mut diags);
+                contract_positions(&file, &src, &module, &mut diags);
                 decorator_contracts(&file, &src, &module, &mut diags);
+                policy_examples(&file, &src, &module, &mut diags);
                 unrecognized_directives(&file, &src, &module, &mut diags);
                 modules.push((name, file, src, module));
             }
@@ -188,6 +195,391 @@ pub fn check_project(root: &Path) -> Result<Vec<Diagnostic>, String> {
     Ok(diags)
 }
 
+fn contract_positions(file: &str, src: &str, module: &Module, diags: &mut Vec<Diagnostic>) {
+    visit_decorated_defs(module, &mut |def, _| {
+        check_callable_contract_positions(&def.name, &def.params, &def.body, file, src, diags);
+        if def.from.is_some() && (def.simulate || def.by.is_some()) {
+            diags.push(Diagnostic::new(
+                file,
+                src,
+                def.span,
+                format!(
+                    "`{}` cannot combine a foreign `from` implementation with `simulate`/`by`",
+                    def.name
+                ),
+            ));
+        }
+        if def.simulate || def.by.is_some() || def.from.is_some() {
+            let kind = if def.from.is_some() {
+                "ported def"
+            } else {
+                "simulate def"
+            };
+            check_declarative_body(kind, &def.name, &def.body, file, src, diags);
+        }
+    });
+    for declaration in &module.decls {
+        match &declaration.kind {
+            DeclKind::Operator(operator) => {
+                check_callable_contract_positions(
+                    &format!("operator {}", operator.op),
+                    &operator.params,
+                    &operator.body,
+                    file,
+                    src,
+                    diags,
+                );
+                if operator.simulate || operator.by.is_some() {
+                    check_declarative_body(
+                        "simulate operator",
+                        &operator.op,
+                        &operator.body,
+                        file,
+                        src,
+                        diags,
+                    );
+                }
+            }
+            DeclKind::Bridge(bridge) => {
+                check_bridge_exposed_bodies(&bridge.items, file, src, diags)
+            }
+            DeclKind::Test { name, body } => {
+                check_nonboundary_requires(&format!("test {name:?}"), body, file, src, diags)
+            }
+            DeclKind::Stmt(statement) => check_nonboundary_requires(
+                "module statement",
+                std::slice::from_ref(statement),
+                file,
+                src,
+                diags,
+            ),
+            _ => {}
+        }
+    }
+}
+
+fn check_bridge_exposed_bodies(body: &[Stmt], file: &str, src: &str, diags: &mut Vec<Diagnostic>) {
+    for statement in body {
+        match &statement.kind {
+            StmtKind::Def(def) => check_bridge_exposed_def(def, file, src, diags),
+            StmtKind::Directive {
+                name,
+                body: Some(body),
+                ..
+            } if name == "expose" => {
+                for statement in body {
+                    if let StmtKind::Def(def) = &statement.kind {
+                        check_bridge_exposed_def(def, file, src, diags);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn check_bridge_exposed_def(def: &FnDef, file: &str, src: &str, diags: &mut Vec<Diagnostic>) {
+    if def.simulate || def.by.is_some() || def.from.is_some() {
+        diags.push(Diagnostic::new(
+            file,
+            src,
+            def.span,
+            format!(
+                "bridge expose `{}` cannot declare a second `simulate`/`by`/`from` implementation",
+                def.name
+            ),
+        ));
+    }
+    check_declarative_body("bridge expose", &def.name, &def.body, file, src, diags);
+}
+
+fn check_declarative_body(
+    kind: &str,
+    name: &str,
+    body: &[Stmt],
+    file: &str,
+    src: &str,
+    diags: &mut Vec<Diagnostic>,
+) {
+    let preamble_len = callable_signature_preamble_len(body);
+    if is_lone_pass_callable_placeholder(body) {
+        return;
+    }
+    for (index, statement) in body.iter().enumerate().skip(preamble_len) {
+        let message = if index > preamble_len
+            && matches!(
+                statement.kind,
+                StmtKind::Require(_)
+                    | StmtKind::Ensure(_)
+                    | StmtKind::Check(_)
+                    | StmtKind::Sem { .. }
+                    | StmtKind::Directive { .. }
+            ) {
+            format!(
+                "declarative clause in `{kind} {name}` follows executable code and would be ignored; move it before the executable statement"
+            )
+        } else if matches!(statement.kind, StmtKind::Pass) {
+            format!("`pass` in `{kind} {name}` is only valid as the lone signature placeholder")
+        } else {
+            format!(
+                "executable statement in `{kind} {name}` is invalid; its body is declarative and the implementation is external"
+            )
+        };
+        diags.push(Diagnostic::new(file, src, statement.span, message));
+    }
+}
+
+fn check_callable_contract_positions(
+    owner: &str,
+    params: &[Param],
+    body: &[Stmt],
+    file: &str,
+    src: &str,
+    diags: &mut Vec<Diagnostic>,
+) {
+    let signature = callable_signature_preamble(body);
+    let executable = &body[signature.len()..];
+    check_midbody_requires(owner, executable, file, src, diags);
+    let result_is_special = signature.iter().any(|statement| {
+        matches!(
+            statement.kind,
+            StmtKind::Require(_) | StmtKind::Ensure(_) | StmtKind::Check(_)
+        )
+    });
+    if !result_is_special {
+        return;
+    }
+    for parameter in params.iter().filter(|parameter| parameter.name == "result") {
+        diags.push(Diagnostic::new(
+            file,
+            src,
+            parameter.span,
+            format!(
+                "`result` in `{owner}` is reserved by its signature contract; rename this parameter"
+            ),
+        ));
+    }
+    let mut bindings = Vec::new();
+    collect_result_bindings(executable, &mut bindings);
+    for span in bindings {
+        diags.push(Diagnostic::new(
+            file,
+            src,
+            span,
+            format!(
+                "`result` in `{owner}` is reserved by its signature contract; rename this local binding"
+            ),
+        ));
+    }
+}
+
+fn collect_result_bindings(body: &[Stmt], bindings: &mut Vec<Span>) {
+    for statement in body {
+        match &statement.kind {
+            StmtKind::Assign { target, .. } if target_binds_result(target) => {
+                bindings.push(statement.span)
+            }
+            StmtKind::If { arms, else_ } => {
+                for (_, arm) in arms {
+                    collect_result_bindings(arm, bindings);
+                }
+                if let Some(else_) = else_ {
+                    collect_result_bindings(else_, bindings);
+                }
+            }
+            StmtKind::While { body, .. } | StmtKind::LoopUntil { body, .. } => {
+                collect_result_bindings(body, bindings)
+            }
+            StmtKind::For { pattern, body, .. } => {
+                if pattern_binds_result(pattern) {
+                    bindings.push(statement.span);
+                }
+                collect_result_bindings(body, bindings);
+            }
+            StmtKind::Match { arms, .. } => {
+                for arm in arms {
+                    if pattern_binds_result(&arm.pattern) {
+                        bindings.push(arm.span);
+                    }
+                    collect_result_bindings(&arm.body, bindings);
+                }
+            }
+            StmtKind::With { head, body } => {
+                let binds = match head {
+                    WithHead::Bind { name, .. } => {
+                        name.first().is_some_and(|name| name == "result")
+                    }
+                    WithHead::Expr { as_, .. } => as_.as_deref() == Some("result"),
+                    WithHead::Policy(_) => false,
+                };
+                if binds {
+                    bindings.push(statement.span);
+                }
+                collect_result_bindings(body, bindings);
+            }
+            StmtKind::Expect {
+                head,
+                body,
+                excepts,
+            } => {
+                if matches!(head, ExpectHead::Bind { name, .. } if name == "result") {
+                    bindings.push(statement.span);
+                }
+                collect_result_bindings(body, bindings);
+                for arm in excepts {
+                    if arm.as_.as_deref() == Some("result") {
+                        bindings.push(arm.span);
+                    }
+                    collect_result_bindings(&arm.body, bindings);
+                }
+            }
+            StmtKind::Directive {
+                name,
+                body: Some(body),
+                ..
+            } if name == "scope" => collect_result_bindings(body, bindings),
+            StmtKind::Directive {
+                name,
+                body: Some(body),
+                ..
+            } if name == "supervise" => {
+                for statement in body.iter().filter(|statement| !supervise_config(statement)) {
+                    collect_result_bindings(std::slice::from_ref(statement), bindings);
+                }
+            }
+            StmtKind::Def(def) if def.name == "result" => bindings.push(def.span),
+            // Nested functions and non-executable DSL directive bodies own
+            // separate binding semantics. `scope` and `supervise` work run in
+            // this callable environment and are traversed above.
+            StmtKind::Def(_) | StmtKind::Directive { .. } => {}
+            _ => {}
+        }
+    }
+}
+
+fn target_binds_result(target: &AssignTarget) -> bool {
+    match target {
+        AssignTarget::Name(name) => name == "result",
+        AssignTarget::Tuple(patterns) => patterns.iter().any(pattern_binds_result),
+        AssignTarget::Expr(_) => false,
+    }
+}
+
+fn pattern_binds_result(pattern: &Pattern) -> bool {
+    match &pattern.kind {
+        PatternKind::Bind(name) => name == "result",
+        PatternKind::Ctor { args, fields, .. } => {
+            args.iter().any(pattern_binds_result)
+                || fields
+                    .iter()
+                    .any(|(_, pattern)| pattern_binds_result(pattern))
+        }
+        PatternKind::Tuple(patterns) | PatternKind::Or(patterns) => {
+            patterns.iter().any(pattern_binds_result)
+        }
+        _ => false,
+    }
+}
+
+fn check_midbody_requires(
+    owner: &str,
+    body: &[Stmt],
+    file: &str,
+    src: &str,
+    diags: &mut Vec<Diagnostic>,
+) {
+    let mut requires = Vec::new();
+    collect_executable_requires(body, &mut requires);
+    for span in requires {
+        diags.push(Diagnostic::new(
+            file,
+            src,
+            span,
+            format!(
+                "`require` in `{owner}` is boundary-only; move it into the leading contract preamble or use `ensure` for a statement assertion"
+            ),
+        ));
+    }
+}
+
+fn check_nonboundary_requires(
+    owner: &str,
+    body: &[Stmt],
+    file: &str,
+    src: &str,
+    diags: &mut Vec<Diagnostic>,
+) {
+    let mut requires = Vec::new();
+    collect_executable_requires(body, &mut requires);
+    for span in requires {
+        diags.push(Diagnostic::new(
+            file,
+            src,
+            span,
+            format!(
+                "`require` in `{owner}` is boundary-only, but this body has no callable boundary; use `ensure` for a statement assertion"
+            ),
+        ));
+    }
+}
+
+fn collect_executable_requires(body: &[Stmt], requires: &mut Vec<Span>) {
+    for statement in body {
+        match &statement.kind {
+            StmtKind::Require(_) => requires.push(statement.span),
+            StmtKind::If { arms, else_ } => {
+                for (_, arm) in arms {
+                    collect_executable_requires(arm, requires);
+                }
+                if let Some(else_) = else_ {
+                    collect_executable_requires(else_, requires);
+                }
+            }
+            StmtKind::While { body, .. }
+            | StmtKind::LoopUntil { body, .. }
+            | StmtKind::For { body, .. }
+            | StmtKind::With { body, .. } => collect_executable_requires(body, requires),
+            StmtKind::Match { arms, .. } => {
+                for arm in arms {
+                    collect_executable_requires(&arm.body, requires);
+                }
+            }
+            StmtKind::Expect { body, excepts, .. } => {
+                collect_executable_requires(body, requires);
+                for arm in excepts {
+                    collect_executable_requires(&arm.body, requires);
+                }
+            }
+            StmtKind::Directive {
+                name,
+                body: Some(body),
+                ..
+            } if name == "scope" => collect_executable_requires(body, requires),
+            StmtKind::Directive {
+                name,
+                body: Some(body),
+                ..
+            } if name == "supervise" => {
+                for statement in body.iter().filter(|statement| !supervise_config(statement)) {
+                    collect_executable_requires(std::slice::from_ref(statement), requires);
+                }
+            }
+            // Nested functions own callable boundaries. Non-executable DSL
+            // suites such as `heal` own contracts rather than assertions.
+            StmtKind::Def(_) | StmtKind::Directive { .. } => {}
+            _ => {}
+        }
+    }
+}
+
+fn supervise_config(statement: &Stmt) -> bool {
+    matches!(
+        &statement.kind,
+        StmtKind::Directive { name, .. }
+            if matches!(name.as_str(), "restart" | "fallback" | "heal" | "on_error")
+    )
+}
+
 // ----------------------------------------------------------------------------
 // §3.6 effect-row discipline
 //
@@ -197,7 +589,7 @@ pub fn check_project(root: &Path) -> Result<Vec<Diagnostic>, String> {
 // permitted only at `assure bronze` (a warning there, an error above).
 // ----------------------------------------------------------------------------
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Grade {
     Bronze,
     Silver,
@@ -205,6 +597,15 @@ enum Grade {
 }
 
 impl Grade {
+    fn parse(value: &str) -> Option<Self> {
+        match value {
+            "bronze" => Some(Self::Bronze),
+            "silver" => Some(Self::Silver),
+            "gold" => Some(Self::Gold),
+            _ => None,
+        }
+    }
+
     fn label(self) -> &'static str {
         match self {
             Grade::Bronze => "bronze",
@@ -218,20 +619,59 @@ impl Grade {
     }
 }
 
-/// Manifest default (`bronze`) < module `assure` (§5.18). The last module-level
-/// `assure` wins.
-fn module_grade(module: &Module) -> Grade {
-    let mut grade = Grade::Bronze;
+fn manifest_grade(root: &Path) -> Result<Grade, String> {
+    let config = crate::config::Config::load(root)?;
+    let Some(value) = config.values.get("assurance.default") else {
+        return Ok(Grade::Bronze);
+    };
+    Grade::parse(value).ok_or_else(|| {
+        format!("invalid sema.toml [assurance] default {value:?}; expected bronze|silver|gold")
+    })
+}
+
+/// A narrower module declaration cannot lower the manifest assurance floor.
+fn module_grade(
+    file: &str,
+    src: &str,
+    module: &Module,
+    floor: Grade,
+    diags: &mut Vec<Diagnostic>,
+) -> Grade {
+    let mut grade = floor;
     for decl in &module.decls {
         if let DeclKind::Assure { grade: g } = &decl.kind {
-            grade = match g.as_str() {
-                "silver" => Grade::Silver,
-                "gold" => Grade::Gold,
-                _ => Grade::Bronze,
-            };
+            match Grade::parse(g) {
+                Some(declared) => grade = grade.max(declared),
+                None => diags.push(Diagnostic::new(
+                    file,
+                    src,
+                    decl.span,
+                    format!("invalid assurance grade {g:?}; expected bronze, silver, or gold"),
+                )),
+            }
         }
     }
     grade
+}
+
+/// A function decorator is an assurance floor, never a downgrade.
+/// Malformed decorators are diagnosed by `decorator_contracts`.
+fn function_grade(def: &FnDef, floor: Grade) -> Grade {
+    def.decorators
+        .iter()
+        .filter(|decorator| decorator.name.as_slice() == ["assure"])
+        .filter_map(|decorator| {
+            let args = decorator.args.as_ref()?;
+            if !args.kwargs.is_empty() || args.args.len() != 1 {
+                return None;
+            }
+            let value = match &args.args[0].kind {
+                ExprKind::Name(value) | ExprKind::Lit(Lit::Str(value)) => value,
+                _ => return None,
+            };
+            Grade::parse(value)
+        })
+        .fold(floor, Grade::max)
 }
 
 // Directives legitimately reachable inside an executable `def`/`simulate def`
@@ -324,13 +764,19 @@ fn check_dir_stmt(stmt: &Stmt, file: &str, src: &str, diags: &mut Vec<Diagnostic
     }
 }
 
-fn effect_rows(file: &str, src: &str, module: &Module, diags: &mut Vec<Diagnostic>) {
-    let grade = module_grade(module);
+fn effect_rows(
+    file: &str,
+    src: &str,
+    module: &Module,
+    base_grade: Grade,
+    diags: &mut Vec<Diagnostic>,
+) {
     let mut defs: Vec<&FnDef> = Vec::new();
     for decl in &module.decls {
         collect_fndefs_decl(&decl.kind, &mut defs);
     }
     for def in defs {
+        let grade = function_grade(def, base_grade);
         // Exempt from the explicit-row requirement: interface signatures
         // (row lives on the `impl`), `simulate`/`by` model-backed defs (row
         // derived from the body, §5.22), and `ported def ... from "..."` (row
@@ -384,12 +830,25 @@ fn collect_fndefs_decl<'a>(kind: &'a DeclKind, out: &mut Vec<&'a FnDef>) {
     match kind {
         // `provide` has no effect-row slot in the grammar (§5.15) — a DI
         // provider cannot declare one, so it is not walked here.
-        DeclKind::Def(d) => out.push(d),
-        DeclKind::Circuit(c) => out.push(&c.callable),
+        DeclKind::Def(d) => {
+            out.push(d);
+            collect_fndefs_block(&d.body, out);
+        }
+        DeclKind::Provide(d) => collect_fndefs_block(&d.body, out),
+        DeclKind::Agent(a) => collect_fndefs_block(&a.callable.body, out),
+        DeclKind::Circuit(c) => {
+            out.push(&c.callable);
+            collect_fndefs_block(&c.callable.body, out);
+        }
         DeclKind::Struct(s) => collect_fndefs_block(&s.items, out),
+        DeclKind::Enum(e) => collect_fndefs_block(&e.items, out),
+        DeclKind::Trait(t) => collect_fndefs_block(&t.body, out),
         DeclKind::Impl(i) => collect_fndefs_block(&i.items, out),
         DeclKind::Bridge(b) => collect_fndefs_block(&b.items, out),
         DeclKind::Suite(s) => collect_fndefs_block(&s.body, out),
+        DeclKind::Operator(operator) => collect_fndefs_block(&operator.body, out),
+        DeclKind::Test { body, .. } => collect_fndefs_block(body, out),
+        DeclKind::Stmt(statement) => collect_fndefs_block(std::slice::from_ref(statement), out),
         _ => {}
     }
 }
@@ -397,7 +856,33 @@ fn collect_fndefs_decl<'a>(kind: &'a DeclKind, out: &mut Vec<&'a FnDef>) {
 fn collect_fndefs_block<'a>(block: &'a [Stmt], out: &mut Vec<&'a FnDef>) {
     for stmt in block {
         match &stmt.kind {
-            StmtKind::Def(d) => out.push(d),
+            StmtKind::Def(d) => {
+                out.push(d);
+                collect_fndefs_block(&d.body, out);
+            }
+            StmtKind::If { arms, else_ } => {
+                for (_, body) in arms {
+                    collect_fndefs_block(body, out);
+                }
+                if let Some(body) = else_ {
+                    collect_fndefs_block(body, out);
+                }
+            }
+            StmtKind::While { body, .. }
+            | StmtKind::LoopUntil { body, .. }
+            | StmtKind::For { body, .. }
+            | StmtKind::With { body, .. } => collect_fndefs_block(body, out),
+            StmtKind::Match { arms, .. } => {
+                for arm in arms {
+                    collect_fndefs_block(&arm.body, out);
+                }
+            }
+            StmtKind::Expect { body, excepts, .. } => {
+                collect_fndefs_block(body, out);
+                for arm in excepts {
+                    collect_fndefs_block(&arm.body, out);
+                }
+            }
             StmtKind::Directive {
                 body: Some(body), ..
             } => collect_fndefs_block(body, out),
@@ -409,6 +894,14 @@ fn collect_fndefs_block<'a>(block: &'a [Stmt], out: &mut Vec<&'a FnDef>) {
 fn duplicate_defs(file: &str, src: &str, module: &Module, diags: &mut Vec<Diagnostic>) {
     let mut seen: BTreeMap<String, Span> = BTreeMap::new();
     for decl in &module.decls {
+        if matches!(&decl.kind, DeclKind::Struct(value) if value.name == "LeanCheckResult") {
+            diags.push(Diagnostic::new(
+                file,
+                src,
+                decl.span,
+                "`LeanCheckResult` is reserved for authenticated Lean evidence".into(),
+            ));
+        }
         if let Some((name, span)) = decl_name_span(decl) {
             if seen.contains_key(&name) {
                 diags.push(Diagnostic::new(
@@ -470,7 +963,7 @@ fn decorator_contracts(file: &str, src: &str, module: &Module, diags: &mut Vec<D
         for decorator in &def.decorators {
             let name = decorator.name.join(".");
             let head = decorator.name.first().cloned().unwrap_or_default();
-            if matches!(name.as_str(), "inject" | "provides") {
+            if matches!(name.as_str(), "inject" | "provides" | "assure") {
                 if !native_seen.insert(name.clone()) {
                     diags.push(Diagnostic::new(
                         file,
@@ -492,6 +985,26 @@ fn decorator_contracts(file: &str, src: &str, module: &Module, diags: &mut Vec<D
                             src,
                             decorator.span,
                             "@provides is top-level only and requires exactly one non-empty string literal"
+                                .to_string(),
+                        ));
+                    }
+                }
+                if name == "assure" {
+                    let valid_args = decorator.args.as_ref().is_some_and(|args| {
+                        args.kwargs.is_empty()
+                            && args.args.len() == 1
+                            && matches!(
+                                &args.args[0].kind,
+                                ExprKind::Name(grade) | ExprKind::Lit(Lit::Str(grade))
+                                    if matches!(grade.as_str(), "bronze" | "silver" | "gold")
+                            )
+                    });
+                    if !valid_args {
+                        diags.push(Diagnostic::new(
+                            file,
+                            src,
+                            decorator.span,
+                            "@assure requires exactly one grade: bronze, silver, or gold"
                                 .to_string(),
                         ));
                     }
@@ -546,7 +1059,11 @@ fn visit_decorated_defs(module: &Module, visit: &mut impl FnMut(&FnDef, bool)) {
             }
             DeclKind::Impl(value) => visit_decorated_block(&value.items, visit),
             DeclKind::Bridge(value) => visit_decorated_block(&value.items, visit),
+            DeclKind::Operator(operator) => visit_decorated_block(&operator.body, visit),
             DeclKind::Test { body, .. } => visit_decorated_block(body, visit),
+            DeclKind::Stmt(statement) => {
+                visit_decorated_block(std::slice::from_ref(statement), visit)
+            }
             _ => {}
         }
     }
@@ -628,6 +1145,24 @@ fn provider_collisions(modules: &[(String, String, String, Module)], diags: &mut
                 }
             }
         });
+    }
+}
+
+/// Verify each policy's `examples:` against the policy itself (§5.8) — the same
+/// pure AST→verdict the loader enforces, so a contradictory example fails
+/// `sema check` instead of surfacing only when `sema run` loads the project.
+fn policy_examples(file: &str, src: &str, module: &Module, diags: &mut Vec<Diagnostic>) {
+    for decl in &module.decls {
+        let DeclKind::Suite(s) = &decl.kind else {
+            continue;
+        };
+        if s.kw != "policy" {
+            continue;
+        }
+        let policy = crate::loader::parse_policy(s);
+        if let Err(message) = crate::loader::verify_policy_examples(&policy) {
+            diags.push(Diagnostic::new(file, src, decl.span, message));
+        }
     }
 }
 
@@ -974,12 +1509,18 @@ fn top_level_names(module: &Module) -> BTreeSet<String> {
 /// Agent/circuit-specific static guarantees. Authority is derived for agents,
 /// so author-written rows are rejected; bounded recursion is mandatory at
 /// silver/gold wherever a circuit can spawn dynamic children.
-fn agentic_declarations(file: &str, src: &str, module: &Module, diags: &mut Vec<Diagnostic>) {
-    let grade = module_grade(module);
+fn agentic_declarations(
+    file: &str,
+    src: &str,
+    module: &Module,
+    base_grade: Grade,
+    diags: &mut Vec<Diagnostic>,
+) {
     for decl in &module.decls {
         match &decl.kind {
             DeclKind::Agent(agent) => {
                 let def = &agent.callable;
+                let grade = function_grade(def, base_grade);
                 if def.params.iter().any(|p| p.ty.is_none()) || def.ret.is_none() {
                     diags.push(Diagnostic::new(
                         file,
@@ -1027,6 +1568,7 @@ fn agentic_declarations(file: &str, src: &str, module: &Module, diags: &mut Vec<
             }
             DeclKind::Circuit(circuit) => {
                 let def = &circuit.callable;
+                let grade = function_grade(def, base_grade);
                 if def.params.iter().any(|p| p.ty.is_none()) || def.ret.is_none() {
                     diags.push(Diagnostic::new(
                         file,
@@ -1137,5 +1679,36 @@ mod tests {
         assert!(!diagnostics(source)
             .iter()
             .any(|diagnostic| diagnostic.message.contains("decorator")));
+    }
+
+    #[test]
+    fn authenticated_lean_evidence_name_is_reserved_statically() {
+        let source = "struct LeanCheckResult:\n    accepted: bool\n";
+        assert!(diagnostics(source).iter().any(|diagnostic| diagnostic
+            .message
+            .contains("reserved for authenticated Lean evidence")));
+    }
+
+    #[test]
+    fn contradictory_policy_example_fails_check() {
+        // §5.8's verified claim: a scoped `allow: net.connect("host")` denies any
+        // other endpoint — so an allow-example naming a different endpoint is a
+        // contradiction `sema check` must report, same as `run` fails at load.
+        let source = "policy Gateway:\n    allow:\n        net.connect(\"api.internal:443\")\n    examples:\n        allow:\n            net.connect(\"paste.example:443\")\n";
+        let diagnostics = diagnostics(source);
+        assert!(diagnostics.iter().any(|diagnostic| {
+            diagnostic.severity == Severity::Error
+                && diagnostic
+                    .message
+                    .contains("example claims `allow: net.connect` but the policy denies it")
+        }));
+    }
+
+    #[test]
+    fn consistent_policy_examples_pass_check() {
+        let source = "policy Gateway:\n    allow:\n        net.connect(\"api.internal:443\")\n    forbid cap:\n        code.exec\n    examples:\n        allow:\n            net.connect(\"api.internal:443\")\n        deny:\n            code.exec(\"payload\")\n";
+        assert!(!diagnostics(source)
+            .iter()
+            .any(|diagnostic| diagnostic.message.contains("example claims")));
     }
 }

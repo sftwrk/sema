@@ -1,0 +1,20 @@
+{
+  "commit_sha": "57d0061f9e53ad9153e40bdad4048426534382b4",
+  "manifest_sha256": "c19fb53cdb4cd03d7b3d480aeae6d7e9c38bc473a7fe407057b7795ba2f65da5",
+  "operation_id": "domain_ops.construct_modular",
+  "platform": {
+    "binary_format": "mach-o-arm64",
+    "binary_sha256": "e55b84b38c5d724e6f143328a487ef2218d6c089d1e598cd4913053b2b13e23c",
+    "platform": "macos-arm64",
+    "result": "PASS",
+    "runner": "local-macos-arm64",
+    "target_triple": "aarch64-apple-darwin"
+  },
+  "protocol_sha256": "dfb63f54466cb1e7ce39559679502a08e9c267d9e289dbfee187f26c6454ebaf",
+  "report_sha256": "86e6ec7ebbb13dfd286bc9c68856ce4d93068db786f355ab9d0bc8d5bc9c00ef",
+  "result": "PASS",
+  "schema": "sema.scientific-benchmark-evidence-shard/v1",
+  "source_sha256": "b7f48674b7636767b3878b319a425a02c4415dca83bada60a3bc1d5f4ec5a49d",
+  "test_sha256": "e07fbf002fdbfdf0449613b908ab3e38310e3fe423799d992ccb507d4d9409ea",
+  "tree_sha256": "dda29c31c74f1747101b13f08f8341363a30ca6fda5c1969ed550cb3666f36b4"
+}

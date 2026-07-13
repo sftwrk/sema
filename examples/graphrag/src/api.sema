@@ -45,3 +45,13 @@ def handle(g: GraphRAG, req: dict) -> str !{}:
     if req.get("path") == "/search":
         return "{\"query\": \"" + q + "\", \"ids\": " + json_ints(g.full_text_search(q)) + "}"
     return json_answer(g.query(q, 3))
+
+test "API encoding and query parsing are deterministic and fail closed without q":
+    ensure json_ints([3, 1, 4]) == "[3, 1, 4]"
+    ensure json_floats([1.5, 2.25]) == "[1.5, 2.25]"
+    ensure json_answer(Answer(answer="quoted \"text\"", sources=[2], scores=[0.5])) == "{\"answer\": \"quoted 'text'\", \"sources\": [2]}"
+    ensure qparam("a=1&q=graph&empty", "q") == "graph"
+    ensure qparam("a=1&empty", "q") == ""
+    empty = GraphRAG(chunks=[], adj=dict([]), proj=tensor([[1.0]]), dim=1, kdim=1)
+    ensure handle(empty, {"query": "", "path": "/query"}) == "{\"error\": \"missing q parameter\"}"
+    ensure handle(empty, {"query": "q=graph", "path": "/search"}) == "{\"query\": \"graph\", \"ids\": []}"

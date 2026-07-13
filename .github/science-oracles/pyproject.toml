@@ -1,0 +1,19 @@
+[project]
+name = "sema-science-oracles"
+version = "0.0.0"
+requires-python = "==3.12.*"
+dependencies = [
+    "numpy==2.4.6",
+    "scipy==1.17.1",
+    "sympy==1.14.0",
+    "torch==2.12.1",
+    "z3-solver==4.15.4.0",
+]
+
+[tool.uv.sources]
+torch = { index = "pytorch-cpu" }
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true

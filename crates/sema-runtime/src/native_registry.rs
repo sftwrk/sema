@@ -22,6 +22,12 @@
 pub enum NativeModule {
     /// The `import math` stdlib namespace: `math.<name>`.
     Math,
+    /// The governed external Lean adapter: `lean.<name>`.
+    Lean,
+    /// The bounded console LaTeX renderer: `latex.<name>`.
+    Latex,
+    /// Governed persistent-worker Python bridge: `python.<name>`.
+    Python,
     /// Ambient free builtin (no import): `<name>(...)`.
     Builtin,
     /// Equation-block construct (`equation:` items): `<name>(...)` inside the
@@ -34,6 +40,9 @@ impl NativeModule {
     pub fn prefix(self) -> &'static str {
         match self {
             NativeModule::Math => "math.",
+            NativeModule::Lean => "lean.",
+            NativeModule::Latex => "latex.",
+            NativeModule::Python => "python.",
             NativeModule::Builtin | NativeModule::Equation => "",
         }
     }
@@ -42,6 +51,9 @@ impl NativeModule {
     pub fn label(self) -> &'static str {
         match self {
             NativeModule::Math => "math",
+            NativeModule::Lean => "lean",
+            NativeModule::Latex => "latex",
+            NativeModule::Python => "python",
             NativeModule::Builtin => "builtins",
             NativeModule::Equation => "equation",
         }
@@ -80,6 +92,8 @@ pub enum KeywordPolicy {
     Rejected,
     /// Only the listed keywords are accepted.
     Only(&'static [&'static str]),
+    /// Arbitrary keyword names are forwarded to the foreign callable.
+    Any,
 }
 
 /// Domain of one positional argument slot, as the static checker reasons
@@ -91,6 +105,9 @@ pub enum ArgDomain {
     Number,
     /// Scalar number, or `Tensor`/`Embedding` mapped elementwise.
     NumberOrTensor,
+    /// Equation scalar, symbolic expression, or recursively numeric
+    /// list/tuple/Tensor; rounded elementwise while preserving its container.
+    Roundable,
     /// Exact `int` (i64 fast path) only.
     Int,
     /// `Tensor`/`Embedding`, nested numeric list/tuple, or a numeric scalar
@@ -100,11 +117,79 @@ pub enum ArgDomain {
     Shape,
     /// Iterable of numbers: list, tuple, `Tensor`, or `Embedding`.
     NumericIterable,
+    /// Exact-integer list/tuple; floating tensor lanes cannot preserve this domain.
+    ExactIntIterable,
     /// Text.
     Text,
+    /// Text without runtime display coercion.
+    StrictText,
+    /// A concrete list value (not a scalar silently treated as an empty list).
+    List,
+    /// A callable equation/function reference.
+    Callable,
+    /// Explicit immutable bounded mathematical set.
+    FiniteSet,
+    /// Iterable whose members must each be a FiniteSet.
+    FiniteSetFamily,
+    /// Strict boolean or explicit three-valued Truth.
+    TruthOrBool,
+    /// Finite nonempty rank-2 dense-real matrix literal/value.
+    DenseRealMatrix,
+    /// Finite nonempty rank-2 dense real or complex matrix; a literal can
+    /// only ever be real (equations have no complex literals).
+    DenseMatrix,
+    /// Canonical CSR sparse matrix built by `sparse(...)`; list/tuple
+    /// literals are never sparse.
+    SparseMatrix,
     /// Any value; never statically checked.
     Any,
 }
+
+#[cfg(test)]
+const NUMBER_THEORY_EQUATION_NAMES: &[&str] = &[
+    "chinese_remainder",
+    "crt",
+    "divisor_count",
+    "divisors",
+    "factorint",
+    "is_prime",
+    "mobius",
+    "mod_inverse",
+    "next_prime",
+    "prev_prime",
+    "prime",
+    "prime_count",
+    "prime_nth",
+    "primepi",
+    "totient",
+];
+
+#[cfg(test)]
+const INTERPOLATION_EQUATION_NAMES: &[&str] = &["interpolate", "polynomial_interpolate"];
+
+#[cfg(test)]
+const STATISTICS_EQUATION_NAMES: &[&str] = &[
+    "Corr",
+    "Cov",
+    "D_KL",
+    "E",
+    "H",
+    "JS",
+    "Var",
+    "correlation",
+    "covariance",
+    "cross_entropy",
+    "entropy",
+    "expectation",
+    "js_divergence",
+    "kl_divergence",
+    "mean",
+    "std",
+    "variance",
+];
+
+#[cfg(test)]
+const ROUNDING_EQUATION_NAMES: &[&str] = &["ceil", "floor", "fract", "round", "trunc"];
 
 impl ArgDomain {
     /// Short docs label.
@@ -112,11 +197,22 @@ impl ArgDomain {
         match self {
             ArgDomain::Number => "number",
             ArgDomain::NumberOrTensor => "number | Tensor",
+            ArgDomain::Roundable => "number | symbolic | numeric container",
             ArgDomain::Int => "int",
             ArgDomain::TensorLike => "Tensor | list | number",
             ArgDomain::Shape => "int | list[int]",
             ArgDomain::NumericIterable => "iterable[number]",
+            ArgDomain::ExactIntIterable => "list[int] | tuple[int]",
             ArgDomain::Text => "str",
+            ArgDomain::StrictText => "str",
+            ArgDomain::List => "list",
+            ArgDomain::Callable => "callable",
+            ArgDomain::FiniteSet => "FiniteSet",
+            ArgDomain::FiniteSetFamily => "iterable[FiniteSet]",
+            ArgDomain::TruthOrBool => "bool | Truth",
+            ArgDomain::DenseRealMatrix => "Matrix[float]",
+            ArgDomain::DenseMatrix => "Matrix[float | complex]",
+            ArgDomain::SparseMatrix => "SparseMatrix",
             ArgDomain::Any => "any",
         }
     }
@@ -125,6 +221,10 @@ impl ArgDomain {
 /// Return/evidence type of a row.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ReturnKind {
+    /// Dynamically typed foreign/runtime value.
+    Any,
+    /// Scalar boolean.
+    Bool,
     /// Scalar `float`.
     Float,
     /// Checked exact integer (`int`, promoting to BigInt where implemented).
@@ -136,33 +236,117 @@ pub enum ReturnKind {
     /// Checked exact integer for scalar input; elementwise f64 `Tensor` for
     /// tensor input.
     IntOrTensor,
+    /// Equation rounding result: exact scalar, float, symbolic/evidence value,
+    /// or a shape-preserving numeric container.
+    Rounded,
     /// Exactness-following number: `int`/`rational` stay exact, any `float`
     /// input makes the result `float`.
     Number,
+    /// Exactness-following scalar for ordinary iterables; `Tensor` for an
+    /// axis-preserving tensor reduction.
+    NumberOrTensor,
     /// A `Tensor`.
     Tensor,
+    /// Scalar `bool` for whole-tensor reductions; boolean `Tensor` with axis.
+    BoolOrTensor,
+    /// A runtime string.
+    Text,
     /// `list[int]`.
     IntList,
+    /// Exact prime factorization as `(prime, exponent)` pairs.
+    Factorization,
+    /// `list[float]`.
+    FloatList,
+    /// `list[int | rational | float]` following operand exactness per entry.
+    NumberList,
+    /// Equation-engine vector value.
+    Vector,
+    /// Equation-engine scalar or vector, following the differentiated target.
+    ScalarOrVector,
     /// Equation-engine matrix value.
     Matrix,
+    /// Two-matrix factorization result, such as `(Q, R)`.
+    MatrixPair,
+    /// Symmetric eigendecomposition result `(eigenvalues, eigenvectors)`.
+    SymmetricEigenPair,
+    /// Reduced SVD result `(U, singular_values, Vt)`.
+    SvdTriple,
+    /// Least-squares result `(solution, residual_norm, rank, singular_values)`.
+    LeastSquares,
+    /// Equation-engine vector following operand dtype: real in, `Vec`; any
+    /// complex operand, complex `Vec`.
+    ComplexAwareVector,
+    /// Equation-engine matrix following operand dtype (real or complex).
+    ComplexAwareMatrix,
+    /// Sparse product result: `Vec` for a vector operand, `Matrix` for a
+    /// dense-matrix operand.
+    VectorOrMatrix,
+    /// Canonical CSR sparse matrix; exits equations as a tagged record.
+    SparseMatrixRecord,
+    /// Conditional symbolic result `(expression, side_conditions)`.
+    SymbolicConditional,
+    /// Explicit ODE result `(Approx[Vec], accepted_steps, rejected_steps)`.
+    OdeSolution,
+    /// Bounded LP verdict with optional incumbent fields and solver evidence.
+    LinearProgram,
     /// Two-element tuple `(quotient, remainder)` following operand exactness.
     NumberPair,
+    /// Two exact integers, such as `(solution, combined_modulus)`.
+    ExactIntPair,
+    /// Structured checked proof result with replayable evidence or `Unknown`.
+    Proof,
+    /// Bounded external Lean kernel-check result.
+    LeanCheck,
+    /// A named public scientific scalar domain.
+    Domain(&'static str),
+    /// Immutable bounded mathematical set.
+    FiniteSet,
+    /// Explicit three-valued truth.
+    Truth,
 }
 
 impl ReturnKind {
     /// Type token used in rendered signatures.
     pub fn display(self) -> &'static str {
         match self {
+            ReturnKind::Any => "any",
+            ReturnKind::Bool => "bool",
             ReturnKind::Float => "float",
             ReturnKind::ExactInt => "int",
             ReturnKind::Rational => "rational",
             ReturnKind::MatchInput => "float | Tensor",
             ReturnKind::IntOrTensor => "int | Tensor",
+            ReturnKind::Rounded => "int | rational | float | list | tuple | Tensor | Sym | Approx",
             ReturnKind::Number => "int | rational | float",
+            ReturnKind::NumberOrTensor => "int | rational | float | Tensor",
             ReturnKind::Tensor => "Tensor",
+            ReturnKind::BoolOrTensor => "bool | Tensor",
+            ReturnKind::Text => "str",
             ReturnKind::IntList => "list[int]",
+            ReturnKind::Factorization => "list[tuple[int, int]]",
+            ReturnKind::FloatList => "list[float]",
+            ReturnKind::NumberList => "list[int | rational | float]",
+            ReturnKind::Vector => "Vec",
+            ReturnKind::ScalarOrVector => "float | Vec",
             ReturnKind::Matrix => "Matrix",
+            ReturnKind::MatrixPair => "tuple[Matrix, Matrix]",
+            ReturnKind::SymmetricEigenPair => "tuple[Vec, Matrix]",
+            ReturnKind::SvdTriple => "tuple[Matrix, Vec, Matrix]",
+            ReturnKind::LeastSquares => "tuple[Vec, float, int, Vec]",
+            ReturnKind::ComplexAwareVector => "Vec[float | complex]",
+            ReturnKind::ComplexAwareMatrix => "Matrix[float | complex]",
+            ReturnKind::VectorOrMatrix => "Vec | Matrix",
+            ReturnKind::SparseMatrixRecord => "SparseMatrix",
+            ReturnKind::SymbolicConditional => "tuple[Sym, list[Sym]]",
+            ReturnKind::OdeSolution => "tuple[Approx[Vec], int, int]",
+            ReturnKind::LinearProgram => "LinearProgramResult",
             ReturnKind::NumberPair => "tuple[int | rational | float, int | rational | float]",
+            ReturnKind::ExactIntPair => "tuple[int, int]",
+            ReturnKind::Proof => "ProofResult",
+            ReturnKind::LeanCheck => "LeanCheckResult",
+            ReturnKind::Domain(name) => name,
+            ReturnKind::FiniteSet => "FiniteSet",
+            ReturnKind::Truth => "Truth",
         }
     }
 }
@@ -175,8 +359,8 @@ pub enum ShapeBehavior {
     /// Unary map over scalars or every element of a `Tensor`/`Embedding`,
     /// preserving shape.
     Elementwise,
-    /// Binary map: scalar⊗scalar, scalar⊗tensor broadcast, tensor⊗tensor with
-    /// exactly equal shapes (typed `ShapeError` otherwise).
+    /// Binary map using NumPy-compatible trailing-axis broadcasting, with a
+    /// typed `ShapeError` for incompatible dimensions.
     ElementwiseBinary,
     /// Collapses an iterable/tensor to a scalar.
     Reduction,
@@ -184,10 +368,20 @@ pub enum ShapeBehavior {
     Constructor,
     /// Shape-transforming contraction (matrix product).
     Contraction,
+    /// Matrix decomposition or inverse with shape-dependent structured output.
+    Decomposition,
     /// Reads metadata without mapping values.
     Introspection,
     /// Differential operator over free scalar variables (equation engine).
     Differential,
+    /// Bounded explicit time evolution with solver evidence.
+    TimeEvolution,
+    /// Bounded optimization problem with status and residual evidence.
+    Optimization,
+    /// Symbolic transform preserving explicit domain conditions.
+    Symbolic,
+    /// Exact bounded finite-set/logic operation.
+    SetLogic,
 }
 
 impl ShapeBehavior {
@@ -200,8 +394,13 @@ impl ShapeBehavior {
             ShapeBehavior::Reduction => "reduction",
             ShapeBehavior::Constructor => "constructor",
             ShapeBehavior::Contraction => "contraction",
+            ShapeBehavior::Decomposition => "decomposition",
             ShapeBehavior::Introspection => "introspection",
             ShapeBehavior::Differential => "differential",
+            ShapeBehavior::TimeEvolution => "time evolution",
+            ShapeBehavior::Optimization => "optimization",
+            ShapeBehavior::Symbolic => "symbolic",
+            ShapeBehavior::SetLogic => "finite set / three-valued logic",
         }
     }
 }
@@ -294,6 +493,7 @@ impl NativeSignature {
         match self.keywords {
             KeywordPolicy::Rejected => false,
             KeywordPolicy::Only(allowed) => allowed.contains(&name),
+            KeywordPolicy::Any => true,
         }
     }
 
@@ -316,7 +516,7 @@ const NUMBER_OR_TENSOR_X: &[(&str, ArgDomain)] = &[("x", ArgDomain::NumberOrTens
 
 /// The authoritative table. Ordering: math unary, `log`, math binary, checked
 /// integer, integer rounding, math tensor forwards, math constants, rational
-/// constructors, free tensor/embedding builtins, equation operators.
+/// constructors, free tensor/embedding builtins, Lean adapter, equation operators.
 pub const NATIVE_SIGNATURES: &[NativeSignature] = &[
     // ---- math: unary elementwise (float kernels; finite-in/finite-out) ----
     unary("cos", "finite real x (radians)", "math.cos(0.5)", "Cosine of x."),
@@ -436,7 +636,7 @@ pub const NATIVE_SIGNATURES: &[NativeSignature] = &[
         example: "math.log(81.0, 3.0)",
         doc: "Natural logarithm, or the base-`base` logarithm with two arguments.",
     },
-    // ---- math: binary elementwise (scalar broadcast; equal tensor shapes) ----
+    // ---- math: binary elementwise (NumPy trailing-axis broadcast) ----
     binary(
         "atan2",
         &[("y", ArgDomain::NumberOrTensor), ("x", ArgDomain::NumberOrTensor)],
@@ -493,7 +693,10 @@ pub const NATIVE_SIGNATURES: &[NativeSignature] = &[
         kind: MemberKind::Function,
         availability: Availability::Runtime,
         family: "integer",
-        arity: Arity { min: 1, max: Some(1) },
+        arity: Arity {
+            min: 1,
+            max: Some(1),
+        },
         params: &[("n", ArgDomain::Int)],
         keywords: KeywordPolicy::Rejected,
         domain: "int 0 <= n <= 20 (i64 result)",
@@ -509,7 +712,10 @@ pub const NATIVE_SIGNATURES: &[NativeSignature] = &[
         kind: MemberKind::Function,
         availability: Availability::Runtime,
         family: "integer",
-        arity: Arity { min: 2, max: Some(2) },
+        arity: Arity {
+            min: 2,
+            max: Some(2),
+        },
         params: &[("n", ArgDomain::Int), ("k", ArgDomain::Int)],
         keywords: KeywordPolicy::Rejected,
         domain: "ints n >= 0, k >= 0 (0 when k > n)",
@@ -573,7 +779,10 @@ pub const NATIVE_SIGNATURES: &[NativeSignature] = &[
         kind: MemberKind::Function,
         availability: Availability::Runtime,
         family: "integer",
-        arity: Arity { min: 1, max: Some(1) },
+        arity: Arity {
+            min: 1,
+            max: Some(1),
+        },
         params: &[("n", ArgDomain::Int)],
         keywords: KeywordPolicy::Rejected,
         domain: "int n >= 0",
@@ -589,17 +798,22 @@ pub const NATIVE_SIGNATURES: &[NativeSignature] = &[
     rounding("trunc", "math.trunc(-2.75)", "Integer part of x (toward zero)."),
     rounding("round", "math.round(2.5)", "Nearest integer, ties to even."),
     // ---- math: tensor/embedding ops forwarded to the free builtins ----
-    tensor_op(
-        NativeModule::Math,
-        "tensor",
-        &[("data", ArgDomain::TensorLike)],
-        Arity { min: 1, max: Some(1) },
-        "nested numeric lists/tuples with a consistent shape, or a scalar (rank 0); bounded rank/elements",
-        ReturnKind::Tensor,
-        ShapeBehavior::Constructor,
-        "math.tensor([1.0, 2.0])",
-        "Build a Tensor from nested numeric data.",
-    ),
+    NativeSignature {
+        module: NativeModule::Math,
+        name: "tensor",
+        kind: MemberKind::Function,
+        availability: Availability::Runtime,
+        family: "tensor",
+        arity: Arity { min: 1, max: Some(1) },
+        params: &[("data", ArgDomain::TensorLike)],
+        keywords: KeywordPolicy::Only(&["dtype"]),
+        domain: "uniform nested numeric or bool data with optional matching f64/bool dtype; bounded rank/elements",
+        returns: ReturnKind::Tensor,
+        shape: ShapeBehavior::Constructor,
+        effects: &[],
+        example: "math.tensor([1.0, 2.0], dtype=\"f64\")",
+        doc: "Build a typed Tensor from rectangular nested data.",
+    },
     tensor_op(
         NativeModule::Math,
         "matmul",
@@ -674,13 +888,13 @@ pub const NATIVE_SIGNATURES: &[NativeSignature] = &[
         family: "reduction",
         arity: Arity { min: 1, max: Some(1) },
         params: &[("values", ArgDomain::NumericIterable)],
-        keywords: KeywordPolicy::Rejected,
-        domain: "non-empty iterable of finite numbers",
-        returns: ReturnKind::Number,
+        keywords: KeywordPolicy::Only(&["axis", "keepdims"]),
+        domain: "non-empty iterable, or finite f64/complex tensor with optional integer axis/keepdims",
+        returns: ReturnKind::NumberOrTensor,
         shape: ShapeBehavior::Reduction,
         effects: &[],
         example: "math.mean([1.0, 2.0, 4.0])",
-        doc: "Mean; exact rational for exact inputs, float once any float enters.",
+        doc: "Mean; exact rational for exact inputs, float once any float enters, or deterministic complex tensor reduction.",
     },
     NativeSignature {
         module: NativeModule::Math,
@@ -690,13 +904,13 @@ pub const NATIVE_SIGNATURES: &[NativeSignature] = &[
         family: "reduction",
         arity: Arity { min: 1, max: Some(2) },
         params: &[("values", ArgDomain::NumericIterable), ("start", ArgDomain::Number)],
-        keywords: KeywordPolicy::Only(&["start"]),
-        domain: "iterable of finite numbers, plus an optional start value",
-        returns: ReturnKind::Number,
+        keywords: KeywordPolicy::Only(&["start", "axis", "keepdims"]),
+        domain: "iterable plus optional start, or finite f64/complex tensor with optional integer axis/keepdims",
+        returns: ReturnKind::NumberOrTensor,
         shape: ShapeBehavior::Reduction,
         effects: &[],
         example: "math.sum([1, 2, 3], start=4)",
-        doc: "Sum; exact for exact inputs, float once any float enters.",
+        doc: "Sum; exact for exact inputs, float once any float enters, or deterministic complex tensor reduction.",
     },
     // ---- math: constants (attribute reads, not calls) ----
     constant("pi", "math.pi", "The circle constant π."),
@@ -708,18 +922,175 @@ pub const NATIVE_SIGNATURES: &[NativeSignature] = &[
     rational_ctor("QQ", "QQ(1, 3)"),
     rational_ctor("Rational", "Rational(2, 4)"),
     rational_ctor("rational", "rational(0.5)"),
+    finite_builtin("FiniteSet", Arity { min: 0, max: None }, &[("items", ArgDomain::Any)], ReturnKind::FiniteSet, "FiniteSet(1, 2, 2)", "Construct a canonical finite set from explicit elements."),
+    finite_builtin("set", Arity { min: 0, max: Some(1) }, &[("iterable", ArgDomain::Any)], ReturnKind::FiniteSet, "set([1, 2, 2])", "Explicitly convert a list, tuple, or FiniteSet to FiniteSet."),
+    finite_builtin("subset", Arity { min: 2, max: Some(2) }, &[("left", ArgDomain::FiniteSet), ("right", ArgDomain::FiniteSet)], ReturnKind::Bool, "subset({1}, {1, 2})", "Test extensional subset."),
+    finite_builtin("proper_subset", Arity { min: 2, max: Some(2) }, &[("left", ArgDomain::FiniteSet), ("right", ArgDomain::FiniteSet)], ReturnKind::Bool, "proper_subset({1}, {1, 2})", "Test strict extensional subset."),
+    finite_builtin("superset", Arity { min: 2, max: Some(2) }, &[("left", ArgDomain::FiniteSet), ("right", ArgDomain::FiniteSet)], ReturnKind::Bool, "superset({1, 2}, {1})", "Test extensional superset."),
+    finite_builtin("union", Arity { min: 2, max: Some(2) }, &[("left", ArgDomain::FiniteSet), ("right", ArgDomain::FiniteSet)], ReturnKind::FiniteSet, "union({1}, {2})", "Bounded finite-set union."),
+    finite_builtin("intersection", Arity { min: 2, max: Some(2) }, &[("left", ArgDomain::FiniteSet), ("right", ArgDomain::FiniteSet)], ReturnKind::FiniteSet, "intersection({1, 2}, {2, 3})", "Bounded finite-set intersection."),
+    finite_builtin("set_difference", Arity { min: 2, max: Some(2) }, &[("left", ArgDomain::FiniteSet), ("right", ArgDomain::FiniteSet)], ReturnKind::FiniteSet, "set_difference({1, 2}, {2})", "Bounded finite-set difference."),
+    finite_builtin("symmetric_difference", Arity { min: 2, max: Some(2) }, &[("left", ArgDomain::FiniteSet), ("right", ArgDomain::FiniteSet)], ReturnKind::FiniteSet, "symmetric_difference({1, 2}, {2, 3})", "Bounded symmetric difference."),
+    finite_builtin("cartesian_product", Arity { min: 2, max: Some(2) }, &[("left", ArgDomain::FiniteSet), ("right", ArgDomain::FiniteSet)], ReturnKind::FiniteSet, "cartesian_product({1}, {2})", "Bounded Cartesian product as a set of tuples."),
+    finite_builtin("power_set", Arity { min: 1, max: Some(1) }, &[("set", ArgDomain::FiniteSet)], ReturnKind::FiniteSet, "power_set({1, 2})", "Power set for at most twelve input elements."),
+    finite_builtin("indexed_union", Arity { min: 1, max: Some(1) }, &[("family", ArgDomain::FiniteSetFamily)], ReturnKind::FiniteSet, "indexed_union([{1}, {2}])", "Union a bounded family of explicit finite sets."),
+    finite_builtin("indexed_intersection", Arity { min: 1, max: Some(1) }, &[("family", ArgDomain::FiniteSetFamily)], ReturnKind::FiniteSet, "indexed_intersection([{1, 2}, {2}])", "Intersect a nonempty bounded family of explicit finite sets."),
+    finite_builtin("indicator", Arity { min: 2, max: Some(2) }, &[("set", ArgDomain::FiniteSet), ("value", ArgDomain::Any)], ReturnKind::ExactInt, "indicator({1, 2}, 2)", "Exact 0/1 finite-set indicator."),
+    truth_builtin("logical_not", Arity { min: 1, max: Some(1) }, &[("value", ArgDomain::TruthOrBool)], "logical_not(Truth.unknown)", "Strong-Kleene negation."),
+    truth_builtin("logical_and", Arity { min: 2, max: Some(2) }, &[("left", ArgDomain::TruthOrBool), ("right", ArgDomain::TruthOrBool)], "logical_and(Truth.unknown, false)", "Strong-Kleene conjunction."),
+    truth_builtin("logical_or", Arity { min: 2, max: Some(2) }, &[("left", ArgDomain::TruthOrBool), ("right", ArgDomain::TruthOrBool)], "logical_or(Truth.unknown, true)", "Strong-Kleene disjunction."),
+    truth_builtin("logical_xor", Arity { min: 2, max: Some(2) }, &[("left", ArgDomain::TruthOrBool), ("right", ArgDomain::TruthOrBool)], "logical_xor(true, false)", "Three-valued exclusive-or."),
+    truth_builtin("implies", Arity { min: 2, max: Some(2) }, &[("left", ArgDomain::TruthOrBool), ("right", ArgDomain::TruthOrBool)], "implies(Truth.unknown, false)", "Strong-Kleene implication."),
+    truth_builtin("iff", Arity { min: 2, max: Some(2) }, &[("left", ArgDomain::TruthOrBool), ("right", ArgDomain::TruthOrBool)], "iff(true, true)", "Strong-Kleene biconditional."),
+    finite_quantifier("forall", "forall({1, 2}, lambda x: x > 0)", "Universal quantification over an explicit FiniteSet."),
+    finite_quantifier("exists", "exists({1, 2}, lambda x: x == 2)", "Existential quantification over an explicit FiniteSet."),
+    finite_quantifier("exists_unique", "exists_unique({1, 2}, lambda x: x == 2)", "Unique-existence quantification over an explicit FiniteSet."),
+    // ---- free builtins: public scientific scalar domains ----
+    NativeSignature {
+        module: NativeModule::Builtin,
+        name: "complex",
+        kind: MemberKind::Function,
+        availability: Availability::Runtime,
+        family: "domain",
+        arity: Arity { min: 0, max: Some(2) },
+        params: &[("real", ArgDomain::Number), ("imag", ArgDomain::Number)],
+        keywords: KeywordPolicy::Rejected,
+        domain: "zero to two finite f64-representable real components, or one complex value",
+        returns: ReturnKind::Domain("complex"),
+        shape: ShapeBehavior::Constructor,
+        effects: &[],
+        example: "complex(1.5, -2.0)",
+        doc: "Finite approximate complex scalar with checked arithmetic and C99 branch conventions.",
+    },
+    NativeSignature {
+        module: NativeModule::Builtin,
+        name: "interval",
+        kind: MemberKind::Function,
+        availability: Availability::Runtime,
+        family: "domain",
+        arity: Arity { min: 1, max: Some(2) },
+        params: &[("lower", ArgDomain::Number), ("upper", ArgDomain::Number)],
+        keywords: KeywordPolicy::Rejected,
+        domain: "one finite real point or two ordered finite f64-representable endpoints",
+        returns: ReturnKind::Domain("interval"),
+        shape: ShapeBehavior::Constructor,
+        effects: &[],
+        example: "interval(-0.1, 0.1)",
+        doc: "Certified closed f64 interval with outward-rounded arithmetic and transcendentals.",
+    },
+    NativeSignature {
+        module: NativeModule::Builtin,
+        name: "quaternion",
+        kind: MemberKind::Function,
+        availability: Availability::Runtime,
+        family: "domain",
+        arity: Arity { min: 0, max: Some(4) },
+        params: &[("w", ArgDomain::Number), ("x", ArgDomain::Number), ("y", ArgDomain::Number), ("z", ArgDomain::Number)],
+        keywords: KeywordPolicy::Rejected,
+        domain: "zero to four finite f64-representable Hamilton components, or one quaternion",
+        returns: ReturnKind::Domain("quaternion"),
+        shape: ShapeBehavior::Constructor,
+        effects: &[],
+        example: "quaternion(1.0, 0.0, 0.0, 0.0)",
+        doc: "Finite approximate Hamilton quaternion with checked algebra and rotation operations.",
+    },
+    NativeSignature {
+        module: NativeModule::Builtin,
+        name: "modint",
+        kind: MemberKind::Function,
+        availability: Availability::Runtime,
+        family: "domain",
+        arity: Arity { min: 2, max: Some(2) },
+        params: &[("value", ArgDomain::Int), ("modulus", ArgDomain::Int)],
+        keywords: KeywordPolicy::Rejected,
+        domain: "exact integer value and modulus in 2..=2^63",
+        returns: ReturnKind::Domain("modint"),
+        shape: ShapeBehavior::Constructor,
+        effects: &[],
+        example: "modint(10, 7)",
+        doc: "Canonical exact residue class with checked same-modulus arithmetic, inverses, and powers.",
+    },
+    NativeSignature {
+        module: NativeModule::Builtin,
+        name: "Modular",
+        kind: MemberKind::Function,
+        availability: Availability::Runtime,
+        family: "domain",
+        arity: Arity { min: 2, max: Some(2) },
+        params: &[("value", ArgDomain::Int), ("modulus", ArgDomain::Int)],
+        keywords: KeywordPolicy::Rejected,
+        domain: "exact integer value and modulus in 2..=2^63",
+        returns: ReturnKind::Domain("modint"),
+        shape: ShapeBehavior::Constructor,
+        effects: &[],
+        example: "Modular(10, 7)",
+        doc: "Canonical exact residue class with checked same-modulus arithmetic, inverses, and powers.",
+    },
+    NativeSignature {
+        module: NativeModule::Builtin,
+        name: "decimal",
+        kind: MemberKind::Function,
+        availability: Availability::Runtime,
+        family: "domain",
+        arity: Arity { min: 1, max: Some(1) },
+        params: &[("value", ArgDomain::Any)],
+        keywords: KeywordPolicy::Only(&["precision", "rounding"]),
+        domain: "decimal string or exact integer; precision 1..=4933; half_even or half_up",
+        returns: ReturnKind::Domain("decimal"),
+        shape: ShapeBehavior::Constructor,
+        effects: &[],
+        example: "decimal(\"1.25\", precision=28, rounding=\"half_even\")",
+        doc: "Exact decimal input with an explicit bounded significant-digit arithmetic context.",
+    },
+    NativeSignature {
+        module: NativeModule::Builtin,
+        name: "rotate",
+        kind: MemberKind::Function,
+        availability: Availability::Runtime,
+        family: "domain",
+        arity: Arity { min: 2, max: Some(2) },
+        params: &[("rotation", ArgDomain::Any), ("vector", ArgDomain::NumericIterable)],
+        keywords: KeywordPolicy::Rejected,
+        domain: "nonzero quaternion and a finite length-3 real vector",
+        returns: ReturnKind::FloatList,
+        shape: ShapeBehavior::Constructor,
+        effects: &[],
+        example: "rotate(quaternion(1.0), [1.0, 2.0, 3.0])",
+        doc: "Rotate a three-vector by the orientation represented by a nonzero quaternion.",
+    },
+    NativeSignature {
+        module: NativeModule::Builtin,
+        name: "slerp",
+        kind: MemberKind::Function,
+        availability: Availability::Runtime,
+        family: "domain",
+        arity: Arity { min: 3, max: Some(3) },
+        params: &[("start", ArgDomain::Any), ("end", ArgDomain::Any), ("t", ArgDomain::Number)],
+        keywords: KeywordPolicy::Rejected,
+        domain: "two nonzero quaternions and finite t in [0, 1]",
+        returns: ReturnKind::Domain("quaternion"),
+        shape: ShapeBehavior::Constructor,
+        effects: &[],
+        example: "slerp(quaternion(1.0), quaternion(0.0, 0.0, 0.0, 1.0), 0.5)",
+        doc: "Shortest-path normalized spherical interpolation between orientations.",
+    },
     // ---- free builtins: tensor/embedding ops ----
-    tensor_op(
-        NativeModule::Builtin,
-        "tensor",
-        &[("data", ArgDomain::TensorLike)],
-        Arity { min: 1, max: Some(1) },
-        "nested numeric lists/tuples with a consistent shape, or a scalar (rank 0); bounded rank/elements",
-        ReturnKind::Tensor,
-        ShapeBehavior::Constructor,
-        "tensor([1.0, 2.0])",
-        "Build a Tensor from nested numeric data.",
-    ),
+    NativeSignature {
+        module: NativeModule::Builtin,
+        name: "tensor",
+        kind: MemberKind::Function,
+        availability: Availability::Runtime,
+        family: "tensor",
+        arity: Arity { min: 1, max: Some(1) },
+        params: &[("data", ArgDomain::TensorLike)],
+        keywords: KeywordPolicy::Only(&["dtype"]),
+        domain: "uniform nested numeric or bool data with optional matching f64/bool dtype; bounded rank/elements",
+        returns: ReturnKind::Tensor,
+        shape: ShapeBehavior::Constructor,
+        effects: &[],
+        example: "tensor([true, false], dtype=\"bool\")",
+        doc: "Build a typed Tensor from rectangular nested data.",
+    },
     tensor_op(
         NativeModule::Builtin,
         "matmul",
@@ -804,6 +1175,70 @@ pub const NATIVE_SIGNATURES: &[NativeSignature] = &[
     },
     NativeSignature {
         module: NativeModule::Builtin,
+        name: "dtype",
+        kind: MemberKind::Function,
+        availability: Availability::Runtime,
+        family: "tensor",
+        arity: Arity { min: 1, max: Some(1) },
+        params: &[("tensor", ArgDomain::Any)],
+        keywords: KeywordPolicy::Rejected,
+        domain: "Tensor with an explicit runtime dtype",
+        returns: ReturnKind::Text,
+        shape: ShapeBehavior::Introspection,
+        effects: &[],
+        example: "dtype(tensor([true, false]))",
+        doc: "Return the tensor dtype (`f64`, `bool`, or `complex`).",
+    },
+    NativeSignature {
+        module: NativeModule::Builtin,
+        name: "where",
+        kind: MemberKind::Function,
+        availability: Availability::Runtime,
+        family: "tensor",
+        arity: Arity { min: 3, max: Some(3) },
+        params: &[("condition", ArgDomain::Any), ("when_true", ArgDomain::Any), ("when_false", ArgDomain::Any)],
+        keywords: KeywordPolicy::Rejected,
+        domain: "broadcastable bool condition and same-dtype f64, bool, or complex branches",
+        returns: ReturnKind::Tensor,
+        shape: ShapeBehavior::ElementwiseBinary,
+        effects: &[],
+        example: "where(tensor([true, false]), tensor([1.0, 2.0]), 0.0)",
+        doc: "Select broadcast branch elements using a boolean tensor condition.",
+    },
+    NativeSignature {
+        module: NativeModule::Builtin,
+        name: "any",
+        kind: MemberKind::Function,
+        availability: Availability::Runtime,
+        family: "reduction",
+        arity: Arity { min: 1, max: Some(1) },
+        params: &[("values", ArgDomain::Any)],
+        keywords: KeywordPolicy::Only(&["axis", "keepdims"]),
+        domain: "ordinary iterable, or bool Tensor with optional signed axis/keepdims",
+        returns: ReturnKind::BoolOrTensor,
+        shape: ShapeBehavior::Reduction,
+        effects: &[],
+        example: "any(tensor([true, false]))",
+        doc: "Whether any element is true; bool tensors support axis reduction.",
+    },
+    NativeSignature {
+        module: NativeModule::Builtin,
+        name: "all",
+        kind: MemberKind::Function,
+        availability: Availability::Runtime,
+        family: "reduction",
+        arity: Arity { min: 1, max: Some(1) },
+        params: &[("values", ArgDomain::Any)],
+        keywords: KeywordPolicy::Only(&["axis", "keepdims"]),
+        domain: "ordinary iterable, or bool Tensor with optional signed axis/keepdims",
+        returns: ReturnKind::BoolOrTensor,
+        shape: ShapeBehavior::Reduction,
+        effects: &[],
+        example: "all(tensor([true, false]))",
+        doc: "Whether every element is true; bool tensors support axis reduction.",
+    },
+    NativeSignature {
+        module: NativeModule::Builtin,
         name: "embed",
         kind: MemberKind::Function,
         availability: Availability::Runtime,
@@ -826,13 +1261,13 @@ pub const NATIVE_SIGNATURES: &[NativeSignature] = &[
         family: "reduction",
         arity: Arity { min: 1, max: Some(1) },
         params: &[("values", ArgDomain::NumericIterable)],
-        keywords: KeywordPolicy::Rejected,
-        domain: "non-empty iterable of finite numbers",
-        returns: ReturnKind::Number,
+        keywords: KeywordPolicy::Only(&["axis", "keepdims"]),
+        domain: "non-empty iterable, or finite f64/complex tensor with optional integer axis/keepdims",
+        returns: ReturnKind::NumberOrTensor,
         shape: ShapeBehavior::Reduction,
         effects: &[],
         example: "mean([1.0, 2.0, 4.0])",
-        doc: "Mean; exact rational for exact inputs, float once any float enters.",
+        doc: "Mean; exact rational for exact inputs, float once any float enters, or deterministic complex tensor reduction.",
     },
     NativeSignature {
         module: NativeModule::Builtin,
@@ -842,13 +1277,93 @@ pub const NATIVE_SIGNATURES: &[NativeSignature] = &[
         family: "reduction",
         arity: Arity { min: 1, max: Some(2) },
         params: &[("values", ArgDomain::NumericIterable), ("start", ArgDomain::Number)],
-        keywords: KeywordPolicy::Only(&["start"]),
-        domain: "iterable of finite numbers, plus an optional start value",
-        returns: ReturnKind::Number,
+        keywords: KeywordPolicy::Only(&["start", "axis", "keepdims"]),
+        domain: "iterable plus optional start, or finite f64/complex tensor with optional integer axis/keepdims",
+        returns: ReturnKind::NumberOrTensor,
         shape: ShapeBehavior::Reduction,
         effects: &[],
         example: "sum([1, 2, 3], start=4)",
-        doc: "Sum; exact for exact inputs, float once any float enters.",
+        doc: "Sum; exact for exact inputs, float once any float enters, or deterministic complex tensor reduction.",
+    },
+    NativeSignature {
+        module: NativeModule::Builtin,
+        name: "min",
+        kind: MemberKind::Function,
+        availability: Availability::Runtime,
+        family: "reduction",
+        arity: Arity { min: 1, max: None },
+        params: &[("values", ArgDomain::Any)],
+        keywords: KeywordPolicy::Only(&["axis", "keepdims"]),
+        domain: "orderable values, or non-empty finite f64 Tensor",
+        returns: ReturnKind::MatchInput,
+        shape: ShapeBehavior::Reduction,
+        effects: &[],
+        example: "min([3, 1, 2])",
+        doc: "Minimum value, with signed-axis tensor reduction support.",
+    },
+    NativeSignature {
+        module: NativeModule::Builtin,
+        name: "max",
+        kind: MemberKind::Function,
+        availability: Availability::Runtime,
+        family: "reduction",
+        arity: Arity { min: 1, max: None },
+        params: &[("values", ArgDomain::Any)],
+        keywords: KeywordPolicy::Only(&["axis", "keepdims"]),
+        domain: "orderable values, or non-empty finite f64 Tensor",
+        returns: ReturnKind::MatchInput,
+        shape: ShapeBehavior::Reduction,
+        effects: &[],
+        example: "max([3, 1, 2])",
+        doc: "Maximum value, with signed-axis tensor reduction support.",
+    },
+    NativeSignature {
+        module: NativeModule::Builtin,
+        name: "prod",
+        kind: MemberKind::Function,
+        availability: Availability::Runtime,
+        family: "reduction",
+        arity: Arity { min: 1, max: Some(1) },
+        params: &[("tensor", ArgDomain::TensorLike)],
+        keywords: KeywordPolicy::Only(&["axis", "keepdims"]),
+        domain: "finite f64/complex Tensor; empty products use the dtype's one identity",
+        returns: ReturnKind::MatchInput,
+        shape: ShapeBehavior::Reduction,
+        effects: &[],
+        example: "prod(tensor([2.0, 3.0, 4.0]))",
+        doc: "Deterministic product over all elements or one signed axis.",
+    },
+    NativeSignature {
+        module: NativeModule::Builtin,
+        name: "argmin",
+        kind: MemberKind::Function,
+        availability: Availability::Runtime,
+        family: "reduction",
+        arity: Arity { min: 1, max: Some(1) },
+        params: &[("tensor", ArgDomain::TensorLike)],
+        keywords: KeywordPolicy::Only(&["axis", "keepdims"]),
+        domain: "non-empty finite f64 Tensor; first index wins ties",
+        returns: ReturnKind::IntOrTensor,
+        shape: ShapeBehavior::Reduction,
+        effects: &[],
+        example: "argmin(tensor([3.0, 1.0, 2.0]))",
+        doc: "Index of the first minimum over all elements or one signed axis.",
+    },
+    NativeSignature {
+        module: NativeModule::Builtin,
+        name: "argmax",
+        kind: MemberKind::Function,
+        availability: Availability::Runtime,
+        family: "reduction",
+        arity: Arity { min: 1, max: Some(1) },
+        params: &[("tensor", ArgDomain::TensorLike)],
+        keywords: KeywordPolicy::Only(&["axis", "keepdims"]),
+        domain: "non-empty finite f64 Tensor; first index wins ties",
+        returns: ReturnKind::IntOrTensor,
+        shape: ShapeBehavior::Reduction,
+        effects: &[],
+        example: "argmax(tensor([3.0, 1.0, 2.0]))",
+        doc: "Index of the first maximum over all elements or one signed axis.",
     },
     NativeSignature {
         module: NativeModule::Builtin,
@@ -866,7 +1381,923 @@ pub const NATIVE_SIGNATURES: &[NativeSignature] = &[
         example: "divmod(9, 4)",
         doc: "Python-compatible floored quotient/remainder pair (a//b, a%b); exact for exact operands.",
     },
+    // ---- Lean 4: bounded effectful external kernel adapter ----
+    NativeSignature {
+        module: NativeModule::Lean,
+        name: "check",
+        kind: MemberKind::Function,
+        availability: Availability::Runtime,
+        family: "formal",
+        arity: Arity { min: 1, max: Some(1) },
+        params: &[("source", ArgDomain::StrictText)],
+        keywords: KeywordPolicy::Rejected,
+        domain: "one or more complete unindented LF-only named theorem declarations in UTF-8 Lean source up to 256 KiB; ordinary strings only; no example/sorry/axiom/notation/unsafe/metaprogram/environment/native-evaluation commands; exact Lean 4.10.0; zero diagnostics; bounded output and 15 s wall time; PATH checks stay CheckedUntrusted; every pinned root-owned toolchain fails closed to Unavailable before execution until a deny-default isolated runner is qualified",
+        returns: ReturnKind::LeanCheck,
+        shape: ShapeBehavior::ScalarOnly,
+        effects: &["proc.run"],
+        example: "lean.check(\"theorem sema_registry_ok : True := True.intro\")",
+        doc: "Check an allowlisted named-theorem fragment with Lean 4.10.0; examples are rejected because Lean does not persist them as replayable proof roots. PATH execution is explicitly CheckedUntrusted, pinned execution is currently unavailable on every platform, and AuthenticatedConfined/Verified stay reserved until the isolated-runner qualification contract is satisfied.",
+    },
+    NativeSignature {
+        module: NativeModule::Lean,
+        name: "is_verified",
+        kind: MemberKind::Function,
+        availability: Availability::Runtime,
+        family: "formal",
+        arity: Arity { min: 1, max: Some(1) },
+        params: &[("evidence", ArgDomain::Any)],
+        keywords: KeywordPolicy::Rejected,
+        domain: "an authenticated in-process LeanCheckResult; copied fields, JSON, dictionaries, and nominal lookalikes return false",
+        returns: ReturnKind::Bool,
+        shape: ShapeBehavior::ScalarOnly,
+        effects: &[],
+        example: "lean.is_verified(None)",
+        doc: "Return true only for origin-authenticated, immutable, kernel-checked, process-clean, confined, certificate-replayed Verified evidence; false for every current adapter result because pinned execution and both authenticated statuses remain unavailable.",
+    },
+    // ---- LaTeX: bounded pure console math rendering ----
+    NativeSignature {
+        module: NativeModule::Latex,
+        name: "render",
+        kind: MemberKind::Function,
+        availability: Availability::Runtime,
+        family: "rendering",
+        arity: Arity { min: 1, max: Some(1) },
+        params: &[("source", ArgDomain::StrictText)],
+        keywords: KeywordPolicy::Rejected,
+        domain: "UTF-8 LaTeX math source up to 4,096 bytes inside the pinned txm 0.1.4 grammar (fractions, roots, sums, integrals, limits, binomials, matrix/pmatrix/bmatrix, sub/superscripts, Greek and operator glyphs); parse or render failures are a typed LatexError carrying the renderer's message; rendered output is bounded at 64 KiB",
+        returns: ReturnKind::Text,
+        shape: ShapeBehavior::ScalarOnly,
+        effects: &[],
+        example: "latex.render(\"E = mc^2\")",
+        doc: "Render a LaTeX math expression to a newline-terminated multi-line Unicode block with the pinned txm 0.1.4 layout engine.",
+    },
+    NativeSignature {
+        module: NativeModule::Latex,
+        name: "of",
+        kind: MemberKind::Function,
+        availability: Availability::Runtime,
+        family: "rendering",
+        arity: Arity { min: 1, max: Some(1) },
+        params: &[("value", ArgDomain::Any)],
+        keywords: KeywordPolicy::Rejected,
+        domain: "exact int, canonical rational, finite float, complex scalar, numeric list/tuple (row vector or equal-length rows), rank-1/2 f64/complex Tensor, or an equation value lowered to its symbolic Sym form; output is bounded at 4,096 bytes and every unsupported kind is a typed LatexError naming the kind",
+        returns: ReturnKind::Text,
+        shape: ShapeBehavior::ScalarOnly,
+        effects: &[],
+        example: "latex.of(QQ(1, 2))",
+        doc: "Serialize a Sema value to LaTeX math source (\\frac for rationals and quotients, pmatrix for vectors/matrices, x^{n}/\\sqrt/\\sin for symbolic equation bodies); latex.render(latex.of(x)) is the pretty-print path.",
+    },
+    // ---- Python: typed, bounded, resource-scoped persistent-worker bridge ----
+    NativeSignature {
+        module: NativeModule::Python,
+        name: "import",
+        kind: MemberKind::Function,
+        availability: Availability::Runtime,
+        family: "interop",
+        arity: Arity { min: 1, max: Some(1) },
+        params: &[("module", ArgDomain::StrictText)],
+        keywords: KeywordPolicy::Rejected,
+        domain: "one nonempty dotted ASCII module name, at most 512 UTF-8 bytes",
+        returns: ReturnKind::Any,
+        shape: ShapeBehavior::ScalarOnly,
+        effects: &["ffi.call"],
+        example: "python.import(\"builtins\")",
+        doc: "Import a Python module through the governed persistent worker and return an authenticated immutable object handle.",
+    },
+    NativeSignature {
+        module: NativeModule::Python,
+        name: "call",
+        kind: MemberKind::Function,
+        availability: Availability::Runtime,
+        family: "interop",
+        arity: Arity { min: 3, max: Some(3) },
+        params: &[("module", ArgDomain::StrictText), ("member", ArgDomain::StrictText), ("args", ArgDomain::List)],
+        keywords: KeywordPolicy::Any,
+        domain: "bounded dotted ASCII module, one ASCII member, explicit positional-argument list, and unique forwarded keywords",
+        returns: ReturnKind::Any,
+        shape: ShapeBehavior::ScalarOnly,
+        effects: &["ffi.call"],
+        example: "python.call(\"builtins\", \"len\", [[1, 2]])",
+        doc: "Call one Python module member with explicit positional arguments and forwarded unique keyword arguments.",
+    },
+    NativeSignature {
+        module: NativeModule::Python,
+        name: "method",
+        kind: MemberKind::Function,
+        availability: Availability::Runtime,
+        family: "interop",
+        arity: Arity { min: 3, max: Some(3) },
+        params: &[("object", ArgDomain::Any), ("member", ArgDomain::StrictText), ("args", ArgDomain::List)],
+        keywords: KeywordPolicy::Any,
+        domain: "authenticated Python handle, one ASCII member, explicit positional-argument list, and unique forwarded keywords",
+        returns: ReturnKind::Any,
+        shape: ShapeBehavior::ScalarOnly,
+        effects: &["ffi.call"],
+        example: "python.method(python.import(\"builtins\"), \"dict\", [])",
+        doc: "Resolve and call one exact member on an authenticated Python object handle.",
+    },
+    NativeSignature {
+        module: NativeModule::Python,
+        name: "attr",
+        kind: MemberKind::Function,
+        availability: Availability::Runtime,
+        family: "interop",
+        arity: Arity { min: 2, max: Some(2) },
+        params: &[("object", ArgDomain::Any), ("member", ArgDomain::StrictText)],
+        keywords: KeywordPolicy::Rejected,
+        domain: "authenticated Python handle and one ASCII member at most 256 UTF-8 bytes",
+        returns: ReturnKind::Any,
+        shape: ShapeBehavior::ScalarOnly,
+        effects: &["ffi.call"],
+        example: "python.attr(python.import(\"builtins\"), \"len\")",
+        doc: "Resolve one exact member on an authenticated Python object handle.",
+    },
+    NativeSignature {
+        module: NativeModule::Python,
+        name: "str",
+        kind: MemberKind::Function,
+        availability: Availability::Runtime,
+        family: "interop",
+        arity: Arity { min: 1, max: Some(1) },
+        params: &[("object", ArgDomain::Any)],
+        keywords: KeywordPolicy::Rejected,
+        domain: "authenticated Python object handle",
+        returns: ReturnKind::Text,
+        shape: ShapeBehavior::ScalarOnly,
+        effects: &["ffi.call"],
+        example: "python.str(python.import(\"builtins\"))",
+        doc: "Return Python's bounded string representation of an authenticated handle.",
+    },
+    NativeSignature {
+        module: NativeModule::Python,
+        name: "free",
+        kind: MemberKind::Function,
+        availability: Availability::Runtime,
+        family: "interop",
+        arity: Arity { min: 1, max: Some(1) },
+        params: &[("object", ArgDomain::Any)],
+        keywords: KeywordPolicy::Rejected,
+        domain: "authenticated Python object handle",
+        returns: ReturnKind::Any,
+        shape: ShapeBehavior::ScalarOnly,
+        effects: &["ffi.call"],
+        example: "python.free(python.import(\"builtins\"))",
+        doc: "Release an authenticated Python object handle and propagate worker failures.",
+    },
+    // ---- equation-block exact/container/symbolic rounding ----
+    equation_rounding(
+        "floor",
+        "floor(7 / 2)",
+        "Greatest-integer rounding, applied recursively to numeric containers.",
+    ),
+    equation_rounding(
+        "ceil",
+        "ceil(-7 / 2)",
+        "Least-integer rounding, applied recursively to numeric containers.",
+    ),
+    equation_rounding(
+        "round",
+        "round(5 / 2)",
+        "Nearest-integer round-half-to-even, applied recursively to numeric containers.",
+    ),
+    equation_rounding(
+        "trunc",
+        "trunc(-7 / 2)",
+        "Round toward zero, applied recursively to numeric containers.",
+    ),
+    equation_rounding(
+        "fract",
+        "fract(-7 / 2)",
+        "Signed fractional part x - trunc(x), applied recursively to numeric containers.",
+    ),
+    // ---- equation-block conditional symbolic calculus ----
+    NativeSignature {
+        module: NativeModule::Equation,
+        name: "cancel",
+        kind: MemberKind::Function,
+        availability: Availability::EquationOnly,
+        family: "symbolic",
+        arity: Arity { min: 1, max: Some(1) },
+        params: &[("expression", ArgDomain::Any)],
+        keywords: KeywordPolicy::Rejected,
+        domain: "bounded real symbolic expressions with explicit representable side conditions",
+        returns: ReturnKind::SymbolicConditional,
+        shape: ShapeBehavior::Symbolic,
+        effects: &[],
+        example: "cancel(\"x\" / \"x\")",
+        doc: "Condition-aware cancellation returning the simplified expression and every required real-domain condition.",
+    },
+    NativeSignature {
+        module: NativeModule::Equation,
+        name: "integrate",
+        kind: MemberKind::Function,
+        availability: Availability::EquationOnly,
+        family: "symbolic",
+        arity: Arity { min: 2, max: Some(4) },
+        params: &[
+            ("expression", ArgDomain::Any),
+            ("variable", ArgDomain::Any),
+            ("lower", ArgDomain::Any),
+            ("upper", ArgDomain::Any),
+        ],
+        keywords: KeywordPolicy::Rejected,
+        domain: "bounded exact rational-power fragment; optional exact bounds must satisfy every side condition",
+        returns: ReturnKind::SymbolicConditional,
+        shape: ShapeBehavior::Symbolic,
+        effects: &[],
+        example: "integrate(\"x\"^2, \"x\")",
+        doc: "Exact conditional antiderivative, or exact definite integral when lower and upper bounds are provided.",
+    },
+    NativeSignature {
+        module: NativeModule::Equation,
+        name: "limit",
+        kind: MemberKind::Function,
+        availability: Availability::EquationOnly,
+        family: "symbolic",
+        arity: Arity { min: 3, max: Some(4) },
+        params: &[
+            ("expression", ArgDomain::Any),
+            ("variable", ArgDomain::Any),
+            ("point", ArgDomain::Number),
+            ("side", ArgDomain::Any),
+        ],
+        keywords: KeywordPolicy::Rejected,
+        domain: "bounded exact univariate rational function at an exact finite point; side is both, left, or right",
+        returns: ReturnKind::SymbolicConditional,
+        shape: ShapeBehavior::Symbolic,
+        effects: &[],
+        example: "limit((\"x\"^2 - 1) / (\"x\" - 1), \"x\", 1)",
+        doc: "Exact rational-function limit with explicit one-sided pole behavior, source-domain conditions, and typed unknown/unsupported results.",
+    },
+    NativeSignature {
+        module: NativeModule::Equation,
+        name: "series",
+        kind: MemberKind::Function,
+        availability: Availability::EquationOnly,
+        family: "symbolic",
+        arity: Arity { min: 4, max: Some(4) },
+        params: &[
+            ("expression", ArgDomain::Any),
+            ("variable", ArgDomain::Any),
+            ("point", ArgDomain::Number),
+            ("order", ArgDomain::Int),
+        ],
+        keywords: KeywordPolicy::Rejected,
+        domain: "bounded exact univariate rational Taylor series at an exact finite point, order 0..=12; Laurent poles unsupported",
+        returns: ReturnKind::SymbolicConditional,
+        shape: ShapeBehavior::Symbolic,
+        effects: &[],
+        example: "series(1 / (1 - \"x\"), \"x\", 0, 3)",
+        doc: "Exact Taylor polynomial through the requested order with source-domain conditions; the omitted remainder is O((x-point)^(order+1)).",
+    },
+    NativeSignature {
+        module: NativeModule::Equation,
+        name: "is_prime",
+        kind: MemberKind::Function,
+        availability: Availability::EquationOnly,
+        family: "number_theory",
+        arity: Arity { min: 1, max: Some(1) },
+        params: &[("value", ArgDomain::Int)],
+        keywords: KeywordPolicy::Rejected,
+        domain: "exact non-negative integer through 2^32-1; deterministic bounded trial division",
+        returns: ReturnKind::Bool,
+        shape: ShapeBehavior::ScalarOnly,
+        effects: &[],
+        example: "is_prime(104729)",
+        doc: "Deterministic bounded primality predicate; larger integers return typed NotImplemented.",
+    },
+    NativeSignature {
+        module: NativeModule::Equation,
+        name: "factorint",
+        kind: MemberKind::Function,
+        availability: Availability::EquationOnly,
+        family: "number_theory",
+        arity: Arity { min: 1, max: Some(1) },
+        params: &[("value", ArgDomain::Int)],
+        keywords: KeywordPolicy::Rejected,
+        domain: "exact positive integer through 2^32-1; deterministic bounded trial division",
+        returns: ReturnKind::Factorization,
+        shape: ShapeBehavior::Constructor,
+        effects: &[],
+        example: "factorint(360)",
+        doc: "Exact prime factorization as sorted (prime, exponent) pairs; zero and negatives fail typed.",
+    },
+    NativeSignature {
+        module: NativeModule::Equation,
+        name: "next_prime",
+        kind: MemberKind::Function,
+        availability: Availability::EquationOnly,
+        family: "number_theory",
+        arity: Arity { min: 1, max: Some(1) },
+        params: &[("value", ArgDomain::Int)],
+        keywords: KeywordPolicy::Rejected,
+        domain: "exact non-negative integer through 2^32-1; result must remain inside the bounded profile",
+        returns: ReturnKind::ExactInt,
+        shape: ShapeBehavior::ScalarOnly,
+        effects: &[],
+        example: "next_prime(100)",
+        doc: "Least prime strictly greater than value under a bounded deterministic candidate search.",
+    },
+    NativeSignature {
+        module: NativeModule::Equation,
+        name: "prev_prime",
+        kind: MemberKind::Function,
+        availability: Availability::EquationOnly,
+        family: "number_theory",
+        arity: Arity { min: 1, max: Some(1) },
+        params: &[("value", ArgDomain::Int)],
+        keywords: KeywordPolicy::Rejected,
+        domain: "exact integer in 3..=2^32-1; deterministic bounded candidate search",
+        returns: ReturnKind::ExactInt,
+        shape: ShapeBehavior::ScalarOnly,
+        effects: &[],
+        example: "prev_prime(100)",
+        doc: "Greatest prime strictly less than value; integers <= 2 fail with DomainError.",
+    },
+    NativeSignature {
+        module: NativeModule::Equation,
+        name: "totient",
+        kind: MemberKind::Function,
+        availability: Availability::EquationOnly,
+        family: "number_theory",
+        arity: Arity { min: 1, max: Some(1) },
+        params: &[("value", ArgDomain::Int)],
+        keywords: KeywordPolicy::Rejected,
+        domain: "exact positive integer through 2^32-1; deterministic bounded factorization",
+        returns: ReturnKind::ExactInt,
+        shape: ShapeBehavior::ScalarOnly,
+        effects: &[],
+        example: "totient(36)",
+        doc: "Exact Euler totient; zero, negatives, and integers above the bounded profile fail typed.",
+    },
+    NativeSignature {
+        module: NativeModule::Equation,
+        name: "divisors",
+        kind: MemberKind::Function,
+        availability: Availability::EquationOnly,
+        family: "number_theory",
+        arity: Arity { min: 1, max: Some(1) },
+        params: &[("value", ArgDomain::Int)],
+        keywords: KeywordPolicy::Rejected,
+        domain: "exact positive integer through 2^32-1; deterministic bounded factorization",
+        returns: ReturnKind::IntList,
+        shape: ShapeBehavior::Constructor,
+        effects: &[],
+        example: "divisors(36)",
+        doc: "All positive divisors in strictly increasing canonical order.",
+    },
+    NativeSignature {
+        module: NativeModule::Equation,
+        name: "divisor_count",
+        kind: MemberKind::Function,
+        availability: Availability::EquationOnly,
+        family: "number_theory",
+        arity: Arity { min: 1, max: Some(1) },
+        params: &[("value", ArgDomain::Int)],
+        keywords: KeywordPolicy::Rejected,
+        domain: "exact positive integer through 2^32-1; deterministic bounded factorization",
+        returns: ReturnKind::ExactInt,
+        shape: ShapeBehavior::ScalarOnly,
+        effects: &[],
+        example: "divisor_count(360)",
+        doc: "Exact count of positive divisors from the canonical prime factorization.",
+    },
+    NativeSignature {
+        module: NativeModule::Equation,
+        name: "mobius",
+        kind: MemberKind::Function,
+        availability: Availability::EquationOnly,
+        family: "number_theory",
+        arity: Arity { min: 1, max: Some(1) },
+        params: &[("value", ArgDomain::Int)],
+        keywords: KeywordPolicy::Rejected,
+        domain: "exact positive integer through 2^32-1; deterministic bounded factorization",
+        returns: ReturnKind::ExactInt,
+        shape: ShapeBehavior::ScalarOnly,
+        effects: &[],
+        example: "mobius(30)",
+        doc: "Exact Möbius function in {-1, 0, 1}; repeated prime factors map to zero.",
+    },
+    NativeSignature {
+        module: NativeModule::Equation,
+        name: "mod_inverse",
+        kind: MemberKind::Function,
+        availability: Availability::EquationOnly,
+        family: "number_theory",
+        arity: Arity { min: 2, max: Some(2) },
+        params: &[("value", ArgDomain::Int), ("modulus", ArgDomain::Int)],
+        keywords: KeywordPolicy::Rejected,
+        domain: "exact integers under the 16,384-bit ceiling, modulus >= 2, and gcd(value, modulus) = 1",
+        returns: ReturnKind::ExactInt,
+        shape: ShapeBehavior::ScalarOnly,
+        effects: &[],
+        example: "mod_inverse(-3, 11)",
+        doc: "Canonical modular inverse in 0..modulus via bounded extended Euclid.",
+    },
+    NativeSignature {
+        module: NativeModule::Equation,
+        name: "crt",
+        kind: MemberKind::Function,
+        availability: Availability::EquationOnly,
+        family: "number_theory",
+        arity: Arity { min: 2, max: Some(2) },
+        params: &[
+            ("moduli", ArgDomain::ExactIntIterable),
+            ("residues", ArgDomain::ExactIntIterable),
+        ],
+        keywords: KeywordPolicy::Rejected,
+        domain: "equal-length exact integer lists with 0..=256 positive moduli and a consistent generalized CRT system; combined modulus <= 16,384 bits",
+        returns: ReturnKind::ExactIntPair,
+        shape: ShapeBehavior::Constructor,
+        effects: &[],
+        example: "crt([3, 5, 7], [2, 3, 2])",
+        doc: "Generalized Chinese remainder merge returning the least nonnegative solution and LCM modulus; consistent non-coprime systems are supported.",
+    },
+    NativeSignature {
+        module: NativeModule::Equation,
+        name: "chinese_remainder",
+        kind: MemberKind::Function,
+        availability: Availability::EquationOnly,
+        family: "number_theory",
+        arity: Arity { min: 2, max: Some(2) },
+        params: &[
+            ("moduli", ArgDomain::ExactIntIterable),
+            ("residues", ArgDomain::ExactIntIterable),
+        ],
+        keywords: KeywordPolicy::Rejected,
+        domain: "equal-length exact integer lists with 0..=256 positive moduli and a consistent generalized CRT system; combined modulus <= 16,384 bits",
+        returns: ReturnKind::ExactIntPair,
+        shape: ShapeBehavior::Constructor,
+        effects: &[],
+        example: "chinese_remainder([6, 8], [4, 4])",
+        doc: "Alias of crt, returning the canonical solution and combined modulus.",
+    },
+    NativeSignature {
+        module: NativeModule::Equation,
+        name: "prime_nth",
+        kind: MemberKind::Function,
+        availability: Availability::EquationOnly,
+        family: "number_theory",
+        arity: Arity { min: 1, max: Some(1) },
+        params: &[("index", ArgDomain::Int)],
+        keywords: KeywordPolicy::Rejected,
+        domain: "exact integer index in 1..=100,000; deterministic bounded sieve",
+        returns: ReturnKind::ExactInt,
+        shape: ShapeBehavior::ScalarOnly,
+        effects: &[],
+        example: "prime_nth(25)",
+        doc: "The index-th prime, 1-indexed (prime_nth(1) = 2), from a preflighted deterministic sieve.",
+    },
+    NativeSignature {
+        module: NativeModule::Equation,
+        name: "prime",
+        kind: MemberKind::Function,
+        availability: Availability::EquationOnly,
+        family: "number_theory",
+        arity: Arity { min: 1, max: Some(1) },
+        params: &[("index", ArgDomain::Int)],
+        keywords: KeywordPolicy::Rejected,
+        domain: "exact integer index in 1..=100,000; deterministic bounded sieve",
+        returns: ReturnKind::ExactInt,
+        shape: ShapeBehavior::ScalarOnly,
+        effects: &[],
+        example: "prime(25)",
+        doc: "Alias of prime_nth.",
+    },
+    NativeSignature {
+        module: NativeModule::Equation,
+        name: "prime_count",
+        kind: MemberKind::Function,
+        availability: Availability::EquationOnly,
+        family: "number_theory",
+        arity: Arity { min: 1, max: Some(1) },
+        params: &[("value", ArgDomain::Int)],
+        keywords: KeywordPolicy::Rejected,
+        domain: "exact non-negative integer through 2,000,000; deterministic bounded sieve",
+        returns: ReturnKind::ExactInt,
+        shape: ShapeBehavior::ScalarOnly,
+        effects: &[],
+        example: "prime_count(100)",
+        doc: "Exact prime-counting function pi(value) over the bounded sieve profile.",
+    },
+    NativeSignature {
+        module: NativeModule::Equation,
+        name: "primepi",
+        kind: MemberKind::Function,
+        availability: Availability::EquationOnly,
+        family: "number_theory",
+        arity: Arity { min: 1, max: Some(1) },
+        params: &[("value", ArgDomain::Int)],
+        keywords: KeywordPolicy::Rejected,
+        domain: "exact non-negative integer through 2,000,000; deterministic bounded sieve",
+        returns: ReturnKind::ExactInt,
+        shape: ShapeBehavior::ScalarOnly,
+        effects: &[],
+        example: "primepi(541)",
+        doc: "Alias of prime_count.",
+    },
+    NativeSignature {
+        module: NativeModule::Equation,
+        name: "interpolate",
+        kind: MemberKind::Function,
+        availability: Availability::EquationOnly,
+        family: "interpolation",
+        arity: Arity { min: 3, max: Some(3) },
+        params: &[
+            ("xs", ArgDomain::NumericIterable),
+            ("ys", ArgDomain::NumericIterable),
+            ("x", ArgDomain::Number),
+        ],
+        keywords: KeywordPolicy::Rejected,
+        domain: "1..=64 distinct knots with equal-length values and a scalar query; all-exact inputs stay exact under the 16,384-bit ceiling, any float input evaluates in strict finite f64",
+        returns: ReturnKind::Number,
+        shape: ShapeBehavior::Reduction,
+        effects: &[],
+        example: "interpolate([0, 1, 2], [1, 3, 7], 4)",
+        doc: "Evaluate the unique degree <= n-1 interpolating polynomial (Newton form) at the query point; duplicate knots and non-finite values fail typed.",
+    },
+    NativeSignature {
+        module: NativeModule::Equation,
+        name: "polynomial_interpolate",
+        kind: MemberKind::Function,
+        availability: Availability::EquationOnly,
+        family: "interpolation",
+        arity: Arity { min: 2, max: Some(2) },
+        params: &[
+            ("xs", ArgDomain::NumericIterable),
+            ("ys", ArgDomain::NumericIterable),
+        ],
+        keywords: KeywordPolicy::Rejected,
+        domain: "1..=64 distinct knots with equal-length values; all-exact inputs stay exact under the 16,384-bit ceiling, any float input evaluates in strict finite f64",
+        returns: ReturnKind::NumberList,
+        shape: ShapeBehavior::Constructor,
+        effects: &[],
+        example: "polynomial_interpolate([0, 1, 2], [1, 3, 7])",
+        doc: "Ascending monomial coefficients (exactly one per sample point) of the unique interpolating polynomial; entry i multiplies x^i and trailing zeros are kept.",
+    },
+    NativeSignature {
+        module: NativeModule::Equation,
+        name: "prove_bezout",
+        kind: MemberKind::Function,
+        availability: Availability::EquationOnly,
+        family: "formal",
+        arity: Arity { min: 2, max: Some(2) },
+        params: &[("left", ArgDomain::Int), ("right", ArgDomain::Int)],
+        keywords: KeywordPolicy::Rejected,
+        domain: "exact integers of at most 4,096 bits; producer and independent checker each allow at most 10,000 Euclidean steps",
+        returns: ReturnKind::Proof,
+        shape: ShapeBehavior::Constructor,
+        effects: &[],
+        example: "prove_bezout(-240, 46)",
+        doc: "Produce and independently replay an exact ZZ certificate that left*x + right*y equals the canonical nonnegative gcd. Results expose typed certificate_data and a domain-separated SHA-256 proof_ref while retaining legacy certificate text and legacy_proof_ref for migration; unsupported bounds return Unknown.",
+    },
+    NativeSignature {
+        module: NativeModule::Equation,
+        name: "verify_bezout",
+        kind: MemberKind::Function,
+        availability: Availability::EquationOnly,
+        family: "formal",
+        arity: Arity { min: 5, max: Some(5) },
+        params: &[
+            ("left", ArgDomain::Int),
+            ("right", ArgDomain::Int),
+            ("gcd", ArgDomain::Int),
+            ("left_coefficient", ArgDomain::Int),
+            ("right_coefficient", ArgDomain::Int),
+        ],
+        keywords: KeywordPolicy::Rejected,
+        domain: "caller-supplied v1/ZZ Bézout fields, each at most 4,096 bits; independent checker allows at most 10,000 Euclidean steps",
+        returns: ReturnKind::Proof,
+        shape: ShapeBehavior::Constructor,
+        effects: &[],
+        example: "verify_bezout(-240, 46, 2, 9, 47)",
+        doc: "Independently replay caller-supplied certificate fields; corruption and resource bounds return Unknown and can never forge an accepted proof.",
+    },
+    equation_stat("expectation", 1, "expectation([1.0, 2.0, 3.0])", "Empirical expectation, identical to the bounded population mean."),
+    equation_stat("E", 1, "E([1.0, 2.0, 3.0])", "Alias of expectation."),
+    equation_stat("mean", 1, "mean([1.0, 2.0, 3.0])", "Population mean using scaled compensated accumulation."),
+    equation_stat("variance", 1, "variance([1.0, 2.0, 3.0])", "Population variance with ddof=0 using a two-pass scaled centered moment."),
+    equation_stat("Var", 1, "Var([1.0, 2.0, 3.0])", "Alias of population variance."),
+    equation_stat("std", 1, "std([1.0, 2.0, 3.0])", "Population standard deviation with ddof=0."),
+    equation_stat("covariance", 2, "covariance([1.0, 2.0], [2.0, 4.0])", "Population covariance with ddof=0 over equal-length samples."),
+    equation_stat("Cov", 2, "Cov([1.0, 2.0], [2.0, 4.0])", "Alias of population covariance."),
+    equation_stat("correlation", 2, "correlation([1.0, 2.0], [2.0, 4.0])", "Pearson population correlation; zero-variance samples fail typed."),
+    equation_stat("Corr", 2, "Corr([1.0, 2.0], [2.0, 4.0])", "Alias of Pearson population correlation."),
+    equation_stat("entropy", 1, "entropy([0.25, 0.75])", "Shannon entropy in nats over a strict probability simplex."),
+    equation_stat("H", 1, "H([0.25, 0.75])", "Alias of Shannon entropy in nats."),
+    equation_stat("cross_entropy", 2, "cross_entropy([0.25, 0.75], [0.5, 0.5])", "Cross entropy in nats under a strict finite-result simplex contract."),
+    equation_stat("kl_divergence", 2, "kl_divergence([0.25, 0.75], [0.5, 0.5])", "Kullback-Leibler divergence in nats under a strict finite-result simplex contract."),
+    equation_stat("D_KL", 2, "D_KL([0.25, 0.75], [0.5, 0.5])", "Alias of Kullback-Leibler divergence in nats."),
+    equation_stat("js_divergence", 2, "js_divergence([0.25, 0.75], [0.5, 0.5])", "Symmetric Jensen-Shannon divergence in nats."),
+    equation_stat("JS", 2, "JS([0.25, 0.75], [0.5, 0.5])", "Alias of Jensen-Shannon divergence in nats."),
+    equation_convolution("convolution"),
+    equation_convolution("convolve"),
+    equation_cross_correlation("cross_correlation"),
+    equation_cross_correlation("correlate"),
+    equation_normal("normal_pdf", "normal_pdf(1.0, 0.0, 1.0)", "Normal probability density; finite tail underflow returns canonical +0.0."),
+    equation_normal("normal_logpdf", "normal_logpdf(1.0, 0.0, 1.0)", "Normal log-density computed directly without taking the logarithm of an underflowed density."),
+    equation_normal("normal_cdf", "normal_cdf(1.0, 0.0, 1.0)", "Normal cumulative distribution with stable finite-tail evaluation and closed [0, 1] saturation."),
+    equation_normal("normal_sf", "normal_sf(1.0, 0.0, 1.0)", "Normal survival function evaluated directly rather than as 1 - cdf, preserving upper-tail precision."),
+    equation_normal("normal_logcdf", "normal_logcdf(1.0, 0.0, 1.0)", "Normal log-CDF evaluated directly with stable lower-tail precision."),
+    equation_normal("normal_logsf", "normal_logsf(1.0, 0.0, 1.0)", "Normal log-survival evaluated directly with stable upper-tail precision."),
+    equation_normal_inverse("normal_ppf", NORMAL_PPF_PARAMS, "finite real p, loc, and scale with 0 < p < 1 and scale > 0; scalar only; unrepresentable results fail typed", "normal_ppf(0.975, 0.0, 1.0)", "Normal quantile for a strict interior probability, with location and scale transformation."),
+    equation_normal_inverse("normal_logppf", NORMAL_LOGPPF_PARAMS, "finite real log_p, loc, and scale with log_p < 0 and scale > 0; scalar only; unrepresentable results fail typed", "normal_logppf(-800.0, 0.0, 1.0)", "Normal quantile from a strict negative log-probability, preserving underflowed and near-one probabilities."),
+    NativeSignature {
+        module: NativeModule::Equation,
+        name: "ode_rk45",
+        kind: MemberKind::Function,
+        availability: Availability::EquationOnly,
+        family: "numerics",
+        arity: Arity { min: 7, max: Some(7) },
+        params: &[
+            ("rhs", ArgDomain::Callable),
+            ("t0", ArgDomain::Number),
+            ("y0", ArgDomain::NumericIterable),
+            ("t1", ArgDomain::Number),
+            ("rtol", ArgDomain::Number),
+            ("atol", ArgDomain::Number),
+            ("max_steps", ArgDomain::Int),
+        ],
+        keywords: KeywordPolicy::Rejected,
+        domain: "finite dense real state of dimension 1..=256, finite rtol > 0, atol >= 0, and max_steps in 1..=1,000,000; explicit non-stiff systems only",
+        returns: ReturnKind::OdeSolution,
+        shape: ShapeBehavior::TimeEvolution,
+        effects: &[],
+        example: "ode_rk45(ode_rhs, 0.0, [1.0], 1.0, 1e-9, 1e-12, 10000)",
+        doc: "Dormand-Prince 5(4) integration returning (Approx(final_state), accepted_steps, rejected_steps); stiffness, events, dense output, DAE, and PDE are unsupported.",
+    },
+    NativeSignature {
+        module: NativeModule::Equation,
+        name: "linear_program",
+        kind: MemberKind::Function,
+        availability: Availability::EquationOnly,
+        family: "optimization",
+        arity: Arity { min: 3, max: Some(4) },
+        params: &[
+            ("objective", ArgDomain::NumericIterable),
+            ("coefficients", ArgDomain::Any),
+            ("rhs", ArgDomain::NumericIterable),
+            ("max_iterations", ArgDomain::Int),
+        ],
+        keywords: KeywordPolicy::Rejected,
+        domain: "finite dense real standard form max c·x subject to A x <= b and x >= 0; 1..=64 variables, 1..=128 constraints, bounded tableau and 1..=100,000 iterations",
+        returns: ReturnKind::LinearProgram,
+        shape: ShapeBehavior::Optimization,
+        effects: &[],
+        example: "linear_program([3.0, 2.0], [[1.0, 1.0], [1.0, 0.0], [0.0, 1.0]], [4.0, 2.0, 3.0])",
+        doc: "Deterministic two-phase dense-real simplex with Bland pivots; returns Optimal, Infeasible, Unbounded, IterationLimit, or NumericalFailure plus optional incumbent and primal residual.",
+    },
+    NativeSignature {
+        module: NativeModule::Equation,
+        name: "lp",
+        kind: MemberKind::Function,
+        availability: Availability::EquationOnly,
+        family: "optimization",
+        arity: Arity { min: 3, max: Some(4) },
+        params: &[
+            ("objective", ArgDomain::NumericIterable),
+            ("coefficients", ArgDomain::Any),
+            ("rhs", ArgDomain::NumericIterable),
+            ("max_iterations", ArgDomain::Int),
+        ],
+        keywords: KeywordPolicy::Rejected,
+        domain: "alias of linear_program over the same bounded finite dense-real standard form",
+        returns: ReturnKind::LinearProgram,
+        shape: ShapeBehavior::Optimization,
+        effects: &[],
+        example: "lp([1.0], [[1.0]], [2.0])",
+        doc: "Alias of linear_program with identical status, residual, bounds, and deterministic two-phase simplex semantics.",
+    },
+    // ---- equation-block dense linear algebra (never `math.<name>`) ----
+    NativeSignature {
+        module: NativeModule::Equation,
+        name: "det",
+        kind: MemberKind::Function,
+        availability: Availability::EquationOnly,
+        family: "linalg",
+        arity: Arity { min: 1, max: Some(1) },
+        params: &[("matrix", ArgDomain::DenseRealMatrix)],
+        keywords: KeywordPolicy::Rejected,
+        domain: "finite non-empty square dense real matrix within the bounded LU work profile",
+        returns: ReturnKind::Float,
+        shape: ShapeBehavior::Reduction,
+        effects: &[],
+        example: "det([[1.0, 2.0], [3.0, 4.0]])",
+        doc: "Determinant via checked partial-pivot LU; singular matrices return 0.0.",
+    },
+    NativeSignature {
+        module: NativeModule::Equation,
+        name: "solve",
+        kind: MemberKind::Function,
+        availability: Availability::EquationOnly,
+        family: "linalg",
+        arity: Arity { min: 2, max: Some(2) },
+        params: &[("matrix", ArgDomain::DenseMatrix), ("rhs", ArgDomain::Any)],
+        keywords: KeywordPolicy::Rejected,
+        domain: "finite non-singular square dense real or complex matrix and equal-length vector; complex operands use the checked complex LU with the shared residual gate",
+        returns: ReturnKind::ComplexAwareVector,
+        shape: ShapeBehavior::Contraction,
+        effects: &[],
+        example: "solve([[2.0, 0.0], [0.0, 4.0]], [2.0, 8.0])",
+        doc: "Solve A x = b with checked LU, conditioning, and residual validation; any complex operand promotes the real side exactly and returns a complex vector.",
+    },
+    NativeSignature {
+        module: NativeModule::Equation,
+        name: "inv",
+        kind: MemberKind::Function,
+        availability: Availability::EquationOnly,
+        family: "linalg",
+        arity: Arity { min: 1, max: Some(1) },
+        params: &[("matrix", ArgDomain::DenseRealMatrix)],
+        keywords: KeywordPolicy::Rejected,
+        domain: "finite non-singular square dense real matrix within the bounded LU work profile",
+        returns: ReturnKind::Matrix,
+        shape: ShapeBehavior::Decomposition,
+        effects: &[],
+        example: "inv([[4.0, 7.0], [2.0, 6.0]])",
+        doc: "Checked dense matrix inverse with condition and residual validation.",
+    },
+    NativeSignature {
+        module: NativeModule::Equation,
+        name: "qr",
+        kind: MemberKind::Function,
+        availability: Availability::EquationOnly,
+        family: "linalg",
+        arity: Arity { min: 1, max: Some(1) },
+        params: &[("matrix", ArgDomain::DenseRealMatrix)],
+        keywords: KeywordPolicy::Rejected,
+        domain: "finite non-empty dense real matrix within the bounded Householder work profile",
+        returns: ReturnKind::MatrixPair,
+        shape: ShapeBehavior::Decomposition,
+        effects: &[],
+        example: "qr([[1.0, 0.0], [0.0, 2.0]])",
+        doc: "Checked Householder QR decomposition returning (Q, R).",
+    },
+    NativeSignature {
+        module: NativeModule::Equation,
+        name: "svd",
+        kind: MemberKind::Function,
+        availability: Availability::EquationOnly,
+        family: "linalg",
+        arity: Arity { min: 1, max: Some(1) },
+        params: &[("matrix", ArgDomain::DenseRealMatrix)],
+        keywords: KeywordPolicy::Rejected,
+        domain: "finite nonempty rank-2 dense real matrix; reduced outputs and bounded scale-normalized one-sided Jacobi work",
+        returns: ReturnKind::SvdTriple,
+        shape: ShapeBehavior::Decomposition,
+        effects: &[],
+        example: "svd([[3.0, 0.0], [0.0, 2.0]])",
+        doc: "Reduced singular-value decomposition returning (U, descending singular values, Vt) with reconstruction and orthogonality checks.",
+    },
+    equation_pseudoinverse("pseudoinverse"),
+    equation_pseudoinverse("pinv"),
+    equation_least_squares("least_squares"),
+    equation_least_squares("lstsq"),
+    equation_condition_number("condition_number"),
+    equation_condition_number("cond"),
+    NativeSignature {
+        module: NativeModule::Equation,
+        name: "rank",
+        kind: MemberKind::Function,
+        availability: Availability::EquationOnly,
+        family: "linalg",
+        arity: Arity { min: 1, max: Some(1) },
+        params: &[("matrix", ArgDomain::DenseRealMatrix)],
+        keywords: KeywordPolicy::Rejected,
+        domain: "same finite nonempty reduced-SVD domain; threshold s_max * max(rows, cols) * f64::EPSILON",
+        returns: ReturnKind::ExactInt,
+        shape: ShapeBehavior::Reduction,
+        effects: &[],
+        example: "rank([[1e-12]])",
+        doc: "Scale-relative numerical matrix rank using the same singular values as svd.",
+    },
+    NativeSignature {
+        module: NativeModule::Equation,
+        name: "eigh",
+        kind: MemberKind::Function,
+        availability: Availability::EquationOnly,
+        family: "linalg",
+        arity: Arity { min: 1, max: Some(1) },
+        params: &[("matrix", ArgDomain::DenseRealMatrix)],
+        keywords: KeywordPolicy::Rejected,
+        domain: "finite symmetric non-empty square dense real matrix within the bounded Jacobi profile",
+        returns: ReturnKind::SymmetricEigenPair,
+        shape: ShapeBehavior::Decomposition,
+        effects: &[],
+        example: "eigh([[2.0, 1.0], [1.0, 2.0]])",
+        doc: "Symmetric eigendecomposition with ascending eigenvalues and normalized eigenvectors.",
+    },
+    // ---- equation-block dense complex products (never `math.<name>`) ----
+    NativeSignature {
+        module: NativeModule::Equation,
+        name: "matmul",
+        kind: MemberKind::Function,
+        availability: Availability::EquationOnly,
+        family: "linalg",
+        arity: Arity { min: 2, max: Some(2) },
+        params: &[("a", ArgDomain::DenseMatrix), ("b", ArgDomain::DenseMatrix)],
+        keywords: KeywordPolicy::Rejected,
+        domain: "finite nonempty rank-2 dense real or complex matrices with agreeing inner dimensions; mixed operands promote the real side exactly; checked finite accumulation under exact element/work ceilings",
+        returns: ReturnKind::ComplexAwareMatrix,
+        shape: ShapeBehavior::Contraction,
+        effects: &[],
+        example: "matmul([[1.0, 2.0], [3.0, 4.0]], [[1.0, 0.0], [0.0, 1.0]])",
+        doc: "Strict matrix-matrix product over dense real or complex operands; the result dtype follows the operands.",
+    },
+    NativeSignature {
+        module: NativeModule::Equation,
+        name: "matvec",
+        kind: MemberKind::Function,
+        availability: Availability::EquationOnly,
+        family: "linalg",
+        arity: Arity { min: 2, max: Some(2) },
+        params: &[("a", ArgDomain::DenseMatrix), ("x", ArgDomain::Any)],
+        keywords: KeywordPolicy::Rejected,
+        domain: "finite nonempty rank-2 dense real or complex matrix and length-matching rank-1 vector; mixed operands promote the real side exactly; checked finite accumulation under exact work ceilings",
+        returns: ReturnKind::ComplexAwareVector,
+        shape: ShapeBehavior::Contraction,
+        effects: &[],
+        example: "matvec([[1.0, 0.0], [0.0, 2.0]], [3.0, 4.0])",
+        doc: "Strict matrix-vector product over dense real or complex operands; the result dtype follows the operands.",
+    },
+    // ---- equation-block sparse linear algebra (never `math.<name>`) ----
+    NativeSignature {
+        module: NativeModule::Equation,
+        name: "sparse",
+        kind: MemberKind::Function,
+        availability: Availability::EquationOnly,
+        family: "sparse_linalg",
+        arity: Arity { min: 5, max: Some(5) },
+        params: &[
+            ("rows", ArgDomain::Int),
+            ("cols", ArgDomain::Int),
+            ("row_indices", ArgDomain::ExactIntIterable),
+            ("col_indices", ArgDomain::ExactIntIterable),
+            ("values", ArgDomain::NumericIterable),
+        ],
+        keywords: KeywordPolicy::Rejected,
+        domain: "COO triplets over a nonempty shape: in-bounds indices, finite f64 values, no duplicate coordinates, and exact shape/nnz ceilings; canonicalized to sorted CSR",
+        returns: ReturnKind::SparseMatrixRecord,
+        shape: ShapeBehavior::Constructor,
+        effects: &[],
+        example: "sparse(2, 2, [0, 1], [0, 1], [1.0, 2.0])",
+        doc: "Validated CSR construction from COO triplets; duplicates are a typed ShapeError, never silently summed. Exits equations as a tagged inspectable record.",
+    },
+    NativeSignature {
+        module: NativeModule::Equation,
+        name: "sparse.matmul",
+        kind: MemberKind::Function,
+        availability: Availability::EquationOnly,
+        family: "sparse_linalg",
+        arity: Arity { min: 2, max: Some(2) },
+        params: &[
+            ("matrix", ArgDomain::SparseMatrix),
+            ("operand", ArgDomain::Any),
+        ],
+        keywords: KeywordPolicy::Rejected,
+        domain: "CSR matrix times a dense real vector or matrix under preflighted nnz-work and result-size ceilings; sparse or complex right operands are typed refusals",
+        returns: ReturnKind::VectorOrMatrix,
+        shape: ShapeBehavior::Contraction,
+        effects: &[],
+        example: "sparse.matmul(sparse(2, 2, [0, 1], [0, 1], [1.0, 2.0]), [3.0, 4.0])",
+        doc: "Sparse-dense product with checked finite accumulation: a vector operand yields a vector, a dense matrix operand a dense matrix.",
+    },
+    NativeSignature {
+        module: NativeModule::Equation,
+        name: "sparse.solve",
+        kind: MemberKind::Function,
+        availability: Availability::EquationOnly,
+        family: "sparse_linalg",
+        arity: Arity { min: 2, max: Some(2) },
+        params: &[("matrix", ArgDomain::SparseMatrix), ("rhs", ArgDomain::Any)],
+        keywords: KeywordPolicy::Rejected,
+        domain: "square CSR system solved by documented bounded densification (rows*cols <= 16384) through the checked dense LU with its conditioning and residual gates; larger systems are a typed ResourceLimit",
+        returns: ReturnKind::Vector,
+        shape: ShapeBehavior::Contraction,
+        effects: &[],
+        example: "sparse.solve(sparse(2, 2, [0, 1], [0, 1], [2.0, 4.0]), [2.0, 8.0])",
+        doc: "Solve sparse A x = b via an explicitly bounded densification ceiling; never a silent dense fallback beyond it.",
+    },
     // ---- equation-block differential operators (never `math.<name>`) ----
+    NativeSignature {
+        module: NativeModule::Equation,
+        name: "jvp",
+        kind: MemberKind::Function,
+        availability: Availability::EquationOnly,
+        family: "equation",
+        arity: Arity { min: 2, max: Some(2) },
+        params: &[
+            ("target", ArgDomain::Any),
+            ("tangent", ArgDomain::NumericIterable),
+        ],
+        keywords: KeywordPolicy::Rejected,
+        domain: "scalar or flat vector target over >=1 sorted free real scalar variable; one-dimensional finite real tangent of exactly matching length (bounded forward work)",
+        returns: ReturnKind::ScalarOrVector,
+        shape: ShapeBehavior::Differential,
+        effects: &[],
+        example: "jvp([x^2, x * y], [1.0, -0.5])",
+        doc: "Forward-mode Jacobian-vector product without materializing the Jacobian; variables are ordered lexicographically.",
+    },
     NativeSignature {
         module: NativeModule::Equation,
         name: "jacobian",
@@ -901,6 +2332,233 @@ pub const NATIVE_SIGNATURES: &[NativeSignature] = &[
     },
 ];
 
+const fn equation_stat(
+    name: &'static str,
+    arity: usize,
+    example: &'static str,
+    doc: &'static str,
+) -> NativeSignature {
+    NativeSignature {
+        module: NativeModule::Equation,
+        name,
+        kind: MemberKind::Function,
+        availability: Availability::EquationOnly,
+        family: "statistics",
+        arity: Arity {
+            min: arity,
+            max: Some(arity),
+        },
+        params: if arity == 1 {
+            &[("values", ArgDomain::NumericIterable)]
+        } else {
+            &[
+                ("left", ArgDomain::NumericIterable),
+                ("right", ArgDomain::NumericIterable),
+            ]
+        },
+        keywords: KeywordPolicy::Rejected,
+        domain: "1..=1,000,000 finite real values in flat lists, tuples, or rank-1 vectors; population statistics use ddof=0; information statistics require strict simplexes and return nats",
+        returns: ReturnKind::Float,
+        shape: ShapeBehavior::Reduction,
+        effects: &[],
+        example,
+        doc,
+    }
+}
+
+const fn equation_pseudoinverse(name: &'static str) -> NativeSignature {
+    NativeSignature {
+        module: NativeModule::Equation,
+        name,
+        kind: MemberKind::Function,
+        availability: Availability::EquationOnly,
+        family: "linalg",
+        arity: Arity { min: 1, max: Some(1) },
+        params: &[("matrix", ArgDomain::DenseRealMatrix)],
+        keywords: KeywordPolicy::Rejected,
+        domain: "finite nonempty rank-2 dense real matrix; SVD cutoff s_max * max(rows, cols) * f64::EPSILON; output shape cols x rows; bounded derived work",
+        returns: ReturnKind::Matrix,
+        shape: ShapeBehavior::Decomposition,
+        effects: &[],
+        example: "pinv([[1.0, 0.0], [0.0, 2.0]])",
+        doc: "Moore-Penrose pseudoinverse derived from the checked reduced SVD with the public rank cutoff.",
+    }
+}
+
+const fn equation_least_squares(name: &'static str) -> NativeSignature {
+    NativeSignature {
+        module: NativeModule::Equation,
+        name,
+        kind: MemberKind::Function,
+        availability: Availability::EquationOnly,
+        family: "linalg",
+        arity: Arity { min: 2, max: Some(2) },
+        params: &[("matrix", ArgDomain::DenseRealMatrix), ("rhs", ArgDomain::NumericIterable)],
+        keywords: KeywordPolicy::Rejected,
+        domain: "finite nonempty rank-2 dense real matrix and finite right-hand side of length rows; same SVD cutoff as rank/pinv; bounded derived work",
+        returns: ReturnKind::LeastSquares,
+        shape: ShapeBehavior::Decomposition,
+        effects: &[],
+        example: "lstsq([[1.0], [1.0]], [1.0, 2.0])",
+        doc: "Minimum-norm SVD least-squares result as (solution, residual norm, numerical rank, singular values), with a normal-equation self-check.",
+    }
+}
+
+const fn equation_condition_number(name: &'static str) -> NativeSignature {
+    NativeSignature {
+        module: NativeModule::Equation,
+        name,
+        kind: MemberKind::Function,
+        availability: Availability::EquationOnly,
+        family: "linalg",
+        arity: Arity { min: 1, max: Some(1) },
+        params: &[("matrix", ArgDomain::DenseRealMatrix)],
+        keywords: KeywordPolicy::Rejected,
+        domain: "finite nonempty rank-2 dense real matrix; spectral 2-norm condition using the public SVD cutoff; numerically rank-deficient matrices return infinity",
+        returns: ReturnKind::Float,
+        shape: ShapeBehavior::Reduction,
+        effects: &[],
+        example: "cond([[1.0, 0.0], [0.0, 2.0]])",
+        doc: "Spectral condition number from checked singular values; infinity explicitly represents numerical rank deficiency.",
+    }
+}
+
+const fn equation_rounding(
+    name: &'static str,
+    example: &'static str,
+    doc: &'static str,
+) -> NativeSignature {
+    NativeSignature {
+        module: NativeModule::Equation,
+        name,
+        kind: MemberKind::Function,
+        availability: Availability::EquationOnly,
+        family: "rounding",
+        arity: Arity {
+            min: 1,
+            max: Some(1),
+        },
+        params: &[("value", ArgDomain::Roundable)],
+        keywords: KeywordPolicy::Rejected,
+        domain: "finite exact/float scalars, symbolic expressions, same-evaluation Approx evidence, recursively numeric list/tuple, rank-1/rank-2 dense-real Tensor, or Embedding coerced to rank-1 Tensor; at most 1,000,000 visited values and nesting depth 128; rank-0/higher-rank tensors, non-finite lanes, and non-numeric containers fail typed",
+        returns: ReturnKind::Rounded,
+        shape: ShapeBehavior::Elementwise,
+        effects: &[],
+        example,
+        doc,
+    }
+}
+
+const fn equation_convolution(name: &'static str) -> NativeSignature {
+    NativeSignature {
+        module: NativeModule::Equation,
+        name,
+        kind: MemberKind::Function,
+        availability: Availability::EquationOnly,
+        family: "transforms",
+        arity: Arity { min: 2, max: Some(2) },
+        params: &[
+            ("left", ArgDomain::NumericIterable),
+            ("right", ArgDomain::NumericIterable),
+        ],
+        keywords: KeywordPolicy::Rejected,
+        domain: "two non-empty finite real lists, tuples, or rank-1 vectors whose full output has at most 1,000,000 elements and direct work at most 10,000,000 multiply-adds",
+        returns: ReturnKind::Vector,
+        shape: ShapeBehavior::Contraction,
+        effects: &[],
+        example: "convolve([1.0, 2.0], [3.0, 4.0])",
+        doc: "Deterministic rank-1 full linear convolution with compensated accumulation and typed resource/nonfinite failures.",
+    }
+}
+
+const fn equation_cross_correlation(name: &'static str) -> NativeSignature {
+    NativeSignature {
+        module: NativeModule::Equation,
+        name,
+        kind: MemberKind::Function,
+        availability: Availability::EquationOnly,
+        family: "transforms",
+        arity: Arity { min: 2, max: Some(2) },
+        params: &[
+            ("left", ArgDomain::NumericIterable),
+            ("right", ArgDomain::NumericIterable),
+        ],
+        keywords: KeywordPolicy::Rejected,
+        domain: "two non-empty finite real lists, tuples, or rank-1 vectors whose full lag output has at most 1,000,000 elements and direct work at most 10,000,000 multiply-adds",
+        returns: ReturnKind::Vector,
+        shape: ShapeBehavior::Contraction,
+        effects: &[],
+        example: "correlate([1.0, 2.0, 3.0], [4.0, 5.0])",
+        doc: "Deterministic rank-1 full cross-correlation in ascending lag order with compensated accumulation and typed resource/nonfinite failures.",
+    }
+}
+
+const fn equation_normal(
+    name: &'static str,
+    example: &'static str,
+    doc: &'static str,
+) -> NativeSignature {
+    NativeSignature {
+        module: NativeModule::Equation,
+        name,
+        kind: MemberKind::Function,
+        availability: Availability::EquationOnly,
+        family: "distributions",
+        arity: Arity { min: 3, max: Some(3) },
+        params: &[
+            ("x", ArgDomain::Number),
+            ("loc", ArgDomain::Number),
+            ("scale", ArgDomain::Number),
+        ],
+        keywords: KeywordPolicy::Rejected,
+        domain: "finite real x and loc with finite scale > 0; scalar only; pdf may underflow to +0.0, cdf/sf may saturate within [0, 1], and unrepresentable results fail typed",
+        returns: ReturnKind::Float,
+        shape: ShapeBehavior::ScalarOnly,
+        effects: &[],
+        example,
+        doc,
+    }
+}
+
+const NORMAL_PPF_PARAMS: &[(&str, ArgDomain)] = &[
+    ("p", ArgDomain::Number),
+    ("loc", ArgDomain::Number),
+    ("scale", ArgDomain::Number),
+];
+const NORMAL_LOGPPF_PARAMS: &[(&str, ArgDomain)] = &[
+    ("log_p", ArgDomain::Number),
+    ("loc", ArgDomain::Number),
+    ("scale", ArgDomain::Number),
+];
+
+const fn equation_normal_inverse(
+    name: &'static str,
+    params: &'static [(&'static str, ArgDomain)],
+    domain: &'static str,
+    example: &'static str,
+    doc: &'static str,
+) -> NativeSignature {
+    NativeSignature {
+        module: NativeModule::Equation,
+        name,
+        kind: MemberKind::Function,
+        availability: Availability::EquationOnly,
+        family: "distributions",
+        arity: Arity {
+            min: 3,
+            max: Some(3),
+        },
+        params,
+        keywords: KeywordPolicy::Rejected,
+        domain,
+        returns: ReturnKind::Float,
+        shape: ShapeBehavior::ScalarOnly,
+        effects: &[],
+        example,
+        doc,
+    }
+}
+
 /// Row constructor for the unary elementwise family.
 const fn unary(
     name: &'static str,
@@ -914,7 +2572,10 @@ const fn unary(
         kind: MemberKind::Function,
         availability: Availability::Runtime,
         family: "unary",
-        arity: Arity { min: 1, max: Some(1) },
+        arity: Arity {
+            min: 1,
+            max: Some(1),
+        },
         params: NUMBER_OR_TENSOR_X,
         keywords: KeywordPolicy::Rejected,
         domain,
@@ -940,7 +2601,10 @@ const fn binary(
         kind: MemberKind::Function,
         availability: Availability::Runtime,
         family: "binary",
-        arity: Arity { min: 2, max: Some(2) },
+        arity: Arity {
+            min: 2,
+            max: Some(2),
+        },
         params,
         keywords: KeywordPolicy::Rejected,
         domain,
@@ -960,7 +2624,10 @@ const fn rounding(name: &'static str, example: &'static str, doc: &'static str) 
         kind: MemberKind::Function,
         availability: Availability::Runtime,
         family: "rounding",
-        arity: Arity { min: 1, max: Some(1) },
+        arity: Arity {
+            min: 1,
+            max: Some(1),
+        },
         params: NUMBER_OR_TENSOR_X,
         keywords: KeywordPolicy::Rejected,
         domain: "finite scalar (exact for int/rational; i64-checked result) or tensor (stays f64)",
@@ -1010,7 +2677,10 @@ const fn constant(name: &'static str, example: &'static str, doc: &'static str) 
         kind: MemberKind::Constant,
         availability: Availability::Runtime,
         family: "constant",
-        arity: Arity { min: 0, max: Some(0) },
+        arity: Arity {
+            min: 0,
+            max: Some(0),
+        },
         params: &[],
         keywords: KeywordPolicy::Rejected,
         domain: "attribute read; not callable",
@@ -1042,6 +2712,79 @@ const fn rational_ctor(name: &'static str, example: &'static str) -> NativeSigna
     }
 }
 
+const fn finite_builtin(
+    name: &'static str,
+    arity: Arity,
+    params: &'static [(&'static str, ArgDomain)],
+    returns: ReturnKind,
+    example: &'static str,
+    doc: &'static str,
+) -> NativeSignature {
+    NativeSignature {
+        module: NativeModule::Builtin,
+        name,
+        kind: MemberKind::Function,
+        availability: Availability::Runtime,
+        family: "sets_logic",
+        arity,
+        params,
+        keywords: KeywordPolicy::Rejected,
+        domain: "explicit immutable finite sets, at most 4096 output elements; no tensor coercion",
+        returns,
+        shape: ShapeBehavior::SetLogic,
+        effects: &[],
+        example,
+        doc,
+    }
+}
+
+const fn truth_builtin(
+    name: &'static str,
+    arity: Arity,
+    params: &'static [(&'static str, ArgDomain)],
+    example: &'static str,
+    doc: &'static str,
+) -> NativeSignature {
+    NativeSignature {
+        module: NativeModule::Builtin,
+        name,
+        kind: MemberKind::Function,
+        availability: Availability::Runtime,
+        family: "sets_logic",
+        arity,
+        params,
+        keywords: KeywordPolicy::Rejected,
+        domain:
+            "bool or explicit Truth; Unknown retains its reason and has no implicit bool conversion",
+        returns: ReturnKind::Truth,
+        shape: ShapeBehavior::SetLogic,
+        effects: &[],
+        example,
+        doc,
+    }
+}
+
+const fn finite_quantifier(
+    name: &'static str,
+    example: &'static str,
+    doc: &'static str,
+) -> NativeSignature {
+    finite_builtin(
+        name,
+        Arity {
+            min: 2,
+            max: Some(2),
+        },
+        &[
+            ("domain", ArgDomain::FiniteSet),
+            ("predicate", ArgDomain::Callable),
+        ],
+        ReturnKind::Truth,
+        example,
+        doc,
+    )
+}
+
 /// Every registered signature.
 pub fn all() -> &'static [NativeSignature] {
     NATIVE_SIGNATURES
@@ -1057,6 +2800,21 @@ pub fn members(module: NativeModule) -> impl Iterator<Item = &'static NativeSign
 /// The `math.` member with this name, if registered.
 pub fn math_member(name: &str) -> Option<&'static NativeSignature> {
     members(NativeModule::Math).find(|signature| signature.name == name)
+}
+
+/// The `lean.` adapter member with this name, if registered.
+pub fn lean_member(name: &str) -> Option<&'static NativeSignature> {
+    members(NativeModule::Lean).find(|signature| signature.name == name)
+}
+
+/// The `latex.` renderer member with this name, if registered.
+pub fn latex_member(name: &str) -> Option<&'static NativeSignature> {
+    members(NativeModule::Latex).find(|signature| signature.name == name)
+}
+
+/// The `python.` bridge member with this name, if registered.
+pub fn python_member(name: &str) -> Option<&'static NativeSignature> {
+    members(NativeModule::Python).find(|signature| signature.name == name)
 }
 
 /// The free-builtin member with this name, if registered.
@@ -1158,7 +2916,6 @@ pub fn is_free_builtin_name(name: &str) -> bool {
     crate::prelude::is_prelude_name(name)
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1239,9 +2996,400 @@ mod tests {
             "QQ(value, denominator?) -> rational"
         );
         assert_eq!(
+            builtin_member("modint").unwrap().signature(),
+            "modint(value, modulus) -> modint"
+        );
+        assert_eq!(
+            builtin_member("Modular").unwrap().signature(),
+            "Modular(value, modulus) -> modint"
+        );
+        assert_eq!(
             equation_member("jacobian").unwrap().signature(),
             "jacobian(target) -> Matrix"
         );
+        assert_eq!(
+            equation_member("jvp").unwrap().signature(),
+            "jvp(target, tangent) -> float | Vec"
+        );
+        assert_eq!(
+            equation_member("solve").unwrap().signature(),
+            "solve(matrix, rhs) -> Vec[float | complex]"
+        );
+        assert_eq!(
+            equation_member("qr").unwrap().signature(),
+            "qr(matrix) -> tuple[Matrix, Matrix]"
+        );
+        assert_eq!(
+            equation_member("eigh").unwrap().signature(),
+            "eigh(matrix) -> tuple[Vec, Matrix]"
+        );
+        assert_eq!(
+            equation_member("ode_rk45").unwrap().signature(),
+            "ode_rk45(rhs, t0, y0, t1, rtol, atol, max_steps) -> tuple[Approx[Vec], int, int]"
+        );
+        assert_eq!(
+            equation_member("linear_program").unwrap().signature(),
+            "linear_program(objective, coefficients, rhs, max_iterations?) -> LinearProgramResult"
+        );
+        assert_eq!(
+            equation_member("lp").unwrap().signature(),
+            "lp(objective, coefficients, rhs, max_iterations?) -> LinearProgramResult"
+        );
+        assert_eq!(
+            equation_member("crt").unwrap().signature(),
+            "crt(moduli, residues) -> tuple[int, int]"
+        );
+        assert_eq!(
+            equation_member("mod_inverse").unwrap().signature(),
+            "mod_inverse(value, modulus) -> int"
+        );
+        assert_eq!(
+            equation_member("totient").unwrap().signature(),
+            "totient(value) -> int"
+        );
+        assert_eq!(
+            equation_member("next_prime").unwrap().signature(),
+            "next_prime(value) -> int"
+        );
+        assert_eq!(
+            equation_member("prev_prime").unwrap().signature(),
+            "prev_prime(value) -> int"
+        );
+        assert_eq!(
+            equation_member("divisors").unwrap().signature(),
+            "divisors(value) -> list[int]"
+        );
+        assert_eq!(
+            equation_member("divisor_count").unwrap().signature(),
+            "divisor_count(value) -> int"
+        );
+        assert_eq!(
+            equation_member("mobius").unwrap().signature(),
+            "mobius(value) -> int"
+        );
+        assert_eq!(
+            equation_member("prime_nth").unwrap().signature(),
+            "prime_nth(index) -> int"
+        );
+        assert_eq!(
+            equation_member("prime").unwrap().signature(),
+            "prime(index) -> int"
+        );
+        assert_eq!(
+            equation_member("prime_count").unwrap().signature(),
+            "prime_count(value) -> int"
+        );
+        assert_eq!(
+            equation_member("primepi").unwrap().signature(),
+            "primepi(value) -> int"
+        );
+        assert_eq!(
+            equation_member("interpolate").unwrap().signature(),
+            "interpolate(xs, ys, x) -> int | rational | float"
+        );
+        assert_eq!(
+            equation_member("polynomial_interpolate")
+                .unwrap()
+                .signature(),
+            "polynomial_interpolate(xs, ys) -> list[int | rational | float]"
+        );
+        assert_eq!(
+            equation_member("prove_bezout").unwrap().signature(),
+            "prove_bezout(left, right) -> ProofResult"
+        );
+        assert_eq!(
+            equation_member("verify_bezout").unwrap().signature(),
+            "verify_bezout(left, right, gcd, left_coefficient, right_coefficient) -> ProofResult"
+        );
+        assert_eq!(
+            lean_member("check").unwrap().signature(),
+            "lean.check(source) -> LeanCheckResult"
+        );
+        assert_eq!(
+            lean_member("is_verified").unwrap().signature(),
+            "lean.is_verified(evidence) -> bool"
+        );
+        assert_eq!(
+            latex_member("render").unwrap().signature(),
+            "latex.render(source) -> str"
+        );
+        assert_eq!(
+            latex_member("of").unwrap().signature(),
+            "latex.of(value) -> str"
+        );
+    }
+
+    #[test]
+    fn equation_linalg_registry_is_complete() {
+        let names: std::collections::BTreeSet<_> = all()
+            .iter()
+            .filter(|signature| signature.family == "linalg")
+            .map(|signature| signature.name)
+            .collect();
+        assert_eq!(
+            names,
+            std::collections::BTreeSet::from([
+                "cond",
+                "condition_number",
+                "det",
+                "eigh",
+                "inv",
+                "least_squares",
+                "lstsq",
+                "matmul",
+                "matvec",
+                "pinv",
+                "pseudoinverse",
+                "qr",
+                "rank",
+                "solve",
+                "svd"
+            ])
+        );
+    }
+
+    #[test]
+    fn equation_sparse_linalg_registry_is_complete() {
+        let names: std::collections::BTreeSet<_> = all()
+            .iter()
+            .filter(|signature| signature.family == "sparse_linalg")
+            .map(|signature| signature.name)
+            .collect();
+        assert_eq!(
+            names,
+            std::collections::BTreeSet::from(["sparse", "sparse.matmul", "sparse.solve"])
+        );
+        assert_eq!(
+            equation_member("sparse").unwrap().signature(),
+            "sparse(rows, cols, row_indices, col_indices, values) -> SparseMatrix"
+        );
+        assert_eq!(
+            equation_member("sparse.matmul").unwrap().signature(),
+            "sparse.matmul(matrix, operand) -> Vec | Matrix"
+        );
+        assert_eq!(
+            equation_member("sparse.solve").unwrap().signature(),
+            "sparse.solve(matrix, rhs) -> Vec"
+        );
+        // The documented densification ceiling is part of the public row.
+        assert!(equation_member("sparse.solve")
+            .unwrap()
+            .domain
+            .contains("bounded densification (rows*cols <= 16384)"));
+    }
+
+    #[test]
+    fn equation_dense_complex_linalg_rows_document_complex_support() {
+        for name in ["matmul", "matvec", "solve"] {
+            let signature = equation_member(name).unwrap();
+            assert_eq!(signature.family, "linalg");
+            assert!(
+                signature.domain.contains("complex"),
+                "`{name}` domain must state its complex lane: {}",
+                signature.domain
+            );
+        }
+        assert_eq!(
+            equation_member("matmul").unwrap().signature(),
+            "matmul(a, b) -> Matrix[float | complex]"
+        );
+        assert_eq!(
+            equation_member("matvec").unwrap().signature(),
+            "matvec(a, x) -> Vec[float | complex]"
+        );
+        assert_eq!(
+            equation_member("solve").unwrap().signature(),
+            "solve(matrix, rhs) -> Vec[float | complex]"
+        );
+    }
+
+    #[test]
+    fn equation_optimization_registry_is_complete() {
+        let names: std::collections::BTreeSet<_> = all()
+            .iter()
+            .filter(|signature| signature.family == "optimization")
+            .map(|signature| signature.name)
+            .collect();
+        assert_eq!(
+            names,
+            std::collections::BTreeSet::from(["linear_program", "lp"])
+        );
+    }
+
+    #[test]
+    fn equation_number_theory_registry_is_complete() {
+        let names = all()
+            .iter()
+            .filter(|signature| signature.family == "number_theory")
+            .map(|signature| signature.name)
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(
+            names,
+            NUMBER_THEORY_EQUATION_NAMES.iter().copied().collect()
+        );
+        for name in ["crt", "chinese_remainder"] {
+            let signature = equation_member(name).unwrap();
+            assert_eq!(signature.param_domain(0), ArgDomain::ExactIntIterable);
+            assert_eq!(signature.param_domain(1), ArgDomain::ExactIntIterable);
+        }
+    }
+
+    #[test]
+    fn equation_interpolation_registry_is_complete() {
+        let names = all()
+            .iter()
+            .filter(|signature| signature.family == "interpolation")
+            .map(|signature| signature.name)
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(
+            names,
+            INTERPOLATION_EQUATION_NAMES.iter().copied().collect()
+        );
+        for name in INTERPOLATION_EQUATION_NAMES {
+            let signature = equation_member(name).unwrap();
+            assert_eq!(signature.param_domain(0), ArgDomain::NumericIterable);
+            assert_eq!(signature.param_domain(1), ArgDomain::NumericIterable);
+        }
+        assert_eq!(
+            equation_member("interpolate").unwrap().param_domain(2),
+            ArgDomain::Number
+        );
+    }
+
+    #[test]
+    fn equation_rounding_registry_is_complete() {
+        let names = all()
+            .iter()
+            .filter(|signature| {
+                signature.module == NativeModule::Equation && signature.family == "rounding"
+            })
+            .map(|signature| signature.name)
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(names, ROUNDING_EQUATION_NAMES.iter().copied().collect());
+        for name in names {
+            let signature = equation_member(name).unwrap();
+            assert_eq!(signature.param_domain(0), ArgDomain::Roundable);
+            assert_eq!(signature.returns, ReturnKind::Rounded);
+            assert_eq!(signature.shape, ShapeBehavior::Elementwise);
+            assert_eq!(
+                signature.signature(),
+                format!(
+                    "{name}(value) -> int | rational | float | list | tuple | Tensor | Sym | Approx"
+                )
+            );
+        }
+    }
+
+    #[test]
+    fn equation_statistics_registry_is_complete() {
+        let names = all()
+            .iter()
+            .filter(|signature| signature.family == "statistics")
+            .map(|signature| signature.name)
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(names, STATISTICS_EQUATION_NAMES.iter().copied().collect());
+        assert_eq!(
+            equation_member("js_divergence").unwrap().signature(),
+            "js_divergence(left, right) -> float"
+        );
+    }
+
+    #[test]
+    fn equation_convolution_registry_is_complete() {
+        let names = all()
+            .iter()
+            .filter(|signature| signature.family == "transforms")
+            .map(|signature| signature.name)
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(
+            names,
+            std::collections::BTreeSet::from([
+                "convolution",
+                "convolve",
+                "correlate",
+                "cross_correlation",
+            ])
+        );
+        assert_eq!(
+            equation_member("convolve").unwrap().signature(),
+            "convolve(left, right) -> Vec"
+        );
+        assert_eq!(
+            equation_member("cross_correlation").unwrap().signature(),
+            "cross_correlation(left, right) -> Vec"
+        );
+        assert_eq!(
+            equation_member("correlate").unwrap().signature(),
+            "correlate(left, right) -> Vec"
+        );
+    }
+
+    #[test]
+    fn equation_normal_distribution_registry_is_complete() {
+        let names = all()
+            .iter()
+            .filter(|signature| signature.family == "distributions")
+            .map(|signature| signature.name)
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(
+            names,
+            std::collections::BTreeSet::from([
+                "normal_cdf",
+                "normal_logcdf",
+                "normal_logpdf",
+                "normal_logppf",
+                "normal_logsf",
+                "normal_pdf",
+                "normal_ppf",
+                "normal_sf",
+            ])
+        );
+        for name in names {
+            let signature = equation_member(name).unwrap();
+            assert_eq!(
+                signature.arity,
+                Arity {
+                    min: 3,
+                    max: Some(3)
+                }
+            );
+            if matches!(name, "normal_ppf" | "normal_logppf") {
+                let (probability, domain) = if name == "normal_ppf" {
+                    (
+                        "p",
+                        "finite real p, loc, and scale with 0 < p < 1 and scale > 0; scalar only; unrepresentable results fail typed",
+                    )
+                } else {
+                    (
+                        "log_p",
+                        "finite real log_p, loc, and scale with log_p < 0 and scale > 0; scalar only; unrepresentable results fail typed",
+                    )
+                };
+                assert_eq!(
+                    signature.params,
+                    &[
+                        (probability, ArgDomain::Number),
+                        ("loc", ArgDomain::Number),
+                        ("scale", ArgDomain::Number),
+                    ]
+                );
+                assert_eq!(signature.domain, domain);
+            } else {
+                assert_eq!(
+                    signature.params,
+                    &[
+                        ("x", ArgDomain::Number),
+                        ("loc", ArgDomain::Number),
+                        ("scale", ArgDomain::Number),
+                    ]
+                );
+            }
+            assert_eq!(signature.keywords, KeywordPolicy::Rejected);
+            assert_eq!(signature.availability, Availability::EquationOnly);
+            assert_eq!(signature.returns, ReturnKind::Float);
+            assert_eq!(signature.shape, ShapeBehavior::ScalarOnly);
+            assert!(signature.effects.is_empty());
+        }
     }
 
     #[test]

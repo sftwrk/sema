@@ -1,4 +1,4 @@
-from trial_safety.domain import AdverseEvent, LabObservation, SafetyReport
+from trial_safety.domain import AdverseEvent, LabObservation, ReviewPacket, SafetyReport
 from trial_safety.intake import intake_reports
 from trial_safety.policies import TrialSafetyOps
 from trial_safety.review import prepare_board_packets
@@ -15,11 +15,21 @@ struct SafetyRunSummary:
     invariant events >= 0
     invariant packets >= 0
 
+def degraded_safety_summary(reports: int) -> SafetyRunSummary !{}:
+    require reports >= 0
+    return SafetyRunSummary(reports=reports, events=0, packets=0, degraded=true)
+
+def persist_safety_batch(events: list[AdverseEvent], packets: list[ReviewPacket]) -> None !{fs.write}:
+    fs.write("state/last-safety-batch.json", json.stringify({
+        "events": len(events),
+        "packets": len(packets),
+    }))
+
 @TrialSafetyOps
-def run_safety_batch(reports: list[SafetyReport], prior: list[AdverseEvent], labs: list[LabObservation]) -> SafetyRunSummary !{fs.read, fs.write, ffi.call, model.invoke, model.embed, code.patch}:
+def run_safety_batch(reports: list[SafetyReport], prior: list[AdverseEvent], labs: list[LabObservation]) -> SafetyRunSummary !{fs.read, fs.write, ffi.call, model.invoke, model.embed, code.patch, observe.record}:
     supervise safety_batch:
         restart limit=2, window="120s"
-        fallback last_review_queue_snapshot()
+        fallback degraded_safety_summary(len(reports))
         heal budget=1, window="24h", scope=patch:
             require passes(pre_patch_assure)
             require passes(new_obligations)
@@ -30,3 +40,16 @@ def run_safety_batch(reports: list[SafetyReport], prior: list[AdverseEvent], lab
         packets = prepare_board_packets(events, labs)
         persist_safety_batch(events, packets)
         return SafetyRunSummary(reports=len(reports), events=len(events), packets=len(packets), degraded=false)
+    return degraded_safety_summary(len(reports))
+
+test "safety summaries distinguish successful empty batches from degradation":
+    degraded = degraded_safety_summary(3)
+    ensure degraded.reports == 3
+    ensure degraded.events == 0
+    ensure degraded.packets == 0
+    ensure degraded.degraded
+    completed = run_safety_batch([], [], [])
+    ensure completed.reports == 0
+    ensure completed.events == 0
+    ensure completed.packets == 0
+    ensure not completed.degraded

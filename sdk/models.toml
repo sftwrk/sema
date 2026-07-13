@@ -1,8 +1,8 @@
-# The Sema default model bundle — small, balanced, laptop-runnable models that
-# give decent (not frontier) quality out of the box, in the hundreds-of-millions-
-# of-parameters band (Qwen3-0.6B reference point). `sema get-models` fetches
-# them; `sema.toml` [models] then points each capability here. Every one is
-# swappable (D48/D51) — this is a good default, not a lock-in.
+# Candidate small-model catalog, not a release lock. The immutable manifest at
+# packaging/models/manifest-v1.json currently installs only the TinyLlama text
+# pair. Every repository-ID backend below remains excluded until its complete
+# artifact set, license/serialization, runtime revision binding, offline load,
+# and platform evidence pass. Every capability remains swappable (D48/D51).
 
 [text]
 capability  = "generate"
@@ -33,11 +33,18 @@ params      = "~250M"
 backend     = "HF image-to-text pipeline via python bridge"
 size        = "~990 MB"
 
+[vqa]
+capability  = "vqa"
+model       = "Salesforce/blip-vqa-base"
+params      = "~250M"
+backend     = "HF visual-question-answering via python bridge"
+size        = "~1.5 GB"
+
 [ocr]
 capability  = "ocr"
 model       = "EasyOCR (CRAFT detector + CRNN recognizer)"
 params      = "~20M"
-backend     = "easyocr via python bridge (robust, self-contained)"
+backend     = "easyocr via python bridge (library-managed mutable download; development-only)"
 size        = "~100 MB"
 
 [tts]
@@ -46,7 +53,8 @@ model       = "microsoft/speecht5_tts"
 params      = "~140M"
 backend     = "HF text-to-speech pipeline via python bridge"
 size        = "~600 MB (with vocoder)"
+dependencies = ["microsoft/speecht5_hifigan", "Matthijs/cmu-arctic-xvectors"]
 
-# Python extras needed for the HF-backed capabilities (vision/ocr/stt/tts):
+# Python extras needed for development-only HF-backed capabilities:
 #   pip install "transformers[torch]" pillow soundfile datasets
-# The text + embed capabilities run natively on candle (no Python required).
+# The immutable installer currently qualifies only local-path text generation.

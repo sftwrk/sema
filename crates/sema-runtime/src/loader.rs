@@ -18,7 +18,7 @@ use sema_core::ast::*;
 use sema_core::parser;
 
 use crate::debug_snapshot::{PatchMode, SnapshotModule, SourceOrigin, SourceSnapshotRequest};
-use crate::engine::MockEngine;
+use crate::engine::DeterministicEngine;
 use crate::env::Env;
 use crate::errors::Flow;
 use crate::interp::*;
@@ -42,8 +42,22 @@ pub(crate) type PublishHook = Box<dyn FnOnce(&Path) -> Result<(), String>>;
 
 pub struct RunOutcome {
     pub project: String,
+    #[cfg(not(feature = "no-journal"))]
     pub journal_path: PathBuf,
     pub main_result: Value,
+}
+
+impl RunOutcome {
+    pub fn journal_path(&self) -> Option<&Path> {
+        #[cfg(not(feature = "no-journal"))]
+        {
+            Some(&self.journal_path)
+        }
+        #[cfg(feature = "no-journal")]
+        {
+            None
+        }
+    }
 }
 
 /// Load and run a project directory, executing `main()`.
@@ -77,16 +91,25 @@ impl Session {
         })
     }
 
+    /// `parent_observation` is the parent's typed observation identity for
+    /// this child — `(circuit_id, member node id)` — when the parent declared
+    /// the member node before spawning. It is threaded into the child's run
+    /// manifest and stamped on every observation event the child journals,
+    /// so consumers can join the two streams by identity alone.
     pub(crate) fn load_child(
         root: &Path,
         parent_run_id: &str,
         track_id: &str,
+        parent_observation: Option<(String, String)>,
     ) -> Result<Session, String> {
+        let context = match &parent_observation {
+            Some((circuit_id, node_id)) => {
+                RunContext::child_observed(parent_run_id, track_id, circuit_id, node_id)
+            }
+            None => RunContext::child(parent_run_id, track_id),
+        };
         Ok(Session {
-            interp: Interp::load_with_run_context(
-                root,
-                RunContext::child(parent_run_id, track_id),
-            )?,
+            interp: Interp::load_with_run_context(root, context)?,
             calls: 0,
             failed: false,
         })
@@ -315,7 +338,12 @@ pub(crate) fn run_loaded_project(mut interp: Interp) -> Result<RunOutcome, Strin
     interp.journal.finish("ok")?;
     Ok(RunOutcome {
         project: interp.pkg.clone(),
-        journal_path: interp.journal.path.clone(),
+        #[cfg(not(feature = "no-journal"))]
+        journal_path: interp
+            .journal
+            .path()
+            .expect("journal path is present when journaling is compiled in")
+            .to_path_buf(),
         main_result: result,
     })
 }
@@ -1082,10 +1110,7 @@ impl Interp {
 
     /// Load a project and invoke `hook` with the published run directory
     /// before any module top-level statement runs.
-    pub(crate) fn load_with_publish_hook(
-        root: &Path,
-        hook: PublishHook,
-    ) -> Result<Interp, String> {
+    pub(crate) fn load_with_publish_hook(root: &Path, hook: PublishHook) -> Result<Interp, String> {
         Self::load_with_options(root, RunContext::default(), None, Some(hook))
     }
 
@@ -1163,10 +1188,12 @@ impl Interp {
         let pkg = pkg.to_string();
         // Load project config + smart defaults (§5.38); missing file ⇒ defaults.
         let config = crate::config::Config::load(root)?;
+        let lean_selection = crate::lean::LeanKernelSelection::capture();
         // Zero capture work unless explicitly requested: no lineage vectors, no
         // clones, no hashing, no snapshot directory. `journal.level = "off"`
         // always wins because capture evidence lives inside the run store.
-        let capture_sources = config.journal_level != JournalLevel::Off
+        let capture_sources = crate::journal::JOURNAL_COMPILED_IN
+            && config.journal_level != JournalLevel::Off
             && match source_capture {
                 SourceCapture::Disabled => false,
                 SourceCapture::Configured => {
@@ -1233,10 +1260,13 @@ impl Interp {
             equations: Vec::new(),
             methods: BTreeMap::new(),
             journal,
-            engine: MockEngine::new(config.seed),
+            engine: DeterministicEngine::new(config.seed),
             config,
+            lean_selection,
+            lean_evidence: BTreeMap::new(),
             // Strict mode surfaces recoverable degradations as errors (§5.40).
             strict: std::env::var("SEMA_STRICT").ok().as_deref() == Some("1"),
+            suppress_program_output: false,
             policies: Vec::new(),
             effect_stack: Vec::new(),
             effect_scope_stack: Vec::new(),
@@ -1245,7 +1275,6 @@ impl Interp {
             template_sink: None,
             active_container: None,
             depth: 0,
-            permissive: true,
             meter_stack: Vec::new(),
             budget_stack: Vec::new(),
             memory: BTreeMap::new(),
@@ -1257,9 +1286,11 @@ impl Interp {
             mcp_sessions: Vec::new(),
             real: crate::realmodel::RealBackend::new(),
             py: None,
+            py_objects: BTreeMap::new(),
             bridge_loaded: std::collections::BTreeSet::new(),
             js: None,
             c_libs: BTreeMap::new(),
+            c_compilers: BTreeMap::new(),
             last_error: None,
             dbg: None,
             debug_bootstrap,
@@ -1276,6 +1307,7 @@ impl Interp {
             root_allow_fs_write: false,
             next_task_id: 1,
             circuit_stack: Vec::new(),
+            supervise_observations: Vec::new(),
             current_spawn_depth: 0,
             current_work_parent: None,
         };
@@ -1392,9 +1424,10 @@ impl Interp {
             let snapshot_entries = if capture_sources {
                 let mut entries = Vec::with_capacity(modules.len() + patch_overlays.len());
                 for (name, module) in &modules {
-                    let source = interp.sources.get(name).ok_or_else(|| {
-                        format!("module {name:?} lost its source before capture")
-                    })?;
+                    let source = interp
+                        .sources
+                        .get(name)
+                        .ok_or_else(|| format!("module {name:?} lost its source before capture"))?;
                     entries.push(SnapshotModule {
                         module_id: name,
                         source,
@@ -1430,13 +1463,17 @@ impl Interp {
                     });
             load_stage = "run_publication";
             interp.journal.publish(snapshot_request.as_ref())?;
+            load_stage = "journal_worker_start";
+            interp.journal.enable_async()?;
             drop(snapshot_request);
             drop(snapshot_entries);
             if let Some(hook) = publish_hook.take() {
                 load_stage = "post_publication_observer";
-                let run_dir = interp.journal.path.parent().ok_or_else(|| {
-                    "published run journal has no parent directory".to_string()
-                })?;
+                let run_dir = interp
+                    .journal
+                    .path()
+                    .and_then(Path::parent)
+                    .ok_or_else(|| "published run journal has no parent directory".to_string())?;
                 hook(run_dir)?;
             }
             // Pass 3: run module-level statements.
@@ -1540,6 +1577,12 @@ impl Interp {
                     );
                 }
                 DeclKind::Struct(s) => {
+                    if s.name == "LeanCheckResult" {
+                        return Err(
+                            "struct name 'LeanCheckResult' is reserved for authenticated Lean evidence"
+                                .into(),
+                        );
+                    }
                     self.structs.insert(
                         s.name.clone(),
                         StructInfo {
@@ -1615,13 +1658,26 @@ impl Interp {
                     });
                 }
                 DeclKind::Bridge(b) => {
-                    self.bridges.insert(
-                        b.name.clone(),
-                        BridgeInfo {
-                            decl: Rc::new((**b).clone()),
-                            module: module_name.to_string(),
-                        },
-                    );
+                    let source =
+                        crate::bridge_source::snapshot_bridge_decl(&self.root, module_name, b)?;
+                    let bridge_key = format!("{module_name}::{}", b.name);
+                    if self
+                        .bridges
+                        .insert(
+                            bridge_key,
+                            BridgeInfo {
+                                decl: Rc::new((**b).clone()),
+                                module: module_name.to_string(),
+                                source,
+                            },
+                        )
+                        .is_some()
+                    {
+                        return Err(format!(
+                            "DefinitionError: duplicate bridge {} in module {module_name}",
+                            b.name
+                        ));
+                    }
                     env.declare(
                         &b.name,
                         Value::Bridge(Rc::new(BridgeVal {
@@ -1912,8 +1968,9 @@ impl Interp {
 }
 
 /// Build a PolicyVal from a `policy` suite body: allow/forbid effect lists with
-/// `except`/`where` tails, flattened from both inline and block forms.
-fn parse_policy(s: &SuiteDecl) -> PolicyVal {
+/// `except`/`where` tails, flattened from both inline and block forms. Pure
+/// AST→value, so the static checker reuses it to verify `examples:` (§5.8).
+pub(crate) fn parse_policy(s: &SuiteDecl) -> PolicyVal {
     let mut allow = Vec::new();
     let mut forbid = Vec::new();
     let mut examples_allow = Vec::new();
@@ -2004,42 +2061,52 @@ fn is_effect_path(path: &str) -> bool {
 /// endpoint args) — the same verdict `check_effects`/`check_endpoint` enforce at
 /// runtime, reused to verify `examples:` at load time (§5.8).
 pub(crate) fn policy_admits(policy: &PolicyVal, pat: &EffectPat) -> bool {
-    // Capability-level: forbidden (no excepts) or outside a non-empty allow set.
-    let mut scoped_forbid = false;
+    let scope = pat.args.first().map(String::as_str);
     for f in &policy.forbid {
-        if f.path == pat.path {
-            if f.excepts.is_empty() {
-                return false;
-            }
-            scoped_forbid = true;
+        if f.path != pat.path {
+            continue;
+        }
+        if f.args.is_empty() && f.excepts.is_empty() {
+            return false;
+        }
+        if scope.is_some_and(|actual| {
+            f.args
+                .iter()
+                .any(|declared| crate::calls::scope_matches(&pat.path, declared, actual))
+                || f.args.is_empty()
+                    && !f.excepts.is_empty()
+                    && !f
+                        .excepts
+                        .iter()
+                        .any(|except| crate::calls::scope_matches(&pat.path, except, actual))
+        }) {
+            return false;
         }
     }
-    if !scoped_forbid
-        && !policy.allow.is_empty()
-        && !policy.allow.iter().any(|a| a.path == pat.path)
-    {
+    if !policy.allow.is_empty() && !policy.allow.iter().any(|a| a.path == pat.path) {
         return false;
     }
-    // Endpoint-level (net.connect with a host arg): mirror check_endpoint.
-    if pat.path == "net.connect" {
-        if let Some(host) = pat.args.first() {
-            for f in &policy.forbid {
-                if f.path == "net.connect"
-                    && !f.excepts.is_empty()
-                    && !f.excepts.iter().any(|e| e == host)
-                {
-                    return false;
-                }
-            }
-            let scoped: Vec<&EffectPat> = policy
-                .allow
-                .iter()
-                .filter(|a| a.path == "net.connect" && !a.args.is_empty())
-                .collect();
-            if !scoped.is_empty() && !scoped.iter().any(|a| a.args.iter().any(|x| x == host)) {
-                return false;
-            }
-        }
+    let unscoped_allow = policy
+        .allow
+        .iter()
+        .any(|a| a.path == pat.path && a.args.is_empty());
+    let scoped_allows = policy
+        .allow
+        .iter()
+        .filter(|a| a.path == pat.path && !a.args.is_empty())
+        .collect::<Vec<_>>();
+    if !unscoped_allow
+        && !scoped_allows.is_empty()
+        && !scope.is_some_and(|actual| {
+            scoped_allows.iter().any(|allow| {
+                allow
+                    .args
+                    .iter()
+                    .any(|declared| crate::calls::scope_matches(&pat.path, declared, actual))
+            })
+        })
+    {
+        return false;
     }
     true
 }

@@ -186,6 +186,11 @@ impl Sym {
             if exponent.denom().is_one() {
                 return checked_exact_pow(base, exponent.numer()).map(Sym::Exact);
             }
+            if let Some(degree) = exponent.denom().to_u32() {
+                if let Some(root) = exact_nth_root(base, degree) {
+                    return checked_exact_pow(&root, exponent.numer()).map(Sym::Exact);
+                }
+            }
         }
         if a.is_zero() && b.is_negative() {
             return Err(MathError::DomainError {
@@ -267,23 +272,15 @@ impl Sym {
 
     /// Substitute `var := value`.
     pub fn subst(&self, var: &str, value: &Sym) -> Sym {
-        let result = match self {
-            Sym::Var(name) if name == var => value.clone(),
-            Sym::Exact(_) | Sym::Approx(_) | Sym::Var(_) => self.clone(),
-            Sym::Add(terms) => Sym::Add(terms.iter().map(|term| term.subst(var, value)).collect()),
-            Sym::Mul(factors) => Sym::Mul(
-                factors
-                    .iter()
-                    .map(|factor| factor.subst(var, value))
-                    .collect(),
-            ),
-            Sym::Pow(base, exponent) => Sym::Pow(
-                Box::new(base.subst(var, value)),
-                Box::new(exponent.subst(var, value)),
-            ),
-            Sym::Fun(name, a) => Sym::Fun(name.clone(), Box::new(a.subst(var, value))),
-        };
-        result.simplify()
+        substitute_raw(self, var, value).simplify()
+    }
+
+    /// Checked substitution for public equation evaluation. Unlike `subst`,
+    /// domain and resource failures are never retained as formal expressions.
+    pub fn checked_subst(&self, var: &str, value: &Sym) -> Result<Sym, String> {
+        validate_runtime_sym(value).map_err(|error| error.to_string())?;
+        let result = substitute_raw(self, var, value);
+        simplify_checked(&result)
     }
 
     /// Numeric evaluation given variable bindings. This is the explicit
@@ -360,6 +357,66 @@ impl Sym {
     pub fn render(&self) -> String {
         render(self, 0)
     }
+}
+
+fn substitute_raw(expression: &Sym, var: &str, value: &Sym) -> Sym {
+    match expression {
+        Sym::Var(name) if name == var => value.clone(),
+        Sym::Exact(_) | Sym::Approx(_) | Sym::Var(_) => expression.clone(),
+        Sym::Add(terms) => Sym::Add(
+            terms
+                .iter()
+                .map(|term| substitute_raw(term, var, value))
+                .collect(),
+        ),
+        Sym::Mul(factors) => Sym::Mul(
+            factors
+                .iter()
+                .map(|factor| substitute_raw(factor, var, value))
+                .collect(),
+        ),
+        Sym::Pow(base, exponent) => Sym::Pow(
+            Box::new(substitute_raw(base, var, value)),
+            Box::new(substitute_raw(exponent, var, value)),
+        ),
+        Sym::Fun(name, argument) => {
+            Sym::Fun(name.clone(), Box::new(substitute_raw(argument, var, value)))
+        }
+    }
+}
+
+fn simplify_checked(expression: &Sym) -> Result<Sym, String> {
+    let result = match expression {
+        Sym::Exact(value) => {
+            validate_exact(value, "symbolic substitution").map_err(|error| error.to_string())?;
+            expression.clone()
+        }
+        Sym::Approx(value) if value.is_finite() => expression.clone(),
+        Sym::Approx(value) => {
+            return Err(format!(
+                "symbolic substitution rejects non-finite approximate value {value}"
+            ));
+        }
+        Sym::Var(_) => expression.clone(),
+        Sym::Fun(name, argument) => simplify_fun(name, simplify_checked(argument)?)?,
+        Sym::Pow(base, exponent) => {
+            simplify_pow(simplify_checked(base)?, simplify_checked(exponent)?)
+        }
+        Sym::Add(terms) => simplify_add(
+            &terms
+                .iter()
+                .map(simplify_checked)
+                .collect::<Result<Vec<_>, _>>()?,
+        ),
+        Sym::Mul(factors) => simplify_mul(
+            &factors
+                .iter()
+                .map(simplify_checked)
+                .collect::<Result<Vec<_>, _>>()?,
+        ),
+    };
+    validate_runtime_sym(&result).map_err(|error| error.to_string())?;
+    Ok(result)
 }
 
 // ---- differentiation -----------------------------------------------------
@@ -551,6 +608,11 @@ fn simplify_exact_fun(name: &str, value: BigRational) -> Result<Sym, String> {
     let one = BigRational::one();
     let minus_one = -one.clone();
     match name {
+        "floor" => Ok(Sym::Exact(value.floor())),
+        "ceil" => Ok(Sym::Exact(value.ceil())),
+        "trunc" => Ok(Sym::Exact(value.trunc())),
+        "round" => Ok(Sym::Exact(round_half_even_exact(&value))),
+        "fract" => Ok(Sym::Exact(value.fract())),
         "sqrt" if value.is_negative() => Err("sqrt is undefined for negative real values".into()),
         "ln" | "log2" | "log10" if value <= BigRational::zero() => {
             Err(format!("{name} is undefined for non-positive real values"))
@@ -619,10 +681,11 @@ fn scalar_pow(base: &Scalar, exponent: &Scalar) -> Option<Scalar> {
                     .ok()
                     .map(Scalar::Exact);
             }
-            if exponent == &BigRational::new(BigInt::one(), BigInt::from(2)) {
-                return exact_sqrt(base).map(Scalar::Exact);
-            }
-            None
+            let degree = exponent.denom().to_u32()?;
+            let root = exact_nth_root(base, degree)?;
+            checked_exact_pow(&root, exponent.numer())
+                .ok()
+                .map(Scalar::Exact)
         }
         _ => {
             let result = base.as_f64().powf(exponent.as_f64());
@@ -852,7 +915,7 @@ pub(crate) fn validate_exact(value: &BigRational, operation: &str) -> Result<(),
     Ok(())
 }
 
-fn validate_runtime_sym(value: &Sym) -> Result<(), MathError> {
+pub(crate) fn validate_runtime_sym(value: &Sym) -> Result<(), MathError> {
     match value {
         Sym::Exact(value) => validate_exact(value, "operation"),
         Sym::Approx(value) if !value.is_finite() => Err(MathError::DomainError {
@@ -1164,6 +1227,20 @@ fn expand(value: &Sym, depth: usize, work: &mut usize) -> Result<Sym, String> {
         Sym::Pow(base, exponent) => {
             let base = expand(base, depth + 1, work)?;
             let exponent = expand(exponent, depth + 1, work)?;
+            if let Sym::Pow(inner_base, inner_exponent) = &base {
+                if let (Some(inner_power), Some(outer_power)) = (
+                    exact_nonnegative_usize(inner_exponent),
+                    exact_nonnegative_usize(&exponent),
+                ) {
+                    let combined = inner_power
+                        .checked_mul(outer_power)
+                        .ok_or_else(|| "symbolic expansion nested exponent overflow".to_string())?;
+                    return Ok(Sym::Pow(
+                        inner_base.clone(),
+                        Box::new(Sym::bigint(BigInt::from(combined))),
+                    ));
+                }
+            }
             if let (Sym::Add(terms), Some(power)) = (&base, exact_nonnegative_usize(&exponent)) {
                 if power > MAX_EXPAND_POWER {
                     return Err(format!(
@@ -1276,16 +1353,32 @@ fn solve_quadratic(coefficients: &[BigRational]) -> Result<Vec<Sym>, String> {
 }
 
 fn exact_sqrt(value: &BigRational) -> Option<BigRational> {
-    if value.is_negative() {
+    exact_nth_root(value, 2)
+}
+
+fn exact_nth_root(value: &BigRational, degree: u32) -> Option<BigRational> {
+    if degree == 0 || value.is_negative() && degree % 2 == 0 {
         return None;
     }
-    let numerator = value.numer().sqrt();
-    let denominator = value.denom().sqrt();
-    (&numerator * &numerator == *value.numer() && &denominator * &denominator == *value.denom())
+    if degree == 1 {
+        return Some(value.clone());
+    }
+    let numerator_abs = value.numer().abs();
+    if degree > MAX_EXACT_SCALAR_BITS as u32
+        && (!numerator_abs.is_zero() && !numerator_abs.is_one() || !value.denom().is_one())
+    {
+        return None;
+    }
+    let mut numerator = numerator_abs.nth_root(degree);
+    if value.is_negative() {
+        numerator = -numerator;
+    }
+    let denominator = value.denom().nth_root(degree);
+    (&numerator.pow(degree) == value.numer() && &denominator.pow(degree) == value.denom())
         .then(|| BigRational::new(numerator, denominator))
 }
 
-fn exact_integer(value: &Sym) -> Option<i64> {
+pub(crate) fn exact_integer(value: &Sym) -> Option<i64> {
     match value {
         Sym::Exact(value) if value.denom().is_one() => value.numer().to_i64(),
         _ => None,
@@ -1316,6 +1409,21 @@ pub(crate) fn rational_to_f64(value: &BigRational) -> f64 {
             f64::INFINITY
         }
     })
+}
+
+/// Exact nearest-integer rounding with ties to even, shared by numeric and
+/// symbolic equation paths so substitution cannot change rounding semantics.
+pub(crate) fn round_half_even_exact(value: &BigRational) -> BigRational {
+    let floor = value.floor();
+    let fraction = value - &floor;
+    let half = BigRational::new(BigInt::one(), BigInt::from(2));
+    let round_up =
+        fraction > half || (fraction == half && !(floor.to_integer() % BigInt::from(2)).is_zero());
+    if round_up {
+        floor + BigRational::one()
+    } else {
+        floor
+    }
 }
 
 fn eval_fun(name: &str, value: f64) -> Option<f64> {
@@ -1350,6 +1458,11 @@ fn eval_fun(name: &str, value: f64) -> Option<f64> {
         "erfc" => libm::erfc(value),
         "gamma" => libm::tgamma(value),
         "lgamma" => libm::lgamma(value),
+        "floor" => value.floor(),
+        "ceil" => value.ceil(),
+        "trunc" => value.trunc(),
+        "round" => value.round_ties_even(),
+        "fract" => value.fract(),
         _ => return None,
     })
 }
@@ -1367,7 +1480,7 @@ fn canonical_fun(name: &str) -> &str {
 
 /// Unambiguous canonical key for algebraic grouping. Rendered source is not a
 /// valid identity key because arbitrary symbol names may contain operators.
-fn structural_key(value: &Sym) -> String {
+pub(crate) fn structural_key(value: &Sym) -> String {
     match value {
         Sym::Exact(value) => format!("E{}:{}", value.numer(), value.denom()),
         Sym::Approx(value) => format!("A{:016x}", value.to_bits()),

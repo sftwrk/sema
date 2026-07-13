@@ -1,0 +1,55 @@
+# cargo-deny 0.19.4 policy. Advisory exceptions must be exact IDs with a
+# documented reason and review deadline. OSV is run separately over every lock.
+[graph]
+all-features = true
+
+[advisories]
+ignore = [
+    { id = "RUSTSEC-2024-0436", reason = "paste is an unmaintained build-time proc-macro dependency reached through Candle/GEMM and tokenizers, not a vulnerability; Candle 0.11.0 has no patched upstream route as of 2026-07-11. Security owner must revisit by 2026-10-11." },
+]
+
+# Sema workspace crates use the proprietary LicenseRef-Proprietary marker. Third-party packages
+# are constrained to this reviewed permissive SPDX set. This is an automated
+# technical distribution policy, not legal advice or legal clearance.
+[licenses]
+allow = [
+    "0BSD",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "CDLA-Permissive-2.0",
+    "ISC",
+    "MIT",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+]
+confidence-threshold = 0.93
+exceptions = []
+
+[licenses.private]
+ignore = true
+registries = []
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+# Internal path dependencies are pinned by the repository checkout and every
+# Sema crate is publish=false. Registry and git wildcard requirements remain
+# denied.
+allow-wildcard-paths = true
+highlight = "all"
+workspace-default-features = "allow"
+external-default-features = "allow"
+allow = []
+deny = []
+skip = []
+skip-tree = []
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+required-git-spec = "rev"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

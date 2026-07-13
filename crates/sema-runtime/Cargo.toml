@@ -2,6 +2,9 @@
 name = "sema-runtime"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+publish.workspace = true
+exclude = ["tests/fixtures/**/out/**"]
 
 [dependencies]
 sema-core.workspace = true
@@ -9,6 +12,9 @@ sema-math = { path = "../sema-math" }
 # Real HTTP(S) client for `net.*` (§3.6): blocking, rustls-backed so https works
 # with no system TLS library to install.
 ureq = "2"
+url = "2"
+libc = "0.2"
+tempfile = "3"
 # Real embedded SQL database for `db.*` (§3.6): SQLite compiled from source
 # (`bundled`), so there is no server or system dependency.
 rusqlite = { version = "0.32", features = ["bundled"] }
@@ -16,8 +22,15 @@ rusqlite = { version = "0.32", features = ["bundled"] }
 # call its symbols; `sha2` verifies a linked artifact's declared sha256.
 libloading = "0.8"
 sha2 = "0.10"
+# Reuse rustls' already-linked, assembly-optimized SHA-256 implementation for
+# the per-event journal chain. The digest bytes remain standard SHA-256.
+ring = "0.17"
 # Portable special functions used by the native scientific stdlib.
 libm = "0.2"
+# Console LaTeX math rendering for the native `latex` module (§5.32 family):
+# pure Unicode text layout, pinned exactly so rendered bytes are reproducible.
+# Default features are empty; the optional `ratatui` feature stays off.
+txm = "=0.1.4"
 num-bigint = "0.4.8"
 num-rational = "0.4.2"
 num-traits = "0.2.19"
@@ -28,3 +41,6 @@ sema-model = { path = "../sema-model", optional = true }
 
 [features]
 real-model = ["dep:sema-model"]
+# Compile-time observability baseline: execute programs without creating,
+# serializing, hashing, buffering, or publishing run-journal evidence.
+no-journal = []

@@ -15,7 +15,9 @@
 //! ```
 //!
 //! The config-registry seams (§5.43) consult the provider registry FIRST, so the
-//! precedence is: **Sema provider → native candle model → built-in default**.
+//! precedence is: **registered Sema provider (definitive) → native candle model
+//! → built-in default**. A faulty or invalid registered provider fails typed;
+//! it never silently widens authority by selecting a native fallback.
 
 use crate::errors::Flow;
 use crate::interp::Interp;
@@ -24,23 +26,32 @@ use crate::value::Value;
 impl Interp {
     /// If a provider is registered for `cap` (and not already running — the
     /// re-entrancy guard), call it with `args` and return its result. `None`
-    /// means "no provider; fall through to the default backend".
-    pub(crate) fn dispatch_provider(&mut self, cap: &str, args: Vec<Value>) -> Option<Value> {
+    /// means "no provider (or guarded re-entry); fall through to the backend".
+    pub(crate) fn dispatch_provider(
+        &mut self,
+        cap: &str,
+        args: Vec<Value>,
+    ) -> Result<Option<Value>, String> {
         if self.active_providers.contains(cap) {
-            return None; // a provider called its own capability → use the default
+            return Ok(None); // a provider called its own capability → use the default
         }
-        let (fn_name, module) = self.capability_providers.get(cap)?.clone();
+        let Some((fn_name, module)) = self.capability_providers.get(cap).cloned() else {
+            return Ok(None);
+        };
         let fnval = match self.menv(&module).get(&fn_name) {
             Some(Value::Fn(f)) => f,
-            _ => return None,
+            _ => {
+                return Err(format!(
+                    "ModelProviderError: provider for {cap:?} is not callable"
+                ))
+            }
         };
         self.active_providers.insert(cap.to_string());
         let result = self.call_provider_fn(&fnval, args);
         self.active_providers.remove(cap);
         match result {
-            Ok(v) => Some(v),
+            Ok(v) => Ok(Some(v)),
             Err(Flow::Error(e)) => {
-                // A provider that faults degrades to the default backend, loudly.
                 self.journal.record(
                     "capability.provider_failed",
                     &[
@@ -48,25 +59,58 @@ impl Interp {
                         ("error", format!("{}: {}", e.kind(), e.message())),
                     ],
                 );
-                let warning = format!("[sema:warn] capability provider for '{cap}' failed ({}: {}); using the default backend\n", e.kind(), e.message());
-                if !self.dbg_output("stderr", &warning) {
-                    eprint!("{warning}");
-                }
-                None
+                Err(format!(
+                    "ModelProviderError: capability provider for {cap:?} failed ({}: {})",
+                    e.kind(),
+                    e.message()
+                ))
             }
-            Err(_) => None,
+            Err(_) => Err(format!(
+                "ModelProviderError: capability provider for {cap:?} attempted invalid control flow"
+            )),
         }
     }
 
     /// Provider result → embedding vector (accepts list/tensor of numbers).
-    pub(crate) fn provider_embed(&mut self, text: &str) -> Option<Vec<f64>> {
-        let v = self.dispatch_provider("embed", vec![Value::str(text)])?;
-        let tensor = crate::tensor::coerce_tensor(&v).ok()?;
-        (tensor.shape.len() == 1).then(|| tensor.data.clone())
+    pub(crate) fn provider_embed(&mut self, text: &str) -> Result<Option<Vec<f64>>, String> {
+        let Some(v) = self.dispatch_provider("embed", vec![Value::str(text)])? else {
+            return Ok(None);
+        };
+        let result = crate::tensor::coerce_tensor(&v)
+            .ok()
+            .filter(|tensor| tensor.shape.len() == 1)
+            .and_then(|tensor| tensor.f64s().map(<[f64]>::to_vec));
+        if result.is_none() {
+            let detail = format!(
+                "embed provider must return a rank-one f64 tensor/list, got {}",
+                v.type_name()
+            );
+            self.journal.record(
+                "capability.provider_invalid",
+                &[("cap", "embed".into()), ("error", detail.clone())],
+            );
+            return Err(format!("ModelProviderError: {detail}"));
+        }
+        Ok(result)
     }
 
     /// Provider result → text (for generate/transcribe/caption/ocr/vqa).
-    pub(crate) fn provider_text(&mut self, cap: &str, args: Vec<Value>) -> Option<String> {
-        self.dispatch_provider(cap, args).map(|v| v.text())
+    pub(crate) fn provider_text(
+        &mut self,
+        cap: &str,
+        args: Vec<Value>,
+    ) -> Result<Option<String>, String> {
+        let Some(value) = self.dispatch_provider(cap, args)? else {
+            return Ok(None);
+        };
+        let Value::Str(text) = value else {
+            let detail = format!("{cap} provider must return str, got {}", value.type_name());
+            self.journal.record(
+                "capability.provider_invalid",
+                &[("cap", cap.to_string()), ("error", detail.clone())],
+            );
+            return Err(format!("ModelProviderError: {detail}"));
+        };
+        Ok(Some((*text).clone()))
     }
 }

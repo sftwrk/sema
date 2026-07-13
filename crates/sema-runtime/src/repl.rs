@@ -30,7 +30,6 @@ pub fn run_repl(root: Option<&Path>) -> Result<(), String> {
         }
     };
     let mut interp = Interp::load(&root_buf)?;
-    interp.permissive = true;
 
     let module = if interp.module_envs.contains_key("main") {
         "main".to_string()

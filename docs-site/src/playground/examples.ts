@@ -206,18 +206,50 @@ def main() -> str !{}:
     group: 'Language core',
     title: 'Typed regex extraction',
     concepts: 'match · re literal · named typed captures',
-    summary: 'Regex literals participate in pattern matching and decode named captures directly into typed local bindings.',
+    summary: 'Regex literals are raw—\\d needs no double escaping—and named captures decode directly into typed local bindings.',
     source: `def classify_memo(raw: str) -> str !{}:
     match raw:
-        case re"^FEE (?P<amount:int>[0-9]+) (?P<currency>[A-Z]{3})$":
+        case re"^FEE (?P<amount:int>\\d+) (?P<currency>[A-Z]{3})$":
             return "fee=" + str(amount) + " currency=" + currency
+        case re"^REF (?P<num:int>\\d+)$":
+            return "ref=" + str(num)
         case re"^PAYMENT (?P<reference>[A-Z0-9-]+)$":
             return "payment=" + reference
         case _:
             return "unclassified"
 
 def main() -> str !{}:
-    result = classify_memo("FEE 250 EUR")
+    result = classify_memo("FEE 250 EUR") + " | " + classify_memo("REF 8842")
+    print(result)
+    return result`,
+  },
+  {
+    id: 'strings-templates',
+    group: 'Language core',
+    title: 'Strings & templates',
+    concepts: 'quotes · escapes · r/rf raw · format specs · re typed capture',
+    summary: 'Quotes are interchangeable, escapes are strict, raw r/rf strings keep backslashes literal while {expr} stays live, and f-strings take format specs.',
+    source: `def classify(memo: str) -> str !{}:
+    match memo:
+        case re"^REF (?P<num:int>\\d+)$":
+            return "ref=" + str(num)
+        case _:
+            return "unclassified"
+
+def main() -> str !{}:
+    single = 'single quotes'
+    double = "double quotes"
+    accent = "caf\\u00e9 with a\\nnewline escape"
+    pattern = r'\\d+'
+    price = 1234.5
+    aligned = f"price={price:>8.2f}"
+    braces = f"{{literal}} braces around {double}"
+    raw_template = rf"raw template: {pattern} interpolates, \\d stays literal"
+    result = single + "\\n" + accent
+    result = result + "\\n" + aligned
+    result = result + "\\n" + braces
+    result = result + "\\n" + raw_template
+    result = result + "\\n" + classify("REF 8842")
     print(result)
     return result`,
   },

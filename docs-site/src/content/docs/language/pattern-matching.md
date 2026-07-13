@@ -20,7 +20,7 @@ typed SQL templates), because they interlock with matching.
 | Struct | `case Money(currency=c, minor_units=m):` | that struct, binding fields |
 | Enum | `case Escalation.page(oncall, deadline):` | that variant, binding payload |
 | Tuple | `case (a, b):` | a 2-tuple, binding elements |
-| Regex | `case re"^FEE (?P<n:int>[0-9]+)$":` | a string matching the pattern |
+| Regex | `case re"^FEE (?P<n:int>\d+)$":` | a string matching the pattern |
 | Or-pattern | `case Ok(x) \| Cached(x):` | either alternative |
 
 ## Matching enums and their payloads
@@ -120,6 +120,35 @@ Regex and string cases are not exhaustiveness-checkable, so they **require a
 wildcard `case _:`** at `assure silver` and above. There is no fallthrough — each
 case is independent and ordered top to bottom.
 
+## String literals
+
+Both quote forms are interchangeable — `"…"` and `'…'` build the same string, and
+triple-quoted `"""…"""` / `'''…'''` bodies are multi-line and **always raw** (an
+intentional divergence from Python, where triple quotes still process escapes).
+Ordinary bodies take the Python escape set — `\n` `\t` `\r` `\\` `\"` `\'` `\0`
+`\a` `\b` `\f` `\v`, `\xHH`, `\uXXXX`, `\UXXXXXXXX`, and `\<newline>` line
+continuation — and an **unknown escape is a loud lex error**, never a silently
+kept backslash (`\N{name}` and octal escapes are rejected).
+
+Prefixes bind only when lowercase and immediately adjacent to the quote:
+
+- `r"…"` — **raw**: every backslash is literal, so `r'\d+'` is three characters.
+- `rf"…"` / `fr"…"` — **raw template**: backslashes stay literal while `{expr}`
+  interpolation is still live; `{{` and `}}` are literal braces.
+- `re"…"` — regex literals are raw, so `\d+` needs no double escaping (see below).
+- f-string holes take a format spec after `:` — `{total:>8.2f}` right-aligns to
+  width 8 with two decimals.
+
+```sema
+total   = 1234.5
+single  = 'single quotes'                  # same string type as "double quotes"
+accent  = "caf\u00e9\n"                    # escapes: \uXXXX, \n
+pattern = r'\d+'                           # raw: the backslash survives
+row     = rf"{pattern} matched \d times"   # raw template: {…} live, \ literal
+price   = f"{total:>8.2f}"                 # format spec:  " 1234.50"
+braces  = f"{{json}} braces stay literal"
+```
+
 ## Interpolated literals
 
 Interpolated string literals are **typed templates**, not string concatenation.
@@ -160,7 +189,7 @@ never an exception):
 match memo:
     case re"^ACH CREDIT (?P<counterparty>[A-Z0-9 .-]+) REF (?P<ref>[A-Z0-9-]+)$":
         return PaymentMemo(counterparty=counterparty, reference=ref)
-    case re"^FEE (?P<minor_units:int>[0-9]+) (?P<currency>[A-Z]{3})$":
+    case re"^FEE (?P<minor_units:int>\d+) (?P<currency>[A-Z]{3})$":
         return FeeMemo(amount=Money(currency=parse_currency(currency),
                                     minor_units=minor_units))
     case _:

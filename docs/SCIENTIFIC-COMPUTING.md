@@ -1,7 +1,7 @@
 # Sema Scientific Computing and Symbolic Mathematics Contract
 
 Status: **active design and implementation contract; not release evidence**
-Last reconciled: 2026-07-10
+Last reconciled: 2026-07-11
 Parent gate: [PRODUCTION-READINESS.md](./PRODUCTION-READINESS.md), W3/W4
 
 This contract prevents “math support” from collapsing into a list of scalar
@@ -39,18 +39,18 @@ exists but the domain is not yet complete enough to claim compatibility.
 | Checked machine integers | Signed/unsigned widths, overflow, shifts, Python-compatible `//` and `%` | Partial: core `i64` arithmetic is checked; the full width/conversion matrix is open |
 | Arbitrary integers `BigInt` / `ZZ` | Unbounded exact arithmetic, gcd/lcm, powers, serialization, FFI | Public bounded-arbitrary-precision runtime slice: 16,384-bit governed domain, exact core arithmetic/comparison/hash, tagged JSON and Python/JS bridges; equation literals, wider scientific kernels, typed keys, and release-scale oracle/performance rows remain open |
 | Rational `QQ` | Canonical coprime numerator/positive denominator, exact arithmetic/order/powers | In progress; not yet a public language domain |
-| Decimal | Explicit context, precision, rounding, traps, exact decimal parsing | Missing |
+| Decimal | Explicit context, precision, rounding, traps, exact decimal parsing | Partial public exact-input domain: `decimal(str|int, precision=1..4933, rounding="half_even"|"half_up")`, strict same-context `+ - * /`, bounded integer powers, negation/abs, context attributes, annotations, and canonical tagged JSON. A 240-case Python 3.12.12 `decimal` gate across precisions 7/28/50 and both rounding modes passes exactly in tree+VM; trailing-zero significance, traps/status flags, ordering/conversions, sqrt/elementary functions, tensors/symbolics, benchmarks, and platforms remain open |
 | Algebraic numbers | Exact roots/minimal polynomials and certified comparisons | Missing |
 | Binary real | `f16`/`bf16`/`f32`/`f64`, signed zero, subnormal, NaN/inf policy, reproducibility | Partial |
 | Arbitrary-precision real | Precision-controlled evaluation and certified error bounds | Missing |
-| Complex | Real/imaginary constructors, branch cuts, polar form, elementary/special functions | Internal foundation: checked finite `Complex64` arithmetic plus principal sqrt/exp/log/sin/cos/tan with signed-zero branch tests; no public Sema value/tensor/symbolic domain yet |
-| Interval/ball | Directed rounding and containment-preserving arithmetic/functions | Internal foundation: finite closed `Interval64` arithmetic uses exact-rational endpoint proofs; sqrt/exp/log return certified enclosures or typed failures. Empty/unbounded/disconnected/ball intervals, trig, public values, tensor/symbolic dispatch, and performance evidence remain missing |
+| Complex | Real/imaginary constructors, branch cuts, polar form, elementary/special functions | Partial public finite-f64 scalar and dense-CPU tensor domain: scalar construction/arithmetic/attributes plus bounded complex tensors with trailing-axis complex↔real `+ - * /`, negation/`abs`, checked elementwise sqrt/exp/log/sin/cos/tan, deterministic signed-axis `sum`/`mean`/`prod`, boolean-mask `where`, and equation `matmul`/`matvec`/`solve`. Scalar tree/VM parity has 320 Python `cmath` cases; tensor elementwise/reduction/selection parity has 241 NumPy 2.4.6/PyTorch 2.12.1 cases; the dense-complex linalg oracle adds 360 NumPy 2.4.6 cases. Powers, inverse/hyperbolic/special functions, ordered reductions, wider complex decompositions/AD, sparse-complex/device, benchmarks, and platforms remain open |
+| Interval/ball | Directed rounding and containment-preserving arithmetic/functions | Partial public finite-closed interval domain: `interval(point)`/`interval(lo, hi)`, mixed-real outward-rounded `+ - * /`, exact-integer powers, negation/absolute value, containment, `.lo/.hi/.mid/.width`, certified sqrt/exp/log, annotations, and tagged JSON are public. A 1,216-case Python containment oracle passes with bit-identical tree/VM bounds. Empty/unbounded/disconnected/ball intervals, trig, tensor/symbolic dispatch, benchmarks, and platform evidence remain missing |
 | Dual/hyper-dual | Forward AD values with domain and nondifferentiability rules | Partial: internal forward duals exist |
-| Quaternion | Hamilton algebra, conjugate/norm/inverse, rotations, interpolation, tensor dispatch | Internal foundation: checked finite `Quaternion64` Hamilton/rotation/slerp kernels; no public Sema value/tensor/symbolic domain yet |
-| Modular/finite fields | Exact modular arithmetic, inverses, polynomial domains | Missing |
+| Quaternion | Hamilton algebra, conjugate/norm/inverse, rotations, interpolation, tensor dispatch | Partial public finite-f64 domain: `quaternion()` through four components, same-domain `+ - * /`, negation, norm/conjugate/inverse/normalization, `rotate`, `slerp`, annotations, tagged JSON, and registry metadata. A 320-case SymPy 1.14.0 algebra/rotation gate passes with bit-identical tree/VM values; scalar multiplication, powers, axis-angle construction, tensors/symbolics/AD, benchmarks, and platforms remain open |
+| Modular/finite fields | Exact modular arithmetic, inverses, polynomial domains | Partial public bounded `modint(value, modulus)` / `Modular(value, modulus)` residue class for `2 <= modulus <= 2^63`: canonical reduction, same-modulus `+ - * /`, signed-i64 powers, inverse, negation, annotations, tagged JSON, registry-backed checking, and LSP completion. A pinned CPython 3.12.12 structural oracle passes 320 arithmetic cases plus 102 adversarial constructor cases per spelling in tree and VM. The immutable operation-exclusive 30-sample/3-warmup native macOS-arm64 qualifying shard binds its raw report and passes parse/check, exact tree/VM values, every off/standard trace artifact, RSS/page-fault, serialization, and tensor-rank1/tensor-rank2/bridge rejection gates; hosted native three-platform shards, archive/report-bound final-v2 aggregation, Linux/Windows benchmarks, general finite fields, polynomial rings, and tensor/symbolic dispatch remain open |
 | Symbolic expression | Typed AST, assumptions, canonical domains, safe rewrites | Partial: bounded CAS exists; domain-aware completion is open |
-| Dense tensor/matrix | Shape, dtype, device, elementwise/reduction/linalg semantics | Partial: dense CPU `f64` tensor and equation matrices exist |
-| Sparse/structured tensor | Sparse formats, structure preservation, sparse solvers | Missing |
+| Dense tensor/matrix | Shape, dtype, device, elementwise/reduction/linalg semantics | Partial dense CPU `f64`/`bool`/`complex`: NumPy trailing-axis real/complex arithmetic, real/bool comparisons, same-dtype boolean-mask `where`, real and complex numeric signed-axis reductions, boolean reductions, explicit dtype introspection/validation, and bounded equation `matmul`/`matvec`/`solve` with exact real-to-complex promotion. Integer/device tensors, ordered complex reductions, complex inverse/decompositions, reshaping/indexing breadth, batched linalg, benchmarks, and platforms remain open |
+| Sparse/structured tensor | Sparse formats, structure preservation, sparse solvers | Partial equation-only finite-f64 slice: `sparse(rows, cols, row_indices, col_indices, values)` validates COO triplets and canonicalizes to sorted duplicate-free CSR; `sparse.matmul` supports dense-real vector/matrix operands; `sparse.solve` explicitly densifies only square systems through 128×128 and reuses checked LU. Sparse values exit as tagged inspectable records and intentionally do not re-enter equations. A pinned SciPy 1.17.1 oracle passes 400 construction/product and 300 solve cases; sparse-sparse fill-in, true sparse factorization/decompositions, runtime sparse tensor storage, complex/symbolic/unit/device domains, benchmarks, and platforms remain open |
 | Units/dimensions | Quantity types, conversion, dimensional checking | Missing |
 
 ## 3. Scientific operation inventory
@@ -64,8 +64,8 @@ support.
 
 The fail-closed source is `impl/scientific-conformance.json`; run
 `python3 scripts/validate_scientific_conformance.py` to validate and expand it.
-The 2026-07-10 baseline has 30 required families, 461 canonical operations, and
-614 per-spelling rows across all 15 required domains: 98 rows are partial, 516
+The 2026-07-12 baseline has 30 required families, 463 canonical operations, and
+650 per-spelling rows across all 15 required domains: 219 rows are partial, 431
 are planned, and none is implemented/shipping. It explicitly includes domain
 construction/conversion/predicates/interchange, core tensor semantics, number
 theory, distributions, units, sets/logic, and interpolation/approximation.
@@ -82,25 +82,105 @@ gaps, not broad-CAS completion.
 | Arithmetic | powers, roots, quotient/remainder variants, abs/sign, rounding, gcd/lcm, combinatorics | Partial / Python `math`, `fractions`, `decimal` |
 | Elementary functions | exp/log variants; circular, inverse, hyperbolic; stable near-zero variants | Partial: ordinary unary/binary plus equation unary scalar/vector/matrix slices / Python `math`; wider NumPy/PyTorch matrix open |
 | Special functions | gamma/beta, erf, Bessel, zeta, orthogonal polynomials, distributions | Partial erf/erfc/gamma/lgamma ordinary+equation slice / Python `math`; wider SciPy/mpmath-class oracle open |
-| Complex/quaternion functions | branch-aware elementary functions; quaternion rotation algebra | Internal f64 kernels only / Python `cmath` and SymPy quaternion goldens; public dispatch and wider functions remain missing |
+| Complex/quaternion functions | branch-aware elementary functions; quaternion rotation algebra | Partial public finite-f64 scalar domains / 320 Python `cmath` cases and 320 SymPy quaternion algebra/rotation cases; tensor/symbolic/AD and wider functions remain missing |
 | Symbolic algebra | normalize, simplify, expand, collect, factor, cancel, substitute, assumptions | Partial / SymPy canonical domains |
-| Symbolic calculus | derivatives, definite/indefinite integrals, limits, series, transforms | Partial: bounded exact polynomial + formal scientific-unary differentiation; integration/series/transforms open / SymPy and Wolfram adapter |
-| Automatic differentiation | JVP/VJP, grad, Jacobian, Hessian, higher order, nondifferentiable verdicts | Partial forward scientific-unary formulas incl. erf/erfc; gamma/lgamma typed `NotDifferentiable`; JVP/VJP/higher-order matrix open / PyTorch + finite differences |
-| Numerical calculus | quadrature, limits, differentiation, root finding with error evidence | Partial bounded kernels / SciPy |
-| Linear algebra | dense/sparse solves, decompositions, eigen/SVD, matrix functions, conditioning | Partial dense basics / NumPy/SciPy/LAPACK-class oracle |
+| Symbolic calculus | derivatives, definite/indefinite integrals, limits, series, transforms | Partial: bounded exact polynomial/formal differentiation, conditional QQ polynomial/rational-power integration, rational-function `limit`, and order-12 Taylor `series`; required SymPy 1.14.0 gate covers 11,000 exact cases; transcendental/algebraic/complex/multivariate limits, Laurent/Big-O, general integration/transforms, certificates, benchmarks, and platforms remain open |
+| Automatic differentiation | JVP/VJP, grad, Jacobian, Hessian, higher order, nondifferentiable verdicts | Partial forward scientific-unary formulas incl. erf/erfc plus public scalar/flat-vector `jvp(target, tangent)`; required PyTorch 2.12.1 gates cover 900 derivative classifications and 256 JVP cases; reverse/VJP, batching, matrix/vector-variable/device/dtype/higher-JVP contracts remain open |
+| Numerical calculus | quadrature, limits, differentiation, root finding with error evidence | Partial bounded kernels; required SciPy gate covers 250 integrals / general limits/interpolation remain open |
+| Interpolation/approximation | interpolation, splines, rational/orthogonal approximation, fitting, resampling | Partial public equation `interpolate(xs, ys, x)` and `polynomial_interpolate(xs, ys)` over 1..=64 distinct knots: the all-exact lane keeps QQ coefficients/values exact under the 16,384-bit ceiling and any float input selects a strict finite-real Newton lane; duplicate knots, shape mismatches, the point ceiling, and nonfinite values fail typed before work. A pinned single-process gate matches 520 seeded cases (260 exact SymPy 1.14.0 comparisons bit-for-bit, 260 finite-real cases against SciPy 1.17.1 barycentric evaluation, NumPy 2.4.6 polyfit, and correctly rounded exact references under forward-error bounds) with zero divergence; tree/VM/checker/docs/LSP are green. Piecewise/spline/rational modes, extrapolation policies, wider domains, benchmarks, and platforms remain open |
+| Number theory | primality, factorization, modular arithmetic, CRT, Diophantine solving, certificates | Partial public exact `is_prime`/`factorint`/`next_prime`/`prev_prime`/`totient`/`divisors`/`divisor_count`/`mobius` through $2^{32}-1$, one-based `prime_nth`/`prime` through index 100,000, inclusive `prime_count`/`primepi` through 2,000,000, plus 16,384-bit bounded `mod_inverse` and generalized non-coprime `crt`/`chinese_remainder`; tree/VM/checker/docs/LSP and 1,152-input / 4,864-check pinned SymPy evidence are green. Larger/faster prime algorithms, gcdex certificates, symbolic/tensor dispatch, Diophantine APIs, benchmarks, and platforms remain open |
+| Linear algebra | dense/sparse solves, decompositions, eigen/SVD, matrix functions, conditioning | Partial bounded dense-real `det`/`solve`/`inv`/`qr`/symmetric-`eigh`, reduced rectangular `svd`, scale-relative `rank`, SVD-derived `pinv`/`pseudoinverse`, `lstsq`/`least_squares`, and spectral `cond`/`condition_number`; dense real/complex `matmul`/`matvec`/`solve`; and validated CSR construction/dense product/bounded-densification solve. D103 covers 1,500 dense-real cases, the shared D121/D125 gate covers 1,000 rectangular SVD/rank/solver cases, and D124 covers 1,060 sparse/complex cases with zero divergence / wider dense and batched operations, complex decompositions, multiple least-squares right-hand sides, alternate condition norms, true sparse factorization, device APIs, benchmarks, and platforms open |
 | Optimization | LP, QP, convex NLP, local/global NLP, least squares, MIP, multi-objective | Partial local/discrete kernels / SciPy plus dedicated solver adapters |
-| Constraint solving | CSP, SAT, SMT, quantified theories, optimization modulo theories | Missing except bounded polynomial checker / SMT-LIB solvers |
-| Probability/statistics | distributions, moments, inference, tests, regression, uncertainty | Minimal descriptive functions / Python statistics, SciPy |
-| Transforms/signals | FFT, convolution, Laplace/Z transforms, filtering, spectral analysis | Convolution only / NumPy/SciPy |
-| Differential equations | ODE, stiff ODE, DAE, PDE, events, sensitivity, residuals | Missing / SciPy and mature external engines |
+| Constraint solving | CSP, SAT, SMT, quantified theories, optimization modulo theories | Partial Z3 4.15.4 QF_LIA/QF_LRA adapter: negation-`unsat` is explicit `UnverifiedUnsat` integrity evidence, exact counterexamples replay locally, and 500 CSP comparisons pass; authenticated solver identity, checked proof objects, quantified/nonlinear/general SMT remain open |
+| Probability/statistics | distributions, moments, inference, tests, regression, uncertainty | Partial equation-only finite-real population `expectation`/`mean`/`variance`/`std`/`covariance`/`correlation`, strict-simplex entropy/cross-entropy/KL/JS in nats, and scalar Normal PDF/log-PDF/CDF/survival/log-CDF/log-survival/PPF/log-PPF evaluation. Separate kernel oracles match 960 statistics outcomes and 8,198 Normal outcomes against pinned NumPy 2.4.6/SciPy 1.17.1; focused smoke corpora cover tree/VM/checker/docs/LSP and typed finite/resource boundaries. Axes, weights, missing data, sample estimators, distribution objects/defaults/sampling/fitting/inference/regression, tensors/devices, benchmarks, and platforms remain open |
+| Transforms/signals | FFT, convolution, correlation, Laplace/Z transforms, filtering, spectral analysis | Partial equation-only finite-real rank-1 full `convolution`/`convolve` and full ascending-lag `cross_correlation`/`correlate`; separate kernel oracles match 512 NumPy 2.4.6 pairs per operation (32,768 convolution and 32,552 correlation coefficients) under coefficient-wise forward-error bounds, while focused smoke corpora cross tree/VM. Empty/nonfinite/oversized/overflow inputs fail typed; Unicode, modes/axes/batches, normalization, complex/symbolic/sparse/device semantics, FFT/filtering, benchmarks, and platforms remain open |
+| Differential equations | ODE, stiff ODE, DAE, PDE, events, sensitivity, residuals | Partial public equation `ode_rk45(rhs,t0,y0,t1,rtol,atol,max_steps)` over pure equation callbacks with tree/VM/checker/docs/LSP coverage and 60-system SciPy RK45 parity; ordinary callbacks, stiff/implicit methods, events/dense trajectories, batching/GPU, DAE/PDE open |
 | Geometry | vectors, rotations, quaternions, manifolds, coordinate transforms | Minimal vector kernels / domain-specific references |
 | Discrete mathematics | combinatorics, graph algorithms, recurrences, finite sums/products | Partial / Python and exact reference algorithms |
-| Formal mathematics | propositions, quantifiers, proof terms/certificates, trusted checker boundary | First bounded `ZZ` polynomial identity slice / Lean and SMT adapters |
+| Formal mathematics | propositions, quantifiers, proof terms/certificates, trusted checker boundary | Bounded independently checked `ZZ` polynomial/Bézout kernels; Z3 QF_LIA/QF_LRA reports remain explicitly unverified and Lean 4.10.0 checking remains development-only/untrusted. Checked external proof objects, dependent types as Sema types, quantified/nonlinear native fragments, benchmarks, and platforms remain open |
+| Sets and logic | exact finite sets, membership/algebra, bounded quantifiers, explicit Unknown | Partial bounded `FiniteSet`/strong-Kleene `Truth` slice with tree/VM-safe evidence and pinned Python/SymPy/PyTorch comparisons; tensor/symbolic/infinite sets, interchange, complements/quotients/partitions/suprema/infima, benchmarks, and platforms remain open |
 
-### 3.1 Implemented scientific slices (2026-07-10)
+### 3.1 Implemented scientific slices (2026-07-11)
 
-- Ordinary `math` unary/binary/checked-integer runtime coverage is 11/11; its
-  exact behavior and remaining static-signature gap are tracked in LANGUAGE
+- Bounded finite sets retain at most 4,096 canonical finite elements; power-set
+  inputs stop at 12, indexed families stop at 4,096 sets plus explicit retained
+  and comparison-work ceilings, and empty indexed intersection is
+  `UnknownUniverse`. Algebra never scalar/list-coerces and rejects mixed equal
+  representations. `Truth` carries deterministic Unknown reasons through
+  strong-Kleene operations and bounded quantifiers without implicit bool.
+  The focused gate covers both engines, adversarial limits, 128 seeded
+  Python/SymPy cases, definite PyTorch boolean parity, registry/checker/LSP,
+  and a 3/3 Silver example. Tensor set dispatch and tagged interchange are not
+  claimed.
+- Bounded equation statistics accept 1..=1,000,000 finite real values in flat
+  lists, tuples, or rank-1 vectors. Descriptive functions use population
+  denominators (`ddof=0`) and stable compensated/scaled accumulation;
+  correlation rejects zero variance. Information functions require explicit
+  nonnegative simplexes summing to one within $10^{-12}$, use natural logs,
+  and reject infinite-support outcomes. All 17 spellings share tree/VM and
+  registry metadata in a focused cross-engine smoke corpus; a separate kernel
+  oracle matches 960 numerical outcomes against pinned NumPy/SciPy. This
+  does not claim axes, estimators, distributions, inference, or tensor stats.
+- Bounded scalar Normal evaluation follows SciPy's explicit `loc`/`scale`
+  convention through `normal_pdf`, `normal_logpdf`, `normal_cdf`, `normal_sf`,
+  `normal_logcdf`, and `normal_logsf`. All inputs must be finite real scalars
+  and scale must be positive. Direct log-density and direct log-tail formulas
+  avoid `ln(pdf)`/`ln(cdf)`/`ln(sf)` underflow; PDF underflow to +0 and CDF/SF
+  saturation are valid, while unrepresentable negative log results fail typed.
+  Separate tail formulas preserve survival and extreme log-tail precision. The
+  contract matches the official
+  [SciPy Normal API](https://docs.scipy.org/doc/scipy/reference/generated/scipy.stats.norm.html),
+  including the reason to evaluate survival separately. A pinned kernel oracle
+  checks 1,024 triples / 6,144 ordinary outcomes plus six stable-overflow
+  references, while focused tree/VM/checker/docs/LSP
+  and Silver-example lanes cover the public boundary. Objects/defaults,
+  sampling/RNG, moments/fitting/inference, tensor/batch/symbolic/AD
+  dispatch, benchmarks, and platforms remain unclaimed.
+- Bounded scalar Normal inverse-CDF evaluation is exposed only as
+  `normal_ppf(p, loc, scale)`. It requires finite `0 < p < 1`, finite `loc`, and
+  finite positive `scale`; endpoints fail typed instead of returning infinity.
+  A local near-median inverse series or bounded Acklam seed plus at most two
+  residual-improving direct-log-tail refinements returns a finite
+  result or a typed error. The shared pinned oracle adds 1,024 PPF cases for
+  7,174 Normal outcomes in the D118 corpus. Distribution objects/defaults,
+  sampling/RNG, tensor/batch/symbolic/AD dispatch, benchmarks, and platforms
+  remain unclaimed.
+- Direct Normal inverse-log-CDF evaluation is exposed as
+  `normal_logppf(log_p, loc, scale)` for finite `log_p < 0`, finite `loc`, and
+  finite positive `scale`. Reflection through `expm1` preserves probabilities
+  near one; an overflow-safe Mills seed, correction, derivative, and two bounded
+  residual-improving refinements preserve lower tails after ordinary
+  probabilities underflow. A pinned SciPy `ndtri_exp` corpus adds 1,024 cases,
+  with three 100-digit mpmath anchors where SciPy loses intermediate-tail
+  accuracy, bringing the shared Normal oracle to 8,198 outcomes. Endpoints, non-finite
+  inputs, and unrepresentable affine results fail typed. Distribution objects,
+  defaults, sampling/RNG, fitting/inference, tensors/batches, symbolic/AD,
+  benchmarks, and platforms remain unclaimed.
+- Bounded equation convolution accepts two non-empty finite real lists, tuples,
+  or rank-1 vectors, returns full linear convolution, caps output at 1,000,000
+  elements and direct work at 10,000,000 multiply-adds, and uses compensated
+  per-coefficient accumulation. The two ASCII spellings share tree/VM and
+  registry metadata in a focused cross-engine smoke corpus; a separate kernel
+  oracle matches 512 pairs / 32,768 outputs against NumPy under explicit
+  forward-error bounds. Unicode `∗`, modes/axes, wider domains, FFT-based
+  algorithms, calibrated performance, and platforms remain unclaimed. The
+  integration repair also gives every f64/bool/complex Tensor shared tree/VM
+  first-axis integer indexing: rank one yields a scalar, higher rank a
+  dtype-preserving subtensor, negative indices normalize against axis zero,
+  zero-sized retained axes stay zero, and out-of-range/rank-zero, malformed
+  shape/storage, shape-overflow, or copies above 100,000 elements fail typed.
+- Bounded equation cross-correlation uses the same finite-real input, output,
+  work, accumulation, and failure contract as convolution, but reverses the
+  second signal by index and emits lags $-(m-1)..n-1$ in ascending order. This
+  is exactly the real one-dimensional full convention documented by
+  [SciPy](https://docs.scipy.org/doc/scipy/reference/generated/scipy.signal.correlate.html)
+  and used by `numpy.correlate(left, right, mode="full")`. Both ASCII spellings
+  share focused tree/VM/checker/docs/LSP/example evidence; a separate kernel
+  oracle matches 512 pairs / 32,552 coefficients. Unicode `⋆`, normalized or
+  same/valid modes, complex conjugation, axes/batches, FFT, broader domains,
+  benchmarks, and platforms remain unclaimed.
+- Ordinary `math` unary/binary/checked-integer runtime coverage is 12/12; its
+  exact behavior and remaining per-domain signature gaps are tracked in LANGUAGE
   D87/D89 and the production contract.
 - The equation engine now owns one exact-arity canonical unary table spanning
   circular/inverse/hyperbolic functions; exp/log variants; `sqrt`/`cbrt`;
@@ -109,6 +189,19 @@ gaps, not broad-CAS completion.
   preserving shape and reporting the failing flat index when a finite input
   produces a non-finite result. This failure is consistently `DomainError`, not
   the older `ValueError` spelling.
+- Equation `floor`/`ceil`/`round`/`trunc`/`fract` are a separate bounded
+  one-argument slice over exact `QQ`, finite `f64`, symbolic expressions,
+  recursive numeric lists/tuples, same-evaluation `Approx` evidence, and
+  rank-1/rank-2 dense-real tensors. `round` is half-even; `fract` is
+  `x - trunc(x)` and preserves floating signed zero. Containers preserve shape,
+  traversal is capped at depth 128 and 1,000,000 visited values, rank zero and
+  rank above two are rejected at the equation bridge, and nonfinite lanes carry
+  their full index. Arity is checked before arguments evaluate, exact scalars
+  retain the 16,384-bit ceiling, symbolic substitution propagates domain errors,
+  and transformed approximation evidence records `method->operation` while its
+  residual remains the upstream solver diagnostic. Pinned CPython 3.12.12 checks
+  640 exact/raw-bit scalar outcomes and pinned NumPy 2.4.6 checks 20,865 tensor
+  lanes bit-for-bit; tree and VM boundary results/errors are identical.
 - Symbolic inputs remain formal/exact under the same canonical names. Forward
   AD implements the checked formulas, including `erf`/`erfc`, and matches the
   symbolic surface; `gamma`/`lgamma` return typed `NotDifferentiable` until a
@@ -116,21 +209,54 @@ gaps, not broad-CAS completion.
 - ASCII `jacobian(expr)` and `hessian(expr)` now parse directly to the formal
   Jacobian/Hessian diff nodes with exact one-argument arity; extra arguments
   fail loudly.
-- Evidence: full `sema-math` 88 tests, `sema-math --test kernels` 27/27,
-  `sema-core --test equations` 11/11, and runtime equation integration are
-  green. These results do not close the matrix: equation rounding/`fract`,
-  complex numbers, bool tensors, reductions, dtype/device policy, broader
-  broadcasting, JVP/VJP/higher order, and the external oracle/formal profiles
-  remain open.
-- Internal approximate-domain evidence adds 8 focused tests for complex
-  arithmetic/functions/branch cuts/finite errors and quaternion Hamilton
-  algebra/inverse/rotation/slerp. This is kernel groundwork only, not a public
-  complex or quaternion conformance claim.
-- Internal rigorous-interval evidence adds 9 focused tests for construction,
+- Evidence: the complete `sema-math` package, equation integration, workspace
+  all-target suite, and required SymPy/PyTorch/SciPy/NumPy release script are
+  green. Public complex, D99 broadcasting, D100–D101 reductions, D102 bool
+  tensors, D103 dense linalg, and D104 conditional calculus are landed. These
+  results do not close Unicode floor/ceiling notation, `round(x, ndigits)`,
+  decimal/interval/dual rounding, higher-rank/integer/sparse/device tensors,
+  reverse/tensor AD, general CAS/numerics, benchmarks, or platforms.
+- Public complex evidence adds 320 seeded Python `cmath` cases, exact tree/VM
+  parity, signed-zero branch-cut checks, typed failures, annotation enforcement,
+  tagged JSON/session round trips, and fail-closed Python/JavaScript bridge
+  rejection. Public quaternion evidence adds same-domain Hamilton arithmetic,
+  norm/conjugate/inverse/normalization, rotation/slerp, annotations/codecs/
+  registry metadata, and 320 seeded SymPy algebra/rotation cases with exact
+  tree/VM parity.
+- Public rigorous-interval evidence builds on 9 focused kernel tests for construction,
   set operations, exact outward-rounded arithmetic, division/overflow/domain
   failures, certified square root, and bounded rational-series enclosures for
-  exp/log. This is a finite binary64 kernel, not a public interval/ball,
-  tensor, symbolic, or performance conformance claim; trigonometry is omitted.
+  exp/log, and exposes the finite closed domain with 1,216 Python containment
+  cases. This is not a general interval/ball, tensor, symbolic, or performance
+  conformance claim; trigonometry is omitted.
+- Bounded prime indexing and counting extend the exact number-theory slice:
+  `prime_nth(index)`/`prime(index)` return the one-based nth prime through
+  index 100,000 and `prime_count(value)`/`primepi(value)` count primes at or
+  below an exact non-negative integer through 2,000,000. All four spellings
+  share one deterministic Eratosthenes sieve whose Rosser-bounded allocation is
+  preflighted against an explicit 2,000,000 ceiling before any flag is written;
+  zero/negative indexes, out-of-profile inputs, and non-integer arguments fail
+  typed before evaluation. Evidence: 128 seeded/boundary pairs inside the
+  pinned SymPy number-theory oracle plus 520 additional seeded cases in the
+  combined prime/interpolation oracle, focused tree/VM parity, checker, docs,
+  LSP, and a dedicated Silver example. Larger profiles, faster algorithms, and
+  symbolic/tensor dispatch remain unclaimed.
+- Bounded polynomial interpolation exposes `interpolate(xs, ys, x)` and
+  `polynomial_interpolate(xs, ys)` over 1..=64 distinct knots via Newton
+  divided differences. When every knot, value, and query is exact the whole
+  computation stays in canonical `QQ` under the shared 16,384-bit ceiling and
+  coefficients are returned exactly (ascending monomial order, exactly one
+  entry per sample point, trailing zeros kept); any float input selects a
+  strict finite-real `f64` lane in which non-finite inputs, intermediates, and
+  results fail typed. Duplicate knots, length mismatches, empty samples, and
+  the 64-point ceiling are rejected before any divided-difference work. One
+  pinned subprocess matches 260 exact cases bit-for-bit against SymPy 1.14.0
+  and 260 finite-real cases against SciPy 1.17.1 barycentric evaluation, NumPy
+  2.4.6 `polyfit`, and correctly rounded exact rational references under
+  scaled forward-error bounds — 520 interpolation cases with zero divergence.
+  Piecewise/linear/spline/rational modes, extrapolation policy variants,
+  decimal/complex/interval/dual/symbolic/tensor/units domains, benchmarks, and
+  platforms remain unclaimed.
 
 ## 4. Shape, dtype, and dispatch law
 
@@ -143,16 +269,49 @@ tensor inputs. The rules are semantic, not an implementation accident:
    whose result is nonfinite and reports its flat index; other profiles may
    explicitly expose IEEE/PyTorch propagation semantics.
 2. Reductions declare axes, axis ordering, `keepdims`, accumulator dtype,
-   determinism, and empty-input behavior. A reduction is not pointwise.
-3. Binary pointwise functions declare scalar broadcast and any additional
-   broadcasting rules. The current native tensor contract permits scalar
-   broadcast and otherwise requires exact shape equality; NumPy-style
-   broadcasting must be a deliberate, tested language decision.
+   determinism, and empty-input behavior. D101 implements this contract for
+   strict dense-f64 sum/mean/product/min/max/arg reductions with 360 executed
+   NumPy cases. D102 adds real bool storage plus signed-axis `any`/`all`, whose
+   empty identities are false/true. Integer result dtype, sparse/device variants,
+   and performance/platform evidence remain open.
+3. Binary pointwise dense-f64 functions use the D99 NumPy-compatible
+   trailing-axis contract: aligned dimensions must be equal or one, rank-zero
+   tensors are scalars, zero-sized axes remain empty, and the resolved product
+   is resource-checked before allocation. Other domains/dtypes must explicitly
+   opt into or reject that rule; contractions never inherit it implicitly.
 4. Matrix operations declare rank, square/rectangular requirements, batch
    dimensions, transpose/conjugation behavior, conditioning thresholds, and
-   residual checks. Matrix exponential/logarithm are not elementwise exp/log.
-5. Boolean predicates require a boolean scalar/tensor representation; encoding
-   truth as floating `0/1` is not an acceptable final API.
+   residual checks. D103 implements the bounded dense-real equation slice for
+   `det`, `solve`, `inv`, Householder `qr`, and symmetric-only `eigh`. D121 adds
+   reduced rectangular `svd` and repairs `rank` with the same relative
+   singular-value threshold. D125 derives `pinv`/`pseudoinverse`,
+   `lstsq`/`least_squares`, and spectral `cond`/`condition_number` from that
+   factorization. Pseudoinverse returns shape `cols × rows`; least squares
+   returns `(solution, residual_norm, numerical_rank, singular_values)` and
+   checks the normal equations under a backward-error scale; condition number
+   returns positive infinity for numerical rank deficiency. Every
+   allocation/work estimate and derived value is checked, decompositions carry
+   residual/orthogonality/triangularity evidence, all public dense matrices are
+   nonempty, and static checking admits computed numeric
+   cells while rejecting evident non-real/ragged literals. A pinned NumPy 2.4.6
+   gate
+   covers 1,000 conditioned matrices (`n=1..16`, κ₂≤10⁶), 200 QR, 200 symmetric
+   eigen, 100 singular cases, plus 1,000 rectangular/scaled/rank-deficient
+   SVD/rank/pseudoinverse/least-squares/condition cases under scale-, dimension-,
+   and conditioning-aware relative bounds plus all four Moore-Penrose
+   conditions. The least-squares optimality check evaluates its full
+   backward-error scale without overflowing on representable extreme inputs.
+   General eig, tensor batching/dtypes/devices, wider complex decompositions, true sparse
+   factorization, full/batched SVD, multiple least-squares right-hand sides,
+   alternate condition norms, LU/Cholesky, performance, and platforms remain
+   open. Matrix exponential/logarithm are not elementwise exp/log.
+5. Boolean predicates use D102's explicit bool tensor payload; numeric and bool
+   comparisons produce bool tensors, `where` requires a bool condition and
+   same-dtype branches, and numeric tensors are rejected by `any`/`all`.
+   Every implicit tensor truth context—including contracts, `if`, boolean
+   operators, casts, filters, solver guards, and VM jumps—is a `DTypeError`;
+   callers must choose `any(tensor)` or `all(tensor)`. Encoding truth as
+   floating `0/1` is forbidden.
 6. Dtype promotion, precision, device transfer, layout, aliasing, mutability,
    and deterministic-reduction behavior are explicit. Unsupported combinations
    return `DTypeError`, `ShapeError`, or `DeviceError`.
@@ -182,6 +341,16 @@ mixed dtype, and unsupported device.
 - Domain-sensitive identities retain side conditions. `x/x = 1` cannot be
   proved without `x != 0`; square roots, logs, inverse trig, complex branch cuts,
   and matrix inverses follow the same rule.
+- D104 makes the first part of that rule executable: equation
+  `cancel(expr)` and `integrate(expr, variable[, lower, upper])` return both a
+  symbolic result and normalized `nonzero`/`nonnegative`/`positive`
+  conditions. The exact bounded fragment covers perfect rational powers, QQ
+  polynomials and rational powers of the integration variable; source
+  singularities survive additive cancellation/expansion, definite intervals
+  are checked against every condition, and exact outputs are revalidated under
+  the 16,384-bit ceiling. General elementary/multivariate integration, limits,
+  series, complex branches, and rewrite certificates remain open; the required
+  SymPy/PyTorch/SciPy volume gates now pass.
 - Complex differentiation states whether a function is holomorphic or uses
   Wirtinger derivatives; quaternion multiplication preserves operand order and
   tensor elementwise dispatch is available only where explicitly declared.
@@ -199,6 +368,33 @@ Infeasible, unbounded, divergent, timeout, numerical failure, and unknown are
 distinct. Bounds apply to iterations, search nodes, generated terms, memory,
 wall time, subprocess output, and certificate size.
 
+The first public LP slice is intentionally narrower than that target:
+`linear_program(c, A, b[, max_iterations])` and its exact alias `lp` solve
+
+$$
+\max_{x \ge 0} c^T x \quad \text{subject to} \quad A x \le b.
+$$
+
+Inputs are finite dense-real vectors and one rectangular matrix, with no scalar,
+boolean, flat-list-as-matrix, tensor-rank, or symbolic coercion. The profile is
+bounded to 64 variables, 128 constraints, 32,768 tableau cells, and 100,000
+pivots. A deterministic two-phase simplex uses Bland's first eligible entering
+column and a stable basis-index leaving tie-break. Its `LinearProgramResult`
+reports `status`, optional `solution` and `objective`, optional
+`primal_residual`, `iterations`, and `method`. `Optimal`, `Infeasible`,
+`Unbounded`, `IterationLimit`, and `NumericalFailure` are distinct; absent
+optima are `None`, never NaN or a fabricated point. An iteration-limit result
+may expose an incumbent only after each original constraint passes its own
+row-scaled feasibility check; its status still does not claim optimality.
+
+The required SciPy 1.17.1 / NumPy 2.4.6 gate checks 500 seeded cases (420
+optimal, 40 infeasible, 40 unbounded), objective agreement and independently
+computed feasibility residuals. This remains a non-shipping partial profile:
+minimization modeling, arbitrary bounds/equalities, exact/decimal/interval/
+symbolic/tensor/sparse/unit domains, dual and infeasibility certificates,
+sensitivity/basis evidence, interior-point/external adapters, benchmarks, and
+multi-platform evidence are open.
+
 ## 7. External engine boundary
 
 Sema should reuse mature engines instead of imitating all of them:
@@ -209,7 +405,7 @@ Sema should reuse mature engines instead of imitating all of them:
 | NumPy/SciPy | Numerical kernels and differential oracle | Shape/dtype contract plus residual/error/tolerance checks |
 | PyTorch | Tensor and AD oracle/backend | Explicit dtype/device/shape; gradcheck-style evidence; no silent detach/copy |
 | SMT-LIB solvers | SAT/SMT/CSP/optimization | Prefer proof/model/unsat-core artifacts; models and certificates are checked |
-| Lean 4 | Kernel-checked formal theorem boundary | Import a versioned theorem statement and independently kernel-check the proof term |
+| Lean 4 | Exact-version development checker with production pins disabled | `import lean; lean.check(source)` checks exact Lean 4.10.0 over a conservative named-theorem fragment; non-persisted `example` declarations are rejected. Startup selection is I/O-free and exact source/pin/policy discovery plus resolved-identity execution approvals precede toolchain and process work. Captured PATH execution is non-proof `CheckedUntrusted`. Optional pins validate a canonical symlink-free root-owned/non-writable toolchain but return `Unavailable` before execution on every platform. The macOS prototype's bounded stdin → `/dev/fd/0` transport closes the source-path race, but allow-default read/process/IPC authority, incomplete quotas and dependency-closure identity, metadata-only replay, absent transitive axiom audit, unsigned evidence, and missing platforms still disqualify it. Authentic results are immutable/no-truth and only `lean.is_verified` consumes their origin; it is currently always false. All public results have `accepted=false` and `execution_confined=false`; `AuthenticatedConfined` and `Verified` are unreachable |
 | Wolfram | Broad symbolic/numeric candidate backend | Treat output as untrusted unless checked; record engine/version/assumptions/query |
 
 Adapters run behind capability policy, sandboxing, resource limits, version
@@ -264,8 +460,14 @@ Pinned semantic references:
   relative regressions on pinned runners.
 
 Primary oracle lanes are Python `math`/`cmath`/`fractions`/`decimal`, SymPy,
-NumPy/SciPy, and PyTorch, with version-pinned optional lanes for Lean, SMT, and
-Wolfram. A release profile names which lanes are mandatory on each platform.
+NumPy/SciPy, PyTorch, the landed bounded Z3 SMT adapter, and the landed bounded
+Lean 4.10.0 source-check adapter, with an optional/future lane for Wolfram. A release profile names which lanes
+are mandatory on each platform.
+Release and CI evidence must invoke `scripts/run_scientific_release_gates.sh`;
+it exports `SEMA_REQUIRE_PYTHON_PARITY=1` and runs the pinned SymPy, PyTorch,
+SciPy/NumPy, and dense-linalg targets with visible evidence. Individual tests
+may skip with an explicit cause on developer machines lacking the oracle, but
+that path cannot satisfy this release gate.
 
 Adapters share four typed, versioned boundaries rather than source strings or
 backend-native objects:
@@ -284,13 +486,46 @@ backend-native objects:
 Each backend runs in a version-pinned bounded worker with operation/domain/
 dtype/device capability negotiation. SymPy receives only the whitelisted AST,
 not its eval-backed [`parse_expr`](https://docs.sympy.org/latest/modules/parsing.html);
-Lean evidence is replayed by the kernel or
-[`lean4checker --fresh`](https://lean-lang.org/doc/reference/latest/ValidatingProofs/);
+Lean evidence distinguishes metadata replay, same-kernel replay through
+[`lean4checker --fresh`](https://lean-lang.org/doc/reference/latest/ValidatingProofs/),
+transitive axiom audit, and implementation-independent verification rather
+than collapsing them into one backend boolean;
 SMT preserves `sat`, `unsat`, and `unknown` as distinct outcomes; interval
 results compare by containment under controlled rounding; and numerical solver
 success is independently checked for feasibility, residuals, KKT conditions,
 and local/global scope. Wolfram remains an optional CI/developer oracle unless
 deployment licensing explicitly permits production use.
+
+Lean source elaboration is treated as untrusted code execution: tactics,
+macros, and command elaborators can perform `IO`, so candidate source is never
+built in the main Sema process. The D109 adapter bounds source, wall time, and
+both output streams, uses private temporary artifacts, and requires
+`proc.run`. It captures tool selection without I/O, validates the named-theorem
+fragment before governance/toolchain work, and binds discovery/execution
+approvals to source, policy, pin, and resolved identity. Pinned checks are
+disabled before execution on every platform. The macOS runner prototype
+revalidates Seatbelt and candidate source/profile metadata and sends source
+once through a bounded stdin pipe to `/dev/fd/0`, so no source pathname can be
+swapped. It remains unqualified because reads/process/IPC are allow-default,
+full OS-enforced quotas, privilege separation, and immutable toolchain/checker/
+auditor closure are absent. Cortex-governed runs therefore cannot execute
+pinned Lean; `AuthenticatedConfined` and `Verified` remain unreachable.
+`lean4checker --fresh` replays declarations through the same Lean kernel but,
+per Lean's own trust documentation, assumes structurally valid `.olean` input.
+On Lean 4.10 it can support an honest future `KernelReplayed` claim, not
+implementation-independent `Verified`. The official comparator supports newer
+Lean versions, not 4.10; broad verification therefore requires a qualified
+Lean upgrade or a separately reviewed backport plus independent checker. Until
+a deny-default isolated worker and replay pipeline exist, the adapter returns
+`Unavailable` for pins and does not issue production-proof evidence. The
+current fragment requires named theorems because Lean 4.10 discards `example`
+declarations from the environment. It rejects known native-evaluation escape
+tokens but does not yet traverse every submitted root's type/value and every
+encountered axiom's type under a bounded canonical audit. Parsing the textual
+`#print axioms` output is explicitly insufficient. Development executables are
+resolved from the host `PATH`, so for `CheckedUntrusted` results host path
+integrity and replacement races remain outside this bounded evidence claim;
+pinned runs resolve only the operator's digest-pinned canonical path.
 
 ### 8.1 Broad-CAS production profile
 
@@ -322,6 +557,44 @@ This profile remains stop-ship until the generated matrix covers, at minimum:
 No subset of scalar wrappers, successful parsing, or raw foreign-engine call is
 accepted as completion of this profile.
 
+### 8.2 Advertised v0.1 profile
+
+The broad-CAS matrix above is the long-term target; the *advertised profile*
+is the reviewable subset of it that a v0.1 release actually claims.
+`impl/advertised-profile-v0.1.json` draws that boundary as a machine-readable
+proposal (`metadata.status: "proposed"`, `review_required: true`): the
+per-spelling shipping bar applies to advertised rows, while every other
+documented spelling stays honestly `planned`/out-of-profile — visible,
+typed-failing, and excluded from release claims rather than silently implied.
+
+Scientific entries are keyed by resolved spelling-row id
+(`<operation_id>#<spelling_index>`, exactly as
+`scripts/validate_scientific_conformance.py` resolves rows) and pin the
+spelling text beside the id, so reordering an operation's spellings fails
+closed instead of quietly advertising a different public name. Each entry
+also lists `missing_evidence`: the evidence classes that still block the
+row's shipping flip, mirroring the ledger's shipping bar — the six
+implementation layers must be `implemented`, every class (runtime, vm,
+checker, docs, lsp, tests, oracle, comparator, benchmark, platform) needs an
+anchor bound exclusively to the operation, the oracle/comparator/benchmark/
+platform registry cells must be `implemented`, and the platform matrix must
+verify every required platform. `scripts/validate_advertised_profile.py`
+re-validates both ledgers, recomputes every advertised row's
+status/spelling/missing-evidence, fails closed on any drift, and prints the
+deterministic in-profile counts, per-class evidence-gap histograms, and
+`remaining-to-ship` totals that serve as the program's remaining-work
+denominator (the exact computation is specified in
+[CONFORMANCE.md](./CONFORMANCE.md)). Histogram zero is necessary but not
+sufficient: the shipping flip itself still requires the ledger's exact
+`sema.scientific-machine-evidence/v2` artifacts.
+
+At proposal time (2026-07-12) the conservative boundary advertises every
+ledger row with status `implemented` or `partial` backed by live fail-closed
+evidence anchors and excludes every `planned` row: 219 of 650 spelling rows
+across 171 operations and 23 families, plus 56 of 58 language-ledger rows.
+Review must prune or extend that boundary before approval; the validator
+output, not this paragraph, is authoritative for current numbers.
+
 ## 9. Delivery order and no-ship rule
 
 1. Generate the inventory and freeze domain/error/shape semantics.
@@ -330,7 +603,7 @@ accepted as completion of this profile.
 4. Add complex, interval, quaternion, and richer dtype foundations.
 5. Add dense/sparse linear algebra and certified numerical calculus.
 6. Add LP/QP/NLP/MIP and differential-equation adapters with residual gates.
-7. Add Lean/SMT/SymPy/Wolfram adapters and certificate/result checkers.
+7. Harden and widen the landed SMT/SymPy checked slices; add Lean/Wolfram routes.
 8. Expand the supported release profile only when its matrix rows are green.
 
 Sema is not “scientifically complete” merely because syntax parses or an

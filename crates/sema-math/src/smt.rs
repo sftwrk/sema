@@ -1,5 +1,5 @@
-//! Trusted SMT boundary (W4 items 3–4): bounded QF_LIA/QF_LRA obligations and
-//! finite-CSP certificates, cross-checked through the pinned external Z3.
+//! Bounded SMT boundary (W4 items 3–4): QF_LIA/QF_LRA solver reports and
+//! finite-CSP certificates, cross-checked through the selected external Z3.
 //!
 //! Fragment: quantifier-free claims built from integer/real *linear* arithmetic
 //! (`+`, `-`, scalar `*`, division by a nonzero constant), the comparisons
@@ -7,7 +7,7 @@
 //! else (nonlinear products, `iff`/`xor`, floor-division/modulo, functions,
 //! quantifiers, …) returns a typed `Unknown(reason)` — never an approximation.
 //!
-//! Trust model mirrors `proof_producer`/`proof_checker`:
+//! Trust model keeps external decisions separate from checked native proofs:
 //! - [`emit`] lowers a claim into a canonical exact linear IR and a canonical
 //!   SMT-LIB2 script (deterministic: variables in lexicographic byte order,
 //!   atoms normalized to `term <cmp> 0`).
@@ -16,21 +16,28 @@
 //!   typed `Unknown("z3-unavailable…")`, fail closed. Every invocation is
 //!   bounded (soft `-t` per query, hard `-T` per process, script and output
 //!   byte ceilings).
-//! - [`checker`] alone constructs `Proved`/`Disproved`. A claim is proved by
-//!   asserting its NEGATION and checking `unsat`; the certificate binds the
-//!   obligation digest + logic + z3 version and is replayed (re-lowered,
-//!   re-emitted, digest-compared) before acceptance. A `sat` model is only
-//!   trusted after exact rational substitution in OUR evaluator falsifies the
-//!   claim; `unknown` is preserved. A model (LLM/CAS/solver) can propose an
-//!   obligation, but nothing outside [`checker`] can mark it proved.
+//! - [`solver_evidence`] records negation-`unsat` only as `UnverifiedUnsat`.
+//!   Its SHA-256-bound script, logic, and self-reported solver identity provide
+//!   replayable provenance, not theorem truth. An arbitrary configured
+//!   executable can print `unsat`, so this boundary cannot construct `Proved`.
+//! - [`checker`] accepts a `sat` model only after exact rational substitution
+//!   in our evaluator independently demonstrates that it falsifies the claim;
+//!   `unknown` is preserved. Only a separately checked proof object may enter
+//!   a higher-level proved outcome.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::{Read, Write};
 use std::path::PathBuf;
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::mpsc::{self, RecvTimeoutError, SyncSender};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
 
 use num_bigint::BigInt;
 use num_rational::BigRational;
 use num_traits::{Signed, ToPrimitive, Zero};
 use sema_core::math_ast::MathExpr;
+use sha2::{Digest, Sha256};
 
 /// Maximum expression nodes lowered per claim.
 pub const MAX_SMT_NODES: usize = 20_000;
@@ -44,10 +51,16 @@ pub const MAX_SMT_POW: u16 = 32;
 pub const MAX_SMT_SCRIPT_BYTES: usize = 1 << 20;
 /// Maximum bytes read back from one z3 invocation.
 pub const MAX_Z3_OUTPUT_BYTES: usize = 1 << 20;
+/// Maximum diagnostic bytes read from one z3 invocation.
+pub const MAX_Z3_STDERR_BYTES: usize = 8 << 10;
 /// Soft per-query z3 timeout (`-t:`), milliseconds.
 pub const Z3_SOFT_TIMEOUT_MS: u32 = 5_000;
 /// Hard per-process z3 timeout (`-T:`), seconds.
 pub const Z3_HARD_TIMEOUT_SECS: u32 = 30;
+/// Host-enforced wall deadline; independent of solver-provided timeout flags.
+pub const Z3_HOST_TIMEOUT_MS: u64 = (Z3_HARD_TIMEOUT_SECS as u64 + 1) * 1_000;
+/// Host-enforced wall deadline for the solver identity probe.
+pub const Z3_VERSION_TIMEOUT_MS: u64 = 5_000;
 /// Maximum variables in a finite CSP.
 pub const MAX_CSP_VARIABLES: usize = 8;
 /// Maximum finite-CSP search space (product of domain sizes).
@@ -88,15 +101,15 @@ impl SmtLogic {
     }
 }
 
-/// Replayable evidence for an `unsat`-negation proof: the canonical decision
-/// script, its digest, the selected logic, and the solver identity that
-/// produced the verdict. Any field mutation is rejected by
-/// [`verify_smt_certificate`].
+/// Replayable provenance for an external solver's `unsat` report: the
+/// canonical decision script, its digest, the selected logic, and the
+/// self-reported solver identity. This evidence does not contain an
+/// independently checkable proof object.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SmtCertificate {
+pub struct SmtSolverEvidence {
     pub version: u8,
     pub logic: SmtLogic,
-    /// FNV-1a 64 hex digest of `script`.
+    /// SHA-256 hex digest of `script`.
     pub obligation_digest: String,
     /// Exact `z3 --version` line of the producing solver.
     pub z3_version: String,
@@ -104,9 +117,9 @@ pub struct SmtCertificate {
     pub script: String,
 }
 
-impl SmtCertificate {
-    /// Stable certificate reference binding digest + logic + solver identity.
-    pub fn certificate_ref(&self) -> String {
+impl SmtSolverEvidence {
+    /// Stable evidence reference binding digest + logic + solver identity.
+    pub fn evidence_ref(&self) -> String {
         let identity = format!(
             "{}|{}|{}|{}",
             self.version,
@@ -115,19 +128,20 @@ impl SmtCertificate {
             self.z3_version
         );
         format!(
-            "sema:proof:smt:v1:{}:{:016x}",
+            "sema:evidence:smt-solver:v1:{}:{}",
             self.logic.ref_name(),
-            fnv64(identity.as_bytes())
+            sha256_hex(identity.as_bytes())
         )
     }
 }
 
-/// Outcome of one bounded SMT obligation. Only [`checker`] constructs the
-/// `Proved` and `Disproved` variants.
+/// Outcome of one bounded SMT obligation. External `unsat` is deliberately
+/// distinct from proof: only an independently checkable proof object may ever
+/// introduce a proved outcome in a higher-level proof API.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SmtProofResult {
-    Proved {
-        certificate: SmtCertificate,
+    UnverifiedUnsat {
+        evidence: SmtSolverEvidence,
     },
     /// Exact counterexample, replayed in our own evaluator before acceptance.
     /// Ordered lexicographically by variable name.
@@ -170,11 +184,17 @@ pub fn prove_claim_with(solver: &Z3Solver, claim: &MathExpr, logic: SmtLogic) ->
     };
     match z3run::parse_solver_output(&raw) {
         Ok((z3run::Verdict::Unsat, _)) => {
-            let digest = format!("{:016x}", fnv64(script.as_bytes()));
-            checker::accept_unsat(claim, logic, script, digest, solver.version().to_string())
-                .unwrap_or_else(|reason| SmtProofResult::Unknown {
-                    reason: format!("certificate rejected: {reason}"),
-                })
+            let digest = sha256_hex(script.as_bytes());
+            solver_evidence::record_unsat(
+                claim,
+                logic,
+                script,
+                digest,
+                solver.version().to_string(),
+            )
+            .unwrap_or_else(|reason| SmtProofResult::Unknown {
+                reason: format!("solver evidence rejected: {reason}"),
+            })
         }
         Ok((z3run::Verdict::Sat, _)) => {
             // Phase 2: only a `sat` verdict earns a model query. The rerun
@@ -223,9 +243,7 @@ pub fn prove_claim_with(solver: &Z3Solver, claim: &MathExpr, logic: SmtLogic) ->
             })
         }
         Ok((z3run::Verdict::Unknown, _)) => SmtProofResult::Unknown {
-            reason: format!(
-                "z3 returned unknown within the {Z3_SOFT_TIMEOUT_MS} ms soft timeout"
-            ),
+            reason: format!("z3 returned unknown within the {Z3_SOFT_TIMEOUT_MS} ms soft timeout"),
         },
         Ok((z3run::Verdict::Timeout, _)) => SmtProofResult::Unknown {
             reason: format!("z3 hard timeout after {Z3_HARD_TIMEOUT_SECS} s"),
@@ -236,35 +254,34 @@ pub fn prove_claim_with(solver: &Z3Solver, claim: &MathExpr, logic: SmtLogic) ->
     }
 }
 
-/// Independent certificate replay: re-lower the claim, re-emit the canonical
-/// script, and compare script + digest (+ solver identity when the caller has
-/// a live expectation). Any mutation of `version`, `logic`, `script`,
-/// `obligation_digest`, or (given `expected_z3_version`) `z3_version` fails.
-pub fn verify_smt_certificate(
+/// Verify external-solver provenance: re-lower the claim, re-emit the
+/// canonical script, and compare script + digest (+ the self-reported solver
+/// identity when supplied). This checks evidence integrity, not theorem truth.
+pub fn verify_smt_solver_evidence(
     claim: &MathExpr,
-    certificate: &SmtCertificate,
+    evidence: &SmtSolverEvidence,
     expected_z3_version: Option<&str>,
 ) -> Result<(), String> {
-    if certificate.version != 1 {
+    if evidence.version != 1 {
         return Err(format!(
-            "unsupported SMT certificate version {}",
-            certificate.version
+            "unsupported SMT solver evidence version {}",
+            evidence.version
         ));
     }
-    let obligation = emit::lower_claim(claim, certificate.logic)?;
+    let obligation = emit::lower_claim(claim, evidence.logic)?;
     let script = emit::proof_script(&obligation)?;
-    if script != certificate.script {
-        return Err("certificate script does not replay from the claim".into());
+    if script != evidence.script {
+        return Err("solver evidence script does not replay from the claim".into());
     }
-    let digest = format!("{:016x}", fnv64(script.as_bytes()));
-    if digest != certificate.obligation_digest {
-        return Err("certificate obligation digest does not match the replayed script".into());
+    let digest = sha256_hex(script.as_bytes());
+    if digest != evidence.obligation_digest {
+        return Err("solver evidence digest does not match the replayed script".into());
     }
     if let Some(expected) = expected_z3_version {
-        if expected != certificate.z3_version {
+        if expected != evidence.z3_version {
             return Err(format!(
-                "certificate solver identity '{}' does not match the resolved z3 '{}'",
-                certificate.z3_version, expected
+                "solver evidence identity '{}' does not match the resolved z3 '{}'",
+                evidence.z3_version, expected
             ));
         }
     }
@@ -408,7 +425,12 @@ fn enumerate_csp(
             .collect();
         let model = pairs
             .iter()
-            .map(|(name, value)| (name.clone(), BigRational::from_integer(BigInt::from(*value))))
+            .map(|(name, value)| {
+                (
+                    name.clone(),
+                    BigRational::from_integer(BigInt::from(*value)),
+                )
+            })
             .collect::<BTreeMap<_, _>>();
         if checker::eval_formula(&csp.formula, &model)? {
             let certificate = CspCertificate {
@@ -418,8 +440,9 @@ fn enumerate_csp(
             };
             // Fail closed: an accepted solution that cannot replay is an
             // internal defect, never silently returned.
-            verify_csp_certificate(csp, &certificate)
-                .map_err(|reason| format!("enumerator produced an uncertifiable solution: {reason}"))?;
+            verify_csp_certificate(csp, &certificate).map_err(|reason| {
+                format!("enumerator produced an uncertifiable solution: {reason}")
+            })?;
             accepted.push(certificate);
         }
         return Ok(());
@@ -463,7 +486,10 @@ pub fn verify_csp_certificate(csp: &FiniteCsp, certificate: &CspCertificate) -> 
                 var.lo, var.hi
             ));
         }
-        model.insert(name.clone(), BigRational::from_integer(BigInt::from(*value)));
+        model.insert(
+            name.clone(),
+            BigRational::from_integer(BigInt::from(*value)),
+        );
     }
     if !checker::eval_formula(&csp.formula, &model)? {
         return Err("assignment does not satisfy the constraint under exact substitution".into());
@@ -541,9 +567,9 @@ pub fn csp_z3_model_set(
                 let model = model.ok_or("z3 answered sat without a model")?;
                 let mut assignment = Vec::with_capacity(csp.vars.len());
                 for var in &csp.vars {
-                    let value = model.get(&var.name).ok_or_else(|| {
-                        format!("z3 model omits CSP variable '{}'", var.name)
-                    })?;
+                    let value = model
+                        .get(&var.name)
+                        .ok_or_else(|| format!("z3 model omits CSP variable '{}'", var.name))?;
                     if !value.is_integer() {
                         return Err(format!(
                             "z3 model value {value} for '{}' is not an integer",
@@ -633,20 +659,13 @@ fn csp_script(
         script.push_str(&format!("(get-value ({names}))\n"));
     }
     if script.len() > MAX_SMT_SCRIPT_BYTES {
-        return Err(format!(
-            "CSP script exceeds {MAX_SMT_SCRIPT_BYTES} bytes"
-        ));
+        return Err(format!("CSP script exceeds {MAX_SMT_SCRIPT_BYTES} bytes"));
     }
     Ok(script)
 }
 
-fn fnv64(bytes: &[u8]) -> u64 {
-    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
-    for byte in bytes {
-        hash ^= u64::from(*byte);
-        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
-    }
-    hash
+fn sha256_hex(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
 }
 
 // ---------------------------------------------------------------------------
@@ -820,7 +839,11 @@ pub(crate) mod emit {
                     Box::new(lower_formula(left, logic, vars, budget)?),
                     Box::new(lower_formula(right, logic, vars, budget)?),
                 )),
-                MathBin::Eq | MathBin::Ne | MathBin::Lt | MathBin::Le | MathBin::Gt
+                MathBin::Eq
+                | MathBin::Ne
+                | MathBin::Lt
+                | MathBin::Le
+                | MathBin::Gt
                 | MathBin::Ge => {
                     let lhs = lower_linear(left, logic, vars, budget)?;
                     let rhs = lower_linear(right, logic, vars, budget)?;
@@ -1123,7 +1146,11 @@ pub(crate) mod emit {
     /// matching z3's own model output style.
     fn number_smt(value: &BigRational, logic: SmtLogic) -> String {
         let negative = value.is_negative();
-        let magnitude = if negative { -value.clone() } else { value.clone() };
+        let magnitude = if negative {
+            -value.clone()
+        } else {
+            value.clone()
+        };
         let body = match logic {
             SmtLogic::QfLia => magnitude.numer().to_string(),
             SmtLogic::QfLra => {
@@ -1170,6 +1197,13 @@ impl Z3Solver {
     /// [`Z3Solver::resolve`] with an explicit override (tests use this instead
     /// of mutating the process environment).
     pub fn resolve_with_override(override_path: Option<PathBuf>) -> Result<Z3Solver, String> {
+        Self::resolve_with_timeout(override_path, Duration::from_millis(Z3_VERSION_TIMEOUT_MS))
+    }
+
+    fn resolve_with_timeout(
+        override_path: Option<PathBuf>,
+        timeout: Duration,
+    ) -> Result<Z3Solver, String> {
         let path = override_path.unwrap_or_else(|| PathBuf::from(PINNED_Z3));
         if !path.is_file() {
             return Err(format!(
@@ -1177,15 +1211,18 @@ impl Z3Solver {
                 path.display()
             ));
         }
-        let output = std::process::Command::new(&path)
-            .arg("--version")
-            .output()
-            .map_err(|error| {
-                format!(
-                    "z3-unavailable: failed to execute {}: {error}",
-                    path.display()
-                )
-            })?;
+        let output = run_z3_process(
+            &path,
+            &["--version".to_string()],
+            None,
+            Z3ProcessLimits {
+                stdout_bytes: 4_096,
+                stderr_bytes: 4_096,
+                timeout,
+            },
+            "z3 version probe",
+        )
+        .map_err(|error| format!("z3-unavailable: {error}"))?;
         if !output.status.success() {
             return Err(format!(
                 "z3-unavailable: {} --version exited with {}",
@@ -1193,11 +1230,21 @@ impl Z3Solver {
                 output.status
             ));
         }
-        let version = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        let version = String::from_utf8(output.stdout)
+            .map_err(|error| format!("z3-unavailable: --version is not UTF-8: {error}"))?
+            .trim()
+            .to_string();
         if version.is_empty() {
             return Err(format!(
                 "z3-unavailable: {} --version produced no output",
                 path.display()
+            ));
+        }
+        if !output.stderr.is_empty() {
+            return Err(format!(
+                "z3-unavailable: {} --version wrote to stderr: {}",
+                path.display(),
+                String::from_utf8_lossy(&output.stderr).trim()
             ));
         }
         Ok(Z3Solver { path, version })
@@ -1212,70 +1259,284 @@ impl Z3Solver {
     /// return its raw stdout. Script/output sizes and both timeouts are typed
     /// bounds; failures are errors, never fabricated verdicts.
     fn run(&self, script: &str) -> Result<String, String> {
-        use std::io::Read;
-        use std::io::Write;
-        use std::process::{Command, Stdio};
-
         if script.len() > MAX_SMT_SCRIPT_BYTES {
             return Err(format!("script exceeds {MAX_SMT_SCRIPT_BYTES} bytes"));
         }
-        let mut child = Command::new(&self.path)
-            .arg("-smt2")
-            .arg("-in")
-            .arg(format!("-t:{Z3_SOFT_TIMEOUT_MS}"))
-            .arg(format!("-T:{Z3_HARD_TIMEOUT_SECS}"))
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|error| format!("failed to spawn {}: {error}", self.path.display()))?;
-        let mut stdin = child.stdin.take().expect("stdin was piped");
-        let script_bytes = script.as_bytes().to_vec();
-        // Feed stdin from a helper thread so a solver that streams output
-        // early can never deadlock both pipes.
-        let writer = std::thread::spawn(move || {
-            let _ = stdin.write_all(&script_bytes);
-            drop(stdin);
-        });
-        let mut stdout = String::new();
-        let read = child
-            .stdout
-            .take()
-            .expect("stdout was piped")
-            .take(MAX_Z3_OUTPUT_BYTES as u64 + 1)
-            .read_to_string(&mut stdout);
-        let mut stderr = String::new();
-        let _ = child
-            .stderr
-            .take()
-            .expect("stderr was piped")
-            .take(8_192)
-            .read_to_string(&mut stderr);
-        let status = child
-            .wait()
-            .map_err(|error| format!("failed to wait for z3: {error}"))?;
-        writer.join().map_err(|_| "z3 stdin writer panicked")?;
-        read.map_err(|error| format!("failed to read z3 output: {error}"))?;
-        if stdout.len() > MAX_Z3_OUTPUT_BYTES {
-            return Err(format!("z3 output exceeds {MAX_Z3_OUTPUT_BYTES} bytes"));
-        }
+        let args = [
+            "-smt2".to_string(),
+            "-in".to_string(),
+            format!("-t:{Z3_SOFT_TIMEOUT_MS}"),
+            format!("-T:{Z3_HARD_TIMEOUT_SECS}"),
+        ];
+        let output = run_z3_process(
+            &self.path,
+            &args,
+            Some(script.as_bytes().to_vec()),
+            Z3ProcessLimits {
+                stdout_bytes: MAX_Z3_OUTPUT_BYTES,
+                stderr_bytes: MAX_Z3_STDERR_BYTES,
+                timeout: Duration::from_millis(Z3_HOST_TIMEOUT_MS),
+            },
+            "z3 query",
+        )?;
+        let stdout = String::from_utf8(output.stdout)
+            .map_err(|error| format!("z3-protocol: stdout is not UTF-8: {error}"))?;
+        let stderr = String::from_utf8_lossy(&output.stderr);
         if !stderr.trim().is_empty() {
-            return Err(format!("z3 wrote to stderr: {}", stderr.trim()));
+            return Err(format!("z3-stderr: {}", stderr.trim()));
         }
         // `-T:` hard timeouts legitimately exit nonzero after printing the
         // `timeout` token; every other nonzero exit is a hard failure.
-        if !status.success() && stdout.trim() != "timeout" {
+        if !output.status.success() && stdout.trim() != "timeout" {
             return Err(format!(
-                "z3 exited with {status}: {}",
+                "z3-exit: z3 exited with {}: {}",
+                output.status,
                 stdout.trim()
             ));
         }
         if stdout.trim().is_empty() {
-            return Err(format!("z3 produced no output (status {status})"));
+            return Err(format!(
+                "z3-protocol: z3 produced no output (status {})",
+                output.status
+            ));
         }
         Ok(stdout)
     }
 }
+
+struct Z3ProcessLimits {
+    stdout_bytes: usize,
+    stderr_bytes: usize,
+    timeout: Duration,
+}
+
+#[derive(Debug)]
+struct Z3ProcessOutput {
+    status: ExitStatus,
+    stdout: Vec<u8>,
+    stderr: Vec<u8>,
+}
+
+enum Z3ProcessEvent {
+    Complete,
+    Error(String),
+}
+
+fn run_z3_process(
+    path: &std::path::Path,
+    args: &[String],
+    input: Option<Vec<u8>>,
+    limits: Z3ProcessLimits,
+    label: &str,
+) -> Result<Z3ProcessOutput, String> {
+    let started = Instant::now();
+    let mut command = Command::new(path);
+    command
+        .args(args)
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    isolate_z3_process_group(&mut command);
+    let mut child = command
+        .spawn()
+        .map_err(|error| format!("z3-spawn: failed to spawn {}: {error}", path.display()))?;
+    let stdout = take_pipe(&mut child, label, "stdout", |child| child.stdout.take())?;
+    let stderr = take_pipe(&mut child, label, "stderr", |child| child.stderr.take())?;
+    let (event_tx, event_rx) = mpsc::sync_channel(4);
+    let stdout_reader =
+        match capture_z3_output(stdout, "stdout", limits.stdout_bytes, event_tx.clone()) {
+            Ok(reader) => reader,
+            Err(error) => {
+                terminate_z3(&mut child);
+                return Err(error);
+            }
+        };
+    let stderr_reader =
+        match capture_z3_output(stderr, "stderr", limits.stderr_bytes, event_tx.clone()) {
+            Ok(reader) => reader,
+            Err(error) => {
+                terminate_z3(&mut child);
+                return Err(error);
+            }
+        };
+    let writer = match input {
+        Some(input) => {
+            let mut stdin = match take_pipe(&mut child, label, "stdin", |child| child.stdin.take())
+            {
+                Ok(stdin) => stdin,
+                Err(error) => return Err(error),
+            };
+            let writer_events = event_tx.clone();
+            let writer = thread::Builder::new()
+                .name("sema-z3-stdin".into())
+                .spawn(move || {
+                    let result = stdin
+                        .write_all(&input)
+                        .map_err(|error| format!("z3-io: write stdin: {error}"));
+                    match &result {
+                        Ok(()) => {
+                            let _ = writer_events.try_send(Z3ProcessEvent::Complete);
+                        }
+                        Err(error) => {
+                            let _ = writer_events.try_send(Z3ProcessEvent::Error(error.clone()));
+                        }
+                    }
+                    result
+                });
+            match writer {
+                Ok(writer) => Some(writer),
+                Err(error) => {
+                    terminate_z3(&mut child);
+                    return Err(format!("z3-spawn: spawn stdin writer: {error}"));
+                }
+            }
+        }
+        None => None,
+    };
+    drop(event_tx);
+    let deadline = started
+        .checked_add(limits.timeout)
+        .unwrap_or_else(Instant::now);
+    let required_completions = if writer.is_some() { 3 } else { 2 };
+    let mut completions = 0;
+    while completions < required_completions {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        match event_rx.recv_timeout(remaining) {
+            Ok(Z3ProcessEvent::Complete) => completions += 1,
+            Ok(Z3ProcessEvent::Error(error)) => {
+                terminate_z3(&mut child);
+                return Err(error);
+            }
+            Err(RecvTimeoutError::Disconnected) => {
+                terminate_z3(&mut child);
+                return Err(format!("z3-io: {label} protocol workers disconnected"));
+            }
+            Err(RecvTimeoutError::Timeout) => {
+                terminate_z3(&mut child);
+                return Err(format!(
+                    "z3-timeout: {label} exceeded {} ms",
+                    limits.timeout.as_millis()
+                ));
+            }
+        }
+    }
+    // The group leader remains unreaped until this point, so its process-group
+    // id cannot be recycled while descendants are terminated.
+    kill_z3_process_group(&child);
+    // A process that closes both protocol streams but remains alive is not a
+    // successful solver; terminate the direct child before the bounded reap.
+    let _ = child.kill();
+    let status = match child.wait() {
+        Ok(status) => status,
+        Err(error) => {
+            terminate_z3(&mut child);
+            return Err(format!("z3-io: wait for {label}: {error}"));
+        }
+    };
+    let writer_result = match writer {
+        Some(writer) => writer
+            .join()
+            .map_err(|_| "z3-io: stdin writer panicked".to_string())?,
+        None => Ok(()),
+    };
+    let stdout = join_capture(stdout_reader);
+    let stderr = join_capture(stderr_reader);
+    writer_result?;
+    Ok(Z3ProcessOutput {
+        status,
+        stdout: stdout?,
+        stderr: stderr?,
+    })
+}
+
+fn take_pipe<T>(
+    child: &mut Child,
+    label: &str,
+    pipe: &str,
+    take: impl FnOnce(&mut Child) -> Option<T>,
+) -> Result<T, String> {
+    take(child).ok_or_else(|| {
+        terminate_z3(child);
+        format!("z3-spawn: {label} did not expose piped {pipe}")
+    })
+}
+
+fn capture_z3_output<R: Read + Send + 'static>(
+    mut reader: R,
+    stream: &'static str,
+    limit: usize,
+    events: SyncSender<Z3ProcessEvent>,
+) -> Result<JoinHandle<Result<Vec<u8>, String>>, String> {
+    thread::Builder::new()
+        .name(format!("sema-z3-{stream}"))
+        .spawn(move || {
+            let mut output = Vec::with_capacity(limit.min(8_192));
+            let mut chunk = [0u8; 8_192];
+            loop {
+                let count = match reader.read(&mut chunk) {
+                    Ok(count) => count,
+                    Err(error) => {
+                        let error = format!("z3-io: read {stream}: {error}");
+                        let _ = events.try_send(Z3ProcessEvent::Error(error.clone()));
+                        return Err(error);
+                    }
+                };
+                if count == 0 {
+                    let _ = events.try_send(Z3ProcessEvent::Complete);
+                    return Ok(output);
+                }
+                if output.len().saturating_add(count) > limit {
+                    let error = format!("z3-output-too-large: {stream} exceeded {limit} bytes");
+                    let _ = events.try_send(Z3ProcessEvent::Error(error.clone()));
+                    return Err(error);
+                }
+                output.extend_from_slice(&chunk[..count]);
+            }
+        })
+        .map_err(|error| format!("z3-spawn: spawn {stream} reader: {error}"))
+}
+
+fn join_capture(handle: JoinHandle<Result<Vec<u8>, String>>) -> Result<Vec<u8>, String> {
+    handle
+        .join()
+        .map_err(|_| "z3-io: output reader panicked".to_string())?
+}
+
+fn terminate_z3(child: &mut Child) {
+    kill_z3_process_group(child);
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+#[cfg(unix)]
+fn isolate_z3_process_group(command: &mut Command) {
+    use std::os::unix::process::CommandExt;
+
+    command.process_group(0);
+}
+
+#[cfg(not(unix))]
+fn isolate_z3_process_group(_command: &mut Command) {}
+
+#[cfg(unix)]
+fn kill_z3_process_group(child: &Child) {
+    extern "C" {
+        fn kill(pid: i32, signal: i32) -> i32;
+    }
+
+    // SAFETY: the child is placed in a fresh group whose id is its positive
+    // OS-issued PID; the negative id targets only that group.
+    unsafe {
+        let _ = kill(-(child.id() as i32), 9);
+    }
+}
+
+#[cfg(not(unix))]
+fn kill_z3_process_group(_child: &Child) {}
 
 pub(crate) mod z3run {
     use super::*;
@@ -1478,34 +1739,38 @@ pub(crate) mod z3run {
 }
 
 // ---------------------------------------------------------------------------
-// checker — the ONLY constructor of Proved/Disproved (trusted side)
+// solver_evidence — integrity-bound, explicitly unverified solver reports
 // ---------------------------------------------------------------------------
 
-pub(crate) mod checker {
-    use super::emit::{Cmp, Formula, LinExpr};
+mod solver_evidence {
     use super::*;
 
-    /// Accept an `unsat` negation verdict: independently replay the
-    /// certificate (re-lower, re-emit, digest-compare, solver identity) before
-    /// constructing `Proved`.
-    pub(crate) fn accept_unsat(
+    pub(crate) fn record_unsat(
         claim: &MathExpr,
         logic: SmtLogic,
         script: String,
         obligation_digest: String,
         z3_version: String,
     ) -> Result<SmtProofResult, String> {
-        let certificate = SmtCertificate {
+        let evidence = SmtSolverEvidence {
             version: 1,
             logic,
             obligation_digest,
             z3_version,
             script,
         };
-        let expected_version = certificate.z3_version.clone();
-        verify_smt_certificate(claim, &certificate, Some(&expected_version))?;
-        Ok(SmtProofResult::Proved { certificate })
+        verify_smt_solver_evidence(claim, &evidence, None)?;
+        Ok(SmtProofResult::UnverifiedUnsat { evidence })
     }
+}
+
+// ---------------------------------------------------------------------------
+// checker — exact local replay for external counterexamples
+// ---------------------------------------------------------------------------
+
+pub(crate) mod checker {
+    use super::emit::{Cmp, Formula, LinExpr};
+    use super::*;
 
     /// Accept a `sat` model of the NEGATED claim: the model must be sorted for
     /// the logic (integers in QF_LIA), cover every obligation variable, and
@@ -1580,5 +1845,241 @@ pub(crate) mod checker {
             sum += coeff * value;
         }
         Ok(sum)
+    }
+}
+
+#[cfg(all(test, unix))]
+mod z3_process_tests {
+    use super::*;
+    use sema_core::ast::DeclKind;
+    use sema_core::math_ast::EqItemKind;
+    use sema_core::parser;
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT_FAKE: AtomicU64 = AtomicU64::new(0);
+
+    struct FakeSolver {
+        dir: PathBuf,
+        path: PathBuf,
+    }
+
+    impl Drop for FakeSolver {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    fn executable(source: &str) -> FakeSolver {
+        let serial = NEXT_FAKE.fetch_add(1, Ordering::Relaxed);
+        let dir =
+            std::env::temp_dir().join(format!("sema-z3-boundary-{}-{serial}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("fake-z3");
+        fs::write(&path, source).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+        FakeSolver { dir, path }
+    }
+
+    fn solver(query: &str) -> (FakeSolver, Z3Solver) {
+        let fake = executable(&format!(
+            "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then\n  printf 'Z3 version fake\\n'\n  exit 0\nfi\n{query}\n"
+        ));
+        let solver =
+            Z3Solver::resolve_with_timeout(Some(fake.path.clone()), Duration::from_secs(2))
+                .unwrap();
+        (fake, solver)
+    }
+
+    fn claim(source: &str) -> MathExpr {
+        let module =
+            parser::parse(&format!("equation claim() -> Bool:\n    return {source}\n")).unwrap();
+        let equation = module
+            .decls
+            .into_iter()
+            .find_map(|declaration| match declaration.kind {
+                DeclKind::Equation(equation) => Some(*equation),
+                _ => None,
+            })
+            .unwrap();
+        equation
+            .body
+            .into_iter()
+            .find_map(|item| match item.kind {
+                EqItemKind::Return(expression) => Some(expression),
+                _ => None,
+            })
+            .unwrap()
+    }
+
+    fn attack_limits(stdout_bytes: usize, stderr_bytes: usize) -> Z3ProcessLimits {
+        Z3ProcessLimits {
+            stdout_bytes,
+            stderr_bytes,
+            timeout: Duration::from_millis(100),
+        }
+    }
+
+    fn python3_present() -> bool {
+        Command::new("python3")
+            .args(["-c", ""])
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(false)
+    }
+
+    #[test]
+    fn version_probe_has_a_host_deadline() {
+        let fake = executable("#!/bin/sh\nwhile :; do :; done\n");
+        let started = Instant::now();
+        let error =
+            Z3Solver::resolve_with_timeout(Some(fake.path.clone()), Duration::from_millis(75))
+                .unwrap_err();
+        assert!(error.contains("z3-timeout"), "{error}");
+        assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn query_has_a_host_deadline_and_kills_descendants() {
+        let marker_dir = std::env::temp_dir().join(format!(
+            "sema-z3-marker-{}-{}",
+            std::process::id(),
+            NEXT_FAKE.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir(&marker_dir).unwrap();
+        let marker = marker_dir.join("survived");
+        let (_fake, solver) = solver(&format!(
+            "( sleep 0.2; printf survived > {} ) &\nwhile :; do :; done",
+            marker.display()
+        ));
+        let error = run_z3_process(
+            &solver.path,
+            &["-smt2".into(), "-in".into()],
+            Some(b"(check-sat)\n".to_vec()),
+            attack_limits(1_024, 1_024),
+            "fake z3 query",
+        )
+        .unwrap_err();
+        assert!(error.contains("z3-timeout"), "{error}");
+        thread::sleep(Duration::from_millis(350));
+        assert!(
+            !marker.exists(),
+            "z3 descendant survived process-group kill"
+        );
+        fs::remove_dir_all(marker_dir).unwrap();
+    }
+
+    #[test]
+    fn closed_protocol_streams_cannot_turn_reap_into_a_hang() {
+        let (_fake, solver) = solver("exec </dev/null >/dev/null 2>/dev/null\nwhile :; do :; done");
+        let started = Instant::now();
+        let result = run_z3_process(
+            &solver.path,
+            &["-smt2".into(), "-in".into()],
+            Some(b"(check-sat)\n".to_vec()),
+            attack_limits(1_024, 1_024),
+            "closed-stream z3 query",
+        );
+        assert!(started.elapsed() < Duration::from_secs(2));
+        match result {
+            Ok(output) => assert!(!output.status.success()),
+            Err(error) => assert!(error.starts_with("z3-"), "{error}"),
+        }
+    }
+
+    #[test]
+    fn escaped_pipe_holder_cannot_extend_the_call_deadline() {
+        if !python3_present() {
+            return;
+        }
+        let (_fake, solver) = solver(
+            "python3 -c 'import os,time; os.setsid(); time.sleep(1)' &\nwhile :; do :; done",
+        );
+        let started = Instant::now();
+        let error = run_z3_process(
+            &solver.path,
+            &["-smt2".into(), "-in".into()],
+            Some(b"(check-sat)\n".to_vec()),
+            attack_limits(1_024, 1_024),
+            "escaped-descendant z3 query",
+        )
+        .unwrap_err();
+        assert!(error.contains("z3-timeout"), "{error}");
+        assert!(started.elapsed() < Duration::from_millis(550));
+        thread::sleep(Duration::from_millis(1_050));
+    }
+
+    #[test]
+    fn blocked_large_stdin_and_dual_stream_flood_fail_within_deadline() {
+        if !python3_present() {
+            return;
+        }
+        let (_fake, solver) = solver(
+            "python3 -c 'import sys,threading; threading.Thread(target=lambda: [sys.stderr.write(\"e\"*1024) for _ in range(1024)]).start(); [sys.stdout.write(\"o\"*1024) for _ in range(1024)]'",
+        );
+        let started = Instant::now();
+        let error = run_z3_process(
+            &solver.path,
+            &["-smt2".into(), "-in".into()],
+            Some(vec![b'x'; 1 << 20]),
+            Z3ProcessLimits {
+                stdout_bytes: 1_024,
+                stderr_bytes: 1_024,
+                timeout: Duration::from_millis(500),
+            },
+            "dual-flood z3 query",
+        )
+        .unwrap_err();
+        assert!(error.contains("z3-output-too-large"), "{error}");
+        assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn stdout_and_stderr_floods_are_bounded() {
+        for (stream, redirect) in [("stdout", ""), ("stderr", ">&2")] {
+            let (_fake, solver) = solver(&format!(
+                "while :; do printf '0123456789abcdef0123456789abcdef' {redirect}; done"
+            ));
+            let error = run_z3_process(
+                &solver.path,
+                &["-smt2".into(), "-in".into()],
+                Some(b"(check-sat)\n".to_vec()),
+                attack_limits(1_024, 1_024),
+                "fake z3 query",
+            )
+            .unwrap_err();
+            assert!(
+                error.contains(&format!("z3-output-too-large: {stream}")),
+                "{error}"
+            );
+        }
+    }
+
+    #[test]
+    fn invalid_protocol_and_nonzero_exit_fail_loudly() {
+        let (_fake, invalid) = solver("printf 'not-a-verdict\\n'");
+        let raw = invalid.run("(check-sat)\n").unwrap();
+        let error = z3run::parse_solver_output(&raw).unwrap_err();
+        assert!(error.contains("unrecognized z3 verdict"), "{error}");
+
+        let (_fake, failing) = solver("exit 7");
+        let error = failing.run("(check-sat)\n").unwrap_err();
+        assert!(error.contains("z3-exit"), "{error}");
+    }
+
+    #[test]
+    fn arbitrary_unsat_executable_cannot_construct_a_proof() {
+        let (_fake, solver) = solver("printf 'unsat\\n'");
+        let expression = claim("1 = 2");
+        let SmtProofResult::UnverifiedUnsat { evidence } =
+            prove_claim_with(&solver, &expression, SmtLogic::QfLia)
+        else {
+            panic!("fake unsat must remain explicitly unverified");
+        };
+        verify_smt_solver_evidence(&expression, &evidence, Some(solver.version())).unwrap();
+        assert!(evidence
+            .evidence_ref()
+            .starts_with("sema:evidence:smt-solver:v1:qf_lia:"));
     }
 }

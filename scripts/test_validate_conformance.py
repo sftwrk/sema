@@ -45,6 +45,46 @@ class ConformanceValidatorTest(unittest.TestCase):
         errors = load_and_validate(SEMA_ROOT / "impl/conformance.json", SEMA_ROOT)
         self.assertEqual(errors, [])
 
+    def test_repository_function_row_is_shipping_with_cross_engine_evidence(self) -> None:
+        inventory = json.loads((SEMA_ROOT / "impl/conformance.json").read_text())
+        row = next(row for row in inventory["rows"] if row["id"] == "construct.function")
+        self.assertEqual((row["status"], row["shipping"]), ("implemented", True))
+        self.assertEqual(row["unknown_behavior"], "typed_error")
+        self.assertEqual(row["gaps"], [])
+        for group in ("runtime", "tests", "evidence"):
+            self.assertIn("function.vm", row["evidence"][group])
+
+    def test_repository_math_rows_record_executable_bounded_slices(self) -> None:
+        inventory = json.loads((SEMA_ROOT / "impl/conformance.json").read_text())
+        rows = {row["id"]: row for row in inventory["rows"]}
+        statistics = rows["math.probability_statistics"]
+        transforms = rows["math.transforms"]
+        self.assertEqual(
+            (statistics["status"], statistics["runtime_disposition"]),
+            ("partial", "executes"),
+        )
+        self.assertEqual(
+            statistics["evidence"]["tests"],
+            [
+                "actual.statistics",
+                "actual.normal_distribution",
+                "actual.normal_distribution_oracle",
+            ],
+        )
+        self.assertEqual(
+            (transforms["status"], transforms["runtime_disposition"]),
+            ("partial", "executes"),
+        )
+        self.assertEqual(
+            transforms["evidence"]["tests"],
+            [
+                "actual.convolution",
+                "actual.cross_correlation",
+                "actual.convolution_oracle",
+                "actual.cross_correlation_oracle",
+            ],
+        )
+
     def test_valid_minimal_inventory(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

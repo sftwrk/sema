@@ -20,12 +20,13 @@
 //! isolation. Private unique artifacts remove stale/shared-cache and ordinary
 //! concurrent-build races, not same-UID code injection.
 
+use std::collections::BTreeMap;
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use num_traits::ToPrimitive;
@@ -36,12 +37,40 @@ use sema_core::span::Span;
 
 use crate::interop::{BridgeOutcome, BridgeTarget};
 use crate::interp::{Ctx, Interp};
+use crate::pybridge::process_limits::{
+    run_bounded_preconfigured, ChildError, ChildErrorKind, CommandLimits,
+};
 use crate::value::Value;
 
 /// A loaded C shared library. The `libloading::Library` is kept alive for the
 /// interpreter's lifetime so returned symbols stay valid.
 pub struct CLib {
     lib: libloading::Library,
+    artifact_identity: Option<CArtifactIdentity>,
+}
+
+#[derive(Clone)]
+struct CArtifactIdentity {
+    translation_sha256: String,
+    artifact_sha256: String,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct CCompilerIdentity {
+    pub path: String,
+    pub sha256: String,
+    pub linker_path: Option<String>,
+    pub linker_sha256: Option<String>,
+    pub sysroot_path: Option<String>,
+    pub sysroot_settings_sha256: Option<String>,
+    pub toolchain_manifest_sha256: Option<String>,
+}
+
+#[derive(Clone)]
+struct CachedNativeIdentity {
+    metadata: std::fs::Metadata,
+    sha256: String,
+    header: Vec<u8>,
 }
 
 #[cfg(target_os = "macos")]
@@ -51,10 +80,11 @@ const DYLIB_EXT: &str = "so";
 #[cfg(windows)]
 const DYLIB_EXT: &str = "dll";
 static NEXT_NATIVE_BUILD: AtomicU64 = AtomicU64::new(0);
+static NATIVE_IDENTITY_CACHE: OnceLock<Mutex<BTreeMap<PathBuf, CachedNativeIdentity>>> =
+    OnceLock::new();
 
 struct PreparedC {
-    cc: String,
-    compiler_identity: Vec<u8>,
+    compiler: CCompilerIdentity,
     snapshot: Vec<u8>,
 }
 
@@ -92,6 +122,409 @@ enum CArgs {
     I64(Vec<i64>),
 }
 
+pub(crate) fn validate_c_symbol(symbol: &str) -> Result<(), String> {
+    let mut bytes = symbol.bytes();
+    let Some(first) = bytes.next() else {
+        return Err("C ABI symbol must not be empty".into());
+    };
+    if symbol.len() > 256
+        || !(first.is_ascii_alphabetic() || first == b'_')
+        || !bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+    {
+        return Err("C ABI symbol must be a bounded ASCII C identifier (maximum 256 bytes)".into());
+    }
+    Ok(())
+}
+
+pub(crate) fn c_signature_identity(def: &FnDef) -> Result<String, String> {
+    c_signature(def).map(|signature| format!("{signature:?}"))
+}
+
+pub(crate) fn validate_c_call(def: &FnDef, params: &[Value]) -> Result<(), String> {
+    let signature = c_signature(def)?;
+    marshal_c_args(&signature, params).map(|_| ())
+}
+
+pub(crate) fn require_qualified_c_abi_platform(source_kind: &str) -> Result<(), String> {
+    if cfg!(target_os = "macos") || (cfg!(unix) && source_kind == "c-prebuilt") {
+        Ok(())
+    } else if cfg!(windows) {
+        Err(
+            "C ABI execution is disabled on Windows until loader dependency search, private ACLs, cleanup, and native toolchain identities are approval-bound"
+                .into(),
+        )
+    } else if source_kind == "c-source" {
+        Err(
+            "C source compilation is only qualified on macOS; non-macOS source compilation is disabled until the complete compiler, linker, assembler, resource, specs, and sysroot closure is approval-bound"
+                .into(),
+        )
+    } else {
+        Err(
+            "C ABI execution is unavailable on this platform until its loader and native toolchain are qualified"
+                .into(),
+        )
+    }
+}
+
+pub(crate) fn resolve_c_compiler() -> Result<CCompilerIdentity, String> {
+    require_qualified_c_abi_platform("c-source")?;
+    let requested = std::env::var("CC").unwrap_or_else(|_| default_c_compiler().to_string());
+    c_compiler_identity(&requested)
+}
+
+#[cfg(target_os = "macos")]
+fn default_c_compiler() -> &'static str {
+    "/Library/Developer/CommandLineTools/usr/bin/clang"
+}
+
+#[cfg(not(target_os = "macos"))]
+fn default_c_compiler() -> &'static str {
+    "cc"
+}
+
+fn c_compiler_identity(requested: &str) -> Result<CCompilerIdentity, String> {
+    if requested.is_empty() || requested.len() > 4096 {
+        return Err("C compiler name must contain 1..=4096 bytes".into());
+    }
+    let requested_path = Path::new(&requested);
+    let candidate = if requested_path.is_absolute() {
+        requested_path.to_path_buf()
+    } else {
+        if requested_path.components().count() != 1 {
+            return Err("relative C compiler paths are not supported; use an absolute path".into());
+        }
+        let path = std::env::var_os("PATH")
+            .ok_or_else(|| "PATH is unavailable while resolving the C compiler".to_string())?;
+        std::env::split_paths(&path)
+            .filter(|directory| directory.is_absolute())
+            .map(|directory| directory.join(requested))
+            .find(|candidate| candidate.is_file())
+            .ok_or_else(|| format!("C compiler ({requested}) is unavailable"))?
+    };
+    let resolved = candidate
+        .canonicalize()
+        .map_err(|error| format!("resolve C compiler {}: {error}", candidate.display()))?;
+    #[cfg(target_os = "macos")]
+    let resolved = resolve_macos_compiler_driver(resolved)?;
+    let path = resolved
+        .to_str()
+        .ok_or_else(|| "resolved C compiler path is not valid UTF-8".to_string())?;
+    if path.len() > 4096 {
+        return Err("resolved C compiler path exceeds 4096 bytes".into());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if resolved
+            .metadata()
+            .map_err(|error| format!("inspect C compiler {path}: {error}"))?
+            .permissions()
+            .mode()
+            & 0o111
+            == 0
+        {
+            return Err(format!("C compiler {path} is not executable"));
+        }
+    }
+    let (digest, header) = read_native_identity_for_approval(&resolved, MAX_C_COMPILER_BYTES)?;
+    if !is_native_executable(&header) {
+        return Err("C compiler must be a native executable, not a script or wrapper".into());
+    }
+    let mut identity = CCompilerIdentity {
+        path: path.to_string(),
+        sha256: digest,
+        linker_path: None,
+        linker_sha256: None,
+        sysroot_path: None,
+        sysroot_settings_sha256: None,
+        toolchain_manifest_sha256: None,
+    };
+    #[cfg(target_os = "macos")]
+    populate_macos_toolchain_identity(&mut identity)?;
+    Ok(identity)
+}
+
+fn verify_c_compiler(identity: &CCompilerIdentity) -> Result<(), String> {
+    let (digest, header) =
+        read_cached_immutable_identity(Path::new(&identity.path), MAX_C_COMPILER_BYTES)?;
+    if !is_native_executable(&header) {
+        return Err("C compiler changed into a non-native executable after approval".into());
+    }
+    if digest == identity.sha256 {
+        Ok(())
+    } else {
+        Err(format!(
+            "C compiler identity changed after approval: expected {}, got {digest}",
+            identity.sha256
+        ))
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn resolve_macos_compiler_driver(resolved: PathBuf) -> Result<PathBuf, String> {
+    let system_launcher = matches!(
+        resolved.to_str(),
+        Some("/usr/bin/cc" | "/usr/bin/clang" | "/usr/bin/gcc")
+    );
+    if !system_launcher {
+        return Ok(resolved);
+    }
+    Err(format!(
+        "macOS C source bridges reject the xcrun launcher {}; set CC to the direct, immutable compiler (for example /Library/Developer/CommandLineTools/usr/bin/clang)",
+        resolved.display()
+    ))
+}
+
+#[cfg(target_os = "macos")]
+fn populate_macos_toolchain_identity(identity: &mut CCompilerIdentity) -> Result<(), String> {
+    const ROOT: &str = "/Library/Developer/CommandLineTools";
+    let direct_driver = format!("{ROOT}/usr/bin/clang");
+    if identity.path != direct_driver {
+        return Ok(());
+    }
+    let linker = Path::new(ROOT)
+        .join("usr/bin/ld")
+        .canonicalize()
+        .map_err(|error| format!("resolve macOS C linker under {ROOT}: {error}"))?;
+    let sysroot = Path::new(ROOT)
+        .join("SDKs/MacOSX.sdk")
+        .canonicalize()
+        .map_err(|error| format!("resolve macOS C SDK under {ROOT}: {error}"))?;
+    let settings = sysroot.join("SDKSettings.json");
+    verify_immutable_root_path(&linker, "macOS C linker")?;
+    let (linker_sha256, linker_header) =
+        read_cached_immutable_identity(&linker, MAX_C_COMPILER_BYTES)?;
+    if !is_native_executable(&linker_header) {
+        return Err(format!(
+            "macOS C linker {} is not a native executable",
+            linker.display()
+        ));
+    }
+    let settings_bytes = read_stable_regular_file(&settings, false, MAX_C_SDK_SETTINGS_BYTES)?;
+    identity.linker_path = Some(path_string(&linker, "macOS C linker")?);
+    identity.linker_sha256 = Some(linker_sha256);
+    identity.sysroot_path = Some(path_string(&sysroot, "macOS C SDK")?);
+    identity.sysroot_settings_sha256 = Some(sha256(&settings_bytes));
+    identity.toolchain_manifest_sha256 = Some(macos_toolchain_manifest(identity)?);
+    Ok(())
+}
+
+fn path_string(path: &Path, label: &str) -> Result<String, String> {
+    let value = path
+        .to_str()
+        .ok_or_else(|| format!("{label} path is not valid UTF-8"))?;
+    if value.len() > 4096 {
+        return Err(format!("{label} path exceeds 4096 bytes"));
+    }
+    Ok(value.to_string())
+}
+
+#[cfg(unix)]
+fn verify_immutable_c_compiler_path(identity: &CCompilerIdentity) -> Result<(), String> {
+    verify_immutable_root_path(Path::new(&identity.path), "C compiler")?;
+    verify_c_compiler(identity)?;
+    #[cfg(target_os = "macos")]
+    verify_macos_toolchain(identity)?;
+    Ok(())
+}
+
+#[cfg(unix)]
+fn verify_immutable_root_path(path: &Path, label: &str) -> Result<(), String> {
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::MetadataExt;
+
+    for ancestor in path.ancestors() {
+        let metadata = std::fs::symlink_metadata(ancestor)
+            .map_err(|error| format!("inspect {label} path {}: {error}", ancestor.display()))?;
+        if metadata.file_type().is_symlink() || metadata.uid() != 0 || metadata.mode() & 0o022 != 0
+        {
+            return Err(format!(
+                "{label} path {} must be root-owned and not group/world writable",
+                ancestor.display()
+            ));
+        }
+        if unsafe {
+            let path = std::ffi::CString::new(ancestor.as_os_str().as_bytes())
+                .map_err(|_| format!("{label} path contains NUL"))?;
+            libc::geteuid() != 0 && libc::access(path.as_ptr(), libc::W_OK) == 0
+        } {
+            return Err(format!(
+                "{label} path {} is writable by the runtime user",
+                ancestor.display()
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn verify_macos_toolchain(identity: &CCompilerIdentity) -> Result<(), String> {
+    let (Some(linker_path), Some(linker_sha256), Some(sysroot_path), Some(settings_sha256)) = (
+        identity.linker_path.as_deref(),
+        identity.linker_sha256.as_deref(),
+        identity.sysroot_path.as_deref(),
+        identity.sysroot_settings_sha256.as_deref(),
+    ) else {
+        return Err("macOS C source compilation requires approval-bound direct compiler, linker, and SDK identities".into());
+    };
+    let linker = Path::new(linker_path);
+    verify_immutable_root_path(linker, "C linker")?;
+    let (digest, header) = read_cached_immutable_identity(linker, MAX_C_COMPILER_BYTES)?;
+    if !is_native_executable(&header) || digest != linker_sha256 {
+        return Err("macOS C linker identity changed after approval".into());
+    }
+    let sysroot = Path::new(sysroot_path);
+    verify_immutable_root_path(sysroot, "C SDK")?;
+    if !sysroot.is_dir() {
+        return Err(format!("C SDK {} is not a directory", sysroot.display()));
+    }
+    let settings = sysroot.join("SDKSettings.json");
+    verify_immutable_root_path(&settings, "C SDK settings")?;
+    let bytes = read_stable_regular_file(&settings, false, MAX_C_SDK_SETTINGS_BYTES)?;
+    if sha256(&bytes) != settings_sha256 {
+        return Err("macOS C SDK settings identity changed after approval".into());
+    }
+    let expected_manifest = identity
+        .toolchain_manifest_sha256
+        .as_deref()
+        .ok_or_else(|| {
+            "macOS C source compilation requires an approval-bound toolchain manifest".to_string()
+        })?;
+    if macos_toolchain_manifest(identity)? != expected_manifest {
+        return Err("macOS C toolchain manifest changed after approval".into());
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn macos_toolchain_manifest(identity: &CCompilerIdentity) -> Result<String, String> {
+    const ROOT: &str = "/Library/Developer/CommandLineTools";
+    let mut entries = vec![
+        ("driver".to_string(), identity.sha256.clone()),
+        (
+            "linker".to_string(),
+            identity
+                .linker_sha256
+                .clone()
+                .ok_or_else(|| "macOS C linker digest is missing".to_string())?,
+        ),
+        (
+            "sdk-settings".to_string(),
+            identity
+                .sysroot_settings_sha256
+                .clone()
+                .ok_or_else(|| "macOS C SDK settings digest is missing".to_string())?,
+        ),
+    ];
+    let lto = Path::new(ROOT).join("usr/lib/libLTO.dylib");
+    verify_immutable_root_path(&lto, "macOS C libLTO")?;
+    let (lto_digest, lto_header) = read_cached_immutable_identity(&lto, MAX_C_COMPILER_BYTES)?;
+    if !is_native_executable(&lto_header) {
+        return Err("macOS C libLTO is not a native library".into());
+    }
+    entries.push(("usr/lib/libLTO.dylib".into(), lto_digest));
+    collect_toolchain_manifest_entries(
+        Path::new(ROOT),
+        &Path::new(ROOT).join("usr/lib/clang"),
+        &mut entries,
+    )?;
+    entries.sort();
+    let mut hasher = Sha256::new();
+    hasher.update(b"sema-macos-c-toolchain-v1\0");
+    for (path, digest) in entries {
+        hasher.update(path.as_bytes());
+        hasher.update(b"\0");
+        hasher.update(digest.as_bytes());
+        hasher.update(b"\0");
+    }
+    Ok(format!("{:x}", hasher.finalize()))
+}
+
+#[cfg(target_os = "macos")]
+fn collect_toolchain_manifest_entries(
+    root: &Path,
+    resource_dir: &Path,
+    entries: &mut Vec<(String, String)>,
+) -> Result<(), String> {
+    let mut pending = vec![(resource_dir.to_path_buf(), 0_u8)];
+    let mut files = 0_usize;
+    let mut total_bytes = 0_u64;
+    while let Some((directory, depth)) = pending.pop() {
+        if depth > MAX_C_TOOLCHAIN_DEPTH {
+            return Err("macOS C resource directory exceeds the manifest depth limit".into());
+        }
+        verify_immutable_root_path(&directory, "macOS C resource directory")?;
+        let mut children = std::fs::read_dir(&directory)
+            .map_err(|error| format!("read C resource directory {}: {error}", directory.display()))?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| format!("read C resource entry: {error}"))?;
+        children.sort_by_key(std::fs::DirEntry::path);
+        for child in children {
+            files += 1;
+            if files > MAX_C_TOOLCHAIN_FILES {
+                return Err("macOS C toolchain manifest exceeds the file-count limit".into());
+            }
+            let path = child.path();
+            let metadata = std::fs::symlink_metadata(&path)
+                .map_err(|error| format!("inspect C resource {}: {error}", path.display()))?;
+            let relative = path
+                .strip_prefix(root)
+                .map_err(|_| "C resource escaped the toolchain root".to_string())?
+                .to_string_lossy()
+                .into_owned();
+            if metadata.file_type().is_symlink() {
+                verify_immutable_root_path(
+                    path.parent().expect("resource entry has a parent"),
+                    "macOS C resource parent",
+                )?;
+                let target = std::fs::read_link(&path)
+                    .map_err(|error| format!("read C resource link {}: {error}", path.display()))?;
+                entries.push((
+                    format!("link:{relative}"),
+                    sha256(target.as_os_str().as_encoded_bytes()),
+                ));
+            } else if metadata.is_dir() {
+                pending.push((path, depth + 1));
+            } else if metadata.is_file() {
+                total_bytes = total_bytes
+                    .checked_add(metadata.len())
+                    .ok_or_else(|| "macOS C toolchain manifest size overflow".to_string())?;
+                if total_bytes > MAX_C_TOOLCHAIN_BYTES {
+                    return Err("macOS C toolchain manifest exceeds the byte limit".into());
+                }
+                verify_immutable_root_path(&path, "macOS C resource")?;
+                let (digest, _) = read_cached_immutable_identity(&path, MAX_C_COMPILER_BYTES)?;
+                entries.push((relative, digest));
+            } else {
+                return Err(format!("unsupported C resource entry {}", path.display()));
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn verify_immutable_c_compiler_path(_identity: &CCompilerIdentity) -> Result<(), String> {
+    Err("C source compilation requires an immutable compiler-path verifier on this platform".into())
+}
+
+fn is_native_executable(bytes: &[u8]) -> bool {
+    matches!(
+        bytes.get(..4),
+        Some(
+            b"\x7fELF"
+                | b"\xFE\xED\xFA\xCE"
+                | b"\xCE\xFA\xED\xFE"
+                | b"\xFE\xED\xFA\xCF"
+                | b"\xCF\xFA\xED\xFE"
+                | b"\xCA\xFE\xBA\xBE"
+                | b"\xBE\xBA\xFE\xCA"
+                | b"\xCA\xFE\xBA\xBF"
+                | b"\xBF\xBA\xFE\xCA"
+        )
+    ) || bytes.starts_with(b"MZ")
+}
+
 impl Interp {
     /// Run a `c.abi` bridge export against the real native library.
     pub(crate) fn c_bridge_call(
@@ -125,7 +558,7 @@ impl Interp {
                 ))
             }
         };
-        let lib = match self.resolve_c_lib(ctx, target, span) {
+        let lib = match self.resolve_c_lib(ctx, target, name, def, span) {
             Ok(l) => l,
             Err(o) => return o,
         };
@@ -152,43 +585,75 @@ impl Interp {
         &mut self,
         ctx: &Ctx,
         target: &BridgeTarget,
+        name: &str,
+        def: &FnDef,
         span: Span,
     ) -> Result<Rc<CLib>, BridgeOutcome> {
-        if let Some((link, want_sha)) = &target.link {
-            let p = self.root.join(link);
-            let is_dynamic = p.extension().map(|e| e == DYLIB_EXT).unwrap_or(false);
-            if p.exists() && is_dynamic {
-                let Some(want) = want_sha else {
-                    return Err(BridgeOutcome::Error(self.flow_err(
-                        ctx,
-                        span,
-                        "CAbiError",
-                        "prebuilt C libraries require an explicit sha256",
-                    )));
-                };
-                let bytes = read_verified_sha256(&p, want).map_err(|error| {
-                    BridgeOutcome::Error(self.flow_err(ctx, span, "CAbiError", &error))
-                })?;
-                let key = format!("prebuilt:{}", sha256(&bytes));
-                return self.load_private_c_bytes(ctx, &key, &bytes, span);
-            }
+        let Some(source) = &target.source else {
+            return Err(BridgeOutcome::Error(self.flow_err(
+                ctx,
+                span,
+                "CAbiError",
+                &format!("c bridge {} has no immutable C source", target.cache_id),
+            )));
+        };
+        if let Err(error) = require_qualified_c_abi_platform(&source.kind) {
+            return Err(BridgeOutcome::Error(self.flow_err(
+                ctx,
+                span,
+                "CAbiPlatformError",
+                &error,
+            )));
         }
-
-        let src = match self.c_source_for(target) {
-            Some(s) if s.exists() => s,
-            _ => {
-                return Err(BridgeOutcome::Error(self.flow_err(
+        if source.kind == "c-prebuilt" {
+            let key = format!("prebuilt:{}", source.sha256);
+            return self.load_private_c_bytes(ctx, &key, &source.bytes, None, span);
+        }
+        if source.kind != "c-source" {
+            return Err(BridgeOutcome::Error(self.flow_err(
+                ctx,
+                span,
+                "CAbiError",
+                &format!("unsupported immutable C artifact kind {}", source.kind),
+            )));
+        }
+        let Some(compiler) = &target.compiler else {
+            return Err(BridgeOutcome::Error(self.flow_err(
+                ctx,
+                span,
+                "CAbiError",
+                "C source bridge has no approval-bound compiler identity",
+            )));
+        };
+        let src = self.root.join(&source.logical_path);
+        let key = native_admission_key(&source.sha256, std::env::consts::ARCH, compiler);
+        let effect_scope = target
+            .effect_scope(name)
+            .expect("c bridge target has a live family");
+        if let Some(lib) = self.c_libs.get(&key).cloned() {
+            if let Some(identity) = &lib.artifact_identity {
+                let resource = target
+                    .c_execution_resource(
+                        name,
+                        def,
+                        &identity.translation_sha256,
+                        &identity.artifact_sha256,
+                    )
+                    .map_err(|error| {
+                        BridgeOutcome::Error(self.flow_err(ctx, span, "CAbiError", &error))
+                    })?;
+                self.check_effect_op_scoped_resource(
                     ctx,
                     span,
-                    "CAbiError",
-                    &format!(
-                        "c bridge {}: no C source (.c) found for {:?}",
-                        target.cache_id, target.from
-                    ),
-                )))
+                    "ffi.call",
+                    &effect_scope,
+                    &resource,
+                )
+                .map_err(BridgeOutcome::Error)?;
             }
-        };
-        let prepared = match prepare_c(&src, std::env::consts::ARCH) {
+            return Ok(lib);
+        }
+        let mut prepared = match prepare_c(&source.bytes, &src, std::env::consts::ARCH, compiler) {
             Ok(prepared) => prepared,
             Err(PrepareCError::Unavailable(error)) => {
                 return Err(BridgeOutcome::Unavailable(error))
@@ -202,105 +667,93 @@ impl Interp {
                 )))
             }
         };
-        let key = native_build_key(&self.root, &src, std::env::consts::ARCH, &prepared);
-        if let Some(lib) = self.c_libs.get(&key) {
-            return Ok(lib.clone());
-        }
-        let bytes = self.compile_c(ctx, &src, &prepared, span)?;
-        self.load_private_c_bytes(ctx, &key, &bytes, span)
-    }
-
-    /// The C source file for a bridge: `from "…c"` directly, or the `.c` sibling
-    /// of a `from "…h"` header / a `link` archive.
-    fn c_source_for(&self, target: &BridgeTarget) -> Option<PathBuf> {
-        for cand in [
-            target.from.as_deref(),
-            target.link.as_ref().map(|(p, _)| p.as_str()),
-        ]
-        .into_iter()
-        .flatten()
-        {
-            let p = self.root.join(cand);
-            if p.extension().map(|e| e == "c").unwrap_or(false) {
-                return Some(p);
-            }
-            let c = p.with_extension("c");
-            if c.exists() {
-                return Some(c);
-            }
-        }
-        None
+        let translation_sha256 = sha256(&prepared.snapshot);
+        let bytes = self.compile_c(ctx, &src, &mut prepared, span)?;
+        let artifact_identity = CArtifactIdentity {
+            translation_sha256,
+            artifact_sha256: sha256(&bytes),
+        };
+        let execution_resource = target
+            .c_execution_resource(
+                name,
+                def,
+                &artifact_identity.translation_sha256,
+                &artifact_identity.artifact_sha256,
+            )
+            .map_err(|error| BridgeOutcome::Error(self.flow_err(ctx, span, "CAbiError", &error)))?;
+        self.journal.record(
+            "bridge.c.execute",
+            &[("resource", execution_resource.clone())],
+        );
+        self.check_effect_op_scoped_resource(
+            ctx,
+            span,
+            "ffi.call",
+            &effect_scope,
+            &execution_resource,
+        )
+        .map_err(BridgeOutcome::Error)?;
+        self.load_private_c_bytes(ctx, &key, &bytes, Some(artifact_identity), span)
     }
 
     fn compile_c(
         &mut self,
         ctx: &Ctx,
         src: &Path,
-        prepared: &PreparedC,
+        prepared: &mut PreparedC,
         span: Span,
     ) -> Result<Vec<u8>, BridgeOutcome> {
         let dir = private_artifact_dir()
             .map_err(|error| BridgeOutcome::Error(self.flow_err(ctx, span, "CAbiError", &error)))?;
         let out = dir.join(format!("compiler-output.{DYLIB_EXT}"));
-        let mut cmd = std::process::Command::new(&prepared.cc);
+        if let Err(error) = verify_immutable_c_compiler_path(&prepared.compiler) {
+            cleanup_private_dir(&dir);
+            return Err(BridgeOutcome::Error(self.flow_err(
+                ctx,
+                span,
+                "CAbiError",
+                &error,
+            )));
+        }
+        let mut cmd = std::process::Command::new(&prepared.compiler.path);
         cmd.arg("-x")
             .arg("c")
             .arg("-O2")
             .arg("-fPIC")
             .arg("-shared");
         add_target_args(&mut cmd, std::env::consts::ARCH, true);
-        cmd.arg("-o")
-            .arg(&out)
-            .arg("-")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+        add_toolchain_args(&mut cmd, &prepared.compiler, true);
+        cmd.arg("-o").arg(&out).arg("-");
+        configure_c_command(&mut cmd, &dir);
         self.journal.record(
             "bridge.compile",
             &[
-                ("cc", prepared.cc.clone()),
+                ("cc", prepared.compiler.path.clone()),
+                ("cc_sha256", prepared.compiler.sha256.clone()),
                 ("src", src.display().to_string()),
             ],
         );
-        let mut child = match cmd.spawn() {
-            Ok(child) => child,
-            Err(error) => {
-                cleanup_private_dir(&dir);
-                return Err(BridgeOutcome::Unavailable(format!(
-                    "C compiler ({}) unavailable: {error}",
-                    prepared.cc
-                )));
-            }
-        };
-        let write_result = child
-            .stdin
-            .take()
-            .ok_or_else(|| "C compiler stdin unavailable".to_string())
-            .and_then(|mut stdin| {
-                stdin
-                    .write_all(&prepared.snapshot)
-                    .map_err(|error| error.to_string())
-            });
-        if let Err(error) = write_result {
-            let _ = child.kill();
-            let _ = child.wait();
-            cleanup_private_dir(&dir);
-            return Err(BridgeOutcome::Error(self.flow_err(
-                ctx,
-                span,
-                "CAbiError",
-                &format!("write immutable C snapshot to compiler: {error}"),
-            )));
-        }
-        let output = match child.wait_with_output() {
+        let output = match run_bounded_preconfigured(
+            &mut cmd,
+            "C compiler",
+            C_COMPILE_LIMITS,
+            Some(std::mem::take(&mut prepared.snapshot)),
+            Some(C_COMPILER_MEMORY_BYTES),
+        ) {
             Ok(output) => output,
             Err(error) => {
                 cleanup_private_dir(&dir);
+                if error.kind == ChildErrorKind::Spawn {
+                    return Err(BridgeOutcome::Unavailable(format!(
+                        "C compiler ({}) unavailable: {error}",
+                        prepared.compiler.path
+                    )));
+                }
                 return Err(BridgeOutcome::Error(self.flow_err(
                     ctx,
                     span,
                     "CAbiError",
-                    &format!("wait for C compiler: {error}"),
+                    &format!("bounded C compiler failed: {error}"),
                 )));
             }
         };
@@ -317,6 +770,15 @@ impl Interp {
                 ),
             )));
         }
+        if let Err(error) = verify_immutable_c_compiler_path(&prepared.compiler) {
+            cleanup_private_dir(&dir);
+            return Err(BridgeOutcome::Error(self.flow_err(
+                ctx,
+                span,
+                "CAbiError",
+                &error,
+            )));
+        }
         let bytes = read_stable_regular_file(&out, true, MAX_C_LIBRARY_BYTES)
             .map_err(|error| BridgeOutcome::Error(self.flow_err(ctx, span, "CAbiError", &error)));
         cleanup_private_dir(&dir);
@@ -328,6 +790,7 @@ impl Interp {
         ctx: &Ctx,
         key: &str,
         bytes: &[u8],
+        artifact_identity: Option<CArtifactIdentity>,
         span: Span,
     ) -> Result<Rc<CLib>, BridgeOutcome> {
         if let Some(lib) = self.c_libs.get(key) {
@@ -348,7 +811,10 @@ impl Interp {
         }
         match loaded {
             Ok(lib) => {
-                let lib = Rc::new(CLib { lib });
+                let lib = Rc::new(CLib {
+                    lib,
+                    artifact_identity,
+                });
                 self.c_libs.insert(key.to_string(), lib.clone());
                 Ok(lib)
             }
@@ -363,8 +829,29 @@ impl Interp {
 }
 
 const MAX_C_LIBRARY_BYTES: u64 = 128 * 1024 * 1024;
-const MAX_C_SOURCE_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_C_COMPILER_BYTES: u64 = 512 * 1024 * 1024;
+const MAX_C_SDK_SETTINGS_BYTES: u64 = 1024 * 1024;
+const MAX_C_TOOLCHAIN_BYTES: u64 = 512 * 1024 * 1024;
+const MAX_C_TOOLCHAIN_FILES: usize = 4096;
+const MAX_C_TOOLCHAIN_DEPTH: u8 = 16;
+const MAX_NATIVE_IDENTITY_CACHE_ENTRIES: usize = 2048;
 const MAX_C_SNAPSHOT_BYTES: usize = 64 * 1024 * 1024;
+const C_COMPILER_MEMORY_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+const C_IDENTITY_LIMITS: CommandLimits = CommandLimits {
+    stdout_bytes: 64 * 1024,
+    stderr_bytes: 64 * 1024,
+    timeout: std::time::Duration::from_secs(5),
+};
+const C_PREPROCESS_LIMITS: CommandLimits = CommandLimits {
+    stdout_bytes: MAX_C_SNAPSHOT_BYTES,
+    stderr_bytes: 1024 * 1024,
+    timeout: std::time::Duration::from_secs(30),
+};
+const C_COMPILE_LIMITS: CommandLimits = CommandLimits {
+    stdout_bytes: 1024 * 1024,
+    stderr_bytes: 1024 * 1024,
+    timeout: std::time::Duration::from_secs(30),
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum CParamType {
@@ -549,7 +1036,8 @@ fn marshal_f32_vector(ty: VectorType, value: &Value, index: usize) -> Result<Vec
             .map(|(item, value)| checked_f32(*value, index, item))
             .collect(),
         (VectorType::Embedding, Value::Tensor(tensor)) if tensor.shape.len() == 1 => tensor
-            .data
+            .f64s()
+            .ok_or_else(|| format!("C argument {index} requires an f64 tensor"))?
             .iter()
             .enumerate()
             .map(|(item, value)| checked_f32(*value, index, item))
@@ -601,54 +1089,59 @@ fn checked_f32(value: f64, index: usize, item: usize) -> Result<f32, String> {
     }
 }
 
-fn prepare_c(src: &Path, arch: &str) -> Result<PreparedC, PrepareCError> {
-    let cc = std::env::var("CC").unwrap_or_else(|_| "cc".to_string());
-    let identity = std::process::Command::new(&cc)
-        .arg("--version")
-        .output()
-        .map_err(|error| {
-            PrepareCError::Unavailable(format!("C compiler ({cc}) unavailable: {error}"))
-        })?;
+fn prepare_c(
+    source: &[u8],
+    src: &Path,
+    arch: &str,
+    compiler: &CCompilerIdentity,
+) -> Result<PreparedC, PrepareCError> {
+    let scratch = private_artifact_dir().map_err(PrepareCError::Failed)?;
+    let result = prepare_c_in(source, src, arch, compiler, &scratch);
+    cleanup_private_dir(&scratch);
+    result
+}
+
+fn prepare_c_in(
+    source: &[u8],
+    src: &Path,
+    arch: &str,
+    compiler: &CCompilerIdentity,
+    scratch: &Path,
+) -> Result<PreparedC, PrepareCError> {
+    verify_immutable_c_compiler_path(compiler).map_err(PrepareCError::Failed)?;
+    let mut identity_command = std::process::Command::new(&compiler.path);
+    identity_command.arg("--version");
+    configure_c_command(&mut identity_command, scratch);
+    let identity = run_bounded_preconfigured(
+        &mut identity_command,
+        "C compiler identity",
+        C_IDENTITY_LIMITS,
+        None,
+        Some(C_COMPILER_MEMORY_BYTES),
+    )
+    .map_err(|error| compiler_process_error(compiler, "identity", error))?;
     if !identity.status.success() {
         return Err(PrepareCError::Failed(format!(
-            "C compiler identity failed for {cc}: {}",
+            "C compiler identity failed for {}: {}",
+            compiler.path,
             String::from_utf8_lossy(&identity.stderr).trim()
         )));
     }
-    let source =
-        read_stable_regular_file(src, false, MAX_C_SOURCE_BYTES).map_err(PrepareCError::Failed)?;
-    let mut command = std::process::Command::new(&cc);
+    verify_immutable_c_compiler_path(compiler).map_err(PrepareCError::Failed)?;
+    let mut command = std::process::Command::new(&compiler.path);
     command.arg("-E").arg("-P").arg("-x").arg("c");
     add_target_args(&mut command, arch, false);
-    if let Some(parent) = src.parent() {
-        command.arg("-I").arg(parent);
-    }
-    let mut child = command
-        .arg("-")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|error| {
-            PrepareCError::Unavailable(format!("C compiler ({cc}) unavailable: {error}"))
-        })?;
-    let write_result = child
-        .stdin
-        .take()
-        .ok_or_else(|| "C preprocessor stdin unavailable".to_string())
-        .and_then(|mut stdin| {
-            stdin
-                .write_all(&source)
-                .map_err(|error| format!("write C source snapshot: {error}"))
-        });
-    if let Err(error) = write_result {
-        let _ = child.kill();
-        let _ = child.wait();
-        return Err(PrepareCError::Failed(error));
-    }
-    let output = child
-        .wait_with_output()
-        .map_err(|error| PrepareCError::Failed(format!("wait for C preprocessor: {error}")))?;
+    add_toolchain_args(&mut command, compiler, false);
+    command.arg("-");
+    configure_c_command(&mut command, scratch);
+    let output = run_bounded_preconfigured(
+        &mut command,
+        "C preprocessor",
+        C_PREPROCESS_LIMITS,
+        Some(source.to_vec()),
+        Some(C_COMPILER_MEMORY_BYTES),
+    )
+    .map_err(|error| compiler_process_error(compiler, "preprocessor", error))?;
     if !output.status.success() {
         return Err(PrepareCError::Failed(format!(
             "C preprocessing failed for {}: {}",
@@ -656,19 +1149,81 @@ fn prepare_c(src: &Path, arch: &str) -> Result<PreparedC, PrepareCError> {
             String::from_utf8_lossy(&output.stderr).trim()
         )));
     }
+    verify_immutable_c_compiler_path(compiler).map_err(PrepareCError::Failed)?;
     if output.stdout.len() > MAX_C_SNAPSHOT_BYTES {
         return Err(PrepareCError::Failed(format!(
             "C preprocessed snapshot exceeds {MAX_C_SNAPSHOT_BYTES} bytes"
         )));
     }
-    let mut compiler_identity = identity.stdout;
-    compiler_identity.extend(identity.stderr);
     Ok(PreparedC {
-        cc,
-        compiler_identity,
+        compiler: compiler.clone(),
         snapshot: output.stdout,
     })
 }
+
+fn compiler_process_error(
+    compiler: &CCompilerIdentity,
+    stage: &str,
+    error: ChildError,
+) -> PrepareCError {
+    let message = format!("C compiler {stage} failed for {}: {error}", compiler.path);
+    if error.kind == ChildErrorKind::Spawn {
+        PrepareCError::Unavailable(message)
+    } else {
+        PrepareCError::Failed(message)
+    }
+}
+
+#[cfg(unix)]
+fn configure_c_command(command: &mut std::process::Command, scratch: &Path) {
+    use std::os::unix::process::CommandExt;
+
+    command
+        .env_clear()
+        .env("LANG", "C")
+        .env("LC_ALL", "C")
+        .env("PATH", "/usr/bin:/bin")
+        .env("TEMP", scratch)
+        .env("TMP", scratch)
+        .env("TMPDIR", scratch);
+    // SAFETY: only async-signal-safe setpgid/getrlimit/setrlimit calls run after fork.
+    unsafe {
+        command.pre_exec(|| {
+            if libc::setpgid(0, 0) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            let mut file_size: libc::rlimit = std::mem::zeroed();
+            let mut cpu_time: libc::rlimit = std::mem::zeroed();
+            if libc::getrlimit(libc::RLIMIT_FSIZE, &mut file_size) != 0
+                || libc::getrlimit(libc::RLIMIT_CPU, &mut cpu_time) != 0
+            {
+                return Err(std::io::Error::last_os_error());
+            }
+            file_size.rlim_cur = file_size.rlim_cur.min(256 * 1024 * 1024);
+            cpu_time.rlim_cur = cpu_time.rlim_cur.min(30);
+            if libc::setrlimit(libc::RLIMIT_FSIZE, &file_size) != 0
+                || libc::setrlimit(libc::RLIMIT_CPU, &cpu_time) != 0
+            {
+                return Err(std::io::Error::last_os_error());
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                let mut memory: libc::rlimit = std::mem::zeroed();
+                if libc::getrlimit(libc::RLIMIT_AS, &mut memory) != 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                memory.rlim_cur = memory.rlim_cur.min(C_COMPILER_MEMORY_BYTES);
+                if libc::setrlimit(libc::RLIMIT_AS, &memory) != 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+            }
+            Ok(())
+        });
+    }
+}
+
+#[cfg(not(unix))]
+fn configure_c_command(_command: &mut std::process::Command, _scratch: &Path) {}
 
 fn add_target_args(command: &mut std::process::Command, arch: &str, linking: bool) {
     #[cfg(target_os = "macos")]
@@ -683,15 +1238,52 @@ fn add_target_args(command: &mut std::process::Command, arch: &str, linking: boo
     let _ = (command, arch, linking);
 }
 
-fn native_build_key(root: &Path, src: &Path, arch: &str, prepared: &PreparedC) -> String {
-    let relative = src.strip_prefix(root).unwrap_or(src);
+#[cfg(target_os = "macos")]
+fn add_toolchain_args(
+    command: &mut std::process::Command,
+    compiler: &CCompilerIdentity,
+    linking: bool,
+) {
+    let sysroot = compiler
+        .sysroot_path
+        .as_deref()
+        .expect("verified macOS compiler identity has a sysroot");
+    command.arg("-isysroot").arg(sysroot);
+    if linking {
+        let linker = compiler
+            .linker_path
+            .as_deref()
+            .expect("verified macOS compiler identity has a linker");
+        command.arg(format!("-fuse-ld={linker}"));
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn add_toolchain_args(
+    _command: &mut std::process::Command,
+    _compiler: &CCompilerIdentity,
+    _linking: bool,
+) {
+}
+
+fn native_admission_key(source_sha256: &str, arch: &str, compiler: &CCompilerIdentity) -> String {
     let mut hasher = Sha256::new();
-    hasher.update(b"sema-cabi-v4-private\0-O2\0-fPIC\0-shared\0");
+    hasher.update(b"sema-cabi-v5-admission\0-O2\0-fPIC\0-shared\0");
     hasher.update(std::env::consts::OS.as_bytes());
     hasher.update(arch.as_bytes());
-    hasher.update(relative.to_string_lossy().as_bytes());
-    hasher.update(&prepared.compiler_identity);
-    hasher.update(&prepared.snapshot);
+    hasher.update(source_sha256.as_bytes());
+    hasher.update(compiler.path.as_bytes());
+    for component in [
+        Some(compiler.sha256.as_str()),
+        compiler.linker_path.as_deref(),
+        compiler.linker_sha256.as_deref(),
+        compiler.sysroot_path.as_deref(),
+        compiler.sysroot_settings_sha256.as_deref(),
+        compiler.toolchain_manifest_sha256.as_deref(),
+    ] {
+        hasher.update(component.unwrap_or("none").as_bytes());
+        hasher.update(b"\0");
+    }
     format!("source:{:x}", hasher.finalize())
 }
 
@@ -701,6 +1293,7 @@ fn sha256(bytes: &[u8]) -> String {
     format!("{:x}", hasher.finalize())
 }
 
+#[cfg(test)]
 fn read_verified_sha256(path: &Path, want: &str) -> Result<Vec<u8>, String> {
     let want = want.trim().trim_start_matches("sha256:");
     if want.len() != 64 || !want.bytes().all(|byte| byte.is_ascii_hexdigit()) {
@@ -819,6 +1412,103 @@ fn read_stable_regular_file(
     Ok(first)
 }
 
+fn read_stable_native_identity(path: &Path, max_bytes: u64) -> Result<(String, Vec<u8>), String> {
+    let mut file = File::open(path).map_err(|error| format!("open {}: {error}", path.display()))?;
+    verify_open_path(&file, path, false)?;
+    let before = file
+        .metadata()
+        .map_err(|error| format!("stat {}: {error}", path.display()))?;
+    let len = before.len();
+    if len == 0 || len > max_bytes {
+        return Err(format!("{} must be 1..={max_bytes} bytes", path.display()));
+    }
+    let mut hasher = Sha256::new();
+    let mut header = Vec::with_capacity(4);
+    let mut buffer = [0_u8; 64 * 1024];
+    let mut total = 0_u64;
+    loop {
+        let count = file
+            .read(&mut buffer)
+            .map_err(|error| format!("read {}: {error}", path.display()))?;
+        if count == 0 {
+            break;
+        }
+        if header.len() < 4 {
+            let needed = (4 - header.len()).min(count);
+            header.extend_from_slice(&buffer[..needed]);
+        }
+        hasher.update(&buffer[..count]);
+        total = total
+            .checked_add(count as u64)
+            .ok_or_else(|| format!("{} size overflow", path.display()))?;
+        if total > max_bytes {
+            return Err(format!("{} exceeds {max_bytes} bytes", path.display()));
+        }
+    }
+    let after = file
+        .metadata()
+        .map_err(|error| format!("restat {}: {error}", path.display()))?;
+    if total != len || !same_file_version(&before, &after) {
+        return Err(format!("{} changed while being hashed", path.display()));
+    }
+    verify_open_path(&file, path, false)?;
+    Ok((format!("{:x}", hasher.finalize()), header))
+}
+
+fn read_native_identity_for_approval(
+    path: &Path,
+    max_bytes: u64,
+) -> Result<(String, Vec<u8>), String> {
+    #[cfg(unix)]
+    if verify_immutable_root_path(path, "C compiler").is_ok() {
+        return read_cached_immutable_identity(path, max_bytes);
+    }
+    read_stable_native_identity(path, max_bytes)
+}
+
+fn read_cached_immutable_identity(
+    path: &Path,
+    max_bytes: u64,
+) -> Result<(String, Vec<u8>), String> {
+    let metadata = std::fs::symlink_metadata(path)
+        .map_err(|error| format!("inspect immutable tool {}: {error}", path.display()))?;
+    if !metadata.file_type().is_file() || metadata.len() == 0 || metadata.len() > max_bytes {
+        return Err(format!(
+            "{} must be a 1..={max_bytes} byte regular file",
+            path.display()
+        ));
+    }
+    let cache = NATIVE_IDENTITY_CACHE.get_or_init(|| Mutex::new(BTreeMap::new()));
+    {
+        let identities = cache
+            .lock()
+            .map_err(|_| "native identity cache lock is poisoned".to_string())?;
+        if let Some(cached) = identities.get(path) {
+            if same_file_version(&cached.metadata, &metadata) {
+                return Ok((cached.sha256.clone(), cached.header.clone()));
+            }
+        }
+    }
+    let (sha256, header) = read_stable_native_identity(path, max_bytes)?;
+    let metadata = std::fs::symlink_metadata(path)
+        .map_err(|error| format!("reinspect immutable tool {}: {error}", path.display()))?;
+    let mut identities = cache
+        .lock()
+        .map_err(|_| "native identity cache lock is poisoned".to_string())?;
+    if identities.len() >= MAX_NATIVE_IDENTITY_CACHE_ENTRIES && !identities.contains_key(path) {
+        identities.clear();
+    }
+    identities.insert(
+        path.to_path_buf(),
+        CachedNativeIdentity {
+            metadata,
+            sha256: sha256.clone(),
+            header: header.clone(),
+        },
+    );
+    Ok((sha256, header))
+}
+
 fn verify_open_path(file: &File, path: &Path, single_link: bool) -> Result<(), String> {
     let file_meta = file
         .metadata()
@@ -849,9 +1539,25 @@ fn same_file(left: &std::fs::Metadata, right: &std::fs::Metadata) -> bool {
     left.dev() == right.dev() && left.ino() == right.ino()
 }
 
+#[cfg(unix)]
+fn same_file_version(left: &std::fs::Metadata, right: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    same_file(left, right)
+        && left.len() == right.len()
+        && left.mtime() == right.mtime()
+        && left.mtime_nsec() == right.mtime_nsec()
+        && left.ctime() == right.ctime()
+        && left.ctime_nsec() == right.ctime_nsec()
+}
+
 #[cfg(not(unix))]
 fn same_file(left: &std::fs::Metadata, right: &std::fs::Metadata) -> bool {
     left.len() == right.len()
+}
+
+#[cfg(not(unix))]
+fn same_file_version(left: &std::fs::Metadata, right: &std::fs::Metadata) -> bool {
+    same_file(left, right) && left.modified().ok() == right.modified().ok()
 }
 
 #[cfg(unix)]
@@ -870,46 +1576,160 @@ mod tests {
     use super::*;
 
     #[test]
-    fn native_memory_key_separates_architectures_source_and_compiler() {
-        let root = std::env::temp_dir().join(format!("sema-cabi-cache-{}", std::process::id()));
-        let src = root.join("kernel.c");
+    fn c_abi_platform_policy_matches_the_qualified_release_matrix() {
+        let source = require_qualified_c_abi_platform("c-source");
+        let prebuilt = require_qualified_c_abi_platform("c-prebuilt");
+        if cfg!(target_os = "macos") {
+            assert!(source.is_ok());
+            assert!(prebuilt.is_ok());
+        } else if cfg!(all(unix, not(target_os = "macos"))) {
+            assert!(source
+                .unwrap_err()
+                .contains("C source compilation is only qualified on macOS"));
+            assert!(prebuilt.is_ok());
+        } else if cfg!(windows) {
+            assert!(source
+                .unwrap_err()
+                .contains("C ABI execution is disabled on Windows"));
+            assert!(prebuilt
+                .unwrap_err()
+                .contains("C ABI execution is disabled on Windows"));
+        } else {
+            assert!(source.is_err());
+            assert!(prebuilt.is_err());
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn compiler_identity_rejects_scripts_and_detects_post_approval_replacement() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = std::env::temp_dir().join(format!("sema-compiler-id-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
-        let mut prepared = PreparedC {
-            cc: "cc".into(),
-            compiler_identity: b"compiler-a".to_vec(),
-            snapshot: b"double f(void) { return 1.0; }".to_vec(),
-        };
-        let x86 = native_build_key(&root, &src, "x86_64", &prepared);
-        let arm = native_build_key(&root, &src, "aarch64", &prepared);
-        assert_ne!(x86, arm);
-        prepared.snapshot = b"double f(void) { return 2.0; }".to_vec();
-        assert_ne!(x86, native_build_key(&root, &src, "x86_64", &prepared));
-        prepared.compiler_identity = b"compiler-b".to_vec();
-        assert_ne!(x86, native_build_key(&root, &src, "x86_64", &prepared));
+        let script = root.join("compiler-script");
+        std::fs::write(&script, "#!/bin/sh\nexit 0\n").unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(c_compiler_identity(script.to_str().unwrap())
+            .unwrap_err()
+            .contains("native executable"));
+
+        let system = resolve_c_compiler().unwrap();
+        verify_immutable_c_compiler_path(&system).unwrap();
+        let copied = root.join("compiler");
+        std::fs::copy(&system.path, &copied).unwrap();
+        std::fs::set_permissions(&copied, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let admitted = c_compiler_identity(copied.to_str().unwrap()).unwrap();
+        assert!(verify_immutable_c_compiler_path(&admitted)
+            .unwrap_err()
+            .contains("must be root-owned"));
+        OpenOptions::new()
+            .append(true)
+            .open(&copied)
+            .unwrap()
+            .write_all(b"replacement")
+            .unwrap();
+        assert!(verify_c_compiler(&admitted)
+            .unwrap_err()
+            .contains("changed after approval"));
         std::fs::remove_dir_all(root).unwrap();
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
-    fn preprocessing_tracks_local_header_content() {
+    fn macos_identity_rejects_xcrun_shims_and_binds_direct_toolchain() {
+        let error = c_compiler_identity("/usr/bin/cc").unwrap_err();
+        assert!(error.contains("xcrun launcher"), "{error}");
+        let identity = c_compiler_identity(default_c_compiler()).unwrap();
+        assert_eq!(identity.path, default_c_compiler());
+        assert!(identity
+            .linker_path
+            .as_deref()
+            .is_some_and(|path| path.ends_with("/usr/bin/ld")));
+        assert!(identity
+            .sysroot_path
+            .as_deref()
+            .is_some_and(|path| path.contains("/SDKs/MacOSX") && path.ends_with(".sdk")));
+        assert_eq!(
+            identity.toolchain_manifest_sha256.as_deref().map(str::len),
+            Some(64)
+        );
+        verify_immutable_c_compiler_path(&identity).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn compiler_command_does_not_inherit_host_environment() {
+        let scratch = private_artifact_dir().unwrap();
+        let mut command = std::process::Command::new("/usr/bin/env");
+        command.env("SEMA_C_COMPILER_UNTRUSTED", "must-not-cross");
+        configure_c_command(&mut command, &scratch);
+        let result = run_bounded_preconfigured(
+            &mut command,
+            "C environment test",
+            C_IDENTITY_LIMITS,
+            None,
+            Some(C_COMPILER_MEMORY_BYTES),
+        );
+        cleanup_private_dir(&scratch);
+        let output = result.unwrap();
+        assert!(output.status.success());
+        let environment = String::from_utf8(output.stdout).unwrap();
+        assert!(!environment.contains("SEMA_C_COMPILER_UNTRUSTED"));
+        assert!(environment.lines().any(|line| line == "LANG=C"));
+        assert!(environment.lines().any(|line| line == "LC_ALL=C"));
+        assert!(environment.lines().any(|line| line == "PATH=/usr/bin:/bin"));
+        assert!(environment.lines().any(|line| line.starts_with("TMPDIR=")));
+    }
+
+    #[test]
+    fn native_memory_key_separates_architectures_source_and_compiler() {
+        let mut compiler = CCompilerIdentity {
+            path: "/qualified/toolchain/cc".into(),
+            sha256: "a".repeat(64),
+            linker_path: Some("/qualified/toolchain/ld".into()),
+            linker_sha256: Some("c".repeat(64)),
+            sysroot_path: Some("/qualified/toolchain/sysroot".into()),
+            sysroot_settings_sha256: Some("d".repeat(64)),
+            toolchain_manifest_sha256: Some("e".repeat(64)),
+        };
+        let x86 = native_admission_key(&"a".repeat(64), "x86_64", &compiler);
+        let arm = native_admission_key(&"a".repeat(64), "aarch64", &compiler);
+        assert_ne!(x86, arm);
+        assert_ne!(
+            x86,
+            native_admission_key(&"b".repeat(64), "x86_64", &compiler)
+        );
+        compiler.sha256 = "b".repeat(64);
+        assert_ne!(
+            x86,
+            native_admission_key(&"a".repeat(64), "x86_64", &compiler)
+        );
+    }
+
+    #[test]
+    fn preprocessing_tracks_immutable_translation_snapshot() {
         let root = std::env::temp_dir().join(format!("sema-cabi-header-{}", std::process::id()));
         let src = root.join("kernel.c");
-        let header = root.join("kernel.h");
         std::fs::create_dir_all(&root).unwrap();
-        std::fs::write(
-            &src,
-            "#include \"kernel.h\"\ndouble f(void) { return VALUE; }",
-        )
-        .unwrap();
-        std::fs::write(&header, "#define VALUE 1.0").unwrap();
-        let Ok(first) = prepare_c(&src, std::env::consts::ARCH) else {
+        let Ok(compiler) = resolve_c_compiler() else {
             let _ = std::fs::remove_dir_all(root);
             return;
         };
-        let first_key = native_build_key(&root, &src, std::env::consts::ARCH, &first);
-        std::fs::write(&header, "#define VALUE 2.0").unwrap();
-        let second = prepare_c(&src, std::env::consts::ARCH).unwrap();
-        let second_key = native_build_key(&root, &src, std::env::consts::ARCH, &second);
-        assert_ne!(first_key, second_key);
+        let first_source = b"#define VALUE 1.0\ndouble f(void) { return VALUE; }";
+        let Ok(first) = prepare_c(first_source, &src, std::env::consts::ARCH, &compiler) else {
+            let _ = std::fs::remove_dir_all(root);
+            return;
+        };
+        let second = prepare_c(
+            b"#define VALUE 2.0\ndouble f(void) { return VALUE; }",
+            &src,
+            std::env::consts::ARCH,
+            &compiler,
+        )
+        .unwrap();
+        assert_ne!(sha256(&first.snapshot), sha256(&second.snapshot));
         std::fs::remove_dir_all(root).unwrap();
     }
 

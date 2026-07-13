@@ -1,0 +1,4659 @@
+{
+  "schema": "sema.advertised-profile/v1",
+  "profile_version": "0.1",
+  "metadata": {
+    "status": "proposed",
+    "proposer": "production-readiness W2 AdvertisedProfile lane",
+    "date": "2026-07-12",
+    "review_required": true,
+    "reviewers": [],
+    "rationale": "Conservative v0.1 boundary: every ledger row that is implemented or partial with live fail-closed evidence anchors is advertised; every planned row stays out of profile as honest unsupported/planned surface. Review must prune or extend this boundary before approval; per-row missing_evidence lists the classes that still block each shipping flip."
+  },
+  "ledgers": {
+    "language": "impl/conformance.json",
+    "scientific": "impl/scientific-conformance.json"
+  },
+  "language_rows": [
+    {
+      "id": "construct.agents_circuits",
+      "status": "partial",
+      "missing_evidence": [
+        "lexer",
+        "parser",
+        "ast",
+        "runtime",
+        "checker",
+        "grammar",
+        "tree_sitter",
+        "textmate",
+        "lsp",
+        "tests",
+        "evidence"
+      ]
+    },
+    {
+      "id": "construct.collectors",
+      "status": "partial",
+      "missing_evidence": [
+        "lexer",
+        "parser",
+        "ast",
+        "runtime",
+        "checker",
+        "grammar",
+        "tree_sitter",
+        "textmate",
+        "lsp",
+        "tests",
+        "evidence"
+      ]
+    },
+    {
+      "id": "construct.configuration_di",
+      "status": "partial",
+      "missing_evidence": [
+        "lexer",
+        "parser",
+        "ast",
+        "runtime",
+        "checker",
+        "grammar",
+        "tree_sitter",
+        "textmate",
+        "lsp",
+        "tests",
+        "evidence"
+      ]
+    },
+    {
+      "id": "construct.contracts",
+      "status": "partial",
+      "missing_evidence": [
+        "lexer",
+        "parser",
+        "ast",
+        "runtime",
+        "checker",
+        "grammar",
+        "tree_sitter",
+        "textmate",
+        "lsp",
+        "tests",
+        "evidence"
+      ]
+    },
+    {
+      "id": "construct.control_flow",
+      "status": "partial",
+      "missing_evidence": [
+        "lexer",
+        "parser",
+        "ast",
+        "runtime",
+        "checker",
+        "grammar",
+        "tree_sitter",
+        "textmate",
+        "lsp",
+        "tests",
+        "evidence"
+      ]
+    },
+    {
+      "id": "construct.data_types",
+      "status": "partial",
+      "missing_evidence": [
+        "lexer",
+        "parser",
+        "ast",
+        "runtime",
+        "checker",
+        "grammar",
+        "tree_sitter",
+        "textmate",
+        "lsp",
+        "tests",
+        "evidence"
+      ]
+    },
+    {
+      "id": "construct.debugging",
+      "status": "partial",
+      "missing_evidence": [
+        "lexer",
+        "parser",
+        "ast",
+        "runtime",
+        "checker",
+        "grammar",
+        "tree_sitter",
+        "textmate",
+        "lsp",
+        "tests",
+        "evidence"
+      ]
+    },
+    {
+      "id": "construct.effects",
+      "status": "partial",
+      "missing_evidence": [
+        "lexer",
+        "parser",
+        "ast",
+        "runtime",
+        "checker",
+        "grammar",
+        "tree_sitter",
+        "textmate",
+        "lsp",
+        "tests",
+        "evidence"
+      ]
+    },
+    {
+      "id": "construct.equations",
+      "status": "partial",
+      "missing_evidence": [
+        "lexer",
+        "parser",
+        "ast",
+        "runtime",
+        "checker",
+        "grammar",
+        "tree_sitter",
+        "textmate",
+        "lsp",
+        "tests",
+        "evidence"
+      ]
+    },
+    {
+      "id": "construct.error_handling",
+      "status": "partial",
+      "missing_evidence": [
+        "lexer",
+        "parser",
+        "ast",
+        "runtime",
+        "checker",
+        "grammar",
+        "tree_sitter",
+        "textmate",
+        "lsp",
+        "tests",
+        "evidence"
+      ]
+    },
+    {
+      "id": "construct.events",
+      "status": "partial",
+      "missing_evidence": [
+        "lexer",
+        "parser",
+        "ast",
+        "runtime",
+        "checker",
+        "grammar",
+        "tree_sitter",
+        "textmate",
+        "lsp",
+        "tests",
+        "evidence"
+      ]
+    },
+    {
+      "id": "construct.function",
+      "status": "implemented",
+      "missing_evidence": []
+    },
+    {
+      "id": "construct.interop",
+      "status": "partial",
+      "missing_evidence": [
+        "lexer",
+        "parser",
+        "ast",
+        "runtime",
+        "checker",
+        "grammar",
+        "tree_sitter",
+        "textmate",
+        "lsp",
+        "tests",
+        "evidence"
+      ]
+    },
+    {
+      "id": "construct.long_stream",
+      "status": "partial",
+      "missing_evidence": [
+        "lexer",
+        "parser",
+        "ast",
+        "runtime",
+        "checker",
+        "grammar",
+        "tree_sitter",
+        "textmate",
+        "lsp",
+        "tests",
+        "evidence"
+      ]
+    },
+    {
+      "id": "construct.loop_until",
+      "status": "partial",
+      "missing_evidence": [
+        "lexer",
+        "parser",
+        "ast",
+        "runtime",
+        "checker",
+        "grammar",
+        "tree_sitter",
+        "textmate",
+        "lsp",
+        "tests",
+        "evidence"
+      ]
+    },
+    {
+      "id": "construct.model",
+      "status": "partial",
+      "missing_evidence": [
+        "lexer",
+        "parser",
+        "ast",
+        "runtime",
+        "checker",
+        "grammar",
+        "tree_sitter",
+        "textmate",
+        "lsp",
+        "tests",
+        "evidence"
+      ]
+    },
+    {
+      "id": "construct.modules",
+      "status": "partial",
+      "missing_evidence": [
+        "lexer",
+        "parser",
+        "ast",
+        "runtime",
+        "checker",
+        "grammar",
+        "tree_sitter",
+        "textmate",
+        "lsp",
+        "tests",
+        "evidence"
+      ]
+    },
+    {
+      "id": "construct.monitor",
+      "status": "partial",
+      "missing_evidence": [
+        "lexer",
+        "parser",
+        "ast",
+        "runtime",
+        "checker",
+        "grammar",
+        "tree_sitter",
+        "textmate",
+        "lsp",
+        "tests",
+        "evidence"
+      ]
+    },
+    {
+      "id": "construct.pattern_matching",
+      "status": "partial",
+      "missing_evidence": [
+        "lexer",
+        "parser",
+        "ast",
+        "runtime",
+        "checker",
+        "grammar",
+        "tree_sitter",
+        "textmate",
+        "lsp",
+        "tests",
+        "evidence"
+      ]
+    },
+    {
+      "id": "construct.policy",
+      "status": "partial",
+      "missing_evidence": [
+        "lexer",
+        "parser",
+        "ast",
+        "runtime",
+        "checker",
+        "grammar",
+        "tree_sitter",
+        "textmate",
+        "lsp",
+        "tests",
+        "evidence"
+      ]
+    },
+    {
+      "id": "construct.providers_decorators",
+      "status": "partial",
+      "missing_evidence": [
+        "lexer",
+        "parser",
+        "ast",
+        "runtime",
+        "checker",
+        "grammar",
+        "tree_sitter",
+        "textmate",
+        "lsp",
+        "tests",
+        "evidence"
+      ]
+    },
+    {
+      "id": "construct.resources",
+      "status": "partial",
+      "missing_evidence": [
+        "lexer",
+        "parser",
+        "ast",
+        "runtime",
+        "checker",
+        "grammar",
+        "tree_sitter",
+        "textmate",
+        "lsp",
+        "tests",
+        "evidence"
+      ]
+    },
+    {
+      "id": "construct.schemas_staged_code",
+      "status": "partial",
+      "missing_evidence": [
+        "lexer",
+        "parser",
+        "ast",
+        "runtime",
+        "checker",
+        "grammar",
+        "tree_sitter",
+        "textmate",
+        "lsp",
+        "tests",
+        "evidence"
+      ]
+    },
+    {
+      "id": "construct.services",
+      "status": "partial",
+      "missing_evidence": [
+        "lexer",
+        "parser",
+        "ast",
+        "runtime",
+        "checker",
+        "grammar",
+        "tree_sitter",
+        "textmate",
+        "lsp",
+        "tests",
+        "evidence"
+      ]
+    },
+    {
+      "id": "construct.simulate",
+      "status": "partial",
+      "missing_evidence": [
+        "lexer",
+        "parser",
+        "ast",
+        "runtime",
+        "checker",
+        "grammar",
+        "tree_sitter",
+        "textmate",
+        "lsp",
+        "tests",
+        "evidence"
+      ]
+    },
+    {
+      "id": "construct.skills_tools",
+      "status": "partial",
+      "missing_evidence": [
+        "lexer",
+        "parser",
+        "ast",
+        "runtime",
+        "checker",
+        "grammar",
+        "tree_sitter",
+        "textmate",
+        "lsp",
+        "tests",
+        "evidence"
+      ]
+    },
+    {
+      "id": "construct.solve",
+      "status": "partial",
+      "missing_evidence": [
+        "lexer",
+        "parser",
+        "ast",
+        "runtime",
+        "checker",
+        "grammar",
+        "tree_sitter",
+        "textmate",
+        "lsp",
+        "tests",
+        "evidence"
+      ]
+    },
+    {
+      "id": "construct.streams",
+      "status": "partial",
+      "missing_evidence": [
+        "lexer",
+        "parser",
+        "ast",
+        "runtime",
+        "checker",
+        "grammar",
+        "tree_sitter",
+        "textmate",
+        "lsp",
+        "tests",
+        "evidence"
+      ]
+    },
+    {
+      "id": "construct.structured_concurrency",
+      "status": "partial",
+      "missing_evidence": [
+        "lexer",
+        "parser",
+        "ast",
+        "runtime",
+        "checker",
+        "grammar",
+        "tree_sitter",
+        "textmate",
+        "lsp",
+        "tests",
+        "evidence"
+      ]
+    },
+    {
+      "id": "construct.supervision",
+      "status": "partial",
+      "missing_evidence": [
+        "lexer",
+        "parser",
+        "ast",
+        "runtime",
+        "checker",
+        "grammar",
+        "tree_sitter",
+        "textmate",
+        "lsp",
+        "tests",
+        "evidence"
+      ]
+    },
+    {
+      "id": "construct.symbolic_algebra",
+      "status": "partial",
+      "missing_evidence": [
+        "lexer",
+        "parser",
+        "ast",
+        "runtime",
+        "checker",
+        "grammar",
+        "tree_sitter",
+        "textmate",
+        "lsp",
+        "tests",
+        "evidence"
+      ]
+    },
+    {
+      "id": "construct.templates_context",
+      "status": "partial",
+      "missing_evidence": [
+        "lexer",
+        "parser",
+        "ast",
+        "runtime",
+        "checker",
+        "grammar",
+        "tree_sitter",
+        "textmate",
+        "lsp",
+        "tests",
+        "evidence"
+      ]
+    },
+    {
+      "id": "construct.tensors",
+      "status": "partial",
+      "missing_evidence": [
+        "lexer",
+        "parser",
+        "ast",
+        "runtime",
+        "checker",
+        "grammar",
+        "tree_sitter",
+        "textmate",
+        "lsp",
+        "tests",
+        "evidence"
+      ]
+    },
+    {
+      "id": "construct.traits",
+      "status": "partial",
+      "missing_evidence": [
+        "lexer",
+        "parser",
+        "ast",
+        "runtime",
+        "checker",
+        "grammar",
+        "tree_sitter",
+        "textmate",
+        "lsp",
+        "tests",
+        "evidence"
+      ]
+    },
+    {
+      "id": "construct.user_defined_operators",
+      "status": "partial",
+      "missing_evidence": [
+        "lexer",
+        "parser",
+        "ast",
+        "runtime",
+        "checker",
+        "grammar",
+        "tree_sitter",
+        "textmate",
+        "lsp",
+        "tests",
+        "evidence"
+      ]
+    },
+    {
+      "id": "construct.verification",
+      "status": "partial",
+      "missing_evidence": [
+        "lexer",
+        "parser",
+        "ast",
+        "runtime",
+        "checker",
+        "grammar",
+        "tree_sitter",
+        "textmate",
+        "lsp",
+        "tests",
+        "evidence"
+      ]
+    },
+    {
+      "id": "math.calculus_analysis",
+      "status": "partial",
+      "missing_evidence": [
+        "lexer",
+        "parser",
+        "ast",
+        "runtime",
+        "checker",
+        "grammar",
+        "tree_sitter",
+        "textmate",
+        "lsp",
+        "tests",
+        "evidence"
+      ]
+    },
+    {
+      "id": "math.cas_algebra",
+      "status": "partial",
+      "missing_evidence": [
+        "lexer",
+        "parser",
+        "ast",
+        "runtime",
+        "checker",
+        "grammar",
+        "tree_sitter",
+        "textmate",
+        "lsp",
+        "tests",
+        "evidence"
+      ]
+    },
+    {
+      "id": "math.complex_quaternion",
+      "status": "partial",
+      "missing_evidence": [
+        "lexer",
+        "parser",
+        "ast",
+        "runtime",
+        "checker",
+        "grammar",
+        "tree_sitter",
+        "textmate",
+        "lsp",
+        "tests",
+        "evidence"
+      ]
+    },
+    {
+      "id": "math.exact_domains",
+      "status": "partial",
+      "missing_evidence": [
+        "lexer",
+        "parser",
+        "ast",
+        "runtime",
+        "checker",
+        "grammar",
+        "tree_sitter",
+        "textmate",
+        "lsp",
+        "tests",
+        "evidence"
+      ]
+    },
+    {
+      "id": "math.formal_solvers",
+      "status": "partial",
+      "missing_evidence": [
+        "lexer",
+        "parser",
+        "ast",
+        "runtime",
+        "checker",
+        "grammar",
+        "tree_sitter",
+        "textmate",
+        "lsp",
+        "tests",
+        "evidence"
+      ]
+    },
+    {
+      "id": "math.linear_algebra",
+      "status": "partial",
+      "missing_evidence": [
+        "lexer",
+        "parser",
+        "ast",
+        "runtime",
+        "checker",
+        "grammar",
+        "tree_sitter",
+        "textmate",
+        "lsp",
+        "tests",
+        "evidence"
+      ]
+    },
+    {
+      "id": "math.ode_pde",
+      "status": "partial",
+      "missing_evidence": [
+        "lexer",
+        "parser",
+        "ast",
+        "runtime",
+        "checker",
+        "grammar",
+        "tree_sitter",
+        "textmate",
+        "lsp",
+        "tests",
+        "evidence"
+      ]
+    },
+    {
+      "id": "math.optimization",
+      "status": "partial",
+      "missing_evidence": [
+        "lexer",
+        "parser",
+        "ast",
+        "runtime",
+        "checker",
+        "grammar",
+        "tree_sitter",
+        "textmate",
+        "lsp",
+        "tests",
+        "evidence"
+      ]
+    },
+    {
+      "id": "math.probability_statistics",
+      "status": "partial",
+      "missing_evidence": [
+        "lexer",
+        "parser",
+        "ast",
+        "runtime",
+        "checker",
+        "grammar",
+        "tree_sitter",
+        "textmate",
+        "lsp",
+        "tests",
+        "evidence"
+      ]
+    },
+    {
+      "id": "math.transforms",
+      "status": "partial",
+      "missing_evidence": [
+        "lexer",
+        "parser",
+        "ast",
+        "runtime",
+        "checker",
+        "grammar",
+        "tree_sitter",
+        "textmate",
+        "lsp",
+        "tests",
+        "evidence"
+      ]
+    },
+    {
+      "id": "operator.arithmetic",
+      "status": "partial",
+      "missing_evidence": [
+        "lexer",
+        "parser",
+        "ast",
+        "runtime",
+        "checker",
+        "grammar",
+        "tree_sitter",
+        "textmate",
+        "lsp",
+        "tests",
+        "evidence"
+      ]
+    },
+    {
+      "id": "operator.bitwise",
+      "status": "partial",
+      "missing_evidence": [
+        "lexer",
+        "parser",
+        "ast",
+        "runtime",
+        "checker",
+        "grammar",
+        "tree_sitter",
+        "textmate",
+        "lsp",
+        "tests",
+        "evidence"
+      ]
+    },
+    {
+      "id": "operator.comparison",
+      "status": "partial",
+      "missing_evidence": [
+        "lexer",
+        "parser",
+        "ast",
+        "runtime",
+        "checker",
+        "grammar",
+        "tree_sitter",
+        "textmate",
+        "lsp",
+        "tests",
+        "evidence"
+      ]
+    },
+    {
+      "id": "operator.equation_unicode",
+      "status": "partial",
+      "missing_evidence": [
+        "lexer",
+        "parser",
+        "ast",
+        "runtime",
+        "checker",
+        "grammar",
+        "tree_sitter",
+        "textmate",
+        "lsp",
+        "tests",
+        "evidence"
+      ]
+    },
+    {
+      "id": "operator.floor_division",
+      "status": "implemented",
+      "missing_evidence": []
+    },
+    {
+      "id": "operator.lambda_spread",
+      "status": "partial",
+      "missing_evidence": [
+        "lexer",
+        "parser",
+        "ast",
+        "runtime",
+        "checker",
+        "grammar",
+        "tree_sitter",
+        "textmate",
+        "lsp",
+        "tests",
+        "evidence"
+      ]
+    },
+    {
+      "id": "operator.logic_membership",
+      "status": "partial",
+      "missing_evidence": [
+        "lexer",
+        "parser",
+        "ast",
+        "runtime",
+        "checker",
+        "grammar",
+        "tree_sitter",
+        "textmate",
+        "lsp",
+        "tests",
+        "evidence"
+      ]
+    },
+    {
+      "id": "operator.semantic",
+      "status": "partial",
+      "missing_evidence": [
+        "lexer",
+        "parser",
+        "ast",
+        "runtime",
+        "checker",
+        "grammar",
+        "tree_sitter",
+        "textmate",
+        "lsp",
+        "tests",
+        "evidence"
+      ]
+    },
+    {
+      "id": "operator.tap",
+      "status": "partial",
+      "missing_evidence": [
+        "lexer",
+        "parser",
+        "ast",
+        "runtime",
+        "checker",
+        "grammar",
+        "tree_sitter",
+        "textmate",
+        "lsp",
+        "tests",
+        "evidence"
+      ]
+    },
+    {
+      "id": "operator.try",
+      "status": "partial",
+      "missing_evidence": [
+        "lexer",
+        "parser",
+        "ast",
+        "runtime",
+        "checker",
+        "grammar",
+        "tree_sitter",
+        "textmate",
+        "lsp",
+        "tests",
+        "evidence"
+      ]
+    }
+  ],
+  "scientific_rows": [
+    {
+      "id": "ad.grad#1",
+      "spelling": "∇",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "ad.hessian#2",
+      "spelling": "∇²",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "ad.jvp#0",
+      "spelling": "jvp",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "arithmetic.abs#0",
+      "spelling": "abs",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "arithmetic.abs#1",
+      "spelling": "|·|",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "arithmetic.add#0",
+      "spelling": "+",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "arithmetic.binomial#0",
+      "spelling": "comb",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "arithmetic.cbrt#0",
+      "spelling": "cbrt",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "arithmetic.ceil#0",
+      "spelling": "ceil",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "arithmetic.factorial#0",
+      "spelling": "factorial",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "arithmetic.factorial#1",
+      "spelling": "!",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "arithmetic.floor#0",
+      "spelling": "floor",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "arithmetic.floor_div#0",
+      "spelling": "//",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "arithmetic.fract#0",
+      "spelling": "fract",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "arithmetic.gcd#0",
+      "spelling": "gcd",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "arithmetic.lcm#0",
+      "spelling": "lcm",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "arithmetic.modulo#0",
+      "spelling": "%",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "arithmetic.mul#0",
+      "spelling": "*",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "arithmetic.neg#0",
+      "spelling": "-",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "arithmetic.permutation#0",
+      "spelling": "perm",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "arithmetic.power#0",
+      "spelling": "**",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "arithmetic.power#1",
+      "spelling": "^",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "arithmetic.reciprocal#0",
+      "spelling": "recip",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "arithmetic.remainder#0",
+      "spelling": "remainder",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "arithmetic.round#0",
+      "spelling": "round",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "arithmetic.sign#0",
+      "spelling": "sign",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "arithmetic.sign#1",
+      "spelling": "sgn",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "arithmetic.sqrt#0",
+      "spelling": "sqrt",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "arithmetic.sub#0",
+      "spelling": "-",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "arithmetic.true_div#0",
+      "spelling": "/",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "arithmetic.trunc#0",
+      "spelling": "trunc",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "constants.e#0",
+      "spelling": "e",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "constants.infinity#0",
+      "spelling": "inf",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "constants.nan#0",
+      "spelling": "nan",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "constants.pi#0",
+      "spelling": "pi",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "constants.tau#0",
+      "spelling": "tau",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "dense_linalg.determinant#1",
+      "spelling": "det",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "dense_linalg.eigh#0",
+      "spelling": "eigh",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "dense_linalg.inner#2",
+      "spelling": "⟨·,·⟩",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "dense_linalg.inverse#1",
+      "spelling": "inv",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "dense_linalg.matmul#2",
+      "spelling": "*",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "dense_linalg.norm#2",
+      "spelling": "‖·‖_p",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "dense_linalg.qr#0",
+      "spelling": "qr",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "dense_linalg.rank#0",
+      "spelling": "rank",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "dense_linalg.solve#1",
+      "spelling": "solve",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "dense_linalg.svd#0",
+      "spelling": "svd",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "dense_linalg.trace#1",
+      "spelling": "tr",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "dense_linalg.transpose#2",
+      "spelling": "^T",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "discrete.finite_product#0",
+      "spelling": "prod",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "discrete.finite_sum#0",
+      "spelling": "sum",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "distributions.cdf#0",
+      "spelling": "normal_cdf",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "distributions.cdf#1",
+      "spelling": "normal_logcdf",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "distributions.log_prob#0",
+      "spelling": "normal_logpdf",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "distributions.pdf#0",
+      "spelling": "normal_pdf",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "distributions.ppf#0",
+      "spelling": "normal_ppf",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "distributions.ppf#1",
+      "spelling": "normal_logppf",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "distributions.survival#0",
+      "spelling": "normal_sf",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "distributions.survival#1",
+      "spelling": "normal_logsf",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "domain_ops.construct_complex#0",
+      "spelling": "complex",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "domain_ops.construct_decimal#0",
+      "spelling": "decimal",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "domain_ops.construct_interval#0",
+      "spelling": "interval",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "domain_ops.construct_modular#0",
+      "spelling": "modint",
+      "status": "partial",
+      "missing_evidence": [
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "domain_ops.construct_modular#1",
+      "spelling": "Modular",
+      "status": "partial",
+      "missing_evidence": [
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "domain_ops.construct_qq#0",
+      "spelling": "QQ",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "domain_ops.construct_qq#1",
+      "spelling": "Rational",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "domain_ops.construct_qq#2",
+      "spelling": "rational",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "domain_ops.construct_quaternion#0",
+      "spelling": "quaternion",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "domain_ops.is_rational#1",
+      "spelling": "is rational",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "elementary.acos#0",
+      "spelling": "acos",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "elementary.acosh#0",
+      "spelling": "acosh",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "elementary.asin#0",
+      "spelling": "asin",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "elementary.asinh#0",
+      "spelling": "asinh",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "elementary.atan#0",
+      "spelling": "atan",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "elementary.atan2#0",
+      "spelling": "atan2",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "elementary.atanh#0",
+      "spelling": "atanh",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "elementary.cos#0",
+      "spelling": "cos",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "elementary.cosh#0",
+      "spelling": "cosh",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "elementary.degrees#0",
+      "spelling": "degrees",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "elementary.exp#0",
+      "spelling": "exp",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "elementary.expm1#0",
+      "spelling": "expm1",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "elementary.hypot#0",
+      "spelling": "hypot",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "elementary.log#0",
+      "spelling": "log",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "elementary.log#1",
+      "spelling": "ln",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "elementary.log10#0",
+      "spelling": "log10",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "elementary.log1p#0",
+      "spelling": "log1p",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "elementary.log2#0",
+      "spelling": "log2",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "elementary.radians#0",
+      "spelling": "radians",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "elementary.sin#0",
+      "spelling": "sin",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "elementary.sinh#0",
+      "spelling": "sinh",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "elementary.tan#0",
+      "spelling": "tan",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "elementary.tanh#0",
+      "spelling": "tanh",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "formal.lean_check#0",
+      "spelling": "lean.check",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "formal.prove#1",
+      "spelling": "prove_identity",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "formal.prove#2",
+      "spelling": "prove_bezout",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "formal.prove#3",
+      "spelling": "verify_bezout",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "geometry.quaternion_inverse#0",
+      "spelling": "quaternion.inverse",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "geometry.quaternion_product#0",
+      "spelling": "*",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "geometry.quaternion_slerp#1",
+      "spelling": "slerp",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "geometry.rotation#1",
+      "spelling": "rotate",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "interpolation.interpolate#0",
+      "spelling": "interpolate",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "interpolation.polynomial_interpolate#0",
+      "spelling": "polynomial_interpolate",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "lp.linear_program#0",
+      "spelling": "linear_program",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "lp.linear_program#1",
+      "spelling": "lp",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "nlp.argmin#1",
+      "spelling": "argmin_{x∈D}",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "number_theory.crt#0",
+      "spelling": "crt",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "number_theory.crt#1",
+      "spelling": "chinese_remainder",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "number_theory.divisor_count#0",
+      "spelling": "divisor_count",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "number_theory.divisors#0",
+      "spelling": "divisors",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "number_theory.factorint#0",
+      "spelling": "factorint",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "number_theory.is_prime#0",
+      "spelling": "is_prime",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "number_theory.mobius#0",
+      "spelling": "mobius",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "number_theory.mod_inverse#0",
+      "spelling": "mod_inverse",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "number_theory.next_prime#0",
+      "spelling": "next_prime",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "number_theory.prev_prime#0",
+      "spelling": "prev_prime",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "number_theory.prime_count#0",
+      "spelling": "prime_count",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "number_theory.prime_count#1",
+      "spelling": "primepi",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "number_theory.prime_nth#0",
+      "spelling": "prime_nth",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "number_theory.prime_nth#1",
+      "spelling": "prime",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "number_theory.totient#0",
+      "spelling": "totient",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "numerical_calculus.fixed_point#1",
+      "spelling": "Fix",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "ode.solve_ivp#0",
+      "spelling": "solve_ivp",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "ode.solve_ivp#1",
+      "spelling": "ode_rk45",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "sets_logic.cartesian_product#0",
+      "spelling": "cartesian_product",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "sets_logic.difference#0",
+      "spelling": "set_difference",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "sets_logic.difference#1",
+      "spelling": "∖",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "sets_logic.equality#0",
+      "spelling": "==",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "sets_logic.exists#0",
+      "spelling": "exists",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "sets_logic.exists_unique#0",
+      "spelling": "exists_unique",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "sets_logic.forall#0",
+      "spelling": "forall",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "sets_logic.iff#0",
+      "spelling": "iff",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "sets_logic.iff#1",
+      "spelling": "⇔",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "sets_logic.implies#0",
+      "spelling": "implies",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "sets_logic.implies#1",
+      "spelling": "⇒",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "sets_logic.indexed_intersection#0",
+      "spelling": "indexed_intersection",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "sets_logic.indexed_union#0",
+      "spelling": "indexed_union",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "sets_logic.indicator#0",
+      "spelling": "indicator",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "sets_logic.inequality#0",
+      "spelling": "!=",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "sets_logic.intersection#0",
+      "spelling": "intersection",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "sets_logic.intersection#1",
+      "spelling": "∩",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "sets_logic.less#0",
+      "spelling": "<",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "sets_logic.logical_and#1",
+      "spelling": "logical_and",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "sets_logic.logical_and#2",
+      "spelling": "∧",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "sets_logic.logical_not#1",
+      "spelling": "logical_not",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "sets_logic.logical_not#2",
+      "spelling": "¬",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "sets_logic.logical_or#1",
+      "spelling": "logical_or",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "sets_logic.logical_or#2",
+      "spelling": "∨",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "sets_logic.logical_xor#1",
+      "spelling": "logical_xor",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "sets_logic.logical_xor#2",
+      "spelling": "⊕",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "sets_logic.membership#0",
+      "spelling": "in",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "sets_logic.membership#1",
+      "spelling": "∈",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "sets_logic.nonmembership#0",
+      "spelling": "not in",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "sets_logic.nonmembership#1",
+      "spelling": "∉",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "sets_logic.power_set#0",
+      "spelling": "power_set",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "sets_logic.proper_subset#0",
+      "spelling": "proper_subset",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "sets_logic.proper_subset#1",
+      "spelling": "⊂",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "sets_logic.set_construct#0",
+      "spelling": "FiniteSet",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "sets_logic.set_construct#1",
+      "spelling": "set",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "sets_logic.set_construct#2",
+      "spelling": "{…}",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "sets_logic.subset#0",
+      "spelling": "subset",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "sets_logic.subset#1",
+      "spelling": "⊆",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "sets_logic.superset#0",
+      "spelling": "superset",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "sets_logic.superset#1",
+      "spelling": "⊇",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "sets_logic.symmetric_difference#0",
+      "spelling": "symmetric_difference",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "sets_logic.symmetric_difference#1",
+      "spelling": "△",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "sets_logic.union#0",
+      "spelling": "union",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "sets_logic.union#1",
+      "spelling": "∪",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "special.erf#0",
+      "spelling": "erf",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "special.erfc#0",
+      "spelling": "erfc",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "special.gamma#0",
+      "spelling": "gamma",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "special.log_gamma#0",
+      "spelling": "lgamma",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "statistics.correlation#0",
+      "spelling": "correlation",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "statistics.correlation#1",
+      "spelling": "Corr",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "statistics.covariance#0",
+      "spelling": "covariance",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "statistics.covariance#1",
+      "spelling": "Cov",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "statistics.cross_entropy#0",
+      "spelling": "cross_entropy",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "statistics.entropy#0",
+      "spelling": "entropy",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "statistics.entropy#1",
+      "spelling": "H",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "statistics.expectation#0",
+      "spelling": "expectation",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "statistics.expectation#1",
+      "spelling": "E",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "statistics.js_divergence#0",
+      "spelling": "js_divergence",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "statistics.js_divergence#1",
+      "spelling": "JS",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "statistics.kl_divergence#0",
+      "spelling": "kl_divergence",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "statistics.kl_divergence#1",
+      "spelling": "D_KL",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "statistics.mean#0",
+      "spelling": "mean",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "statistics.std#0",
+      "spelling": "std",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "statistics.variance#0",
+      "spelling": "variance",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "statistics.variance#1",
+      "spelling": "Var",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "symbolic_algebra.cancel#0",
+      "spelling": "cancel",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "symbolic_algebra.expand#0",
+      "spelling": "expand",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "symbolic_algebra.factor#0",
+      "spelling": "factor",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "symbolic_algebra.simplify#0",
+      "spelling": "simplify",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "symbolic_algebra.substitute#0",
+      "spelling": "substitute",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "symbolic_algebra.substitute#1",
+      "spelling": "subs",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "symbolic_calculus.definite_integral#1",
+      "spelling": "integrate(..., lo, hi)",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "symbolic_calculus.definite_integral#2",
+      "spelling": "∫_{a}^{b}",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "symbolic_calculus.derivative#0",
+      "spelling": "diff",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "symbolic_calculus.derivative#1",
+      "spelling": "d/dx",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "symbolic_calculus.integrate#0",
+      "spelling": "integrate",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "symbolic_calculus.limit#0",
+      "spelling": "limit",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "symbolic_calculus.limit#2",
+      "spelling": "lim_{x→a}",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "symbolic_calculus.partial_derivative#1",
+      "spelling": "∂f/∂x",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "symbolic_calculus.series#0",
+      "spelling": "series",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "tensor_core.all#1",
+      "spelling": "all",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "tensor_core.any#1",
+      "spelling": "any",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "tensor_core.argmax#1",
+      "spelling": "argmax",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "tensor_core.argmin#1",
+      "spelling": "argmin",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "tensor_core.index#1",
+      "spelling": "[]",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "tensor_core.reduce_max#1",
+      "spelling": "max",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "tensor_core.reduce_mean#1",
+      "spelling": "mean",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "tensor_core.reduce_min#1",
+      "spelling": "min",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "tensor_core.reduce_product#1",
+      "spelling": "prod",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "tensor_core.reduce_sum#1",
+      "spelling": "sum",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "tensor_core.tensor_construct#0",
+      "spelling": "tensor",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "tensor_core.to_dtype#1",
+      "spelling": "dtype",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "tensor_core.where#0",
+      "spelling": "where",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "transforms.convolution#0",
+      "spelling": "convolution",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "transforms.convolution#1",
+      "spelling": "convolve",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "transforms.cross_correlation#0",
+      "spelling": "cross_correlation",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "transforms.cross_correlation#1",
+      "spelling": "correlate",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    }
+  ]
+}

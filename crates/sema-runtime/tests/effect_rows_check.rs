@@ -5,13 +5,21 @@
 use std::fs;
 use std::path::PathBuf;
 
-use sema_runtime::check::{check_project, Severity};
+use sema_runtime::check::{check_file, check_project, Severity};
 
-fn project(name: &str, module_src: &str) -> Vec<sema_runtime::check::Diagnostic> {
+fn project_root(name: &str, module_src: &str, manifest: Option<&str>) -> PathBuf {
     let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(root.join("src/main.sema"), module_src).unwrap();
+    if let Some(manifest) = manifest {
+        fs::write(root.join("sema.toml"), manifest).unwrap();
+    }
+    root
+}
+
+fn project(name: &str, module_src: &str) -> Vec<sema_runtime::check::Diagnostic> {
+    let root = project_root(name, module_src, None);
     check_project(&root).expect("check runs")
 }
 
@@ -118,4 +126,372 @@ fn simulate_def_is_exempt_at_gold() {
         "simulate is exempt: {:?}",
         errors(&diags)
     );
+}
+
+#[test]
+fn manifest_grade_is_a_floor_not_a_downgrade() {
+    let root = project_root(
+        "erow_manifest_floor",
+        "assure bronze\n\ndef f(x: int) -> int:\n    return x\n",
+        Some("[assurance]\ndefault = \"gold\"\n"),
+    );
+    let diags = check_project(&root).expect("check runs");
+    let errs = errors(&diags);
+    assert_eq!(errs.len(), 1, "manifest Gold remains effective: {errs:?}");
+    assert!(errs[0].contains("assure gold"));
+    assert!(errs[0].contains("no effect row"));
+}
+
+#[test]
+fn per_function_grade_applies_to_methods() {
+    let diags = project(
+        "erow_method_floor",
+        concat!(
+            "assure bronze\n\n",
+            "struct Box:\n",
+            "    value: int\n",
+            "    @assure(gold)\n",
+            "    def get(self) -> int:\n",
+            "        return self.value\n",
+        ),
+    );
+    let errs = errors(&diags);
+    assert!(
+        errs.iter().any(|error| error.contains("get()")
+            && error.contains("assure gold")
+            && error.contains("no effect row")),
+        "method decorator must enforce its own grade: {errs:?}"
+    );
+}
+
+#[test]
+fn per_agent_grade_requires_a_model_call_budget() {
+    let diags = project(
+        "erow_agent_floor",
+        concat!(
+            "assure bronze\n\n",
+            "@assure(gold)\n",
+            "agent researcher(question: str) -> str by research_model:\n",
+            "    sem \"answer\"\n",
+            "    ensure len(result) > 0\n",
+        ),
+    );
+    let errs = errors(&diags);
+    assert!(
+        errs.iter()
+            .any(|error| error.contains("model_calls") && error.contains("assure gold")),
+        "agent decorator must enforce its own grade: {errs:?}"
+    );
+}
+
+#[test]
+fn invalid_manifest_and_module_grades_fail_loudly() {
+    let root = project_root(
+        "erow_bad_manifest",
+        "def f() -> int !{}:\n    return 1\n",
+        Some("[assurance]\ndefault = \"platinum\"\n"),
+    );
+    let error = match check_project(&root) {
+        Ok(_) => panic!("invalid manifest grade must fail"),
+        Err(error) => error,
+    };
+    assert!(error.contains("invalid sema.toml [assurance] default"));
+
+    let diags = project(
+        "erow_bad_module",
+        "assure platinum\n\ndef f() -> int !{}:\n    return 1\n",
+    );
+    assert!(errors(&diags)
+        .iter()
+        .any(|error| error.contains("invalid assurance grade")));
+}
+
+#[test]
+fn gold_checker_enters_operator_and_module_statement_bodies() {
+    let diags = project(
+        "erow_operator_and_stmt_nested",
+        concat!(
+            "assure gold\n\n",
+            "operator +(left: int, right: int) -> int !{}:\n",
+            "    def operator_hidden(value: int) -> int:\n",
+            "        return value\n",
+            "    return operator_hidden(left + right)\n\n",
+            "if true:\n",
+            "    def statement_hidden(value: int) -> int:\n",
+            "        return value\n\n",
+            "def main() -> None !{}:\n",
+            "    pass\n",
+        ),
+    );
+    let errs = errors(&diags);
+
+    for name in ["operator_hidden", "statement_hidden"] {
+        assert!(
+            errs.iter().any(
+                |error| error.contains(&format!("{name}()")) && error.contains("no effect row")
+            ),
+            "standalone check must inspect {name}: {errs:?}"
+        );
+    }
+}
+
+#[test]
+fn require_is_boundary_only_after_signature_metadata() {
+    let diags = project(
+        "contract_positions",
+        concat!(
+            "def valid(value: int) -> int !{}:\n",
+            "    sem \"identity\"\n",
+            "    require value >= 0\n",
+            "    ensure result == value\n",
+            "    return value\n\n",
+            "def invalid(value: int) -> int !{}:\n",
+            "    copied = value\n",
+            "    require copied >= 0\n",
+            "    if copied > 0:\n",
+            "        require copied < 10\n",
+            "    return copied\n",
+        ),
+    );
+    let errs = errors(&diags);
+
+    assert_eq!(
+        errs.iter()
+            .filter(|error| error.contains("`require` in `invalid` is boundary-only"))
+            .count(),
+        2,
+        "{errs:?}"
+    );
+    assert!(!errs.iter().any(|error| error.contains("`valid`")));
+}
+
+#[test]
+fn file_and_project_checks_enforce_identical_contract_positions() {
+    let source = concat!(
+        "def invalid(value: int) -> int !{}:\n",
+        "    copied = value\n",
+        "    require copied >= 0\n",
+        "    return copied\n",
+    );
+    let root = project_root("contract_file_project_parity", source, None);
+    let file_diags = check_file(&root.join("src/main.sema"));
+    let project_diags = check_project(&root).expect("check runs");
+
+    assert_eq!(errors(&file_diags), errors(&project_diags));
+    assert_eq!(errors(&file_diags).len(), 1);
+}
+
+#[test]
+fn noncallable_requires_are_rejected_but_heal_contracts_are_legal() {
+    let diags = project(
+        "contract_noncallable_require",
+        concat!(
+            "test \"direct and nested\":\n",
+            "    require true\n",
+            "    if true:\n",
+            "        require true\n\n",
+            "if true:\n",
+            "    require true\n\n",
+            "def supervised() -> int !{}:\n",
+            "    supervise batch:\n",
+            "        heal budget=1, window=\"1h\", scope=patch:\n",
+            "            require true\n",
+            "    return 1\n",
+        ),
+    );
+    let errs = errors(&diags);
+
+    assert_eq!(
+        errs.iter()
+            .filter(|error| error.contains("has no callable boundary"))
+            .count(),
+        3,
+        "{errs:?}"
+    );
+    assert!(!errs.iter().any(|error| error.contains("`supervised`")));
+}
+
+#[test]
+fn signature_result_cannot_be_shadowed() {
+    let diags = project(
+        "contract_result_shadowing",
+        concat!(
+            "def require_parameter(result: int) -> int !{}:\n",
+            "    require true\n",
+            "    return result\n\n",
+            "def require_local(value: int) -> int !{}:\n",
+            "    require value >= 0\n",
+            "    result = value\n",
+            "    return result\n\n",
+            "def constant_post(value: int) -> int !{}:\n",
+            "    ensure true\n",
+            "    result = value\n",
+            "    return result\n\n",
+            "def statement_only(value: int) -> int !{}:\n",
+            "    result = value\n",
+            "    ensure result == value\n",
+            "    return result\n",
+        ),
+    );
+    let errs = errors(&diags);
+
+    assert!(errs
+        .iter()
+        .any(|error| error.contains("`require_parameter`")
+            && error.contains("rename this parameter")));
+    assert!(errs
+        .iter()
+        .any(|error| error.contains("`require_local`")
+            && error.contains("rename this local binding")));
+    assert!(errs
+        .iter()
+        .any(|error| error.contains("`constant_post`")
+            && error.contains("rename this local binding")));
+    assert!(!errs.iter().any(|error| error.contains("`statement_only`")));
+}
+
+#[test]
+fn executable_directive_bodies_preserve_contract_position_rules() {
+    let diags = project(
+        "contract_directive_body_positions",
+        concat!(
+            "def scoped(value: int) -> int !{}:\n",
+            "    ensure result == value\n",
+            "    scope phase:\n",
+            "        require value >= 0\n",
+            "        result = value\n",
+            "    return value\n\n",
+            "def supervised(value: int) -> int !{}:\n",
+            "    ensure result == value\n",
+            "    supervise phase:\n",
+            "        restart limit=1\n",
+            "        heal budget=1:\n",
+            "            require true\n",
+            "        require value >= 0\n",
+            "        result = value\n",
+            "    return value\n",
+        ),
+    );
+    let errs = errors(&diags);
+
+    for owner in ["scoped", "supervised"] {
+        assert!(
+            errs.iter().any(|error| {
+                error.contains(&format!("`require` in `{owner}` is boundary-only"))
+            }),
+            "missing nested require diagnostic for {owner}: {errs:?}"
+        );
+        assert!(
+            errs.iter()
+                .any(|error| { error.contains(&format!("`result` in `{owner}` is reserved")) }),
+            "missing nested result diagnostic for {owner}: {errs:?}"
+        );
+    }
+    assert_eq!(
+        errs.iter()
+            .filter(|error| error.contains("`require` in `supervised` is boundary-only"))
+            .count(),
+        1,
+        "heal acceptance gates are DSL contracts, not callable requires: {errs:?}"
+    );
+}
+
+#[test]
+fn differential_metadata_keeps_following_contracts_in_the_signature() {
+    let diags = project(
+        "contract_differential_preamble",
+        concat!(
+            "ported def imported(value: int) -> int from \"vendor/source.py\":\n",
+            "    differential against source\n",
+            "    ensure result >= 0\n",
+        ),
+    );
+
+    assert!(
+        errors(&diags).is_empty(),
+        "differential metadata is declarative: {:?}",
+        errors(&diags)
+    );
+}
+
+#[test]
+fn external_implementations_reject_executable_sema_bodies() {
+    let diags = project(
+        "contract_declarative_bodies",
+        concat!(
+            "simulate def generated(value: int) -> int by fixture_model:\n",
+            "    copied = value\n",
+            "    ensure true\n\n",
+            "simulate operator +(left: int, right: int) -> int by fixture_model:\n",
+            "    return left\n\n",
+            "ported def translated(value: int) -> int from \"vendor/source.py\":\n",
+            "    return value\n\n",
+            "bridge python.isolated foreign:\n",
+            "    expose def fake(value: int) -> int !{ffi.call}:\n",
+            "        copied = value\n",
+            "        ensure true\n",
+        ),
+    );
+    let errs = errors(&diags);
+
+    for owner in [
+        "simulate def generated",
+        "simulate operator +",
+        "ported def translated",
+        "bridge expose fake",
+    ] {
+        assert!(
+            errs.iter()
+                .any(|error| error.contains(owner) && error.contains("executable statement")),
+            "missing executable-body diagnostic for {owner}: {errs:?}"
+        );
+    }
+    assert_eq!(
+        errs.iter()
+            .filter(|error| error.contains("would be ignored"))
+            .count(),
+        2,
+        "contract tails must fail explicitly: {errs:?}"
+    );
+}
+
+#[test]
+fn implementation_identity_is_unambiguous() {
+    let diags = project(
+        "contract_implementation_identity",
+        concat!(
+            "ported def translated(value: int) -> int from \"vendor/source.py\" by translator:\n",
+            "    pass\n\n",
+            "bridge fixture foreign:\n",
+            "    expose def generated(value: int) -> int by generator:\n",
+            "        pass\n",
+        ),
+    );
+    let errs = errors(&diags);
+
+    assert!(
+        errs.iter()
+            .any(|error| error.contains("translated") && error.contains("cannot combine")),
+        "{errs:?}"
+    );
+    assert!(
+        errs.iter().any(|error| {
+            error.contains("bridge expose `generated`") && error.contains("second")
+        }),
+        "{errs:?}"
+    );
+}
+
+#[test]
+fn bridge_expose_accepts_a_lone_pass_placeholder() {
+    let diags = project(
+        "contract_bridge_pass",
+        concat!(
+            "bridge python.isolated foreign:\n",
+            "    expose def identity(value: int) -> int !{ffi.call}:\n",
+            "        pass\n",
+        ),
+    );
+
+    assert!(errors(&diags).is_empty(), "{:?}", errors(&diags));
 }

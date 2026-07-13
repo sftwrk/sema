@@ -13,6 +13,7 @@ use std::rc::Rc;
 use num_traits::Signed;
 
 use crate::dict::{DictKey, DictVal};
+use crate::domains::DomainVal;
 use crate::value::{aggregate_identity, Value};
 
 const CODEC_KEY: &str = "$sema.codec";
@@ -109,6 +110,49 @@ pub fn parse_with_limits(src: &str, limits: JsonLimits) -> Result<Value, String>
         ));
     }
     Ok(value)
+}
+
+/// Parse a bounded JSON document whose decoded top level is an ordinary
+/// string-keyed object. Nested values use the same codec-envelope decoder as
+/// [`parse_with_limits`], while the common ordinary top level remains a plain
+/// ordered map instead of being rebuilt as a runtime `DictVal`.
+pub fn parse_object_with_limits(
+    src: &str,
+    limits: JsonLimits,
+) -> Result<BTreeMap<String, Value>, String> {
+    if src.len() > limits.bytes {
+        return Err(format!(
+            "JSON document exceeds the {}-byte limit",
+            limits.bytes
+        ));
+    }
+    let mut parser = Parser {
+        bytes: src.as_bytes(),
+        offset: 0,
+        members: 0,
+        limits,
+    };
+    parser.whitespace();
+    if parser.peek() != Some(b'{') {
+        parser.value(0)?;
+        parser.whitespace();
+        if parser.offset != parser.bytes.len() {
+            return Err(format!(
+                "trailing JSON content at byte offset {}",
+                parser.offset
+            ));
+        }
+        return Err("JSON document must be an object".into());
+    }
+    let map = parser.object_map(1)?;
+    parser.whitespace();
+    if parser.offset != parser.bytes.len() {
+        return Err(format!(
+            "trailing JSON content at byte offset {}",
+            parser.offset
+        ));
+    }
+    decode_top_level_object(map)
 }
 
 struct Parser<'a> {
@@ -432,13 +476,17 @@ impl Parser<'_> {
     }
 
     fn object(&mut self, depth: usize) -> Result<Value, String> {
+        decode_object(self.object_map(depth)?)
+    }
+
+    fn object_map(&mut self, depth: usize) -> Result<BTreeMap<String, Value>, String> {
         self.check_depth(depth)?;
         self.eat(b'{')?;
         let mut map = BTreeMap::new();
         self.whitespace();
         if self.peek() == Some(b'}') {
             self.offset += 1;
-            return Value::try_dict(map).map_err(|error| format!("invalid JSON object: {error}"));
+            return Ok(map);
         }
         loop {
             self.add_member()?;
@@ -460,7 +508,7 @@ impl Parser<'_> {
                 Some(b',') => self.offset += 1,
                 Some(b'}') => {
                     self.offset += 1;
-                    return decode_object(map);
+                    return Ok(map);
                 }
                 other => {
                     return Err(format!(
@@ -471,6 +519,26 @@ impl Parser<'_> {
             }
         }
     }
+}
+
+fn decode_top_level_object(
+    map: BTreeMap<String, Value>,
+) -> Result<BTreeMap<String, Value>, String> {
+    if !map.keys().any(|key| key.starts_with(RESERVED_PREFIX)) {
+        return Ok(map);
+    }
+    let Value::Dict(decoded) = decode_object(map)? else {
+        return Err("JSON document must be an object".into());
+    };
+    let decoded = decoded.borrow();
+    let mut map = BTreeMap::new();
+    for (key, value) in decoded.entries() {
+        let Value::Str(key) = key else {
+            return Err("JSON document must be an ordinary string-keyed object".into());
+        };
+        map.insert(key.to_string(), value.clone());
+    }
+    Ok(map)
 }
 
 fn decode_object(mut map: BTreeMap<String, Value>) -> Result<Value, String> {
@@ -509,6 +577,11 @@ fn decode_object(mut map: BTreeMap<String, Value>) -> Result<Value, String> {
         (SEMA_CODEC_VERSION, "float") => decode_float(payload),
         (SEMA_CODEC_VERSION, "int") => decode_integer(payload),
         (SEMA_CODEC_VERSION, "rational") => decode_rational(payload),
+        (SEMA_CODEC_VERSION, "complex") => decode_complex(payload),
+        (SEMA_CODEC_VERSION, "interval") => decode_interval(payload),
+        (SEMA_CODEC_VERSION, "quaternion") => decode_quaternion(payload),
+        (SEMA_CODEC_VERSION, "modint") => decode_modint(payload),
+        (SEMA_CODEC_VERSION, "decimal") => decode_decimal(payload),
         (SEMA_CODEC_VERSION, "dict") => decode_escaped_dict(payload),
         (SEMA_TYPED_MAP_CODEC_VERSION, "map") => decode_typed_map(payload),
         (SEMA_CODEC_VERSION | SEMA_TYPED_MAP_CODEC_VERSION, other) => {
@@ -555,6 +628,136 @@ fn decode_rational(payload: Value) -> Result<Value, String> {
         return Err("Sema rational codec payload must be canonical and reduced".into());
     }
     Ok(value)
+}
+
+fn decode_complex(payload: Value) -> Result<Value, String> {
+    let Value::Dict(fields) = payload else {
+        return Err("Sema complex codec payload must be an object".into());
+    };
+    let fields = fields.borrow();
+    if fields.len() != 2 {
+        return Err("Sema complex codec payload requires exactly re and im".into());
+    }
+    let component = |name| match fields.get(name) {
+        Some(Value::Float(value)) if value.is_finite() => Ok(*value),
+        _ => Err(format!(
+            "Sema complex codec field '{name}' must be a finite float"
+        )),
+    };
+    crate::domains::complex(component("re")?, component("im")?)
+        .map_err(|error| format!("invalid Sema complex codec payload: {}", error.message))
+}
+
+fn decode_interval(payload: Value) -> Result<Value, String> {
+    let Value::Dict(fields) = payload else {
+        return Err("Sema interval codec payload must be an object".into());
+    };
+    let fields = fields.borrow();
+    if fields.len() != 2 {
+        return Err("Sema interval codec payload requires exactly lo and hi".into());
+    }
+    let endpoint = |name| match fields.get(name) {
+        Some(Value::Float(value)) if value.is_finite() => Ok(*value),
+        _ => Err(format!(
+            "Sema interval codec field '{name}' must be a finite float"
+        )),
+    };
+    crate::domains::interval(endpoint("lo")?, endpoint("hi")?)
+        .map_err(|error| format!("invalid Sema interval codec payload: {}", error.message))
+}
+
+fn decode_quaternion(payload: Value) -> Result<Value, String> {
+    let Value::Dict(fields) = payload else {
+        return Err("Sema quaternion codec payload must be an object".into());
+    };
+    let fields = fields.borrow();
+    if fields.len() != 4 {
+        return Err("Sema quaternion codec payload requires exactly w, x, y, and z".into());
+    }
+    let component = |name| match fields.get(name) {
+        Some(Value::Float(value)) if value.is_finite() => Ok(*value),
+        _ => Err(format!(
+            "Sema quaternion codec field '{name}' must be a finite float"
+        )),
+    };
+    crate::domains::quaternion(
+        component("w")?,
+        component("x")?,
+        component("y")?,
+        component("z")?,
+    )
+    .map_err(|error| format!("invalid Sema quaternion codec payload: {}", error.message))
+}
+
+fn decode_modint(payload: Value) -> Result<Value, String> {
+    let Value::Dict(fields) = payload else {
+        return Err("Sema modint codec payload must be an object".into());
+    };
+    let fields = fields.borrow();
+    if fields.len() != 2 {
+        return Err("Sema modint codec payload requires exactly value and modulus".into());
+    }
+    let integer = |name| {
+        let Some(Value::Str(decimal)) = fields.get(name) else {
+            return Err(format!(
+                "Sema modint codec field '{name}' must be a decimal string"
+            ));
+        };
+        let value = Value::parse_integer(decimal)
+            .map_err(|error| format!("invalid Sema modint codec field '{name}': {error}"))?;
+        if value.display() != decimal.as_str() {
+            return Err(format!(
+                "Sema modint codec field '{name}' must use canonical decimal notation"
+            ));
+        }
+        Ok(value)
+    };
+    let value = integer("value")?;
+    let modulus = integer("modulus")?;
+    let value_big = value.as_bigint().expect("codec integer is exact");
+    let modulus_big = modulus.as_bigint().expect("codec integer is exact");
+    if value_big.is_negative() || value_big >= modulus_big {
+        return Err(
+            "Sema modint codec value must be the canonical residue 0 <= value < modulus".into(),
+        );
+    }
+    crate::domains::modint(&value, &modulus)
+        .map_err(|error| format!("invalid Sema modint codec payload: {}", error.message))
+}
+
+fn decode_decimal(payload: Value) -> Result<Value, String> {
+    let Value::Dict(fields) = payload else {
+        return Err("Sema decimal codec payload must be an object".into());
+    };
+    let fields = fields.borrow();
+    if fields.len() != 3 {
+        return Err(
+            "Sema decimal codec payload requires exactly value, precision, and rounding".into(),
+        );
+    }
+    let Some(Value::Str(value)) = fields.get("value") else {
+        return Err("Sema decimal codec value must be a canonical decimal string".into());
+    };
+    let Some(Value::Int(precision)) = fields.get("precision") else {
+        return Err("Sema decimal codec precision must be an integer".into());
+    };
+    let precision = u32::try_from(*precision)
+        .map_err(|_| "Sema decimal codec precision must be a positive u32".to_string())?;
+    let Some(Value::Str(rounding)) = fields.get("rounding") else {
+        return Err("Sema decimal codec rounding must be a string".into());
+    };
+    let decoded = crate::domains::decimal(&Value::str(value.as_str()), precision, rounding)
+        .map_err(|error| format!("invalid Sema decimal codec payload: {}", error.message))?;
+    let Value::Domain(domain) = &decoded else {
+        unreachable!("decimal constructor returns a domain")
+    };
+    let DomainVal::Decimal(decimal) = &**domain else {
+        unreachable!("decimal constructor returns decimal")
+    };
+    if decimal.canonical() != value.as_str() {
+        return Err("Sema decimal codec value must use canonical notation".into());
+    }
+    Ok(decoded)
 }
 
 fn decode_rational_component(
@@ -888,6 +1091,22 @@ pub fn try_to_json_with_limits(
     try_to_json_with(value, limits, &mut |_| None)
 }
 
+/// Encode one dictionary key with the same canonical typed-map key codec used
+/// on the public wire. Replay uses this to keep distinct key domains
+/// collision-free without inventing a second key representation.
+pub(crate) fn try_to_json_key(value: &Value) -> Result<String, JsonEncodeError> {
+    let mut extension = |_: &Value| None;
+    let mut encoder = Encoder {
+        output: String::with_capacity(128),
+        limits: DEFAULT_LIMITS,
+        members: 0,
+        active: HashSet::new(),
+        extension: &mut extension,
+    };
+    encoder.key(value, 0)?;
+    Ok(encoder.output)
+}
+
 /// Use the canonical codec recursively while allowing an internal transport to
 /// replace an otherwise non-wire value, such as a Python object handle. The
 /// replacement is a `Value`, not raw JSON, so extensions cannot bypass limits
@@ -976,6 +1195,69 @@ where
                 self.string(&value.denom().to_string())?;
                 self.push("}}")
             }
+            Value::Domain(value) => match &**value {
+                DomainVal::Complex(value) => {
+                    self.check_depth(depth + 2)?;
+                    self.add_members(5)?;
+                    self.push(
+                        "{\"$sema.codec\":1,\"$sema.type\":\"complex\",\"$sema.value\":{\"re\":",
+                    )?;
+                    self.float(value.real(), depth + 2)?;
+                    self.push(",\"im\":")?;
+                    self.float(value.imag(), depth + 2)?;
+                    self.push("}}")
+                }
+                DomainVal::Interval(value) => {
+                    self.check_depth(depth + 2)?;
+                    self.add_members(5)?;
+                    self.push(
+                        "{\"$sema.codec\":1,\"$sema.type\":\"interval\",\"$sema.value\":{\"lo\":",
+                    )?;
+                    self.float(value.lower(), depth + 2)?;
+                    self.push(",\"hi\":")?;
+                    self.float(value.upper(), depth + 2)?;
+                    self.push("}}")
+                }
+                DomainVal::Quaternion(value) => {
+                    self.check_depth(depth + 2)?;
+                    self.add_members(7)?;
+                    self.push(
+                        "{\"$sema.codec\":1,\"$sema.type\":\"quaternion\",\"$sema.value\":{\"w\":",
+                    )?;
+                    self.float(value.w(), depth + 2)?;
+                    self.push(",\"x\":")?;
+                    self.float(value.x(), depth + 2)?;
+                    self.push(",\"y\":")?;
+                    self.float(value.y(), depth + 2)?;
+                    self.push(",\"z\":")?;
+                    self.float(value.z(), depth + 2)?;
+                    self.push("}}")
+                }
+                DomainVal::ModInt(value) => {
+                    self.check_depth(depth + 2)?;
+                    self.add_members(5)?;
+                    self.push(
+                        "{\"$sema.codec\":1,\"$sema.type\":\"modint\",\"$sema.value\":{\"value\":",
+                    )?;
+                    self.string(&value.value().to_string())?;
+                    self.push(",\"modulus\":")?;
+                    self.string(&value.modulus().to_string())?;
+                    self.push("}}")
+                }
+                DomainVal::Decimal(value) => {
+                    self.check_depth(depth + 2)?;
+                    self.add_members(7)?;
+                    self.push(
+                        "{\"$sema.codec\":1,\"$sema.type\":\"decimal\",\"$sema.value\":{\"value\":",
+                    )?;
+                    self.string(&value.canonical())?;
+                    self.push(",\"precision\":")?;
+                    self.push(&value.precision().to_string())?;
+                    self.push(",\"rounding\":")?;
+                    self.string(value.rounding().name())?;
+                    self.push("}}")
+                }
+            },
             Value::Float(value) | Value::Sim(value) => self.float(*value, depth),
             Value::Str(value) => self.string(value),
             Value::List(items) => self.sequence(items.borrow().as_slice(), depth, allow_extension),
@@ -1382,6 +1664,78 @@ mod tests {
     use num_bigint::BigInt;
 
     use super::*;
+
+    fn assert_object_parser_equivalent(input: &str) {
+        let direct = parse_object_with_limits(input, DEFAULT_LIMITS).unwrap();
+        let Value::Dict(generic) = parse_with_limits(input, DEFAULT_LIMITS).unwrap() else {
+            panic!("generic parser did not return an object for {input}");
+        };
+        let generic = generic.borrow();
+        assert_eq!(direct.len(), generic.len());
+        for (key, value) in direct {
+            assert!(
+                generic
+                    .get(&key)
+                    .is_some_and(|expected| expected.eq_val(&value)),
+                "field {key:?} differs"
+            );
+        }
+    }
+
+    #[test]
+    fn direct_object_parser_matches_generic_nested_decoding() {
+        assert_object_parser_equivalent(
+            r#"{"a":1,"nested":{"$sema.codec":1,"$sema.type":"int","$sema.value":"9223372036854775808"},"items":[true,{"x":"y"}]}"#,
+        );
+
+        let mut escaped = BTreeMap::new();
+        escaped.insert(CODEC_KEY.into(), Value::Int(SEMA_CODEC_VERSION));
+        escaped.insert(TYPE_KEY.into(), Value::str("user-value"));
+        escaped.insert("ordinary".into(), Value::Bool(true));
+        let encoded = try_to_json(&Value::dict(escaped)).unwrap();
+        assert_object_parser_equivalent(&encoded);
+    }
+
+    #[test]
+    fn direct_object_parser_preserves_adversarial_failures_and_limits() {
+        for input in [
+            r#"{"a":1,"a":2}"#,
+            r#"{"nested":{"$sema.unknown":1}}"#,
+            r#"{"nested":{"$sema.codec":1,"$sema.type":"float"}}"#,
+            "[] trailing",
+            "1x",
+            r#""unterminated"#,
+        ] {
+            assert_eq!(
+                parse_object_with_limits(input, DEFAULT_LIMITS).unwrap_err(),
+                parse_with_limits(input, DEFAULT_LIMITS).unwrap_err(),
+            );
+        }
+        for input in ["[]", "[1]", "null", "true", "1", r#""text""#] {
+            assert_eq!(
+                parse_object_with_limits(input, DEFAULT_LIMITS).unwrap_err(),
+                "JSON document must be an object"
+            );
+        }
+        let tagged_scalar = codec_envelope("float", r#""nan""#);
+        assert_eq!(
+            parse_object_with_limits(&tagged_scalar, DEFAULT_LIMITS).unwrap_err(),
+            "JSON document must be an object"
+        );
+
+        let limits = JsonLimits {
+            bytes: 64,
+            depth: 2,
+            members: 2,
+            string_bytes: 8,
+        };
+        for input in [r#"{"a":[{"b":1}]}"#, r#"{"a":1,"b":2,"c":3}"#] {
+            assert_eq!(
+                parse_object_with_limits(input, limits).unwrap_err(),
+                parse_with_limits(input, limits).unwrap_err(),
+            );
+        }
+    }
 
     #[test]
     fn accepts_rfc_strings_and_utf16_surrogate_pairs() {
@@ -1829,7 +2183,7 @@ mod tests {
             Value::Builtin(Rc::<str>::from("print")),
             Value::Tensor(Rc::new(crate::value::TensorVal {
                 shape: vec![1],
-                data: vec![1.0],
+                data: crate::value::TensorData::F64(vec![1.0]),
             })),
         ] {
             assert!(matches!(

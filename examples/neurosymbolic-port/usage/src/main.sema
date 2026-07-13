@@ -28,3 +28,6 @@ def main() -> str !{}:
     out = out + "\ntotal_tokens=" + str(total.total_tokens)
     out = out + "\ncost_estimate=" + str(r6(total.cost_estimate))
     return out
+
+test "usage accumulation and pricing match the pinned reference vector":
+    ensure main() == "prompt_tokens=3500\ncompletion_tokens=1150\nreasoning_tokens=300\ncached_tokens=600\ntotal_calls=3\ntotal_tokens=4650\ncost_estimate=0.00306"

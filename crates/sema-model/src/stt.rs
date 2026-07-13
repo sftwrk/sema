@@ -1,6 +1,7 @@
 //! Native speech-to-text via candle Whisper (LANGUAGE §5.43) — real STT with
-//! zero Python. Loads whisper-tiny from the HF hub, reads a 16 kHz mono WAV,
-//! computes the mel spectrogram (embedded mel filters), and greedily decodes.
+//! zero Python. Loads whisper-tiny from bounded, pre-fetched HF cache snapshots,
+//! reads a 16 kHz mono WAV, computes the mel spectrogram (embedded mel filters),
+//! and greedily decodes.
 
 use anyhow::{Context, Result};
 use candle_core::{IndexOp, Tensor};
@@ -23,16 +24,13 @@ pub struct LocalTranscriber {
 impl LocalTranscriber {
     pub fn load(repo_id: &str) -> Result<LocalTranscriber> {
         let (device, device_kind) = crate::best_device();
-        let api = hf_hub::api::sync::Api::new()?;
-        let repo = api.repo(hf_hub::Repo::new(
-            repo_id.to_string(),
-            hf_hub::RepoType::Model,
-        ));
-        let config: Config =
-            serde_json::from_str(&std::fs::read_to_string(repo.get("config.json")?)?)?;
-        let tokenizer = Tokenizer::from_file(repo.get("tokenizer.json")?)
+        let config: Config = serde_json::from_str(&std::fs::read_to_string(crate::hf_file(
+            repo_id,
+            "config.json",
+        )?)?)?;
+        let tokenizer = Tokenizer::from_file(crate::hf_file(repo_id, "tokenizer.json")?)
             .map_err(|e| anyhow::anyhow!("tokenizer: {e}"))?;
-        let weights = repo.get("model.safetensors").context("model.safetensors")?;
+        let weights = crate::hf_file(repo_id, "model.safetensors").context("model.safetensors")?;
         let vb = unsafe { VarBuilder::from_mmaped_safetensors(&[weights], m::DTYPE, &device)? };
         let model = Whisper::load(&vb, config.clone())?;
         let mel_filters: Vec<f32> = MEL_FILTERS

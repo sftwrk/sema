@@ -373,6 +373,50 @@ pub enum StmtKind {
     },
 }
 
+/// One-past the leading callable-signature preamble.  LANGUAGE §5.4 gives
+/// contracts two roles: leading clauses are boundary contracts, while clauses
+/// after executable code are ordinary, path-local assertions.  Keep this
+/// classification centralized so runtime enforcement, assurance, and static
+/// checking cannot disagree.
+pub fn callable_signature_preamble_len(body: &[Stmt]) -> usize {
+    body.iter()
+        .take_while(|statement| match &statement.kind {
+            StmtKind::Require(_) | StmtKind::Ensure(_) | StmtKind::Check(_) => true,
+            StmtKind::Sem { .. } => true,
+            StmtKind::Expr(expression) => {
+                matches!(&expression.kind, ExprKind::Lit(Lit::Str(_)))
+            }
+            StmtKind::Directive { name, .. } => {
+                matches!(
+                    name.as_str(),
+                    "budget" | "differential" | "repair" | "symbol" | "use"
+                )
+            }
+            _ => false,
+        })
+        .count()
+}
+
+pub fn callable_signature_preamble(body: &[Stmt]) -> &[Stmt] {
+    &body[..callable_signature_preamble_len(body)]
+}
+
+pub fn is_lone_pass_callable_placeholder(body: &[Stmt]) -> bool {
+    matches!(
+        body,
+        [Stmt {
+            kind: StmtKind::Pass,
+            ..
+        }]
+    )
+}
+
+pub fn has_signature_ensure(body: &[Stmt]) -> bool {
+    callable_signature_preamble(body)
+        .iter()
+        .any(|statement| matches!(statement.kind, StmtKind::Ensure(_)))
+}
+
 #[derive(Debug, Clone)]
 pub enum AssignTarget {
     Name(String),
@@ -635,6 +679,8 @@ pub enum FStringPart {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UnaryOp {
     Not,
+    /// `¬x` — explicit three-valued strong-Kleene negation.
+    TruthNot,
     Neg,
     /// `~not x` — semantic (LLM-judged) negation (§5.30).
     SemNot,
@@ -646,6 +692,11 @@ pub enum UnaryOp {
 pub enum BinOp {
     Or,
     And,
+    TruthOr,
+    TruthAnd,
+    TruthXor,
+    Implies,
+    Iff,
     Eq,
     NotEq,
     Lt,
@@ -654,6 +705,13 @@ pub enum BinOp {
     GtEq,
     In,
     NotIn,
+    Subset,
+    ProperSubset,
+    Superset,
+    SetUnion,
+    SetIntersection,
+    SetDifference,
+    SymmetricDifference,
     BitOr,
     BitXor,
     BitAnd,

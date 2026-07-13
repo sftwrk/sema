@@ -17,3 +17,6 @@ def main() -> str !{model.embed}:
     out = out + "\ngroup0_size=" + str(len(groups[0]))
     out = out + "\ngroup1_size=" + str(len(groups[1]))
     return out
+
+test "semantic dedup preserves first representatives and stable groups":
+    ensure main() == "dedup_len=2\ngroup_count=2\ngroup0_size=3\ngroup1_size=2"

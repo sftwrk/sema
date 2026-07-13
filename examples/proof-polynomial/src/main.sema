@@ -30,9 +30,9 @@ def main() -> str !{observe.record}:
     proved = binomial_cube()
     disproved = false_square()
     unknown = domain_sensitive()
-    require proved.status == "proved" and proved.accepted
-    require disproved.status == "disproved"
-    require unknown.status == "unknown"
+    ensure proved.status == "proved" and proved.accepted
+    ensure disproved.status == "disproved"
+    ensure unknown.status == "unknown"
     log.info(
         "polynomial proof",
         proof_ref=proved.proof_ref,

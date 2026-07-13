@@ -1,0 +1,15 @@
+"""Exact modular-constructor benchmark with deterministic tagged output."""
+
+assure bronze
+
+def main() -> str !{observe.record}:
+    mut left = modint(10000000000000000000000000000000000000001, 9223372036854775808)
+    mut right = Modular(-10000000000000000000000000000000000000001, 97)
+    for index in range(2048):
+        left = left + modint(10000000000000000000000000000000000000001 + index, 9223372036854775808)
+        right = right + Modular(-10000000000000000000000000000000000000001 - index, 97)
+    require left.modulus == 9223372036854775808
+    require right.modulus == 97
+    encoded = json.stringify([left, right, modint(-1, 2), Modular(-1, 9223372036854775808)])
+    print(encoded)
+    return encoded

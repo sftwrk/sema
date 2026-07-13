@@ -12,12 +12,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
 use std::sync::{
+    atomic::{AtomicUsize, Ordering},
     mpsc::{self, Receiver, TryRecvError},
     Arc, Mutex,
 };
 use std::thread;
 
-use sema_core::ast::{BinOp, Expr, ExprKind, FStringPart, Lit, UnaryOp};
+use sema_core::ast::{BinOp, DeclKind, Expr, ExprKind, FStringPart, Lit, Stmt, StmtKind, UnaryOp};
 use sema_core::span::{SourceMap, Span};
 
 use crate::env::Env;
@@ -34,6 +35,12 @@ const MAX_DAP_QUEUED_REQUESTS: usize = 64;
 const MAX_DAP_REQUESTS_PER_POLL: usize = MAX_DAP_QUEUED_REQUESTS;
 const MAX_DAP_BOOTSTRAP_OUTPUT_BYTES: usize = 512 * 1024;
 const MAX_DAP_BOOTSTRAP_OUTPUT_CHUNKS: usize = 1024;
+// The bounded channel can hold 64 messages while its sole consumer has one
+// dequeued-but-not-yet-accounted message and its sole producer has one reserved
+// send blocked on capacity.
+const MAX_DAP_PENDING_INPUTS: usize = MAX_DAP_QUEUED_REQUESTS + 2;
+const DAP_INPUT_CLOSED: usize = 1 << (usize::BITS - 1);
+const DAP_INPUT_PENDING_MASK: usize = DAP_INPUT_CLOSED - 1;
 
 #[derive(Clone, Copy, PartialEq)]
 enum StepMode {
@@ -68,6 +75,7 @@ pub struct DebugState {
     run_dir: PathBuf,
     seq: i64,
     inbox: Receiver<Result<Option<J>, String>>,
+    input_signal: Arc<DapInputSignal>,
     stopped: bool,
     terminated: bool,
     cancelled: bool,
@@ -88,7 +96,55 @@ struct DebugBootstrapParts {
     error: Option<String>,
     seq: i64,
     inbox: Receiver<Result<Option<J>, String>>,
+    input_signal: Arc<DapInputSignal>,
     cancelled: bool,
+}
+
+#[derive(Default)]
+struct DapInputSignal {
+    state: AtomicUsize,
+}
+
+impl DapInputSignal {
+    fn reserve(&self) -> bool {
+        self.state
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |state| {
+                let pending = state & DAP_INPUT_PENDING_MASK;
+                (state & DAP_INPUT_CLOSED == 0 && pending < MAX_DAP_PENDING_INPUTS)
+                    .then_some(state + 1)
+            })
+            .is_ok()
+    }
+
+    fn consume(&self) {
+        let consumed = self
+            .state
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |state| {
+                (state & DAP_INPUT_PENDING_MASK > 0).then_some(state - 1)
+            });
+        assert!(consumed.is_ok(), "DAP input pending counter underflow");
+    }
+
+    fn mark_closed(&self) {
+        self.state.fetch_or(DAP_INPUT_CLOSED, Ordering::Release);
+    }
+
+    fn should_poll(&self) -> bool {
+        self.state.load(Ordering::Acquire) != 0
+    }
+
+    #[cfg(test)]
+    fn pending(&self) -> usize {
+        self.state.load(Ordering::Acquire) & DAP_INPUT_PENDING_MASK
+    }
+}
+
+struct DapInputReaderGuard(Arc<DapInputSignal>);
+
+impl Drop for DapInputReaderGuard {
+    fn drop(&mut self) {
+        self.0.mark_closed();
+    }
 }
 
 /// Shared, bounded DAP transport installed before decorators and module-level
@@ -97,6 +153,7 @@ struct DebugBootstrapParts {
 #[derive(Clone)]
 pub(crate) struct DebugBootstrap {
     state: Arc<Mutex<DebugBootstrapState>>,
+    input_signal: Arc<DapInputSignal>,
 }
 
 impl Default for DebugBootstrap {
@@ -110,13 +167,19 @@ impl Default for DebugBootstrap {
                 inbox: None,
                 cancelled: false,
             })),
+            input_signal: Arc::new(DapInputSignal::default()),
         }
     }
 }
 
 impl DebugBootstrap {
-    fn controlled(seq: i64, inbox: Receiver<Result<Option<J>, String>>) -> Self {
-        let bootstrap = Self::default();
+    fn controlled(
+        seq: i64,
+        inbox: Receiver<Result<Option<J>, String>>,
+        input_signal: Arc<DapInputSignal>,
+    ) -> Self {
+        let mut bootstrap = Self::default();
+        bootstrap.input_signal = input_signal;
         {
             let mut state = bootstrap.state.lock().unwrap();
             state.seq = seq;
@@ -188,6 +251,7 @@ impl DebugBootstrap {
             error: state.error.take(),
             seq: state.seq,
             inbox,
+            input_signal: self.input_signal.clone(),
             cancelled: state.cancelled,
         })
     }
@@ -529,10 +593,42 @@ fn read_message<R: BufRead>(reader: &mut R) -> Result<Option<J>, String> {
         .ok_or_else(|| "DAP payload is not valid JSON".to_string())
 }
 
-fn receive_message(inbox: &Receiver<Result<Option<J>, String>>) -> Result<Option<J>, String> {
-    inbox
+fn enqueue_input(
+    sender: &mpsc::SyncSender<Result<Option<J>, String>>,
+    signal: &DapInputSignal,
+    message: Result<Option<J>, String>,
+) -> bool {
+    if !signal.reserve() {
+        return false;
+    }
+    if sender.send(message).is_ok() {
+        true
+    } else {
+        signal.consume();
+        false
+    }
+}
+
+fn try_receive_message(
+    inbox: &Receiver<Result<Option<J>, String>>,
+    signal: &DapInputSignal,
+) -> Result<Result<Option<J>, String>, TryRecvError> {
+    let message = inbox.try_recv();
+    if message.is_ok() {
+        signal.consume();
+    }
+    message
+}
+
+fn receive_message(
+    inbox: &Receiver<Result<Option<J>, String>>,
+    signal: &DapInputSignal,
+) -> Result<Option<J>, String> {
+    let message = inbox
         .recv()
-        .map_err(|_| "DAP input channel closed".to_string())?
+        .map_err(|_| "DAP input channel closed".to_string())?;
+    signal.consume();
+    message
 }
 
 fn write_frame(writer: &mut impl Write, message: &str) -> Result<(), String> {
@@ -597,39 +693,207 @@ fn reject_unsupported(seq: &mut i64, req: &J) -> Result<(), String> {
     respond_error(seq, req, &message)
 }
 
-fn breakpoint_result(path: Option<&PathBuf>, lines: &[i64]) -> (String, BTreeSet<u32>) {
-    let source_lines = path
-        .and_then(|path| {
-            let file = std::fs::File::open(path).ok()?;
-            if file.metadata().ok()?.len() > MAX_DAP_SOURCE_BYTES {
-                return None;
-            }
-            let mut source = String::new();
-            file.take(MAX_DAP_SOURCE_BYTES + 1)
-                .read_to_string(&mut source)
-                .ok()?;
-            (source.len() as u64 <= MAX_DAP_SOURCE_BYTES).then_some(source)
+/// One requested source breakpoint: the line plus the first unsupported field
+/// the client attached. `condition`/`hitCondition`/`logMessage` are rejected
+/// loudly (`verified:false` + message) instead of being installed as lying
+/// unconditional breakpoints — the capability is not advertised, so a
+/// conformant client never sends them, and a non-conformant one hears the truth.
+struct BreakpointSpec {
+    line: i64,
+    unsupported: Option<&'static str>,
+}
+
+fn breakpoint_specs(args: Option<&J>) -> Vec<BreakpointSpec> {
+    args.and_then(|a| a.get("breakpoints"))
+        .map(|bps| {
+            bps.arr()
+                .iter()
+                .filter_map(|b| {
+                    let line = b.get("line").and_then(|v| v.i())?;
+                    let unsupported = [
+                        ("condition", "conditional breakpoints are not supported"),
+                        ("hitCondition", "hit-count breakpoints are not supported"),
+                        ("logMessage", "log points are not supported"),
+                    ]
+                    .iter()
+                    .find(|(field, _)| {
+                        b.get(field)
+                            .is_some_and(|v| v.s().is_none_or(|s| !s.trim().is_empty()))
+                    })
+                    .map(|(_, message)| *message);
+                    Some(BreakpointSpec { line, unsupported })
+                })
+                .collect()
         })
-        .map(|source| source.lines().count())
-        .unwrap_or(0);
+        .unwrap_or_default()
+}
+
+/// Statement start-lines the per-statement debug hook can actually reach,
+/// split from lines that execute only during module load. A breakpoint is
+/// verified ONLY on a reachable statement line — verifying a blank/comment,
+/// non-statement, or top-level line would install a breakpoint that silently
+/// never fires (§3.6 no-silent-no-op, applied to the protocol edge).
+struct ExecutableLines {
+    debuggable: BTreeSet<u32>,
+    top_level: BTreeSet<u32>,
+}
+
+fn executable_lines(source: &str) -> Result<ExecutableLines, ()> {
+    let module = sema_core::parser::parse(source).map_err(|_| ())?;
+    let map = SourceMap::new(source);
+    let mut out = ExecutableLines {
+        debuggable: BTreeSet::new(),
+        top_level: BTreeSet::new(),
+    };
+    for decl in &module.decls {
+        match &decl.kind {
+            // A `simulate def` body is declarative (model-implemented) and a
+            // signature-only / `from`-imported def has no interpreter body —
+            // neither executes as stepped statements.
+            DeclKind::Def(f) | DeclKind::Provide(f)
+                if !f.simulate && !f.sig_only && f.from.is_none() =>
+            {
+                stmt_lines(&f.body, &map, true, &mut out);
+            }
+            DeclKind::Agent(a) => stmt_lines(&a.callable.body, &map, true, &mut out),
+            DeclKind::Circuit(c) => stmt_lines(&c.callable.body, &map, true, &mut out),
+            // Ordinary `operator` bodies run under the stepping hook; a
+            // `simulate operator` body is model-implemented and never executes
+            // as statements. `test` blocks run only inside `assure` and bridge
+            // defs run in foreign workers — neither executes under a DAP
+            // launch, so their lines stay unverified.
+            DeclKind::Operator(op) if !op.simulate => {
+                stmt_lines(&op.body, &map, true, &mut out);
+            }
+            DeclKind::Struct(s) => suite_def_lines(&s.items, &map, &mut out),
+            DeclKind::Enum(e) => suite_def_lines(&e.items, &map, &mut out),
+            DeclKind::Impl(i) => suite_def_lines(&i.items, &map, &mut out),
+            DeclKind::Trait(t) => suite_def_lines(&t.body, &map, &mut out),
+            DeclKind::Suite(s) => suite_def_lines(&s.body, &map, &mut out),
+            DeclKind::Stmt(stmt) => {
+                stmt_lines(std::slice::from_ref(stmt), &map, false, &mut out);
+            }
+            _ => {}
+        }
+    }
+    Ok(out)
+}
+
+/// Collect every statement start-line in `block`, recursively. `in_callable`
+/// decides the target set: function-body statements are debuggable; top-level
+/// statements (and their nested blocks) run at module load. A nested `def`'s
+/// body is always debuggable — the closure runs under the stepping hook.
+fn stmt_lines(block: &[Stmt], map: &SourceMap, in_callable: bool, out: &mut ExecutableLines) {
+    for stmt in block {
+        let line = map.locate(stmt.span.start).0;
+        if in_callable {
+            out.debuggable.insert(line);
+        } else {
+            out.top_level.insert(line);
+        }
+        match &stmt.kind {
+            StmtKind::Def(f) if !f.simulate && !f.sig_only && f.from.is_none() => {
+                stmt_lines(&f.body, map, true, out)
+            }
+            StmtKind::If { arms, else_ } => {
+                for (_, body) in arms {
+                    stmt_lines(body, map, in_callable, out);
+                }
+                if let Some(body) = else_ {
+                    stmt_lines(body, map, in_callable, out);
+                }
+            }
+            StmtKind::While { body, .. }
+            | StmtKind::LoopUntil { body, .. }
+            | StmtKind::For { body, .. }
+            | StmtKind::With { body, .. } => stmt_lines(body, map, in_callable, out),
+            StmtKind::Match { arms, .. } => {
+                for arm in arms {
+                    stmt_lines(&arm.body, map, in_callable, out);
+                }
+            }
+            StmtKind::Expect { body, excepts, .. } => {
+                stmt_lines(body, map, in_callable, out);
+                for arm in excepts {
+                    stmt_lines(&arm.body, map, in_callable, out);
+                }
+            }
+            StmtKind::Directive {
+                body: Some(body), ..
+            } => stmt_lines(body, map, in_callable, out),
+            _ => {}
+        }
+    }
+}
+
+/// Suite/type bodies (struct/enum/impl/trait/policy/…) hold declarations, not
+/// executed statements — only the `def`s embedded in them run under the
+/// debugger, so only their bodies contribute debuggable lines.
+fn suite_def_lines(block: &[Stmt], map: &SourceMap, out: &mut ExecutableLines) {
+    for stmt in block {
+        match &stmt.kind {
+            StmtKind::Def(f) if !f.simulate && !f.sig_only && f.from.is_none() => {
+                stmt_lines(&f.body, map, true, out)
+            }
+            StmtKind::Directive {
+                body: Some(body), ..
+            } => suite_def_lines(body, map, out),
+            _ => {}
+        }
+    }
+}
+
+fn breakpoint_result(path: Option<&PathBuf>, specs: &[BreakpointSpec]) -> (String, BTreeSet<u32>) {
+    let source = path.and_then(|path| {
+        let file = std::fs::File::open(path).ok()?;
+        if file.metadata().ok()?.len() > MAX_DAP_SOURCE_BYTES {
+            return None;
+        }
+        let mut source = String::new();
+        file.take(MAX_DAP_SOURCE_BYTES + 1)
+            .read_to_string(&mut source)
+            .ok()?;
+        (source.len() as u64 <= MAX_DAP_SOURCE_BYTES).then_some(source)
+    });
+    let source_lines = source.as_ref().map(|s| s.lines().count()).unwrap_or(0);
+    let executable = source.as_deref().map(executable_lines);
     let mut body = String::from("\"breakpoints\":[");
     let mut accepted = BTreeSet::new();
-    for (index, line) in lines.iter().enumerate() {
+    for (index, spec) in specs.iter().enumerate() {
         if index > 0 {
             body.push(',');
         }
-        let verified = path.is_some() && *line > 0 && (*line as usize) <= source_lines;
-        if verified {
-            accepted.insert(*line as u32);
-        }
-        body.push_str(&format!(
-            "{{\"verified\":{verified},\"line\":{line}{}}}",
-            if verified {
-                ""
-            } else {
-                ",\"message\":\"source line not found\""
+        let line = spec.line;
+        let failure = if let Some(message) = spec.unsupported {
+            Some(message)
+        } else if line <= 0 || (line as usize) > source_lines {
+            Some("source line not found")
+        } else {
+            match &executable {
+                None => Some("source line not found"),
+                Some(Err(())) => Some("source does not parse"),
+                Some(Ok(lines)) => {
+                    let line = line as u32;
+                    if lines.debuggable.contains(&line) {
+                        None
+                    } else if lines.top_level.contains(&line) {
+                        Some("line runs at module load, before the debugger can pause; set the breakpoint inside a function")
+                    } else {
+                        Some("line has no debuggable statement")
+                    }
+                }
             }
-        ));
+        };
+        match failure {
+            None => {
+                accepted.insert(line as u32);
+                body.push_str(&format!("{{\"verified\":true,\"line\":{line}}}"));
+            }
+            Some(message) => body.push_str(&format!(
+                "{{\"verified\":false,\"line\":{line},\"message\":{}}}",
+                jstr(message)
+            )),
+        }
     }
     body.push(']');
     (body, accepted)
@@ -749,7 +1013,7 @@ impl DebugBootstrap {
         let Some(inbox) = &state.inbox else {
             return Err(TryRecvError::Empty);
         };
-        inbox.try_recv()
+        try_receive_message(inbox, &self.input_signal)
     }
 
     fn receive(&self) -> Result<Option<J>, String> {
@@ -761,7 +1025,7 @@ impl DebugBootstrap {
             .inbox
             .as_ref()
             .ok_or_else(|| "debug bootstrap input is unavailable".to_string())?;
-        receive_message(inbox)
+        receive_message(inbox, &self.input_signal)
     }
 
     fn cancel(&self, req: &J) -> ExecResult<()> {
@@ -800,10 +1064,17 @@ impl DebugBootstrap {
                 .unwrap_or("")
             {
                 "terminate" | "disconnect" => return self.cancel(&request),
-                "continue" | "next" | "stepIn" | "stepOut" => {
+                "continue" => {
                     self.respond(&request, true, "")?;
                     return Ok(());
                 }
+                // Stepping has no meaning while module top-level code loads:
+                // answering success and resuming wholesale would be a silent
+                // lie, so the request errors and the program stays paused.
+                "next" | "stepIn" | "stepOut" => self.respond_error(
+                    &request,
+                    "stepping is unavailable while the program is loading; continue, or terminate",
+                )?,
                 "threads" => {
                     self.respond(&request, true, "\"threads\":[{\"id\":1,\"name\":\"main\"}]")?
                 }
@@ -814,6 +1085,9 @@ impl DebugBootstrap {
     }
 
     fn poll(&self) -> ExecResult<bool> {
+        if !self.input_signal.should_poll() {
+            return Ok(false);
+        }
         for _ in 0..MAX_DAP_REQUESTS_PER_POLL {
             let request = match self.try_receive() {
                 Ok(Ok(Some(request))) => request,
@@ -1008,7 +1282,7 @@ pub fn run_dap() -> Result<(), String> {
     let mut stop_on_entry = false;
     let mut handshake = Handshake::Initialize;
 
-    // DAP sequencing: initialize -> launch/attach -> initialized event ->
+    // DAP sequencing: initialize -> launch -> initialized event ->
     // configuration requests -> configurationDone.
     loop {
         let req = match read_message(&mut reader) {
@@ -1031,7 +1305,14 @@ pub fn run_dap() -> Result<(), String> {
                 )?;
                 handshake = Handshake::Launch;
             }
-            "launch" | "attach" if handshake == Handshake::Launch => {
+            "attach" if handshake == Handshake::Launch => {
+                respond_error(
+                    &mut seq,
+                    &req,
+                    "DAP attach is unavailable: use launch or the token-protected read-only web inspector",
+                )?;
+            }
+            "launch" if handshake == Handshake::Launch => {
                 let args = req.get("arguments");
                 program = args
                     .and_then(|a| a.get("program"))
@@ -1052,17 +1333,9 @@ pub fn run_dap() -> Result<(), String> {
                     .and_then(|s| s.get("path"))
                     .and_then(|v| v.s())
                     .map(PathBuf::from);
-                let lines: Vec<i64> = args
-                    .and_then(|a| a.get("breakpoints"))
-                    .map(|bps| {
-                        bps.arr()
-                            .iter()
-                            .filter_map(|b| b.get("line").and_then(|v| v.i()))
-                            .collect()
-                    })
-                    .unwrap_or_default();
+                let specs = breakpoint_specs(args);
                 let path = resolve_project_source(program.as_ref(), requested.as_ref());
-                let (body, accepted) = breakpoint_result(path.as_ref(), &lines);
+                let (body, accepted) = breakpoint_result(path.as_ref(), &specs);
                 if let Some(path) = path {
                     breakpoints.insert(path, accepted);
                 }
@@ -1116,20 +1389,26 @@ pub fn run_dap() -> Result<(), String> {
     // execute inside `load_for_debug` and must observe control requests.
     respond(&mut seq, &start_request, true, "")?;
     let (sender, inbox) = mpsc::sync_channel(MAX_DAP_QUEUED_REQUESTS);
-    thread::spawn(move || loop {
-        let message = read_message(&mut reader);
-        let terminal = !matches!(message, Ok(Some(_)));
-        if sender.send(message).is_err() || terminal {
-            break;
+    let input_signal = Arc::new(DapInputSignal::default());
+    let reader_signal = input_signal.clone();
+    thread::spawn(move || {
+        let _closed = DapInputReaderGuard(reader_signal.clone());
+        loop {
+            let message = read_message(&mut reader);
+            let terminal = !matches!(message, Ok(Some(_)));
+            if !enqueue_input(&sender, &reader_signal, message) || terminal {
+                break;
+            }
         }
     });
-    let bootstrap = DebugBootstrap::controlled(seq, inbox);
+    let bootstrap = DebugBootstrap::controlled(seq, inbox, input_signal);
     let load_result = Interp::load_for_debug(&dir, bootstrap.clone());
     let DebugBootstrapParts {
         output,
         error: bootstrap_error,
         seq: bootstrap_seq,
         inbox,
+        input_signal,
         cancelled,
     } = bootstrap.take_parts()?;
     seq = bootstrap_seq;
@@ -1185,6 +1464,7 @@ pub fn run_dap() -> Result<(), String> {
         run_dir: canon(dir.to_string_lossy().as_ref()),
         seq,
         inbox,
+        input_signal,
         stopped: false,
         terminated: false,
         cancelled: false,
@@ -1257,7 +1537,7 @@ pub fn run_dap() -> Result<(), String> {
         st.terminated = true;
     }
     while !st.terminated {
-        let req = match receive_message(&st.inbox) {
+        let req = match receive_message(&st.inbox, &st.input_signal) {
             Ok(Some(req)) => req,
             Ok(None) => break,
             Err(error) => return Err(format!("DAP protocol error: {error}")),
@@ -1300,6 +1580,9 @@ impl Interp {
     }
 
     pub(crate) fn dbg_output(&mut self, category: &str, output: &str) -> bool {
+        if self.suppress_program_output {
+            return true;
+        }
         if let Some(st) = self.dbg.as_mut() {
             let result = event(
                 &mut st.seq,
@@ -1331,6 +1614,13 @@ impl Interp {
                 None => Ok(false),
             };
         }
+        if !self
+            .dbg
+            .as_ref()
+            .is_some_and(|state| state.input_signal.should_poll())
+        {
+            return Ok(false);
+        }
         for _ in 0..MAX_DAP_REQUESTS_PER_POLL {
             let message = {
                 let Some(st) = self.dbg.as_ref() else {
@@ -1342,7 +1632,7 @@ impl Interp {
                         "failed to write DAP output",
                     )));
                 }
-                st.inbox.try_recv()
+                try_receive_message(&st.inbox, &st.input_signal)
             };
             let req = match message {
                 Ok(Ok(Some(req))) => req,
@@ -1421,6 +1711,21 @@ impl Interp {
     /// and pauses on a breakpoint or a step target.
     pub(crate) fn dbg_step(&mut self, module: &str, span: Span) -> ExecResult<()> {
         let pause_requested = self.dap_poll_running()?;
+        let Some(st) = self.dbg.as_ref() else {
+            return Ok(());
+        };
+        if st.cancelled {
+            return Err(Flow::Error(RtError::new(
+                "DebugCancelled",
+                "debug session cancelled",
+            )));
+        }
+        if !pause_requested
+            && st.step == StepMode::Run
+            && st.breakpoints.values().all(BTreeSet::is_empty)
+        {
+            return Ok(());
+        }
         // Clone the module source first (separate field) so the `dbg` borrow is
         // exclusive below.
         let src = self.sources.get(module).cloned();
@@ -1428,12 +1733,6 @@ impl Interp {
             let Some(st) = self.dbg.as_mut() else {
                 return Ok(());
             };
-            if st.cancelled {
-                return Err(Flow::Error(RtError::new(
-                    "DebugCancelled",
-                    "debug session cancelled",
-                )));
-            }
             if !st.maps.contains_key(module) {
                 st.maps
                     .insert(module.to_string(), SourceMap::new(&src.unwrap_or_default()));
@@ -1474,6 +1773,60 @@ impl Interp {
         Ok(())
     }
 
+    /// Update the innermost frame's line for `span` (the same mapping
+    /// `dbg_step` maintains) so a stop initiated outside the step hook
+    /// reports an exact source position.
+    fn dbg_touch_line(&mut self, module: &str, span: Span) {
+        let src = self.sources.get(module).cloned();
+        if let Some(st) = self.dbg.as_mut() {
+            if !st.maps.contains_key(module) {
+                st.maps
+                    .insert(module.to_string(), SourceMap::new(&src.unwrap_or_default()));
+            }
+            let line = st
+                .maps
+                .get(module)
+                .map(|m| m.locate(span.start).0)
+                .unwrap_or(0);
+            if let Some(f) = st.frames.last_mut() {
+                f.line = line;
+            }
+        }
+    }
+
+    /// `breakpoint [when guard]` (§5.26/§5.48): with a DAP session attached,
+    /// pause with reason `breakpoint`. The optional guard must pass the same
+    /// side-effect-free allowlist as debug `evaluate` — a breakpoint check must
+    /// never mutate the program it observes — and is decided through the checked
+    /// truth boundary. Without a debugger the statement is the documented no-op
+    /// (JavaScript `debugger;` semantics).
+    pub(crate) fn exec_breakpoint_stmt(
+        &mut self,
+        ctx: &Ctx,
+        when: Option<&Expr>,
+        span: Span,
+    ) -> ExecResult<()> {
+        if self.dbg.is_none() {
+            return Ok(());
+        }
+        if let Some(guard) = when {
+            if !is_debug_pure(guard, &ctx.env) {
+                return self.err_at(
+                    ctx,
+                    span,
+                    "DebugUnsupported",
+                    "a `breakpoint when` guard must be side-effect-free under the debugger: calls, mutation, attribute access, and effectful syntax are rejected",
+                );
+            }
+            let value = self.eval(ctx, guard)?;
+            if !self.checked_truth(ctx, span, &value)? {
+                return Ok(());
+            }
+        }
+        self.dbg_touch_line(&ctx.module, span);
+        self.dap_pause("breakpoint")
+    }
+
     /// The re-entrant pause loop: emit `stopped`, then answer DAP requests until
     /// the client resumes.
     fn dap_pause(&mut self, reason: &str) -> ExecResult<()> {
@@ -1492,7 +1845,7 @@ impl Interp {
         loop {
             let req = {
                 let st = self.dbg.as_mut().unwrap();
-                match receive_message(&st.inbox) {
+                match receive_message(&st.inbox, &st.input_signal) {
                     Ok(Some(req)) => req,
                     Ok(None) => {
                         st.terminated = true;
@@ -1588,15 +1941,7 @@ impl Interp {
             .and_then(|s| s.get("path"))
             .and_then(|v| v.s())
             .map(PathBuf::from);
-        let lines: Vec<i64> = args
-            .and_then(|a| a.get("breakpoints"))
-            .map(|bps| {
-                bps.arr()
-                    .iter()
-                    .filter_map(|b| b.get("line").and_then(|v| v.i()))
-                    .collect()
-            })
-            .unwrap_or_default();
+        let specs = breakpoint_specs(args);
         let path = requested.and_then(|requested| {
             self.dbg
                 .as_ref()
@@ -1606,7 +1951,7 @@ impl Interp {
                 .find(|module_path| **module_path == requested)
                 .cloned()
         });
-        let (body, accepted) = breakpoint_result(path.as_ref(), &lines);
+        let (body, accepted) = breakpoint_result(path.as_ref(), &specs);
         let st = self.dbg.as_mut().unwrap();
         if let Some(path) = path {
             st.breakpoints.insert(path, accepted);
@@ -1826,6 +2171,12 @@ mod tests {
                 .as_nanos()
         ));
         fs::create_dir_all(root.join("src")).unwrap();
+        fs::create_dir_all(root.join("foreign")).unwrap();
+        fs::write(
+            root.join("foreign/missing.c"),
+            "double identity(double value) { return value; }\n",
+        )
+        .unwrap();
         fs::write(
             root.join("src/main.sema"),
             "bridge c.abi cmath from \"foreign/missing.c\":\n    expose def identity(value: f64) -> f64 !{ffi.call}:\n        symbol \"identity\"\n\ncmath.identity(1.0)\n\ndef main() -> None !{}:\n    pass\n",
@@ -1835,8 +2186,18 @@ mod tests {
             Ok(_) => panic!("debug load unexpectedly executed an in-process C bridge"),
             Err(error) => error,
         };
+        let journal = fs::read_dir(root.join(".sema/runs"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|entry| fs::read_to_string(entry.path().join("journal.jsonl")).ok())
+            .collect::<Vec<_>>()
+            .join("\n");
         let _ = fs::remove_dir_all(root);
         assert!(error.contains("DebugUnsupported"), "{error}");
+        assert!(!journal.contains("\"kind\":\"bridge.c.discover\""));
+        assert!(!journal.contains("\"kind\":\"bridge.compile\""));
+        assert!(!journal.contains("\"kind\":\"extern.call\""));
     }
 
     #[test]
@@ -1853,6 +2214,99 @@ mod tests {
         let request = read_message(&mut input).unwrap().unwrap();
         assert_eq!(request.get("seq").and_then(J::i), Some(7));
         assert_eq!(request.get("command").and_then(J::s), Some("threads"));
+    }
+
+    #[test]
+    fn pending_input_fast_path_drains_queued_control_exactly() {
+        let signal = DapInputSignal::default();
+        let (sender, inbox) = mpsc::sync_channel(2);
+        assert!(!signal.should_poll());
+        let request = json::parse(r#"{"seq":8,"command":"pause"}"#).unwrap();
+        assert!(enqueue_input(&sender, &signal, Ok(Some(request))));
+        assert!(signal.should_poll());
+        assert_eq!(signal.pending(), 1);
+
+        let received = try_receive_message(&inbox, &signal)
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(received.get("command").and_then(J::s), Some("pause"));
+        assert_eq!(signal.pending(), 0);
+        assert!(!signal.should_poll());
+    }
+
+    #[test]
+    fn pending_input_surfaces_eof_and_protocol_error_without_stale_counts() {
+        let signal = DapInputSignal::default();
+        let (sender, inbox) = mpsc::sync_channel(2);
+        assert!(enqueue_input(&sender, &signal, Ok(None)));
+        assert!(receive_message(&inbox, &signal).unwrap().is_none());
+        assert_eq!(signal.pending(), 0);
+
+        assert!(enqueue_input(
+            &sender,
+            &signal,
+            Err("malformed frame".to_string())
+        ));
+        assert_eq!(
+            receive_message(&inbox, &signal).unwrap_err(),
+            "malformed frame"
+        );
+        assert_eq!(signal.pending(), 0);
+    }
+
+    #[test]
+    fn reader_exit_wakes_the_fast_path_even_without_a_terminal_message() {
+        let signal = Arc::new(DapInputSignal::default());
+        let (sender, inbox) = mpsc::sync_channel(1);
+        let guard = DapInputReaderGuard(signal.clone());
+        drop(sender);
+        drop(guard);
+
+        assert!(signal.should_poll());
+        assert!(matches!(
+            try_receive_message(&inbox, &signal),
+            Err(TryRecvError::Disconnected)
+        ));
+        assert_eq!(signal.pending(), 0);
+    }
+
+    #[test]
+    fn pending_counter_is_bounded_and_preserves_reservation_before_enqueue() {
+        let signal = DapInputSignal::default();
+        for _ in 0..MAX_DAP_PENDING_INPUTS {
+            assert!(signal.reserve());
+        }
+        assert!(!signal.reserve());
+        assert_eq!(signal.pending(), MAX_DAP_PENDING_INPUTS);
+        for _ in 0..MAX_DAP_PENDING_INPUTS {
+            signal.consume();
+        }
+        assert_eq!(signal.pending(), 0);
+
+        let (sender, inbox) = mpsc::sync_channel(1);
+        assert!(signal.reserve());
+        assert!(matches!(
+            try_receive_message(&inbox, &signal),
+            Err(TryRecvError::Empty)
+        ));
+        assert_eq!(signal.pending(), 1);
+        sender.send(Ok(None)).unwrap();
+        assert!(try_receive_message(&inbox, &signal)
+            .unwrap()
+            .unwrap()
+            .is_none());
+        assert_eq!(signal.pending(), 0);
+    }
+
+    #[test]
+    fn failed_enqueue_releases_its_pending_reservation() {
+        let signal = DapInputSignal::default();
+        let (sender, inbox) = mpsc::sync_channel(1);
+        drop(inbox);
+        assert!(!enqueue_input(&sender, &signal, Ok(None)));
+        assert_eq!(signal.pending(), 0);
+        assert!(!signal.should_poll());
     }
 
     #[test]
@@ -1996,5 +2450,52 @@ mod tests {
         assert!(write_frame(&mut BrokenFlush, "{}")
             .unwrap_err()
             .contains("flush sentinel"));
+    }
+
+    #[test]
+    fn executable_lines_classify_bodies_toplevel_and_inert_lines() {
+        let source = concat!(
+            "top = 1\n",                        // 1: top-level
+            "\n",                               // 2: blank
+            "# comment\n",                      // 3: comment
+            "def main() -> None !{}:\n",        // 4: signature
+            "    x = top\n",                    // 5: debuggable
+            "    if x > 0:\n",                  // 6: debuggable
+            "        x = x - 1\n",              // 7: debuggable (nested)
+            "\n",                               // 8: blank
+            "test \"never runs under dap\":\n", // 9: assure-only
+            "    ensure top == 1\n",            // 10: assure-only
+        );
+        let lines = executable_lines(source).expect("source parses");
+        assert!(lines.top_level.contains(&1));
+        for line in [5, 6, 7] {
+            assert!(lines.debuggable.contains(&line), "line {line} debuggable");
+        }
+        for line in [2, 3, 4, 9, 10] {
+            assert!(
+                !lines.debuggable.contains(&line) && !lines.top_level.contains(&line),
+                "line {line} must be inert"
+            );
+        }
+    }
+
+    #[test]
+    fn breakpoint_specs_reject_conditional_fields_loudly() {
+        let request = json::parse(
+            r#"{"breakpoints":[{"line":5},{"line":6,"condition":"x > 1"},{"line":7,"hitCondition":"3"},{"line":8,"logMessage":"hi"}]}"#,
+        )
+        .unwrap();
+        let specs = breakpoint_specs(Some(&request));
+        assert_eq!(specs.len(), 4);
+        assert!(specs[0].unsupported.is_none());
+        assert_eq!(
+            specs[1].unsupported,
+            Some("conditional breakpoints are not supported")
+        );
+        assert_eq!(
+            specs[2].unsupported,
+            Some("hit-count breakpoints are not supported")
+        );
+        assert_eq!(specs[3].unsupported, Some("log points are not supported"));
     }
 }

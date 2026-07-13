@@ -1,0 +1,2 @@
+def main() -> any !{}:
+    return modint(tensor([1, 2]), 7)

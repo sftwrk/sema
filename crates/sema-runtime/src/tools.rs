@@ -208,6 +208,7 @@ impl Interp {
         let mut trace: Vec<Value> = Vec::new();
         let mut last_sig = String::new(); // (name+args) of the previous call
         let seed = self.engine.seed;
+        crate::prelude::authorize_configured_model(self, ctx, span, "generate", "generate")?;
 
         for step in 0..max_steps {
             // Generation seam (§5.43): a real GGUF model drives the turn when
@@ -215,9 +216,12 @@ impl Interp {
             let prompt = flatten_prompt(&messages);
             let schemas_ref = &schemas;
             let messages_ref = &messages;
-            let reply = self.agent_generate(&prompt, 128, || {
-                mock_agent_step(messages_ref, schemas_ref, seed)
-            });
+            let reply = match self.agent_generate(&prompt, 128, || {
+                deterministic_agent_step(messages_ref, schemas_ref, seed)
+            }) {
+                Ok(reply) => reply,
+                Err(error) => return self.model_err_at(ctx, span, &error),
+            };
             if let Some(reason) = self.budget_exceeded() {
                 return self.err_at(ctx, span, "BudgetExceeded", &reason);
             }
@@ -421,7 +425,11 @@ fn flatten_prompt(messages: &[(String, String)]) -> String {
 /// The default deterministic "model" for the agentic loop: after a tool_result,
 /// give a final answer; on a fresh request, call the most relevant tool. A real
 /// model (candle GGUF / a provider) replaces this; the loop is identical.
-fn mock_agent_step(messages: &[(String, String)], schemas: &[Value], _seed: u64) -> String {
+fn deterministic_agent_step(
+    messages: &[(String, String)],
+    schemas: &[Value],
+    _seed: u64,
+) -> String {
     let last = messages.last();
     if let Some((role, content)) = last {
         if role == "user" && content.contains("<tool_result>") {

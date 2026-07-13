@@ -83,3 +83,25 @@ def requires_rapid_review(event: AdverseEvent) -> bool !{}:
 
 def same_subject(a: SubjectRef, b: SubjectRef) -> bool !{}:
     return a.study_id == b.study_id and a.subject_id == b.subject_id and a.site_id == b.site_id
+
+test "seriousness and rapid-review decision tables are complete":
+    subject = SubjectRef(study_id="study", subject_id="subject", site_id="site")
+    non_serious = AdverseEvent(id="n", subject=subject, term="headache", seriousness=Seriousness.non_serious, expectedness=Expectedness.expected, onset_epoch_s=None, narrative_summary="reported headache", source_report_ids=["r1"])
+    serious = AdverseEvent(id="s", subject=subject, term="fracture", seriousness=Seriousness.serious, expectedness=Expectedness.unexpected, onset_epoch_s=None, narrative_summary="reported fracture", source_report_ids=["r2"])
+    life_threatening = AdverseEvent(id="l", subject=subject, term="anaphylaxis", seriousness=Seriousness.life_threatening, expectedness=Expectedness.unexpected, onset_epoch_s=None, narrative_summary="reported anaphylaxis", source_report_ids=["r3"])
+    death = AdverseEvent(id="d", subject=subject, term="death", seriousness=Seriousness.death, expectedness=Expectedness.insufficient_evidence, onset_epoch_s=None, narrative_summary="reported death", source_report_ids=["r4"])
+    ensure not is_serious(non_serious)
+    ensure is_serious(serious)
+    ensure is_serious(life_threatening)
+    ensure is_serious(death)
+    ensure not requires_rapid_review(non_serious)
+    ensure not requires_rapid_review(serious)
+    ensure requires_rapid_review(life_threatening)
+    ensure requires_rapid_review(death)
+
+test "subject identity requires every pseudonymous coordinate":
+    original = SubjectRef(study_id="study-a", subject_id="subject-1", site_id="site-x")
+    ensure same_subject(original, SubjectRef(study_id="study-a", subject_id="subject-1", site_id="site-x"))
+    ensure not same_subject(original, SubjectRef(study_id="study-b", subject_id="subject-1", site_id="site-x"))
+    ensure not same_subject(original, SubjectRef(study_id="study-a", subject_id="subject-2", site_id="site-x"))
+    ensure not same_subject(original, SubjectRef(study_id="study-a", subject_id="subject-1", site_id="site-y"))

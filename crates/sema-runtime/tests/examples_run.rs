@@ -49,3 +49,14 @@ fn determinism_same_result_twice() {
     let b = sema_runtime::run_project(&dir).expect("run 2");
     assert_eq!(a.main_result.display(), b.main_result.display());
 }
+
+#[test]
+fn scientific_domains_runs_and_passes_silver_assurance() {
+    let dir = examples_root().join("scientific-domains");
+    let outcome = sema_runtime::run_project(&dir).expect("scientific-domains run");
+    assert_eq!(outcome.project, "scientific_domains");
+    let report = sema_runtime::run_assure(&dir, "silver").expect("scientific-domains assure");
+    assert_eq!(report.grade, "silver");
+    assert_eq!(report.tests.len(), 18);
+    assert!(report.pass, "tests: {:?}", report.tests);
+}

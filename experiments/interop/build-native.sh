@@ -10,4 +10,4 @@ PY="${1:-experiments/graphrag/python/.venv/bin/python3}"
 WHEEL=$(ls -t crates/sema-py/target/wheels/sema-*.whl | head -1)
 "$PY" -m pip install -q --force-reinstall "$WHEEL"
 echo "installed $WHEEL"
-"$PY" -c "import sema; p = sema.SemaProject('examples/graphrag'); print('in-process OK:', p.call('api_search', 'cosine'))"
+"$PY" -c "import sema_lang_native; p = sema_lang_native.SemaProject('examples/graphrag'); print('in-process OK:', p.call('api_search', 'cosine'))"

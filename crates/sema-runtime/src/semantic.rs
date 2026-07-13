@@ -3,7 +3,7 @@
 //! pipeline: pre-processors transform the query → deterministic mock inference
 //! → post-processors transform/validate the output → bounded self-repair on a
 //! failed validation. This is the SymbolicAI primitive surface made first-party;
-//! the deterministic MockEngine stands in for a real model (RUNTIME §2.2), so
+//! the deterministic engine (explicit `[engine] deterministic` opt-in) stands in, so
 //! the *mechanics* (dispatch, hooks, validation-repair) are real and testable.
 
 use sema_core::span::Span;
@@ -79,9 +79,21 @@ impl Interp {
             }
         }
         let _ = &mut subject;
+        let logic_truth = match op {
+            "logic_and" | "logic_or" | "logic_xor" => Some((
+                self.checked_truth(ctx, span, &subject)?,
+                match args.first() {
+                    Some(value) => self.checked_truth(ctx, span, value)?,
+                    None => false,
+                },
+            )),
+            "logic_not" => Some((self.checked_truth(ctx, span, &subject)?, false)),
+            _ => None,
+        };
 
-        // 2. Inference (deterministic mock) + post-processing + validation, with
-        //    a bounded repair loop feeding the rejection reason back in.
+        // 2. Inference (real embed seam for similar/cluster/dedup, else the
+        //    deterministic lexical engine) + post-processing + validation, with a
+        //    bounded repair loop feeding the rejection reason back in.
         let posts: Vec<Value> = self.pipelines.iter().flat_map(|p| p.post.clone()).collect();
         let mut round = 0usize;
         let mut feedback = String::new();
@@ -91,7 +103,8 @@ impl Interp {
             } else {
                 format!("{query_str} [repair: {feedback}]")
             };
-            let mut out = self.infer_semantic(op, &subject, &seed_query, &args);
+            let mut out =
+                self.infer_semantic(ctx, op, &subject, &seed_query, &args, logic_truth)?;
 
             // Post-processors transform the output; a returned Error means the
             // output was rejected (grammar/contract/validator) → repair.
@@ -115,18 +128,8 @@ impl Interp {
                 }
             }
 
-            self.journal.record(
-                "semantic.op",
-                &[
-                    ("op", op.to_string()),
-                    ("query", query_str.chars().take(120).collect()),
-                    ("round", round.to_string()),
-                    (
-                        "status",
-                        if rejected.is_some() { "repair" } else { "ok" }.to_string(),
-                    ),
-                ],
-            );
+            self.journal
+                .record_semantic_op(op, &query_str, round, rejected.is_some());
 
             match rejected {
                 None => return Ok(out),
@@ -144,18 +147,22 @@ impl Interp {
         }
     }
 
-    /// Single-linkage clustering over pairwise `~=` similarity: items i, j join
-    /// the same group when `sim_score(i, j) >= threshold`. Returns groups of
-    /// original indices, in first-seen order (members in original order) — fully
-    /// deterministic given the embedder (design ⑧).
-    fn cluster_items(&self, items: &[Value], threshold: f64) -> Vec<Vec<usize>> {
+    /// Single-linkage clustering over pairwise cosine of the real embeddings —
+    /// an `@provides("embed")` provider or a configured model, else the built-in
+    /// grounded embedder, the same seam `~=` uses (identical text → 1.0). Returns
+    /// groups of original indices in first-seen order (members in original
+    /// order), deterministic given the embedder (design ⑧).
+    fn cluster_items(
+        &mut self,
+        ctx: &Ctx,
+        items: &[Value],
+        threshold: f64,
+    ) -> ExecResult<Vec<Vec<usize>>> {
         let n = items.len();
-        // Embed each item's text and compare by cosine — the same similarity `~=`
-        // uses (identical text → 1.0), not the jaccard band of `similar`.
-        let embs: Vec<Vec<f64>> = items
-            .iter()
-            .map(|it| self.engine.embed(&flat(it)))
-            .collect();
+        let mut embs: Vec<Vec<f64>> = Vec::with_capacity(n);
+        for it in items {
+            embs.push(self.sem_embedding(ctx, it)?);
+        }
         let mut parent: Vec<usize> = (0..n).collect();
         fn find(parent: &mut [usize], mut x: usize) -> usize {
             while parent[x] != x {
@@ -184,18 +191,28 @@ impl Interp {
                 order.push(r);
             }
         }
-        order.into_iter().map(|r| groups[&r].clone()).collect()
+        Ok(order.into_iter().map(|r| groups[&r].clone()).collect())
     }
 
-    /// Deterministic mock inference for a semantic primitive. Honest stand-in
-    /// for a real model: stable, journaled, meaning-shaped heuristics.
-    fn infer_semantic(&self, op: &str, subject: &Value, query: &str, args: &[Value]) -> Value {
+    /// Inference for a semantic primitive. Embedding-backed ops (`similar`,
+    /// `cluster`, `dedup`) resolve through the real embed seam (provider /
+    /// configured model / built-in grounded embedder); the rest are deterministic
+    /// lexical heuristics (stable, journaled, meaning-shaped). Never fabricated.
+    fn infer_semantic(
+        &mut self,
+        ctx: &Ctx,
+        op: &str,
+        subject: &Value,
+        query: &str,
+        args: &[Value],
+        logic_truth: Option<(bool, bool)>,
+    ) -> ExecResult<Value> {
         let items = as_items(subject);
         let ql = query.to_lowercase();
-        match op {
+        Ok(match op {
             "select" => {
                 if items.is_empty() {
-                    return Value::None;
+                    return Ok(Value::None);
                 }
                 let idx = select_index(&items, &ql);
                 items.get(idx).cloned().unwrap_or(Value::None)
@@ -236,7 +253,7 @@ impl Interp {
             // of groups, first-seen order preserved (§5.30, design ⑧).
             "cluster" => {
                 let threshold = args.first().and_then(|v| v.as_f64()).unwrap_or(0.9);
-                let groups = self.cluster_items(&items, threshold);
+                let groups = self.cluster_items(ctx, &items, threshold)?;
                 Value::list(
                     groups
                         .into_iter()
@@ -248,14 +265,14 @@ impl Interp {
             // similarity group. `unique` is exact-match; `dedup` is near-match.
             "dedup" => {
                 let threshold = args.first().and_then(|v| v.as_f64()).unwrap_or(0.9);
-                let groups = self.cluster_items(&items, threshold);
+                let groups = self.cluster_items(ctx, &items, threshold)?;
                 Value::list(groups.into_iter().map(|g| items[g[0]].clone()).collect())
             }
             "classify" | "choose" => {
                 // Pick from the provided option set by stable affinity.
                 let opts = args.first().map(as_items).unwrap_or_default();
                 if opts.is_empty() {
-                    return Value::str(query.to_string());
+                    return Ok(Value::str(query.to_string()));
                 }
                 let idx = (util::fnv1a(format!("{query}|{}", flat(subject)).as_bytes()) as usize)
                     % opts.len();
@@ -314,26 +331,29 @@ impl Interp {
             }
             "logic_and" | "logic_or" | "logic_xor" => {
                 // Semantic (LLM-judged) logic — deterministic proxy over truthiness.
-                let a = subject.truthy();
-                let b = args.first().map(|v| v.truthy()).unwrap_or(false);
+                let (a, b) = logic_truth.expect("semantic logic truth values were precomputed");
                 Value::Bool(match op {
                     "logic_and" => a && b,
                     "logic_or" => a || b,
                     _ => a ^ b,
                 })
             }
-            "logic_not" => Value::Bool(!subject.truthy()),
+            "logic_not" => Value::Bool(
+                !logic_truth
+                    .expect("semantic logic truth values were precomputed")
+                    .0,
+            ),
             "query" => Value::str(format!(
                 "answer({}): {}",
                 ql.chars().take(40).collect::<String>(),
                 short(subject)
             )),
-            "similar" => Value::Sim(
-                self.engine
-                    .sim_score(subject, &args.first().cloned().unwrap_or(Value::None)),
-            ),
+            "similar" => {
+                let other = args.first().cloned().unwrap_or(Value::None);
+                Value::Sim(self.semantic_similarity(ctx, subject, &other)?)
+            }
             _ => Value::str(format!("{op}({query})")),
-        }
+        })
     }
 }
 
@@ -408,7 +428,11 @@ impl Interp {
             }
         }
         let text = self.sem_text(ctx, v)?;
-        Ok(self.embed_seam(&text))
+        crate::prelude::authorize_configured_model(self, ctx, Span::dummy(), "embed", "embed")?;
+        match self.embed_seam(&text) {
+            Ok(embedding) => Ok(embedding),
+            Err(error) => self.model_err_at(ctx, Span::dummy(), &error),
+        }
     }
 
     /// Coercion-aware semantic similarity: cosine of the two embeddings. This is
@@ -495,8 +519,8 @@ fn short(v: &Value) -> String {
     f.chars().take(80).collect()
 }
 
-/// Stable [0,1] affinity between an element and a query — the mock's
-/// meaning proxy (token overlap + hash jitter).
+/// Stable [0,1] deterministic lexical affinity between an element and a query
+/// (token overlap + hash jitter) — a grounded heuristic, not a fabricated band.
 fn affinity(item: &Value, query: &str) -> f64 {
     let jac = util::jaccard(&flat(item), query);
     let jitter = util::hash_unit(&format!("{}|{query}", flat(item)));

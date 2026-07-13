@@ -4,13 +4,13 @@
 equation sq_dist(w: Vec, target: Vec) -> f64:
     return ‖w - target‖_2^2
 
-equation best_fit(target: Vec) -> Vec:
+equation best_fit(target: Vec) -> Approx[Vec]:
     return argmin_{w ∈ Reals(2)} sq_dist(w, target)
 
 equation d_poly() -> str:
     return diff("x"^2 + 3*"x", "x")            # symbolic derivative -> 2*x + 3
 
-equation quad_roots() -> str:
+equation quad_roots() -> list[QQ]:
     return solve("x"^2 - 5*"x" + 6, "x")       # symbolic solve -> [3, 2]
 
 def main() -> None !{observe.record}:

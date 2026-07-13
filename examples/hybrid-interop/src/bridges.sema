@@ -1,9 +1,9 @@
-from hybrid_interop.domain import DocumentInput, TextFeatures, WebRisk
+from hybrid_interop.domain import DocumentInput, LanguageTag, LocaleProfile, RiskLevel, TextFeatures, WebRisk
 
 assure gold
 
 bridge python.inline text_features from "foreign/python/text_features.py":
-    deps "python>=3.14"
+    deps "python>=3.12,<3.13"
 
     expose:
         def extract_text_features(doc: DocumentInput) -> TextFeatures !{ffi.call}:
@@ -29,9 +29,27 @@ bridge c.abi simd_distance from "foreign/c/simd_distance.c":
 
 bridge python.isolated title_glue:
     expose def normalize_title(raw: str) -> str !{ffi.call}:
-        sem "Normalize title whitespace in an isolated Python worker"
+        sem "Normalize title whitespace and map blank input to the stable Untitled display label"
         ensure len(result) > 0
     begin python
         def normalize_title(raw):
-            return " ".join(raw.split())
+            normalized = " ".join(raw.split())
+            return normalized or "Untitled"
     end python
+
+test "title bridges agree on whitespace and blank-title fallback":
+    doc = DocumentInput(
+        id="blank-title",
+        title="   ",
+        body="Bridge adapters remain deterministic.",
+        source_uri="app://fixture/blank-title",
+        locale=LocaleProfile(languages=[LanguageTag.en], region_hint="fixture", protected_inference_allowed=false),
+    )
+    inline_title = title_glue.normalize_title(doc.title)
+    features = text_features.extract_text_features(doc)
+    risk = web_risk.classify_prompt_risk(doc)
+    ensure inline_title == "Untitled"
+    ensure features.normalized_title == inline_title
+    ensure title_glue.normalize_title("  Incident   update  ") == "Incident update"
+    ensure risk.level == RiskLevel.low
+    ensure risk.reasons == []

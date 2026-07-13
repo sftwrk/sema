@@ -3,7 +3,10 @@
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+static NEXT_RUN_NONCE: AtomicU64 = AtomicU64::new(0);
 
 pub(crate) fn safe_id(id: &str) -> bool {
     !id.is_empty()
@@ -18,7 +21,12 @@ pub(crate) fn new_run_id(symbol: &str) -> String {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_nanos();
-    format!("{}-{nanos:x}", symbol.replace('_', "-"))
+    let nonce = NEXT_RUN_NONCE.fetch_add(1, Ordering::Relaxed);
+    format!(
+        "{}-{nanos:x}-{:08x}-{nonce:016x}",
+        symbol.replace('_', "-"),
+        std::process::id()
+    )
 }
 
 pub(crate) fn atomic_write(path: &Path, text: &str) -> Result<(), String> {

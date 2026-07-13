@@ -1,0 +1,19 @@
+# Finite-set literals, spread, algebra, comparisons, and three-valued logic.
+
+def finite_sets_logic(a: bool, b: bool, c: bool) -> bool !{}:
+    left = {1, 2}
+    right = {2, 3}
+    expanded = {0, ...left, 4}
+    combined = left ∪ right ∩ expanded ∖ {0} △ {4}
+    contains = 2 in left ∪ right
+    excludes = 5 not in left ∪ right
+    nested = left ∪ right ⊇ left
+    chain = left ⊂ combined ⊆ expanded
+    truth = a ⇔ b ⇒ c ∨ a ∧ b
+    return contains and excludes and nested and chain and truth
+
+equation set_aliases(a: Set, b: Set) -> bool:
+    unicode := a ∪ b ∩ a ∖ b △ a
+    ascii := a union b intersection a set_difference b symmetric_difference a
+    legacy := a intersect b setminus a
+    return unicode ⊇ a ⇔ ascii ⊇ b

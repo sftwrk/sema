@@ -3,7 +3,7 @@
 
 import skills
 
-def main() -> int !{fs.read, ffi.call}:
+def main() -> int !{fs.read}:
     ss = skills.dir("skills")
     ctx = skills.context(ss)
     ok = 0
@@ -14,3 +14,6 @@ def main() -> int !{fs.read, ffi.call}:
     if ss.first().get("description").contains("citations"):
         ok = ok + 1
     return ok
+
+test "skill directory loading and context assembly are deterministic":
+    ensure main() == 3

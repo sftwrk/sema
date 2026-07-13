@@ -24,3 +24,12 @@ def take(items: list[Scored], n: int) -> list[Scored] !{}:
             out.append(it)
         i = i + 1
     return out
+
+test "cosine ranking has deterministic zero and tie behavior":
+    ensure cosine([1.0, 0.0], [1.0, 0.0]) == 1.0
+    ensure cosine([1.0, 0.0], [0.0, 1.0]) == 0.0
+    ensure cosine([0.0, 0.0], [1.0, 0.0]) == 0.0
+    ranked = rank([Scored(id=3, score=0.5), Scored(id=2, score=0.9), Scored(id=1, score=0.9)])
+    ensure [item.id for item in ranked] == [1, 2, 3]
+    ensure [item.id for item in take(ranked, 2)] == [1, 2]
+    ensure take(ranked, 0) == []

@@ -1,0 +1,2159 @@
+{
+  "artifacts": {
+    "off": {
+      "bytes": 0,
+      "events": 0
+    },
+    "trace": {
+      "bytes": 11868,
+      "events": 53
+    }
+  },
+  "evidence_generation": "post-repair/v2",
+  "evidence_snapshot": {
+    "binary_guards": {
+      "/private/var/folders/td/pd9pjcm97n3byxf_rkbzr0vm0000gn/T/sema-runtime-snapshot.MolDev/snapshot-527647f272f837166d2742461ca46448370209508c6c0c51743ab009d3d68775/sema/bin/sema-888abffad5d14b224791ff46aa47c3e32f38cbf29f2f32f657554d4926e50cde": {
+        "device": 16777234,
+        "inode": 444362046,
+        "mode": 33088,
+        "mtime_ns": 1783837788063973435,
+        "size": 12236704
+      }
+    },
+    "binary_sha256": {
+      "/private/var/folders/td/pd9pjcm97n3byxf_rkbzr0vm0000gn/T/sema-runtime-snapshot.MolDev/snapshot-527647f272f837166d2742461ca46448370209508c6c0c51743ab009d3d68775/sema/bin/sema-888abffad5d14b224791ff46aa47c3e32f38cbf29f2f32f657554d4926e50cde": "888abffad5d14b224791ff46aa47c3e32f38cbf29f2f32f657554d4926e50cde"
+    },
+    "execution_snapshot": {
+      "harness_root": "/private/var/folders/td/pd9pjcm97n3byxf_rkbzr0vm0000gn/T/sema-runtime-snapshot.MolDev/snapshot-527647f272f837166d2742461ca46448370209508c6c0c51743ab009d3d68775/sema",
+      "identity_sha256": "527647f272f837166d2742461ca46448370209508c6c0c51743ab009d3d68775",
+      "manifest_path": "/private/var/folders/td/pd9pjcm97n3byxf_rkbzr0vm0000gn/T/sema-runtime-snapshot.MolDev/snapshot-527647f272f837166d2742461ca46448370209508c6c0c51743ab009d3d68775/sema/snapshot.json",
+      "source_root": "/Users/xpitfire/workspace/cortex/sema"
+    },
+    "measurement_harness_sha256": "effdb0858cc7c8dd62fb536da42caa2b38886136da18c52befa4e1c8e73566b0",
+    "phase": "pre-execution",
+    "schema": "sema.runtime-benchmark-evidence-snapshot/v1",
+    "source_identity_sha256": "f3c3e2a9c6922625b30c14845f4f1c93a7fd410d0b3af5c73ef7550ada755376"
+  },
+  "gate_passed": true,
+  "host_health": {
+    "load_average_15m": 5.5517578125,
+    "load_average_1m": 5.3525390625,
+    "load_average_5m": 6.01806640625,
+    "load_per_logical_cpu_1m": 0.33453369140625,
+    "logical_cpus": 16,
+    "note": "Point-in-time host snapshot captured after the lane; background CPU, thermal, Gatekeeper, and scheduler activity remain uncontrolled.",
+    "recorded_at_epoch_s": 1783837857.6770391
+  },
+  "identity_checks": {
+    "artifact_pairs": [
+      {
+        "index": 0,
+        "off": {
+          "bytes": 0,
+          "effect_op_counts": {},
+          "events": 0,
+          "kind_counts": {},
+          "kind_sequence_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "trace": {
+          "bytes": 11868,
+          "effect_op_counts": {
+            "observe.record": 24
+          },
+          "events": 53,
+          "kind_counts": {
+            "effect": 50,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d0c5bd62b7a8baf83f34c9029bf112661e71e1447445fffdd2f887bd1bbeeb70"
+        }
+      },
+      {
+        "index": 1,
+        "off": {
+          "bytes": 0,
+          "effect_op_counts": {},
+          "events": 0,
+          "kind_counts": {},
+          "kind_sequence_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "trace": {
+          "bytes": 11868,
+          "effect_op_counts": {
+            "observe.record": 24
+          },
+          "events": 53,
+          "kind_counts": {
+            "effect": 50,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d0c5bd62b7a8baf83f34c9029bf112661e71e1447445fffdd2f887bd1bbeeb70"
+        }
+      },
+      {
+        "index": 2,
+        "off": {
+          "bytes": 0,
+          "effect_op_counts": {},
+          "events": 0,
+          "kind_counts": {},
+          "kind_sequence_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "trace": {
+          "bytes": 11868,
+          "effect_op_counts": {
+            "observe.record": 24
+          },
+          "events": 53,
+          "kind_counts": {
+            "effect": 50,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d0c5bd62b7a8baf83f34c9029bf112661e71e1447445fffdd2f887bd1bbeeb70"
+        }
+      },
+      {
+        "index": 3,
+        "off": {
+          "bytes": 0,
+          "effect_op_counts": {},
+          "events": 0,
+          "kind_counts": {},
+          "kind_sequence_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "trace": {
+          "bytes": 11868,
+          "effect_op_counts": {
+            "observe.record": 24
+          },
+          "events": 53,
+          "kind_counts": {
+            "effect": 50,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d0c5bd62b7a8baf83f34c9029bf112661e71e1447445fffdd2f887bd1bbeeb70"
+        }
+      },
+      {
+        "index": 4,
+        "off": {
+          "bytes": 0,
+          "effect_op_counts": {},
+          "events": 0,
+          "kind_counts": {},
+          "kind_sequence_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "trace": {
+          "bytes": 11868,
+          "effect_op_counts": {
+            "observe.record": 24
+          },
+          "events": 53,
+          "kind_counts": {
+            "effect": 50,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d0c5bd62b7a8baf83f34c9029bf112661e71e1447445fffdd2f887bd1bbeeb70"
+        }
+      },
+      {
+        "index": 5,
+        "off": {
+          "bytes": 0,
+          "effect_op_counts": {},
+          "events": 0,
+          "kind_counts": {},
+          "kind_sequence_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "trace": {
+          "bytes": 11868,
+          "effect_op_counts": {
+            "observe.record": 24
+          },
+          "events": 53,
+          "kind_counts": {
+            "effect": 50,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d0c5bd62b7a8baf83f34c9029bf112661e71e1447445fffdd2f887bd1bbeeb70"
+        }
+      },
+      {
+        "index": 6,
+        "off": {
+          "bytes": 0,
+          "effect_op_counts": {},
+          "events": 0,
+          "kind_counts": {},
+          "kind_sequence_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "trace": {
+          "bytes": 11868,
+          "effect_op_counts": {
+            "observe.record": 24
+          },
+          "events": 53,
+          "kind_counts": {
+            "effect": 50,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d0c5bd62b7a8baf83f34c9029bf112661e71e1447445fffdd2f887bd1bbeeb70"
+        }
+      },
+      {
+        "index": 7,
+        "off": {
+          "bytes": 0,
+          "effect_op_counts": {},
+          "events": 0,
+          "kind_counts": {},
+          "kind_sequence_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "trace": {
+          "bytes": 11868,
+          "effect_op_counts": {
+            "observe.record": 24
+          },
+          "events": 53,
+          "kind_counts": {
+            "effect": 50,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d0c5bd62b7a8baf83f34c9029bf112661e71e1447445fffdd2f887bd1bbeeb70"
+        }
+      },
+      {
+        "index": 8,
+        "off": {
+          "bytes": 0,
+          "effect_op_counts": {},
+          "events": 0,
+          "kind_counts": {},
+          "kind_sequence_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "trace": {
+          "bytes": 11868,
+          "effect_op_counts": {
+            "observe.record": 24
+          },
+          "events": 53,
+          "kind_counts": {
+            "effect": 50,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d0c5bd62b7a8baf83f34c9029bf112661e71e1447445fffdd2f887bd1bbeeb70"
+        }
+      },
+      {
+        "index": 9,
+        "off": {
+          "bytes": 0,
+          "effect_op_counts": {},
+          "events": 0,
+          "kind_counts": {},
+          "kind_sequence_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "trace": {
+          "bytes": 11868,
+          "effect_op_counts": {
+            "observe.record": 24
+          },
+          "events": 53,
+          "kind_counts": {
+            "effect": 50,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d0c5bd62b7a8baf83f34c9029bf112661e71e1447445fffdd2f887bd1bbeeb70"
+        }
+      },
+      {
+        "index": 10,
+        "off": {
+          "bytes": 0,
+          "effect_op_counts": {},
+          "events": 0,
+          "kind_counts": {},
+          "kind_sequence_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "trace": {
+          "bytes": 11868,
+          "effect_op_counts": {
+            "observe.record": 24
+          },
+          "events": 53,
+          "kind_counts": {
+            "effect": 50,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d0c5bd62b7a8baf83f34c9029bf112661e71e1447445fffdd2f887bd1bbeeb70"
+        }
+      },
+      {
+        "index": 11,
+        "off": {
+          "bytes": 0,
+          "effect_op_counts": {},
+          "events": 0,
+          "kind_counts": {},
+          "kind_sequence_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "trace": {
+          "bytes": 11868,
+          "effect_op_counts": {
+            "observe.record": 24
+          },
+          "events": 53,
+          "kind_counts": {
+            "effect": 50,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d0c5bd62b7a8baf83f34c9029bf112661e71e1447445fffdd2f887bd1bbeeb70"
+        }
+      },
+      {
+        "index": 12,
+        "off": {
+          "bytes": 0,
+          "effect_op_counts": {},
+          "events": 0,
+          "kind_counts": {},
+          "kind_sequence_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "trace": {
+          "bytes": 11868,
+          "effect_op_counts": {
+            "observe.record": 24
+          },
+          "events": 53,
+          "kind_counts": {
+            "effect": 50,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d0c5bd62b7a8baf83f34c9029bf112661e71e1447445fffdd2f887bd1bbeeb70"
+        }
+      },
+      {
+        "index": 13,
+        "off": {
+          "bytes": 0,
+          "effect_op_counts": {},
+          "events": 0,
+          "kind_counts": {},
+          "kind_sequence_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "trace": {
+          "bytes": 11868,
+          "effect_op_counts": {
+            "observe.record": 24
+          },
+          "events": 53,
+          "kind_counts": {
+            "effect": 50,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d0c5bd62b7a8baf83f34c9029bf112661e71e1447445fffdd2f887bd1bbeeb70"
+        }
+      },
+      {
+        "index": 14,
+        "off": {
+          "bytes": 0,
+          "effect_op_counts": {},
+          "events": 0,
+          "kind_counts": {},
+          "kind_sequence_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "trace": {
+          "bytes": 11868,
+          "effect_op_counts": {
+            "observe.record": 24
+          },
+          "events": 53,
+          "kind_counts": {
+            "effect": 50,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d0c5bd62b7a8baf83f34c9029bf112661e71e1447445fffdd2f887bd1bbeeb70"
+        }
+      },
+      {
+        "index": 15,
+        "off": {
+          "bytes": 0,
+          "effect_op_counts": {},
+          "events": 0,
+          "kind_counts": {},
+          "kind_sequence_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "trace": {
+          "bytes": 11868,
+          "effect_op_counts": {
+            "observe.record": 24
+          },
+          "events": 53,
+          "kind_counts": {
+            "effect": 50,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d0c5bd62b7a8baf83f34c9029bf112661e71e1447445fffdd2f887bd1bbeeb70"
+        }
+      },
+      {
+        "index": 16,
+        "off": {
+          "bytes": 0,
+          "effect_op_counts": {},
+          "events": 0,
+          "kind_counts": {},
+          "kind_sequence_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "trace": {
+          "bytes": 11868,
+          "effect_op_counts": {
+            "observe.record": 24
+          },
+          "events": 53,
+          "kind_counts": {
+            "effect": 50,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d0c5bd62b7a8baf83f34c9029bf112661e71e1447445fffdd2f887bd1bbeeb70"
+        }
+      },
+      {
+        "index": 17,
+        "off": {
+          "bytes": 0,
+          "effect_op_counts": {},
+          "events": 0,
+          "kind_counts": {},
+          "kind_sequence_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "trace": {
+          "bytes": 11868,
+          "effect_op_counts": {
+            "observe.record": 24
+          },
+          "events": 53,
+          "kind_counts": {
+            "effect": 50,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d0c5bd62b7a8baf83f34c9029bf112661e71e1447445fffdd2f887bd1bbeeb70"
+        }
+      },
+      {
+        "index": 18,
+        "off": {
+          "bytes": 0,
+          "effect_op_counts": {},
+          "events": 0,
+          "kind_counts": {},
+          "kind_sequence_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "trace": {
+          "bytes": 11868,
+          "effect_op_counts": {
+            "observe.record": 24
+          },
+          "events": 53,
+          "kind_counts": {
+            "effect": 50,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d0c5bd62b7a8baf83f34c9029bf112661e71e1447445fffdd2f887bd1bbeeb70"
+        }
+      },
+      {
+        "index": 19,
+        "off": {
+          "bytes": 0,
+          "effect_op_counts": {},
+          "events": 0,
+          "kind_counts": {},
+          "kind_sequence_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "trace": {
+          "bytes": 11868,
+          "effect_op_counts": {
+            "observe.record": 24
+          },
+          "events": 53,
+          "kind_counts": {
+            "effect": 50,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d0c5bd62b7a8baf83f34c9029bf112661e71e1447445fffdd2f887bd1bbeeb70"
+        }
+      },
+      {
+        "index": 20,
+        "off": {
+          "bytes": 0,
+          "effect_op_counts": {},
+          "events": 0,
+          "kind_counts": {},
+          "kind_sequence_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "trace": {
+          "bytes": 11868,
+          "effect_op_counts": {
+            "observe.record": 24
+          },
+          "events": 53,
+          "kind_counts": {
+            "effect": 50,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d0c5bd62b7a8baf83f34c9029bf112661e71e1447445fffdd2f887bd1bbeeb70"
+        }
+      },
+      {
+        "index": 21,
+        "off": {
+          "bytes": 0,
+          "effect_op_counts": {},
+          "events": 0,
+          "kind_counts": {},
+          "kind_sequence_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "trace": {
+          "bytes": 11868,
+          "effect_op_counts": {
+            "observe.record": 24
+          },
+          "events": 53,
+          "kind_counts": {
+            "effect": 50,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d0c5bd62b7a8baf83f34c9029bf112661e71e1447445fffdd2f887bd1bbeeb70"
+        }
+      },
+      {
+        "index": 22,
+        "off": {
+          "bytes": 0,
+          "effect_op_counts": {},
+          "events": 0,
+          "kind_counts": {},
+          "kind_sequence_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "trace": {
+          "bytes": 11868,
+          "effect_op_counts": {
+            "observe.record": 24
+          },
+          "events": 53,
+          "kind_counts": {
+            "effect": 50,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d0c5bd62b7a8baf83f34c9029bf112661e71e1447445fffdd2f887bd1bbeeb70"
+        }
+      },
+      {
+        "index": 23,
+        "off": {
+          "bytes": 0,
+          "effect_op_counts": {},
+          "events": 0,
+          "kind_counts": {},
+          "kind_sequence_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "trace": {
+          "bytes": 11868,
+          "effect_op_counts": {
+            "observe.record": 24
+          },
+          "events": 53,
+          "kind_counts": {
+            "effect": 50,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d0c5bd62b7a8baf83f34c9029bf112661e71e1447445fffdd2f887bd1bbeeb70"
+        }
+      },
+      {
+        "index": 24,
+        "off": {
+          "bytes": 0,
+          "effect_op_counts": {},
+          "events": 0,
+          "kind_counts": {},
+          "kind_sequence_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "trace": {
+          "bytes": 11868,
+          "effect_op_counts": {
+            "observe.record": 24
+          },
+          "events": 53,
+          "kind_counts": {
+            "effect": 50,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d0c5bd62b7a8baf83f34c9029bf112661e71e1447445fffdd2f887bd1bbeeb70"
+        }
+      },
+      {
+        "index": 25,
+        "off": {
+          "bytes": 0,
+          "effect_op_counts": {},
+          "events": 0,
+          "kind_counts": {},
+          "kind_sequence_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "trace": {
+          "bytes": 11868,
+          "effect_op_counts": {
+            "observe.record": 24
+          },
+          "events": 53,
+          "kind_counts": {
+            "effect": 50,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d0c5bd62b7a8baf83f34c9029bf112661e71e1447445fffdd2f887bd1bbeeb70"
+        }
+      },
+      {
+        "index": 26,
+        "off": {
+          "bytes": 0,
+          "effect_op_counts": {},
+          "events": 0,
+          "kind_counts": {},
+          "kind_sequence_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "trace": {
+          "bytes": 11868,
+          "effect_op_counts": {
+            "observe.record": 24
+          },
+          "events": 53,
+          "kind_counts": {
+            "effect": 50,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d0c5bd62b7a8baf83f34c9029bf112661e71e1447445fffdd2f887bd1bbeeb70"
+        }
+      },
+      {
+        "index": 27,
+        "off": {
+          "bytes": 0,
+          "effect_op_counts": {},
+          "events": 0,
+          "kind_counts": {},
+          "kind_sequence_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "trace": {
+          "bytes": 11868,
+          "effect_op_counts": {
+            "observe.record": 24
+          },
+          "events": 53,
+          "kind_counts": {
+            "effect": 50,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d0c5bd62b7a8baf83f34c9029bf112661e71e1447445fffdd2f887bd1bbeeb70"
+        }
+      },
+      {
+        "index": 28,
+        "off": {
+          "bytes": 0,
+          "effect_op_counts": {},
+          "events": 0,
+          "kind_counts": {},
+          "kind_sequence_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "trace": {
+          "bytes": 11868,
+          "effect_op_counts": {
+            "observe.record": 24
+          },
+          "events": 53,
+          "kind_counts": {
+            "effect": 50,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d0c5bd62b7a8baf83f34c9029bf112661e71e1447445fffdd2f887bd1bbeeb70"
+        }
+      },
+      {
+        "index": 29,
+        "off": {
+          "bytes": 0,
+          "effect_op_counts": {},
+          "events": 0,
+          "kind_counts": {},
+          "kind_sequence_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "trace": {
+          "bytes": 11868,
+          "effect_op_counts": {
+            "observe.record": 24
+          },
+          "events": 53,
+          "kind_counts": {
+            "effect": 50,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d0c5bd62b7a8baf83f34c9029bf112661e71e1447445fffdd2f887bd1bbeeb70"
+        }
+      },
+      {
+        "index": 30,
+        "off": {
+          "bytes": 0,
+          "effect_op_counts": {},
+          "events": 0,
+          "kind_counts": {},
+          "kind_sequence_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "trace": {
+          "bytes": 11868,
+          "effect_op_counts": {
+            "observe.record": 24
+          },
+          "events": 53,
+          "kind_counts": {
+            "effect": 50,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d0c5bd62b7a8baf83f34c9029bf112661e71e1447445fffdd2f887bd1bbeeb70"
+        }
+      },
+      {
+        "index": 31,
+        "off": {
+          "bytes": 0,
+          "effect_op_counts": {},
+          "events": 0,
+          "kind_counts": {},
+          "kind_sequence_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "trace": {
+          "bytes": 11868,
+          "effect_op_counts": {
+            "observe.record": 24
+          },
+          "events": 53,
+          "kind_counts": {
+            "effect": 50,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d0c5bd62b7a8baf83f34c9029bf112661e71e1447445fffdd2f887bd1bbeeb70"
+        }
+      },
+      {
+        "index": 32,
+        "off": {
+          "bytes": 0,
+          "effect_op_counts": {},
+          "events": 0,
+          "kind_counts": {},
+          "kind_sequence_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "trace": {
+          "bytes": 11868,
+          "effect_op_counts": {
+            "observe.record": 24
+          },
+          "events": 53,
+          "kind_counts": {
+            "effect": 50,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d0c5bd62b7a8baf83f34c9029bf112661e71e1447445fffdd2f887bd1bbeeb70"
+        }
+      },
+      {
+        "index": 33,
+        "off": {
+          "bytes": 0,
+          "effect_op_counts": {},
+          "events": 0,
+          "kind_counts": {},
+          "kind_sequence_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "trace": {
+          "bytes": 11868,
+          "effect_op_counts": {
+            "observe.record": 24
+          },
+          "events": 53,
+          "kind_counts": {
+            "effect": 50,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d0c5bd62b7a8baf83f34c9029bf112661e71e1447445fffdd2f887bd1bbeeb70"
+        }
+      },
+      {
+        "index": 34,
+        "off": {
+          "bytes": 0,
+          "effect_op_counts": {},
+          "events": 0,
+          "kind_counts": {},
+          "kind_sequence_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "trace": {
+          "bytes": 11868,
+          "effect_op_counts": {
+            "observe.record": 24
+          },
+          "events": 53,
+          "kind_counts": {
+            "effect": 50,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d0c5bd62b7a8baf83f34c9029bf112661e71e1447445fffdd2f887bd1bbeeb70"
+        }
+      },
+      {
+        "index": 35,
+        "off": {
+          "bytes": 0,
+          "effect_op_counts": {},
+          "events": 0,
+          "kind_counts": {},
+          "kind_sequence_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "trace": {
+          "bytes": 11868,
+          "effect_op_counts": {
+            "observe.record": 24
+          },
+          "events": 53,
+          "kind_counts": {
+            "effect": 50,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d0c5bd62b7a8baf83f34c9029bf112661e71e1447445fffdd2f887bd1bbeeb70"
+        }
+      },
+      {
+        "index": 36,
+        "off": {
+          "bytes": 0,
+          "effect_op_counts": {},
+          "events": 0,
+          "kind_counts": {},
+          "kind_sequence_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "trace": {
+          "bytes": 11868,
+          "effect_op_counts": {
+            "observe.record": 24
+          },
+          "events": 53,
+          "kind_counts": {
+            "effect": 50,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d0c5bd62b7a8baf83f34c9029bf112661e71e1447445fffdd2f887bd1bbeeb70"
+        }
+      },
+      {
+        "index": 37,
+        "off": {
+          "bytes": 0,
+          "effect_op_counts": {},
+          "events": 0,
+          "kind_counts": {},
+          "kind_sequence_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "trace": {
+          "bytes": 11868,
+          "effect_op_counts": {
+            "observe.record": 24
+          },
+          "events": 53,
+          "kind_counts": {
+            "effect": 50,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d0c5bd62b7a8baf83f34c9029bf112661e71e1447445fffdd2f887bd1bbeeb70"
+        }
+      },
+      {
+        "index": 38,
+        "off": {
+          "bytes": 0,
+          "effect_op_counts": {},
+          "events": 0,
+          "kind_counts": {},
+          "kind_sequence_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "trace": {
+          "bytes": 11868,
+          "effect_op_counts": {
+            "observe.record": 24
+          },
+          "events": 53,
+          "kind_counts": {
+            "effect": 50,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d0c5bd62b7a8baf83f34c9029bf112661e71e1447445fffdd2f887bd1bbeeb70"
+        }
+      },
+      {
+        "index": 39,
+        "off": {
+          "bytes": 0,
+          "effect_op_counts": {},
+          "events": 0,
+          "kind_counts": {},
+          "kind_sequence_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "trace": {
+          "bytes": 11868,
+          "effect_op_counts": {
+            "observe.record": 24
+          },
+          "events": 53,
+          "kind_counts": {
+            "effect": 50,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d0c5bd62b7a8baf83f34c9029bf112661e71e1447445fffdd2f887bd1bbeeb70"
+        }
+      },
+      {
+        "index": 40,
+        "off": {
+          "bytes": 0,
+          "effect_op_counts": {},
+          "events": 0,
+          "kind_counts": {},
+          "kind_sequence_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "trace": {
+          "bytes": 11868,
+          "effect_op_counts": {
+            "observe.record": 24
+          },
+          "events": 53,
+          "kind_counts": {
+            "effect": 50,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d0c5bd62b7a8baf83f34c9029bf112661e71e1447445fffdd2f887bd1bbeeb70"
+        }
+      },
+      {
+        "index": 41,
+        "off": {
+          "bytes": 0,
+          "effect_op_counts": {},
+          "events": 0,
+          "kind_counts": {},
+          "kind_sequence_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "trace": {
+          "bytes": 11868,
+          "effect_op_counts": {
+            "observe.record": 24
+          },
+          "events": 53,
+          "kind_counts": {
+            "effect": 50,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d0c5bd62b7a8baf83f34c9029bf112661e71e1447445fffdd2f887bd1bbeeb70"
+        }
+      },
+      {
+        "index": 42,
+        "off": {
+          "bytes": 0,
+          "effect_op_counts": {},
+          "events": 0,
+          "kind_counts": {},
+          "kind_sequence_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "trace": {
+          "bytes": 11868,
+          "effect_op_counts": {
+            "observe.record": 24
+          },
+          "events": 53,
+          "kind_counts": {
+            "effect": 50,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d0c5bd62b7a8baf83f34c9029bf112661e71e1447445fffdd2f887bd1bbeeb70"
+        }
+      },
+      {
+        "index": 43,
+        "off": {
+          "bytes": 0,
+          "effect_op_counts": {},
+          "events": 0,
+          "kind_counts": {},
+          "kind_sequence_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "trace": {
+          "bytes": 11868,
+          "effect_op_counts": {
+            "observe.record": 24
+          },
+          "events": 53,
+          "kind_counts": {
+            "effect": 50,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d0c5bd62b7a8baf83f34c9029bf112661e71e1447445fffdd2f887bd1bbeeb70"
+        }
+      },
+      {
+        "index": 44,
+        "off": {
+          "bytes": 0,
+          "effect_op_counts": {},
+          "events": 0,
+          "kind_counts": {},
+          "kind_sequence_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "trace": {
+          "bytes": 11868,
+          "effect_op_counts": {
+            "observe.record": 24
+          },
+          "events": 53,
+          "kind_counts": {
+            "effect": 50,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d0c5bd62b7a8baf83f34c9029bf112661e71e1447445fffdd2f887bd1bbeeb70"
+        }
+      },
+      {
+        "index": 45,
+        "off": {
+          "bytes": 0,
+          "effect_op_counts": {},
+          "events": 0,
+          "kind_counts": {},
+          "kind_sequence_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "trace": {
+          "bytes": 11868,
+          "effect_op_counts": {
+            "observe.record": 24
+          },
+          "events": 53,
+          "kind_counts": {
+            "effect": 50,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d0c5bd62b7a8baf83f34c9029bf112661e71e1447445fffdd2f887bd1bbeeb70"
+        }
+      },
+      {
+        "index": 46,
+        "off": {
+          "bytes": 0,
+          "effect_op_counts": {},
+          "events": 0,
+          "kind_counts": {},
+          "kind_sequence_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "trace": {
+          "bytes": 11868,
+          "effect_op_counts": {
+            "observe.record": 24
+          },
+          "events": 53,
+          "kind_counts": {
+            "effect": 50,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d0c5bd62b7a8baf83f34c9029bf112661e71e1447445fffdd2f887bd1bbeeb70"
+        }
+      },
+      {
+        "index": 47,
+        "off": {
+          "bytes": 0,
+          "effect_op_counts": {},
+          "events": 0,
+          "kind_counts": {},
+          "kind_sequence_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "trace": {
+          "bytes": 11868,
+          "effect_op_counts": {
+            "observe.record": 24
+          },
+          "events": 53,
+          "kind_counts": {
+            "effect": 50,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d0c5bd62b7a8baf83f34c9029bf112661e71e1447445fffdd2f887bd1bbeeb70"
+        }
+      },
+      {
+        "index": 48,
+        "off": {
+          "bytes": 0,
+          "effect_op_counts": {},
+          "events": 0,
+          "kind_counts": {},
+          "kind_sequence_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "trace": {
+          "bytes": 11868,
+          "effect_op_counts": {
+            "observe.record": 24
+          },
+          "events": 53,
+          "kind_counts": {
+            "effect": 50,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d0c5bd62b7a8baf83f34c9029bf112661e71e1447445fffdd2f887bd1bbeeb70"
+        }
+      },
+      {
+        "index": 49,
+        "off": {
+          "bytes": 0,
+          "effect_op_counts": {},
+          "events": 0,
+          "kind_counts": {},
+          "kind_sequence_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "trace": {
+          "bytes": 11868,
+          "effect_op_counts": {
+            "observe.record": 24
+          },
+          "events": 53,
+          "kind_counts": {
+            "effect": 50,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d0c5bd62b7a8baf83f34c9029bf112661e71e1447445fffdd2f887bd1bbeeb70"
+        }
+      },
+      {
+        "index": 50,
+        "off": {
+          "bytes": 0,
+          "effect_op_counts": {},
+          "events": 0,
+          "kind_counts": {},
+          "kind_sequence_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "trace": {
+          "bytes": 11868,
+          "effect_op_counts": {
+            "observe.record": 24
+          },
+          "events": 53,
+          "kind_counts": {
+            "effect": 50,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d0c5bd62b7a8baf83f34c9029bf112661e71e1447445fffdd2f887bd1bbeeb70"
+        }
+      },
+      {
+        "index": 51,
+        "off": {
+          "bytes": 0,
+          "effect_op_counts": {},
+          "events": 0,
+          "kind_counts": {},
+          "kind_sequence_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "trace": {
+          "bytes": 11868,
+          "effect_op_counts": {
+            "observe.record": 24
+          },
+          "events": 53,
+          "kind_counts": {
+            "effect": 50,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d0c5bd62b7a8baf83f34c9029bf112661e71e1447445fffdd2f887bd1bbeeb70"
+        }
+      },
+      {
+        "index": 52,
+        "off": {
+          "bytes": 0,
+          "effect_op_counts": {},
+          "events": 0,
+          "kind_counts": {},
+          "kind_sequence_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "trace": {
+          "bytes": 11868,
+          "effect_op_counts": {
+            "observe.record": 24
+          },
+          "events": 53,
+          "kind_counts": {
+            "effect": 50,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d0c5bd62b7a8baf83f34c9029bf112661e71e1447445fffdd2f887bd1bbeeb70"
+        }
+      },
+      {
+        "index": 53,
+        "off": {
+          "bytes": 0,
+          "effect_op_counts": {},
+          "events": 0,
+          "kind_counts": {},
+          "kind_sequence_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "trace": {
+          "bytes": 11868,
+          "effect_op_counts": {
+            "observe.record": 24
+          },
+          "events": 53,
+          "kind_counts": {
+            "effect": 50,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d0c5bd62b7a8baf83f34c9029bf112661e71e1447445fffdd2f887bd1bbeeb70"
+        }
+      },
+      {
+        "index": 54,
+        "off": {
+          "bytes": 0,
+          "effect_op_counts": {},
+          "events": 0,
+          "kind_counts": {},
+          "kind_sequence_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "trace": {
+          "bytes": 11868,
+          "effect_op_counts": {
+            "observe.record": 24
+          },
+          "events": 53,
+          "kind_counts": {
+            "effect": 50,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d0c5bd62b7a8baf83f34c9029bf112661e71e1447445fffdd2f887bd1bbeeb70"
+        }
+      },
+      {
+        "index": 55,
+        "off": {
+          "bytes": 0,
+          "effect_op_counts": {},
+          "events": 0,
+          "kind_counts": {},
+          "kind_sequence_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "trace": {
+          "bytes": 11868,
+          "effect_op_counts": {
+            "observe.record": 24
+          },
+          "events": 53,
+          "kind_counts": {
+            "effect": 50,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d0c5bd62b7a8baf83f34c9029bf112661e71e1447445fffdd2f887bd1bbeeb70"
+        }
+      },
+      {
+        "index": 56,
+        "off": {
+          "bytes": 0,
+          "effect_op_counts": {},
+          "events": 0,
+          "kind_counts": {},
+          "kind_sequence_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "trace": {
+          "bytes": 11868,
+          "effect_op_counts": {
+            "observe.record": 24
+          },
+          "events": 53,
+          "kind_counts": {
+            "effect": 50,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d0c5bd62b7a8baf83f34c9029bf112661e71e1447445fffdd2f887bd1bbeeb70"
+        }
+      },
+      {
+        "index": 57,
+        "off": {
+          "bytes": 0,
+          "effect_op_counts": {},
+          "events": 0,
+          "kind_counts": {},
+          "kind_sequence_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "trace": {
+          "bytes": 11868,
+          "effect_op_counts": {
+            "observe.record": 24
+          },
+          "events": 53,
+          "kind_counts": {
+            "effect": 50,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d0c5bd62b7a8baf83f34c9029bf112661e71e1447445fffdd2f887bd1bbeeb70"
+        }
+      },
+      {
+        "index": 58,
+        "off": {
+          "bytes": 0,
+          "effect_op_counts": {},
+          "events": 0,
+          "kind_counts": {},
+          "kind_sequence_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "trace": {
+          "bytes": 11868,
+          "effect_op_counts": {
+            "observe.record": 24
+          },
+          "events": 53,
+          "kind_counts": {
+            "effect": 50,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d0c5bd62b7a8baf83f34c9029bf112661e71e1447445fffdd2f887bd1bbeeb70"
+        }
+      },
+      {
+        "index": 59,
+        "off": {
+          "bytes": 0,
+          "effect_op_counts": {},
+          "events": 0,
+          "kind_counts": {},
+          "kind_sequence_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "trace": {
+          "bytes": 11868,
+          "effect_op_counts": {
+            "observe.record": 24
+          },
+          "events": 53,
+          "kind_counts": {
+            "effect": 50,
+            "print": 1,
+            "run.end": 1,
+            "run.start": 1
+          },
+          "kind_sequence_sha256": "d0c5bd62b7a8baf83f34c9029bf112661e71e1447445fffdd2f887bd1bbeeb70"
+        }
+      }
+    ],
+    "artifact_pairs_sha256": "23e7dd270fccbddd33139ea7c426ea34d9c7541d331ed2696d95428b9a76588a",
+    "artifact_pairs_validated": 60,
+    "required_effect_count": 24,
+    "required_effect_op": "observe.record",
+    "stdout_digest": "49f4645e33a963be9d60ffe37b2c39fd91178dcec3efa5725800b1181bd8056d",
+    "stdout_match": true,
+    "trace_artifact_semantic_sha256": "45de02f9756b3eb15e1962be38ac1f8dec5d485cefd9ee275d2dec87b38208a2",
+    "trace_effect_op_counts": {
+      "observe.record": 24
+    },
+    "trace_kind_counts": {
+      "effect": 50,
+      "print": 1,
+      "run.end": 1,
+      "run.start": 1
+    },
+    "trace_kind_sequence_sha256": "d0c5bd62b7a8baf83f34c9029bf112661e71e1447445fffdd2f887bd1bbeeb70",
+    "trace_kind_sequence_stable": true
+  },
+  "lane": "kernel_standard_release",
+  "machine": {
+    "driver_architecture": "arm64",
+    "processor": "arm",
+    "python": "3.12.12",
+    "python_binary_file": "/opt/homebrew/opt/python@3.12/bin/python3.12: Mach-O 64-bit executable arm64",
+    "release": "25.1.0",
+    "rss_units": "bytes (ru_maxrss normalized: raw on Darwin, KiB*1024 on Linux)",
+    "system": "Darwin",
+    "uname_machine": "arm64",
+    "version": "Darwin Kernel Version 25.1.0: Mon Oct 20 19:30:01 PDT 2025; root:xnu-12377.41.6~2/RELEASE_ARM64_T6031"
+  },
+  "measurement_harness": {
+    "complete": true,
+    "files": {
+      "benchmarks/runtime-tracing/benchmark.py": "b8f87a717bed5adc09a5764168308971f88533d6c863560bf6e537a3a971be07",
+      "benchmarks/runtime-tracing/bootstrap_snapshot.py": "3fdad7a5a9ea2676efaa21e4b654681b3c5474a128e7f10a8a58836aca55f1f5",
+      "benchmarks/runtime-tracing/lane_dap.py": "bd9368a06b2c59d4c31216051330239e2f6bdc13a8957f0ac8e2431d2e6df84c",
+      "benchmarks/runtime-tracing/lane_debug_web.py": "f9140fe46185f7e5df254bf529430e765bb6972c3244cd616bcc24184d1fe9f3",
+      "benchmarks/runtime-tracing/lane_nojournal.py": "593b682dd48fc727f11a300752d7db71bfc3302332087c56bde65da9249626ff",
+      "benchmarks/runtime-tracing/lane_replay.py": "f12b2cf67e5c75309ad5b6a98caacc2cc434397763276e27460ea97b9fcbe4a8",
+      "benchmarks/runtime-tracing/lane_runtime.py": "66db89585fcb70fec25fc04ab9409e0854a151691c959d872e1e8625b351e6ab",
+      "benchmarks/runtime-tracing/lanelib.py": "92f5cab3ab086fab544b28059b889dca6e72accef39c0996d55fb613d80e73a4",
+      "benchmarks/runtime-tracing/run-all.sh": "8e4254b3860e6e4be40d25be3dd9655892b3b961ca7b3b68606337146fce44fd"
+    },
+    "fingerprint_sha256": "effdb0858cc7c8dd62fb536da42caa2b38886136da18c52befa4e1c8e73566b0"
+  },
+  "measurements": {
+    "check": {
+      "max_ms": 5.347167,
+      "median_ms": 4.3672295000000005,
+      "min_ms": 3.775833,
+      "p95_ms": 5.109917,
+      "samples_ms": [
+        4.046583,
+        5.175958,
+        4.078291,
+        4.996041,
+        4.064291,
+        4.270833,
+        4.334958,
+        4.59575,
+        4.318459,
+        4.535333,
+        4.019875,
+        4.099083,
+        4.516208,
+        3.963667,
+        4.366917,
+        4.140833,
+        5.347167,
+        4.520041,
+        3.958041,
+        4.486333,
+        4.880167,
+        4.403292,
+        4.854084,
+        4.150958,
+        4.597541,
+        4.376083,
+        4.70925,
+        4.034166,
+        4.598875,
+        4.122792,
+        4.061125,
+        5.109917,
+        3.819542,
+        3.902666,
+        3.775833,
+        4.5195,
+        4.239625,
+        4.205,
+        4.230166,
+        4.148875,
+        4.117292,
+        4.452791,
+        4.127583,
+        4.246125,
+        4.453708,
+        4.557334,
+        4.093667,
+        4.046208,
+        4.095792,
+        4.91875,
+        4.997292,
+        4.719375,
+        4.612125,
+        4.724458,
+        4.295916,
+        4.780459,
+        4.367542,
+        4.403375,
+        5.166083,
+        4.388875
+      ]
+    },
+    "journal_off": {
+      "allocation_proxy": {
+        "major_faults_median": 0.0,
+        "minor_faults_median": 709.0,
+        "note": "rusage page faults; minor faults track first-touch pages"
+      },
+      "cpu": {
+        "max_ms": 384.529,
+        "median_ms": 378.64099999999996,
+        "min_ms": 375.49,
+        "p95_ms": 380.566,
+        "samples_ms": [
+          381.36199999999997,
+          379.64599999999996,
+          378.409,
+          377.548,
+          378.10699999999997,
+          380.187,
+          377.65,
+          379.361,
+          377.89,
+          378.137,
+          378.78999999999996,
+          379.11199999999997,
+          378.1429999999999,
+          377.65999999999997,
+          380.799,
+          378.53099999999995,
+          378.792,
+          377.92699999999996,
+          378.8039999999999,
+          380.534,
+          378.91299999999995,
+          379.052,
+          375.49,
+          376.07,
+          377.229,
+          380.202,
+          375.69899999999996,
+          378.95099999999996,
+          378.094,
+          384.529,
+          379.157,
+          378.86899999999997,
+          378.67199999999997,
+          378.339,
+          377.753,
+          378.53799999999995,
+          378.626,
+          380.566,
+          380.03099999999995,
+          380.401,
+          377.421,
+          378.352,
+          379.49899999999997,
+          376.444,
+          375.60999999999996,
+          378.93799999999993,
+          378.347,
+          378.697,
+          377.529,
+          379.515,
+          378.657,
+          378.971,
+          378.94999999999993,
+          377.991,
+          377.671,
+          378.656,
+          377.577,
+          376.89599999999996,
+          375.79699999999997,
+          379.216
+        ]
+      },
+      "peak_rss": {
+        "max_bytes": 8126464,
+        "median_bytes": 7790592.0,
+        "min_bytes": 7700480,
+        "p95_bytes": 7831552,
+        "samples_bytes": [
+          7815168,
+          7700480,
+          7766016,
+          7749632,
+          7766016,
+          7733248,
+          7766016,
+          7782400,
+          7798784,
+          7766016,
+          7798784,
+          7831552,
+          7798784,
+          7798784,
+          8077312,
+          7798784,
+          7766016,
+          7798784,
+          7831552,
+          7749632,
+          7700480,
+          7815168,
+          7749632,
+          7716864,
+          7782400,
+          7815168,
+          7815168,
+          7782400,
+          7749632,
+          7766016,
+          7766016,
+          7798784,
+          7716864,
+          7782400,
+          7766016,
+          7798784,
+          7766016,
+          7815168,
+          7831552,
+          7798784,
+          7831552,
+          7733248,
+          8126464,
+          7716864,
+          7749632,
+          7782400,
+          7798784,
+          7815168,
+          7700480,
+          7749632,
+          7798784,
+          7831552,
+          7831552,
+          7815168,
+          7700480,
+          7815168,
+          7733248,
+          7798784,
+          7815168,
+          7798784
+        ]
+      },
+      "wall": {
+        "max_ms": 422.305375,
+        "median_ms": 403.73589549999997,
+        "min_ms": 399.708833,
+        "p95_ms": 410.715208,
+        "samples_ms": [
+          419.772167,
+          408.610583,
+          403.516292,
+          401.511958,
+          402.512625,
+          416.348791,
+          403.808791,
+          404.187334,
+          403.095875,
+          403.411875,
+          402.240625,
+          405.046708,
+          403.407667,
+          402.717917,
+          406.6215,
+          405.350792,
+          407.853208,
+          401.218917,
+          410.715208,
+          406.960583,
+          403.424791,
+          405.617167,
+          400.118333,
+          401.878,
+          403.663,
+          407.143625,
+          400.503625,
+          403.919667,
+          402.24475,
+          408.357583,
+          405.260125,
+          422.305375,
+          403.539208,
+          402.910084,
+          403.292667,
+          405.261459,
+          404.489916,
+          403.465292,
+          406.734375,
+          405.931708,
+          402.329666,
+          405.519208,
+          403.630625,
+          402.525042,
+          400.22875,
+          404.271209,
+          403.911459,
+          405.077084,
+          401.442833,
+          405.675208,
+          402.267292,
+          405.10975,
+          404.089292,
+          403.227458,
+          402.924875,
+          406.151584,
+          402.55825,
+          402.710625,
+          399.708833,
+          404.937041
+        ]
+      }
+    },
+    "trace": {
+      "allocation_proxy": {
+        "major_faults_median": 0.0,
+        "minor_faults_median": 720.0,
+        "note": "rusage page faults; minor faults track first-touch pages"
+      },
+      "cpu": {
+        "max_ms": 390.68500000000006,
+        "median_ms": 378.883,
+        "min_ms": 375.51800000000003,
+        "p95_ms": 382.39300000000003,
+        "samples_ms": [
+          379.39599999999996,
+          377.311,
+          380.394,
+          378.109,
+          379.287,
+          377.522,
+          378.90299999999996,
+          377.481,
+          379.057,
+          378.0039999999999,
+          379.18800000000005,
+          376.351,
+          384.374,
+          377.867,
+          379.378,
+          378.943,
+          378.631,
+          378.03999999999996,
+          379.00699999999995,
+          379.99399999999997,
+          378.885,
+          379.594,
+          377.984,
+          375.51800000000003,
+          378.271,
+          390.68500000000006,
+          379.05899999999997,
+          381.23099999999994,
+          379.99299999999994,
+          382.39300000000003,
+          378.8419999999999,
+          377.933,
+          378.349,
+          378.609,
+          379.883,
+          381.849,
+          378.881,
+          377.70399999999995,
+          380.853,
+          378.488,
+          378.623,
+          378.11099999999993,
+          382.535,
+          379.673,
+          377.44699999999995,
+          376.964,
+          379.365,
+          378.938,
+          380.149,
+          377.817,
+          380.85799999999995,
+          380.533,
+          378.89099999999996,
+          378.28599999999994,
+          381.106,
+          377.943,
+          378.63599999999997,
+          377.101,
+          377.936,
+          378.01
+        ]
+      },
+      "peak_rss": {
+        "max_bytes": 8634368,
+        "median_bytes": 7929856.0,
+        "min_bytes": 7880704,
+        "p95_bytes": 7995392,
+        "samples_bytes": [
+          7929856,
+          7962624,
+          7929856,
+          7979008,
+          7913472,
+          7913472,
+          7946240,
+          7897088,
+          7897088,
+          7897088,
+          7929856,
+          7946240,
+          7880704,
+          7962624,
+          7946240,
+          7946240,
+          7979008,
+          8011776,
+          7946240,
+          7946240,
+          7913472,
+          7880704,
+          7929856,
+          7995392,
+          7897088,
+          7880704,
+          7897088,
+          7929856,
+          7929856,
+          7946240,
+          7946240,
+          7929856,
+          7946240,
+          7929856,
+          7962624,
+          8634368,
+          7929856,
+          7946240,
+          7929856,
+          7897088,
+          7946240,
+          7880704,
+          7929856,
+          7929856,
+          7913472,
+          7913472,
+          7929856,
+          7929856,
+          7929856,
+          7979008,
+          7913472,
+          7929856,
+          7995392,
+          7913472,
+          8290304,
+          7929856,
+          7913472,
+          7995392,
+          7929856,
+          7946240
+        ]
+      },
+      "wall": {
+        "max_ms": 419.358958,
+        "median_ms": 404.102208,
+        "min_ms": 399.495041,
+        "p95_ms": 408.591959,
+        "samples_ms": [
+          406.048875,
+          401.599208,
+          405.233208,
+          402.468917,
+          408.591959,
+          404.336667,
+          404.088375,
+          402.071375,
+          404.303792,
+          403.724334,
+          403.579083,
+          399.634083,
+          419.358958,
+          403.527292,
+          403.7025,
+          403.420167,
+          405.371166,
+          401.527375,
+          405.536166,
+          406.141833,
+          406.242834,
+          403.375542,
+          403.924625,
+          399.495041,
+          404.099791,
+          413.734791,
+          403.040916,
+          404.531833,
+          404.876458,
+          406.867833,
+          403.863041,
+          402.956917,
+          402.935084,
+          404.126167,
+          404.104625,
+          417.4645,
+          406.148667,
+          402.606541,
+          405.770708,
+          402.863792,
+          405.0505,
+          403.181333,
+          406.676584,
+          405.657416,
+          403.037917,
+          401.53575,
+          405.018875,
+          405.17625,
+          405.402041,
+          406.006166,
+          407.413333,
+          405.995417,
+          404.714625,
+          403.665291,
+          407.911,
+          403.089417,
+          403.523833,
+          400.751167,
+          403.983,
+          401.788541
+        ]
+      }
+    }
+  },
+  "overhead": {
+    "median_overhead_pct": 0.10839449253721156,
+    "median_ratio": 1.0010839449253721,
+    "p95_overhead_pct": 1.5103461661606143,
+    "p95_ratio": 1.0151034616616061,
+    "paired_samples_pct": [
+      -3.269223897829321,
+      -1.7159063645691308,
+      0.4254886442106809,
+      0.23833885415687206,
+      1.5103461661606143,
+      -2.8851108156574545,
+      0.06923672942029668,
+      -0.523509477414752,
+      0.2996599754338858,
+      0.07745409080979204,
+      0.33275057684687415,
+      -1.3362965043527852,
+      3.954136796314267,
+      0.20097814520627644,
+      -0.7178666155134517,
+      -0.47628499514563716,
+      -0.6085625787207172,
+      0.07688022347163148,
+      -1.2609813075146747,
+      -0.2011865606158625,
+      0.6985299522656252,
+      -0.5526454949082549,
+      0.9512915770345298,
+      -0.5929558224137654,
+      0.1082068458094998,
+      1.6188798240424296,
+      0.6335251023008803,
+      0.1515563737083392,
+      0.6542554004744572,
+      -0.36481506944366915,
+      -0.34473759292257267,
+      -4.581627217034601,
+      -0.1497063948244559,
+      0.30182491039365544,
+      0.20133220027034326,
+      3.011152609999357,
+      0.4100846360777899,
+      -0.21284383490414172,
+      -0.23692784756635943,
+      -0.7557714609473187,
+      0.6762697931402384,
+      -0.5765139983208822,
+      0.7546402109602113,
+      0.778181149782986,
+      0.7018903564524059,
+      -0.6766395773684653,
+      0.27417295927718577,
+      0.024480772652135663,
+      0.9862445345985238,
+      0.08158201277117527,
+      1.2792591151059796,
+      0.21862396548095742,
+      0.15475119296157747,
+      0.10858213926492333,
+      1.2374825455986116,
+      -0.7539468318311426,
+      0.23986168461336277,
+      -0.48656724664266626,
+      1.0693201268334285,
+      -0.7775282775378423
+    ],
+    "peak_rss_median_ratio": 1.017875920084122,
+    "protocol": "interleaved-paired-ratio-quantiles/v1",
+    "protocol_note": "per-round trace/off ratios from interleaved pairs"
+  },
+  "protocol": {
+    "alternations": 60,
+    "interleaved": true,
+    "order": "off/trace flipped every sample"
+  },
+  "protocol_config": {
+    "config": {
+      "artifact_validation": "every measured pair",
+      "interleaving": "off/trace flipped every sample",
+      "minimum_trace_events": 24,
+      "required_effect_count": 24,
+      "required_effect_op": "observe.record",
+      "trace_level": "standard"
+    },
+    "fingerprint_sha256": "8d1d4aeaa04324cb42bbf81df73c9e72621d21f4ae3d8030b79f553537910fa9",
+    "lane": "kernel_standard_release",
+    "metric_protocol": "interleaved-paired-ratio-quantiles/v1",
+    "runtime_engine": "tree-walker",
+    "samples": 60,
+    "schema": "sema.runtime-benchmark-protocol/v1",
+    "warmups": 3
+  },
+  "recorded_at_epoch_s": 1783837857.833753,
+  "run_id": "44a81e13-ac99-4a10-a14d-a9a0e28c50ec",
+  "samples": 60,
+  "schema": "sema.runtime-benchmark-lane/v2",
+  "source": {
+    "content_identity": {
+      "complete": true,
+      "file_count": 773,
+      "files_sha256": "02a08ce8c8605c83772016231081a1b987e12fdea3b69fa210f0197fc2b205c3",
+      "guards_sha256": "77ce15203402dca280ebf20fd855e2b98fd3d6850e3f992aec6857a5f7121e25",
+      "revision": "57d0061f9e53ad9153e40bdad4048426534382b4"
+    },
+    "dirty": true,
+    "identity_sha256": "f3c3e2a9c6922625b30c14845f4f1c93a7fd410d0b3af5c73ef7550ada755376",
+    "revision": "57d0061f9e53ad9153e40bdad4048426534382b4"
+  },
+  "threshold_median_pct": null,
+  "threshold_p95_pct": 5.0,
+  "toolchain": {
+    "binary": "/private/var/folders/td/pd9pjcm97n3byxf_rkbzr0vm0000gn/T/sema-runtime-snapshot.MolDev/snapshot-527647f272f837166d2742461ca46448370209508c6c0c51743ab009d3d68775/sema/bin/sema-888abffad5d14b224791ff46aa47c3e32f38cbf29f2f32f657554d4926e50cde",
+    "binary_file": "/private/var/folders/td/pd9pjcm97n3byxf_rkbzr0vm0000gn/T/sema-runtime-snapshot.MolDev/snapshot-527647f272f837166d2742461ca46448370209508c6c0c51743ab009d3d68775/sema/bin/sema-888abffad5d14b224791ff46aa47c3e32f38cbf29f2f32f657554d4926e50cde: Mach-O 64-bit executable arm64",
+    "binary_sha256": "888abffad5d14b224791ff46aa47c3e32f38cbf29f2f32f657554d4926e50cde",
+    "cargo": "cargo 1.92.0 (Homebrew)",
+    "rustc": "rustc 1.92.0 (ded5c06cf 2025-12-08) (Homebrew)\nbinary: rustc\ncommit-hash: ded5c06cf21d2b93bffd5d884aa6e96934ee4234\ncommit-date: 2025-12-08\nhost: aarch64-apple-darwin\nrelease: 1.92.0\nLLVM version: 21.1.7",
+    "sema_version": "sema 0.1.0"
+  },
+  "trace_level": "standard",
+  "warmups": 3,
+  "workload": {
+    "path": "/private/var/folders/td/pd9pjcm97n3byxf_rkbzr0vm0000gn/T/sema-runtime-snapshot.MolDev/snapshot-527647f272f837166d2742461ca46448370209508c6c0c51743ab009d3d68775/sema/benchmarks/runtime-tracing/workloads/kernel/src/main.sema",
+    "runtime": "tree-walker",
+    "runtime_engine": "tree-walker"
+  },
+  "workload_files": {
+    "benchmarks/runtime-tracing/workloads/kernel/sema.toml": "02297a31fcbdeec33108e02b912ab3294626ce31af8db194bc69dd9b35f514e5",
+    "benchmarks/runtime-tracing/workloads/kernel/src/main.sema": "64e7429e1ef5560e95c55d0338893032898cd82809a5d698855b25c91d2e7722"
+  },
+  "workload_fingerprint_sha256": "ba9193d7a0a6029ff1dd1adc37c341ae476a40ccd5b9bb7ba47aa1557e394236"
+}

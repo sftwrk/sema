@@ -1,0 +1,8 @@
+[package]
+name = "autogen_arithmetic_agent"
+edition = "2026"
+version = "0.1.0"
+
+[assurance]
+default = "silver"
+

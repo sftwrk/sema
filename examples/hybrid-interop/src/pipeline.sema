@@ -1,5 +1,5 @@
 from hybrid_interop.bridges import simd_distance, text_features, title_glue, web_risk
-from hybrid_interop.domain import DistanceAudit, DocumentInput, DocumentReview, RiskLevel, TextFeatures, WebRisk
+from hybrid_interop.domain import DistanceAudit, DocumentInput, DocumentReview, LanguageTag, LocaleProfile, RiskLevel, TextFeatures, WebRisk
 from hybrid_interop.models import coherence_judge, document_embedder, explanation_writer
 from hybrid_interop.policies import TrustedBridge
 
@@ -21,24 +21,73 @@ def review_document(doc: DocumentInput) -> DocumentReview !{ffi.call, model.embe
         title_body_distance=distance_value,
         interpretation="higher distance means the title may not represent the body",
     )
-    accepted = risk.level != RiskLevel.blocked and distance.title_body_distance <= 1.2
-    result = DocumentReview(
+    accepted = accepts_bridge_outputs(risk, distance)
+    review = build_document_review(
+        doc,
+        features,
+        risk,
+        distance,
+        accepted,
+        explain_review(doc, features, risk, distance, accepted),
+    )
+    check semantics(
+        "review decision follows from foreign outputs and document content",
+        doc,
+        review,
+        judge=coherence_judge,
+        alpha=0.02,
+    )
+    return review
+
+def build_document_review(
+    doc: DocumentInput,
+    features: TextFeatures,
+    risk: WebRisk,
+    distance: DistanceAudit,
+    accepted: bool,
+    explanation: str,
+) -> DocumentReview !{}:
+    review = DocumentReview(
         document_id=doc.id,
         features=features,
         risk=risk,
         distance=distance,
         accepted=accepted,
-        explanation=explain_review(doc, features, risk, distance, accepted),
+        explanation=explanation,
     )
-    ensure result.document_id == doc.id
-    check semantics(
-        "review decision follows from foreign outputs and document content",
-        doc,
-        result,
-        judge=coherence_judge,
-        alpha=0.02,
+    ensure review.document_id == doc.id
+    return review
+
+def accepts_bridge_outputs(risk: WebRisk, distance: DistanceAudit) -> bool !{}:
+    return risk.level != RiskLevel.blocked and distance.title_body_distance <= 1.2
+
+test "review construction preserves validated bridge evidence":
+    doc = DocumentInput(
+        id="fixture-7",
+        title="Queue status",
+        body="The queue is healthy.",
+        source_uri="app://fixture/7",
+        locale=LocaleProfile(languages=[LanguageTag.en], region_hint="fixture", protected_inference_allowed=false),
     )
-    return result
+    features = TextFeatures(normalized_title="Queue status", token_count=4, spanish_hint_count=0, url_count=0)
+    risk = WebRisk(level=RiskLevel.low, score=0.1, reasons=[])
+    distance = DistanceAudit(title_body_distance=0.25, interpretation="representative")
+    review = build_document_review(doc, features, risk, distance, true, "validated fixture")
+    ensure review.document_id == "fixture-7"
+    ensure review.features.token_count == 4
+    ensure review.risk.level == RiskLevel.low
+    ensure review.distance.title_body_distance == 0.25
+    ensure review.accepted
+    ensure review.explanation == "validated fixture"
+
+test "bridge acceptance requires both policy risk and bounded distance":
+    close = DistanceAudit(title_body_distance=1.2, interpretation="boundary")
+    far = DistanceAudit(title_body_distance=1.21, interpretation="outside")
+    low = WebRisk(level=RiskLevel.low, score=0.1, reasons=[])
+    blocked = WebRisk(level=RiskLevel.blocked, score=1.0, reasons=["blocked fixture"])
+    ensure accepts_bridge_outputs(low, close)
+    ensure not accepts_bridge_outputs(low, far)
+    ensure not accepts_bridge_outputs(blocked, close)
 
 simulate def explain_review(
     doc: DocumentInput,

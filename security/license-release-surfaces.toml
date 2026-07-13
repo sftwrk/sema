@@ -1,0 +1,50 @@
+schema = 1
+
+[surfaces.github-cargo-dist]
+installers = ["shell", "powershell"]
+targets = [
+  "aarch64-apple-darwin",
+  "x86_64-unknown-linux-gnu",
+  "x86_64-pc-windows-msvc",
+]
+excluded_locks = [
+  ".github/science-oracles/uv.lock",
+  "crates/sema-py/uv.lock",
+  "packaging/pypi/uv.lock",
+  "sdk/python/uv.lock",
+  "debug-ui/package-lock.json",
+  "docs-site/package-lock.json",
+  "editors/vscode/package-lock.json",
+  "grammar/tree-sitter-sema/package-lock.json",
+]
+redistributed_locks = []
+prehost_support_files = [
+  "plan-dist-manifest.json",
+  "global-dist-manifest.json",
+  "aarch64-apple-darwin-dist-manifest.json",
+  "x86_64-unknown-linux-gnu-dist-manifest.json",
+  "x86_64-pc-windows-msvc-dist-manifest.json",
+  "sema-installers.sha256",
+  "domain_ops.construct_modular-machine-evidence-v2.json",
+  "domain_ops.construct_modular-machine-evidence-v2.macos-arm64.report.json",
+  "domain_ops.construct_modular-machine-evidence-v2.linux-x86_64.report.json",
+  "domain_ops.construct_modular-machine-evidence-v2.windows-x86_64.report.json",
+]
+hosted_support_files = [
+  "dist-manifest.json",
+  "sema-installers.sha256",
+  "domain_ops.construct_modular-machine-evidence-v2.json",
+  "domain_ops.construct_modular-machine-evidence-v2.macos-arm64.report.json",
+  "domain_ops.construct_modular-machine-evidence-v2.linux-x86_64.report.json",
+  "domain_ops.construct_modular-machine-evidence-v2.windows-x86_64.report.json",
+]
+
+[[surfaces.github-cargo-dist.applications]]
+manifest = "crates/sema-cli/Cargo.toml"
+package = "sema-cli"
+binaries = ["sema"]
+
+[[surfaces.github-cargo-dist.applications]]
+manifest = "crates/sema-lsp/Cargo.toml"
+package = "sema-lsp"
+binaries = ["sema-lsp"]

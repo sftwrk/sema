@@ -1,42 +1,73 @@
 //! `sema` package manager — a project-local environment + Python-package bridge
-//! (LANGUAGE §5.45). `sema add <pkg>` installs a PyPI package (via **uv**, the
-//! fast pip; pip fallback) into `.sema/venv`, records it in `.sema/packages.txt`,
-//! and points `sema.toml [python] bin` at the env — so the package is immediately
-//! usable from Sema via `python.import("<pkg>")` (§5.44), classes and all.
+//! (LANGUAGE §5.45). `sema add name==version` resolves exact direct PyPI specs
+//! through pinned uv/PyPI/CPython identities, validates a complete hash lock,
+//! syncs wheels into a staged environment, and atomically swaps it into
+//! `.sema/venv`. Local Sema-package directories remain a separate path.
 //!
 //! Full lifecycle: `add` (install), `remove` (uninstall), `list` (discovery).
-//! Sema's own packages will resolve through the same manifest once the registry
-//! exists; today the manifest tracks the Python side, which is what unlocks the
-//! whole PyPI ecosystem from day one.
+//! Native Sema and Python package sources share one project manifest. The
+//! generic Python worker avoids per-package bindings, but native extensions,
+//! ABI/platform constraints, and unsupported worker values remain explicit
+//! compatibility boundaries rather than a universal PyPI claim.
 
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode};
+use std::process::{Command, ExitCode, Stdio};
+use std::time::{Duration, Instant, SystemTime};
 
-fn uv() -> Option<PathBuf> {
-    which("uv")
-}
+const UV_VERSION: &str = "0.9.17";
+const PYTHON_VERSION: &str = "3.12.12";
+const PYPI_INDEX: &str = "https://pypi.org/simple";
+const MAX_PYPI_SPECS: usize = 128;
+const MAX_SPEC_BYTES: usize = 16 * 1024;
+const MAX_LOCK_BYTES: usize = 4 * 1024 * 1024;
+const MAX_LOCK_RECORDS: usize = 4096;
+const MAX_UV_OUTPUT_BYTES: usize = 1024 * 1024;
+const UV_TIMEOUT: Duration = Duration::from_secs(120);
 
-fn which(prog: &str) -> Option<PathBuf> {
-    let out = Command::new("sh")
-        .arg("-c")
-        .arg(format!("command -v {prog}"))
-        .output()
-        .ok()?;
-    if out.status.success() {
-        let p = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        if !p.is_empty() {
-            return Some(PathBuf::from(p));
+fn uv_path() -> Result<PathBuf, String> {
+    // uv is an explicitly local trusted-tool boundary for this first release:
+    // capture the canonical executable target, pin its self-reported version,
+    // and bind that exact path into lock metadata so PATH/symlink upgrades
+    // require a deliberate re-lock instead of silently changing the resolver.
+    let names: &[&str] = if cfg!(windows) {
+        &["uv.exe", "uv"]
+    } else {
+        &["uv"]
+    };
+    for dir in std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()) {
+        for name in names {
+            let candidate = dir.join(name);
+            if candidate.is_file() {
+                return candidate.canonicalize().map_err(|error| {
+                    format!(
+                        "PackageProvenanceError: canonicalize uv path {}: {error}",
+                        candidate.display()
+                    )
+                });
+            }
         }
     }
-    None
+    Err(format!(
+        "PackageProvenanceError: sema add requires uv {UV_VERSION} on PATH"
+    ))
 }
 
 fn env_dir() -> PathBuf {
     PathBuf::from(".sema/venv")
 }
 
+fn python_in_env(env: &Path) -> PathBuf {
+    if cfg!(windows) {
+        env.join("Scripts/python.exe")
+    } else {
+        env.join("bin/python3")
+    }
+}
+
 fn env_python() -> PathBuf {
-    env_dir().join("bin/python3")
+    python_in_env(&env_dir())
 }
 
 /// Create `.sema` (and nested dirs) with owner-only permissions. The runtime
@@ -54,130 +85,738 @@ fn create_private_dir_all(path: &Path) -> Result<(), String> {
             b.mode(0o700);
         }
         match b.create(&cur) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Ok(()) => validate_private_dir(&cur)?,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => validate_private_dir(&cur)?,
             Err(e) => return Err(format!("create {}: {e}", cur.display())),
         }
     }
     Ok(())
 }
 
-/// Create the project-local env if missing. Prefers `uv venv` (fast), falls back
-/// to the stdlib `venv`.
-fn ensure_env() -> Result<PathBuf, String> {
-    let py = env_python();
-    if py.exists() {
-        return Ok(py);
+fn validate_private_dir(path: &Path) -> Result<(), String> {
+    let metadata = std::fs::symlink_metadata(path).map_err(|error| {
+        format!(
+            "PackageProvenanceError: inspect {}: {error}",
+            path.display()
+        )
+    })?;
+    if metadata.file_type().is_symlink() || !metadata.file_type().is_dir() {
+        return Err(format!(
+            "PackageProvenanceError: {} must be a real private directory, not a symlink or other entry",
+            path.display()
+        ));
     }
-    create_private_dir_all(Path::new(".sema"))?;
-    let ok = if let Some(uv) = uv() {
-        Command::new(uv)
-            .args(["venv", &env_dir().to_string_lossy()])
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false)
-    } else {
-        Command::new("python3")
-            .args(["-m", "venv", &env_dir().to_string_lossy()])
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false)
-    };
-    if !ok {
-        return Err("failed to create .sema/venv (need uv or python3)".into());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        use std::os::unix::fs::PermissionsExt;
+        unsafe extern "C" {
+            fn geteuid() -> u32;
+        }
+        // POSIX `geteuid` has no preconditions and only reads process identity.
+        let owner = unsafe { geteuid() };
+        if metadata.uid() != owner {
+            return Err(format!(
+                "PackageProvenanceError: {} is owned by uid {}, expected effective uid {owner}",
+                path.display(),
+                metadata.uid()
+            ));
+        }
+        let mode = metadata.permissions().mode() & 0o777;
+        if mode & 0o077 != 0 {
+            return Err(format!(
+                "PackageProvenanceError: {} has mode {mode:o}; existing Sema state directories must be owner-only",
+                path.display()
+            ));
+        }
     }
-    Ok(py)
+    Ok(())
 }
 
-/// Point `sema.toml [python] bin` at the env (absolute path, robust across cwd).
-fn wire_config(py: &Path) -> Result<(), String> {
-    // Absolute path WITHOUT resolving symlinks — a venv's bin/python3 is a
-    // symlink to the base interpreter; following it would lose the venv's
-    // site-packages. The venv path is what activates the env.
+fn validate_existing_state() -> Result<(), String> {
+    validate_optional_private_dir(Path::new(".sema"))?;
+    validate_optional_private_dir(Path::new(".sema/packages"))
+}
+
+fn validate_optional_private_dir(path: &Path) -> Result<(), String> {
+    match std::fs::symlink_metadata(path) {
+        Ok(_) => validate_private_dir(path),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(format!(
+            "PackageProvenanceError: inspect {}: {error}",
+            path.display()
+        )),
+    }
+}
+
+fn ensure_unused_temp(path: &Path) -> Result<(), String> {
+    match std::fs::symlink_metadata(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(format!(
+            "PackageProvenanceError: inspect transaction path {}: {error}",
+            path.display()
+        )),
+        Ok(_) => Err(format!(
+            "PackageProvenanceError: transaction path collision at {}",
+            path.display()
+        )),
+    }
+}
+
+fn wired_config(existing: &str, py: &Path) -> Result<String, String> {
     let abs = std::env::current_dir()
-        .map(|d| d.join(py))
-        .unwrap_or_else(|_| py.to_path_buf());
-    let line = format!("bin = \"{}\"", abs.display());
-    let existing = std::fs::read_to_string("sema.toml").unwrap_or_default();
-    if existing.contains(&line) {
+        .map_err(|error| format!("PackageProvenanceError: current directory: {error}"))?
+        .join(py);
+    let path = abs
+        .to_str()
+        .ok_or_else(|| "PackageProvenanceError: Python path is not UTF-8".to_string())?;
+    let line = format!("bin = {}", toml_basic_string(path));
+    let mut output = Vec::new();
+    let mut in_python = false;
+    let mut saw_python = false;
+    let mut wrote_bin = false;
+    for source in existing.lines() {
+        let trimmed = source.trim();
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            if in_python && !wrote_bin {
+                output.push(line.clone());
+                wrote_bin = true;
+            }
+            let next_python = trimmed == "[python]";
+            if next_python && saw_python {
+                return Err("PackageProvenanceError: duplicate [python] section".into());
+            }
+            in_python = next_python;
+            saw_python |= in_python;
+        }
+        if in_python && trimmed.starts_with("bin") && trimmed[3..].trim_start().starts_with('=') {
+            if !wrote_bin {
+                output.push(line.clone());
+                wrote_bin = true;
+            }
+        } else {
+            output.push(source.to_string());
+        }
+    }
+    if in_python && !wrote_bin {
+        output.push(line.clone());
+    } else if !saw_python {
+        if !output.is_empty() {
+            output.push(String::new());
+        }
+        output.extend(["[python]".into(), line]);
+    }
+    Ok(output.join("\n") + "\n")
+}
+
+fn toml_basic_string(value: &str) -> String {
+    let mut output = String::from("\"");
+    for character in value.chars() {
+        match character {
+            '\\' => output.push_str("\\\\"),
+            '"' => output.push_str("\\\""),
+            '\n' => output.push_str("\\n"),
+            '\r' => output.push_str("\\r"),
+            '\t' => output.push_str("\\t"),
+            character if character.is_control() => {
+                output.push_str(&format!("\\u{:04X}", character as u32));
+            }
+            character => output.push(character),
+        }
+    }
+    output.push('"');
+    output
+}
+
+fn read_limited(mut pipe: impl Read, limit: usize) -> (Vec<u8>, bool) {
+    let mut bytes = Vec::new();
+    let _ = pipe
+        .by_ref()
+        .take((limit + 1) as u64)
+        .read_to_end(&mut bytes);
+    let exceeded = bytes.len() > limit;
+    bytes.truncate(limit);
+    (bytes, exceeded)
+}
+
+fn read_file_limited(path: &Path, limit: usize) -> Result<Vec<u8>, String> {
+    let metadata = std::fs::symlink_metadata(path)
+        .map_err(|error| format!("PackageProvenanceError: read {}: {error}", path.display()))?;
+    if !metadata.file_type().is_file() {
+        return Err(format!(
+            "PackageProvenanceError: read {}: expected a regular file",
+            path.display()
+        ));
+    }
+    let file = std::fs::File::open(path)
+        .map_err(|error| format!("PackageProvenanceError: read {}: {error}", path.display()))?;
+    let (bytes, exceeded) = read_limited(file, limit);
+    if exceeded {
+        return Err(format!(
+            "PackageProvenanceError: {} exceeds the {limit}-byte limit",
+            path.display()
+        ));
+    }
+    Ok(bytes)
+}
+
+fn run_package_tool(tool: &Path, args: &[String], timeout: Duration) -> Result<String, String> {
+    let mut command = Command::new(tool);
+    command
+        .args(args)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    for key in [
+        "UV_CONFIG_FILE",
+        "UV_INDEX",
+        "UV_INDEX_URL",
+        "UV_EXTRA_INDEX_URL",
+        "UV_DEFAULT_INDEX",
+        "UV_FIND_LINKS",
+        "UV_NO_INDEX",
+        "UV_PYTHON_INSTALL_MIRROR",
+        "UV_PYPY_INSTALL_MIRROR",
+        "UV_PYTHON_INSTALL_DIR",
+        "UV_PYTHON",
+        "UV_CACHE_DIR",
+        "UV_INSECURE_HOST",
+        "UV_ALLOW_INSECURE_HOST",
+        "UV_CONSTRAINT",
+        "UV_BUILD_CONSTRAINT",
+        "UV_OVERRIDE",
+        "UV_EXCLUDE_NEWER",
+        "UV_KEYRING_PROVIDER",
+        "UV_INDEX_STRATEGY",
+        "UV_OFFLINE",
+        "UV_NO_BUILD",
+        "UV_NO_BINARY",
+        "UV_ONLY_BINARY",
+        "UV_PYTHON_PREFERENCE",
+        "UV_PYTHON_DOWNLOADS",
+        "UV_SYSTEM_PYTHON",
+        "UV_PRERELEASE",
+        "UV_RESOLUTION",
+        "UV_FORK_STRATEGY",
+        "PIP_CONFIG_FILE",
+        "PIP_INDEX_URL",
+        "PIP_EXTRA_INDEX_URL",
+        "PIP_FIND_LINKS",
+        "PIP_NO_INDEX",
+        "PIP_CONSTRAINT",
+        "PIP_TRUSTED_HOST",
+        "PIP_KEYRING_PROVIDER",
+    ] {
+        command.env_remove(key);
+    }
+    command
+        .env("UV_NO_CONFIG", "1")
+        .env("UV_DEFAULT_INDEX", PYPI_INDEX);
+    let mut child = command
+        .spawn()
+        .map_err(|error| format!("PackageProvenanceError: start package tool: {error}"))?;
+    let stdout = child.stdout.take().expect("piped stdout");
+    let stderr = child.stderr.take().expect("piped stderr");
+    let stdout_reader = std::thread::spawn(move || read_limited(stdout, MAX_UV_OUTPUT_BYTES));
+    let stderr_reader = std::thread::spawn(move || read_limited(stderr, MAX_UV_OUTPUT_BYTES));
+    let deadline = Instant::now() + timeout;
+    let status = loop {
+        if let Some(status) = child
+            .try_wait()
+            .map_err(|error| format!("PackageProvenanceError: wait for package tool: {error}"))?
+        {
+            break status;
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!(
+                "PackageProvenanceError: package tool exceeded the {}-second deadline",
+                timeout.as_secs()
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    let (stdout, stdout_exceeded) = stdout_reader.join().expect("uv stdout reader");
+    let (stderr, stderr_exceeded) = stderr_reader.join().expect("uv stderr reader");
+    if stdout_exceeded || stderr_exceeded {
+        return Err(format!(
+            "PackageProvenanceError: package-tool output exceeds the {MAX_UV_OUTPUT_BYTES}-byte limit"
+        ));
+    }
+    let stdout = String::from_utf8_lossy(&stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&stderr).into_owned();
+    if !status.success() {
+        return Err(format!(
+            "PackageProvenanceError: package tool failed with {}: {}",
+            status
+                .code()
+                .map_or_else(|| "signal".into(), |code| code.to_string()),
+            stderr.trim()
+        ));
+    }
+    Ok(if stdout.trim().is_empty() {
+        stderr
+    } else {
+        stdout
+    })
+}
+
+fn require_uv() -> Result<PathBuf, String> {
+    let uv = uv_path()?;
+    let version = run_package_tool(&uv, &["--version".into()], Duration::from_secs(5))?;
+    if version.trim() != format!("uv {UV_VERSION}") {
+        return Err(format!(
+            "PackageProvenanceError: required uv {UV_VERSION}, got {:?}",
+            version.trim()
+        ));
+    }
+    Ok(uv)
+}
+
+fn lock_metadata(uv: &Path) -> Result<String, String> {
+    let uv = uv
+        .to_str()
+        .filter(|path| !path.chars().any(char::is_control))
+        .ok_or_else(|| "PackageProvenanceError: uv path is not portable UTF-8".to_string())?;
+    Ok(format!(
+        "schema=1\nuv={UV_VERSION}\nuv_path={uv}\npython={PYTHON_VERSION}\nindex={PYPI_INDEX}\n"
+    ))
+}
+
+fn validate_locked_tool(uv: &Path) -> Result<(), String> {
+    let lock_exists = Path::new(".sema/packages.lock").exists();
+    let metadata_exists = Path::new(".sema/packages.lock.meta").exists();
+    if !lock_exists && !metadata_exists {
         return Ok(());
     }
-    let mut out = existing.clone();
-    if existing.contains("[python]") {
-        // Replace an existing bin= under [python] (naive but sufficient here).
-        out = existing
-            .lines()
-            .map(|l| {
-                if l.trim_start().starts_with("bin =") && existing.contains("[python]") {
-                    line.clone()
-                } else {
-                    l.to_string()
-                }
+    if lock_exists != metadata_exists {
+        return Err("PackageProvenanceError: package lock metadata is incomplete".into());
+    }
+    let actual = String::from_utf8(read_file_limited(
+        Path::new(".sema/packages.lock.meta"),
+        4096,
+    )?)
+    .map_err(|_| "PackageProvenanceError: package lock metadata is not UTF-8".to_string())?;
+    let expected = lock_metadata(uv)?;
+    if actual != expected {
+        return Err(format!(
+            "PackageProvenanceError: package tool/interpreter/index metadata drifted; expected {:?}, found {:?}",
+            expected.trim(),
+            actual.trim()
+        ));
+    }
+    Ok(())
+}
+
+fn normalize_name(name: &str) -> String {
+    let mut normalized = String::new();
+    let mut separator = false;
+    for character in name.chars() {
+        if matches!(character, '-' | '_' | '.') {
+            if !separator {
+                normalized.push('-');
+            }
+            separator = true;
+        } else {
+            normalized.push(character.to_ascii_lowercase());
+            separator = false;
+        }
+    }
+    normalized
+}
+
+fn distribution_name(name: &str) -> Result<String, String> {
+    let valid = !name.is_empty()
+        && name.len() <= 100
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        && name.as_bytes()[0].is_ascii_alphanumeric()
+        && name.as_bytes()[name.len() - 1].is_ascii_alphanumeric();
+    if valid {
+        Ok(normalize_name(name))
+    } else {
+        Err(format!(
+            "PackageProvenanceError: invalid distribution name {name:?}"
+        ))
+    }
+}
+
+fn exact_pypi_spec(spec: &str) -> Result<(String, String), String> {
+    if spec.len() > 256 || spec.chars().any(char::is_whitespace) {
+        return Err(format!(
+            "PackageProvenanceError: invalid package spec {spec:?}"
+        ));
+    }
+    let Some((name, version)) = spec.split_once("==") else {
+        return Err(format!(
+            "PackageProvenanceError: {spec:?} must be an exact direct PyPI spec `name==version`"
+        ));
+    };
+    let normalized = distribution_name(name)?;
+    let valid_version = !version.is_empty()
+        && !version.contains("==")
+        && version.as_bytes()[0].is_ascii_alphanumeric()
+        && version
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '+' | '!'));
+    if !valid_version {
+        return Err(format!(
+            "PackageProvenanceError: {spec:?} is not a supported exact direct PyPI spec"
+        ));
+    }
+    Ok((normalized, format!("{name}=={version}")))
+}
+
+fn temp_path(label: &str) -> PathBuf {
+    let nonce = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    PathBuf::from(format!(".sema/.{label}-{}-{nonce}", std::process::id()))
+}
+
+fn current_manifest() -> Result<(Vec<String>, BTreeMap<String, String>), String> {
+    validate_existing_state()?;
+    let manifest = match read_file_limited(Path::new(".sema/packages.txt"), MAX_SPEC_BYTES) {
+        Ok(bytes) => String::from_utf8(bytes)
+            .map_err(|_| "PackageProvenanceError: package manifest is not UTF-8".to_string())?,
+        Err(_) if !Path::new(".sema/packages.txt").exists() => String::new(),
+        Err(error) => return Err(error),
+    };
+    let mut native = Vec::new();
+    let mut specs = BTreeMap::new();
+    for line in manifest.lines().filter(|line| !line.is_empty()) {
+        if line.starts_with("sema:") {
+            native.push(line.to_string());
+        } else {
+            let (name, spec) = exact_pypi_spec(line)?;
+            specs.insert(name, spec);
+        }
+    }
+    Ok((native, specs))
+}
+
+fn manifest_text(mut native: Vec<String>, specs: &BTreeMap<String, String>) -> String {
+    native.extend(specs.values().cloned());
+    native.sort();
+    native.join("\n") + "\n"
+}
+
+fn direct_specs(new_specs: &[String]) -> Result<(Vec<String>, String), String> {
+    if new_specs.len() > MAX_PYPI_SPECS
+        || new_specs.iter().map(String::len).sum::<usize>() > MAX_SPEC_BYTES
+    {
+        return Err("PackageProvenanceError: package request exceeds the spec bound".into());
+    }
+    let (native, mut specs) = current_manifest()?;
+    for spec in new_specs {
+        let (name, spec) = exact_pypi_spec(spec)?;
+        specs.insert(name, spec);
+    }
+    if specs.len() > MAX_PYPI_SPECS {
+        return Err("PackageProvenanceError: package manifest exceeds the spec bound".into());
+    }
+    let manifest = manifest_text(native, &specs);
+    Ok((specs.into_values().collect(), manifest))
+}
+
+fn validate_hash_lock(path: &Path, direct: &[String]) -> Result<(), String> {
+    let bytes = read_file_limited(path, MAX_LOCK_BYTES)?;
+    if bytes.is_empty() {
+        return Err(format!(
+            "PackageProvenanceError: lock must be 1..={MAX_LOCK_BYTES} bytes"
+        ));
+    }
+    let text = std::str::from_utf8(&bytes)
+        .map_err(|_| "PackageProvenanceError: lock is not UTF-8".to_string())?;
+    let mut record = String::new();
+    let mut names = BTreeSet::new();
+    let mut records = 0usize;
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if (record.is_empty() && line.starts_with("--"))
+            || line.contains("://")
+            || line.contains(" @ ")
+        {
+            return Err("PackageProvenanceError: lock contains a source or option override".into());
+        }
+        let continued = line.ends_with('\\');
+        if !record.is_empty() {
+            record.push(' ');
+        }
+        record.push_str(line.trim_end_matches('\\').trim_end());
+        if continued {
+            continue;
+        }
+        let fields = record.split_ascii_whitespace().collect::<Vec<_>>();
+        let (name, _) = exact_pypi_spec(fields.first().copied().unwrap_or_default())?;
+        if fields.len() < 2
+            || fields[1..].iter().any(|field| {
+                field.strip_prefix("--hash=sha256:").is_none_or(|hash| {
+                    hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit())
+                })
             })
-            .collect::<Vec<_>>()
-            .join("\n");
-        if !out.contains(&line) {
-            out.push_str(&format!("\n[python]\n{line}\n"));
+        {
+            return Err(format!(
+                "PackageProvenanceError: lock record for {name} lacks complete sha256 hashes"
+            ));
         }
+        if !names.insert(name) {
+            return Err("PackageProvenanceError: lock contains a duplicate distribution".into());
+        }
+        records += 1;
+        if records > MAX_LOCK_RECORDS {
+            return Err("PackageProvenanceError: lock exceeds the record bound".into());
+        }
+        record.clear();
+    }
+    if !record.is_empty() {
+        return Err("PackageProvenanceError: truncated lock continuation".into());
+    }
+    for spec in direct {
+        let (name, _) = exact_pypi_spec(spec)?;
+        if !names.contains(&name) {
+            return Err(format!(
+                "PackageProvenanceError: lock omits direct requirement {name}"
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn remove_path(path: &Path) {
+    if path.is_dir() {
+        let _ = std::fs::remove_dir_all(path);
     } else {
-        if !out.is_empty() && !out.ends_with('\n') {
-            out.push('\n');
-        }
-        out.push_str(&format!("[python]\n{line}\n"));
+        let _ = std::fs::remove_file(path);
     }
-    std::fs::write("sema.toml", out).map_err(|e| e.to_string())
 }
 
-fn manifest_add(pkgs: &[String]) {
-    let path = ".sema/packages.txt";
-    let mut set: Vec<String> = std::fs::read_to_string(path)
-        .unwrap_or_default()
-        .lines()
-        .map(|s| s.to_string())
-        .collect();
-    for p in pkgs {
-        if !set.iter().any(|x| x == p) {
-            set.push(p.clone());
+fn commit_package_state(stages: &[PathBuf], destinations: &[PathBuf]) -> Result<(), String> {
+    commit_optional_state(
+        &stages.iter().cloned().map(Some).collect::<Vec<_>>(),
+        destinations,
+    )
+}
+
+fn commit_optional_state(
+    stages: &[Option<PathBuf>],
+    destinations: &[PathBuf],
+) -> Result<(), String> {
+    if stages.len() != destinations.len() {
+        return Err("PackageProvenanceError: invalid package transaction shape".into());
+    }
+    let backups = destinations
+        .iter()
+        .enumerate()
+        .map(|(index, _)| temp_path(&format!("package-backup-{index}")))
+        .collect::<Vec<_>>();
+    for backup in &backups {
+        ensure_unused_temp(backup)?;
+    }
+    let mut set_aside = 0usize;
+    for (destination, backup) in destinations.iter().zip(&backups) {
+        if destination.exists() {
+            if let Err(error) = std::fs::rename(destination, backup) {
+                for index in (0..set_aside).rev() {
+                    if backups[index].exists() {
+                        let _ = std::fs::rename(&backups[index], &destinations[index]);
+                    }
+                }
+                return Err(format!(
+                    "PackageProvenanceError: cannot stage previous {}: {error}",
+                    destination.display()
+                ));
+            }
+        }
+        set_aside += 1;
+    }
+    for (index, (stage, destination)) in stages.iter().zip(destinations).enumerate() {
+        let Some(stage) = stage else {
+            continue;
+        };
+        if let Err(error) = std::fs::rename(stage, destination) {
+            for installed in destinations.iter().take(index) {
+                remove_path(installed);
+            }
+            for (backup, destination) in backups.iter().zip(destinations) {
+                if backup.exists() {
+                    let _ = std::fs::rename(backup, destination);
+                }
+            }
+            return Err(format!(
+                "PackageProvenanceError: commit {}: {error}",
+                destination.display()
+            ));
         }
     }
-    set.sort();
-    let _ = std::fs::write(path, set.join("\n") + "\n");
+    for backup in backups {
+        remove_path(&backup);
+    }
+    Ok(())
 }
 
-fn manifest_remove(pkgs: &[String]) {
-    let path = ".sema/packages.txt";
-    let set: Vec<String> = std::fs::read_to_string(path)
-        .unwrap_or_default()
-        .lines()
-        .filter(|l| !pkgs.iter().any(|p| p == l))
-        .map(|s| s.to_string())
-        .collect();
-    let _ = std::fs::write(path, set.join("\n") + "\n");
+fn install_locked_pypi(pkgs: &[String]) -> Result<PathBuf, String> {
+    let (direct, manifest) = direct_specs(pkgs)?;
+    install_locked_state(direct, manifest)
 }
 
-fn pip_install(py: &Path, pkgs: &[String]) -> bool {
-    let py_s = py.to_string_lossy().to_string();
-    if let Some(uv) = uv() {
-        let mut a = vec![
-            "pip".to_string(),
-            "install".to_string(),
-            "--python".to_string(),
-            py_s.clone(),
-        ];
-        a.extend(pkgs.iter().cloned());
-        Command::new(uv)
-            .args(&a)
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false)
+fn install_locked_state(direct: Vec<String>, manifest: String) -> Result<PathBuf, String> {
+    let uv = require_uv()?;
+    validate_locked_tool(&uv)?;
+    let existing_config = match read_file_limited(Path::new("sema.toml"), 1024 * 1024) {
+        Ok(bytes) => String::from_utf8(bytes)
+            .map_err(|_| "PackageProvenanceError: sema.toml is not UTF-8".to_string())?,
+        Err(_) if !Path::new("sema.toml").exists() => String::new(),
+        Err(error) => return Err(error),
+    };
+    let config = wired_config(&existing_config, &env_python())?;
+    create_private_dir_all(Path::new(".sema"))?;
+    let input = temp_path("packages-input");
+    let lock = temp_path("packages-lock");
+    let lock_meta = temp_path("packages-lock-meta");
+    let manifest_stage = temp_path("packages-manifest");
+    let config_stage = temp_path("sema-toml");
+    let venv_stage = temp_path("venv");
+    for path in [
+        &input,
+        &lock,
+        &lock_meta,
+        &manifest_stage,
+        &config_stage,
+        &venv_stage,
+    ] {
+        ensure_unused_temp(path)?;
+    }
+    let cleanup = || {
+        for path in [
+            &input,
+            &lock,
+            &lock_meta,
+            &manifest_stage,
+            &config_stage,
+            &venv_stage,
+        ] {
+            remove_path(path);
+        }
+    };
+    if let Err(error) = std::fs::write(&input, direct.join("\n") + "\n") {
+        cleanup();
+        return Err(format!(
+            "PackageProvenanceError: write resolver input: {error}"
+        ));
+    }
+    let compile = vec![
+        "--no-config".into(),
+        "pip".into(),
+        "compile".into(),
+        "--generate-hashes".into(),
+        "--only-binary".into(),
+        ":all:".into(),
+        "--python-version".into(),
+        PYTHON_VERSION.into(),
+        "--default-index".into(),
+        PYPI_INDEX.into(),
+        "--output-file".into(),
+        lock.to_string_lossy().into_owned(),
+        input.to_string_lossy().into_owned(),
+    ];
+    let resolve = if direct.is_empty() {
+        std::fs::write(&lock, "# sema empty hash lock\n")
+            .map_err(|error| format!("PackageProvenanceError: write empty lock: {error}"))
     } else {
-        Command::new(py)
-            .args(["-m", "pip", "install"])
-            .args(pkgs)
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false)
+        run_package_tool(&uv, &compile, UV_TIMEOUT).map(|_| ())
+    };
+    if let Err(error) = resolve.and_then(|_| validate_hash_lock(&lock, &direct)) {
+        cleanup();
+        return Err(error);
     }
+    let install_python = vec![
+        "--no-config".into(),
+        "python".into(),
+        "install".into(),
+        PYTHON_VERSION.into(),
+    ];
+    let create_venv = vec![
+        "--no-config".into(),
+        "venv".into(),
+        "--python".into(),
+        PYTHON_VERSION.into(),
+        venv_stage.to_string_lossy().into_owned(),
+    ];
+    if let Err(error) = run_package_tool(&uv, &install_python, UV_TIMEOUT)
+        .and_then(|_| run_package_tool(&uv, &create_venv, UV_TIMEOUT))
+    {
+        cleanup();
+        return Err(error);
+    }
+    let staged_python = python_in_env(&venv_stage);
+    let version = match run_package_tool(
+        &staged_python,
+        &["--version".into()],
+        Duration::from_secs(5),
+    ) {
+        Ok(version) => version,
+        Err(error) => {
+            cleanup();
+            return Err(error);
+        }
+    };
+    if version.trim() != format!("Python {PYTHON_VERSION}") {
+        cleanup();
+        return Err(format!(
+            "PackageProvenanceError: required CPython {PYTHON_VERSION}, got {:?}",
+            version.trim()
+        ));
+    }
+    let sync = vec![
+        "--no-config".into(),
+        "pip".into(),
+        "sync".into(),
+        "--python".into(),
+        staged_python.to_string_lossy().into_owned(),
+        "--require-hashes".into(),
+        "--only-binary".into(),
+        ":all:".into(),
+        "--default-index".into(),
+        PYPI_INDEX.into(),
+        lock.to_string_lossy().into_owned(),
+    ];
+    if let Err(error) = run_package_tool(&uv, &sync, UV_TIMEOUT) {
+        cleanup();
+        return Err(error);
+    }
+    let metadata_result = lock_metadata(&uv)
+        .and_then(|metadata| {
+            std::fs::write(&lock_meta, metadata).map_err(|error| error.to_string())
+        })
+        .and_then(|_| std::fs::write(&manifest_stage, manifest).map_err(|error| error.to_string()))
+        .and_then(|_| std::fs::write(&config_stage, config).map_err(|error| error.to_string()));
+    if let Err(error) = metadata_result {
+        cleanup();
+        return Err(format!(
+            "PackageProvenanceError: write package metadata: {error}"
+        ));
+    }
+    let stages = [venv_stage, lock, lock_meta, manifest_stage, config_stage];
+    let destinations = [
+        env_dir(),
+        PathBuf::from(".sema/packages.lock"),
+        PathBuf::from(".sema/packages.lock.meta"),
+        PathBuf::from(".sema/packages.txt"),
+        PathBuf::from("sema.toml"),
+    ];
+    let result = commit_package_state(&stages, &destinations);
+    for stage in &stages {
+        remove_path(stage);
+    }
+    remove_path(&input);
+    result?;
+    Ok(env_python())
 }
 
 /// Hard bounds on a native-package install (bounded execution, §W7): a package
@@ -220,31 +859,45 @@ struct CopyBudget {
     entries_left: u64,
 }
 
-/// Install a Sema-native package (a dir with `sema-pkg.toml` + `src/*.sema`) from
-/// a local path or a `git+<url>` source into `.sema/packages/<name>` (§5.46).
+/// Install a Sema-native package directory with `sema-pkg.toml` + `src/*.sema`.
+/// VCS sources stay rejected until commit and content verification are defined.
 fn add_sema_package(src: &str) -> Result<String, String> {
-    create_private_dir_all(Path::new(".sema/packages"))?;
-    // Materialize the source into a dir we can read the manifest from.
-    let clone = PathBuf::from(".sema/packages/.staging");
-    let staged: PathBuf = if let Some(url) = src.strip_prefix("git+") {
-        let _ = std::fs::remove_dir_all(&clone);
-        let ok = Command::new("git")
-            .args(["clone", "--depth", "1", url, &clone.to_string_lossy()])
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false);
-        if !ok {
-            return Err(format!("git clone {url} failed"));
-        }
-        clone.clone()
-    } else {
-        PathBuf::from(src)
-    };
-    let result = install_staged(&staged);
-    if staged == clone {
-        let _ = std::fs::remove_dir_all(&clone);
+    if src.starts_with("git+") {
+        return Err(
+            "PackageProvenanceError: git+ packages are disabled until immutable commit and content verification exist"
+                .into(),
+        );
     }
-    result
+    create_private_dir_all(Path::new(".sema/packages"))?;
+    let (name, stage) = stage_native_package(Path::new(src))?;
+    let (mut native, specs) = match current_manifest() {
+        Ok(manifest) => manifest,
+        Err(error) => {
+            remove_path(&stage);
+            return Err(error);
+        }
+    };
+    let entry = format!("sema:{name}");
+    if !native.contains(&entry) {
+        native.push(entry);
+    }
+    let manifest_stage = temp_path("native-manifest");
+    if let Err(error) = ensure_unused_temp(&manifest_stage) {
+        remove_path(&stage);
+        return Err(error);
+    }
+    if let Err(error) = std::fs::write(&manifest_stage, manifest_text(native, &specs)) {
+        remove_path(&stage);
+        return Err(format!("write native package manifest: {error}"));
+    }
+    let destinations = [
+        PathBuf::from(".sema/packages").join(&name),
+        PathBuf::from(".sema/packages.txt"),
+    ];
+    let result = commit_package_state(&[stage.clone(), manifest_stage.clone()], &destinations);
+    remove_path(&stage);
+    remove_path(&manifest_stage);
+    result.map(|_| name)
 }
 
 /// Validate and copy a materialized package source into `.sema/packages/<name>`.
@@ -252,7 +905,7 @@ fn add_sema_package(src: &str) -> Result<String, String> {
 /// destination, so a failed or oversized install never destroys a previously
 /// installed version (upgrade keeps working state; rollback is re-adding the
 /// old source).
-fn install_staged(staged: &Path) -> Result<String, String> {
+fn stage_native_package(staged: &Path) -> Result<(String, PathBuf), String> {
     let manifest = staged.join("sema-pkg.toml");
     let text = match std::fs::read_to_string(&manifest) {
         Ok(t) => t,
@@ -271,8 +924,8 @@ fn install_staged(staged: &Path) -> Result<String, String> {
     };
     let name = toml_value(&text, "name").ok_or("sema-pkg.toml missing name")?;
     validate_pkg_name(&name)?;
-    let stage = PathBuf::from(".sema/packages").join(format!(".stage-{name}"));
-    let _ = std::fs::remove_dir_all(&stage);
+    let stage = temp_path(&format!("native-{name}"));
+    ensure_unused_temp(&stage)?;
     let mut budget = CopyBudget {
         bytes_left: pkg_max_bytes(),
         entries_left: PKG_MAX_ENTRIES,
@@ -282,28 +935,7 @@ fn install_staged(staged: &Path) -> Result<String, String> {
         let _ = std::fs::remove_dir_all(&stage);
         return Err(e);
     }
-    // Swap with a same-directory backup rename so even a failed final rename
-    // cannot lose the previously installed version: dest → .old, stage → dest,
-    // drop .old; on failure the backup is renamed back.
-    let dest = PathBuf::from(".sema/packages").join(&name);
-    let backup = PathBuf::from(".sema/packages").join(format!(".old-{name}"));
-    let _ = std::fs::remove_dir_all(&backup);
-    let had_previous = dest.exists();
-    if had_previous {
-        if let Err(e) = std::fs::rename(&dest, &backup) {
-            let _ = std::fs::remove_dir_all(&stage);
-            return Err(format!("install {}: cannot set aside the previous version: {e}", dest.display()));
-        }
-    }
-    if let Err(e) = std::fs::rename(&stage, &dest) {
-        let _ = std::fs::remove_dir_all(&stage);
-        if had_previous {
-            let _ = std::fs::rename(&backup, &dest);
-        }
-        return Err(format!("install {}: {e}", dest.display()));
-    }
-    let _ = std::fs::remove_dir_all(&backup);
-    Ok(name)
+    Ok((name, stage))
 }
 
 /// Minimal `key = "value"` extractor for a flat TOML section.
@@ -388,30 +1020,50 @@ fn copy_dir_bounded(
     Ok(())
 }
 
-/// Is this add-source a Sema-native package (local dir with a manifest, or git+)?
+/// Is this add-source a local Sema-native package directory?
 fn is_sema_source(src: &str) -> bool {
-    src.starts_with("git+") || Path::new(src).join("sema-pkg.toml").exists()
+    Path::new(src).join("sema-pkg.toml").exists()
 }
 
 pub fn cmd_add(args: &[String]) -> ExitCode {
-    let sources: Vec<String> = args
-        .iter()
-        .filter(|a| !a.starts_with('-'))
-        .cloned()
-        .collect();
+    let sources = args.to_vec();
     if sources.is_empty() {
-        eprintln!("usage: sema add <pypi-package | path-to-sema-package | git+url>...");
+        eprintln!("usage: sema add <name==version | path-to-local-sema-package>...");
         return ExitCode::from(2);
+    }
+    for source in &sources {
+        let result = if source.starts_with("git+") {
+            Err("PackageProvenanceError: git+ packages are disabled until immutable commit and content verification exist".to_string())
+        } else if is_sema_source(source) {
+            Ok(())
+        } else {
+            exact_pypi_spec(source).map(|_| ())
+        };
+        if let Err(error) = result {
+            eprintln!("sema add: {error}");
+            return ExitCode::FAILURE;
+        }
     }
     // Route Sema-native packages (path/git) vs PyPI packages.
     let (sema_srcs, pkgs): (Vec<String>, Vec<String>) =
         sources.into_iter().partition(|s| is_sema_source(s));
+    if !sema_srcs.is_empty() && !pkgs.is_empty() {
+        eprintln!(
+            "sema add: PackageProvenanceError: local Sema and PyPI packages must be added in separate transactions"
+        );
+        return ExitCode::FAILURE;
+    }
+    if sema_srcs.len() > 1 {
+        eprintln!(
+            "sema add: PackageProvenanceError: add local Sema packages one transaction at a time"
+        );
+        return ExitCode::FAILURE;
+    }
     let mut added_any = false;
     for src in &sema_srcs {
         match add_sema_package(src) {
             Ok(name) => {
                 println!("[sema] added Sema package '{name}' → .sema/packages/{name}");
-                manifest_add(&[format!("sema:{name}")]);
                 added_any = true;
             }
             Err(e) => {
@@ -427,127 +1079,215 @@ pub fn cmd_add(args: &[String]) -> ExitCode {
             ExitCode::from(2)
         };
     }
-    let py = match ensure_env() {
-        Ok(p) => p,
+    match install_locked_pypi(&pkgs) {
+        Ok(_) => {}
         Err(e) => {
             eprintln!("sema add: {e}");
             return ExitCode::FAILURE;
         }
     };
     println!(
-        "[sema] installing: {} (via {})",
-        pkgs.join(", "),
-        if uv().is_some() { "uv" } else { "pip" }
+        "[sema] installing locked wheels: {} (via uv {UV_VERSION}, CPython {PYTHON_VERSION})",
+        pkgs.join(", ")
     );
-    if !pip_install(&py, &pkgs) {
-        eprintln!("sema add: install failed");
-        return ExitCode::FAILURE;
-    }
-    manifest_add(&pkgs);
-    if let Err(e) = wire_config(&py) {
-        eprintln!("sema add: wrote packages but failed to update sema.toml: {e}");
-    }
     println!(
-        "[sema] added {}. Use from Sema: `import python`; `x = python.import(\"{}\")`",
-        pkgs.join(", "),
-        pkgs[0]
+        "[sema] added {}. Import the distribution's declared Python module through `python.import(...)`",
+        pkgs.join(", ")
     );
     ExitCode::SUCCESS
 }
 
 pub fn cmd_remove(args: &[String]) -> ExitCode {
-    let pkgs: Vec<String> = args
-        .iter()
-        .filter(|a| !a.starts_with('-'))
-        .cloned()
-        .collect();
-    if pkgs.is_empty() {
+    if args.is_empty() {
         eprintln!("usage: sema remove <package>...");
         return ExitCode::from(2);
     }
-    // Route native Sema packages (an installed dir or a `sema:<name>` manifest
-    // entry) vs Python packages. Names are validated BEFORE any filesystem
-    // probe so `sema remove ../x` can never reach outside `.sema/packages/`.
-    let manifest = std::fs::read_to_string(".sema/packages.txt").unwrap_or_default();
-    let (native, py_pkgs): (Vec<String>, Vec<String>) = pkgs.into_iter().partition(|p| {
-        validate_pkg_name(p).is_ok()
-            && (Path::new(".sema/packages").join(p).is_dir()
-                || manifest.lines().any(|l| l == format!("sema:{p}")))
-    });
-    let mut failed = false;
-    for name in &native {
-        let dir = Path::new(".sema/packages").join(name);
-        if dir.is_dir() {
-            if let Err(e) = std::fs::remove_dir_all(&dir) {
-                eprintln!("sema remove: {}: {e}", dir.display());
-                failed = true;
-                continue;
-            }
-        }
-        manifest_remove(&[format!("sema:{name}")]);
-        println!("[sema] removed Sema package '{name}'");
-    }
-    if !py_pkgs.is_empty() {
-        let py = env_python();
-        if !py.exists() {
-            eprintln!(
-                "sema remove: {}: not installed (no .sema/venv and no .sema/packages entry)",
-                py_pkgs.join(", ")
-            );
+    let (native_manifest, mut specs) = match current_manifest() {
+        Ok(manifest) => manifest,
+        Err(error) => {
+            eprintln!("sema remove: {error}");
             return ExitCode::FAILURE;
         }
-        let ok = if let Some(uv) = uv() {
-            let mut a = vec![
-                "pip".to_string(),
-                "uninstall".to_string(),
-                "--python".to_string(),
-                py.to_string_lossy().to_string(),
-            ];
-            a.extend(py_pkgs.iter().cloned());
-            Command::new(uv)
-                .args(&a)
-                .status()
-                .map(|s| s.success())
-                .unwrap_or(false)
-        } else {
-            Command::new(&py)
-                .args(["-m", "pip", "uninstall", "-y"])
-                .args(&py_pkgs)
-                .status()
-                .map(|s| s.success())
-                .unwrap_or(false)
-        };
-        manifest_remove(&py_pkgs);
-        if ok {
-            println!("[sema] removed {}", py_pkgs.join(", "));
-        } else {
-            failed = true;
+    };
+    let native_names = native_manifest
+        .iter()
+        .filter_map(|entry| entry.strip_prefix("sema:"))
+        .collect::<BTreeSet<_>>();
+    let mut native = Vec::new();
+    let mut python = Vec::new();
+    for name in args {
+        if validate_pkg_name(name).is_ok() && native_names.contains(name.as_str()) {
+            native.push(name.clone());
+            continue;
         }
+        let normalized = match distribution_name(name) {
+            Ok(name) => name,
+            Err(error) => {
+                eprintln!("sema remove: {error}");
+                return ExitCode::FAILURE;
+            }
+        };
+        if !specs.contains_key(&normalized) {
+            eprintln!("sema remove: {name}: not installed");
+            return ExitCode::FAILURE;
+        }
+        python.push((name.clone(), normalized));
     }
-    if failed {
-        ExitCode::FAILURE
-    } else {
-        ExitCode::SUCCESS
+    if !native.is_empty() && !python.is_empty() {
+        eprintln!("sema remove: PackageProvenanceError: local Sema and PyPI packages must be removed in separate transactions");
+        return ExitCode::FAILURE;
     }
+    if native.len() > 1 {
+        eprintln!(
+            "sema remove: PackageProvenanceError: remove local Sema packages one transaction at a time"
+        );
+        return ExitCode::FAILURE;
+    }
+    for name in &native {
+        let dir = Path::new(".sema/packages").join(name);
+        let remaining = native_manifest
+            .iter()
+            .filter(|entry| *entry != &format!("sema:{name}"))
+            .cloned()
+            .collect();
+        let manifest_stage = temp_path("native-remove-manifest");
+        if let Err(error) = ensure_unused_temp(&manifest_stage) {
+            eprintln!("sema remove: {error}");
+            return ExitCode::FAILURE;
+        }
+        if let Err(error) = std::fs::write(&manifest_stage, manifest_text(remaining, &specs)) {
+            eprintln!("sema remove: write native package manifest: {error}");
+            return ExitCode::FAILURE;
+        }
+        let result = commit_optional_state(
+            &[None, Some(manifest_stage.clone())],
+            &[dir, PathBuf::from(".sema/packages.txt")],
+        );
+        remove_path(&manifest_stage);
+        if let Err(error) = result {
+            eprintln!("sema remove: {error}");
+            return ExitCode::FAILURE;
+        }
+        println!("[sema] removed Sema package '{name}'");
+    }
+    if !python.is_empty() {
+        for (_, name) in &python {
+            specs.remove(name);
+        }
+        let direct = specs.values().cloned().collect();
+        let manifest = manifest_text(native_manifest, &specs);
+        if let Err(error) = install_locked_state(direct, manifest) {
+            eprintln!("sema remove: {error}");
+            return ExitCode::FAILURE;
+        }
+        println!(
+            "[sema] removed {} and rebuilt the locked environment",
+            python
+                .into_iter()
+                .map(|(name, _)| name)
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+    }
+    ExitCode::SUCCESS
 }
 
-pub fn cmd_list(_args: &[String]) -> ExitCode {
-    let manifest = std::fs::read_to_string(".sema/packages.txt").unwrap_or_default();
-    let declared: Vec<&str> = manifest.lines().filter(|l| !l.trim().is_empty()).collect();
+pub fn cmd_list(args: &[String]) -> ExitCode {
+    if !args.is_empty() {
+        eprintln!("usage: sema list");
+        return ExitCode::from(2);
+    }
+    let (native, specs) = match current_manifest() {
+        Ok(manifest) => manifest,
+        Err(error) => {
+            eprintln!("sema list: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let direct = specs.values().cloned().collect::<Vec<_>>();
+    if !direct.is_empty() || Path::new(".sema/packages.lock").exists() {
+        let result = require_uv()
+            .and_then(|uv| validate_locked_tool(&uv))
+            .and_then(|_| validate_hash_lock(Path::new(".sema/packages.lock"), &direct));
+        if let Err(error) = result {
+            eprintln!("sema list: {error}");
+            return ExitCode::FAILURE;
+        }
+    }
+    let mut declared = native;
+    declared.extend(direct);
+    declared.sort();
     println!("[sema] declared packages ({}):", declared.len());
     for p in &declared {
         println!("  - {p}");
     }
-    let py = env_python();
-    if py.exists() {
-        println!("[sema] installed in .sema/venv:");
-        let _ = if let Some(uv) = uv() {
-            Command::new(uv)
-                .args(["pip", "list", "--python", &py.to_string_lossy()])
-                .status()
-        } else {
-            Command::new(&py).args(["-m", "pip", "list"]).status()
-        };
+    if Path::new(".sema/packages.lock").exists() {
+        println!("[sema] verified lock: .sema/packages.lock");
     }
     ExitCode::SUCCESS
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn root(label: &str) -> PathBuf {
+        let path = std::env::temp_dir().join(format!(
+            "sema-pkg-{label}-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&path).unwrap();
+        path
+    }
+
+    #[test]
+    fn interpreter_path_and_toml_strings_are_platform_safe() {
+        let path = python_in_env(Path::new("venv"));
+        if cfg!(windows) {
+            assert_eq!(path, PathBuf::from("venv/Scripts/python.exe"));
+        } else {
+            assert_eq!(path, PathBuf::from("venv/bin/python3"));
+        }
+        assert_eq!(
+            toml_basic_string("C:\\Users\\a\"b\npython.exe"),
+            "\"C:\\\\Users\\\\a\\\"b\\npython.exe\""
+        );
+    }
+
+    #[test]
+    fn failed_multi_artifact_commit_restores_every_previous_path() {
+        let root = root("rollback");
+        let old_dir = root.join("venv");
+        let old_manifest = root.join("packages.txt");
+        let old_file = root.join("sema.toml");
+        std::fs::create_dir_all(&old_dir).unwrap();
+        std::fs::write(old_dir.join("marker"), "old-env").unwrap();
+        std::fs::write(&old_manifest, "old-manifest").unwrap();
+        std::fs::write(&old_file, "old-config").unwrap();
+        let new_dir = root.join("new-venv");
+        let new_manifest = root.join("new-packages.txt");
+        std::fs::create_dir_all(&new_dir).unwrap();
+        std::fs::write(new_dir.join("marker"), "new-env").unwrap();
+        std::fs::write(&new_manifest, "new-manifest").unwrap();
+        let missing_config = root.join("missing-config-stage");
+        let result = commit_package_state(
+            &[new_dir, new_manifest, missing_config],
+            &[old_dir.clone(), old_manifest.clone(), old_file.clone()],
+        );
+        assert!(result.is_err());
+        assert_eq!(
+            std::fs::read_to_string(old_dir.join("marker")).unwrap(),
+            "old-env"
+        );
+        assert_eq!(
+            std::fs::read_to_string(old_manifest).unwrap(),
+            "old-manifest"
+        );
+        assert_eq!(std::fs::read_to_string(old_file).unwrap(), "old-config");
+        let _ = std::fs::remove_dir_all(root);
+    }
 }

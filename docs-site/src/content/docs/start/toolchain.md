@@ -11,7 +11,7 @@ invocation for each.
 Running `sema` with no arguments prints the command list:
 
 ```
-usage: sema <tokens|parse|check|run|infer|doc|assure|repl|dap|add|remove|list|lsp> <args>
+usage: sema <tokens|parse|check|run|circuit|debug|infer|doc|assure|repl|dap|add|remove|list|lsp> <args>
 ```
 
 Most commands take a **project directory** (the folder containing `src/`). `check`
@@ -23,6 +23,8 @@ also accepts individual files.
 |---|---|
 | `sema check <project>` | Static checks: parse, arity, struct fields, effect discipline, unrecognized-directive and policy-example warnings. Run after every edit. |
 | `sema run <project>` | Execute `main()`. `SEMA_STRICT=1` fails hard on degradations; `SEMA_VM=1` runs the bytecode VM. |
+| `sema circuit <run\|resume\|list\|show\|cancel>` | Durable runs: `run` executes like `sema run`; the rest manage recorded runs under `.sema/runs/`. |
+| `sema debug <serve\|run\|replay>` | Localhost token-protected run-inspector web UI; `replay` verifies determinism against a recorded run. |
 | `sema assure <project> [--grade bronze\|silver\|gold]` | The verification engine: runs `test` blocks, fuzzes `ensure` properties for counterexamples, and (at `gold`) mutation-tests. |
 | `sema doc <project> [--out DIR] [--html] [--skills]` | Reflected documentation from signatures + docstrings. |
 | `sema repl [project]` | Interactive console. |

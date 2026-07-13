@@ -53,6 +53,27 @@ fn run_err(root: &PathBuf) -> String {
     }
 }
 
+fn load_err(root: &PathBuf) -> String {
+    match sema_runtime::Session::load(root) {
+        Ok(session) => {
+            session.close().unwrap();
+            panic!("expected bridge load to fail")
+        }
+        Err(error) => error,
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn failed_run_journals(root: &PathBuf) -> String {
+    fs::read_dir(root.join(".sema/runs"))
+        .unwrap()
+        .flatten()
+        .filter_map(|entry| fs::read_to_string(entry.path().join("journal.jsonl")).ok())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[cfg(unix)]
 fn compile_dylib(source: &PathBuf, output: &PathBuf) -> bool {
     let mut command = Command::new("cc");
     command.arg("-O2").arg("-fPIC");
@@ -74,6 +95,7 @@ fn compile_dylib(source: &PathBuf, output: &PathBuf) -> bool {
         .unwrap_or(false)
 }
 
+#[cfg(unix)]
 fn file_sha256(path: &PathBuf) -> String {
     let mut hasher = Sha256::new();
     hasher.update(fs::read(path).unwrap());
@@ -98,6 +120,248 @@ def main() -> int !{ffi.call}:\n\
     let root = proj("py_inline", &[("src/main.sema", main)]);
     // 21*2+1 == 43 comes only from the real inline Python body.
     assert_eq!(run(&root), "43");
+}
+
+#[test]
+fn identically_named_bridges_remain_bound_to_their_modules() {
+    if !tool_present("python3", "--version") {
+        eprintln!("skipping duplicate bridge identity test: no python3");
+        return;
+    }
+    let left = "bridge python.isolated calc:\n    expose def value() -> int !{ffi.call}:\n        pass\n    begin python\n        def value():\n            return 10\n    end python\n";
+    let right = "bridge python.isolated calc:\n    expose def value() -> int !{ffi.call}:\n        pass\n    begin python\n        def value():\n            return 32\n    end python\n";
+    let main = "import left as left_module\nimport right as right_module\n\ndef main() -> int !{ffi.call}:\n    return left_module.calc.value() + right_module.calc.value()\n";
+    let root = proj(
+        "module_bridge_identity",
+        &[
+            ("src/main.sema", main),
+            ("src/left.sema", left),
+            ("src/right.sema", right),
+        ],
+    );
+    assert_eq!(run(&root), "42");
+}
+
+#[test]
+fn c_bridge_rejects_source_and_prebuilt_ambiguity_at_load() {
+    let extension = std::env::consts::DLL_EXTENSION;
+    for (name, source) in [
+        (
+            "from",
+            format!(
+                "bridge c.abi ambiguous from \"foreign/value.c\":\n    link \"foreign/value.{extension}\" sha256=\"{}\"\n    expose def value(n: f64) -> f64 !{{ffi.call}}:\n        symbol \"value\"\n\ndef main() -> f64 !{{ffi.call}}:\n    return ambiguous.value(1.0)\n",
+                "0".repeat(64)
+            ),
+        ),
+        (
+            "inline",
+            format!(
+                "bridge c.abi ambiguous:\n    link \"foreign/value.{extension}\" sha256=\"{}\"\n    expose def value(n: f64) -> f64 !{{ffi.call}}:\n        symbol \"value\"\n    begin c\n        double value(double n) {{ return n; }}\n    end c\n\ndef main() -> f64 !{{ffi.call}}:\n    return ambiguous.value(1.0)\n",
+                "0".repeat(64)
+            ),
+        ),
+    ] {
+        let root = proj(
+            &format!("c_ambiguous_{name}"),
+            &[("src/main.sema", &source), ("foreign/value.c", "")],
+        );
+        let error = run_err(&root);
+        assert!(
+            error.contains("cannot combine executable source with `link`"),
+            "{name}: {error}"
+        );
+    }
+}
+
+#[test]
+fn javascript_dependency_free_syntax_is_accepted_at_load() {
+    for (name, extension, source) in [
+        (
+            "member_named_import",
+            "mjs",
+            "const obj = { import() { return 1; } }; export function value() { return obj.import(); }",
+        ),
+        (
+            "object_key_named_import",
+            "mjs",
+            "export function value() { return ({ import: 1 }).import; }",
+        ),
+        (
+            "regex_literal",
+            "mjs",
+            "const keyword = /import/; const markers = /\\/\\*import\\*\\//; export function value() { return keyword.test('import') && markers.test('/*import*/') ? 1 : 0; }",
+        ),
+        (
+            "typescript_property_named_import",
+            "ts",
+            "interface Box { import: number } const box: Box = { import: 1 }; export function value(): number { return box.import; }",
+        ),
+        (
+            "local_export_list",
+            "mjs",
+            "function value() { return 1; } export { value };",
+        ),
+        (
+            "comments_strings_and_template_text",
+            "mjs",
+            "// import './comment.mjs'\n/* export { value } from './comment.mjs' */\nconst quoted = \"import('./string.mjs')\"; const templated = `export * from './template.mjs'`; export function value() { return quoted.length + templated.length; }",
+        ),
+    ] {
+        let foreign_path = format!("foreign/module.{extension}");
+        let main = format!(
+            "bridge js.component module from \"{foreign_path}\":\n    expose def value() -> int !{{ffi.call}}:\n        pass\n\ndef main() -> int !{{ffi.call}}:\n    return module.value()\n"
+        );
+        let root = proj(
+            &format!("js_dependency_free_{name}"),
+            &[("src/main.sema", &main), (&foreign_path, source)],
+        );
+        let session = sema_runtime::Session::load(&root)
+            .unwrap_or_else(|error| panic!("dependency-free syntax rejected ({name}): {error}"));
+        session.close().unwrap();
+    }
+}
+
+#[test]
+fn javascript_dependencies_are_rejected_before_worker_launch() {
+    for (name, extension, source) in [
+        (
+            "side_effect_import",
+            "mjs",
+            "import './external.mjs'; export function value() { return 1; }",
+        ),
+        (
+            "default_import",
+            "mjs",
+            "import dependency from './external.mjs'; export function value() { return dependency; }",
+        ),
+        (
+            "named_import",
+            "mjs",
+            "import { dependency as value } from './external.mjs'; export { value };",
+        ),
+        (
+            "dynamic_import",
+            "mjs",
+            "export function value() { return import('./external.mjs'); }",
+        ),
+        (
+            "comment_separated_dynamic_import",
+            "mjs",
+            "export function value() { return import /* dependency */ ('./external.mjs'); }",
+        ),
+        (
+            "dynamic_import_after_semicolon",
+            "mjs",
+            "const seed = 1; import('./external.mjs'); export function value() { return seed; }",
+        ),
+        (
+            "dynamic_import_at_block_start",
+            "mjs",
+            "export function value() { import('./external.mjs'); return 1; }",
+        ),
+        (
+            "star_reexport",
+            "mjs",
+            "export * from './external.mjs';",
+        ),
+        (
+            "named_reexport",
+            "mjs",
+            "export { value } from './external.mjs';",
+        ),
+        (
+            "comment_separated_reexport",
+            "mjs",
+            "export /* dependency */ { value } /* source */ from './external.mjs';",
+        ),
+        (
+            "typescript_import_type",
+            "ts",
+            "import type { Value } from './external.ts'; export function value(): number { return 1; }",
+        ),
+        (
+            "typescript_import_equals",
+            "ts",
+            "import dependency = require('./external.cjs'); export function value(): number { return dependency; }",
+        ),
+        (
+            "typescript_type_reexport",
+            "ts",
+            "export type { Value } from './external.ts';",
+        ),
+    ] {
+        let foreign_path = format!("foreign/module.{extension}");
+        let main = format!(
+            "bridge js.component module from \"{foreign_path}\":\n    expose def value() -> int !{{ffi.call}}:\n        pass\n\ndef main() -> int !{{ffi.call}}:\n    return module.value()\n"
+        );
+        let root = proj(
+            &format!("js_dependency_{name}"),
+            &[
+                ("src/main.sema", &main),
+                (&foreign_path, source),
+                (
+                    "sema.toml",
+                    "[node]\nbin = \"/sema-test/dependency-scanner-must-not-start-node\"\n",
+                ),
+            ],
+        );
+        let error = run_err(&root);
+        assert!(
+            error.contains("external module dependencies are disabled"),
+            "dependency reached worker startup ({name}): {error}"
+        );
+    }
+}
+
+#[test]
+fn c_file_reading_directive_bypasses_fail_during_load() {
+    let main = "bridge c.abi native from \"foreign/native.c\":\n    expose def value() -> f64 !{ffi.call}:\n        symbol \"value\"\n\ndef main() -> f64 !{ffi.call}:\n    return native.value()\n";
+    for (name, source) in [
+        (
+            "string_comment_marker",
+            "const char *marker = \"/*\";\n#include \"/tmp/external.h\"\ndouble value(void) { return 1.0; }\n",
+        ),
+        (
+            "character_comment_marker",
+            "const int marker = '/*';\n#include \"../external.h\"\ndouble value(void) { return 1.0; }\n",
+        ),
+        (
+            "embed",
+            "#embed \"/tmp/external.bin\"\ndouble value(void) { return 1.0; }\n",
+        ),
+    ] {
+        let root = proj(
+            &format!("c_directive_bypass_{name}"),
+            &[("src/main.sema", main), ("foreign/native.c", source)],
+        );
+        let error = load_err(&root);
+        assert!(
+            error.contains("BridgePathError")
+                || error.contains("forbidden")
+                || error.contains("not supported")
+                || error.contains("project-relative path"),
+            "{name}: {error}"
+        );
+    }
+
+    let source = "const char *marker = \"/* harmless */\";\ndouble value(void) { return marker[0] == '/' ? 1.0 : 0.0; }\n";
+    let root = proj(
+        "c_comment_marker_string",
+        &[("src/main.sema", main), ("foreign/native.c", source)],
+    );
+    let session = sema_runtime::Session::load(&root).unwrap();
+    session.close().unwrap();
+}
+
+#[test]
+fn inline_typescript_uses_the_admitted_erasable_dialect() {
+    if !tool_present("node", "--version") {
+        eprintln!("skipping inline TypeScript bridge: no node");
+        return;
+    }
+    let main = "bridge js.component typed:\n    expose def increment(value: int) -> int !{ffi.call}:\n        pass\n    begin ts\n        export function increment(value: number): number { return value + 1; }\n    end ts\n\ndef main() -> int !{ffi.call}:\n    return typed.increment(41)\n";
+    let root = proj("inline_typescript", &[("src/main.sema", main)]);
+    assert_eq!(run(&root), "42");
 }
 
 #[test]
@@ -156,6 +420,60 @@ def main() -> str !{ffi.call}:\n\
         &[("src/main.sema", main), ("foreign/text.py", py)],
     );
     assert_eq!(run(&root), "HI!!");
+}
+
+#[test]
+fn file_bridge_executes_the_load_time_snapshot_after_source_replacement() {
+    if !tool_present("python3", "--version") {
+        eprintln!("skipping bridge snapshot replacement: no python3");
+        return;
+    }
+    let main = "bridge python.inline source from \"foreign/source.py\":\n\
+\x20   expose def current() -> str !{ffi.call}:\n\
+\x20       pass\n\n\
+def invoke(_input: str) -> str !{ffi.call}:\n\
+\x20   return source.current()\n";
+    let root = proj(
+        "py_snapshot_replacement",
+        &[
+            ("src/main.sema", main),
+            ("foreign/source.py", "def current():\n    return 'before'\n"),
+        ],
+    );
+    let mut session = sema_runtime::Session::load(&root).unwrap();
+    fs::write(
+        root.join("foreign/source.py"),
+        "def current():\n    return 'after'\n",
+    )
+    .unwrap();
+    assert_eq!(
+        session.call_str("main", "invoke", "ignored").unwrap(),
+        "before"
+    );
+    session.close().unwrap();
+}
+
+#[test]
+fn invalid_bridge_arguments_fail_before_python_module_execution() {
+    if !tool_present("python3", "--version") {
+        eprintln!("skipping pre-dispatch Python validation: no python3");
+        return;
+    }
+    let main = "bridge python.isolated guarded from \"foreign/guarded.py\":\n    expose def consume(value: any) -> int !{ffi.call}:\n        pass\n\ndef payload() -> int:\n    return 0\n\ndef main() -> int !{ffi.call}:\n    return guarded.consume(payload)\n";
+    let python = "from pathlib import Path\nPath('foreign-worker-started').write_text('started')\ndef consume(_value):\n    return 1\n";
+    let root = proj(
+        "python_pre_dispatch_validation",
+        &[("src/main.sema", main), ("foreign/guarded.py", python)],
+    );
+    let error = run_err(&root);
+    assert!(
+        error.contains("function") || error.contains("serial"),
+        "unexpected validation error: {error}"
+    );
+    assert!(
+        !root.join("foreign-worker-started").exists(),
+        "Python module top-level executed before argument validation"
+    );
 }
 
 #[test]
@@ -488,6 +806,7 @@ fn javascript_bridge_fails_loudly_for_over_limit_returns() {
     }
 }
 
+#[cfg(target_os = "macos")]
 #[test]
 fn c_abi_bridge_runs_real() {
     if !tool_present("cc", "--version") {
@@ -506,6 +825,34 @@ def main() -> f64 !{ffi.call}:\n\
     assert_eq!(run(&root), "42.0");
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn c_abi_session_executes_the_load_time_local_header_snapshot() {
+    if !tool_present("cc", "--version") {
+        eprintln!("skipping immutable C header snapshot: no cc");
+        return;
+    }
+    let c = "#include \"value.h\"\ndouble value(double input) { return input + OFFSET; }\n";
+    let main = "bridge c.abi native from \"foreign/value.c\":\n    expose def value(input: f64) -> f64 !{ffi.call}:\n        symbol \"value\"\n\ndef invoke(_input: str) -> str !{ffi.call}:\n    return str(native.value(42.0))\n";
+    let root = proj(
+        "c_header_snapshot",
+        &[
+            ("src/main.sema", main),
+            ("foreign/value.c", c),
+            ("foreign/value.h", "#define OFFSET 0.25\n"),
+        ],
+    );
+    std::env::set_var("SEMA_STRICT", "1");
+    let mut session = sema_runtime::Session::load(&root).unwrap();
+    fs::write(root.join("foreign/value.h"), "#define OFFSET 100.0\n").unwrap();
+    assert_eq!(
+        session.call_str("main", "invoke", "ignored").unwrap(),
+        "42.25"
+    );
+    session.close().unwrap();
+}
+
+#[cfg(target_os = "macos")]
 #[test]
 fn c_abi_reuses_library_only_in_memory() {
     if !tool_present("cc", "--version") {
@@ -530,6 +877,7 @@ def main() -> f64 !{ffi.call}:\n\
     assert!(!root.join(".sema/native").exists());
 }
 
+#[cfg(target_os = "macos")]
 #[test]
 fn c_abi_vector_f32_return_runs_exact_trampoline() {
     if !tool_present("cc", "--version") {
@@ -549,6 +897,7 @@ def main() -> f32 !{ffi.call}:\n\
     assert_eq!(run(&root), "6.5");
 }
 
+#[cfg(target_os = "macos")]
 #[test]
 fn c_abi_vector_f64_return_runs_exact_trampoline() {
     if !tool_present("cc", "--version") {
@@ -568,6 +917,7 @@ def main() -> f64 !{ffi.call}:\n\
     assert_eq!(run(&root), "10.0");
 }
 
+#[cfg(target_os = "macos")]
 #[test]
 fn c_abi_embedding_uses_rank_one_tensor_representation() {
     if !tool_present("cc", "--version") {
@@ -587,6 +937,7 @@ def main() -> f32 !{ffi.call, model.embed}:\n\
     assert_eq!(run(&root), "16.0");
 }
 
+#[cfg(target_os = "macos")]
 #[test]
 fn c_abi_i64_never_round_trips_through_f64() {
     if !tool_present("cc", "--version") {
@@ -623,8 +974,10 @@ def main() -> i64 !{ffi.call}:\n\
         &[("src/main.sema", main), ("foreign/integer.c", c)],
     );
     let error = run_err(&root);
+    assert!(error.contains("TypeError"), "{error}");
     assert!(
-        error.contains("outside the signed 64-bit ABI range"),
+        error.contains("argument 'value' for identity_i64()")
+            && error.contains("outside the i64 range"),
         "{error}"
     );
 }
@@ -636,7 +989,13 @@ fn c_abi_rejects_mixed_signature_before_loading() {
 \x20       symbol \"invalid\"\n\n\
 def main() -> f64 !{ffi.call}:\n\
 \x20   return mixed.invalid([1.0], 2.0)\n";
-    let root = proj("c_mixed_rejected", &[("src/main.sema", main)]);
+    let root = proj(
+        "c_mixed_rejected",
+        &[
+            ("src/main.sema", main),
+            ("foreign/missing.c", "int unused;\n"),
+        ],
+    );
     assert!(run_err(&root).contains("mixed vector, f64, and i64 parameters are forbidden"));
 }
 
@@ -647,14 +1006,21 @@ fn c_abi_rejects_typed_maps_before_loading_or_stringifying() {
 \x20       symbol \"invalid\"\n\n\
 def main() -> i64 !{ffi.call}:\n\
 \x20   return typed.invalid({1: \"value\"})\n";
-    let root = proj("c_typed_map_rejected", &[("src/main.sema", main)]);
+    let root = proj(
+        "c_typed_map_rejected",
+        &[
+            ("src/main.sema", main),
+            ("foreign/missing.c", "int unused;\n"),
+        ],
+    );
     let error = run_err(&root);
     assert!(
-        error.contains("CAbiError") && error.contains("unsupported C ABI parameter type"),
+        error.contains("BridgeArgumentError") && error.contains("unsupported C ABI parameter type"),
         "{error}"
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn c_abi_signed_prebuilt_loads_from_verified_private_bytes() {
     if !tool_present("cc", "--version") {
@@ -686,6 +1052,48 @@ fn c_abi_signed_prebuilt_loads_from_verified_private_bytes() {
     assert_eq!(run(&root), "42.25");
 }
 
+#[cfg(unix)]
+#[test]
+fn c_abi_prebuilt_session_executes_the_load_time_snapshot() {
+    if !tool_present("cc", "--version") {
+        eprintln!("skipping immutable prebuilt snapshot test: no cc");
+        return;
+    }
+    let extension = std::env::consts::DLL_EXTENSION;
+    let source_rel = "foreign/session.c";
+    let library_rel = format!("foreign/session.{extension}");
+    let root = proj(
+        "c_prebuilt_session_snapshot",
+        &[
+            ("src/main.sema", "def placeholder() -> int:\n    return 0\n"),
+            (
+                source_rel,
+                "double verified(double value) { return value + 0.25; }\n",
+            ),
+        ],
+    );
+    let source = root.join(source_rel);
+    let library = root.join(&library_rel);
+    assert!(compile_dylib(&source, &library));
+    fs::remove_file(source).unwrap();
+    let digest = file_sha256(&library);
+    fs::write(
+        root.join("src/main.sema"),
+        format!(
+            "bridge c.abi prebuilt:\n    link \"{library_rel}\" sha256=\"{digest}\"\n    expose def verified(value: f64) -> f64 !{{ffi.call}}:\n        symbol \"verified\"\n\ndef invoke(_input: str) -> str !{{ffi.call}}:\n    return str(prebuilt.verified(42.0))\n"
+        ),
+    )
+    .unwrap();
+    std::env::set_var("SEMA_STRICT", "1");
+    let mut session = sema_runtime::Session::load(&root).unwrap();
+    fs::write(&library, b"replaced after load").unwrap();
+    assert_eq!(
+        session.call_str("main", "invoke", "ignored").unwrap(),
+        "42.25"
+    );
+    session.close().unwrap();
+}
+
 #[test]
 fn c_abi_unsigned_prebuilt_is_rejected_before_dlopen() {
     let extension = std::env::consts::DLL_EXTENSION;
@@ -700,10 +1108,83 @@ fn c_abi_unsigned_prebuilt_is_rejected_before_dlopen() {
     assert!(run_err(&root).contains("prebuilt C libraries require an explicit sha256"));
 }
 
+#[cfg(all(unix, not(target_os = "macos")))]
+#[test]
+fn c_abi_source_fails_closed_on_unqualified_unix_platforms() {
+    let source_main = "bridge c.abi native from \"foreign/value.c\":\n    expose def value(input: f64) -> f64 !{ffi.call}:\n        symbol \"value\"\n\ndef main() -> f64 !{ffi.call}:\n    return native.value(42.0)\n";
+    let source_root = proj(
+        "c_unqualified_source",
+        &[
+            ("src/main.sema", source_main),
+            (
+                "foreign/value.c",
+                "double value(double input) { return input; }\n",
+            ),
+        ],
+    );
+    let source_error = run_err(&source_root);
+    assert!(
+        source_error.contains("C source compilation is only qualified on macOS"),
+        "{source_error}"
+    );
+    let source_journal = failed_run_journals(&source_root);
+    assert!(!source_journal.contains("\"kind\":\"bridge.c.discover\""));
+    assert!(!source_journal.contains("\"kind\":\"bridge.compile\""));
+    assert!(!source_journal.contains("\"kind\":\"extern.call\""));
+}
+
+#[cfg(windows)]
+#[test]
+fn c_abi_source_and_prebuilt_fail_closed_on_windows() {
+    let source_main = "bridge c.abi native from \"foreign/value.c\":\n    expose def value(input: f64) -> f64 !{ffi.call}:\n        symbol \"value\"\n\ndef main() -> f64 !{ffi.call}:\n    return native.value(42.0)\n";
+    let source_root = proj(
+        "c_windows_source",
+        &[
+            ("src/main.sema", source_main),
+            (
+                "foreign/value.c",
+                "double value(double input) { return input; }\n",
+            ),
+        ],
+    );
+    let source_error = run_err(&source_root);
+    assert!(source_error.contains("C ABI execution is disabled on Windows"));
+    let source_journal = failed_run_journals(&source_root);
+    assert!(!source_journal.contains("\"kind\":\"bridge.c.discover\""));
+    assert!(!source_journal.contains("\"kind\":\"extern.call\""));
+
+    let bytes = b"not-a-loadable-library";
+    let mut hasher = Sha256::new();
+    hasher.update(bytes);
+    let digest = format!("{:x}", hasher.finalize());
+    let extension = std::env::consts::DLL_EXTENSION;
+    let library_rel = format!("foreign/prebuilt.{extension}");
+    let prebuilt_main = format!(
+        "bridge c.abi prebuilt:\n    link \"{library_rel}\" sha256=\"{digest}\"\n    expose def value(input: f64) -> f64 !{{ffi.call}}:\n        symbol \"value\"\n\ndef main() -> f64 !{{ffi.call}}:\n    return prebuilt.value(42.0)\n"
+    );
+    let prebuilt_root = proj(
+        "c_windows_prebuilt",
+        &[
+            ("src/main.sema", &prebuilt_main),
+            (&library_rel, std::str::from_utf8(bytes).unwrap()),
+        ],
+    );
+    let prebuilt_error = run_err(&prebuilt_root);
+    assert!(
+        prebuilt_error.contains("C ABI execution is disabled on Windows"),
+        "{prebuilt_error}"
+    );
+    assert!(!prebuilt_error.contains("dlopen"), "{prebuilt_error}");
+    let prebuilt_journal = failed_run_journals(&prebuilt_root);
+    assert!(!prebuilt_journal.contains("\"kind\":\"extern.call\""));
+    assert!(!prebuilt_journal.contains("\"kind\":\"bridge.call\""));
+}
+
 #[cfg(unix)]
+#[cfg(target_os = "macos")]
 #[test]
 fn c_abi_does_not_trust_legacy_native_cache_path() {
-    use std::os::unix::fs::symlink;
+    use std::os::unix::fs::{symlink, DirBuilderExt};
 
     if !tool_present("cc", "--version") {
         eprintln!("skipping c_abi_does_not_trust_legacy_native_cache_path: no cc");
@@ -721,7 +1202,10 @@ def main() -> f64 !{ffi.call}:\n\
     );
     let outside = root.with_extension("native-cache-trap");
     let _ = fs::remove_dir_all(&outside);
-    fs::create_dir_all(root.join(".sema")).unwrap();
+    fs::DirBuilder::new()
+        .mode(0o700)
+        .create(root.join(".sema"))
+        .unwrap();
     fs::create_dir_all(&outside).unwrap();
     fs::write(outside.join("corrupt.dylib"), b"not a library").unwrap();
     symlink(&outside, root.join(".sema/native")).unwrap();

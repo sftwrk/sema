@@ -85,7 +85,11 @@ fn accepted_solutions_journal_verified_certificates() {
             );
         }
     }
-    assert_eq!(certificates.len(), 3, "one certificate per accepted solution");
+    assert_eq!(
+        certificates.len(),
+        3,
+        "one certificate per accepted solution"
+    );
     for line in &certificates {
         assert!(line.contains("\"verified\":\"true\""), "{line}");
         assert!(line.contains("\"replayable\":\"true\""), "{line}");

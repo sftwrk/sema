@@ -5,3 +5,6 @@ version = "0.1.0"
 
 [assurance]
 default = "silver"
+
+[engine]
+deterministic = true

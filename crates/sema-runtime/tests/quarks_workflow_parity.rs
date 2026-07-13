@@ -76,7 +76,10 @@ fn oracle_lines() -> Option<Vec<String>> {
                  for machines without the checkout; that is a wave failure, not a pass)",
                 path.display()
             );
-            eprintln!("SKIP-WITH-CAUSE (explicit override): {what} missing at {}", path.display());
+            eprintln!(
+                "SKIP-WITH-CAUSE (explicit override): {what} missing at {}",
+                path.display()
+            );
             return None;
         }
     }
@@ -109,7 +112,11 @@ fn oracle_lines() -> Option<Vec<String>> {
         .lines()
         .map(str::to_string)
         .collect();
-    assert_eq!(lines.len(), SCENARIOS.len(), "one canonical line per scenario");
+    assert_eq!(
+        lines.len(),
+        SCENARIOS.len(),
+        "one canonical line per scenario"
+    );
     Some(lines)
 }
 
@@ -135,7 +142,12 @@ fn count(haystack: &str, needle: &str) -> usize {
 }
 
 fn circuit_journal(root: &Path, run_id: &str) -> String {
-    fs::read_to_string(root.join(".sema/runs").join(run_id).join("journal/0000.jsonl")).unwrap()
+    fs::read_to_string(
+        root.join(".sema/runs")
+            .join(run_id)
+            .join("journal/0000.jsonl"),
+    )
+    .unwrap()
 }
 
 #[test]
@@ -143,7 +155,11 @@ fn default_profile_matches_the_executed_pinned_upstream_engine() {
     let Some(oracle) = oracle_lines() else { return };
     let root = project(SOURCE);
     let lines = sema_suite_lines(&root);
-    assert_eq!(lines.len(), 7, "five upstream-parity lines plus two strict lines");
+    assert_eq!(
+        lines.len(),
+        7,
+        "five upstream-parity lines plus two strict lines"
+    );
     for (index, scenario) in SCENARIOS.iter().enumerate() {
         assert_eq!(scenario_field(&lines[index]), *scenario);
         assert_eq!(
@@ -160,9 +176,21 @@ fn snapshot_restart_rehydrates_without_duplicating_committed_phases() {
     assert_eq!(scenario_field(snapshot), "snapshot_restart_rehydrate");
     // The upstream engine recorded a checkpoint after EVERY passed phase, and the
     // restarted service rehydrated segment 2 from the segment-1 tail checkpoint.
-    assert_eq!(count(snapshot, "\"segment\":1"), 7, "exactly the first seven executions belong to segment 1");
-    assert_eq!(count(snapshot, "\"segment\":2"), 9, "eight segment-2 executions plus the rehydration record");
-    assert_eq!(count(snapshot, "@"), 15 + 1, "one checkpoint per passed phase plus the rehydration pointer");
+    assert_eq!(
+        count(snapshot, "\"segment\":1"),
+        7,
+        "exactly the first seven executions belong to segment 1"
+    );
+    assert_eq!(
+        count(snapshot, "\"segment\":2"),
+        9,
+        "eight segment-2 executions plus the rehydration record"
+    );
+    assert_eq!(
+        count(snapshot, "@"),
+        15 + 1,
+        "one checkpoint per passed phase plus the rehydration pointer"
+    );
     assert!(snapshot.contains(
         "\"rehydrations\":[{\"checkpoint\":\"7@derive_math_methodology\",\"segment\":2}]"
     ));
@@ -192,21 +220,33 @@ fn strict_profile_fails_closed_where_upstream_settles_best_effort() {
     let lines = sema_suite_lines(&root);
     // Default profile on the SAME fixtures: upstream best-effort settle COMPLETES.
     let exhausted = &lines[3];
-    assert!(exhausted.contains("\"settle\":{\"kind\":\"best_effort\",\"reason\":\"budget_exhausted\"}"));
+    assert!(
+        exhausted.contains("\"settle\":{\"kind\":\"best_effort\",\"reason\":\"budget_exhausted\"}")
+    );
     assert!(exhausted.contains("\"status\":\"completed\""));
     assert_eq!(count(exhausted, "\"phase\":\"packaging_release\""), 1);
     let untargeted = &lines[4];
-    assert!(untargeted.contains("\"settle\":{\"kind\":\"best_effort\",\"reason\":\"no_usable_target\"}"));
+    assert!(untargeted
+        .contains("\"settle\":{\"kind\":\"best_effort\",\"reason\":\"no_usable_target\"}"));
     assert!(untargeted.contains("\"status\":\"completed\""));
 
     // Strict profile: the same two conditions are typed terminal failures; the
     // review is never committed and packaging never runs.
     let strict_exhausted = &lines[5];
     assert_eq!(scenario_field(strict_exhausted), "strict_budget_exhausted");
-    assert!(strict_exhausted.contains("\"settle\":{\"kind\":\"fail_closed\",\"reason\":\"budget_exhausted\"}"));
+    assert!(strict_exhausted
+        .contains("\"settle\":{\"kind\":\"fail_closed\",\"reason\":\"budget_exhausted\"}"));
     assert!(strict_exhausted.contains("\"status\":\"failed\""));
-    assert_eq!(count(strict_exhausted, "\"phase\":\"review_feedback\""), 2, "review executed twice");
-    assert_eq!(count(strict_exhausted, "\"phase\":\"packaging_release\""), 0, "packaging never runs");
+    assert_eq!(
+        count(strict_exhausted, "\"phase\":\"review_feedback\""),
+        2,
+        "review executed twice"
+    );
+    assert_eq!(
+        count(strict_exhausted, "\"phase\":\"packaging_release\""),
+        0,
+        "packaging never runs"
+    );
     assert!(
         strict_exhausted.contains("\"revision\"],\"executions\":"),
         "the committed set must END at revision — review_feedback is never committed"
@@ -214,10 +254,14 @@ fn strict_profile_fails_closed_where_upstream_settles_best_effort() {
 
     let strict_untargeted = &lines[6];
     assert_eq!(scenario_field(strict_untargeted), "strict_no_target");
-    assert!(strict_untargeted.contains("\"settle\":{\"kind\":\"fail_closed\",\"reason\":\"no_usable_target\"}"));
+    assert!(strict_untargeted
+        .contains("\"settle\":{\"kind\":\"fail_closed\",\"reason\":\"no_usable_target\"}"));
     assert!(strict_untargeted.contains("\"status\":\"failed\""));
     assert_eq!(count(strict_untargeted, "\"phase\":\"review_feedback\""), 1);
-    assert_eq!(count(strict_untargeted, "\"phase\":\"packaging_release\""), 0);
+    assert_eq!(
+        count(strict_untargeted, "\"phase\":\"packaging_release\""),
+        0
+    );
 }
 
 #[test]
@@ -226,9 +270,15 @@ fn durable_resume_replays_the_whole_suite_from_memos_without_reexecution() {
     let first = sema_runtime::run_project(&root).unwrap();
     let baseline = first.main_result.display();
 
-    let run_id = sema_runtime::list_circuit_runs(&root).unwrap().pop().unwrap();
+    let run_id = sema_runtime::list_circuit_runs(&root)
+        .unwrap()
+        .pop()
+        .unwrap();
     let journal = circuit_journal(&root, &run_id);
-    assert_eq!(count(&journal, "\"kind\":\"work.started\""), TOTAL_AGENT_CALLS);
+    assert_eq!(
+        count(&journal, "\"kind\":\"work.started\""),
+        TOTAL_AGENT_CALLS
+    );
     assert_eq!(count(&journal, "\"kind\":\"work.memo_hit\""), 0);
 
     // Process-restart analog: resuming the durable circuit run replays every
@@ -242,5 +292,8 @@ fn durable_resume_replays_the_whole_suite_from_memos_without_reexecution() {
         TOTAL_AGENT_CALLS,
         "resume must not re-execute any committed phase"
     );
-    assert_eq!(count(&journal, "\"kind\":\"work.memo_hit\""), TOTAL_AGENT_CALLS);
+    assert_eq!(
+        count(&journal, "\"kind\":\"work.memo_hit\""),
+        TOTAL_AGENT_CALLS
+    );
 }

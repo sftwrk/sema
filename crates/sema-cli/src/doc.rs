@@ -10,7 +10,7 @@
 //!   --skills  emit each module's doc with skill frontmatter, so docs load as
 //!             model context via `skills.load` (§5.39) — code that documents
 //!             itself to both humans and models.
-//!   --html    also render a self-contained HTML page (KaTeX + marked).
+//!   --html    also render bounded self-contained HTML with inert inline CSS.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -418,6 +418,18 @@ fn render_native_pages() -> Vec<(String, String, String)> {
             "Scientific stdlib namespace — bring it in with `import math` (LANGUAGE §5.32).",
         ),
         (
+            NativeModule::Lean,
+            "native-lean",
+            "lean (native adapter)",
+            "Bounded Lean 4.10.0 kernel adapter — bring it in with `import lean`; calls require `proc.run` (LANGUAGE D109).",
+        ),
+        (
+            NativeModule::Latex,
+            "native-latex",
+            "latex (native)",
+            "Bounded console LaTeX math rendering via the pinned txm 0.1.4 layout engine — bring it in with `import latex`; both members are pure.",
+        ),
+        (
             NativeModule::Builtin,
             "native-builtins",
             "native builtins",
@@ -471,9 +483,13 @@ fn render_native_page(
                 KeywordPolicy::Only(allowed) => {
                     out.push_str(&format!("- keywords: `{}`\n", allowed.join("`, `")));
                 }
+                KeywordPolicy::Any => out.push_str("- keywords: any unique names\n"),
             }
             if !signature.effects.is_empty() {
-                out.push_str(&format!("- effects: `{}`\n", signature.effects.join("`, `")));
+                out.push_str(&format!(
+                    "- effects: `{}`\n",
+                    signature.effects.join("`, `")
+                ));
             }
             out.push_str(&format!("- example: `{}`\n\n", signature.example));
         }
@@ -481,27 +497,259 @@ fn render_native_page(
     out
 }
 
-/// A self-contained HTML page: renders the Markdown with marked + KaTeX (the
-/// "nice page" — admonitions, code blocks, and LaTeX).
+const MAX_HTML_MARKDOWN_BYTES: usize = 1024 * 1024;
+const MAX_HTML_BODY_BYTES: usize = 6 * 1024 * 1024;
+
+fn bounded_prefix(value: &str, maximum: usize) -> &str {
+    let mut end = value.len().min(maximum);
+    while !value.is_char_boundary(end) {
+        end -= 1;
+    }
+    &value[..end]
+}
+
+fn remote_url_start(value: &str) -> Option<usize> {
+    let bytes = value.as_bytes();
+    (0..bytes.len()).find(|start| {
+        bytes
+            .get(*start..*start + 7)
+            .is_some_and(|slice| slice.eq_ignore_ascii_case(b"http://"))
+            || bytes
+                .get(*start..*start + 8)
+                .is_some_and(|slice| slice.eq_ignore_ascii_case(b"https://"))
+    })
+}
+
+fn redact_remote_urls(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    let mut rest = value;
+    while let Some(start) = remote_url_start(rest) {
+        out.push_str(&rest[..start]);
+        let mut end = rest.len();
+        for (offset, character) in rest[start..].char_indices() {
+            if offset > 0
+                && (character.is_whitespace() || matches!(character, ')' | ']' | '>' | '"' | '\''))
+            {
+                end = start + offset;
+                break;
+            }
+        }
+        out.push_str("[remote URL omitted]");
+        rest = &rest[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
+fn escape_html(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#39;")
+}
+
+fn render_inline(value: &str) -> String {
+    let value = redact_remote_urls(value);
+    let mut out = String::with_capacity(value.len());
+    let mut rest = value.as_str();
+    while let Some(start) = rest.find(['`', '$']) {
+        out.push_str(&escape_html(&rest[..start]));
+        let delimiter = rest.as_bytes()[start] as char;
+        let tail = &rest[start + 1..];
+        if let Some(end) = tail.find(delimiter) {
+            let content = escape_html(&tail[..end]);
+            if delimiter == '`' {
+                out.push_str(&format!("<code>{content}</code>"));
+            } else {
+                out.push_str(&format!(
+                    "<span class=\"math\" role=\"math\">{content}</span>"
+                ));
+            }
+            rest = &tail[end + 1..];
+        } else {
+            out.push_str(if delimiter == '`' { "&#96;" } else { "$" });
+            rest = tail;
+        }
+    }
+    out.push_str(&escape_html(rest));
+    out
+}
+
+fn table_cells(line: &str) -> Vec<&str> {
+    line.trim()
+        .trim_matches('|')
+        .split('|')
+        .map(str::trim)
+        .collect()
+}
+
+fn is_table_separator(line: &str) -> bool {
+    let cells = table_cells(line);
+    !cells.is_empty()
+        && cells.iter().all(|cell| {
+            let cell = cell.trim_matches(':');
+            cell.len() >= 3 && cell.bytes().all(|byte| byte == b'-')
+        })
+}
+
+fn render_table(lines: &[&str]) -> String {
+    let mut out = String::from("<table><thead><tr>");
+    for cell in table_cells(lines[0]) {
+        out.push_str(&format!("<th>{}</th>", render_inline(cell)));
+    }
+    out.push_str("</tr></thead><tbody>");
+    for line in &lines[2..] {
+        out.push_str("<tr>");
+        for cell in table_cells(line) {
+            out.push_str(&format!("<td>{}</td>", render_inline(cell)));
+        }
+        out.push_str("</tr>");
+    }
+    out.push_str("</tbody></table>");
+    out
+}
+
+fn push_html(out: &mut String, fragment: &str) -> bool {
+    if out.len() + fragment.len() > MAX_HTML_BODY_BYTES - 256 {
+        return false;
+    }
+    out.push_str(fragment);
+    true
+}
+
+fn render_markdown(md: &str) -> String {
+    let truncated_input = md.len() > MAX_HTML_MARKDOWN_BYTES;
+    let md = bounded_prefix(md, MAX_HTML_MARKDOWN_BYTES);
+    let lines = md.lines().collect::<Vec<_>>();
+    let mut out = String::new();
+    let (mut index, mut in_code, mut in_list, mut truncated) = (0, false, false, false);
+    while index < lines.len() {
+        let line = lines[index];
+        if line.trim_start().starts_with("```") {
+            let fragment = if in_code {
+                in_code = false;
+                "</code></pre>".to_string()
+            } else {
+                in_code = true;
+                let language = line
+                    .trim_start()
+                    .trim_start_matches("```")
+                    .chars()
+                    .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+                    .take(32)
+                    .collect::<String>();
+                format!("<pre><code class=\"language-{language}\">")
+            };
+            truncated = !push_html(&mut out, &fragment);
+            index += 1;
+            if truncated {
+                break;
+            }
+            continue;
+        }
+        if in_code {
+            truncated = !push_html(
+                &mut out,
+                &format!("{}\n", escape_html(&redact_remote_urls(line))),
+            );
+            index += 1;
+            if truncated {
+                break;
+            }
+            continue;
+        }
+        if index + 1 < lines.len() && line.contains('|') && is_table_separator(lines[index + 1]) {
+            if in_list {
+                out.push_str("</ul>");
+                in_list = false;
+            }
+            let mut end = index + 2;
+            while end < lines.len() && !lines[end].trim().is_empty() && lines[end].contains('|') {
+                end += 1;
+            }
+            truncated = !push_html(&mut out, &render_table(&lines[index..end]));
+            index = end;
+            if truncated {
+                break;
+            }
+            continue;
+        }
+        let list_item = line.strip_prefix("- ").or_else(|| line.strip_prefix("* "));
+        if let Some(item) = list_item {
+            if !in_list {
+                in_list = true;
+                out.push_str("<ul>");
+            }
+            truncated = !push_html(&mut out, &format!("<li>{}</li>", render_inline(item)));
+        } else {
+            if in_list {
+                out.push_str("</ul>");
+                in_list = false;
+            }
+            let hashes = line.bytes().take_while(|byte| *byte == b'#').count();
+            let fragment =
+                if hashes > 0 && hashes <= 6 && line.as_bytes().get(hashes) == Some(&b' ') {
+                    format!(
+                        "<h{hashes}>{}</h{hashes}>",
+                        render_inline(&line[hashes + 1..])
+                    )
+                } else if let Some(quote) = line.strip_prefix("> ") {
+                    format!("<blockquote>{}</blockquote>", render_inline(quote))
+                } else if line.trim().is_empty() {
+                    String::new()
+                } else {
+                    format!("<p>{}</p>", render_inline(line))
+                };
+            truncated = !push_html(&mut out, &fragment);
+        }
+        index += 1;
+        if truncated {
+            break;
+        }
+    }
+    if in_code {
+        out.push_str("</code></pre>");
+    }
+    if in_list {
+        out.push_str("</ul>");
+    }
+    if truncated || truncated_input {
+        out.push_str("<p class=\"truncated\">Documentation truncated at the deterministic rendering limit.</p>");
+    }
+    out
+}
+
+/// A bounded, self-contained HTML page with no executable or remote content.
 fn render_html(title: &str, md: &str) -> String {
-    let escaped = md
-        .replace('\\', "\\\\")
-        .replace('`', "\\`")
-        .replace("${", "\\${");
+    let title = escape_html(&redact_remote_urls(bounded_prefix(title, 1024)));
+    let body = render_markdown(md);
     format!(
-        r#"<!doctype html><html><head><meta charset="utf-8"><title>{title}</title>
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16/dist/katex.min.css">
-<script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/katex@0.16/dist/katex.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/katex@0.16/dist/contrib/auto-render.min.js"></script>
-<style>body{{max-width:56rem;margin:2rem auto;font:16px/1.6 system-ui;padding:0 1rem}}
-code{{background:#f4f4f5;padding:.1em .3em;border-radius:4px}}
-pre code{{display:block;padding:1rem;overflow:auto}}
-table{{border-collapse:collapse}}td,th{{border:1px solid #ddd;padding:.3em .6em}}
-blockquote{{border-left:4px solid #6b7cff;margin:0;padding:.5em 1em;background:#f6f7ff}}</style>
-</head><body><div id="c"></div>
-<script>const md=`{escaped}`;document.getElementById('c').innerHTML=marked.parse(md);
-renderMathInElement(document.body,{{delimiters:[{{left:'$$',right:'$$',display:true}},{{left:'$',right:'$',display:false}}]}});</script>
-</body></html>"#
+        r#"<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src 'none'; font-src 'none'; connect-src 'none'; form-action 'none'; base-uri 'none'"><meta name="referrer" content="no-referrer"><title>{title}</title>
+<style id="sema-doc-style">:root{{color-scheme:light dark}}body{{max-width:56rem;margin:2rem auto;padding:0 1rem;font:16px/1.6 system-ui,sans-serif}}code,.math{{font-family:ui-monospace,monospace}}code{{background:#8882;padding:.1em .3em;border-radius:4px}}pre{{overflow:auto}}pre code{{display:block;padding:1rem}}table{{border-collapse:collapse}}td,th{{border:1px solid #8888;padding:.3em .6em;text-align:left}}blockquote{{border-left:4px solid #6b7cff;margin:0;padding:.5em 1em;background:#6b7cff12}}.math{{white-space:pre-wrap}}.truncated{{font-weight:700}}</style>
+</head><body><main class="sema-doc">{body}</main></body></html>"#
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn self_contained_html_is_deterministic_bounded_and_inert() {
+        let markdown = format!(
+            "# hostile\n<img src=\"https://example.invalid/x\">\n```text\nhttp://example.invalid/code\n```\n{}",
+            "&\n".repeat(MAX_HTML_MARKDOWN_BYTES)
+        );
+        let html = render_html("https://example.invalid/title", &markdown);
+        assert_eq!(
+            html,
+            render_html("https://example.invalid/title", &markdown)
+        );
+        assert!(html.len() <= MAX_HTML_BODY_BYTES + 2048, "{}", html.len());
+        assert!(html.contains("Documentation truncated"));
+        assert!(!html.contains("http://") && !html.contains("https://"));
+        assert!(!html.contains("<script") && html.contains("&lt;img"));
+    }
 }

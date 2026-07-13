@@ -49,7 +49,7 @@ def _free_port() -> int:
 class SemaModule:
     """A handle to a Sema project, using the fastest available transport.
 
-    Prefers the **in-process** native extension (`import sema`, INTEROP.md §4.1) —
+    Prefers the **in-process** native extension (`import sema_lang_native`, INTEROP.md §4.1) —
     no subprocess, no socket. Falls back transparently to the **serve-mode**
     subprocess bridge if the native extension isn't installed. Either way the
     surface (`.query`, `.search`) is identical, so callers never change.
@@ -61,7 +61,7 @@ class SemaModule:
         self._proc = None
         if prefer == "native":
             try:
-                import sema as _sema_native  # the PyO3 extension
+                import sema_lang_native as _sema_native  # the PyO3 extension
                 self._native = _sema_native.SemaProject(self.project)
                 self.transport = "in-process"
                 return

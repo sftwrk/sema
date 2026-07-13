@@ -1,100 +1,260 @@
 {
-  "baseline_lane_run_ids": {
-    "dap_attached": "f1b68cd0-a266-4c9c-90bc-c08e3e0f66a3",
-    "debug_web_serving": "e255493f-89ba-4a6c-804d-c2e2953a06c1",
-    "event_dense_audit": null,
-    "event_dense_standard": null,
-    "kernel_dominant_audit": "90a1478c-5ddd-47c5-8871-6ae3e07a2952",
-    "model_seam_audit": "5d531405-7841-4507-b467-7de1e5f1ef3c",
-    "replay_verification": "d6ea6780-b796-498c-8246-7b828d6376ef"
+  "schema": "sema.runtime-tracing-budgets/v2",
+  "recorded_at_utc": "2026-07-11T09:21:54Z",
+  "note": "Immutable migration of the v1 numeric ceilings onto exact post-repair v2 evidence. Candidate measurements never create or loosen these rules.",
+  "migration": {
+    "policy": "preserve-numeric-maxima-without-claiming-v1-v2-baseline-comparability",
+    "source_schema": "sema.runtime-tracing-budgets/v1",
+    "source_sha256": "e7c5ce7414c94673e926603a16ed3020d96093ef019e54d6bc9675a8adce2f53"
   },
-  "note": "Baseline recorded from this run (headroom x1.25 +1pp, tightened by ratchet in future waves). These budgets grade FUTURE runs; they were not used to grade the run that recorded them.",
-  "recorded_at_utc": "2026-07-10T21:16:25Z",
+  "sample_protocol": {
+    "pairs": 60,
+    "warmup_pairs": 3,
+    "p95": "nearest-rank",
+    "outliers": "retain-all",
+    "ordering": "arms flip every pair",
+    "retries": "no early stop or sample padding; a rerun is a new retained suite"
+  },
+  "required_rules": [
+    "dap_attached:median_overhead_pct",
+    "dap_attached:p95_overhead_pct",
+    "debug_web_serving:median_overhead_pct",
+    "debug_web_serving:p95_overhead_pct",
+    "event_dense_audit:median_overhead_pct",
+    "event_dense_audit:p95_overhead_pct",
+    "event_dense_standard:median_overhead_pct",
+    "event_dense_standard:p95_overhead_pct",
+    "kernel_dominant_audit:median_overhead_pct",
+    "kernel_dominant_audit:p95_overhead_pct",
+    "model_seam_audit:median_overhead_pct",
+    "model_seam_audit:p95_overhead_pct",
+    "replay_verification:median_overhead_pct",
+    "replay_verification:p95_overhead_pct"
+  ],
   "rules": [
     {
-      "baseline_measured": -0.5252097094877839,
       "lane": "dap_attached",
+      "metric": "median_overhead_pct",
+      "comparison": "lte",
       "max": 1.0,
-      "metric": "median_overhead_pct"
+      "legacy_baseline_measured": -0.5252097094877839,
+      "metric_protocol": "arm-summary-quantile-ratio/v1",
+      "protocol_config_sha256": "6f57a07b2773c81b622ba968bd52eb79efedd3b6b86436040d4420a32ad6933c",
+      "workload_files": {
+        "benchmarks/runtime-tracing/workloads/dap/sema.toml": "39b7dac2daa12a1d7a86df251f5ee08e9c872acf7a70682bc2b025eb2e8d4064",
+        "benchmarks/runtime-tracing/workloads/dap/src/main.sema": "e24c77831269d3f7f8ef85fc40b2ee046f9721f317a7e16ab1651bbb15aa33e3"
+      },
+      "workload_fingerprint_sha256": "41e4c33712b7a6ee2e04ef1c66bae50be9b41702fb14ee310495afd1cb9533a1",
+      "samples": 60,
+      "warmups": 3
     },
     {
-      "baseline_measured": 0.5584412338929923,
       "lane": "dap_attached",
+      "metric": "p95_overhead_pct",
+      "comparison": "lte",
       "max": 1.7,
-      "metric": "p95_overhead_pct"
+      "legacy_baseline_measured": 0.5584412338929923,
+      "metric_protocol": "arm-summary-quantile-ratio/v1",
+      "protocol_config_sha256": "6f57a07b2773c81b622ba968bd52eb79efedd3b6b86436040d4420a32ad6933c",
+      "workload_files": {
+        "benchmarks/runtime-tracing/workloads/dap/sema.toml": "39b7dac2daa12a1d7a86df251f5ee08e9c872acf7a70682bc2b025eb2e8d4064",
+        "benchmarks/runtime-tracing/workloads/dap/src/main.sema": "e24c77831269d3f7f8ef85fc40b2ee046f9721f317a7e16ab1651bbb15aa33e3"
+      },
+      "workload_fingerprint_sha256": "41e4c33712b7a6ee2e04ef1c66bae50be9b41702fb14ee310495afd1cb9533a1",
+      "samples": 60,
+      "warmups": 3
     },
     {
-      "baseline_measured": 4.127252046892904,
       "lane": "debug_web_serving",
+      "metric": "median_overhead_pct",
+      "comparison": "lte",
       "max": 6.2,
-      "metric": "median_overhead_pct"
+      "legacy_baseline_measured": 4.127252046892904,
+      "metric_protocol": "arm-summary-quantile-ratio/v1",
+      "protocol_config_sha256": "18351c0cb0e1e17dd39b1db7282195b7caefd51f5b2e9f5042500ceb31020aa3",
+      "workload_files": {
+        "benchmarks/runtime-tracing/workload/sema.toml": "b81ce4e0578aaab09187c3f8799db0bea060b2523ea884e2e6d378d165ad3eb4",
+        "benchmarks/runtime-tracing/workload/src/main.sema": "3c91312ade083287f3c853a1a08a9001358a4096d522ae5b4f798fa8d1f54da6"
+      },
+      "workload_fingerprint_sha256": "25852a0ade464532b1b2ac19f143616ba9157788ea7cb2d88a7e152fecdae744",
+      "samples": 60,
+      "warmups": 3
     },
     {
-      "baseline_measured": 0.5820137864873454,
       "lane": "debug_web_serving",
+      "metric": "p95_overhead_pct",
+      "comparison": "lte",
       "max": 1.8,
-      "metric": "p95_overhead_pct"
+      "legacy_baseline_measured": 0.5820137864873454,
+      "metric_protocol": "arm-summary-quantile-ratio/v1",
+      "protocol_config_sha256": "18351c0cb0e1e17dd39b1db7282195b7caefd51f5b2e9f5042500ceb31020aa3",
+      "workload_files": {
+        "benchmarks/runtime-tracing/workload/sema.toml": "b81ce4e0578aaab09187c3f8799db0bea060b2523ea884e2e6d378d165ad3eb4",
+        "benchmarks/runtime-tracing/workload/src/main.sema": "3c91312ade083287f3c853a1a08a9001358a4096d522ae5b4f798fa8d1f54da6"
+      },
+      "workload_fingerprint_sha256": "25852a0ade464532b1b2ac19f143616ba9157788ea7cb2d88a7e152fecdae744",
+      "samples": 60,
+      "warmups": 3
     },
     {
-      "baseline_measured": 76.89410077955034,
       "lane": "event_dense_audit",
+      "metric": "median_overhead_pct",
+      "comparison": "lte",
       "max": 97.2,
-      "metric": "median_overhead_pct"
+      "legacy_baseline_measured": 76.89410077955034,
+      "metric_protocol": "arm-summary-quantile-ratio/v1",
+      "protocol_config_sha256": "6cba5099cdc4bee2530fa8e8490b2cf8d00f0e6acbf2c7d20c3cc5867a8503e4",
+      "workload_files": {
+        "benchmarks/runtime-tracing/workload/sema.toml": "b81ce4e0578aaab09187c3f8799db0bea060b2523ea884e2e6d378d165ad3eb4",
+        "benchmarks/runtime-tracing/workload/src/main.sema": "3c91312ade083287f3c853a1a08a9001358a4096d522ae5b4f798fa8d1f54da6"
+      },
+      "workload_fingerprint_sha256": "25852a0ade464532b1b2ac19f143616ba9157788ea7cb2d88a7e152fecdae744",
+      "samples": 60,
+      "warmups": 3
     },
     {
-      "baseline_measured": 81.03657814113932,
       "lane": "event_dense_audit",
+      "metric": "p95_overhead_pct",
+      "comparison": "lte",
       "max": 102.3,
-      "metric": "p95_overhead_pct"
+      "legacy_baseline_measured": 81.03657814113932,
+      "metric_protocol": "arm-summary-quantile-ratio/v1",
+      "protocol_config_sha256": "6cba5099cdc4bee2530fa8e8490b2cf8d00f0e6acbf2c7d20c3cc5867a8503e4",
+      "workload_files": {
+        "benchmarks/runtime-tracing/workload/sema.toml": "b81ce4e0578aaab09187c3f8799db0bea060b2523ea884e2e6d378d165ad3eb4",
+        "benchmarks/runtime-tracing/workload/src/main.sema": "3c91312ade083287f3c853a1a08a9001358a4096d522ae5b4f798fa8d1f54da6"
+      },
+      "workload_fingerprint_sha256": "25852a0ade464532b1b2ac19f143616ba9157788ea7cb2d88a7e152fecdae744",
+      "samples": 60,
+      "warmups": 3
     },
     {
-      "baseline_measured": 83.16379691064397,
       "lane": "event_dense_standard",
+      "metric": "median_overhead_pct",
+      "comparison": "lte",
       "max": 105.0,
-      "metric": "median_overhead_pct"
+      "legacy_baseline_measured": 83.16379691064397,
+      "metric_protocol": "arm-summary-quantile-ratio/v1",
+      "protocol_config_sha256": "c1699012aa2d88a1d8f8ab8ad67e25daf5a0c53875bb448fba2ad49bb144640e",
+      "workload_files": {
+        "benchmarks/runtime-tracing/workload/sema.toml": "b81ce4e0578aaab09187c3f8799db0bea060b2523ea884e2e6d378d165ad3eb4",
+        "benchmarks/runtime-tracing/workload/src/main.sema": "3c91312ade083287f3c853a1a08a9001358a4096d522ae5b4f798fa8d1f54da6"
+      },
+      "workload_fingerprint_sha256": "25852a0ade464532b1b2ac19f143616ba9157788ea7cb2d88a7e152fecdae744",
+      "samples": 60,
+      "warmups": 3
     },
     {
-      "baseline_measured": 72.48023383670616,
       "lane": "event_dense_standard",
+      "metric": "p95_overhead_pct",
+      "comparison": "lte",
       "max": 91.7,
-      "metric": "p95_overhead_pct"
+      "legacy_baseline_measured": 72.48023383670616,
+      "metric_protocol": "arm-summary-quantile-ratio/v1",
+      "protocol_config_sha256": "c1699012aa2d88a1d8f8ab8ad67e25daf5a0c53875bb448fba2ad49bb144640e",
+      "workload_files": {
+        "benchmarks/runtime-tracing/workload/sema.toml": "b81ce4e0578aaab09187c3f8799db0bea060b2523ea884e2e6d378d165ad3eb4",
+        "benchmarks/runtime-tracing/workload/src/main.sema": "3c91312ade083287f3c853a1a08a9001358a4096d522ae5b4f798fa8d1f54da6"
+      },
+      "workload_fingerprint_sha256": "25852a0ade464532b1b2ac19f143616ba9157788ea7cb2d88a7e152fecdae744",
+      "samples": 60,
+      "warmups": 3
     },
     {
-      "baseline_measured": 1.4884292901889973,
       "lane": "kernel_dominant_audit",
+      "metric": "median_overhead_pct",
+      "comparison": "lte",
       "max": 2.9,
-      "metric": "median_overhead_pct"
+      "legacy_baseline_measured": 1.4884292901889973,
+      "metric_protocol": "interleaved-paired-ratio-quantiles/v1",
+      "protocol_config_sha256": "26cd0b33b676c05888f438f8f543bf00b1a3d72fb28f034ed675559360504a6e",
+      "workload_files": {
+        "benchmarks/runtime-tracing/workloads/kernel/sema.toml": "02297a31fcbdeec33108e02b912ab3294626ce31af8db194bc69dd9b35f514e5",
+        "benchmarks/runtime-tracing/workloads/kernel/src/main.sema": "64e7429e1ef5560e95c55d0338893032898cd82809a5d698855b25c91d2e7722"
+      },
+      "workload_fingerprint_sha256": "ba9193d7a0a6029ff1dd1adc37c341ae476a40ccd5b9bb7ba47aa1557e394236",
+      "samples": 60,
+      "warmups": 3
     },
     {
-      "baseline_measured": 6.62433442942032,
       "lane": "kernel_dominant_audit",
+      "metric": "p95_overhead_pct",
+      "comparison": "lte",
       "max": 9.3,
-      "metric": "p95_overhead_pct"
+      "legacy_baseline_measured": 6.62433442942032,
+      "metric_protocol": "interleaved-paired-ratio-quantiles/v1",
+      "protocol_config_sha256": "26cd0b33b676c05888f438f8f543bf00b1a3d72fb28f034ed675559360504a6e",
+      "workload_files": {
+        "benchmarks/runtime-tracing/workloads/kernel/sema.toml": "02297a31fcbdeec33108e02b912ab3294626ce31af8db194bc69dd9b35f514e5",
+        "benchmarks/runtime-tracing/workloads/kernel/src/main.sema": "64e7429e1ef5560e95c55d0338893032898cd82809a5d698855b25c91d2e7722"
+      },
+      "workload_fingerprint_sha256": "ba9193d7a0a6029ff1dd1adc37c341ae476a40ccd5b9bb7ba47aa1557e394236",
+      "samples": 60,
+      "warmups": 3
     },
     {
-      "baseline_measured": 7.1349133227478045,
       "lane": "model_seam_audit",
+      "metric": "median_overhead_pct",
+      "comparison": "lte",
       "max": 10.0,
-      "metric": "median_overhead_pct"
+      "legacy_baseline_measured": 7.1349133227478045,
+      "metric_protocol": "interleaved-paired-ratio-quantiles/v1",
+      "protocol_config_sha256": "20de180d5904fdc71c818977499cad8a246a6e450add4d439774c3a9fc31e7f2",
+      "workload_files": {
+        "benchmarks/runtime-tracing/workloads/model-seam/sema.toml": "ef010a1b59b91b5128be61527bc938d4698f25379dafcea0a86f1798b81c9c22",
+        "benchmarks/runtime-tracing/workloads/model-seam/src/main.sema": "88e7533fcd5b0ddfdcb508f56866295a6394532b96a4d0efad2e64c3e7b9568b"
+      },
+      "workload_fingerprint_sha256": "b1deb5ec8f4ed1fb9c223051a8f4ce01764a3eda53dff82cee093437d3cbe669",
+      "samples": 60,
+      "warmups": 3
     },
     {
-      "baseline_measured": 9.81069301737858,
       "lane": "model_seam_audit",
+      "metric": "p95_overhead_pct",
+      "comparison": "lte",
       "max": 13.3,
-      "metric": "p95_overhead_pct"
+      "legacy_baseline_measured": 9.81069301737858,
+      "metric_protocol": "interleaved-paired-ratio-quantiles/v1",
+      "protocol_config_sha256": "20de180d5904fdc71c818977499cad8a246a6e450add4d439774c3a9fc31e7f2",
+      "workload_files": {
+        "benchmarks/runtime-tracing/workloads/model-seam/sema.toml": "ef010a1b59b91b5128be61527bc938d4698f25379dafcea0a86f1798b81c9c22",
+        "benchmarks/runtime-tracing/workloads/model-seam/src/main.sema": "88e7533fcd5b0ddfdcb508f56866295a6394532b96a4d0efad2e64c3e7b9568b"
+      },
+      "workload_fingerprint_sha256": "b1deb5ec8f4ed1fb9c223051a8f4ce01764a3eda53dff82cee093437d3cbe669",
+      "samples": 60,
+      "warmups": 3
     },
     {
-      "baseline_measured": 91.02123023904973,
       "lane": "replay_verification",
+      "metric": "median_overhead_pct",
+      "comparison": "lte",
       "max": 114.8,
-      "metric": "median_overhead_pct"
+      "legacy_baseline_measured": 91.02123023904973,
+      "metric_protocol": "arm-summary-quantile-ratio/v1",
+      "protocol_config_sha256": "fc808c4c83f97671f3b4aba49d2e23d7a3cc829cfdb4016581e0a8fe0c6f2e80",
+      "workload_files": {
+        "benchmarks/runtime-tracing/workloads/dap/sema.toml": "39b7dac2daa12a1d7a86df251f5ee08e9c872acf7a70682bc2b025eb2e8d4064",
+        "benchmarks/runtime-tracing/workloads/dap/src/main.sema": "e24c77831269d3f7f8ef85fc40b2ee046f9721f317a7e16ab1651bbb15aa33e3"
+      },
+      "workload_fingerprint_sha256": "41e4c33712b7a6ee2e04ef1c66bae50be9b41702fb14ee310495afd1cb9533a1",
+      "samples": 60,
+      "warmups": 3
     },
     {
-      "baseline_measured": 65.65039028683834,
       "lane": "replay_verification",
+      "metric": "p95_overhead_pct",
+      "comparison": "lte",
       "max": 83.1,
-      "metric": "p95_overhead_pct"
+      "legacy_baseline_measured": 65.65039028683834,
+      "metric_protocol": "arm-summary-quantile-ratio/v1",
+      "protocol_config_sha256": "fc808c4c83f97671f3b4aba49d2e23d7a3cc829cfdb4016581e0a8fe0c6f2e80",
+      "workload_files": {
+        "benchmarks/runtime-tracing/workloads/dap/sema.toml": "39b7dac2daa12a1d7a86df251f5ee08e9c872acf7a70682bc2b025eb2e8d4064",
+        "benchmarks/runtime-tracing/workloads/dap/src/main.sema": "e24c77831269d3f7f8ef85fc40b2ee046f9721f317a7e16ab1651bbb15aa33e3"
+      },
+      "workload_fingerprint_sha256": "41e4c33712b7a6ee2e04ef1c66bae50be9b41702fb14ee310495afd1cb9533a1",
+      "samples": 60,
+      "warmups": 3
     }
-  ],
-  "schema": "sema.runtime-tracing-budgets/v1"
+  ]
 }

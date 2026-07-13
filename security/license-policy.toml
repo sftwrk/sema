@@ -1,0 +1,9 @@
+# Technical distribution policy only; this is not legal advice or clearance.
+status = "technical-policy"
+workspace = "proprietary LicenseRef-Proprietary"
+rust_rule = "Every Rust third-party SPDX token must satisfy deny.toml's reviewed permissive allowlist."
+python_rule = "Every registry package occurrence in every reviewed uv.lock must exactly match non-rust-licenses.tsv by lock, identity, source, scope, directness, markers, artifact-set digest, SPDX expression, evidence digest, owner, deadline, and notice."
+npm_rule = "Every external package path in every reviewed package-lock.json must exactly match non-rust-licenses.tsv by path, identity, resolved source/integrity digest, scope, directness, license, evidence digest, owner, deadline, and notice."
+blocked = "unknown, missing, unlicensed, and unreviewed license identifiers"
+scope_note = "Python model dependencies and npm dependencies are locked optional/runtime-oracle or build/tooling graphs and are not bundled into Sema wheels; current MPL/LGPL declarations and sentencepiece's missing wheel license metadata remain deterministic release blockers pending legal review."
+clearance = "Automated technical evidence only, not legal advice or legal clearance."

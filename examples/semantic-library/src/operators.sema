@@ -14,6 +14,7 @@ simulate operator +(book: Book, paper: Paper) -> Book !{model.invoke, model.embe
     require compatible_audience(book, paper)
     ensure result.title == book.title
     ensure len(result.chapters) >= len(book.chapters)
+    ensure paper.claims[0].citation in result.bibliography
     check semantics(
         "every substantive claim from paper is present in result with appropriate citation",
         paper,
@@ -57,14 +58,15 @@ simulate operator -(book: Book, paper: Paper) -> Book !{model.invoke, model.embe
 @LibrarySynthesis
 def integrate(book: Book, paper: Paper) -> Book !{model.invoke, model.embed, fs.write, observe.record}:
     overlap = claim_overlap(book, paper)
-    # The score gates only an audit note; the operator's postconditions still decide validity.
+    mut integrated = book
     if overlap.score > 0.95:
         log.info("paper appears already integrated", evidence=overlap)
-    result = book + paper
+    else:
+        integrated = book + paper
     book_path = validate f"out/library/{slug(book.title)}.json":
         ensure path.is_relative_to(value, "out/library") and not path.contains_parent_ref(value)
-    write_book(book_path, result)
-    return result
+    write_book(book_path, integrated)
+    return integrated
 
 @LibrarySynthesis
 def redact(book: Book, paper: Paper) -> Book !{model.invoke, model.embed, fs.write, observe.record}:
@@ -75,7 +77,7 @@ def redact(book: Book, paper: Paper) -> Book !{model.invoke, model.embed, fs.wri
     return result
 
 def write_book(path: str, book: Book) -> None !{fs.write}:
-    pass
+    fs.write(path, json.stringify(book))
 
 monitor integration_drift on integrate:
     capture result.title.embedding, result.chapters, result.bibliography

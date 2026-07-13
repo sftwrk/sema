@@ -659,8 +659,8 @@ fn temp_root(name: &str) -> PathBuf {
 /// One loaded project whose exported `fuzz_yaml` wraps `yaml.decode` in an
 /// expect/except so every host call returns "ok" or "err:<message>" — typed
 /// rejections stay in-band and never mark the session failed.
-fn yaml_session() -> (Session, PathBuf) {
-    let root = temp_root("yaml");
+fn yaml_session(name: &str) -> (Session, PathBuf) {
+    let root = temp_root(name);
     std::fs::write(
         root.join("src/main.sema"),
         concat!(
@@ -700,12 +700,25 @@ fn gen_yaml_doc(rng: &mut Rng) -> String {
             2 => out.push_str(&format!("{pad}- item{}\n", rng.below(100))),
             3 => out.push_str(&format!("{pad}key{i}: [1, {}, three]\n", rng.below(50))),
             4 => out.push_str(&format!("{pad}key{i}: {{a: 1, b: {}}}\n", rng.below(9))),
-            5 => out.push_str(&format!("{pad}key{i}: |{}\n{pad}  literal text\n", if rng.chance(1, 2) { "-" } else { "" })),
+            5 => out.push_str(&format!(
+                "{pad}key{i}: |{}\n{pad}  literal text\n",
+                if rng.chance(1, 2) { "-" } else { "" }
+            )),
             6 => out.push_str(&format!("{pad}key{i}: # comment only\n")),
             7 => out.push_str(&format!("{pad}key{i}:\n")),
             8 => out.push_str(&format!(
                 "{pad}key{i}: {}\n",
-                *rng.pick(&["true", "false", "null", "~", "3.14", "-7", "0x10", "plain text", "'single'"])
+                *rng.pick(&[
+                    "true",
+                    "false",
+                    "null",
+                    "~",
+                    "3.14",
+                    "-7",
+                    "0x10",
+                    "plain text",
+                    "'single'"
+                ])
             )),
             _ => {
                 // Adversarial content: unsupported constructs, stray
@@ -757,9 +770,10 @@ fn yaml_case(
             stats.typed_errors += 1;
             stats.max_error_bytes = stats.max_error_bytes.max(message.len());
             if message.is_empty() {
-                stats
-                    .failures
-                    .push(format!("{label}: EMPTY yaml error for {:?}", excerpt(payload)));
+                stats.failures.push(format!(
+                    "{label}: EMPTY yaml error for {:?}",
+                    excerpt(payload)
+                ));
             } else if message.len() > MAX_ERROR_BYTES {
                 stats.failures.push(format!(
                     "{label}: yaml error of {} bytes exceeds the {MAX_ERROR_BYTES}-byte bound",
@@ -798,7 +812,7 @@ fn yaml_case(
 fn yaml_fuzz_via_session_never_panics() {
     let started = Instant::now();
     let mut rng = Rng::new(BASE_SEED ^ LANE_YAML);
-    let (mut session, _root) = yaml_session();
+    let (mut session, _root) = yaml_session("yaml-fuzz");
     let mut stats = LaneStats::default();
 
     for case in 0..YAML_CASES {
@@ -819,7 +833,7 @@ fn yaml_fuzz_via_session_never_panics() {
 #[test]
 fn yaml_unsupported_constructs_reject_loudly() {
     let started = Instant::now();
-    let (mut session, _root) = yaml_session();
+    let (mut session, _root) = yaml_session("yaml-reject");
     let mut stats = LaneStats::default();
 
     // Every unsupported YAML feature must produce a loud typed rejection
@@ -908,8 +922,24 @@ const TOML_TEMPLATE: &str = concat!(
 
 fn gen_toml_doc(rng: &mut Rng) -> String {
     let mut out = String::new();
-    let sections = ["package", "journal", "heal", "future", "limits", "a.b.c", "a.b.c.d.e.f.g"];
-    let keys = ["level", "apply", "retention_days", "source_snapshot", "name", "value", "x"];
+    let sections = [
+        "package",
+        "journal",
+        "heal",
+        "future",
+        "limits",
+        "a.b.c",
+        "a.b.c.d.e.f.g",
+    ];
+    let keys = [
+        "level",
+        "apply",
+        "retention_days",
+        "source_snapshot",
+        "name",
+        "value",
+        "x",
+    ];
     let values = [
         "\"audit\"",
         "\"staged\"",
@@ -1016,12 +1046,18 @@ fn toml_config_fuzz_never_panics_and_ceilings_hold() {
         ),
         (
             "string-over",
-            format!("[notes]\nvalue = \"{}\"\n", "x".repeat(TOML_STRING_CEILING + 1)),
+            format!(
+                "[notes]\nvalue = \"{}\"\n",
+                "x".repeat(TOML_STRING_CEILING + 1)
+            ),
             Some("exceeds maximum 65536 bytes"),
         ),
         (
             "string-under",
-            format!("[notes]\nvalue = \"{}\"\n", "x".repeat(TOML_STRING_CEILING - 1024)),
+            format!(
+                "[notes]\nvalue = \"{}\"\n",
+                "x".repeat(TOML_STRING_CEILING - 1024)
+            ),
             None,
         ),
         (
@@ -1064,9 +1100,9 @@ fn toml_config_fuzz_never_panics_and_ceilings_hold() {
                     ));
                 }
             }
-            (Err(error), None) => stats.failures.push(format!(
-                "{label}: in-ceiling config rejected: {error}"
-            )),
+            (Err(error), None) => stats
+                .failures
+                .push(format!("{label}: in-ceiling config rejected: {error}")),
         }
         let _ = std::fs::remove_dir_all(&dir);
     }

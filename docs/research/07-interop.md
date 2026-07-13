@@ -3,7 +3,7 @@
 > Research input for the Sema design phase. Requirements source: [../BRIEF.md](../BRIEF.md) §5 (interop), §3.7 (`native`), §9 (on-device north star).
 > Date: 2026-07-07. Evidence tagging: **[verified]** = source read directly (WebFetch/quoted search result); **[inference]** = reasoned synthesis or training-knowledge with a supporting link.
 
-The brief's §5 makes interop existential: "Users must feel potentiated, not crippled." History agrees — languages with brilliant semantics but a bolted-on bridge (Julia) stall; unremarkable-but-embedded tools (uv, Rust NIFs) conquer ecosystems from inside. This document surveys the 2024–2026 state of the art on both bridges plus data interchange, extracts lessons from six case studies, and ends with a concrete recommended architecture for the five required paths: (a) `import sema` from Python, (b) `import sema` from Node/Bun, (c) Python libs from Sema, (d) JS/TS from Sema, (e) C ABI substrate + the `native` decision tree.
+The brief's §5 makes interop existential: "Users must feel potentiated, not crippled." History agrees — languages with brilliant semantics but a bolted-on bridge (Julia) stall; unremarkable-but-embedded tools (uv, Rust NIFs) conquer ecosystems from inside. This document surveys the 2024–2026 state of the art on both bridges plus data interchange, extracts lessons from six case studies, and ends with a concrete recommended architecture for the five required paths: (a) `import sema_lang_native` from Python, (b) `import sema` from Node/Bun, (c) Python libs from Sema, (d) JS/TS from Sema, (e) C ABI substrate + the `native` decision tree.
 
 ---
 
@@ -149,10 +149,14 @@ Sema needs the inverse direction: NumPy/PyTorch/pandas callable "as if native" (
 
 **[inference]** The core exposes a *narrow, versioned C ABI* (`sema_value_t` handles, Arrow/DLPack export functions, callback registration). PyO3 and napi-rs shells are thin: they translate calling conventions and generate ecosystem-native types; they contain no logic. This is the Polars architecture (one Rust core, Python + Node.js frontends — [PyO3 README](https://github.com/PyO3/pyo3)) and it is what keeps N ecosystems from becoming N implementations.
 
-### 5.a `import sema` from Python
+### 5.a `import sema_lang_native` from Python
 
-- **[inference]** Ship `pip install sema` as a **maturin-built wheel**; matrix per §1.3: abi3 (3.10+ GIL builds) + 3.14t + abi3t, converging on abi3t-only. Declare `gil_used = false` from the start — Sema's core is GIL-independent by construction, and free-threaded users are exactly Sema's target audience.
-- **[inference]** Sema's runtime threads live *outside* Python: importing sema starts the Sema scheduler in-process; Python calls into it are non-blocking submissions returning awaitables (both sync-blocking and `asyncio`-compatible facades). Semantic values expose `__dlpack__` (embeddings) and `__arrow_c_array__` (records/streams) so NumPy/PyTorch/pandas interchange is zero-copy (§3).
+- **[current]** `sema-lang-native` is a version-specific CPython 3.12 candidate.
+  `SemaProject` is unsendable, the runtime owns `Rc` state, and the module does
+  not declare `gil_used = false`; it is therefore GIL-bound.
+- **[future inference]** After thread-safe ownership is proven, qualify abi3
+  GIL builds plus separate 3.14t and 3.15 abi3t artifacts. Only then may the
+  module opt out of the GIL and expose non-blocking scheduler-backed awaitables.
 - **[inference]** Python→Sema callbacks (e.g. a Python function used inside a Sema circuit) are wrapped as foreign ops with a declared blocking class; the scheduler routes them to the GIL-executor pool (§1.4) and the observability tool shows them as a distinct queue.
 
 ### 5.b `import sema` from Node / Bun / Deno
@@ -209,7 +213,7 @@ native import X
 
 | Path | Mechanism | Perf | Guarantee/confinement | Maturity 2026 |
 |---|---|---|---|---|
-| Python → Sema | PyO3 ext, abi3/abi3t wheel | native, zero-copy via Arrow/DLPack | Sema-side full | proven (Polars-class) |
+| Python → Sema | PyO3 `cp312` candidate | native string calls; GIL-bound | Sema-side runtime | local macOS arm64 evidence only; thread-safe ownership and ABI matrix blocked |
 | Node/Bun/Deno → Sema | napi-rs addon + .d.ts | native | Sema-side full | proven (swc/Rolldown-class) |
 | Browser/edge → Sema | WASM component (jco) | good, no threads guarantees | strong sandbox | production-viable, newest |
 | Sema → Python | embedded CPython (dylib) | GIL-bound until 3.14t common | process-level only; `isolated` mode for hard confinement | proven w/ known hazards (§1.4) |
@@ -222,7 +226,9 @@ native import X
 
 1. **Interop is the go-to-market, not a feature.** First public artifact should be `pip install sema` + `npm i sema` libraries that make *existing* Python/TS code more reliable (semantic equality, contracts, policies as a library), following the uv wedge (§4.6). The language rides in on the runtime users already trust.
 2. **One Rust core, C-ABI narrow waist, thin generated shells** (§5.0). No logic in the bridges. Every new ecosystem is a codegen target, not a port.
-3. **Be free-threading-native from day one**: `gil_used = false`, abi3t on 3.15+, GIL modeled as a scheduler resource on legacy builds (§1.1, §5.c). Sema's parallel-by-default claim dies publicly if `import sema` convoys on the GIL.
+3. **Treat free-threading as a gated target, not a declaration**: the current
+   CPython 3.12 module remains GIL-bound. Implement thread-safe ownership first,
+   then qualify `gil_used = false`, 3.14t, and abi3t on 3.15+ (§1.1, §5.c).
 4. **Embed, don't imitate**: real CPython, real JS engines. GraalPy/Mojo/HPy demonstrate the reimplementation wall (§4.1, §4.4, §1.5). Budget instead for the *hazard engineering* of embedding: signal ownership, fork, dylib discovery via uv-provisioned interpreters.
 5. **Zero-copy is a language semantic, not a library**: Sema values must natively speak Arrow C-data (records/streams) and DLPack (tensors/embeddings), and the runtime knowledge graph should record every boundary crossing's regime (handle vs copy) for semantic debugging (§3).
 6. **The Component Model is Sema's policy-shaped interop tier**: WIT imports = capabilities = `policy` hooks. All *generated* foreign code (from `simulate`/self-healing) executes only as components; embedded V8/CPython are for trusted, human-vetted dependencies (§5.d). This turns brief §3.5's "prompt-injected code can emit text but nothing it produces can ever run" into an enforced mechanism rather than a convention.

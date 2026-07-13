@@ -55,6 +55,12 @@ pub struct Complex64 {
 }
 
 impl Complex64 {
+    /// Additive identity; finite by construction.
+    pub const ZERO: Complex64 = Complex64 {
+        real: 0.0,
+        imag: 0.0,
+    };
+
     pub fn new(real: f64, imag: f64) -> Result<Self, ApproxDomainError> {
         if real.is_finite() && imag.is_finite() {
             Ok(Self { real, imag })

@@ -1,0 +1,424 @@
+//! Equation-value glue for the bounded public sparse (CSR `f64`) and dense
+//! complex linear-algebra slices: `sparse(...)`, `sparse.matmul`,
+//! `sparse.solve`, `matmul`, `matvec`, and complex-aware `solve` routing.
+//!
+//! Real operands stay on checked real kernels; complex operands use the
+//! `complex_linalg` kernels; mixed real/complex operands promote the real
+//! side exactly (`x -> x + 0i`). Everything outside the slice is a typed
+//! `NotImplemented`/`Unsupported` outcome, never a silent fallback.
+
+use std::rc::Rc;
+
+use num_traits::ToPrimitive;
+
+use crate::approx_domains::Complex64;
+use crate::complex_linalg::{complex_matmul, complex_matvec, complex_solve};
+use crate::matrix::{checked_matrix, checked_vector};
+use crate::sparse::CsrMatrix;
+use crate::value::{MathError, MathValue};
+use crate::LinalgError;
+
+type R<T> = Result<T, MathError>;
+
+const SPARSE_ATLAS: &str = "§30 sparse linear algebra";
+const DENSE_ATLAS: &str = "§30 dense linear algebra";
+
+fn linalg_error(operation: &str, atlas: &str, error: LinalgError) -> MathError {
+    match error {
+        LinalgError::Shape { detail } => MathError::ShapeError {
+            expected: format!("valid {operation} dimensions"),
+            got: detail,
+        },
+        LinalgError::Singular { detail } => MathError::SingularMatrix { detail },
+        LinalgError::IllConditioned {
+            condition,
+            residual,
+            detail,
+        } => MathError::IllConditioned {
+            condition,
+            residual,
+            detail,
+        },
+        LinalgError::NonSymmetric { max_asymmetry } => MathError::NonSymmetric { max_asymmetry },
+        LinalgError::NonFinite { what } => MathError::NonFinite { what },
+        LinalgError::Unsupported { what } => MathError::NotImplemented {
+            atlas: atlas.into(),
+            symbol: what,
+        },
+        LinalgError::Resource { detail } => MathError::ResourceLimit {
+            msg: format!("{operation}: {detail}"),
+        },
+    }
+}
+
+fn dtype(expected: &str, got: &MathValue) -> MathError {
+    MathError::DTypeError {
+        expected: expected.into(),
+        got: got.type_name().into(),
+    }
+}
+
+fn shape_err(expected: &str, got: &MathValue) -> MathError {
+    MathError::ShapeError {
+        expected: expected.into(),
+        got: got.type_name().into(),
+    }
+}
+
+// ---- exact-index extraction ------------------------------------------------
+
+fn exact_usize(value: &MathValue, what: &str) -> R<usize> {
+    let rational = value
+        .exact_rational()
+        .ok_or_else(|| MathError::DTypeError {
+            expected: format!("exact integer {what}"),
+            got: value.type_name().into(),
+        })?;
+    if !num_traits::One::is_one(rational.denom()) {
+        return Err(MathError::DTypeError {
+            expected: format!("exact integer {what}"),
+            got: format!("rational {rational}"),
+        });
+    }
+    rational
+        .numer()
+        .to_usize()
+        .ok_or_else(|| MathError::DomainError {
+            msg: format!("{what} must be a non-negative machine-sized integer"),
+        })
+}
+
+fn exact_usize_list(value: &MathValue, what: &str) -> R<Vec<usize>> {
+    let MathValue::List(items) = value else {
+        return Err(MathError::DTypeError {
+            expected: format!("list of exact integer {what}"),
+            got: value.type_name().into(),
+        });
+    };
+    items
+        .iter()
+        .map(|item| exact_usize(item, what))
+        .collect::<R<Vec<_>>>()
+}
+
+// ---- complex conversions -----------------------------------------------------
+
+fn promote_real(value: f64, what: &str) -> R<Complex64> {
+    Complex64::new(value, 0.0).map_err(|_| MathError::NonFinite { what: what.into() })
+}
+
+/// Interpret `v` as a rank-2 complex matrix: complex matrices pass through,
+/// finite real matrices promote exactly. `Ok(None)` means "not matrix-shaped".
+fn as_complex_matrix(v: &MathValue, operation: &str) -> R<Option<(usize, usize, Vec<Complex64>)>> {
+    if let MathValue::ComplexMatrix { rows, cols, data } = v {
+        return Ok(Some((*rows, *cols, data.clone())));
+    }
+    if matches!(v, MathValue::ComplexVector(_) | MathValue::SparseMatrix(_)) {
+        return Ok(None);
+    }
+    let Some((rows, cols, data)) = checked_matrix(v, operation)? else {
+        return Ok(None);
+    };
+    let promoted = data
+        .into_iter()
+        .enumerate()
+        .map(|(index, value)| promote_real(value, &format!("{operation} matrix element {index}")))
+        .collect::<R<Vec<_>>>()?;
+    Ok(Some((rows, cols, promoted)))
+}
+
+/// Interpret `v` as a complex vector, promoting finite real vectors exactly.
+fn as_complex_vector(v: &MathValue, operation: &str) -> R<Option<Vec<Complex64>>> {
+    if let MathValue::ComplexVector(values) = v {
+        return Ok(Some(values.clone()));
+    }
+    if matches!(
+        v,
+        MathValue::ComplexMatrix { .. } | MathValue::SparseMatrix(_)
+    ) {
+        return Ok(None);
+    }
+    let Some(values) = checked_vector(v, operation)? else {
+        return Ok(None);
+    };
+    values
+        .into_iter()
+        .enumerate()
+        .map(|(index, value)| promote_real(value, &format!("{operation} vector element {index}")))
+        .collect::<R<Vec<_>>>()
+        .map(Some)
+}
+
+fn is_complex(v: &MathValue) -> bool {
+    matches!(
+        v,
+        MathValue::ComplexVector(_) | MathValue::ComplexMatrix { .. }
+    )
+}
+
+// ---- checked real kernels for the named matmul/matvec spellings -------------
+
+const MAX_REAL_ELEMENTS: usize = 1_000_000;
+const MAX_REAL_WORK: usize = 10_000_000;
+
+fn real_resource(what: &str, value: usize, limit: usize) -> MathError {
+    MathError::ResourceLimit {
+        msg: format!("{what} {value} exceeds the {limit} limit"),
+    }
+}
+
+fn real_checked_product(factors: &[usize], limit: usize, what: &str) -> R<usize> {
+    let value = factors.iter().try_fold(1usize, |value, factor| {
+        value.checked_mul(*factor).ok_or(MathError::ResourceLimit {
+            msg: format!("{what} overflows usize"),
+        })
+    })?;
+    if value > limit {
+        return Err(real_resource(what, value, limit));
+    }
+    Ok(value)
+}
+
+fn real_finite(value: f64, what: &str) -> R<f64> {
+    if value.is_finite() {
+        Ok(value)
+    } else {
+        Err(MathError::NonFinite { what: what.into() })
+    }
+}
+
+fn real_matmul(
+    a_rows: usize,
+    a_cols: usize,
+    a: &[f64],
+    b_rows: usize,
+    b_cols: usize,
+    b: &[f64],
+) -> R<MathValue> {
+    if a_cols != b_rows {
+        return Err(MathError::ShapeError {
+            expected: "inner dimensions to agree".into(),
+            got: format!("({a_rows}x{a_cols}) @ ({b_rows}x{b_cols})"),
+        });
+    }
+    let elements = real_checked_product(
+        &[a_rows, b_cols],
+        MAX_REAL_ELEMENTS,
+        "matmul result element count",
+    )?;
+    real_checked_product(&[a_rows, a_cols, b_cols], MAX_REAL_WORK, "matmul work")?;
+    let mut out = vec![0.0; elements];
+    for i in 0..a_rows {
+        for j in 0..b_cols {
+            let mut sum = 0.0;
+            for k in 0..a_cols {
+                let product = real_finite(a[i * a_cols + k] * b[k * b_cols + j], "matmul product")?;
+                sum = real_finite(sum + product, "matmul accumulation")?;
+            }
+            out[i * b_cols + j] = sum;
+        }
+    }
+    Ok(MathValue::Matrix {
+        rows: a_rows,
+        cols: b_cols,
+        data: out,
+    })
+}
+
+fn real_matvec(rows: usize, cols: usize, a: &[f64], x: &[f64]) -> R<MathValue> {
+    if x.len() != cols {
+        return Err(MathError::ShapeError {
+            expected: format!("a length-{cols} vector"),
+            got: format!("length {}", x.len()),
+        });
+    }
+    real_checked_product(&[rows, cols], MAX_REAL_WORK, "matvec work")?;
+    let mut out = vec![0.0; rows];
+    for (row, slot) in out.iter_mut().enumerate() {
+        let mut sum = 0.0;
+        for (col, value) in x.iter().enumerate() {
+            let product = real_finite(a[row * cols + col] * value, "matvec product")?;
+            sum = real_finite(sum + product, "matvec accumulation")?;
+        }
+        *slot = sum;
+    }
+    Ok(MathValue::Vector(out))
+}
+
+// ---- public equation entry points -------------------------------------------
+
+/// `matmul(a, b)`: strict rank-2 x rank-2 product over real or complex dense
+/// matrices; mixed operands promote the real side exactly.
+pub(crate) fn dense_matmul_value(a: &MathValue, b: &MathValue) -> R<MathValue> {
+    if matches!(a, MathValue::SparseMatrix(_)) || matches!(b, MathValue::SparseMatrix(_)) {
+        return Err(MathError::NotImplemented {
+            atlas: DENSE_ATLAS.into(),
+            symbol: "matmul on a sparse matrix (use sparse.matmul)".into(),
+        });
+    }
+    if is_complex(a) || is_complex(b) {
+        let left = as_complex_matrix(a, "matmul")?
+            .ok_or_else(|| shape_err("rank-2 matrix left operand for matmul", a))?;
+        let right = as_complex_matrix(b, "matmul")?
+            .ok_or_else(|| shape_err("rank-2 matrix right operand for matmul", b))?;
+        let data = complex_matmul(left.0, left.1, &left.2, right.0, right.1, &right.2)
+            .map_err(|error| linalg_error("complex matmul", DENSE_ATLAS, error))?;
+        return Ok(MathValue::ComplexMatrix {
+            rows: left.0,
+            cols: right.1,
+            data,
+        });
+    }
+    let left = checked_matrix(a, "matmul")?
+        .ok_or_else(|| shape_err("rank-2 matrix left operand for matmul", a))?;
+    let right = checked_matrix(b, "matmul")?
+        .ok_or_else(|| shape_err("rank-2 matrix right operand for matmul", b))?;
+    real_matmul(left.0, left.1, &left.2, right.0, right.1, &right.2)
+}
+
+/// `matvec(a, x)`: strict rank-2 x rank-1 product over real or complex dense
+/// operands; mixed operands promote the real side exactly.
+pub(crate) fn dense_matvec_value(a: &MathValue, x: &MathValue) -> R<MathValue> {
+    if matches!(a, MathValue::SparseMatrix(_)) || matches!(x, MathValue::SparseMatrix(_)) {
+        return Err(MathError::NotImplemented {
+            atlas: DENSE_ATLAS.into(),
+            symbol: "matvec on a sparse matrix (use sparse.matmul)".into(),
+        });
+    }
+    if is_complex(a) || is_complex(x) {
+        let matrix = as_complex_matrix(a, "matvec")?
+            .ok_or_else(|| shape_err("rank-2 matrix left operand for matvec", a))?;
+        let vector = as_complex_vector(x, "matvec")?
+            .ok_or_else(|| shape_err("rank-1 vector right operand for matvec", x))?;
+        let data = complex_matvec(matrix.0, matrix.1, &matrix.2, &vector)
+            .map_err(|error| linalg_error("complex matvec", DENSE_ATLAS, error))?;
+        return Ok(MathValue::ComplexVector(data));
+    }
+    let matrix = checked_matrix(a, "matvec")?
+        .ok_or_else(|| shape_err("rank-2 matrix left operand for matvec", a))?;
+    let vector = checked_vector(x, "matvec")?
+        .ok_or_else(|| shape_err("rank-1 vector right operand for matvec", x))?;
+    real_matvec(matrix.0, matrix.1, &matrix.2, &vector)
+}
+
+/// `solve(a, b)` routing: sparse matrices direct to `sparse.solve`; complex
+/// operands use the complex LU; real operands stay on the dense-real path.
+pub(crate) fn solve_dispatch(a: &MathValue, b: &MathValue) -> R<MathValue> {
+    if matches!(a, MathValue::SparseMatrix(_)) {
+        return Err(MathError::NotImplemented {
+            atlas: SPARSE_ATLAS.into(),
+            symbol: "solve on a sparse matrix (use sparse.solve)".into(),
+        });
+    }
+    if is_complex(a) || is_complex(b) {
+        let matrix = as_complex_matrix(a, "complex solve")?
+            .ok_or_else(|| shape_err("square complex matrix for solve", a))?;
+        if matrix.0 != matrix.1 {
+            return Err(MathError::ShapeError {
+                expected: "square matrix".into(),
+                got: format!("{}x{}", matrix.0, matrix.1),
+            });
+        }
+        let rhs = as_complex_vector(b, "complex solve")?
+            .ok_or_else(|| shape_err("rank-1 right-hand side for solve", b))?;
+        if rhs.len() != matrix.0 {
+            return Err(MathError::ShapeError {
+                expected: format!("b length {}", matrix.0),
+                got: format!("length {}", rhs.len()),
+            });
+        }
+        let data = complex_solve(matrix.0, &matrix.2, &rhs)
+            .map_err(|error| linalg_error("complex solve", DENSE_ATLAS, error))?;
+        return Ok(MathValue::ComplexVector(data));
+    }
+    crate::matrix::solve(a, b)
+}
+
+/// `sparse(rows, cols, row_indices, col_indices, values)`: validated COO
+/// construction of the canonical CSR value.
+pub(crate) fn sparse_construct(args: &[MathValue]) -> R<MathValue> {
+    let rows = exact_usize(&args[0], "sparse row count")?;
+    let cols = exact_usize(&args[1], "sparse column count")?;
+    let row_indices = exact_usize_list(&args[2], "sparse row indices")?;
+    let col_indices = exact_usize_list(&args[3], "sparse column indices")?;
+    let values = checked_vector(&args[4], "sparse construction")?
+        .ok_or_else(|| dtype("numeric sparse value vector", &args[4]))?;
+    CsrMatrix::from_coo(rows, cols, &row_indices, &col_indices, &values)
+        .map(|matrix| MathValue::SparseMatrix(Rc::new(matrix)))
+        .map_err(|error| linalg_error("sparse construction", SPARSE_ATLAS, error))
+}
+
+fn expect_sparse<'v>(v: &'v MathValue, operation: &str) -> R<&'v CsrMatrix> {
+    match v {
+        MathValue::SparseMatrix(matrix) => Ok(matrix),
+        other => Err(MathError::DTypeError {
+            expected: format!("sparse matrix (from `sparse(...)`) for {operation}"),
+            got: other.type_name().into(),
+        }),
+    }
+}
+
+/// `sparse.matmul(a, x_or_b)`: CSR x dense vector -> dense vector, CSR x
+/// dense matrix -> dense matrix; sparse right operands and complex operands
+/// are typed refusals.
+pub(crate) fn sparse_matmul(a: &MathValue, b: &MathValue) -> R<MathValue> {
+    let matrix = expect_sparse(a, "sparse.matmul")?;
+    match b {
+        MathValue::SparseMatrix(other) => Err(linalg_error(
+            "sparse matmul",
+            SPARSE_ATLAS,
+            matrix
+                .matmul_sparse(other)
+                .expect_err("sparse x sparse is always a typed refusal"),
+        )),
+        MathValue::ComplexVector(_) | MathValue::ComplexMatrix { .. } => {
+            Err(MathError::NotImplemented {
+                atlas: SPARSE_ATLAS.into(),
+                symbol: "sparse.matmul with complex operands".into(),
+            })
+        }
+        other => {
+            if let Some(vector) = checked_vector(other, "sparse.matmul")? {
+                return matrix
+                    .matvec(&vector)
+                    .map(MathValue::Vector)
+                    .map_err(|error| linalg_error("sparse matvec", SPARSE_ATLAS, error));
+            }
+            if let Some((rows, cols, data)) = checked_matrix(other, "sparse.matmul")? {
+                return matrix
+                    .matmul_dense(rows, cols, &data)
+                    .map(|data| MathValue::Matrix {
+                        rows: matrix.rows(),
+                        cols,
+                        data,
+                    })
+                    .map_err(|error| linalg_error("sparse matmul", SPARSE_ATLAS, error));
+            }
+            Err(dtype(
+                "dense vector or matrix right operand for sparse.matmul",
+                other,
+            ))
+        }
+    }
+}
+
+/// `sparse.solve(a, b)`: square CSR solve through the documented bounded
+/// densification path.
+pub(crate) fn sparse_solve(a: &MathValue, b: &MathValue) -> R<MathValue> {
+    let matrix = expect_sparse(a, "sparse.solve")?;
+    if matches!(
+        b,
+        MathValue::ComplexVector(_) | MathValue::ComplexMatrix { .. }
+    ) {
+        return Err(MathError::NotImplemented {
+            atlas: SPARSE_ATLAS.into(),
+            symbol: "sparse.solve with a complex right-hand side".into(),
+        });
+    }
+    let rhs = checked_vector(b, "sparse.solve")?
+        .ok_or_else(|| dtype("dense vector right-hand side for sparse.solve", b))?;
+    matrix
+        .solve(&rhs)
+        .map(MathValue::Vector)
+        .map_err(|error| linalg_error("sparse solve", SPARSE_ATLAS, error))
+}

@@ -6,6 +6,9 @@ version = "0.1.0-design"
 [assurance]
 default = "gold"
 
+[engine]
+deterministic = true
+
 [policy]
 root = "TrustedBridge"
 registry_trust = "threshold+transparency"

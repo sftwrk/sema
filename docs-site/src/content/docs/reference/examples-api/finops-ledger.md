@@ -2,7 +2,7 @@
 title: "finops-ledger"
 description: "A governed financial reconciliation ledger — contracts, policy, supervision, and provenance."
 sidebar:
-  order: 15
+  order: 20
 ---
 
 > A governed financial reconciliation ledger — contracts, policy, supervision, and provenance.
@@ -37,6 +37,129 @@ def main() -> None !{fs.read, fs.write, ffi.call, model.invoke, model.embed, net
             continue
         summary = run_reconciliation_batch(statement_path, runtime.cfg.paths.ledger_snapshot)
         log.info("reconciliation batch complete", lines=summary.statement_lines, drafts=summary.drafts)
+```
+
+### `src/assurance.sema`
+
+```sema
+from finops_ledger.domain import BankLine, Counterparty, Currency, EntryKind, EvidenceRef, LedgerEntry, MatchState, Money, ReconciliationDecision, RiskTier, SuspiciousActivityDraft, amount_delta_abs, high_risk, same_currency
+from finops_ledger.ingest import parse_statement_file
+from finops_ledger.policies import redact_account_number, replace_digits_after_prefix
+from finops_ledger.reconcile import candidate_score, decide_match, exact_amount_match, propose_candidates
+from finops_ledger.reporting import needs_activity_review, sanitize_draft
+from finops_ledger.supervision import run_reconciliation_batch
+
+assure gold
+
+test "money arithmetic preserves currency and signed minor-unit semantics":
+    credit = Money(currency=Currency.usd, minor_units=1250)
+    debit = Money(currency=Currency.usd, minor_units=-300)
+    foreign = Money(currency=Currency.eur, minor_units=1250)
+    ensure same_currency(credit, debit)
+    ensure not same_currency(credit, foreign)
+    total = credit + debit
+    ensure total.currency == Currency.usd
+    ensure total.minor_units == 950
+    difference = credit - debit
+    ensure difference.currency == Currency.usd
+    ensure difference.minor_units == 1550
+    ensure amount_delta_abs(credit, debit) == 1550
+    ensure amount_delta_abs(debit, credit) == 1550
+    ensure amount_delta_abs(credit, credit) == 0
+
+test "risk review predicates cover every declared tier":
+    low = Counterparty(id="low", legal_name="Low Risk", country_code="AT", risk_tier=RiskTier.low)
+    medium = Counterparty(id="medium", legal_name="Medium Risk", country_code="DE", risk_tier=RiskTier.medium)
+    high = Counterparty(id="high", legal_name="High Risk", country_code="GB", risk_tier=RiskTier.high)
+    severe = Counterparty(id="severe", legal_name="Severe Risk", country_code="US", risk_tier=RiskTier.severe)
+    ensure not high_risk(low)
+    ensure not high_risk(medium)
+    ensure high_risk(high)
+    ensure high_risk(severe)
+    ensure not needs_activity_review(ReconciliationDecision(bank_line_id="b-low", ledger_entry_id=None, state=MatchState.reconciled, risk_tier=RiskTier.low, explanation="settled", evidence=[]))
+    ensure not needs_activity_review(ReconciliationDecision(bank_line_id="b-medium", ledger_entry_id=None, state=MatchState.unmatched, risk_tier=RiskTier.medium, explanation="unmatched", evidence=[]))
+    ensure needs_activity_review(ReconciliationDecision(bank_line_id="b-high", ledger_entry_id=None, state=MatchState.candidate, risk_tier=RiskTier.high, explanation="review", evidence=[]))
+    ensure needs_activity_review(ReconciliationDecision(bank_line_id="b-severe", ledger_entry_id=None, state=MatchState.escalated, risk_tier=RiskTier.severe, explanation="escalate", evidence=[]))
+
+test "exact matching requires both currency and amount":
+    party = Counterparty(id="party-1", legal_name="Example GmbH", country_code="AT", risk_tier=RiskTier.low)
+    bank = BankLine(id="bank-1", account_id="acct-1", amount=Money(currency=Currency.eur, minor_units=4200), posted_epoch_s=1700000000, raw_description="TRANSFER EXAMPLE", source_file="statement.csv")
+    wrong_amount = LedgerEntry(id="entry-wrong-amount", kind=EntryKind.payment, counterparty=party, amount=Money(currency=Currency.eur, minor_units=4199), booked_epoch_s=1700000000, memo="transfer example")
+    wrong_currency = LedgerEntry(id="entry-wrong-currency", kind=EntryKind.payment, counterparty=party, amount=Money(currency=Currency.usd, minor_units=4200), booked_epoch_s=1700000000, memo="transfer example")
+    exact = LedgerEntry(id="entry-exact", kind=EntryKind.payment, counterparty=party, amount=Money(currency=Currency.eur, minor_units=4200), booked_epoch_s=1700000001, memo="transfer example")
+    ensure not exact_amount_match(bank, wrong_amount)
+    ensure not exact_amount_match(bank, wrong_currency)
+    ensure exact_amount_match(bank, exact)
+
+test "draft sanitization redacts account digits and preserves audit fields":
+    evidence = EvidenceRef(uri="evidence://bank/line-1", sha256="0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", classification="bank-line")
+    draft = SuspiciousActivityDraft(subject_counterparty_id="party-1", summary="Review Acct 12-345", reasons=["acct=77", "control 81"], recommended_next_steps=["request source statement"], evidence=[evidence])
+    safe = sanitize_draft(draft)
+    ensure safe.subject_counterparty_id == "party-1"
+    ensure safe.summary == "Review Acct **-***"
+    ensure safe.reasons == ["acct=**", "control 81"]
+    ensure safe.recommended_next_steps == ["request source statement"]
+    ensure len(safe.evidence) == 1
+    ensure safe.evidence[0].uri == "evidence://bank/line-1"
+    ensure safe.evidence[0].sha256 == evidence.sha256
+    ensure safe.evidence[0].classification == "bank-line"
+
+test "redaction helper is case-insensitive, line-scoped, and length preserving":
+    source = "before 42 aCcT: 90-1\nafter 73"
+    redacted = replace_digits_after_prefix(source, "ACCT", "#")
+    ensure redacted == "before 42 aCcT: ##-#\nafter 73"
+    ensure len(redacted) == len(source)
+    ensure redact_account_number("") == ""
+
+test "statement ingestion preserves first-row account identity and evidence":
+    parsed = parse_statement_file("inbound/assurance-statement.csv")
+    ensure parsed.account_id == "acct-primary"
+    ensure len(parsed.lines) == 2
+    ensure parsed.evidence.uri == "inbound/assurance-statement.csv"
+    ensure len(parsed.evidence.sha256) == 64
+
+test "candidate scoring preserves amount and timing penalties":
+    party = Counterparty(id="party-score", legal_name="Score GmbH", country_code="AT", risk_tier=RiskTier.low)
+    bank = BankLine(id="bank-score", account_id="acct-primary", amount=Money(currency=Currency.eur, minor_units=1100), posted_epoch_s=1000, raw_description="ACME TRANSFER", source_file="inbound/assurance-statement.csv")
+    exact_time = LedgerEntry(id="entry-score", kind=EntryKind.payment, counterparty=party, amount=Money(currency=Currency.eur, minor_units=1000), booked_epoch_s=1000, memo="ACME TRANSFER")
+    delayed = LedgerEntry(id="entry-delayed", kind=EntryKind.payment, counterparty=party, amount=Money(currency=Currency.eur, minor_units=1000), booked_epoch_s=1001, memo="ACME TRANSFER")
+    exact_score = candidate_score(bank, exact_time)
+    delayed_score = candidate_score(bank, delayed)
+    ensure abs(exact_score - 0.9) < 0.000001
+    ensure delayed_score < exact_score
+    ensure delayed_score > 0.899
+
+test "candidate proposal and decisions cover empty and singleton frontiers":
+    party = Counterparty(id="party-match", legal_name="Match GmbH", country_code="AT", risk_tier=RiskTier.low)
+    bank = BankLine(id="bank-match", account_id="acct-primary", amount=Money(currency=Currency.eur, minor_units=1000), posted_epoch_s=1000, raw_description="MATCH TRANSFER", source_file="inbound/assurance-statement.csv")
+    entry = LedgerEntry(id="entry-match", kind=EntryKind.payment, counterparty=party, amount=Money(currency=Currency.eur, minor_units=1000), booked_epoch_s=1000, memo="MATCH TRANSFER")
+    candidates = propose_candidates(bank, [entry])
+    ensure len(candidates) == 1
+    ensure candidates[0].ledger_entry_id == "entry-match"
+    ensure candidates[0].score > 0.99
+    unmatched = decide_match(bank, [])
+    ensure unmatched.state == MatchState.unmatched
+    ensure unmatched.risk_tier == RiskTier.medium
+    matched = decide_match(bank, [entry])
+    ensure matched.state == MatchState.reconciled
+    ensure matched.risk_tier == RiskTier.low
+    match matched.ledger_entry_id:
+        case Some(entry_id):
+            ensure entry_id == "entry-match"
+        case None:
+            ensure false
+
+test "typed snapshot rejection returns an explicit degraded batch summary":
+    summary = run_reconciliation_batch("inbound/assurance-statement.csv", "state/invalid-ledger.json")
+    ensure summary.statement_lines == 2
+    ensure summary.decisions == 0
+    ensure summary.drafts == 0
+    ensure summary.degraded
+    fallback = run_reconciliation_batch("inbound/missing-statement.csv", "state/invalid-ledger.json")
+    ensure fallback.statement_lines == 0
+    ensure fallback.decisions == 0
+    ensure fallback.drafts == 0
+    ensure fallback.degraded
 ```
 
 ### `src/config.sema`
@@ -272,16 +395,16 @@ def parse_statement_memo(raw: str) -> ParsedMemo !{model.invoke}:
             )
 
 @LedgerOps
-def parse_statement_file(path: str) -> ParsedStatement !{fs.read, ffi.call, model.invoke}:
+def parse_statement_file(path: str) -> ParsedStatement !{fs.read, ffi.call, model.invoke, observe.record}:
     # The CSV parser is isolated because bank files are adversarial inputs and
     # Python cannot preserve Sema confinement in-process.
     rows = csv.read_rows(path)
-    require len(rows) >= 1
+    ensure len(rows) >= 1
     # parallel is fail_fast by default (LANGUAGE §5.17): a row that fails extraction
     # aborts the batch as a typed ParallelError.
-    lines = parallel [classify_statement_row(row.raw, path) for row in rows]
+    lines = parallel [classify_statement_row(row["raw"], path) for row in rows]
     return ParsedStatement(
-        account_id=rows[0].account_id,
+        account_id=rows[0]["account_id"],
         lines=lines,
         evidence=EvidenceRef(uri=path, sha256=file_sha256(path), classification="bank-statement"),
     )
@@ -297,12 +420,12 @@ struct SnapshotRow:
     memo: str sem "Human-entered ledger memo"
 
 def import_ledger_snapshot(path: str) -> Result[list[LedgerEntry], ContractViolation] !{fs.read}:
-    # read_json yields the prelude JsonValue sum; rows leave it only through the
+    # json.read yields the prelude JsonValue sum; rows leave it only through the
     # SnapshotRow typed boundary (LANGUAGE §3.1) — never via stringly
     # subscripting. `?` propagates the first row that fails its field contracts.
-    raw_rows = read_json(path)
+    raw_rows = json.read(path)
     mut entries: list[LedgerEntry] = []
-    for raw_row in json_items(raw_rows):
+    for raw_row in raw_rows:
         row = SnapshotRow.parse(raw_row)?
         entries.append(LedgerEntry(
             id=row.id,
@@ -400,7 +523,7 @@ policy LedgerOps:
     examples:
         allow:
             fetch("https://bank-gateway.internal:443/statements")
-            db.read(sql"select id from ledger_entries where tenant_id = {tenant_id}")
+            db.read("ledger")          # typed-SQL reads (storage.sema) route through db.read
             propose_patch("src/reconcile.sema")
         deny:
             code.exec(BankLine.raw_description)
@@ -437,11 +560,37 @@ policy AnalystWorkbench:
             fetch("https://paste.example/case")
     justification "Analyst review can inspect cases but cannot exfiltrate or execute generated material."
 
+def replace_digits_after_prefix(text: str, prefix: str, replacement: str) -> str !{}:
+    require prefix != "" and replacement != ""
+    mut out = ""
+    mut redact = false
+    mut i = 0
+    while i < len(text):
+        if not redact and text.substring(i, len(prefix)).lower() == prefix.lower():
+            out = out + text.substring(i, len(prefix))
+            i = i + len(prefix)
+            redact = true
+            continue
+        ch = text.substring(i, 1)
+        if ch == "\n":
+            redact = false
+        if redact and ch.isdigit():
+            out = out + replacement.substring(0, 1)
+        else:
+            out = out + ch
+        i = i + 1
+    return out
+
 def redact_account_number(text: str) -> str !{}:
-    # The example uses a deterministic placeholder. A real stdlib sanitizer
-    # would be verified with mutation-generated account-number variants.
-    ensure len(result) <= len(text)
-    return replace_digits_after_prefix(text, "acct", "****")
+    ensure len(result) == len(text)
+    return replace_digits_after_prefix(text, "acct", "*")
+
+test "account redaction masks every digit after a case-insensitive prefix":
+    ensure redact_account_number("case 27: ACCT 12-345 dated 2026") == "case 27: ACCT **-*** dated ****"
+    ensure redact_account_number("acct=7\ncontrol 81\nAcct: 90") == "acct=*\ncontrol 81\nAcct: **"
+
+test "account redaction preserves text without an account prefix":
+    ensure redact_account_number("case 27 dated 2026") == "case 27 dated 2026"
 ```
 
 ### `src/reconcile.sema`
@@ -479,7 +628,7 @@ def candidate_score(bank: BankLine, entry: LedgerEntry) -> f32 !{model.embed}:
     timing_penalty = min(0.3, abs(bank.posted_epoch_s - entry.booked_epoch_s) / 604800.0)
     return clamp(semantic_score - amount_penalty - timing_penalty, 0.0, 1.0)
 
-def propose_candidates(bank: BankLine, ledger: list[LedgerEntry]) -> list[MatchCandidate] !{model.embed, observe.record}:
+def propose_candidates(bank: BankLine, ledger: list[LedgerEntry]) -> list[MatchCandidate] !{fs.read, model.embed, observe.record}:
     mut candidates: list[MatchCandidate] = []
     for entry in ledger:
         if not same_currency(bank.amount, entry.amount):
@@ -501,7 +650,7 @@ def propose_candidates(bank: BankLine, ledger: list[LedgerEntry]) -> list[MatchC
             candidates.append(candidate)
     return sort_by_score_desc(candidates)
 
-def decide_match(bank: BankLine, ledger: list[LedgerEntry]) -> ReconciliationDecision !{model.embed, observe.record}:
+def decide_match(bank: BankLine, ledger: list[LedgerEntry]) -> ReconciliationDecision !{fs.read, model.embed, observe.record}:
     candidates = propose_candidates(bank, ledger)
     if len(candidates) == 0:
         decision = ReconciliationDecision(
@@ -535,7 +684,7 @@ def decide_match(bank: BankLine, ledger: list[LedgerEntry]) -> ReconciliationDec
     return decision |> ReconciliationMetrics.decision(bank_line_id=bank.id)
 
 @LedgerOps
-def reconcile_statement(lines: list[BankLine], ledger: list[LedgerEntry]) -> list[ReconciliationDecision] !{model.embed, observe.record}:
+def reconcile_statement(lines: list[BankLine], ledger: list[LedgerEntry]) -> list[ReconciliationDecision] !{fs.read, model.embed, observe.record}:
     return parallel lines map line => decide_match(line, ledger) by ReconcileWorkers
 
 monitor reconciliation_drift on decide_match:
@@ -679,11 +828,20 @@ struct LedgerRunSummary:
     invariant decisions >= 0
     invariant drafts >= 0
 
+def degraded_summary(statement_lines: int) -> LedgerRunSummary !{}:
+    require statement_lines >= 0
+    return LedgerRunSummary(
+        statement_lines=statement_lines,
+        decisions=0,
+        drafts=0,
+        degraded=true,
+    )
+
 @LedgerOps
 def run_reconciliation_batch(statement_path: str, ledger_path: str) -> LedgerRunSummary !{fs.read, fs.write, ffi.call, model.invoke, model.embed, net.connect, code.patch, observe.record}:
     supervise ledger_batch:
         restart limit=2, window="60s"
-        fallback last_reconciliation_summary()
+        fallback degraded_summary(0)
         heal budget=1, window="8h", scope=patch:
             require passes(pre_patch_assure)
             require passes(new_obligations)
@@ -703,12 +861,18 @@ def run_reconciliation_batch(statement_path: str, ledger_path: str) -> LedgerRun
             )
         except ContractViolation as violation:
             # A snapshot row that fails its typed boundary aborts the batch;
-            # the supervisor keeps the last good summary.
+            # report an explicit degraded result without claiming decisions or
+            # drafts were produced from rejected ledger data.
             alert("ledger snapshot failed its typed boundary", evidence=violation)
-            return last_reconciliation_summary()
+            return degraded_summary(len(statement.lines))
+    return degraded_summary(0)
 ```
 
 ## Reflected API
+
+# `assurance`
+
+
 
 # `config`
 
@@ -959,7 +1123,7 @@ def parse_statement_memo(raw: str) -> ParsedMemo !{model.invoke}
 # `def parse_statement_file`
 
 ```sema
-def parse_statement_file(path: str) -> ParsedStatement !{fs.read, ffi.call, model.invoke}
+def parse_statement_file(path: str) -> ParsedStatement !{fs.read, ffi.call, model.invoke, observe.record}
 ```
 
 **Parameters**
@@ -970,7 +1134,7 @@ def parse_statement_file(path: str) -> ParsedStatement !{fs.read, ffi.call, mode
 
 **Returns** `ParsedStatement`
 
-**Effects** `!{fs.read, ffi.call, model.invoke}`
+**Effects** `!{fs.read, ffi.call, model.invoke, observe.record}`
 
 # `struct SnapshotRow`
 
@@ -1026,799 +1190,25 @@ def main() -> None !{fs.read, fs.write, ffi.call, model.invoke, model.embed, net
 
 
 
-# native builtins
-
-Ambient constructors and tensor/embedding builtins — no import required.
-
-# rational
-
-## `QQ(value, denominator?) -> rational`
-
-Exact rational constructor: canonical coprime form, positive denominator.
-
-- domain: one finite number (exact binary-rational conversion for floats), or int numerator and nonzero int denominator
-- shape: constructor
-- returns: `rational`
-- example: `QQ(1, 3)`
-
-## `Rational(value, denominator?) -> rational`
-
-Exact rational constructor: canonical coprime form, positive denominator.
-
-- domain: one finite number (exact binary-rational conversion for floats), or int numerator and nonzero int denominator
-- shape: constructor
-- returns: `rational`
-- example: `Rational(2, 4)`
-
-## `rational(value, denominator?) -> rational`
-
-Exact rational constructor: canonical coprime form, positive denominator.
-
-- domain: one finite number (exact binary-rational conversion for floats), or int numerator and nonzero int denominator
-- shape: constructor
-- returns: `rational`
-- example: `rational(0.5)`
-
-# tensor
-
-## `tensor(data) -> Tensor`
-
-Build a Tensor from nested numeric data.
-
-- domain: nested numeric lists/tuples with a consistent shape, or a scalar (rank 0); bounded rank/elements
-- shape: constructor
-- returns: `Tensor`
-- example: `tensor([1.0, 2.0])`
-
-## `matmul(a, b) -> Tensor`
-
-Matrix product (or matrix·vector), shape-checked.
-
-- domain: 2-D shapes (m,k)·(k,n), or matrix·vector; typed ShapeError otherwise
-- shape: contraction
-- returns: `Tensor`
-- example: `matmul(eye(2), ones([2, 2]))`
-
-## `dot(a, b) -> float`
-
-Dot product of two vectors.
-
-- domain: two equal-length 1-D vectors (bounded reduction work)
-- shape: reduction
-- returns: `float`
-- example: `dot(tensor([1.0, 2.0]), tensor([3.0, 4.0]))`
-
-## `zeros(shape) -> Tensor`
-
-Tensor of zeros with the given shape.
-
-- domain: nonnegative exact int or list/tuple of them (bounded elements)
-- shape: constructor
-- returns: `Tensor`
-- example: `zeros([2, 3])`
-
-## `ones(shape) -> Tensor`
-
-Tensor of ones with the given shape.
-
-- domain: nonnegative exact int or list/tuple of them (bounded elements)
-- shape: constructor
-- returns: `Tensor`
-- example: `ones(3)`
-
-## `eye(n) -> Tensor`
-
-n×n identity matrix.
-
-- domain: one nonnegative exact int dimension (bounded elements)
-- shape: constructor
-- returns: `Tensor`
-- example: `eye(2)`
-
-## `arange(stop) -> Tensor`
-
-1-D tensor of 0.0..stop-1.
-
-- domain: exact integer stop (negative yields an empty tensor; bounded elements)
-- shape: constructor
-- returns: `Tensor`
-- example: `arange(4)`
-
-## `shape(value) -> list[int]`
-
-Dimensions of a tensor as a list of ints.
-
-- domain: a Tensor/Embedding/list (scalars report [])
-- shape: introspection
-- returns: `list[int]`
-- example: `shape(zeros([2, 3]))`
-
-# embedding
-
-## `embed(text) -> Tensor`
-
-Embed text as a rank-1 tensor via the configured embedding seam.
-
-- domain: any string (deterministic hash embedder unless a model is configured)
-- shape: constructor
-- returns: `Tensor`
-- effects: `model.embed`
-- example: `embed("sema native registry")`
-
-# reduction
-
-## `mean(values) -> int | rational | float`
-
-Mean; exact rational for exact inputs, float once any float enters.
-
-- domain: non-empty iterable of finite numbers
-- shape: reduction
-- returns: `int | rational | float`
-- example: `mean([1.0, 2.0, 4.0])`
-
-## `sum(values, start?) -> int | rational | float`
-
-Sum; exact for exact inputs, float once any float enters.
-
-- domain: iterable of finite numbers, plus an optional start value
-- shape: reduction
-- returns: `int | rational | float`
-- keywords: `start`
-- example: `sum([1, 2, 3], start=4)`
-
-
-
-# equation operators
-
-Differential operators available inside `equation:` blocks (LANGUAGE §5.28) — not `math.` members.
-
-# equation
-
-## `jacobian(target) -> Matrix`
-
-Jacobian matrix ∂f_i/∂x_j via forward-mode dual numbers.
-
-- domain: vector-valued expression over free scalar variables (bounded seed/work)
-- shape: differential
-- returns: `Matrix`
-- example: `jacobian([x^2, x * y])`
-
-## `hessian(target) -> Matrix`
-
-Hessian matrix via central differences of the exact dual gradient.
-
-- domain: scalar expression with &gt;= 1 free variable (bounded cubic work)
-- shape: differential
-- returns: `Matrix`
-- example: `hessian(x^2 + y^2)`
-
-
-
-# math (native)
-
-Scientific stdlib namespace — bring it in with `import math` (LANGUAGE §5.32).
-
-# unary
-
-## `math.cos(x) -> float | Tensor`
-
-Cosine of x.
-
-- domain: finite real x (radians)
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.cos(0.5)`
-
-## `math.sin(x) -> float | Tensor`
-
-Sine of x.
-
-- domain: finite real x (radians)
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.sin(0.5)`
-
-## `math.tan(x) -> float | Tensor`
-
-Tangent of x.
-
-- domain: finite real x (radians)
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.tan(0.5)`
-
-## `math.acos(x) -> float | Tensor`
-
-Arc cosine, in radians.
-
-- domain: x in [-1, 1]
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.acos(0.5)`
-
-## `math.asin(x) -> float | Tensor`
-
-Arc sine, in radians.
-
-- domain: x in [-1, 1]
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.asin(0.5)`
-
-## `math.atan(x) -> float | Tensor`
-
-Arc tangent, in radians.
-
-- domain: finite real x
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.atan(0.5)`
-
-## `math.cosh(x) -> float | Tensor`
-
-Hyperbolic cosine.
-
-- domain: finite real x; result must stay finite
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.cosh(0.5)`
-
-## `math.sinh(x) -> float | Tensor`
-
-Hyperbolic sine.
-
-- domain: finite real x; result must stay finite
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.sinh(0.5)`
-
-## `math.tanh(x) -> float | Tensor`
-
-Hyperbolic tangent.
-
-- domain: finite real x
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.tanh(0.5)`
-
-## `math.acosh(x) -> float | Tensor`
-
-Inverse hyperbolic cosine.
-
-- domain: x &gt;= 1
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.acosh(1.5)`
-
-## `math.asinh(x) -> float | Tensor`
-
-Inverse hyperbolic sine.
-
-- domain: finite real x
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.asinh(0.5)`
-
-## `math.atanh(x) -> float | Tensor`
-
-Inverse hyperbolic tangent.
-
-- domain: x in (-1, 1)
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.atanh(0.5)`
-
-## `math.exp(x) -> float | Tensor`
-
-e raised to x.
-
-- domain: finite real x; result must stay finite
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.exp(1.0)`
-
-## `math.exp2(x) -> float | Tensor`
-
-2 raised to x.
-
-- domain: finite real x; result must stay finite
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.exp2(3.0)`
-
-## `math.expm1(x) -> float | Tensor`
-
-exp(x) - 1, accurate near zero.
-
-- domain: finite real x; result must stay finite
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.expm1(0.5)`
-
-## `math.ln(x) -> float | Tensor`
-
-Natural logarithm.
-
-- domain: x &gt; 0
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.ln(2.0)`
-
-## `math.log2(x) -> float | Tensor`
-
-Base-2 logarithm.
-
-- domain: x &gt; 0
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.log2(8.0)`
-
-## `math.log10(x) -> float | Tensor`
-
-Base-10 logarithm.
-
-- domain: x &gt; 0
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.log10(100.0)`
-
-## `math.log1p(x) -> float | Tensor`
-
-ln(1 + x), accurate near zero.
-
-- domain: x &gt; -1
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.log1p(0.5)`
-
-## `math.sqrt(x) -> float | Tensor`
-
-Square root.
-
-- domain: x &gt;= 0
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.sqrt(2.0)`
-
-## `math.cbrt(x) -> float | Tensor`
-
-Cube root (defined for negative x).
-
-- domain: finite real x
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.cbrt(-8.0)`
-
-## `math.abs(x) -> float | Tensor`
-
-Absolute value (float kernel).
-
-- domain: finite real x
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.abs(-2.5)`
-
-## `math.fabs(x) -> float | Tensor`
-
-Absolute value (float kernel; alias of abs).
-
-- domain: finite real x
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.fabs(-2.5)`
-
-## `math.fract(x) -> float | Tensor`
-
-Fractional part (x - trunc(x)).
-
-- domain: finite real x
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.fract(2.75)`
-
-## `math.degrees(x) -> float | Tensor`
-
-Radians to degrees.
-
-- domain: finite real x (radians)
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.degrees(1.0)`
-
-## `math.rad2deg(x) -> float | Tensor`
-
-Radians to degrees (alias of degrees).
-
-- domain: finite real x (radians)
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.rad2deg(1.0)`
-
-## `math.radians(x) -> float | Tensor`
-
-Degrees to radians.
-
-- domain: finite real x (degrees)
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.radians(180.0)`
-
-## `math.deg2rad(x) -> float | Tensor`
-
-Degrees to radians (alias of radians).
-
-- domain: finite real x (degrees)
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.deg2rad(180.0)`
-
-## `math.recip(x) -> float | Tensor`
-
-Reciprocal 1/x.
-
-- domain: x != 0
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.recip(4.0)`
-
-## `math.sign(x) -> float | Tensor`
-
-Sign of x as -1.0, 0.0 (signed zero), or 1.0.
-
-- domain: finite real x
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.sign(-3.5)`
-
-## `math.sgn(x) -> float | Tensor`
-
-Sign of x (alias of sign).
-
-- domain: finite real x
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.sgn(-3.5)`
-
-## `math.erf(x) -> float | Tensor`
-
-Gauss error function.
-
-- domain: finite real x
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.erf(0.5)`
-
-## `math.erfc(x) -> float | Tensor`
-
-Complementary error function 1 - erf(x).
-
-- domain: finite real x
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.erfc(0.5)`
-
-## `math.gamma(x) -> float | Tensor`
-
-Gamma function Γ(x).
-
-- domain: finite real x, not a nonpositive integer; result must stay finite
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.gamma(4.5)`
-
-## `math.lgamma(x) -> float | Tensor`
-
-Natural log of |Γ(x)|.
-
-- domain: finite real x, not a nonpositive integer
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.lgamma(4.5)`
-
-## `math.log(x, base?) -> float | Tensor`
-
-Natural logarithm, or the base-`base` logarithm with two arguments.
-
-- domain: x &gt; 0; base &gt; 0 and base != 1 when given
-- shape: elementwise
-- returns: `float | Tensor`
-- example: `math.log(81.0, 3.0)`
-
-# binary
-
-## `math.atan2(y, x) -> float | Tensor`
-
-Arc tangent of y/x using both signs to pick the quadrant.
-
-- domain: finite reals (signed zeros respected)
-- shape: elementwise (binary broadcast)
-- returns: `float | Tensor`
-- example: `math.atan2(0.75, -0.25)`
-
-## `math.hypot(x, y) -> float | Tensor`
-
-Euclidean norm sqrt(x² + y²) without intermediate overflow.
-
-- domain: finite reals; result must stay finite
-- shape: elementwise (binary broadcast)
-- returns: `float | Tensor`
-- example: `math.hypot(3.0, 4.0)`
-
-## `math.copysign(magnitude, sign) -> float | Tensor`
-
-Magnitude of the first argument with the sign of the second.
-
-- domain: finite reals
-- shape: elementwise (binary broadcast)
-- returns: `float | Tensor`
-- example: `math.copysign(3.0, -0.0)`
-
-## `math.pow(base, exponent) -> float | Tensor`
-
-base raised to exponent (float power).
-
-- domain: finite reals; negative base needs an integral exponent; result must stay finite
-- shape: elementwise (binary broadcast)
-- returns: `float | Tensor`
-- example: `math.pow(2.0, 10.5)`
-
-## `math.fmod(x, y) -> float | Tensor`
-
-C-style remainder with the sign of x.
-
-- domain: finite reals, y != 0
-- shape: elementwise (binary broadcast)
-- returns: `float | Tensor`
-- example: `math.fmod(-7.5, 2.0)`
-
-## `math.remainder(x, y) -> float | Tensor`
-
-IEEE 754 remainder (nearest-multiple, ties to even).
-
-- domain: finite reals, y != 0
-- shape: elementwise (binary broadcast)
-- returns: `float | Tensor`
-- example: `math.remainder(7.0, 2.0)`
-
-## `math.nextafter(x, toward) -> float | Tensor`
-
-Next representable f64 after x toward the second argument.
-
-- domain: finite reals
-- shape: elementwise (binary broadcast)
-- returns: `float | Tensor`
-- example: `math.nextafter(1.0, 2.0)`
-
-# integer
-
-## `math.factorial(n) -> int`
-
-n! with checked i64 overflow.
-
-- domain: int 0 &lt;= n &lt;= 20 (i64 result)
-- shape: scalar
-- returns: `int`
-- example: `math.factorial(12)`
-
-## `math.comb(n, k) -> int`
-
-Binomial coefficient C(n, k) with checked i64 overflow.
-
-- domain: ints n &gt;= 0, k &gt;= 0 (0 when k &gt; n)
-- shape: scalar
-- returns: `int`
-- example: `math.comb(10, 3)`
-
-## `math.perm(n, k?) -> int`
-
-Partial permutations P(n, k) with checked i64 overflow.
-
-- domain: ints n &gt;= 0, k &gt;= 0 (k defaults to n; 0 when k &gt; n)
-- shape: scalar
-- returns: `int`
-- example: `math.perm(10, 3)`
-
-## `math.gcd(values...) -> int`
-
-Greatest common divisor of the arguments.
-
-- domain: any i64 ints (absolute values; 0 with no arguments)
-- shape: scalar
-- returns: `int`
-- example: `math.gcd(12, 18, 30)`
-
-## `math.lcm(values...) -> int`
-
-Least common multiple of the arguments with checked i64 overflow.
-
-- domain: any i64 ints (0 if any argument is 0); checked overflow
-- shape: scalar
-- returns: `int`
-- example: `math.lcm(4, 6)`
-
-## `math.isqrt(n) -> int`
-
-Integer square root: floor of the exact square root.
-
-- domain: int n &gt;= 0
-- shape: scalar
-- returns: `int`
-- example: `math.isqrt(17)`
-
-# rounding
-
-## `math.floor(x) -> int | Tensor`
-
-Largest integer &lt;= x.
-
-- domain: finite scalar (exact for int/rational; i64-checked result) or tensor (stays f64)
-- shape: elementwise
-- returns: `int | Tensor`
-- example: `math.floor(2.75)`
-
-## `math.ceil(x) -> int | Tensor`
-
-Smallest integer &gt;= x.
-
-- domain: finite scalar (exact for int/rational; i64-checked result) or tensor (stays f64)
-- shape: elementwise
-- returns: `int | Tensor`
-- example: `math.ceil(2.25)`
-
-## `math.trunc(x) -> int | Tensor`
-
-Integer part of x (toward zero).
-
-- domain: finite scalar (exact for int/rational; i64-checked result) or tensor (stays f64)
-- shape: elementwise
-- returns: `int | Tensor`
-- example: `math.trunc(-2.75)`
-
-## `math.round(x) -> int | Tensor`
-
-Nearest integer, ties to even.
-
-- domain: finite scalar (exact for int/rational; i64-checked result) or tensor (stays f64)
-- shape: elementwise
-- returns: `int | Tensor`
-- example: `math.round(2.5)`
-
-# tensor
-
-## `math.tensor(data) -> Tensor`
-
-Build a Tensor from nested numeric data.
-
-- domain: nested numeric lists/tuples with a consistent shape, or a scalar (rank 0); bounded rank/elements
-- shape: constructor
-- returns: `Tensor`
-- example: `math.tensor([1.0, 2.0])`
-
-## `math.matmul(a, b) -> Tensor`
-
-Matrix product (or matrix·vector), shape-checked.
-
-- domain: 2-D shapes (m,k)·(k,n), or matrix·vector; typed ShapeError otherwise
-- shape: contraction
-- returns: `Tensor`
-- example: `math.matmul(math.eye(2), math.ones([2, 2]))`
-
-## `math.dot(a, b) -> float`
-
-Dot product of two vectors.
-
-- domain: two equal-length 1-D vectors (bounded reduction work)
-- shape: reduction
-- returns: `float`
-- example: `math.dot(math.tensor([1.0, 2.0]), math.tensor([3.0, 4.0]))`
-
-## `math.zeros(shape) -> Tensor`
-
-Tensor of zeros with the given shape.
-
-- domain: nonnegative exact int or list/tuple of them (bounded elements)
-- shape: constructor
-- returns: `Tensor`
-- example: `math.zeros([2, 3])`
-
-## `math.ones(shape) -> Tensor`
-
-Tensor of ones with the given shape.
-
-- domain: nonnegative exact int or list/tuple of them (bounded elements)
-- shape: constructor
-- returns: `Tensor`
-- example: `math.ones(3)`
-
-## `math.eye(n) -> Tensor`
-
-n×n identity matrix.
-
-- domain: one nonnegative exact int dimension (bounded elements)
-- shape: constructor
-- returns: `Tensor`
-- example: `math.eye(2)`
-
-## `math.arange(stop) -> Tensor`
-
-1-D tensor of 0.0..stop-1.
-
-- domain: exact integer stop (negative yields an empty tensor; bounded elements)
-- shape: constructor
-- returns: `Tensor`
-- example: `math.arange(4)`
-
-# reduction
-
-## `math.mean(values) -> int | rational | float`
-
-Mean; exact rational for exact inputs, float once any float enters.
-
-- domain: non-empty iterable of finite numbers
-- shape: reduction
-- returns: `int | rational | float`
-- example: `math.mean([1.0, 2.0, 4.0])`
-
-## `math.sum(values, start?) -> int | rational | float`
-
-Sum; exact for exact inputs, float once any float enters.
-
-- domain: iterable of finite numbers, plus an optional start value
-- shape: reduction
-- returns: `int | rational | float`
-- keywords: `start`
-- example: `math.sum([1, 2, 3], start=4)`
-
-# constant
-
-## `math.pi: float`
-
-The circle constant π.
-
-- domain: attribute read; not callable
-- shape: scalar
-- returns: `float`
-- example: `math.pi`
-
-## `math.e: float`
-
-Euler's number e.
-
-- domain: attribute read; not callable
-- shape: scalar
-- returns: `float`
-- example: `math.e`
-
-## `math.tau: float`
-
-The circle constant τ = 2π.
-
-- domain: attribute read; not callable
-- shape: scalar
-- returns: `float`
-- example: `math.tau`
-
-## `math.inf: float`
-
-Positive infinity (f64).
-
-- domain: attribute read; not callable
-- shape: scalar
-- returns: `float`
-- example: `math.inf`
-
-## `math.nan: float`
-
-Quiet NaN (f64).
-
-- domain: attribute read; not callable
-- shape: scalar
-- returns: `float`
-- example: `math.nan`
-
-
-
 # `policies`
+
+# `def replace_digits_after_prefix`
+
+```sema
+def replace_digits_after_prefix(text: str, prefix: str, replacement: str) -> str !{}
+```
+
+**Parameters**
+
+| name | type |
+|---|---|
+| `text` | `str` |
+| `prefix` | `str` |
+| `replacement` | `str` |
+
+**Returns** `str`
+
+**Effects** `!{}`
 
 # `def redact_account_number`
 
@@ -1911,7 +1301,7 @@ def candidate_score(bank: BankLine, entry: LedgerEntry) -> f32 !{model.embed}
 # `def propose_candidates`
 
 ```sema
-def propose_candidates(bank: BankLine, ledger: list[LedgerEntry]) -> list[MatchCandidate] !{model.embed, observe.record}
+def propose_candidates(bank: BankLine, ledger: list[LedgerEntry]) -> list[MatchCandidate] !{fs.read, model.embed, observe.record}
 ```
 
 **Parameters**
@@ -1923,12 +1313,12 @@ def propose_candidates(bank: BankLine, ledger: list[LedgerEntry]) -> list[MatchC
 
 **Returns** `list[MatchCandidate]`
 
-**Effects** `!{model.embed, observe.record}`
+**Effects** `!{fs.read, model.embed, observe.record}`
 
 # `def decide_match`
 
 ```sema
-def decide_match(bank: BankLine, ledger: list[LedgerEntry]) -> ReconciliationDecision !{model.embed, observe.record}
+def decide_match(bank: BankLine, ledger: list[LedgerEntry]) -> ReconciliationDecision !{fs.read, model.embed, observe.record}
 ```
 
 **Parameters**
@@ -1940,12 +1330,12 @@ def decide_match(bank: BankLine, ledger: list[LedgerEntry]) -> ReconciliationDec
 
 **Returns** `ReconciliationDecision`
 
-**Effects** `!{model.embed, observe.record}`
+**Effects** `!{fs.read, model.embed, observe.record}`
 
 # `def reconcile_statement`
 
 ```sema
-def reconcile_statement(lines: list[BankLine], ledger: list[LedgerEntry]) -> list[ReconciliationDecision] !{model.embed, observe.record}
+def reconcile_statement(lines: list[BankLine], ledger: list[LedgerEntry]) -> list[ReconciliationDecision] !{fs.read, model.embed, observe.record}
 ```
 
 **Parameters**
@@ -1957,7 +1347,7 @@ def reconcile_statement(lines: list[BankLine], ledger: list[LedgerEntry]) -> lis
 
 **Returns** `list[ReconciliationDecision]`
 
-**Effects** `!{model.embed, observe.record}`
+**Effects** `!{fs.read, model.embed, observe.record}`
 
 
 
@@ -2094,6 +1484,22 @@ def load_counterparty_entries(db: Db, tenant_id: str, counterparty_id: str, star
 | `decisions` | `int` |  |
 | `drafts` | `int` |  |
 | `degraded` | `bool` |  |
+
+# `def degraded_summary`
+
+```sema
+def degraded_summary(statement_lines: int) -> LedgerRunSummary !{}
+```
+
+**Parameters**
+
+| name | type |
+|---|---|
+| `statement_lines` | `int` |
+
+**Returns** `LedgerRunSummary`
+
+**Effects** `!{}`
 
 # `def run_reconciliation_batch`
 

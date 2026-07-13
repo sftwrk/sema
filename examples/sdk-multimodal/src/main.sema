@@ -1,12 +1,26 @@
-# End-to-end multimodal via the Sema SDK: real small HF models behind native
-# Sema functions. Runs for real once `sema get-models` extras are installed.
-from sdk_multimodal.ai import caption, ocr, vqa, transcribe, speak
+# Portable bridge fixture for the Sema SDK multimodal surface. The explicit
+# `real` profile runs the development HuggingFace adapters without fallback.
+from sdk_multimodal.ai import backend_profile, caption, ocr, vqa, transcribe, speak
+
+assure silver
+
+def exercise_fixture(out_path: str) -> list[str] !{proc.run, fs.read, fs.write, ffi.call}:
+    description = caption("text.png")
+    text = ocr("text.png")
+    answer = vqa("text.png", "what color is the box?")
+    speak("the quick brown fox jumps over the lazy dog", out_path)
+    transcript = transcribe(out_path)
+    return [description, text, answer, transcript]
 
 def main() -> None !{proc.run, fs.read, fs.write, ffi.call, observe.record}:
-    # Vision: describe an image; OCR: read the printed text; VQA: answer about it.
-    log.info("caption", text=caption("text.png"))
-    log.info("ocr", text=ocr("text.png"))
-    log.info("vqa", answer=vqa("text.png", "what color is the box?"))
-    # Speech round-trip: TTS writes audio, STT reads it back.
-    speak("the quick brown fox jumps over the lazy dog", "spoken.wav")
-    log.info("stt (round-trip)", text=transcribe("spoken.wav"))
+    results = exercise_fixture("spoken.wav")
+    log.info("multimodal bridge", profile=backend_profile())
+    log.info("caption", text=results[0])
+    log.info("ocr", text=results[1])
+    log.info("vqa", answer=results[2])
+    log.info("stt (round-trip)", text=results[3])
+
+test "checked-in fixture exercises every multimodal bridge operation":
+    check backend_profile() == "fixture"
+    results = exercise_fixture("spoken.wav")
+    check results == ["a red outlined box beside the text HELLO SEMA", "HELLO SEMA", "red", "the quick brown fox jumps over the lazy dog"]

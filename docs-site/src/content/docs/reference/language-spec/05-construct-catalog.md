@@ -466,10 +466,12 @@ expand to `example allow:` and `example deny:` cases. Commas separate items insi
 while new rows keep diagnostics local. The repeated one-line spelling stays legal and is the
 canonical AST printed by formatter/debug tooling.
 
-**`examples:` are verified, not decorative.** At load, each direct-effect example is checked
-against the policy: an `allow:` example must be admitted and a `deny:` example must be denied,
-or loading fails with a `policy example claims …` error. (Function-call examples — e.g.
-`allow: write_book(...)` — are skipped pending effect inference on the callee.)
+**`examples:` are verified, not decorative.** Each direct-effect example is checked
+against the policy: an `allow:` example must be admitted and a `deny:` example must be denied.
+A contradiction fails `sema check` as a static error, and loading fails with the same
+`policy example claims …` message, so `run` never starts on a self-contradictory policy.
+(Function-call examples — e.g. `allow: write_book(...)` — are skipped pending effect
+inference on the callee.)
 
 Rules reference **effect instances**: `net.connect("api.internal:443")`, `fs.read("data/**")`.
 An `except` list takes instances of the row's effects; a bare string in an `except` list
@@ -633,8 +635,10 @@ internal IR, [07](./research/07-interop.md)); foreign calls carry a declared eff
 translation under **type-constrained decoding** (generated code well-typed by construction,
 halving compile errors — [PLDI 2025](https://arxiv.org/abs/2504.09246)), gated by differential
 testing against the source, synthesized properties, and contracts; the result is
-content-addressed in the lockfile; verification failure falls back to `native` binding
-automatically ([07](./research/07-interop.md)).
+content-addressed in the lockfile. Only an admitted translation may execute: a missing or
+unverified artifact fails with a typed `PortedError` and points to the deterministic port and
+differential-verification gate. It never changes execution regime by silently binding or
+fabricating a result ([07](./research/07-interop.md)).
 
 **Import surface forms.** `native import <path> [as name]` takes an ecosystem path whose
 first segments select host and isolation tier — `native import numpy as np` (embedded
@@ -672,7 +676,11 @@ Bridge calls emit foreign-call events with source hash, bridge mode, data crossi
 JS-host modes are fast but only best-effort confined inside the process; `python.isolated`,
 `js.component`, and the out-of-process `node.host` mode are capability-exact at the process or
 component boundary. C and C++ bindings enter through `c.abi`/`cpp.abi` wrappers over the C ABI;
-raw C++ ABI binding is not a stable Sema surface.
+raw C++ ABI binding is not a stable Sema surface. The current C implementation derives its
+supported trampolines from the declaration, compiles or copies verified bytes into a private
+unique artifact, loads and immediately unlinks it, and reuses the handle only within that
+interpreter. It rejects in-process C calls under governance and DAP until an isolated native
+worker can enforce the policy boundary and keep native output off the debug protocol stream.
 
 **Failure modes.** Translating ecosystem-dependent code (NumPy-class) → compile error directing
 to `native`; translation gaming its own tests → the differential oracle is the source program,
@@ -680,7 +688,10 @@ not synthesized expectations; every verified Python→Sema pair doubles as train
 (MultiPL-T recipe, [arXiv:2308.09895](https://arxiv.org/abs/2308.09895)). Inline foreign code
 that requests forbidden imports/effects is rejected at the bridge policy boundary; exceptions
 cross back as typed `ForeignError` values containing both foreign frames and the Sema
-descriptor stack.
+descriptor stack. An unsupported bridge mode or unavailable Python/Node/C adapter fails with a
+typed bridge error in every runtime mode; a plain `ported def` without an admitted translation
+fails with `PortedError`. Neither path synthesizes a foreign return from the function name,
+contracts, or return type.
 
 ## 5.11 `supervise` / `heal` — governed self-healing
 
@@ -854,6 +865,31 @@ rule as `parallel` lambdas (§3.8): immutable captures unless the type is thread
 serial chains → visible in the observability tool as scheduler stalls, not mystery latency.
 
 ## 5.13 Interpolated literals, pattern matching, and SQL templates
+
+**String literals (implemented, 2026-07-13).** Both quote forms are
+interchangeable — `"…"`/`'…'`, and triple `"""…"""`/`'''…'''` — with prefixes
+binding only when lowercase and immediately adjacent (uppercase or unknown
+prefixes lex as an identifier followed by a string; a deliberate divergence
+from Python's case-insensitive prefixes, keeping one canonical spelling):
+`f` / `rf` / `fr` (templates), `sql` (typed SQL), `re` (regex), `r` (raw).
+Ordinary single-line bodies resolve a Python-oriented escape set — `\n` `\t`
+`\r` `\\` `\"` `\'` `\0` `\a` `\b` `\f` `\v`, `\xHH`, `\uXXXX`, `\UXXXXXXXX`
+(exact digit counts naming a Unicode scalar value), and `\<newline>` line
+continuation — and an **unknown escape is a loud lex error**, never silently
+kept (stricter than Python's deprecation warning; `\N{name}` and octal escapes
+are rejected). Raw bodies (`r`/`rf`/`fr`/`re`) keep every backslash; a
+backslash before the delimiter keeps both characters and does not terminate,
+so — as in Python — a raw string cannot end in a lone backslash. Regex
+literals are raw, so `re"^\d+$"` reaches the engine untouched. Triple-quoted
+bodies are **always raw** and multi-line — an intentional divergence from
+Python so docstrings and prompts keep LaTeX and backslashes verbatim — and
+`f`/`sql` prefixes still interpolate over them. In f-strings, `{{`/`}}` spell
+literal braces in every form; the non-raw form additionally accepts `\{`/`\}`
+(a Sema extension), while in `rf`/`fr` a backslash is an ordinary character
+and `{` still opens an interpolation (Python's raw-f rule). Format specs
+`{expr:spec}` implement the documented subset
+`[[fill]align][0][width][.precision][type]` with types `f/e/d/x/X/o/b/%/s`;
+an unsupported spec is a loud `FormatError`.
 
 **Syntax.**
 
@@ -2031,8 +2067,11 @@ mid-flow" in a blanket wrapper instead of the element type).
 LLM completion token-by-token: each decoded piece is emitted live (printed as it arrives) and
 the streamed chunks are returned as a list — so a program shows partial output instead of
 blocking for the whole completion. The real GGUF backend streams true model tokens on-device
-(verified: TinyLlama streaming "Paris…" token by token, zero Python); with no model configured
-a deterministic mock streams word-by-word so the behavior is testable. `generate(prompt,
+(verified: TinyLlama streaming "Paris…" token by token, zero Python). With no `@provides("generate")`
+provider and no configured real model, `generate_stream` fails loud with a typed `ModelUnavailable` —
+unless the deterministic engine is explicitly opted in (`[engine] deterministic = true` in `sema.toml`,
+or `SEMA_DETERMINISTIC=1`), under which a deterministic completion streams word-by-word so the behavior
+is testable; it is never a silent fallback for a configured-but-failed real backend. `generate(prompt,
 max_tokens)` is the non-streaming form; the SDK wraps both as `complete` / `chat_stream`.
 *Implementation note:* the tree-walking interpreter is single-threaded and streams here are
 eager (the chunk list is materialized), so "streaming" means live incremental emission via a
@@ -2051,19 +2090,39 @@ on the first sentence while later ones render. Together they make speech-to-spee
 transcribe-while-speaking → generate (streaming) → speak-per-sentence.
 ## 5.26 Debugging — `breakpoint`, time travel, and pipeline probes
 
-**Implementation status (2026-07-10).** This section defines the target debug
+**Implementation status (2026-07-13).** This section defines the target debug
 semantics; only a bounded observation slice is implemented. Every interpreter
-now owns `.sema/runs/<run-id>/{manifest.json,journal.jsonl}`, and oversized
+now owns `.sema/runs/<run-id>/{manifest.json,journal.jsonl,completion.json}`, and oversized
 events or quota exhaustion become explicit `journal.gap` records. `sema debug
 serve &lt;run-dir|project-dir&gt; [--latest] [--port N]` exposes a token-protected,
 loopback-only, read-only manifest/event API and a TypeScript graph/timeline/
-statistics viewer. The DAP server has request-driven initialization/launch,
-bounded strict framing and JSON, routed program output, and deterministic
-cancellation/output-close tests. The unified observation ABI, `sema debug run`,
-source/AST panes and stable node ids, deterministic replay/backwards stepping,
-debug-tainted forks, governed remote attach, and measured trace overhead remain
-production-readiness work; the prose below must not be read as evidence that
-those parts have shipped.
+statistics/source viewer; `sema debug run`, immutable source/AST snapshots,
+stable node IDs, and deterministic whole-run digest replay are implemented.
+Captured check-family and semantics events link to exact immutable expressions
+when the span resolves uniquely. A first typed observation-v1 slice records an
+outer circuit plus isolated parallel-agent fan-out, merge, status, monotonic
+spans, and agent-budget usage in the authoritative chained journal; the bounded
+debug API and TypeScript UI render those declared nodes/edges/spans without
+inferring topology from adjacent event kinds. The DAP server has request-driven
+initialization/launch (`stopOnEntry` honored), bounded strict framing and JSON,
+routed program output, and deterministic cancellation/output-close tests; the
+interactive loop — a breakpoint hit, `stackTrace`/`scopes`/`variables`,
+pure-expression `evaluate`, and `next`/`stepIn`/`stepOut` — is end-to-end
+protocol-tested. Breakpoints verify only on statement lines the stepping hook
+can reach: blank/comment/non-statement lines, module top-level lines (they run
+at load, before stepping starts), `assure`-only `test` bodies, and declarative
+`simulate` bodies answer `verified:false` with the reason, and a client's
+`condition`/`hitCondition`/`logMessage` fields are rejected loudly rather than
+installed as lying unconditional breakpoints. The `breakpoint [when guard]`
+statement pauses an attached session: the guard must be side-effect-free (the
+same allowlist as debug `evaluate`, decided through the checked truth boundary);
+an effectful or `semantics(...)` guard is a typed `DebugUnsupported` error for
+now — the session-budgeted semantic breakpoint below remains target semantics —
+and without a debugger the statement is the documented no-op. Unsupported
+`attach` fails closed without starting a program. Complete observation coverage,
+general producer correlation, backwards stepping, debug-tainted forks, genuine
+governed attach, and measured trace overhead remain production-readiness work;
+the prose below must not be read as evidence that those parts have shipped.
 
 The premise is that Sema already records what a debugger needs: the journal (RUNTIME §6)
 captures every model call (prompt, seed, model hash, output), contract check, policy
@@ -2232,7 +2291,7 @@ regex-only masking sold as sound (two tiers, honestly labeled).
 
 ## 5.28 Equations — native mathematical formalism
 
-**Implementation status (2026-07-10).** Iterative equation results now cross
+**Implementation status (2026-07-12).** Iterative equation results now cross
 the runtime boundary as first-class `Approx` values with `.value`, `.residual`,
 `.converged`, `.method`, and `.iterations`; callers must extract `.value`
 explicitly. Non-finite JSON/foreign values use tagged encodings instead of
@@ -2254,9 +2313,18 @@ scientific-unary table for trig/inverse/hyperbolic, exp/log, sqrt/cbrt,
 abs/sign/recip/angles, and erf/erfc/gamma/lgamma. It maps scalars, vectors, and
 matrices with indexed `DomainError`; symbolic inputs remain formal/exact.
 Forward AD implements the corresponding formulas including erf/erfc, while
-gamma/lgamma return typed `NotDifferentiable`. Equation rounding/`fract`,
-complex/dtype/device domains, and wider AD remain open. Assumptions, symbolic
-integration, complex/interval domains, wider factorization, CSP/SMT
+gamma/lgamma return typed `NotDifferentiable`. The separate equation
+`floor`/`ceil`/`round`/`trunc`/`fract` surface is exact-arity and maps exact or
+finite approximate scalars, symbolic expressions, numeric lists/tuples, and
+rank-1/rank-2 dense-real tensors. `round` is half-even; `fract` preserves signed
+zero; work is capped at depth 128 and 1,000,000 visited values. All five are
+conservatively nondifferentiable on variable-dependent AD paths. Unicode floor/
+ceiling notation, `round(x, ndigits)`, decimal/interval/dual rounding, complex
+tensor/symbolic/AD and dtype/device domains, and wider AD remain open.
+Ordinary runtime code now has a public finite `complex` scalar with checked
+mixed-real arithmetic, signed-zero branch-aware sqrt/exp/log/sin/cos/tan,
+attributes, annotations, and tagged JSON. Assumptions, symbolic integration,
+complex equation/interval domains, wider factorization, CSP/SMT
 certificates, and the release-scale differential corpora are not implemented.
 Production completeness is governed by
 [SCIENTIFIC-COMPUTING.md](./SCIENTIFIC-COMPUTING.md), the release-blocking matrix
@@ -2264,6 +2332,31 @@ for number domains, functions/symbolics, shape/dtype/device dispatch, linalg/
 solvers/numerics/statistics, oracle/performance gates, and sound external formal
 adapters. The kernels below are partial implementation evidence, not that
 completion claim.
+
+The bounded finite-value slice is now explicit in ordinary code and equations:
+`FiniteSet(...)`, `set(list_or_tuple)`, set literals, algebra/membership/subset
+operators, derived finite-set functions, and reason-carrying `Truth` values.
+Sets retain at most 4,096 canonical finite elements, power sets accept at most
+12 inputs, and indexed folds cap family size, retained work, and equation
+comparison work. Empty indexed intersection is `UnknownUniverse`; mixed equal
+numeric representations are rejected rather than choosing an operand-dependent
+representative. `¬ ∧ ∨ ⊕ ⇒ ⇔` and `logical_*` use strong-Kleene logic, while
+ordinary ASCII `not/and/or/xor` remain strict two-valued operators. Unknown has
+no implicit boolean conversion. Tensor set dispatch, symbolic/infinite sets,
+tagged JSON interchange, complements, partitions/quotients, supremum/infimum,
+benchmarks, and platforms remain planned.
+
+The bounded dense-real LP slice is public as
+`linear_program(c, A, b[, max_iterations])` and the exact alias `lp`. It solves
+only `max c·x` subject to `A x <= b` and `x >= 0`, using a deterministic
+two-phase simplex with stable Bland pivots. The structured result exposes one
+of `Optimal`/`Infeasible`/`Unbounded`/`IterationLimit`/`NumericalFailure`, an
+optional solution/objective, optional primal-feasibility residual, iterations,
+and method. Each incumbent is replayed against every original constraint with
+per-row scaling. Missing optima remain `None`, never NaN or invented values. The
+64-variable/128-constraint/32,768-cell/100,000-iteration resource profile and
+the still-open modeling, certificates, domain, sparse/tensor, performance, and
+platform surfaces are specified in SCIENTIFIC-COMPUTING §6.
 
 One construct, not two hundred keywords: **`equation` opens a block in which
 mathematical notation *is* the syntax**, and the compiler lowers it to typed,
@@ -2282,7 +2375,7 @@ equation ridge_loss(w: Vec[f64], X: Matrix[f64], y: Vec[f64], lam: f64) -> f64:
     L(w) := (1/n) * Σ_{i ∈ 0..n} (⟨X[i], w⟩ - y[i])^2 + lam * ‖w‖_2^2
     return L(w)
 
-equation fit(X: Matrix[f64], y: Vec[f64], lam: f64) -> Vec[f64]:
+equation fit(X: Matrix[f64], y: Vec[f64], lam: f64) -> Approx[Vec[f64]]:
     return argmin_{w ∈ Reals(cols(X))} ridge_loss(w, X, y, lam)
 
 def step(w: Vec[f64], lr: f64) -> Vec[f64] !{}:
@@ -2305,15 +2398,20 @@ equation all_feasible(plan: list[Route], cap: f64) -> bool:
   `∫_{a}^{b} f(x) dx` (adaptive numeric), `∮` reserved; ASCII
   `sum`/`prod`/`integral`.
 - **Calculus**: `∇f` (forward-mode autodiff, exact to machine precision —
-  never symbolic-guessed), `∂f/∂x`, `d/dx f(x)`, `jacobian(f)`, `hessian(f)`
-  (`∇²`), `Δ` Laplacian; a non-differentiable call site is a typed error,
-  not a NaN.
+  never symbolic-guessed), `jvp(f, v)` (one forward directional lane over
+  lexicographically sorted free scalar variables), `∂f/∂x`, `d/dx f(x)`,
+  `jacobian(f)`, `hessian(f)` (`∇²`), `Δ` Laplacian; a non-differentiable call
+  site is a typed error, not a NaN. `jvp` accepts a scalar or flat-vector
+  target and a finite one-dimensional tangent of exactly matching length; it
+  does not claim reverse-mode semantics.
 - **Optimization**: `min`/`max`/`argmin`/`argmax`/`sup`/`inf` with binder
   subscripts and constraint tails — `argmin_{x ∈ [0,1]} f(x) s.t. g(x) ≤ 0,
   h(x) = 0` (also `subject to`). Discrete domains solve exhaustively;
   continuous domains use bracketed 1-D search / projected gradient descent
   with the method recorded in the result's provenance.
-- **Sets and logic**: `∈ ∉ ⊆ ⊂ ∪ ∩ \`, set builder `{ x ∈ D : P(x) }`,
+- **Sets and logic**: `∈ ∉ ⊆ ⊂ ⊇ ∪ ∩ ∖ △`, set builder `{ x ∈ D : P(x) }`;
+  ASCII set algebra is spelled `union`/`intersection`/`set_difference`/
+  `symmetric_difference` (ASCII backslash is not an operator),
   `¬ ∧ ∨ ⊕ ⇒ ⇔`, `≤ ≥ ≠` (these three alias into ordinary Sema too).
 - **Linear algebra and geometry**: `⟨x, y⟩` inner product, `‖x‖`/`‖x‖_p`
   norms, `|x|` absolute value, postfix `^T` transpose, `A B` matrix product
@@ -2584,10 +2682,17 @@ lattice as every other model output (§3.5). Pipelines are lexically scoped and
 compose (an inner `with pipeline` layers onto the outer stack); with no active
 pipeline, a semantic op is the raw inference (no hooks, no repair).
 
-**Dynamic semantics.** The tier-0 runtime dispatches semantic inference through
-the deterministic MockEngine (RUNTIME §2.2), so the *mechanics* — operator
+**Dynamic semantics.** A model-backed semantic op needs a resolver: a
+`@provides` provider, a configured real model, or the explicit deterministic
+opt-in (`[engine] deterministic = true` / `SEMA_DETERMINISTIC=1`). Under the
+deterministic opt-in the runtime dispatches semantic inference through the
+built-in deterministic engine (RUNTIME §2.2), so the *mechanics* — operator
 dispatch, pre/post hooks, validation and self-repair — are exact and
-replayable; a real model engine swaps in behind the same interface. Every
+replayable; a `@provides` provider or a real model engine swaps in behind the
+same interface. With none of the three a model-backed semantic op fails loud
+(`SemanticJudgeUnavailable` / `ModelUnavailable`) rather than silently mocking,
+while grounded ops (`~=`, `embed`, `semantic.similar`/`cluster`/`dedup`) still
+resolve on the built-in embedder with no opt-in. Every
 semantic op journals `semantic.op` (verb, query digest, repair round, status),
 so the semantic debugger (§5.26) shows exactly what was asked, how it was
 pre/post-processed, and how many repair rounds it took.
@@ -2646,8 +2751,11 @@ library afterthought. Sema has a first-class n-dimensional **tensor** type and
 binds the host (Rust) standard library for math, IO, and collections so those
 don't get reimplemented per program.
 
-**Tensors.** `Tensor` is a dense f64 array with a shape (`[]` scalar, `[n]`
-vector, `[r, c]` matrix, higher-rank general). The CPU backend is native; an
+**Tensors.** `Tensor` is a dense typed array with a shape (`[]` scalar, `[n]`
+vector, `[r, c]` matrix, higher-rank general). Storage is explicit `f64`,
+canonical byte-backed `bool`, or finite `complex`; construction infers one
+uniform dtype, while an empty bool/complex tensor requires `dtype="bool"` or
+`dtype="complex"`. Mixed payloads fail with `DTypeError`. The CPU backend is native; an
 accelerated backend (candle/wgpu — GPU when present, CPU otherwise) swaps in
 behind the same operations (RUNTIME §2.2 discipline), so programs never change.
 
@@ -2657,14 +2765,19 @@ b = a + a                 # elementwise (NumPy/PyTorch-shaped)
 c = a * 2.0               # scalar broadcast
 d = matmul(a, a)          # matrix product, shape-checked
 e = a ** 2.0              # elementwise power
+c64 = tensor([complex(1.0, 2.0), complex(-3.0, 0.5)], dtype="complex")
+phase = math.exp(c64)      # checked, elementwise finite complex result
+total = sum(c64)           # deterministic finite complex scalar
+masked = where(tensor([true, false], dtype="bool"), c64, c64)
 z = zeros([2, 3]); i = eye(3); r = arange(10)
 v = embed("a sentence")   # string -> vector, one call
 ```
 
-**Dimension safety.** Shape is enforced: elementwise ops require matching shapes
-(scalars broadcast), `matmul` requires the inner dimensions to agree, and a
-mismatch is a typed `ShapeError` naming both shapes — *"cannot elementwise-add
-tensors of shape [1, 2] and [2, 1] — dimensions do not match"*. The tier-0
+**Dimension safety.** Shape is enforced: elementwise arithmetic and binary
+`math` functions use NumPy's deterministic trailing-axis rule (aligned
+dimensions must be equal or one; scalars are rank zero), `matmul` requires the
+inner dimensions to agree, and an incompatible pair is a typed `ShapeError`
+naming both shapes — *"cannot broadcast tensor shapes [2, 3] and [2]"*. The tier-0
 runtime raises this at evaluation; a static shape-checker (compile-time
 dimension safety, the "linter yells at you" goal) is the natural next layer on
 the same shape metadata (Q20). Tensors bridge the equation engine both ways: a
@@ -2684,17 +2797,86 @@ libraries under namespaces, adapted to its syntax:
   and Embedding without changing shape; finite-to-non-finite results raise
   `DomainError`, including the failing tensor index. Shape-aware binary
   `atan2`/`hypot`/`copysign`/`pow`/`fmod`/IEEE `remainder`/`nextafter`/
-  `log(x, base)` accept scalar broadcast or exact tensor shapes only and raise
+  `log(x, base)` use the same bounded trailing-axis broadcast and raise
   typed shape/domain/division errors. Checked-i64 `factorial`/`comb`/`perm`/
   `gcd`/`lcm`/`isqrt` and scalar floor/ceil/trunc/ties-even round fail loudly on
-  overflow; tensor rounding remains `f64`. Complex/bool-tensor/reduction/dtype/
-  device/NumPy-broadcast/equation/AD coverage remains pending under the W3
+  overflow; tensor rounding remains `f64`. Dense-f64 `sum`/`mean`/`prod`/
+  `min`/`max`/`argmin`/`argmax` accept an optional signed `axis` plus boolean
+  `keepdims`; omitted axes reduce all elements, negative axes normalize by
+  rank, sum/product use `0.0`/`1.0` empty identities, and other empty reductions
+  fail with `DomainError`. The bounded complex-tensor slice supports
+  trailing-axis `+`/`-`/`*`/`/` with complex↔finite-real promotion, unary
+  negation and `abs`, and elementwise `sqrt`/`exp`/`log`/`ln`/`sin`/`cos`/`tan`;
+  every output component must remain finite. Complex order, floor/mod/power,
+  reductions, `where`, contraction/linalg, indexing transforms, foreign JSON,
+  AD, sparse/device, and broader functions remain typed unsupported. Wider dtype/
+  device/equation/AD coverage remains pending under the W3
   matrix, as does the generated compiler/typechecker/docs/LSP native-signature
   registry.
 - **`io`** — `io.read_file`/`io.write_file`/`io.lines`/`io.exists`/`io.print`/
   `io.println`/`io.eprint`, a thin honest surface over `std::fs`/`std::io`
   (paths relative to the project root; read/write return `Result` for
   `expect`/`except`).
+- **`lean`** — `lean.check(source)` is an explicitly imported, effectful
+  Lean 4.10.0 adapter requiring `!{proc.run}`. It accepts at most 256 KiB of
+  UTF-8 source, runs version and source checks with 15-second and 256-KiB-per-
+  output-stream bounds in a private temporary directory, and returns a typed
+  `LeanCheckResult`: future proof evidence is reserved for a named-theorem-only
+  allowlisted fragment of complete unindented LF-only single-line declarations
+  (any `\r`, including CRLF, is rejected rather than normalized) with no `sorry`,
+  axiom/notation/fixity declarations, unsafe/metaprogram/environment
+  commands, or native-evaluation escape hatches (`native_decide`,
+  `Lean.ofReduceBool`, `Lean.trustCompiler`, `implemented_by`, `extern`),
+  and only ordinary closed strings (raw, interpolated/prefixed, and
+  triple-quoted forms are outside the fragment),
+  warnings, or output. `example` is rejected because Lean 4.10 elaborates it
+  without retaining a declaration, so an `.olean` contains no persisted proof
+  root to replay. Acceptance additionally requires exit-zero kernel checking,
+  verified executable provenance, and production subprocess confinement. Sema
+  captures only the raw selection environment before project code runs; that
+  capture is I/O-free. Source validation and a source/pin/policy-bound
+  `proc.run` discovery approval precede toolchain resolution/hashing, and a
+  second identity-bound execution approval precedes temporary artifacts or
+  child processes.
+  Ordinary `PATH`/elan discovery may execute for development but returns
+  `CheckedUntrusted` with `accepted = false`; it can never become proof
+  evidence. Production `Verified` additionally requires an absolute canonical
+  direct executable in `SEMA_LEAN_BINARY`, an exact 64-hex SHA-256 pin in
+  `SEMA_LEAN_SHA256`, and a canonical symlink-free toolchain whose executable,
+  modules, libraries, directories, and every ancestor are root-owned and not
+  group/world writable. A candidate macOS runner can revalidate the direct
+  launcher, clear the environment, deny network and writes, transport exact
+  bounded source bytes once through stdin to Lean's `/dev/fd/0`, and emit a
+  32-field `sema.lean-certificate/v2` metadata record. This closes the former
+  same-UID source-path swap race, but its current Seatbelt profile is
+  allow-by-default for reads, process creation, and IPC; it also lacks CPU,
+  memory, process-count, descriptor, and scratch quotas, does not bind the full
+  toolchain/checker/auditor dependency closure, and does not replay a sealed
+  proof artifact or audit transitive axioms. `lean4checker --fresh` on Lean
+  4.10 would add same-kernel replay, not implementation-independent
+  verification; the official comparator does not support Lean 4.10. The public
+  adapter therefore hard-disables this prototype on every platform. **PATH
+  development checks may return
+  `CheckedUntrusted`; every valid explicit pin returns `Unavailable` without
+  execution; `AuthenticatedConfined` and `Verified` are reserved and
+  unreachable.** Every current result keeps `accepted = false`,
+  `execution_confined = false`, `origin_authenticated = false`, and
+  `certificate_replayed = false`. Other outcomes are
+  `Unknown` for rejected source, `Unavailable` for a missing/wrong-version
+  toolchain, and `Error` for adapter/resource failures — including transport
+  tampering, toolchain trust drift, and certificate replay rejection, which
+  are never silently downgraded. Evidence includes the
+  exact version output, SHA-256 of the submitted source and selected executable,
+  canonical executable path, provenance classification, clean process exit,
+  and both process exit codes. Authentic results are tracked by in-process
+  origin identity, are immutable, and have no implicit truth value; nominal
+  lookalike structs are rejected/reserved. `lean.is_verified(value)` is the only
+  origin-checking consumer and currently returns false for every value. JSON or
+  copied fields are ordinary data, not proof authenticity. Stdout is bounded
+  diagnostic data and is never proof evidence. Production-trusted execution
+  currently fails closed on every platform. Governed runs cannot execute pinned
+  checks until a qualified runner exists; the best-effort development path is
+  never promoted into a governance guarantee.
 - **Collections** — `list`/`dict`/`set` are native with the expected method set
   (list: `append`/`extend`/`insert`/`pop`/`sort`/`reverse`/`index`/`count`/
   `slice`/`first`/`last`/`contains`/`join`; dict: `get`/`set`/`keys`/`values`/
@@ -2708,8 +2890,8 @@ elementwise on tensors. Logarithms/roots/trig come from the `math` binding.
 
 *Rejected alternatives:* tensors as a bridged third-party type (loses dimension
 safety, trust labels, and native operators — arrays are core to the AI-bridge
-thesis); silent broadcasting of incompatible shapes (NumPy's occasional
-footgun — Sema errors unless shapes match or one side is scalar);
+thesis); broadcasting without one explicit trailing-axis law, typed
+incompatibility, element/work bounds, and cross-engine oracle evidence;
 reimplementing libm/std collections in-language (the `math`/`io`/collection
 bindings adapt the host stdlib instead); overloading `^` for power (it stays
 bitwise-xor; `**` is power, matching the equation block's `^`-is-power only
@@ -2717,8 +2899,12 @@ inside equations).
 
 ## 5.33 The real model backend (candle, GPU)
 
-The tier-0 runtime ships a deterministic `MockEngine` (RUNTIME §2.2) so programs
-are hermetic and reproducible in tests. §5.33 adds the *real* backend it stands
+The tier-0 runtime ships a built-in deterministic engine (RUNTIME §2.2) that
+runs only under an explicit opt-in (`[engine] deterministic = true` in
+`sema.toml`, or `SEMA_DETERMINISTIC=1`) so programs are hermetic and reproducible
+in tests; without that opt-in and with no provider or real model, model-backed
+ops fail loud with a typed error (`ModelUnavailable`, §5.43) rather than silently
+mocking. §5.33 adds the *real* backend it stands
 in for: `sema-model`, a pure-Rust local-inference engine built on **candle**
 (no Python) that loads a quantized **GGUF** language model and runs it on the
 **GPU** — Apple **Metal** when present (this repo is developed on an M3 Max),
@@ -2746,10 +2932,12 @@ Design points:
   device (`Device::new_metal`) with CPU fallback; `generate(prompt, max, temp,
   seed)` runs a greedy/temperature decode loop with a seeded sampler, so runs
   are reproducible.
-- **Honest boundary.** Mock stays the default for hermetic tests; the real
-  backend is what you point at a downloaded model. Wiring the real engine
-  *through the interpreter* (so `sema run --model …` uses it for `simulate`/
-  `semantic` ops rather than the mock) is the next integration step — the
+- **Honest boundary.** The built-in deterministic engine is the explicit
+  hermetic opt-in (`[engine] deterministic = true` / `SEMA_DETERMINISTIC=1`),
+  never a silent fallback for a configured real backend; the real backend is
+  what you point at a downloaded model. Wiring the real engine *through the
+  interpreter* (so `sema run --model …` uses it for `simulate`/`semantic` ops
+  rather than the deterministic engine) is the next integration step — the
   generation core and CLI entry (`sema infer`) are in place and verified end to
   end on GPU.
 
@@ -2759,6 +2947,34 @@ default (every build would pay the ML compile + lose portability — it is
 feature-gated); a bespoke inference kernel (GGUF + candle is the proven path;
 reimplementing quantized matmul/attention is out of scope).
 
+## 5.34 `http.serve` — the native HTTP server
+
+**Implementation status.** Live: `import http` provides `http.serve(port, handler, host?)`
+(effect `net.listen`) — a blocking accept loop serving real HTTP. Each request is read in
+full (headers plus Content-Length body, across packets) and handed to the handler as a dict
+`{method, path, query, body, headers}` with header names lowercased. The handler returns
+EITHER a `str` (→ `200`, `application/json`) OR a dict `{status?, content_type?, headers?,
+body?}` for full control of the status line, content type, and extra response headers (D75)
+— enough for real REST parity: `X-API-Key` auth 401s, 400/422 validation, CORS headers, and
+base64-in-JSON payloads. A handler-set header that conflicts with server-owned framing is
+rejected. The bind host defaults to `127.0.0.1`; pass `"0.0.0.0"` explicitly to serve inside
+a container (D81). The host is a plain caller-supplied argument — the native op reads no
+env, so effect governance stays honest. The stdlib module `std.web` is the FastAPI-shaped
+layer over this seam: `serve(app, port)` / `serve_on(app, host, port)`, a method+path
+`Router` with `{param}` segments, and `ok`/`error` response helpers.
+
+```sema
+import http
+
+def handle(req: dict) -> dict !{}:
+    if req["path"] == "/health":
+        return {"status": 200, "content_type": "application/json", "body": "{\"ok\": true}"}
+    return {"status": 404, "body": "not found"}
+
+def main() -> None !{net.listen}:
+    http.serve(8080, handle)
+```
+
 ## 5.35 Explicit standard-library imports
 
 Sema draws a clean line between two orthogonal axes:
@@ -2767,16 +2983,19 @@ Sema draws a clean line between two orthogonal axes:
   `clock`, … — are *authorized* by the `!{...}` effect row on a function. That
   row is already the explicit, governed declaration of what a function may do,
   so these stay ambient (no import needed).
-- **Standard-library *modules*** — `math`, `io`, `http` (and future libraries) —
-  are *APIs you call*. They must be brought in with an explicit `import`:
+- **Standard-library *modules*** — `math`, `lean`, `io`, `http`, `latex` (and future
+  libraries) — are *APIs you call*. They must be brought in with an explicit `import`:
 
 ```sema
 import math                 # numeric functions + constants
+import lean                 # bounded Lean 4 kernel adapter
 import io                   # files + stdio
 import http                 # the HTTP server
+import latex                # console math rendering (latex.render / latex.of)
 from graphrag.embed import embed, project      # project-local modules too
 
 x = math.sqrt(2.0)          # error without `import math`
+checked = lean.check("theorem t : True := True.intro")
 ```
 
 Rationale: a program's library dependencies are legible at the top of the file
@@ -2788,6 +3007,16 @@ library module without importing it is a `NameError` with an actionable hint
 fallback. `import math as m` binds the alias to the same module. `log` stays a
 builtin diagnostic (like `print`), not an imported library — the swap-in
 rationale doesn't apply and it is used pervasively.
+
+The `latex` module renders mathematics in the console: `latex.render(source)` lays out
+LaTeX math as a multi-line Unicode block through the exact-pinned `txm 0.1.4` engine
+(4,096-byte input / 64 KiB output bounds; parse or render failures are a typed
+`LatexError` carrying the renderer's message), and `latex.of(value)` serializes exact
+ints, canonical rationals (`\frac{p}{q}`), finite floats, complex scalars, numeric
+lists/tuples, rank-1/2 tensors (`pmatrix`), and equation values (through their symbolic
+`Sym` form) to LaTeX source — `latex.render(latex.of(x))` is the pretty-print path. Both
+are pure (`!{}`), and every unsupported kind fails with a typed `LatexError` naming the
+kind, never a blank render.
 
 This composes with modularity: a project splits across files under `src/`, each
 a module addressed as `<pkg>.<file>` (e.g. `from graphrag.similarity import
@@ -2868,8 +3097,9 @@ larger than RAM. **Measured:** an 11 MB / 2.8-million-token book folds to a
 127-token digest at **3.4 MB peak RSS** (2825 windows, 161 compactions).
 
 The compaction is driven by the *configured engine* (§5.33 / §5.38) — a real
-model summarizes semantically; the deterministic mock gives a reproducible proxy
-(anchor + salient key terms + recent content) so tests are stable. Model-agnostic
+model summarizes semantically; with no model configured the built-in extractive
+summarizer (a grounded op, always available with no opt-in) gives a reproducible
+proxy (anchor + salient key terms + recent content) so tests are stable. Model-agnostic
 by construction: the same code works whether the engine is a 360M local model or
 a frontier API, and `window`/`budget` adapt it to any context size. This is the
 harness's compaction loop, moved into the language core rather than reimplemented
@@ -2886,23 +3116,30 @@ instead of a library module (would bloat the grammar; `import stream` matches th
 Sema aims to *replace the harness*: out of the box it should already give
 meaningful results, then let you tune anything. Two halves make that work.
 
-**Smart defaults.** With no configuration, semantic ops, `~=`, and long-stream
-compaction all run on built-in engines — a deterministic hash-embedder and the
-extractive summarizer today, and a real local GGUF model when the `real-model`
-backend is linked (§5.33). The capability registry names a small default model
+**Smart defaults.** With no configuration, the *grounded* ops run on built-in
+engines with no opt-in — `~=`, `embed`, `semantic.similar`/`cluster`/`dedup` on a
+deterministic hash-embedder, and long-stream compaction on the extractive
+summarizer. Model-backed generation and judging instead need a `@provides`
+provider, a real local GGUF model when the `real-model` backend is linked (§5.33),
+or the explicit deterministic opt-in (`[engine] deterministic = true`); with none
+of those they fail loud (`ModelUnavailable` / `SemanticJudgeUnavailable`) rather
+than silently mocking. The capability registry names a small default model
 per modality so the intent is explicit and adapters can fill in:
 
 | capability | default | status |
 |---|---|---|
 | `embed` | built-in hash / real embedder | working |
-| `generate` | mock / local GGUF (`real-model`) | working |
+| `generate` | provider / local GGUF (`real-model`); else `ModelUnavailable` unless `[engine] deterministic` | working |
 | `summarize` | extractive (drives `stream` compaction) | working |
-| `ocr`, `vision`, `stt`, `tts` | named small default models | adapter interface (designed) |
+| `ocr`, `vision`, `stt`, `tts` | configured model / `@provides` adapter; no backend → typed error (`SttError`/`VisionError`), never a placeholder | adapter interface (designed) |
 
 The multimodal capabilities are wired as a *registry* with a uniform adapter
-seam; the small default models (hundreds-of-millions-param OCR/vision/STT/TTS)
-load behind the same `config.model(cap)` name when their adapter is built — the
-language surface (`semantic.*`, capability calls) doesn't change when they land.
+seam; a small model (hundreds-of-millions-param OCR/vision/STT/TTS) loads behind
+the same `config.model(cap)` name once you configure it and its adapter is built.
+These have no grounded fallback: a capability called with no configured backend
+and no `@provides` provider fails typed (e.g. `SttError`/`VisionError`), never a
+silent placeholder. The language surface (`semantic.*`, capability calls) doesn't
+change when they land.
 
 **The config layer (`sema.toml`).** An optional file at the project root
 overrides defaults without touching code — and everything is readable from a
@@ -2912,6 +3149,12 @@ program via `config.get`/`config.model`/`config.temperature`:
 [engine]
 seed = 12345
 temperature = 0.7
+deterministic = true       # opt in to the built-in deterministic engine for hermetic
+                           # tests / deterministic runs (or set SEMA_DETERMINISTIC=1). Off by default:
+                           # model-backed generate/simulate/judge then fail loud
+                           # (ModelUnavailable/SimulationUnavailable/SemanticJudgeUnavailable)
+                           # with no @provides provider and no real model — never a silent
+                           # fallback for a configured-but-failed real backend.
 
 [stream]           # long-stream compaction defaults (§5.37)
 window = 1000
@@ -3098,9 +3341,9 @@ leak (they're closed explicitly or at exit).
 
 §5.38's capability→model registry becomes real here: with the `real-model`
 feature linked and `sema.toml` pointing a capability at real files, the runtime
-drives that capability with a **real local GGUF model on the GPU** instead of the
-mock — through a single seam, `agent_generate`, that the agent loop (§5.41) and
-long-stream compaction (§5.37) both call.
+drives that capability with a **real local GGUF model on the GPU** — through a
+single seam, `agent_generate`, that the agent loop (§5.41) and long-stream
+compaction (§5.37) both call.
 
 ```toml
 [models]
@@ -3109,14 +3352,17 @@ tokenizer = "models/tinyllama-tokenizer.json"
 ```
 
 ```sema
-tools.run("...", [my_tool])   # now the REAL model emits the turns; mock if unconfigured
+tools.run("...", [my_tool])   # the REAL model emits the turns (ModelUnavailable if unconfigured)
 ```
 
-The model is loaded once and reused (serve-style); if it isn't configured or
-fails to load, the runtime falls back to the deterministic mock and *says so*
-(§5.40) — never a crash. **Verified end-to-end:** with the config above, a real
-model loads on `metal-gpu` and generates the agent-loop turns; without it, the
-same program runs the mock. This is the seam every modality plugs into. It is proven with FOUR real native
+The model is loaded once and reused (serve-style). If it isn't configured, the
+runtime fails loud with `ModelUnavailable`; a configured model that fails to load
+is a typed load error — never a silent fall back to the deterministic engine. The
+built-in deterministic engine runs only under the explicit opt-in (`[engine]
+deterministic = true` / `SEMA_DETERMINISTIC=1`) for hermetic tests. **Verified
+end-to-end:** with the config above, a real model loads on `metal-gpu` and
+generates the agent-loop turns; with neither a model nor the deterministic opt-in
+the same program stops loud. This is the seam every modality plugs into. It is proven with FOUR real native
 models, zero Python: a **GGUF text model** drives generation/the agent loop, a
 **candle BERT embedder** (e.g. all-MiniLM) backs `embed` (so `~=` and semantic
 similarity run on a real model — related sentences score ~0.62, unrelated ~0.0,
@@ -3165,20 +3411,23 @@ any of the three inside Sema.
 Sema ships a package manager so the ecosystem is available from day one:
 
 ```bash
-sema add numpy          # install a PyPI package into .sema/venv (via uv; pip fallback)
+sema add numpy==2.4.6   # exact direct PyPI spec; uv produces a complete hash lock
 sema list               # discovery
 sema remove numpy
 ```
 
-`sema add` creates a project-local environment (`.sema/venv`), installs with
-**uv** (the fast pip) or pip, records the package in `.sema/packages.txt`, and
-points `sema.toml [python] bin` at the env — so the package is **immediately
-usable from Sema** via `python.import(...)` (§5.44), classes and methods
-included. Sema's own package registry will resolve through the same manifest; the
-Python bridge means the entire PyPI catalogue works today, with the adaptation
-layer built in (no per-package glue). The `sema` runtime itself is installable
-with `pip install sema-lang` / `uv tool install sema-lang` (a maturin-built wheel,
-INSTALL.md).
+`sema add` accepts only exact direct `name==version` PyPI specs. It requires uv
+0.9.17 and CPython 3.12.12, resolves only the fixed PyPI index, rejects
+URL/VCS/range/floating/build-from-source inputs, generates a complete SHA-256
+lock, installs wheels into a staged project-local environment (`.sema/venv`),
+then failure-atomically commits the environment, lock, tool metadata, manifest,
+and `sema.toml [python] bin`. `remove` rebuilds the remaining locked environment;
+`list` validates declared/locked state without invoking pip. There is no pip
+fallback. Supported packages are then usable via `python.import(...)` (§5.44),
+but native-extension, ABI, worker-protocol, and platform compatibility is not
+universal. `sema-lang`, `sema-lang-sdk`, and `sema-lang-native` are tested local
+no-ship candidates, not published channels; validation is macOS arm64 only.
+The native candidate is CPython-3.12-only and GIL-bound; see INSTALL.md.
 
 *Rejected alternatives:* a bespoke resolver from scratch (wrap uv — it's the
 state of the art); per-package hand-written bindings (the persistent worker makes
@@ -3187,15 +3436,22 @@ any module usable generically); a global env (project-local `.sema` mirrors the
 
 ## 5.46 Native Sema packages
 
-`sema add` handles **both** ecosystems. A PyPI package installs into `.sema/venv`
-(§5.45); a **native Sema package** — a directory with `sema-pkg.toml` (`[package]
-name = …`) + `src/*.sema` — installs from a local path or `git+&lt;url&gt;` into
-`.sema/packages/<name>/`:
+`sema add` handles **both** ecosystems through separate transactions. A PyPI
+package installs into `.sema/venv` (§5.45); a **native Sema package** — a local
+directory with `sema-pkg.toml` (`[package] name = …`) + `src/*.sema` — installs
+into `.sema/packages/<name>/`:
 
 ```bash
 sema add ./greetings                 # a local Sema package
-sema add git+https://example.com/greetings.git
 ```
+
+VCS/URL sources are rejected until immutable commit identity, content
+verification, and governed transport are specified. Native add/remove accepts
+one package per transaction so the package directory and manifest commit
+together. Existing `.sema` and `.sema/packages` roots must be real owner-owned
+private directories, never symlinks; the manager does not chmod pre-existing
+state. Package symlinks, path escapes, unsupported entry types, and bounded-copy
+overflows fail closed.
 
 The loader resolves imports from installed packages, so their modules are used
 like any other: `from greetings.greet import hello`. Project modules override a
@@ -3211,10 +3467,10 @@ document, cache). These neurosymbolic components are expressed in Sema, not
 hardcoded in Rust — so their parameters and logic are changeable in the language,
 and a user module of the same stem shadows the stdlib one. **Verified:** every
 `std` module is imported, compiled, and run (the `examples/neurosymbolic-port/*`
-programs drive the stdlib and are proven equivalent to the reference Python). The hosted registry (a
-`sema add <name>` index) is the remaining piece; path + git sources work today,
-and Sema packages sit beside Python packages in the same `sema add` command and
-`.sema/packages.txt` manifest.
+programs drive the stdlib and are proven equivalent to the reference Python).
+A hosted native registry and verified VCS transport remain planned; local native
+packages and exact locked PyPI requirements share the manifest but cannot be
+mixed in one transaction.
 
 *Rejected alternatives:* a Python-packages-only manager (Sema needs first-class
 native packages too); vendoring into `src/` (installed packages belong in
@@ -3283,13 +3539,20 @@ model context too).
 
 ## 5.48 `trace` — debugging as a first-class, LLM-consumable concept
 
-**Current boundary.** `trace`, the REPL, and the DAP adapter are implemented,
-and the adapter now enforces bounded framing/JSON and the DAP launch handshake.
-The richer `DebugSnapshot`, pure/redacted evaluation policy, project-based
-attach, statement-boundary termination, replay, and source/AST observation
-described in §5.26 remain partial or pending. Use `sema debug serve` for the
-implemented read-only post-mortem viewer; there is no implemented `debug run` or
-time-travel fork yet.
+**Current boundary.** `trace`, the REPL, the DAP adapter, `sema debug run`, the
+loopback read-only viewer, immutable source/AST snapshots, and deterministic
+digest replay are implemented. Every graceful terminal run publishes
+`completion.json` only after its journal worker is joined, the file is synced,
+and exact manifest/journal bytes, event count, final chain hash, and SHA-256 are
+verified. The completion file is privately staged, synced, atomically renamed,
+and directory-synced. A killed/aborted run therefore remains **unsealed**: it is
+inspectable only as an explicitly partial verified prefix, is never selected by
+`--latest`, and cannot be replay evidence. A present malformed or mismatched
+seal is corruption and fails closed. Runtime `journal.level = "off"` and a
+compile-time `no-journal` binary cannot produce replay evidence. Automatic
+orphan retention, genuine governed attach, external signing,
+statement-boundary termination, and time-travel fork remain
+pending.
 
 Debugging is not an afterthought either. When an error is caught (`except`) or
 reaches the top level, the runtime captures it with its **call frames**; the
@@ -3325,11 +3588,19 @@ interactive debugging.
 
 **VS Code debugger (`semad`).** `sema dap` is a Debug Adapter Protocol server, so
 VS Code (or any DAP client) debugs Sema natively: line breakpoints, step over /
-in / out, the call stack with source positions, a Locals scope per frame, and
-`evaluate` — which reuses the real evaluator, so what you inspect is exactly what
-runs. It is single-threaded and re-entrant: the interpreter pauses in place and
-answers DAP requests over the same stdio, at zero cost when no debugger is
-attached. The VS Code extension contributes the `sema` debug type + breakpoints.
+in / out, the call stack with source positions, a Locals scope per frame,
+`stopOnEntry`, the `breakpoint [when guard]` statement, and `evaluate` — which
+admits a conservative side-effect-free subset (no calls, mutation, attribute
+access, or semantic/effectful syntax) and then reuses the real evaluator, so
+what you inspect is exactly what runs and inspection can never mutate the
+program. Locals and results render as redacted type summaries — the debugger
+never exfiltrates payload values. Breakpoints verify only on statement lines
+the stepping hook can reach (top-level, blank, `test`-body, and `simulate`-body
+lines answer `verified:false` with the reason; `condition`/`hitCondition`/
+`logMessage` are rejected loudly). It is single-threaded and re-entrant: the
+interpreter pauses in place and answers DAP requests over the same stdio, at
+zero cost when no debugger is attached. The VS Code extension contributes the
+`sema` debug type + breakpoints.
 
 *Rejected alternatives:* a plain string stack trace (a line number without the
 interfaces/docs an LLM needs); a library function (debugging context should be a
@@ -3360,8 +3631,9 @@ can still "hear" and "see"** because the runtime uses the small on-device models
 synergies to resolve modalities the language model itself was never trained on. A
 natively-multimodal model can instead take the parts directly at the provider
 boundary; the seam is the same. Speech-to-speech is this pipeline plus `speak` on
-the output (SDK `voice_reply`). Unresolvable modalities never crash — they compose
-to a labelled placeholder (§5.40) and are visible in `prompt.debug`.
+the output (SDK `voice_reply`). Audio or image parts with no configured `stt` /
+`vision` backend (and no `@provides` provider) fail loud with a typed `SttError` /
+`VisionError` — never a silent placeholder; the failure is visible in `prompt.debug`.
 
 **Verified:** with `[models] stt = whisper-tiny` and `vision = blip`, `compose`
 turned an audio clip into "a quick brown fox jumps over the lazy dog" and an image
@@ -3412,17 +3684,23 @@ max_batch = 16    # requests coalesced per flush (the batching-window knob)
 ```
 
 Round-robin partition across resources is deterministic and order-recoverable;
-`max_batch` caps how many requests coalesce into one flush. Remote calls use an
-OpenAI-compatible endpoint (no HTTP dependency — via `curl`), and a failed or
-unreachable endpoint degrades to a labelled result rather than crashing the batch
-(§5.40). This is the transparent path — an ordinary program calls `generate_batch`
-and gets automatic distribution; experts tune `endpoints`/`max_batch` or supply a
-custom resource.
+`max_batch` caps how many requests coalesce into one flush. Remote calls use a
+bounded in-process OpenAI-compatible HTTP client: only HTTP(S) endpoints without
+userinfo or control characters are accepted, redirects are disabled, every endpoint
+requires `net.connect` plus endpoint-policy authorization, and each request has a
+five-second timeout and a 256 KiB response cap. Configuration is bounded to eight
+endpoints, 32 prompts and a flush size of 32. The scheduler preflights the aggregate
+model-call and token budget before dispatch, meters and journals every attempted
+remote call (including failures), accepts exactly one terminal `assistant` choice,
+and treats any transport/schema/finish error as a typed atomic batch failure. This
+is the transparent path — an ordinary program calls `generate_batch` and gets
+automatic distribution; experts tune `endpoints`/`max_batch` or supply a custom
+resource.
 
-**Verified:** a batch across `[local, remote]` sent one prompt to the warm local
-instance and one to a live HTTP endpoint (real `curl` round-trip → parsed →
-merged in order); round-robin distribution across three resources preserved order
-and degraded unreachable endpoints gracefully.
+**Verified:** deterministic local/remote partitioning preserves submission order;
+endpoint policy is checked before I/O; fanout, item count, response size and budget
+bounds fail closed; and one remote failure fails the complete batch without returning
+partially trusted output.
 
 *Honest scope:* because the interpreter is single-threaded, *local* requests in a
 batch are processed sequentially on the one warm instance (the win there is no
@@ -3432,8 +3710,8 @@ parallelism behind the same `generate_batch` API without a program change.
 
 *Rejected alternatives:* exposing threads/queues/futures to the programmer (the
 scheduler is substrate, §5.17); one process per request (no warm reuse); an
-async-colored model API (D31); silently dropping a failed remote call (labelled
-degradation instead).
+async-colored model API (D31); subprocess `curl`; redirects or endpoint expansion
+outside policy; labelled placeholder output for a failed remote call.
 
 ## 5.51 Neurosymbolic constraint solving — `solve`
 
@@ -3488,7 +3766,13 @@ Every model capability — `generate`, `embed`, `transcribe`, `caption`, `ocr`,
 
 1. a **user-registered Sema provider** (this section),
 2. the **native candle backend** (`[models] <cap>` = an HF repo id, §5.43),
-3. the **built-in default** (deterministic mock / hash embed).
+3. the **built-in resolver**: grounded ops (`embed`/`~=` via the hash embedder,
+   extractive summarize) always resolve here; model-backed ops
+   (`generate`/`simulate`/judge/`vision`/`stt`/`ocr`/`vqa`) resolve here **only**
+   under the explicit deterministic opt-in (`[engine] deterministic = true` /
+   `SEMA_DETERMINISTIC=1`) and otherwise fail loud
+   (`ModelUnavailable`/`SimulationUnavailable`/`SemanticJudgeUnavailable`), never
+   as a silent fallback for a configured-but-failed backend.
 
 A provider is any Sema function tagged `@provides("<cap>")` with the capability's
 signature. Because it is an ordinary function, it can wrap *anything* — you never
@@ -3518,21 +3802,26 @@ the SQL backend `db(op, sql, params) -> any` (§3.6). The override is transparen
 to callers — `~=`/`semantic.*` route through the custom `embed`, `chat`/tool-calling
 through the custom `generate`, and every `db.*` call through the custom backend.
 
-Two safety properties: a provider that **calls its own capability** falls through
-to the next backend (a re-entrancy guard, so a wrapper like
-`generate(...) -> "wrap[" + generate(...) + "]"` works without recursing), and a
-provider that **fails** degrades loudly to the default backend (journaled +
-stderr, never a silent break — §5.40).
+Two safety properties: a provider that **calls its own capability** reaches the next
+configured backend through a re-entrancy guard (so a wrapper like
+`generate(...) -> "wrap[" + generate(...) + "]"` works without recursing), and that
+re-entrant route must independently satisfy the backend's effects and endpoint policy.
+Once selected, a provider is **definitive**: a provider error or invalid return is a
+typed terminal failure, never implicit authority to fall through to native or
+deterministic execution. A native backend or the built-in resolver is considered only
+when no provider is registered — and for model-backed capabilities the built-in
+resolver still requires the `[engine] deterministic` opt-in, else it fails loud.
 
 **Verified:** custom Sema providers override `generate`/`embed`/`ocr`; a
-Python-wrapping `embed` provider drives `~=`; the re-entrancy guard and
-failure-degradation both hold.
+Python-wrapping `embed` provider drives `~=`; the re-entrancy guard holds; provider
+paths preserve their original project-relative identity; and invalid providers fail
+terminally without reaching a native backend.
 
 *Rejected alternatives:* Rust-only backends (the whole point is to extend in
 Sema); a config-only string indirection (a decorator is reflected and type-checked
-and can carry effects/contracts); silently swallowing a provider fault (degrade
+and can carry effects/contracts); silently swallowing a provider fault (fail
 loudly instead); replacing the native/default backends (providers *layer over*
-them, so the fallbacks remain).
+them, so the layered backends remain).
 
 ## 5.53 User-defined decorators
 

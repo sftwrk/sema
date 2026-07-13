@@ -63,6 +63,7 @@ impl LocalCaptioner {
 
 /// Load an image as a CLIP-normalized [3, 384, 384] tensor (BLIP preprocessing).
 fn load_image_384(path: &str, device: &Device) -> Result<Tensor> {
+    crate::validate_image_dimensions(path)?;
     let img = image::ImageReader::open(path)
         .with_context(|| format!("open image {path}"))?
         .decode()?

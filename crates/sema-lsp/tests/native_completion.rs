@@ -112,10 +112,9 @@ fn math_completions_come_from_the_registry() {
     let items = response(&receiver, 2);
     let items = items.as_array().expect("completion items array");
 
-    let math_members = sema_runtime::native_registry::members(
-        sema_runtime::native_registry::NativeModule::Math,
-    )
-    .count();
+    let math_members =
+        sema_runtime::native_registry::members(sema_runtime::native_registry::NativeModule::Math)
+            .count();
     assert_eq!(
         items.len(),
         math_members,
@@ -160,7 +159,7 @@ fn math_completions_come_from_the_registry() {
         "registry items must not leak without the import"
     );
 
-    // The ambient rational constructors ride the general completion list.
+    // Ambient registry-backed constructors ride the general completion list.
     assert!(
         fallback
             .iter()
@@ -168,6 +167,223 @@ fn math_completions_come_from_the_registry() {
                 && item["detail"] == "QQ(value, denominator?) -> rational"),
         "QQ constructor missing from general completions"
     );
+    for (label, detail) in [
+        ("modint", "modint(value, modulus) -> modint"),
+        ("Modular", "Modular(value, modulus) -> modint"),
+    ] {
+        let item = fallback
+            .iter()
+            .find(|item| item["label"] == label)
+            .unwrap_or_else(|| panic!("{label} constructor missing from general completions"));
+        assert_eq!(item["detail"], detail);
+        assert_eq!(item["kind"], 4);
+        assert_eq!(
+            item["documentation"],
+            "Canonical exact residue class with checked same-modulus arithmetic, inverses, and powers."
+        );
+    }
+    for (label, detail) in [
+        (
+            "floor",
+            "floor(value) -> int | rational | float | list | tuple | Tensor | Sym | Approx",
+        ),
+        (
+            "ceil",
+            "ceil(value) -> int | rational | float | list | tuple | Tensor | Sym | Approx",
+        ),
+        (
+            "round",
+            "round(value) -> int | rational | float | list | tuple | Tensor | Sym | Approx",
+        ),
+        (
+            "trunc",
+            "trunc(value) -> int | rational | float | list | tuple | Tensor | Sym | Approx",
+        ),
+        (
+            "fract",
+            "fract(value) -> int | rational | float | list | tuple | Tensor | Sym | Approx",
+        ),
+        ("convolution", "convolution(left, right) -> Vec"),
+        ("convolve", "convolve(left, right) -> Vec"),
+        ("cross_correlation", "cross_correlation(left, right) -> Vec"),
+        ("correlate", "correlate(left, right) -> Vec"),
+        ("normal_pdf", "normal_pdf(x, loc, scale) -> float"),
+        ("normal_logpdf", "normal_logpdf(x, loc, scale) -> float"),
+        ("normal_cdf", "normal_cdf(x, loc, scale) -> float"),
+        ("normal_sf", "normal_sf(x, loc, scale) -> float"),
+        ("normal_logcdf", "normal_logcdf(x, loc, scale) -> float"),
+        ("normal_logsf", "normal_logsf(x, loc, scale) -> float"),
+        ("normal_ppf", "normal_ppf(p, loc, scale) -> float"),
+        ("normal_logppf", "normal_logppf(log_p, loc, scale) -> float"),
+        ("prime_nth", "prime_nth(index) -> int"),
+        ("prime", "prime(index) -> int"),
+        ("prime_count", "prime_count(value) -> int"),
+        ("primepi", "primepi(value) -> int"),
+        (
+            "interpolate",
+            "interpolate(xs, ys, x) -> int | rational | float",
+        ),
+        (
+            "polynomial_interpolate",
+            "polynomial_interpolate(xs, ys) -> list[int | rational | float]",
+        ),
+        ("svd", "svd(matrix) -> tuple[Matrix, Vec, Matrix]"),
+        ("rank", "rank(matrix) -> int"),
+        ("pinv", "pinv(matrix) -> Matrix"),
+        (
+            "least_squares",
+            "least_squares(matrix, rhs) -> tuple[Vec, float, int, Vec]",
+        ),
+        ("cond", "cond(matrix) -> float"),
+        ("solve", "solve(matrix, rhs) -> Vec[float | complex]"),
+        ("matmul", "matmul(a, b) -> Matrix[float | complex]"),
+        ("matvec", "matvec(a, x) -> Vec[float | complex]"),
+        (
+            "sparse",
+            "sparse(rows, cols, row_indices, col_indices, values) -> SparseMatrix",
+        ),
+        (
+            "sparse.matmul",
+            "sparse.matmul(matrix, operand) -> Vec | Matrix",
+        ),
+        ("sparse.solve", "sparse.solve(matrix, rhs) -> Vec"),
+    ] {
+        assert!(
+            fallback
+                .iter()
+                .any(|item| item["label"] == label && item["detail"] == detail),
+            "{label} missing from registry-backed completions"
+        );
+    }
+    assert!(
+        fallback.iter().any(|item| {
+            item["label"] == "ode_rk45"
+                && item["detail"]
+                    == "ode_rk45(rhs, t0, y0, t1, rtol, atol, max_steps) -> tuple[Approx[Vec], int, int]"
+        }),
+        "RK45 equation operator missing from registry-backed general completions"
+    );
+    assert!(
+        fallback.iter().any(|item| {
+            item["label"] == "jvp" && item["detail"] == "jvp(target, tangent) -> float | Vec"
+        }),
+        "JVP equation operator missing from registry-backed general completions"
+    );
+    assert!(
+        fallback.iter().any(|item| {
+            item["label"] == "linear_program"
+                && item["detail"]
+                    == "linear_program(objective, coefficients, rhs, max_iterations?) -> LinearProgramResult"
+        }) && fallback.iter().any(|item| {
+            item["label"] == "lp"
+                && item["detail"]
+                    == "lp(objective, coefficients, rhs, max_iterations?) -> LinearProgramResult"
+        }),
+        "bounded LP operators missing from registry-backed general completions"
+    );
+    assert!(
+        fallback.iter().any(|item| {
+            item["label"] == "crt" && item["detail"] == "crt(moduli, residues) -> tuple[int, int]"
+        }) && fallback.iter().any(|item| {
+            item["label"] == "mod_inverse" && item["detail"] == "mod_inverse(value, modulus) -> int"
+        }) && fallback.iter().any(|item| {
+            item["label"] == "totient" && item["detail"] == "totient(value) -> int"
+        }) && fallback.iter().any(|item| {
+            item["label"] == "next_prime" && item["detail"] == "next_prime(value) -> int"
+        }) && fallback.iter().any(|item| {
+            item["label"] == "prev_prime" && item["detail"] == "prev_prime(value) -> int"
+        }) && fallback.iter().any(|item| {
+            item["label"] == "divisors" && item["detail"] == "divisors(value) -> list[int]"
+        }) && fallback.iter().any(|item| {
+            item["label"] == "divisor_count" && item["detail"] == "divisor_count(value) -> int"
+        }) && fallback
+            .iter()
+            .any(|item| { item["label"] == "mobius" && item["detail"] == "mobius(value) -> int" }),
+        "bounded number-theory operators missing from registry-backed completions"
+    );
+    for (label, detail) in [
+        ("expectation", "expectation(values) -> float"),
+        ("E", "E(values) -> float"),
+        ("mean", "mean(values) -> float"),
+        ("variance", "variance(values) -> float"),
+        ("Var", "Var(values) -> float"),
+        ("std", "std(values) -> float"),
+        ("covariance", "covariance(left, right) -> float"),
+        ("Cov", "Cov(left, right) -> float"),
+        ("correlation", "correlation(left, right) -> float"),
+        ("Corr", "Corr(left, right) -> float"),
+        ("entropy", "entropy(values) -> float"),
+        ("H", "H(values) -> float"),
+        ("cross_entropy", "cross_entropy(left, right) -> float"),
+        ("kl_divergence", "kl_divergence(left, right) -> float"),
+        ("D_KL", "D_KL(left, right) -> float"),
+        ("js_divergence", "js_divergence(left, right) -> float"),
+        ("JS", "JS(left, right) -> float"),
+    ] {
+        assert!(
+            fallback
+                .iter()
+                .any(|item| item["label"] == label && item["detail"] == detail),
+            "{label} missing from registry-backed completions"
+        );
+    }
+    assert!(
+        fallback.iter().any(|item| {
+            item["label"] == "prove_bezout"
+                && item["detail"] == "prove_bezout(left, right) -> ProofResult"
+        }),
+        "Bézout proof operator missing from registry-backed completions"
+    );
+    assert!(
+        fallback.iter().any(|item| {
+            item["label"] == "verify_bezout"
+                && item["detail"]
+                    == "verify_bezout(left, right, gcd, left_coefficient, right_coefficient) -> ProofResult"
+        }),
+        "Bézout certificate replay operator missing from registry-backed completions"
+    );
+
+    let lean_uri = "file:///native-completion/src/lean.sema";
+    let lean_text =
+        "import lean\n\ndef main() -> any !{proc.run}:\n    result = lean.\n    return result\n";
+    open_doc(&mut stdin, lean_uri, lean_text);
+    complete(&mut stdin, 4, lean_uri, 3, 18);
+    let lean_items = response(&receiver, 4);
+    let lean_items = lean_items.as_array().expect("Lean completion items array");
+    assert_eq!(lean_items.len(), 2, "Lean registry has two public members");
+    assert_eq!(lean_items[0]["label"], "check");
+    assert_eq!(
+        lean_items[0]["detail"],
+        "lean.check(source) -> LeanCheckResult"
+    );
+    assert_eq!(lean_items[0]["kind"], 3);
+    assert_eq!(lean_items[1]["label"], "is_verified");
+    assert_eq!(
+        lean_items[1]["detail"],
+        "lean.is_verified(evidence) -> bool"
+    );
+    assert_eq!(lean_items[1]["kind"], 3);
+
+    let latex_uri = "file:///native-completion/src/latex.sema";
+    let latex_text =
+        "import latex\n\ndef main() -> any !{}:\n    block = latex.\n    return block\n";
+    open_doc(&mut stdin, latex_uri, latex_text);
+    complete(&mut stdin, 5, latex_uri, 3, 18);
+    let latex_items = response(&receiver, 5);
+    let latex_items = latex_items
+        .as_array()
+        .expect("latex completion items array");
+    assert_eq!(
+        latex_items.len(),
+        2,
+        "latex registry has two public members"
+    );
+    assert_eq!(latex_items[0]["label"], "render");
+    assert_eq!(latex_items[0]["detail"], "latex.render(source) -> str");
+    assert_eq!(latex_items[0]["kind"], 3);
+    assert_eq!(latex_items[1]["label"], "of");
+    assert_eq!(latex_items[1]["detail"], "latex.of(value) -> str");
+    assert_eq!(latex_items[1]["kind"], 3);
 
     send(
         &mut stdin,

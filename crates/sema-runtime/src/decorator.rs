@@ -52,7 +52,7 @@ impl Interp {
     ) -> ExecResult<Value> {
         for dec in decorators.iter().rev() {
             let dname = dec.name.last().cloned().unwrap_or_default();
-            if dec.name.len() == 1 && matches!(dname.as_str(), "inject" | "provides") {
+            if dec.name.len() == 1 && matches!(dname.as_str(), "inject" | "provides" | "assure") {
                 continue;
             }
             let Some(mut decorator) = dec.name.first().and_then(|name| ctx.env.get(name)) else {
@@ -111,11 +111,23 @@ impl Interp {
             }
             // Evaluate the decorator's own arguments (`@retry(3)`), if any.
             let dec_args = match &dec.args {
-                Some(args) => args
-                    .args
-                    .iter()
-                    .map(|expr| self.eval(ctx, expr))
-                    .collect::<ExecResult<Vec<_>>>()?,
+                Some(args) => {
+                    if !args.kwargs.is_empty() {
+                        return self.err_at(
+                            ctx,
+                            dec.span,
+                            "DecoratorError",
+                            &format!(
+                                "decorator '@{}' does not support keyword arguments",
+                                dec.name.join(".")
+                            ),
+                        );
+                    }
+                    args.args
+                        .iter()
+                        .map(|expr| self.eval(ctx, expr))
+                        .collect::<ExecResult<Vec<_>>>()?
+                }
                 None => Vec::new(),
             };
             base = Value::Decorated(Rc::new(DecoratedVal {

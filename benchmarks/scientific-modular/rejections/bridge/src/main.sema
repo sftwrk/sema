@@ -1,0 +1,6 @@
+bridge python.inline echo from "foreign/echo.py":
+    expose def bounce(value: any) -> any !{ffi.call}:
+        pass
+
+def main() -> any !{ffi.call}:
+    return echo.bounce(Modular(4, 7))

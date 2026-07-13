@@ -17,7 +17,8 @@ URL_RE = re.compile(r"https?://\S+")
 
 
 def normalize_title(raw: str) -> str:
-    return SPACE_RE.sub(" ", raw).strip()
+    normalized = SPACE_RE.sub(" ", raw).strip()
+    return normalized or "Untitled"
 
 
 def extract_text_features(doc: dict[str, Any]) -> dict[str, Any]:

@@ -24,10 +24,8 @@ impl LocalVqa {
     pub fn load(repo_id: &str) -> Result<LocalVqa> {
         let (device, device_kind) = crate::best_device();
         let gguf = crate::hf_file(repo_id, "model-q4_0.gguf").context("model-q4_0.gguf")?;
-        let tok_path = crate::hf_file(repo_id, "tokenizer.json")
-            .or_else(|_| crate::hf_file("vikhyatk/moondream2", "tokenizer.json"))?;
-        let tokenizer =
-            Tokenizer::from_file(tok_path).map_err(|e| anyhow::anyhow!("tokenizer: {e}"))?;
+        let tokenizer = Tokenizer::from_file(crate::hf_file(repo_id, "tokenizer.json")?)
+            .map_err(|e| anyhow::anyhow!("tokenizer: {e}"))?;
         let vb = VarBuilder::from_gguf(&gguf, &device)?;
         let model = quantized_moondream::Model::new(&moondream::Config::v2(), vb)?;
         Ok(LocalVqa {
@@ -40,6 +38,13 @@ impl LocalVqa {
 
     /// Answer `question` about the image at `image_path` (greedy decode).
     pub fn answer(&mut self, image_path: &str, question: &str) -> Result<String> {
+        if question.len() > crate::MAX_MODEL_TEXT_BYTES {
+            anyhow::bail!(
+                "ModelResourceError: VQA question is {} bytes; maximum is {}",
+                question.len(),
+                crate::MAX_MODEL_TEXT_BYTES
+            );
+        }
         let image = load_image_378(image_path, &self.device)?
             .unsqueeze(0)?
             .to_dtype(DType::F32)?;
@@ -50,6 +55,13 @@ impl LocalVqa {
             .tokenizer
             .encode(prompt, true)
             .map_err(|e| anyhow::anyhow!("encode: {e}"))?;
+        if tokens.get_ids().len() > crate::MAX_MODEL_TEXT_TOKENS {
+            anyhow::bail!(
+                "ModelResourceError: VQA prompt is {} tokens; maximum is {}",
+                tokens.get_ids().len(),
+                crate::MAX_MODEL_TEXT_TOKENS
+            );
+        }
         let tokens = tokens.get_ids();
         let bos = self.tokenizer.token_to_id("<|endoftext|>").unwrap_or(50256);
         let eos = bos; // moondream ends on <|endoftext|>
@@ -83,6 +95,7 @@ impl LocalVqa {
 
 /// Load an image as a moondream-normalized [3, 378, 378] tensor (resize + 0.5).
 fn load_image_378(path: &str, device: &Device) -> Result<Tensor> {
+    crate::validate_image_dimensions(path)?;
     let img = image::ImageReader::open(path)
         .with_context(|| format!("open image {path}"))?
         .decode()?

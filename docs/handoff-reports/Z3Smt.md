@@ -6,7 +6,7 @@
 |---|---|---|
 | SMT-LIB2 emitter, bounded QF fragment | `crates/sema-math/src/smt.rs` (`emit` module) | Done |
 | Z3 adapter (pinned binary, bounded, two-phase) | `smt.rs` (`Z3Solver`, `z3run`) | Done |
-| Producer/checker separation + certificates | `smt.rs` (`checker` module; only constructor of `Proved`/`Disproved`) | Done |
+| Result classification + solver evidence | `smt.rs` (`checker` and `solver_evidence`; Z3 cannot construct `Proved`) | Done |
 | Bounded finite-CSP certificates + deterministic order | `smt.rs` (`FiniteCsp`, `CspCertificate`, `solve_finite_csp`, `verify_csp_certificate`) | Done |
 | Runtime `solve:` certificate replay + journal | `crates/sema-runtime/src/solver.rs` (`certify_solution`) | Done |
 | Gate tests | `crates/sema-math/tests/smt.rs` (12 tests), `crates/sema-runtime/tests/solver.rs` (+2 tests) | Green |
@@ -25,10 +25,14 @@
   like `x/2 = x/2` is rejected, never laundered via cross-side cancellation);
   QF_LRA lowers `Decimal` literals to exact rationals via the shared
   `crate::value::exact_decimal_literal` (no f64 detour).
-- **Proving**: assert the NEGATION, `(check-sat)`; `unsat` ⇒ `Proved` with a
-  certificate binding {canonical decision script, FNV-64 obligation digest,
-  logic, `z3 --version` identity}; `verify_smt_certificate` replays by
-  re-lowering + re-emitting + digest compare (+ solver identity when live).
+- **External decision evidence**: assert the NEGATION, `(check-sat)`;
+  `unsat` ⇒ `UnverifiedUnsat` with `SmtSolverEvidence` binding {canonical
+  decision script, SHA-256 obligation digest, logic, reported solver identity}.
+  `verify_smt_solver_evidence` re-lowers, re-emits, and compares the digest and
+  expected reported identity. This verifies evidence integrity and provenance,
+  not theorem truth: an arbitrary configured executable can print `unsat`, so
+  this path cannot construct `Proved` without an independently checked proof
+  object.
   `sat` ⇒ second run with `(get-value …)`; the model is trusted **only after
   exact rational substitution in our own evaluator falsifies the claim**
   (QF_LIA additionally requires integral values). `unknown`/timeouts preserved
@@ -38,9 +42,11 @@
 - **Bounds (all typed)**: 20,000 nodes, depth 256, 64 variables, pow ≤ 32,
   1 MiB script, 1 MiB output, `-t:5000` soft / `-T:30` hard timeouts, CSP ≤ 8
   vars / ≤ 1,000,000 assignments.
-- **Z3 resolution**: `SEMA_Z3` override, else pinned
+- **Z3 selection**: `SEMA_Z3` override, else pinned
   `/Users/xpitfire/miniforge3/bin/z3`; **no PATH fallback**; absent ⇒
-  `Unknown("z3-unavailable…")`, fail closed.
+  `Unknown("z3-unavailable…")`, fail closed. Selection is not authentication:
+  the override may name an arbitrary executable, and the selected pathname is
+  reopened at spawn time.
 - **CSP order key (documented contract)**: DFS with variables in DECLARATION
   order, each domain ascending `lo..=hi` ⇒ certificates sorted
   lexicographically by assignment tuple. Same key documented for the runtime
@@ -67,10 +73,12 @@
 
 ### Gate counts (from the green `--test smt` run, `--nocapture`)
 
-- **QF_LIA obligations proved via negation-unsat + independently replayed: 80**
-  (20 handcrafted + families A/B/C), each certificate carrying
-  `Z3 version 4.15.4 - 64 bit`, digest-replayed via `verify_smt_certificate`.
-- **QF_LRA obligations proved + replayed: 50** (midpoint density, exact
+- **QF_LIA negation-unsat reports with integrity-replayed evidence: 80**
+  (20 handcrafted + families A/B/C), each evidence record carrying
+  `Z3 version 4.15.4 - 64 bit`, digest-replayed via
+  `verify_smt_solver_evidence`.
+- **QF_LRA negation-unsat reports with integrity-replayed evidence: 50**
+  (midpoint density, exact
   decimals `0.1+0.2=0.3`, scaling/division families).
 - **False claims ⇒ checked counterexamples: 20** (LIA gap claim, LRA
   rational witness in (0,1), closed `1 = 2` with empty model, `x != k`
@@ -82,10 +90,15 @@
   green** (formula + explicit domain bounds + blocking clauses ⇒ `unsat`),
   **63 literal z3 model-set enumerations compared as exact sets** (stride 6,
   ≤48 models). Upstream executed: `Z3 version 4.15.4 - 64 bit`.
-- **Corrupt-certificate mutations rejected**: SMT {script, digest, version,
-  logic, solver identity, foreign claim} and CSP {out-of-domain value,
+- **Corrupt-evidence mutations rejected**: SMT {script, digest, version,
+  logic, reported solver identity, foreign claim} and CSP certificate
+  {out-of-domain value,
   unsatisfying assignment, tampered bounds, version, renamed var} — all
   `Err`, tests green.
+- **Fake-unsat regression**: an arbitrary executable that reports a compatible
+  version and prints `unsat` for the false claim `1 = 2` produces only
+  `UnverifiedUnsat`; its evidence reference uses the non-proof
+  `sema:evidence:smt-solver:v1:` namespace.
 - **Determinism**: CSP enumeration bit-reproducible; documented order key
   asserted on fixed problems (sema-math + runtime `solve all` `12,21,22`).
 - Runtime: 3 `solve.certificate` journal records for a 3-solution `solve all`,
@@ -117,20 +130,22 @@
    `ProofResult` (shared enum consumed by files EqBigInt owns mid-migration)
    or a new `MathValue` variant (also theirs). Riskier than value during the
    BigInt migration ⇒ the adapter is crate-level (`sema_math::prove_claim`);
-   wiring plan: add an `eval_builtin` arm mirroring `prove_identity` +
-   generalize `ProofResult::Proved`'s certificate to an enum + one match arm
-   in `math_bridge::proof_value`.
+   wiring plan: add a distinct external-solver result surface rather than
+   generalizing `ProofResult::Proved`; only an independently checked proof
+   object may enter that variant.
 3. Fragment limits (typed, tested): no `iff`/`xor`, no floor-div/mod, no
    nonlinear terms, no bool variables, no `Abs`/functions; QF_LIA division
    must divide its linear form exactly; `unknown` reasons are not enriched
    with `(get-info :reason-unknown)`.
-4. `verify_smt_certificate` with `expected_z3_version=None` checks integrity
-   (claim binding + digest) but cannot re-derive solver identity offline —
-   documented; identity is enforced whenever a live solver is present (and
-   any tamper shifts `certificate_ref`).
-5. An `unsat` verdict is z3-trusted (recorded provenance, replayable script);
-   there is no independent proof-object reconstruction — per contract, the
-   certificate binds digest+logic+solver identity instead.
+4. `verify_smt_solver_evidence` checks evidence integrity (claim binding,
+   script, digest, logic, and optionally expected reported identity); it does
+   not authenticate the executable or establish theorem truth. The configured
+   path is not held as a verified file descriptor or bound to a trusted binary
+   digest, and version output is self-reported.
+5. Negation-`unsat` therefore remains `UnverifiedUnsat`. No Z3 proof object is
+   requested or independently checked. Complete process-tree containment,
+   strict end-to-end deadline enforcement on every cleanup path, output parsing
+   quotas, and equivalent non-Unix isolation also remain open.
 6. Runtime `solve.certificate` journal records are replayable only up to the
    64-values/var domain bound (larger domains marked `replayable=false`) and
    capture values via bounded display (48 chars/value).

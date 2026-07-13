@@ -16,7 +16,7 @@ policy LedgerOps:
     examples:
         allow:
             fetch("https://bank-gateway.internal:443/statements")
-            db.read(sql"select id from ledger_entries where tenant_id = {tenant_id}")
+            db.read("ledger")          # typed-SQL reads (storage.sema) route through db.read
             propose_patch("src/reconcile.sema")
         deny:
             code.exec(BankLine.raw_description)
@@ -53,8 +53,34 @@ policy AnalystWorkbench:
             fetch("https://paste.example/case")
     justification "Analyst review can inspect cases but cannot exfiltrate or execute generated material."
 
+def replace_digits_after_prefix(text: str, prefix: str, replacement: str) -> str !{}:
+    require prefix != "" and replacement != ""
+    mut out = ""
+    mut redact = false
+    mut i = 0
+    while i < len(text):
+        if not redact and text.substring(i, len(prefix)).lower() == prefix.lower():
+            out = out + text.substring(i, len(prefix))
+            i = i + len(prefix)
+            redact = true
+            continue
+        ch = text.substring(i, 1)
+        if ch == "\n":
+            redact = false
+        if redact and ch.isdigit():
+            out = out + replacement.substring(0, 1)
+        else:
+            out = out + ch
+        i = i + 1
+    return out
+
 def redact_account_number(text: str) -> str !{}:
-    # The example uses a deterministic placeholder. A real stdlib sanitizer
-    # would be verified with mutation-generated account-number variants.
-    ensure len(result) <= len(text)
-    return replace_digits_after_prefix(text, "acct", "****")
+    ensure len(result) == len(text)
+    return replace_digits_after_prefix(text, "acct", "*")
+
+test "account redaction masks every digit after a case-insensitive prefix":
+    ensure redact_account_number("case 27: ACCT 12-345 dated 2026") == "case 27: ACCT **-*** dated ****"
+    ensure redact_account_number("acct=7\ncontrol 81\nAcct: 90") == "acct=*\ncontrol 81\nAcct: **"
+
+test "account redaction preserves text without an account prefix":
+    ensure redact_account_number("case 27 dated 2026") == "case 27 dated 2026"

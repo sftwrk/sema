@@ -1,9 +1,11 @@
 //! Kernel correctness against analytic ground truth (LANGUAGE §5.28).
 
+use num_bigint::BigInt;
+use num_rational::BigRational;
 use sema_core::ast::DeclKind;
 use sema_core::math_ast::{DiffKind, EqItemKind, EquationDef, MathExpr, MathKind};
 use sema_core::parser;
-use sema_math::{EvalCtx, MathError, MathValue};
+use sema_math::{convolution, cross_correlation, EvalCtx, MathError, MathTruth, MathValue};
 
 /// Parse a single `equation` declaration from source.
 fn equation(src: &str) -> EquationDef {
@@ -55,6 +57,20 @@ fn num(v: Result<MathValue, MathError>) -> f64 {
     v.expect("value").as_f64().expect("scalar")
 }
 
+fn truth(expr: &str) -> MathTruth {
+    match eval_expr(&[], expr).expect("truth value") {
+        MathValue::Truth(value) => value,
+        other => panic!("expected Truth, got {other:?}"),
+    }
+}
+
+fn boolean(expr: &str) -> bool {
+    match eval_expr(&[], expr).expect("boolean value") {
+        MathValue::Bool(value) => value,
+        other => panic!("expected bool, got {other:?}"),
+    }
+}
+
 fn approx_inner(v: MathValue) -> MathValue {
     match v {
         MathValue::Approx { value, .. } => *value,
@@ -94,24 +110,10 @@ fn sum_and_prod() {
 
 #[test]
 fn quantifiers() {
-    assert_eq!(
-        eval_expr(&[], "∀ x ∈ 1..5 : x > 0").unwrap().as_f64(),
-        Some(1.0)
-    );
-    assert_eq!(
-        eval_expr(&[], "∀ x ∈ 0..5 : x > 0").unwrap().as_f64(),
-        Some(0.0)
-    );
-    assert_eq!(
-        eval_expr(&[], "∃ x ∈ 0..5 : x == 3").unwrap().as_f64(),
-        Some(1.0)
-    );
-    assert_eq!(
-        eval_expr(&[], "exists! x in 0..5 : x == 3")
-            .unwrap()
-            .as_f64(),
-        Some(1.0)
-    );
+    assert_eq!(truth("∀ x ∈ 1..5 : x > 0"), MathTruth::True);
+    assert_eq!(truth("∀ x ∈ 0..5 : x > 0"), MathTruth::False);
+    assert_eq!(truth("∃ x ∈ 0..5 : x == 3"), MathTruth::True);
+    assert_eq!(truth("exists! x in 0..5 : x == 3"), MathTruth::True);
 }
 
 #[test]
@@ -148,10 +150,16 @@ fn matrix_kernels() {
         Some(vec![2.0, 0.0])
     );
     assert_eq!(
-        eval_expr(&[], "conv([1.0, 2.0], [1.0, 1.0])")
+        eval_expr(&[], "convolution([1.0, 2.0], [1.0, 1.0])")
             .unwrap()
             .as_vector(),
         Some(vec![1.0, 3.0, 2.0])
+    );
+    assert_eq!(
+        eval_expr(&[], "cross_correlation([1.0, 2.0, 3.0], [4.0, 5.0])")
+            .unwrap()
+            .as_vector(),
+        Some(vec![5.0, 14.0, 23.0, 12.0])
     );
     // inner + norms
     assert_close(
@@ -162,6 +170,63 @@ fn matrix_kernels() {
     );
     assert_close(num(eval_expr(&[], "‖[3.0, 4.0]‖_2")), 5.0, 1e-9, "norm2");
     assert_close(num(eval_expr(&[], "‖[3.0, -4.0]‖_1")), 7.0, 1e-9, "norm1");
+}
+
+#[test]
+fn checked_decompositions_are_public_and_exact_arity() {
+    let qr = eval_expr(&[], "qr([[1.0, 2.0], [3.0, 4.0]])").unwrap();
+    let MathValue::Tuple(parts) = qr else {
+        panic!("qr did not return (Q, R)")
+    };
+    assert!(matches!(
+        parts.as_slice(),
+        [MathValue::Matrix { .. }, MathValue::Matrix { .. }]
+    ));
+
+    let decomposition = eval_expr(&[], "eigh([[2.0, 1.0], [1.0, 2.0]])").unwrap();
+    let MathValue::Tuple(parts) = decomposition else {
+        panic!("eigh did not return (eigenvalues, eigenvectors)")
+    };
+    let values = parts[0].as_vector().unwrap();
+    assert_close(values[0], 1.0, 1e-12, "first eigenvalue");
+    assert_close(values[1], 3.0, 1e-12, "second eigenvalue");
+    assert!(matches!(
+        eval_expr(&[], "eigh([[1.0, 2.0], [0.0, 1.0]])"),
+        Err(MathError::NonSymmetric { .. })
+    ));
+    for name in ["eig", "eigenvalues", "eigenvectors"] {
+        assert!(matches!(
+            eval_expr(&[], &format!("{name}([[1.0]])")),
+            Err(MathError::NotImplemented { symbol, .. }) if symbol == name
+        ));
+    }
+    for expression in [
+        "det()",
+        "inv([[1.0]], [[2.0]])",
+        "solve([[1.0]])",
+        "qr()",
+        "eigh([[1.0]], missing)",
+        "eig([[1.0]], missing)",
+    ] {
+        assert!(matches!(
+            eval_expr(&[], expression),
+            Err(MathError::ShapeError { .. })
+        ));
+    }
+}
+
+#[test]
+fn checked_linalg_rejects_bool_inputs_and_preserves_typed_errors() {
+    for expression in ["det([[true]])", "solve([[true]], [1.0])"] {
+        assert!(matches!(
+            eval_expr(&[], expression),
+            Err(MathError::DTypeError { .. })
+        ));
+    }
+    assert!(matches!(
+        eval_expr(&[], "inv([[1.0, 2.0], [2.0, 4.0]])"),
+        Err(MathError::SingularMatrix { .. })
+    ));
 }
 
 #[test]
@@ -222,23 +287,105 @@ fn vector_linalg_resource_caps_preflight_projection_and_convolution() {
         "projection",
     );
 
-    let output_heavy = MathValue::Vector(vec![0.0; 500_001]);
+    let mut output_heavy = vec![0.0; 500_001];
+    output_heavy[0] = f64::INFINITY;
+    let output_heavy = MathValue::Vector(output_heavy);
     assert_resource_limited(
         eval_expr(
             &[("a", output_heavy.clone()), ("b", output_heavy)],
-            "conv(a, b)",
+            "convolution(a, b)",
         ),
         "convolution",
+    );
+    let mut output_heavy = vec![0.0; 500_001];
+    output_heavy[0] = f64::INFINITY;
+    let output_heavy = MathValue::Vector(output_heavy);
+    assert_resource_limited(
+        eval_expr(
+            &[("a", output_heavy.clone()), ("b", output_heavy)],
+            "correlate(a, b)",
+        ),
+        "cross-correlation",
     );
 
     let work_heavy = MathValue::Vector(vec![0.0; 4_000]);
     assert_resource_limited(
         eval_expr(
             &[("a", work_heavy.clone()), ("b", work_heavy)],
-            "conv(a, b)",
+            "convolution(a, b)",
         ),
         "convolution",
     );
+    let work_heavy = MathValue::Vector(vec![0.0; 4_000]);
+    assert_resource_limited(
+        eval_expr(
+            &[("a", work_heavy.clone()), ("b", work_heavy)],
+            "cross_correlation(a, b)",
+        ),
+        "cross-correlation",
+    );
+
+    let huge = MathValue::exact(BigRational::from_integer(
+        BigInt::from(1_u8) << 20_000_usize,
+    ));
+    let mut lossy = vec![MathValue::Num(0.0); 4_000];
+    lossy[0] = huge;
+    let lossy = MathValue::List(lossy);
+    let finite = MathValue::List(vec![MathValue::Num(0.0); 4_000]);
+    for (kernel, operation) in [
+        (
+            convolution as fn(&MathValue, &MathValue) -> Result<MathValue, MathError>,
+            "convolution",
+        ),
+        (cross_correlation, "cross-correlation"),
+    ] {
+        assert_resource_limited(kernel(&lossy, &finite), operation);
+    }
+}
+
+#[test]
+fn full_convolution_is_finite_nonempty_and_compensated() {
+    assert_eq!(
+        eval_expr(&[], "convolution([1.0, 2.0], [3.0, 4.0])")
+            .unwrap()
+            .as_vector()
+            .unwrap(),
+        vec![3.0, 10.0, 8.0]
+    );
+    for (expression, kind) in [
+        ("convolution([], [1.0])", "DomainError:"),
+        ("convolve([1.0], [inf])", "NonFinite:"),
+        ("convolution([true], [1.0])", "DTypeError:"),
+        ("convolve([[1.0]], [1.0])", "ShapeError:"),
+        ("convolution([1e308], [1e308])", "NonFinite:"),
+    ] {
+        let error = eval_expr(&[], expression).unwrap_err().to_string();
+        assert!(error.starts_with(kind), "{expression}: {error}");
+    }
+}
+
+#[test]
+fn full_cross_correlation_is_finite_nonempty_and_compensated() {
+    for name in ["cross_correlation", "correlate"] {
+        assert_eq!(
+            eval_expr(&[], &format!("{name}([1.0, 2.0, 3.0], [4.0, 5.0])"))
+                .unwrap()
+                .as_vector()
+                .unwrap(),
+            vec![5.0, 14.0, 23.0, 12.0]
+        );
+    }
+    for (expression, kind) in [
+        ("cross_correlation([], [1.0])", "DomainError:"),
+        ("correlate([1.0], [inf])", "NonFinite:"),
+        ("cross_correlation([true], [1.0])", "DTypeError:"),
+        ("correlate([[1.0]], [1.0])", "ShapeError:"),
+        ("cross_correlation([1e308], [1e308])", "NonFinite:"),
+        ("correlate([1.0])", "ShapeError:"),
+    ] {
+        let error = eval_expr(&[], expression).unwrap_err().to_string();
+        assert!(error.starts_with(kind), "{expression}: {error}");
+    }
 }
 
 // ---- autodiff ------------------------------------------------------------
@@ -496,17 +643,11 @@ fn floor_division_matches_python_sign_rules() {
 
 #[test]
 fn sets_and_logic() {
-    assert_eq!(eval_expr(&[], "3 ∈ {1, 2, 3}").unwrap().as_f64(), Some(1.0));
-    assert_eq!(eval_expr(&[], "5 ∈ {1, 2, 3}").unwrap().as_f64(), Some(0.0));
-    assert_eq!(
-        eval_expr(&[], "{1, 2} ⊆ {1, 2, 3}").unwrap().as_f64(),
-        Some(1.0)
-    );
-    assert_eq!(eval_expr(&[], "true ⇒ false").unwrap().as_f64(), Some(0.0));
-    assert_eq!(
-        eval_expr(&[], "(1 < 2) ∧ (2 < 3)").unwrap().as_f64(),
-        Some(1.0)
-    );
+    assert!(boolean("3 ∈ {1, 2, 3}"));
+    assert!(!boolean("5 ∈ {1, 2, 3}"));
+    assert!(boolean("{1, 2} ⊆ {1, 2, 3}"));
+    assert_eq!(truth("true ⇒ false"), MathTruth::False);
+    assert_eq!(truth("(1 < 2) ∧ (2 < 3)"), MathTruth::True);
 }
 
 // ---- not-implemented (honestly partial) ----------------------------------

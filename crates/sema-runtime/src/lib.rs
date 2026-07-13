@@ -5,6 +5,7 @@ mod agent;
 mod agent_exec;
 mod agent_parallel;
 mod assure;
+mod bridge_source;
 mod bytecode;
 mod cabi;
 mod calls;
@@ -12,29 +13,42 @@ mod capability;
 mod circuit;
 mod circuit_exec;
 mod circuit_store;
+#[cfg_attr(
+    all(feature = "no-journal", not(feature = "real-model")),
+    allow(dead_code)
+)]
 mod config;
 mod construct;
 mod dap;
+#[cfg_attr(feature = "no-journal", allow(dead_code))]
 mod debug_snapshot;
 mod debug_web;
+mod decimal;
 mod decorator;
 mod dict;
+mod domains;
 mod engine;
 mod env;
 mod errors;
+mod finite;
 mod governor;
 mod interop;
 mod interp;
+#[cfg_attr(feature = "no-journal", allow(dead_code))]
 mod journal;
 mod jsbridge;
+#[cfg_attr(feature = "no-journal", allow(dead_code))]
 mod json;
+mod latex;
+mod lean;
 mod ledger;
 mod math_bridge;
 mod multimodal;
 mod native;
-pub mod native_registry;
 mod native_ops;
+pub mod native_registry;
 mod numfmt;
+mod observation;
 mod prelude;
 mod pybridge;
 mod realmodel;
@@ -60,14 +74,18 @@ pub mod worktree;
 mod yaml;
 
 pub mod check;
+#[cfg_attr(feature = "no-journal", allow(dead_code))]
 pub mod loader;
 pub use circuit::resume_project as resume_circuit_project;
 pub use circuit_store::{
     cancel_run as cancel_circuit_run, list_runs as list_circuit_runs, show_run as show_circuit_run,
 };
+pub use finite::{
+    FiniteError, FiniteSetVal, TruthValue, MAX_FINITE_SET_ELEMENTS, MAX_POWER_SET_INPUT,
+};
 pub use worktree::{WorkStatus, WorkTree, WorkUnit};
 
-pub use assure::{run_assure, AssureReport};
+pub use assure::{run_assure, AssureBudgetReport, AssureReport};
 pub use dap::run_dap;
 pub use debug_web::{debug_run_project, latest_debug_run, serve_debug_run};
 pub use dict::{
@@ -79,6 +97,7 @@ pub use json::{
     parse as parse_json, parse_with_limits as parse_json_with_limits, try_to_json as encode_json,
     try_to_json_with_limits as encode_json_with_limits, JsonEncodeError, JsonLimits,
 };
+pub use lean::{inspect_lean_toolchain, LeanToolchainManifestReport};
 pub use loader::{run_project, run_project_vm, RunOutcome, Session, SessionCall};
 pub use repl::run_repl;
 pub use replay::{replay_project_against, run_evidence_digest, ReplayComparison, ReplayDigest};
@@ -86,6 +105,11 @@ pub use value::{
     IntegerLimitError, RationalError, Value, MAX_EXACT_INTEGER_BITS,
     MAX_EXACT_INTEGER_DECIMAL_DIGITS,
 };
+
+/// Whether this binary can create run-journal evidence. Downstream crates must
+/// query this runtime fact rather than their own feature set because Cargo can
+/// enable `sema-runtime/no-journal` directly through dependency features.
+pub const JOURNAL_AVAILABLE: bool = !cfg!(feature = "no-journal");
 
 // Re-export so downstream (CLI) can reach the interpreter and diagnostics.
 pub use check::Diagnostic;
