@@ -611,6 +611,79 @@ with budget(calls=200, tokens=1_000_000) as b:
     research = deep_search(query)          # BudgetExceeded if it overspends
 ```
 
+**Certified totality — `ensure total` (D129).** Koka's ladder distinguishes
+`pure` (`<div,exc>`: no side effects, may diverge or raise) from `total` (a
+mathematical function). Sema's `!{}` is the `pure` analogue: no capability
+operations, but divergence and typed errors remain possible. The **total
+tier** is claimed with a signature contract — no new keyword, the claim
+vocabulary is contracts (§5.4), exactly like `ensure semantics(...)`:
+
+```sema
+def mean_floor(xs: list[int]) -> int !{}:
+    require len(xs) > 0
+    ensure total
+    return sum(xs) // len(xs)
+```
+
+The claim reads: **for every argument satisfying the `require` clauses,
+evaluation terminates and produces a value of the return type.** `require`
+clauses are domain refinements, not exceptions — `mean_floor` is total on
+`{xs : list[int] | len(xs) > 0}`. The claim is verified statically by `sema
+check` AND at module registration before any def can run (`sema run` rejects
+exactly what check rejects); an unprovable claim is a loud **error**, never a
+silent acceptance. A verified clause is statically discharged: it never
+evaluates at runtime (`total` is not a value), and a claim reaching execution
+from an unverified path — a REPL fragment, a live patch — fails closed with a
+typed error. Hot-swapping any def in a module (§5.11 live heal) drops the
+module's verified status: a sibling's totality proof may depend on the
+patched body, so its next claimed call fails closed rather than trusting a
+stale proof, and a patch may not itself claim `ensure total`.
+
+The verified v1 fragment is **exact arithmetic** — where the mathematical
+claim is actually provable:
+
+- **Signatures**: every parameter and the return are annotated with exact
+  types — arbitrary-precision `int`, `bool`, `str`, exact collections
+  (`list`/`tuple`/`dict`/`set` over exact types), and user structs/enums
+  whose fields are recursively exact. **Floats are excluded**: Sema floats
+  raise typed errors on non-finite results (§ Numerics), so even `+` is
+  partial there. The effect row must be the explicit `!{}`.
+- **Termination**: `while` is rejected; `loop until` requires `max_iters`;
+  `for`/comprehension iterables must be provably finite (literals, `range`,
+  exact-collection parameters, locals only ever bound to finite collections,
+  a total callee's collection result); recursion — self or mutual — is
+  rejected (no termination measures yet; rewrite iteratively).
+- **Partiality discharge**: `//` and `%` need a nonzero-literal divisor or a
+  `require` fact (`require len(xs) > 0` licenses `// len(xs)`); `**` and
+  shifts need a non-negative right operand the same way; sequence indexing
+  needs `require i >= 0` and `require i < len(xs)`, dict subscripts
+  `require k in d`. Facts discharge by **normalized AST equality over names
+  never assigned in the body**, and the whitelisted mutating methods
+  (`append`, dict insertion) are fact-monotone — they can only grow `len`
+  and add keys — so a discharged fact cannot be invalidated behind the
+  guard's back. `/` is rejected even on ints: it computes the exact rational
+  and rounds through `f64`, which can raise on non-finite results.
+- **Callees**: other `ensure total` defs in the module, module `equation`s
+  whose bodies stay in the exact math fragment (finite Σ/Π, polynomial
+  arithmetic, nonzero-literal division — CAS constructs like `lim`, `∫`,
+  derivatives, and symbolic variables are rejected: their kernels carry
+  typed non-convergence outcomes), and a curated builtin whitelist (`len`,
+  `abs`, `range`, `sum`, `bool`, `str`, `repr`; n-ary `min`/`max`).
+  Higher-order values are rejected — effect-row polymorphism is the
+  documented gap.
+
+What `total` does **not** claim, stated exactly: `ResourceLimit` and memory
+exhaustion are operational faults outside the semantic claim (the same
+status they have in every proof assistant's extracted code); `ensure`
+postconditions on a total def remain runtime-checked (a failure reports a
+bug, it is not admitted partiality); and dynamic type errors inside bodies
+are the static type checker's dimension, progressively closed as it grows.
+`sema doc` renders a **Total** badge only after re-running the verifier —
+intent is never rendered as proof. Widening the fragment — termination
+measures for recursion, exact `QQ` division under nonzero facts, float
+totality via interval analysis, Lean-certified escape hatches for programs
+outside the decidable fragment — is target spec, tracked in the D-log.
+
 ### 3.7 The gradual guarantee lattice
 
 Every obligation (type, contract clause, semantic predicate, policy conformance) has a status
@@ -1000,6 +1073,14 @@ a **reserved, rejected token** with a machine-applicable fix-it to `ensure`/`che
 (TOOLCHAIN P3): Python's `assert` strips under optimization and unwinds, so a partially
 compatible alias would train authors — and models emitting Sema — into the wrong
 semantics; the compiler teaches the right spelling instead.
+
+**Interpreted clauses.** Two ensure-position forms are interpreted by the toolchain rather
+than evaluated as ordinary expressions: `ensure semantics(...)` above, and `ensure total`
+(§3.6, D129) — a signature-position totality claim over the `require`-refined domain,
+verified statically by `sema check` and again at module registration, then statically
+discharged (never evaluated; `total` is not a runtime binding). Body-position `ensure
+total` is rejected, and a binding named `total` anywhere in scope makes the claim
+ambiguous and is a loud error.
 
 **Dynamic semantics.** Every boundary (call, `simulate` output, FFI edge) is a
 Findler–Felleisen monitored contract boundary with party labels; blame provably lands on the
@@ -5365,6 +5446,7 @@ structurally valid `Summary` (constrained decoding — deterministic) with a gro
 
 | # | Decision | Rationale (evidence) | Rejected alternatives |
 |---|---|---|---|
+| D129 | **Certified totality on the exact fragment** (§3.6): `ensure total` in a def's signature preamble claims "terminates and yields a value of the return type on every input satisfying the `require` clauses" — `require` clauses are domain refinements. No new keyword: contracts are the claim vocabulary, following `ensure semantics(...)` as the second interpreted clause. Verified by `sema check` AND at module registration (parity, fail-closed): an unprovable claim is a load error; a claim executing from an unverified path (REPL, live patch) is a typed `ContractViolation`; a hot-swap drops the module's verified status (a sibling's proof may depend on the patched body); a patch may not claim totality. The v1 fragment is exact arithmetic: exact-typed signatures (arbitrary-precision `int`, `bool`, `str`, exact collections, recursively-exact structs/enums; floats excluded — non-finite results raise), explicit `!{}` row, no `while`, bounded `loop until`, provably finite iterables, no recursion, callees restricted to claiming defs + exact-fragment `equation`s + a curated builtin whitelist. Partial primitives discharge against preamble `require` facts by normalized AST equality over never-assigned names (`//`/`%` nonzero, `**`/shifts nonnegative, sequence indexing bounds, dict membership); whitelisted mutators are fact-monotone (`append` grows `len`; typed-key dict insertion only adds keys). `/` stays rejected even on ints (exact-rational-then-`f64` rounding can raise). Body-position claims, `total`-named bindings in scope, and claims on `simulate`/`stream`/ported defs are loud errors. `sema doc` renders the **Total** badge only after re-running the verifier. Target spec: termination measures for recursion, exact `QQ` division under facts, float totality via interval analysis, Lean-certified escape hatches. | Koka's `total` ≠ `pure` distinction is the load-bearing tier for a mathematical language, and Sema's `!{}` is only the `pure` analogue (divergence and typed errors remain); certifying the decidable exact fragment — where arbitrary-precision integers make `+`/`-`/`*` genuinely total — turns "mathematical function" from prose into a checked, fail-closed claim with check/run parity, mirroring the policy-examples precedent (§5.8). Explicitly NOT claimed, stated in §3.6: `ResourceLimit`/memory exhaustion (operational faults, as in every proof assistant's extracted code), `ensure` postcondition soundness (runtime-checked), dynamic type errors (the type checker's dimension). | A `total def` keyword modifier (grows the modifier zoo, ripples through lexer/tree-sitter/TextMate/LSP, and duplicates the contract vocabulary); totality-by-construct for `equation` (false — CAS/iterative kernels carry typed non-convergence outcomes; equations verify transitively against the exact math fragment instead); textual guard matching (unsound under aliasing/mutation — normalized AST facts over never-assigned names only); silent totality inference (a refactor could lose the property without breaking anything; claims must be explicit and checked); redefining `!{}` as total (breaks every pure-but-looping def; the tiers are orthogonal). |
 | D130 | Sparse linear algebra is a first-class bounded runtime/equation domain. `sparse(...)` builds immutable canonical CSR; values cross and re-enter runtime/equation boundaries with inspectable shape/CSR fields and stable JSON. `sparse.matmul`/`sparse_matmul` preserve CSR for sparse operands; transpose, pivoted LU, solve, normal-equation least squares, and dominant-eigen power iteration remain sparse and carry explicit work, fill, finiteness, residual, iteration, and convergence gates. | A sparse value must remain sparse across composition; the former tagged-record exit and 128×128 densification ceiling prevented real sparse programs. Focused kernel/runtime/VM/registry tests cover pivoting, products, re-entry, serialization, least squares, and eigensolver evidence. | Implicit dense fallback; opaque records that cannot re-enter equations; unbounded fill; reporting an unconverged eigenpair as exact. |
 | D128 | Supervise/heal honesty slice (§5.11): `heal budget=N` is enforced — at most N acceptance-gauntlet attempts per supervise scope (previously hardcoded to one); `restart window=`, `heal window=`, and `heal scope=` stay recorded-only and `sema check` warns on each ("recorded in the journal but not enforced yet"); `lane`/`enter` are removed from the def-body directive whitelist (they were inert vocabulary — the generic unrecognized-directive warning now covers them; `lane` remains legitimate only inside `worker` profiles, §5.17) and `rollout` outside a `heal` block gets a targeted warning; acceptance gates are ordinary user predicates journaled per gate (`decision:heal.gate` `result:pass\|fail\|error`) and the previously documented gate builtins (`passes`/`replay`/`pre_patch_assure`/`new_obligations`/`failing_trace`/`monitors.conforming_after_burnin`) are re-labeled **target spec** — they never existed, so the old flagship example errored every gate and silently self-rejected; the escalation ladder is documented in its real order (restart → heal gauntlet → fallback, with the fallback value journaled and **discarded** — scope recovery, not a return value); rollout stages remain journal-recorded observations (`decision:heal.rollout`); DAP breakpoints on supervise config-clause lines (`restart`/`fallback`/`on_error`) and inside heal bodies now verify **false** with an honest reason — those lines can never fire because config clauses are split out before the attempt loop and heal gates evaluate outside the per-statement hook. | The shipped §5.11 example NameError'd all four gates, so every heal self-rejected while reading as if a proof gauntlet ran — fictional builtins laundering an unimplemented design as a working one; honesty demands enforced-vs-recorded be legible in the checker, the journal, and the debugger (BRIEF §3.8 "never silent"). | Implementing the gate builtins now (requires the frozen-oracle assure snapshot + a replay harness — ROADMAP Phase 2, D14 scope); keeping `lane`/`enter` silently whitelisted (inert no-ops in def bodies); enforcing `window=`/`scope=` prematurely (no wall-clock policy for deterministic runs yet); letting dead-clause breakpoints verify true (a debugger that lies). |
 | D127 | Effect rows are an **open vocabulary** with a checked call surface (§3.6): declaring any capability (`!{payments.read}`, `!{mysql.query}`) parses, containment-checks, and journals. A custom effect is a *marker* minted by a wrapper/connector module whose public defs carry the custom label plus the real underlying effects, so callers transitively need both and a policy can deny either by path; there is no namespace object behind a custom label (`mysql.query(...)` in a body NameErrors). `sema check` adds a near-miss lint for built-in namespaces in rows (`!{fss.read}` → "did you mean `fs`?"); genuinely distinct custom names stay clean. The docs-site effects catalog is rewritten as the canonical union of the runtime's effect maps (prelude `namespaced_effect`/`effect_op_known`/`builtin_effect`), the native-registry rows, the explicit `check_effect_op*` sites, and the governance capability map, each entry stating where it is checked, whether instances are scope-enforced, and which Cortex capability grants it — plus the honest enforcement model: per-op boundary checks + caller containment (checker and runtime) + policy row verdicts + scoped-instance enforcement only for net endpoints, skill loads, staged exec, and ffi bridges, with governance postures, the taint watermark, the command denylist, and the OS sandbox carrying what labels cannot. | Effect vocabulary is authority *labeling*, not OS confinement — documenting the open-row design next to where each effect is actually enforced prevents both the "closed catalog" misread and label-laundering assumptions (a custom kind cannot confine an `fs.write` holder away from db files); the wrapper pattern is the object-capability discipline applied to rows. | Closing the vocabulary to the built-in set (kills domain capabilities like `payments.*`); erroring on unknown namespaces (breaks the declarative-config escape and custom markers); a dynamic namespace object for custom effects (would swallow the very typos the near-miss lint catches). |

@@ -23,6 +23,7 @@ sema assure examples/finops-ledger --grade silver
 from finops_ledger.config import LedgerApp, LedgerRuntime
 from finops_ledger.policies import LedgerOps
 from finops_ledger.supervision import run_reconciliation_batch
+from finops_ledger.totals import escalation_threshold, fee_estimate, mean_amount_floor, net_position
 
 assure gold
 
@@ -30,6 +31,13 @@ assure gold
 @LedgerOps
 def main() -> None !{fs.read, fs.write, ffi.call, model.invoke, model.embed, net.connect, code.patch, observe.record}:
     runtime = inject LedgerRuntime
+    # Pre-flight over the certified-total control kernels (§3.6, D129): the
+    # claims were verified at load, so these run on every batch invocation.
+    control_totals = [125000, -30450, 4750]
+    ensure net_position(control_totals) == 99300
+    ensure mean_amount_floor(control_totals) == 33100
+    ensure fee_estimate(net_position(control_totals), 25) == 248
+    ensure escalation_threshold({"high": 250000, "severe": 50000}, "severe") == 50000
     batches = runtime.statement_files()
     for statement_path in batches:
         if runtime.cfg.dry_run:
@@ -879,6 +887,48 @@ def run_reconciliation_batch(statement_path: str, ledger_path: str) -> LedgerRun
     return degraded_summary(0)
 ```
 
+### `src/totals.sema`
+
+```sema
+# Certified-total control kernels (LANGUAGE §3.6, D129). Each def claims
+# `ensure total` in its signature preamble: for every input satisfying the
+# `require` clauses it terminates and yields a value. The claims are verified
+# by `sema check` and again at module registration — exact minor-unit integer
+# arithmetic only, so reconciliation control totals can never hide a
+# divide-by-zero, an out-of-range index, or an unbounded loop.
+
+assure gold
+
+equation basis_point_exposure(amount, bps):
+    return amount * bps
+
+def net_position(amounts: list[int]) -> int !{}:
+    ensure total
+    mut balance = 0
+    for amount in amounts:
+        balance = balance + amount
+    return balance
+
+def mean_amount_floor(amounts: list[int]) -> int !{}:
+    # `require len(amounts) > 0` is the domain refinement that discharges
+    # the `// len(amounts)` divisor obligation.
+    require len(amounts) > 0
+    ensure total
+    return sum(amounts) // len(amounts)
+
+def escalation_threshold(thresholds: dict[str, int], tier: str) -> int !{}:
+    # The membership fact discharges the dict subscript read.
+    require tier in thresholds
+    ensure total
+    return thresholds[tier]
+
+def fee_estimate(amount: int, bps: int) -> int !{}:
+    # Nonzero-literal divisor discharges directly; the equation stays a
+    # pure polynomial in the exact fragment.
+    ensure total
+    return basis_point_exposure(amount, bps) // 10000
+```
+
 ## Reflected API
 
 # `assurance`
@@ -1618,5 +1668,83 @@ def run_reconciliation_batch(statement_path: str, ledger_path: str) -> LedgerRun
 **Returns** `LedgerRunSummary`
 
 **Effects** `!{fs.read, fs.write, ffi.call, model.invoke, model.embed, net.connect, code.patch, observe.record}`
+
+
+
+# `totals`
+
+# `def net_position`
+
+```sema
+def net_position(amounts: list[int]) -> int !{}
+```
+
+**Parameters**
+
+| name | type |
+|---|---|
+| `amounts` | `list[int]` |
+
+**Returns** `int`
+
+**Effects** `!{}`
+
+**Total** verified — terminates and yields a value on every input satisfying its `require` domain (§3.7)
+
+# `def mean_amount_floor`
+
+```sema
+def mean_amount_floor(amounts: list[int]) -> int !{}
+```
+
+**Parameters**
+
+| name | type |
+|---|---|
+| `amounts` | `list[int]` |
+
+**Returns** `int`
+
+**Effects** `!{}`
+
+**Total** verified — terminates and yields a value on every input satisfying its `require` domain (§3.7)
+
+# `def escalation_threshold`
+
+```sema
+def escalation_threshold(thresholds: dict[str, int], tier: str) -> int !{}
+```
+
+**Parameters**
+
+| name | type |
+|---|---|
+| `thresholds` | `dict[str, int]` |
+| `tier` | `str` |
+
+**Returns** `int`
+
+**Effects** `!{}`
+
+**Total** verified — terminates and yields a value on every input satisfying its `require` domain (§3.7)
+
+# `def fee_estimate`
+
+```sema
+def fee_estimate(amount: int, bps: int) -> int !{}
+```
+
+**Parameters**
+
+| name | type |
+|---|---|
+| `amount` | `int` |
+| `bps` | `int` |
+
+**Returns** `int`
+
+**Effects** `!{}`
+
+**Total** verified — terminates and yields a value on every input satisfying its `require` domain (§3.7)
 
 

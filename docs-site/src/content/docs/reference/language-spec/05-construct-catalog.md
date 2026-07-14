@@ -178,6 +178,14 @@ a **reserved, rejected token** with a machine-applicable fix-it to `ensure`/`che
 compatible alias would train authors — and models emitting Sema — into the wrong
 semantics; the compiler teaches the right spelling instead.
 
+**Interpreted clauses.** Two ensure-position forms are interpreted by the toolchain rather
+than evaluated as ordinary expressions: `ensure semantics(...)` above, and `ensure total`
+(§3.6, D129) — a signature-position totality claim over the `require`-refined domain,
+verified statically by `sema check` and again at module registration, then statically
+discharged (never evaluated; `total` is not a runtime binding). Body-position `ensure
+total` is rejected, and a binding named `total` anywhere in scope makes the claim
+ambiguous and is a loud error.
+
 **Dynamic semantics.** Every boundary (call, `simulate` output, FFI edge) is a
 Findler–Felleisen monitored contract boundary with party labels; blame provably lands on the
 violator ([ICFP 2002](https://www2.ccs.neu.edu/racket/pubs/icfp2002-ff.pdf);

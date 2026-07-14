@@ -34,7 +34,7 @@ pub struct Diagnostic {
 }
 
 impl Diagnostic {
-    fn new(file: &str, src: &str, span: Span, message: String) -> Diagnostic {
+    pub(crate) fn new(file: &str, src: &str, span: Span, message: String) -> Diagnostic {
         Diagnostic::at(file, src, span, Severity::Error, message)
     }
     fn warn(file: &str, src: &str, span: Span, message: String) -> Diagnostic {
@@ -88,6 +88,7 @@ pub fn check_file(path: &Path) -> Vec<Diagnostic> {
     policy_examples(&file, &src, &module, &mut diags);
     effect_row_typos(&file, &src, &module, &mut diags);
     unrecognized_directives(&file, &src, &module, &mut diags);
+    crate::totality::verify_module(&file, &src, &module, &mut diags);
     // Single-file view: check conformance/bounds against what this file can see
     // (no cross-module traits), so unknown-name warnings are suppressed.
     let mods = [&module];
@@ -118,6 +119,7 @@ pub fn check_project(root: &Path) -> Result<Vec<Diagnostic>, String> {
                 policy_examples(&file, &src, &module, &mut diags);
                 effect_row_typos(&file, &src, &module, &mut diags);
                 unrecognized_directives(&file, &src, &module, &mut diags);
+                crate::totality::verify_module(&file, &src, &module, &mut diags);
                 modules.push((name.clone(), file, src, module));
             }
             Err(e) => diags.push(Diagnostic::new(

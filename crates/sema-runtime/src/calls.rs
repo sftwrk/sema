@@ -314,6 +314,10 @@ impl Interp {
         let outcome = (|| {
             for statement in signature {
                 if let StmtKind::Ensure(expr) = &statement.kind {
+                    if crate::totality::is_total_claim(expr) {
+                        self.totality_claim_guard(&ctx, expr.span)?;
+                        continue;
+                    }
                     if !self.eval_truth(&ctx, expr)? {
                         return self.err_at(
                             &ctx,
@@ -1258,6 +1262,11 @@ impl Interp {
         self.contract_depth += 1;
         let ensure_result = (|| {
             for e in &deferred_ensures {
+                if crate::totality::is_total_claim(e) {
+                    // Verified statically at load (§3.6); never evaluated.
+                    self.totality_claim_guard(ctx, e.span)?;
+                    continue;
+                }
                 if !self.eval_truth(ctx, e)? {
                     return self.err_at(
                         ctx,
@@ -1335,6 +1344,9 @@ impl Interp {
             let postconditions = (|| {
                 for stmt in signature {
                     match &stmt.kind {
+                        StmtKind::Ensure(e) if crate::totality::is_total_claim(e) => {
+                            self.totality_claim_guard(ctx, e.span)?;
+                        }
                         StmtKind::Ensure(e) => {
                             if !self.eval_truth(ctx, e)? {
                                 return self.err_at(
@@ -3721,6 +3733,14 @@ impl Interp {
         let prompt = Value::Prompt(Rc::new(PromptVal { lines }));
         ctx.env.declare("prompt", prompt.clone());
         for e in &deferred {
+            if crate::totality::is_total_claim(e) {
+                return self.err_at(
+                    &ctx,
+                    e.span,
+                    "ContractViolation",
+                    "`ensure total` is a def signature contract (§3.6); it has no meaning in a template suite",
+                );
+            }
             if matches!(e.kind, ExprKind::Semantics(_)) {
                 self.run_check(&ctx, e)?;
             } else if !self.eval_truth(&ctx, e)? {
@@ -3853,6 +3873,14 @@ impl Interp {
                                     s.fields.borrow_mut().insert(format!("slot_{slot_name}"), v);
                                 }
                             }
+                        }
+                        StmtKind::Ensure(e) if crate::totality::is_total_claim(e) => {
+                            return self.err_at(
+                                &scope,
+                                e.span,
+                                "ContractViolation",
+                                "`ensure total` is a def signature contract (§3.6); it has no meaning in a context transition",
+                            );
                         }
                         StmtKind::Ensure(e) => {
                             if !self.eval_truth(&scope, e)? {

@@ -1,0 +1,37 @@
+# Certified-total control kernels (LANGUAGE §3.6, D129). Each def claims
+# `ensure total` in its signature preamble: for every input satisfying the
+# `require` clauses it terminates and yields a value. The claims are verified
+# by `sema check` and again at module registration — exact minor-unit integer
+# arithmetic only, so reconciliation control totals can never hide a
+# divide-by-zero, an out-of-range index, or an unbounded loop.
+
+assure gold
+
+equation basis_point_exposure(amount, bps):
+    return amount * bps
+
+def net_position(amounts: list[int]) -> int !{}:
+    ensure total
+    mut balance = 0
+    for amount in amounts:
+        balance = balance + amount
+    return balance
+
+def mean_amount_floor(amounts: list[int]) -> int !{}:
+    # `require len(amounts) > 0` is the domain refinement that discharges
+    # the `// len(amounts)` divisor obligation.
+    require len(amounts) > 0
+    ensure total
+    return sum(amounts) // len(amounts)
+
+def escalation_threshold(thresholds: dict[str, int], tier: str) -> int !{}:
+    # The membership fact discharges the dict subscript read.
+    require tier in thresholds
+    ensure total
+    return thresholds[tier]
+
+def fee_estimate(amount: int, bps: int) -> int !{}:
+    # Nonzero-literal divisor discharges directly; the equation stays a
+    # pure polynomial in the exact fragment.
+    ensure total
+    return basis_point_exposure(amount, bps) // 10000

@@ -1396,6 +1396,7 @@ impl Interp {
             observation_call_stack: Vec::new(),
             current_spawn_depth: 0,
             current_work_parent: None,
+            totality_verified: std::collections::BTreeSet::new(),
         };
 
         // Configure the audit trail from the project's journal preset (§6.5) and
@@ -1596,6 +1597,18 @@ impl Interp {
     }
 
     fn register_module(&mut self, module_name: &str, module: &Module) -> Result<(), String> {
+        // Certified totality (§3.7, D129): verify every `ensure total` claim
+        // before any of this module's defs can be named. Registration is the
+        // one door into the interpreter's namespaces, so a def carrying an
+        // unverified claim can never execute — and `sema run` rejects exactly
+        // what `sema check` rejects (parity).
+        let src = self.sources.get(module_name).cloned().unwrap_or_default();
+        let mut totality_diags = Vec::new();
+        crate::totality::verify_module(module_name, &src, module, &mut totality_diags);
+        if let Some(d) = totality_diags.first() {
+            return Err(format!("{}:{}:{}: {}", d.file, d.line, d.col, d.message));
+        }
+        self.totality_verified.insert(module_name.to_string());
         let env = self
             .module_envs
             .get(module_name)

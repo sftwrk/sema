@@ -78,6 +78,7 @@ mod yaml;
 pub mod check;
 #[cfg_attr(feature = "no-journal", allow(dead_code))]
 pub mod loader;
+pub mod totality;
 pub use bytecode::{
     vm_construct_coverage, ExecutionCoverage, ExecutionEngine, FunctionExecutionCoverage,
     VmConstructCoverage,
