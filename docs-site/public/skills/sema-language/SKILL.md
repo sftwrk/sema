@@ -168,7 +168,21 @@ Neurosymbolic + governance (what makes Sema Sema):
 - **Semantic verbs** `semantic.filter/rank/map/classify/extract/summarize/`
   `translate/cluster/dedup/…` and the `~=` calibrated-similarity operator (§5.30/§5.1).
 - **Contracts** `require`/`ensure`/`invariant` (hard, raise `ContractViolation`) and
-  `check` / `check semantics(…, alpha=…)` (soft, monitored) (§5.4).
+  `check` / `check semantics(…, alpha=…)` (soft, monitored) (§5.4). Two ensure
+  forms are INTERPRETED, not evaluated: `ensure semantics(...)` and
+  `ensure total` (D129).
+- **Certified totality** — `ensure total` in the signature preamble claims
+  "terminates + yields a value on every input satisfying the `require`
+  clauses" (§3.6). Verified by `sema check` AND at load, fail-closed (bad
+  claim = load error; REPL/live-patch claims = typed error; a hot-swap drops
+  the module's verified status). v1 fragment = EXACT arithmetic only:
+  exact-typed signatures (`int`/`bool`/`str`/exact collections; NO floats),
+  explicit `!{}`, no `while`, no recursion, finite iterables, `/` never;
+  `//`/`%`/`**`/indexing discharge against `require` facts over
+  never-reassigned names (`require len(xs) > 0` licenses `// len(xs)`).
+  Callees: sibling total defs, exact-fragment equations (no CAS), whitelist
+  (`len/abs/range/sum/bool/str/repr`, 2-arg `min`/`max`). `sema doc` renders
+  a **Total** badge only after re-verification.
 - **`policy`** — capability governance with `allow:`/`forbid:`/`examples:` +
   justification; examples are verified by `sema check` AND at load (§5.8);
   `@Policy` decorators and `with policy(...)` scopes compose by lattice meet.

@@ -139,6 +139,47 @@ path can push the summed α past the declared budget, which is a compile error. 
 `check semantics(...)` spends nothing: it observes without guaranteeing.
 :::
 
+## Interpreted clauses — `ensure total`
+
+Two `ensure`-position forms are **interpreted by the toolchain** rather than
+evaluated as ordinary expressions: `ensure semantics(...)` above, and `ensure total`
+— a signature-position **totality claim** over the `require`-refined domain: for
+every argument satisfying the `require` clauses, evaluation terminates and produces
+a value of the return type. `require` clauses are domain refinements here, not
+exceptions.
+
+The claim is verified statically by `sema check` **and again at module
+registration** before any def can run — an unprovable claim is a loud error, never
+a silent acceptance. A verified clause is statically discharged: it never evaluates
+at runtime (`total` is not a value). Body-position `ensure total` is rejected, and
+a binding named `total` anywhere in scope makes the claim ambiguous — a loud error.
+
+The verified fragment is **exact arithmetic** — arbitrary-precision `int`, `bool`,
+`str`, exact collections and recursively-exact structs/enums, an explicit `!{}`
+row; no floats, no `while`, no recursion — with partiality discharged by `require`
+facts: `require len(xs) > 0` licenses `// len(xs)`, index-bound facts license
+`xs[i]`, `require k in d` licenses `d[k]`.
+
+```sema
+def mean_floor(xs: list[int]) -> int !{}:
+    require len(xs) > 0      # domain refinement — licenses // len(xs)
+    ensure total             # verified claim, statically discharged
+    return sum(xs) // len(xs)
+
+def main() -> int !{}:
+    return mean_floor([3, 4, 8])   # 5
+```
+
+What `total` does **not** claim, stated exactly:
+
+- **`ResourceLimit` and memory exhaustion** are operational faults outside the
+  semantic claim — the same status they hold in every proof assistant's extracted
+  code.
+- **`ensure` postconditions** on a total def remain runtime-checked — a failure
+  reports a bug; it is not admitted partiality.
+- **Dynamic type errors** inside bodies are the static type checker's dimension,
+  progressively closed as it grows.
+
 ## Where each contract runs
 
 | Clause | Kind | Position | On failure | Guarantee |
@@ -147,6 +188,7 @@ path can push the summed α past the declared budget, which is a compile error. 
 | `ensure` | hard | signature or statement | `ContractViolation`, blames callee | `proved`/`checked` |
 | `invariant` | hard | struct, re-checked on mutation | `ContractViolation` | `proved`/`checked` |
 | `ensure semantics(...)` | hard | signature or statement | `ContractViolation` + evidence | `statistical(α)` |
+| `ensure total` | interpreted | signature only | `sema check` / load **error** if unprovable; never evaluated at runtime | `proved` |
 | `check` | soft | signature or statement | never blocks; `Sim` metadata | graded |
 | `check semantics(...)` | soft | signature or statement | never blocks; journaled evidence | graded |
 

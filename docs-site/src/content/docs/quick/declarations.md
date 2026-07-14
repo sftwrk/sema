@@ -131,6 +131,29 @@ struct Reading:
 The mnemonic: `require` guards the door, `ensure` signs the receipt,
 `invariant` lives with the data, `check` takes notes.
 
+Two `ensure`-position forms are **interpreted by the toolchain** rather than
+evaluated as expressions. `ensure semantics("…", x, alpha=…)` is the calibrated
+semantic postcondition (hard — fails as a `ContractViolation` carrying the
+judge's evidence). `ensure total` is a signature-position **totality claim**:
+for every argument satisfying the `require` clauses, the body terminates and
+yields a value of the return type. It is for exact-arithmetic kernels —
+arbitrary-precision `int`/`bool`/`str` and exact collections, an explicit `!{}`
+row, no floats, no `while`, no recursion — with `//`, `%`, and indexing
+licensed by `require` facts. `sema check` verifies the claim and module load
+re-verifies it, both fail-closed: an unprovable claim is a loud **error**,
+never a silent acceptance. A verified claim is statically discharged — `total`
+is not a runtime value.
+
+```sema
+def mean_floor(xs: list[int]) -> int !{}:
+    require len(xs) > 0      # domain refinement — licenses // len(xs)
+    ensure total             # verified claim, statically discharged
+    return sum(xs) // len(xs)
+
+def main() -> int !{}:
+    return mean_floor([3, 4, 8])   # 5
+```
+
 ### Generative clauses — inside `simulate def` / `agent`
 
 ```sema

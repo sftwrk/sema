@@ -129,6 +129,10 @@ caller), `ensure` (postcondition on `result`, blames the body), `invariant`
 graded evidence instead of failing hard; `check semantics(…, alpha=…)` types
 the region `statistical(α)`).
 
+Plus one interpreted, never evaluated — `ensure total`: a **verified**
+totality claim on the exact-arithmetic fragment, fail-closed at `sema check`
+and load (§3.6, D129).
+
 ```sema
 def clamp(x: int, lo: int, hi: int) -> int !{}:
     require lo <= hi                        # precondition: caller's fault

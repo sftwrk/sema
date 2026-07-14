@@ -265,6 +265,11 @@ pub struct Interp {
     pub(crate) current_spawn_depth: u64,
     /// Work-tree parent for recursive task and agent grafting.
     pub(crate) current_work_parent: Option<String>,
+    /// Modules whose `ensure total` claims passed load-time verification
+    /// (§3.6, D129). Fail-closed: executing a claim from a module not in
+    /// this set is a typed error, so no path (REPL, patches, bridges) can
+    /// turn an unverified claim into a silent no-op.
+    pub(crate) totality_verified: std::collections::BTreeSet<String>,
 }
 
 impl Interp {
@@ -296,6 +301,23 @@ impl Interp {
             }
             None => module.to_string(),
         }
+    }
+
+    /// A verified `ensure total` clause is statically discharged — it never
+    /// evaluates (`total` is not a runtime binding). Fail-closed: a claim
+    /// reaching execution from a module that never passed load-time
+    /// verification (REPL fragments, patched bodies, bridges) is a typed
+    /// error, never a silent skip (§3.6, D129).
+    pub(crate) fn totality_claim_guard(&self, ctx: &Ctx, span: Span) -> ExecResult<()> {
+        if self.totality_verified.contains(&ctx.module) {
+            return Ok(());
+        }
+        self.err_at(
+            ctx,
+            span,
+            "ContractViolation",
+            "`ensure total` reached execution without load-time verification (§3.6) — this path cannot certify totality",
+        )
     }
 
     pub fn err_at<T>(&self, ctx: &Ctx, span: Span, kind: &str, msg: &str) -> ExecResult<T> {
@@ -1529,6 +1551,23 @@ impl Interp {
     ) -> Result<Vec<String>, String> {
         let parsed = sema_core::parser::parse(source)
             .map_err(|e| format!("patch parse error: {}", e.message))?;
+        // Certified totality (§3.6, D129): a hot-swapped body never re-runs
+        // load-time verification, so a patch may not claim `ensure total` —
+        // and it may not overwrite a def in a module whose verified claims
+        // could then silently refer to the patched, unverified body. The
+        // module-level verified set is dropped on patch install: subsequent
+        // claim executions in this module fail closed.
+        for decl in &parsed.decls {
+            if let DeclKind::Def(def) = &decl.kind {
+                if crate::totality::claims_total(def) {
+                    return Err(format!(
+                        "patch defines `{}` with `ensure total`: totality is verified at load and cannot be claimed by a live patch",
+                        def.name
+                    ));
+                }
+            }
+        }
+        self.totality_verified.remove(module);
         let env = self
             .module_envs
             .get(module)
@@ -2471,6 +2510,14 @@ impl Interp {
         for stmt in body {
             match &stmt.kind {
                 StmtKind::Sem { .. } => {}
+                StmtKind::Ensure(e) if crate::totality::is_total_claim(e) => {
+                    return self.err_at(
+                        &scope,
+                        e.span,
+                        "ContractViolation",
+                        "`ensure total` is a def signature contract (§3.6); it has no meaning in a validate block",
+                    );
+                }
                 StmtKind::Ensure(e) | StmtKind::Require(e) => {
                     if !self.eval_truth(&scope, e)? {
                         return self.err_at(
@@ -2976,6 +3023,17 @@ impl Interp {
                     }
                 }
                 Ok(())
+            }
+            StmtKind::Ensure(e) if crate::totality::is_total_claim(e) => {
+                // Statement-position claims never reach here from a verified
+                // preamble (call_fn defers those) — this is a body/top-level
+                // claim, which the checker rejects; fail loudly at runtime too.
+                self.err_at(
+                    ctx,
+                    e.span,
+                    "ContractViolation",
+                    "`ensure total` is a def signature contract (§3.6): move it into the leading clause block",
+                )
             }
             StmtKind::Ensure(e) | StmtKind::Invariant(e) => {
                 // Ensures reaching exec_stmt directly (outside call_fn deferral)

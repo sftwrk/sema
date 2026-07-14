@@ -74,6 +74,7 @@ pub mod worktree;
 mod yaml;
 
 pub mod check;
+pub mod totality;
 #[cfg_attr(feature = "no-journal", allow(dead_code))]
 pub mod loader;
 pub use circuit::resume_project as resume_circuit_project;

@@ -240,6 +240,17 @@ pub fn simulate_call(interp: &mut Interp, ctx: &Ctx, def: &Rc<FnDef>) -> ExecRes
         let postconditions = (|| {
             for stmt in signature {
                 match &stmt.kind {
+                    StmtKind::Ensure(e) if crate::totality::is_total_claim(e) => {
+                        // Simulate defs are model-backed and can never claim
+                        // totality (§3.6) — verified modules cannot reach
+                        // here; unverified paths fail closed.
+                        return interp.err_at(
+                            ctx,
+                            e.span,
+                            "ContractViolation",
+                            "`ensure total` cannot hold on a model-backed `simulate` def (§3.6)",
+                        );
+                    }
                     StmtKind::Ensure(e) => {
                         repair_for_ensure(interp, ctx, e, &result)?;
                         result = ctx.env.get("result").unwrap_or(result.clone());

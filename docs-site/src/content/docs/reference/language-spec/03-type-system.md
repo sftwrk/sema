@@ -515,6 +515,79 @@ with budget(calls=200, tokens=1_000_000) as b:
     research = deep_search(query)          # BudgetExceeded if it overspends
 ```
 
+**Certified totality — `ensure total` (D129).** Koka's ladder distinguishes
+`pure` (`<div,exc>`: no side effects, may diverge or raise) from `total` (a
+mathematical function). Sema's `!{}` is the `pure` analogue: no capability
+operations, but divergence and typed errors remain possible. The **total
+tier** is claimed with a signature contract — no new keyword, the claim
+vocabulary is contracts (§5.4), exactly like `ensure semantics(...)`:
+
+```sema
+def mean_floor(xs: list[int]) -> int !{}:
+    require len(xs) > 0
+    ensure total
+    return sum(xs) // len(xs)
+```
+
+The claim reads: **for every argument satisfying the `require` clauses,
+evaluation terminates and produces a value of the return type.** `require`
+clauses are domain refinements, not exceptions — `mean_floor` is total on
+`{xs : list[int] | len(xs) > 0}`. The claim is verified statically by `sema
+check` AND at module registration before any def can run (`sema run` rejects
+exactly what check rejects); an unprovable claim is a loud **error**, never a
+silent acceptance. A verified clause is statically discharged: it never
+evaluates at runtime (`total` is not a value), and a claim reaching execution
+from an unverified path — a REPL fragment, a live patch — fails closed with a
+typed error. Hot-swapping any def in a module (§5.11 live heal) drops the
+module's verified status: a sibling's totality proof may depend on the
+patched body, so its next claimed call fails closed rather than trusting a
+stale proof, and a patch may not itself claim `ensure total`.
+
+The verified v1 fragment is **exact arithmetic** — where the mathematical
+claim is actually provable:
+
+- **Signatures**: every parameter and the return are annotated with exact
+  types — arbitrary-precision `int`, `bool`, `str`, exact collections
+  (`list`/`tuple`/`dict`/`set` over exact types), and user structs/enums
+  whose fields are recursively exact. **Floats are excluded**: Sema floats
+  raise typed errors on non-finite results (§ Numerics), so even `+` is
+  partial there. The effect row must be the explicit `!{}`.
+- **Termination**: `while` is rejected; `loop until` requires `max_iters`;
+  `for`/comprehension iterables must be provably finite (literals, `range`,
+  exact-collection parameters, locals only ever bound to finite collections,
+  a total callee's collection result); recursion — self or mutual — is
+  rejected (no termination measures yet; rewrite iteratively).
+- **Partiality discharge**: `//` and `%` need a nonzero-literal divisor or a
+  `require` fact (`require len(xs) > 0` licenses `// len(xs)`); `**` and
+  shifts need a non-negative right operand the same way; sequence indexing
+  needs `require i >= 0` and `require i < len(xs)`, dict subscripts
+  `require k in d`. Facts discharge by **normalized AST equality over names
+  never assigned in the body**, and the whitelisted mutating methods
+  (`append`, dict insertion) are fact-monotone — they can only grow `len`
+  and add keys — so a discharged fact cannot be invalidated behind the
+  guard's back. `/` is rejected even on ints: it computes the exact rational
+  and rounds through `f64`, which can raise on non-finite results.
+- **Callees**: other `ensure total` defs in the module, module `equation`s
+  whose bodies stay in the exact math fragment (finite Σ/Π, polynomial
+  arithmetic, nonzero-literal division — CAS constructs like `lim`, `∫`,
+  derivatives, and symbolic variables are rejected: their kernels carry
+  typed non-convergence outcomes), and a curated builtin whitelist (`len`,
+  `abs`, `range`, `sum`, `bool`, `str`, `repr`; n-ary `min`/`max`).
+  Higher-order values are rejected — effect-row polymorphism is the
+  documented gap.
+
+What `total` does **not** claim, stated exactly: `ResourceLimit` and memory
+exhaustion are operational faults outside the semantic claim (the same
+status they have in every proof assistant's extracted code); `ensure`
+postconditions on a total def remain runtime-checked (a failure reports a
+bug, it is not admitted partiality); and dynamic type errors inside bodies
+are the static type checker's dimension, progressively closed as it grows.
+`sema doc` renders a **Total** badge only after re-running the verifier —
+intent is never rendered as proof. Widening the fragment — termination
+measures for recursion, exact `QQ` division under nonzero facts, float
+totality via interval analysis, Lean-certified escape hatches for programs
+outside the decidable fragment — is target spec, tracked in the D-log.
+
 ## 3.7 The gradual guarantee lattice
 
 Every obligation (type, contract clause, semantic predicate, policy conformance) has a status

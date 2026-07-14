@@ -171,6 +171,7 @@ fn clean_doc(s: &str) -> String {
 // ---- reflection + markdown ------------------------------------------------
 
 fn render_module(name: &str, module: &Module, skills: bool) -> String {
+    let total_ok = module_totality_ok(name, module);
     let mut out = String::new();
     let mdoc = module_doc(module).unwrap_or_default();
 
@@ -190,18 +191,22 @@ fn render_module(name: &str, module: &Module, skills: bool) -> String {
 
     for decl in &module.decls {
         match &decl.kind {
-            DeclKind::Def(f) => {
-                out.push_str(&render_fn(f, docstring(&f.body).as_deref().unwrap_or("")))
-            }
+            DeclKind::Def(f) => out.push_str(&render_fn(
+                f,
+                docstring(&f.body).as_deref().unwrap_or(""),
+                total_ok,
+            )),
             DeclKind::Agent(a) => out.push_str(&render_callable(
                 "agent",
                 &a.callable,
                 docstring(&a.callable.body).as_deref().unwrap_or(""),
+                total_ok,
             )),
             DeclKind::Circuit(c) => out.push_str(&render_callable(
                 "circuit",
                 &c.callable,
                 docstring(&c.callable.body).as_deref().unwrap_or(""),
+                total_ok,
             )),
             DeclKind::Struct(s) => out.push_str(&render_struct(
                 s,
@@ -223,11 +228,19 @@ fn render_module(name: &str, module: &Module, skills: bool) -> String {
     out
 }
 
-fn render_fn(f: &FnDef, doc: &str) -> String {
-    render_callable("def", f, doc)
+fn render_fn(f: &FnDef, doc: &str, total_ok: bool) -> String {
+    render_callable("def", f, doc, total_ok)
 }
 
-fn render_callable(kind: &str, f: &FnDef, doc: &str) -> String {
+/// Module-level totality verdict: true when every `ensure total` claim in
+/// the module verifies. Rendered per-def, computed once per module.
+fn module_totality_ok(name: &str, module: &Module) -> bool {
+    let mut diags = Vec::new();
+    sema_runtime::totality::verify_module(name, "", module, &mut diags);
+    diags.is_empty()
+}
+
+fn render_callable(kind: &str, f: &FnDef, doc: &str, total_ok: bool) -> String {
     let mut s = format!("## `{kind} {}`\n\n", f.name);
     s.push_str("```sema\n");
     s.push_str(&signature_as(kind, f));
@@ -253,6 +266,15 @@ fn render_callable(kind: &str, f: &FnDef, doc: &str) -> String {
     }
     if let Some(effs) = &f.effects {
         s.push_str(&format!("**Effects** `{}`\n\n", render_effects(effs)));
+    }
+    if sema_runtime::totality::claims_total(f) {
+        // Never render intent as proof: the badge re-runs the verifier at
+        // generation time (§3.6).
+        if total_ok {
+            s.push_str("**Total** verified — terminates and yields a value on every input satisfying its `require` domain (§3.6)\n\n");
+        } else {
+            s.push_str("**Total** claimed — but verification FAILS under `sema check`; fix the diagnostics before trusting this signature (§3.6)\n\n");
+        }
     }
     if !doc.trim().is_empty() {
         s.push_str(doc.trim());
