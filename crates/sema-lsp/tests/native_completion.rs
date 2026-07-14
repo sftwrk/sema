@@ -316,10 +316,7 @@ fn math_completions_come_from_the_registry() {
             "poisson_log_likelihood",
             "poisson_log_likelihood(samples, rate) -> float",
         ),
-        (
-            "linear_regression",
-            "linear_regression(xs, ys) -> Vec",
-        ),
+        ("linear_regression", "linear_regression(xs, ys) -> Vec"),
         ("pearson_test", "pearson_test(left, right) -> Vec"),
         ("spearman_test", "spearman_test(left, right) -> Vec"),
         (
