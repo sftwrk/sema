@@ -11,3 +11,4 @@ pub mod math_ast;
 pub mod parser;
 pub mod span;
 pub mod token;
+pub mod typed_ir;

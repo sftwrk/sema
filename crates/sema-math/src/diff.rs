@@ -11,6 +11,7 @@ use num_rational::BigRational;
 
 use sema_core::math_ast::*;
 
+use crate::approx_domains::Complex64;
 use crate::eval::{EvalCtx, R};
 use crate::value::{exact_decimal_literal, exact_integer_literal, FuncBody, MathError, MathValue};
 
@@ -229,55 +230,92 @@ impl EvalCtx {
 
     /// ∇f(args): differentiate the call's function w.r.t. its first argument.
     fn grad_call(&mut self, target: &MathExpr) -> R<Vec<f64>> {
+        let (output, _) = self.dual_call_first_argument(target, "gradient")?;
+        Ok(output.scalar("gradient of f")?.d)
+    }
+
+    fn full_derivative(&mut self, target: &MathExpr, operation: &str) -> R<(DVal, usize)> {
+        if let MathKind::Call { func, .. } = &target.kind {
+            if matches!(&func.kind, MathKind::Name(name) if self.funcs.contains_key(name)) {
+                return self.dual_call_first_argument(target, operation);
+            }
+        }
+        let variables = self.free_scalar_vars(target);
+        let dimension = variables.len();
+        if dimension == 0 {
+            return Err(MathError::NotDifferentiable {
+                at: format!("{operation} target has no free scalar variable"),
+            });
+        }
+        checked_seed(dimension, operation)?;
+        let mut environment = BTreeMap::new();
+        for (index, name) in variables.iter().enumerate() {
+            let value = self
+                .get_var(name)
+                .ok_or_else(|| MathError::Undefined { name: name.clone() })?;
+            let mut derivative = vec![0.0; dimension];
+            derivative[index] = 1.0;
+            environment.insert(
+                name.clone(),
+                DVal::S(Dual {
+                    v: exact_safe_f64(&value, operation)?,
+                    d: derivative,
+                }),
+            );
+        }
+        Ok((self.eval_dual(target, &environment, dimension)?, dimension))
+    }
+
+    fn dual_call_first_argument(&mut self, target: &MathExpr, operation: &str) -> R<(DVal, usize)> {
         let MathKind::Call { func, args } = &target.kind else {
             return Err(MathError::NotDifferentiable {
-                at: "gradient target is not a call".into(),
+                at: format!("{operation} target is not a call"),
             });
         };
-        let fname = match &func.kind {
-            MathKind::Name(n) => n.clone(),
+        let function_name = match &func.kind {
+            MathKind::Name(name) => name.clone(),
             _ => {
                 return Err(MathError::NotDifferentiable {
-                    at: "gradient of a non-named call".into(),
+                    at: format!("{operation} of a non-named call"),
                 })
             }
         };
-        let f = self
+        let function = self
             .funcs
-            .get(&fname)
+            .get(&function_name)
             .cloned()
-            .ok_or(MathError::Undefined { name: fname })?;
-        checked_call_arity(f.params.len(), args.len())?;
-        // Evaluate arguments to concrete values.
-        let argv: Vec<MathValue> = args.iter().map(|a| self.eval(a)).collect::<R<_>>()?;
-        let first = argv.first().ok_or(MathError::NotDifferentiable {
-            at: "gradient needs an argument".into(),
-        })?;
-        let dim = if let Some(len) = numeric_vector_len(first) {
-            len
-        } else if first.as_f64().is_some() {
-            1
-        } else {
-            return Err(MathError::NotDifferentiable {
-                at: "first argument is not numeric".into(),
-            });
-        };
-        checked_seed(dim, "gradient")?;
-        let seeded = seed_var(first, dim, "gradient")?;
-        // Bind every argument as a plain var (so constant data folds through
-        // the dual path), then seed ONLY the first argument in the dual env.
+            .ok_or(MathError::Undefined {
+                name: function_name,
+            })?;
+        checked_call_arity(function.params.len(), args.len())?;
+        let arguments = args
+            .iter()
+            .map(|argument| self.eval(argument))
+            .collect::<R<Vec<_>>>()?;
+        let first = arguments
+            .first()
+            .ok_or_else(|| MathError::NotDifferentiable {
+                at: format!("{operation} needs a first argument"),
+            })?;
+        let dimension = numeric_vector_len(first)
+            .or_else(|| first.as_f64().map(|_| 1))
+            .ok_or_else(|| MathError::NotDifferentiable {
+                at: format!("{operation} first argument is not a real scalar or flat vector"),
+            })?;
+        checked_seed(dimension, operation)?;
+        let seeded = seed_var(first, dimension, operation)?;
         let saved = std::mem::take(&mut self.vars);
         self.vars = EvalCtx::new().vars;
-        for (p, a) in f.params.iter().zip(argv.iter()) {
-            self.set_var(p, a.clone());
+        for (parameter, argument) in function.params.iter().zip(&arguments) {
+            self.set_var(parameter, argument.clone());
         }
-        let mut denv: BTreeMap<String, DVal> = BTreeMap::new();
-        if let Some(p0) = f.params.first() {
-            denv.insert(p0.clone(), seeded);
+        let mut environment = BTreeMap::new();
+        if let Some(parameter) = function.params.first() {
+            environment.insert(parameter.clone(), seeded);
         }
-        let out = self.apply_dual(&f.body, &f.params, denv, dim);
+        let output = self.apply_dual(&function.body, &function.params, environment, dimension);
         self.vars = saved;
-        Ok(out?.scalar("gradient of f")?.d)
+        output.map(|value| (value, dimension))
     }
 
     fn jacobian(&mut self, target: &MathExpr) -> R<MathValue> {
@@ -325,7 +363,7 @@ impl EvalCtx {
     /// variables. One dual lane carries the supplied direction, so work is
     /// linear in the target evaluation rather than materializing a Jacobian.
     pub(crate) fn jvp(&mut self, target: &MathExpr, tangent: &MathExpr) -> R<MathValue> {
-        let tangent = directional_vector(&self.eval(tangent)?)?;
+        let tangent = directional_vector(&self.eval(tangent)?, "jvp tangent")?;
         checked_dimension(tangent.len(), "jvp")?;
         let vars = self.free_scalar_vars(target);
         if vars.is_empty() {
@@ -367,6 +405,97 @@ impl EvalCtx {
                 .collect::<R<Vec<_>>>()
                 .map(MathValue::Vector),
         }
+    }
+
+    /// Vector-Jacobian product with respect to a user function's first
+    /// scalar/flat-vector argument, or a bare target's sorted scalar variables.
+    /// The bounded reference lane contracts the exact forward dual Jacobian;
+    /// callers observe VJP semantics without an unbounded reverse tape.
+    pub(crate) fn vjp(&mut self, target: &MathExpr, cotangent: &MathExpr) -> R<MathValue> {
+        let cotangent = directional_vector(&self.eval(cotangent)?, "vjp cotangent")?;
+        let (output, dimension) = self.full_derivative(target, "vjp")?;
+        let outputs = match output {
+            DVal::S(value) => vec![value],
+            DVal::V(values) => values,
+        };
+        if cotangent.len() != outputs.len() {
+            return Err(MathError::ShapeError {
+                expected: format!("cotangent of length {}", outputs.len()),
+                got: format!("length {}", cotangent.len()),
+            });
+        }
+        checked_work("vjp", &[outputs.len(), dimension])?;
+        let mut product = vec![0.0; dimension];
+        for (weight, output) in cotangent.iter().zip(outputs) {
+            if !output.v.is_finite()
+                || output.d.len() != dimension
+                || output.d.iter().any(|value| !value.is_finite())
+            {
+                return Err(MathError::NotDifferentiable {
+                    at: "vjp target has no finite derivative".into(),
+                });
+            }
+            for (result, derivative) in product.iter_mut().zip(output.d) {
+                *result += weight * derivative;
+            }
+        }
+        if product.iter().any(|value| !value.is_finite()) {
+            return Err(MathError::NotDifferentiable {
+                at: "vjp contraction is non-finite".into(),
+            });
+        }
+        Ok(if product.len() == 1 {
+            MathValue::Num(product[0])
+        } else {
+            MathValue::Vector(product)
+        })
+    }
+
+    /// Wirtinger derivatives for `f(x + i y) = u(x,y) + i v(x,y)`.
+    /// The target must expose `[u, v]` over exactly two real coordinates.
+    /// Results are `[∂f/∂z, ∂f/∂z̄]`; holomorphic points have a zero second lane.
+    pub(crate) fn wirtinger(&mut self, target: &MathExpr) -> R<MathValue> {
+        let (output, dimension) = self.full_derivative(target, "wirtinger")?;
+        if dimension != 2 {
+            return Err(MathError::ShapeError {
+                expected: "two real input coordinates [x, y]".into(),
+                got: format!("{dimension} coordinates"),
+            });
+        }
+        let DVal::V(components) = output else {
+            return Err(MathError::ShapeError {
+                expected: "two real output components [u, v]".into(),
+                got: "scalar output".into(),
+            });
+        };
+        if components.len() != 2 {
+            return Err(MathError::ShapeError {
+                expected: "two real output components [u, v]".into(),
+                got: format!("{} components", components.len()),
+            });
+        }
+        if components.iter().any(|component| {
+            !component.v.is_finite()
+                || component.d.len() != 2
+                || component.d.iter().any(|value| !value.is_finite())
+        }) {
+            return Err(MathError::NotDifferentiable {
+                at: "wirtinger target has no finite first derivative".into(),
+            });
+        }
+        let (u_x, u_y) = (components[0].d[0], components[0].d[1]);
+        let (v_x, v_y) = (components[1].d[0], components[1].d[1]);
+        let dz = Complex64::new(0.5 * (u_x + v_y), 0.5 * (v_x - u_y)).map_err(|error| {
+            MathError::DomainError {
+                msg: format!("invalid wirtinger derivative: {error:?}"),
+            }
+        })?;
+        let dz_bar = Complex64::new(0.5 * (u_x - v_y), 0.5 * (v_x + u_y)).map_err(|error| {
+            MathError::DomainError {
+                msg: format!("invalid conjugate wirtinger derivative: {error:?}"),
+            }
+        })?;
+        Ok(MathValue::ComplexVector(vec![dz, dz_bar]))
     }
 
     /// Hessian via central differences of the exact dual gradient.
@@ -889,37 +1018,37 @@ fn uses_denv(e: &MathExpr, denv: &BTreeMap<String, DVal>) -> bool {
     names.iter().any(|n| denv.contains_key(n))
 }
 
-fn directional_vector(value: &MathValue) -> R<Vec<f64>> {
+fn directional_vector(value: &MathValue, operation: &str) -> R<Vec<f64>> {
     let values = match value {
         MathValue::Vector(values) => {
-            checked_dimension(values.len(), "jvp")?;
+            checked_dimension(values.len(), operation)?;
             values.clone()
         }
         MathValue::List(values) => {
-            checked_dimension(values.len(), "jvp")?;
+            checked_dimension(values.len(), operation)?;
             let mut direction = Vec::with_capacity(values.len());
             for value in values {
                 if matches!(value, MathValue::Bool(_)) {
                     return Err(MathError::DTypeError {
-                        expected: "one-dimensional finite real tangent".into(),
+                        expected: format!("one-dimensional finite real {operation}"),
                         got: "bool element".into(),
                     });
                 }
-                direction.push(exact_safe_f64(value, "jvp tangent")?);
+                direction.push(exact_safe_f64(value, operation)?);
             }
             direction
         }
-        MathValue::Approx { value, .. } => return directional_vector(value),
+        MathValue::Approx { value, .. } => return directional_vector(value, operation),
         other => {
             return Err(MathError::ShapeError {
-                expected: "one-dimensional finite real tangent".into(),
+                expected: format!("one-dimensional finite real {operation}"),
                 got: other.type_name().into(),
             })
         }
     };
     if values.iter().any(|value| !value.is_finite()) {
         return Err(MathError::NonFinite {
-            what: "jvp tangent".into(),
+            what: operation.into(),
         });
     }
     Ok(values)

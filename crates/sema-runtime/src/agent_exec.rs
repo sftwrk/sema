@@ -72,6 +72,32 @@ impl Interp {
         kwargs: Vec<(String, Value)>,
         span: Span,
     ) -> ExecResult<Value> {
+        let observation = self.begin_operation_observation(
+            &ctx.module,
+            span,
+            "agent",
+            &agent.decl.callable.name,
+            &args,
+            &kwargs,
+        )?;
+        let result = self.call_agent_value_inner(ctx, agent, args, kwargs, span);
+        let failure = match &result {
+            Err(Flow::Error(error)) => Some(format!("{}: {}", error.kind(), error.message())),
+            Err(_) => Some("non-local control flow escaped an agent call".to_string()),
+            Ok(_) => None,
+        };
+        self.finish_operation_observation(observation, failure.as_deref())?;
+        result
+    }
+
+    fn call_agent_value_inner(
+        &mut self,
+        ctx: &Ctx,
+        agent: &Rc<AgentVal>,
+        args: Vec<Value>,
+        kwargs: Vec<(String, Value)>,
+        span: Span,
+    ) -> ExecResult<Value> {
         let mut def = agent.decl.callable.clone();
         let agent_ctx = self.ctx(&agent.module);
         let (cap_calls, cap_tokens) = self.agent_budget_caps(&agent_ctx, &def)?;

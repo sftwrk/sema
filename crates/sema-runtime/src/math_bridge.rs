@@ -13,6 +13,7 @@ use num_traits::One;
 use sema_core::math_ast::{EqItem, EqItemKind, EquationDef, MathExpr, MathKind};
 use sema_math::{BezoutCertificate, EvalCtx, ItemOutcome, MathError, MathValue, ProofResult, Sym};
 
+use crate::domains::DomainVal;
 use crate::errors::{ExecResult, Flow, RtError};
 use crate::interp::{Ctx, Interp};
 use crate::value::*;
@@ -29,6 +30,12 @@ pub fn to_math(v: &Value) -> Option<MathValue> {
         ))),
         Value::Rational(value) => Some(MathValue::exact((**value).clone())),
         Value::Float(f) => Some(MathValue::Num(*f)),
+        Value::Domain(domain) if matches!(domain.as_ref(), DomainVal::Complex(_)) => {
+            let DomainVal::Complex(value) = domain.as_ref() else {
+                unreachable!("guard establishes the complex domain")
+            };
+            Some(MathValue::Complex(*value))
+        }
         Value::Bool(b) => Some(MathValue::Bool(*b)),
         Value::Truth(crate::finite::TruthValue::False) => {
             Some(MathValue::Truth(sema_math::MathTruth::False))
@@ -76,6 +83,7 @@ pub fn to_math(v: &Value) -> Option<MathValue> {
             }),
             _ => None,
         },
+        Value::SparseMatrix(matrix) => Some(MathValue::SparseMatrix(matrix.clone())),
         _ => None,
     }
 }
@@ -91,6 +99,7 @@ pub fn from_math(v: MathValue) -> Result<Value, String> {
         // non-integers as canonical QQ.
         MathValue::Exact(exact) => exact_exit(&exact)?,
         MathValue::Num(n) => Value::Float(n),
+        MathValue::Complex(value) => Value::Domain(Rc::new(DomainVal::Complex(value))),
         MathValue::Bool(b) => Value::Bool(b),
         MathValue::Truth(sema_math::MathTruth::False) => {
             Value::Truth(crate::finite::TruthValue::False)
@@ -119,45 +128,7 @@ pub fn from_math(v: MathValue) -> Result<Value, String> {
             crate::tensor::try_complex_tensor(vec![rows, cols], data)
                 .map_err(|error| format!("equation complex matrix result is invalid: {error:?}"))?
         }
-        // Sparse matrices exit as an inspectable tagged record; the runtime
-        // has no sparse tensor value yet, so re-entry is a typed rejection.
-        MathValue::SparseMatrix(matrix) => {
-            let fields = BTreeMap::from([
-                ("schema".into(), Value::str("sema.sparse-matrix/v1")),
-                ("format".into(), Value::str("csr")),
-                ("rows".into(), Value::Int(matrix.rows() as i64)),
-                ("cols".into(), Value::Int(matrix.cols() as i64)),
-                ("nnz".into(), Value::Int(matrix.nnz() as i64)),
-                (
-                    "indptr".into(),
-                    Value::list(
-                        matrix
-                            .indptr()
-                            .iter()
-                            .map(|value| Value::Int(*value as i64))
-                            .collect(),
-                    ),
-                ),
-                (
-                    "indices".into(),
-                    Value::list(
-                        matrix
-                            .indices()
-                            .iter()
-                            .map(|value| Value::Int(*value as i64))
-                            .collect(),
-                    ),
-                ),
-                (
-                    "values".into(),
-                    Value::list(matrix.values().iter().copied().map(Value::Float).collect()),
-                ),
-            ]);
-            Value::Struct(Rc::new(StructVal {
-                ty: "SparseMatrix".into(),
-                fields: RefCell::new(fields),
-            }))
-        }
+        MathValue::SparseMatrix(matrix) => Value::SparseMatrix(matrix),
         MathValue::Set(items) => {
             Value::finite_set(items.into_iter().map(from_math).collect::<Result<_, _>>()?)
                 .map_err(|error| format!("equation finite set is invalid: {}", error.message))?
@@ -378,6 +349,11 @@ fn math_error_flow(error: MathError, location: Option<String>) -> Flow {
         message.push_str(&format!(" [{location}]"));
     }
     Flow::Error(RtError::new(kind, message))
+}
+
+pub(crate) fn from_math_result(result: Result<MathValue, MathError>) -> ExecResult<Value> {
+    let value = result.map_err(|error| math_error_flow(error, None))?;
+    from_math(value).map_err(|message| Flow::Error(RtError::new("MathBridgeError", message)))
 }
 
 impl Interp {

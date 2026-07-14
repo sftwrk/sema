@@ -369,6 +369,7 @@ fn math_value_to_latex(name: &str, value: &MathValue) -> Result<String, LatexFai
         MathValue::Int(value) => Ok(value.to_string()),
         MathValue::Exact(value) => Ok(rational_latex(value)),
         MathValue::Num(value) => float_latex(*value),
+        MathValue::Complex(value) => complex_latex(value.real(), value.imag()),
         MathValue::Sym(sym) => sym_to_latex(sym, 0),
         MathValue::Vector(values) => {
             if values.is_empty() {
@@ -407,6 +408,7 @@ fn math_value_to_latex(name: &str, value: &MathValue) -> Result<String, LatexFai
 fn math_kind(value: &MathValue) -> &'static str {
     match value {
         MathValue::Int(_) | MathValue::Exact(_) | MathValue::Num(_) => "number",
+        MathValue::Complex(_) => "complex number",
         MathValue::Bool(_) => "bool",
         MathValue::Truth(_) => "Truth",
         MathValue::Vector(_) => "vector",

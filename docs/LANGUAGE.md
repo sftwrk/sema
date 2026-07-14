@@ -466,6 +466,61 @@ and do nothing. `sema check` **warns** on any directive in a `def`/`simulate`
 body that no runtime handler recognizes, so these silent no-ops surface at check
 time without closing the open design.
 
+**Custom capabilities — the row vocabulary is open.** The catalog above is the
+built-in vocabulary, not a closed set: a row may declare namespaces the runtime
+has never heard of — `!{mysql.query}` parses, is containment-checked, and is
+journaled like any built-in path. A custom effect is a **marker**: there is no
+namespace object behind it (`mysql.query(...)` in a body is a `NameError` at the
+call site), so the way to mint one is the **wrapper-module pattern** — a
+connector module whose public defs carry the custom effect *plus* the real
+underlying effects they exercise. Callers then transitively need BOTH labels:
+`sema check` rejects an uncontained caller (`call to payments_read requires
+undeclared effect(s) payments.read`), the runtime denies a call whose active row
+lacks the label, and a policy can deny either the domain label or the underlying
+capability by path, with scoped instances load-verified like any other rule
+(§5.8).
+
+```sema
+# payments.sema — the connector module is the only place the label is minted.
+def payments_read(account: str) -> list[dict] !{payments.read, db.read}:
+    return db.query("SELECT amount, account FROM payments WHERE account = ?", [account])
+
+# main.sema
+from payments import payments_read
+
+policy NoPaymentReads:
+    forbid cap:
+        payments.read
+    justification "auditors may not touch payment rows in this scope"
+
+def audit_exposure(account: str) -> int !{payments.read, db.read}:
+    return len(payments_read(account))
+
+def main() -> None !{payments.read, db.read, db.write, observe.record, ui.render}:
+    db.exec("CREATE TABLE IF NOT EXISTS payments (account TEXT, amount REAL)")
+    db.insert("payments", {"account": "acct-1", "amount": 12.5})
+    log.info("payments visible", rows=audit_exposure("acct-1"))
+    with policy(NoPaymentReads):
+        expect n = audit_exposure("acct-1"):
+            log.info("policy failed to bite", rows=n)
+        except Denied as d:
+            # "policy NoPaymentReads denies effect payments.read in
+            #  audit_exposure(): forbidden capability"
+            log.info("denied as designed", why=d.message)
+```
+
+Two honest boundaries. First, **effect vocabulary is authority labeling, not
+OS-level confinement**: `payments.read` gates payment rows only because the
+wrapper module is the sole minting site — a function holding plain `fs.write`
+cannot be prevented from touching database *files* by effect kind alone. Keep
+the underlying capability behind scoped instances (`fs.read("data/**")`, the
+`db.*` surface behind the wrapper) and let governance postures and the OS
+sandbox (GOVERNANCE.md) carry the confinement that labels cannot. Second,
+**typos vs. vocabulary**: `sema check` lints near-misses of the *built-in*
+namespaces in a row (`!{fss.read}` → "did you mean `fs`?"), while genuinely
+distinct custom names are intentional and stay clean — `mysql.query` is
+vocabulary, `fss.read` is a typo.
+
 **These operations are real, not mocked.** `path.*` is real path algebra
 (`join`/`basename`/`dirname`/`extension`/`stem`/`normalize`/…); `fs.*` reads,
 writes, appends, lists, copies, and removes real files under the project root;
@@ -1492,15 +1547,35 @@ codebase growth beyond these paths is future work contingent on the Q4 feedback 
 not a silent omission.
 
 ```sema
-supervise ingest_workers:
-    restart limit=3, window="30s"                # Armstrong first: clean-state retry
-    fallback cached_summaries                    # contract-declared degraded mode
-    heal budget=2, window="1h", scope=patch:     # synthesis is the LAST rung
-        require passes(pre_patch_assure)         # frozen pre-patch obligations
-        require passes(new_obligations)          # regenerated tests only add duties
-        require replay(failing_trace)            # the crash must be reproduced fixed
-        require monitors.conforming_after_burnin
-        rollout shadow -> canary -> full
+def gates_hold() -> bool !{}:
+    # An ordinary user predicate — evaluated and journaled per gate as
+    # decision:heal.gate. Conservative until a real replay harness exists:
+    # a failing gate rejects the patch, loudly.
+    return false
+
+def cached_summaries() -> str !{}:
+    return "FALLBACK-VALUE"                      # contract-declared degraded mode
+
+def ingest_batch() -> str !{}:
+    require 1 == 2                               # the fault under supervision
+    return "never"
+
+def run_cycle() -> str !{model.invoke, code.patch, observe.record, ui.render}:
+    supervise ingest_workers:
+        restart limit=3, window="30s"            # Armstrong first: clean-state retry
+        fallback cached_summaries()              # journaled, then DISCARDED
+        heal budget=2, window="1h", scope=patch: # budget enforced; window/scope recorded
+            require gates_hold()                 # gates are plain user expressions
+            rollout shadow -> canary -> full     # stages journaled on acceptance
+        summary = ingest_batch()
+        return summary
+    # The fallback value recovers the scope; it is not the return value —
+    # execution continues here.
+    return "AFTER-SUPERVISE"
+
+def main() -> None !{model.invoke, code.patch, observe.record, ui.render}:
+    outcome = run_cycle()
+    ensure outcome == "AFTER-SUPERVISE"          # restart ×3 → gauntlet reject → fallback
 ```
 
 **Static semantics.** `heal` is only legal inside `supervise`; the healer runs under the
@@ -1512,13 +1587,24 @@ contract + regenerated verification + replayed failing trace — atomic, or they
 (SWE-agent lint-gate generalized, [03](./research/03-harness-archaeology.md)). The pre-patch
 obligation set is **frozen before synthesis begins**: the gauntlet's pass condition is always
 evaluated against the frozen oracle, and post-heal baseline recapture is never part of it
-(RUNTIME.md heal ledger). The `heal` block's gauntlet identifiers (`passes`, `replay`,
-`pre_patch_assure`, `new_obligations`, `failing_trace`, `monitors.conforming_after_burnin`)
-are heal-clause builtins, not user functions; `rollout <stage> -> <stage> -> <stage>` is a
-heal-clause production (§6).
+(RUNTIME.md heal ledger). **Gates are ordinary user expressions.** Each `require`
+line in a `heal` block is evaluated as a plain boolean predicate — typically a
+call to a `def … -> bool` you define in the same module — and journaled per gate
+(`decision:heal.gate`, `result:pass|fail`); a gate that *errors* (a `NameError`,
+a contract violation) is journaled `result:error` and rejects the patch exactly
+like a failing gate. The named gate builtins of the original design —
+`passes(pre_patch_assure)`, `passes(new_obligations)`, `replay(failing_trace)`,
+`monitors.conforming_after_burnin` — are **target spec, not implemented**: no
+such functions exist today, so writing them errors every gate and the patch
+self-rejects. `rollout <stage> -> <stage> -> <stage>` is a heal-clause
+production (§6); its stages are journaled (`decision:heal.rollout`) when a patch
+is accepted — recorded observations, not an enforced deployment pipeline.
 
 **Dynamic semantics.** Triage ladder is language semantics: clean-state restart →
-contract-declared fallback → synthesis ([10](./research/10-self-healing-drift.md)). Context
+governed synthesis (the heal gauntlet) → contract-declared fallback
+([10](./research/10-self-healing-drift.md)). The fallback expression's value is
+journaled and **discarded**: the scope recovers and execution continues after the
+`supervise` block — a fallback is a recovery path, not a return value. Context
 assembly is a deterministic, LLM-free, budgeted query over the semantic knowledge graph (stack
 trace + AST + descriptors + blame labels + recent trace —
 [11](./research/11-semantic-memory.md)); the healer holds real semantic context, not
@@ -1538,25 +1624,40 @@ scope. Its body mixes config (`restart limit=N`, `fallback <expr>`, `heal …:`)
 executable work; the runtime runs the work and, on a fault:
 
 1. captures the `trace` self-repair packet (§5.48) and journals `supervise.failure`,
-2. retries the work up to `restart limit=N` (journaling `supervise.restart`; a later success
-   is `supervise.recovered`),
-3. on exhaustion, runs the `fallback <expr>` to recover and continue (`supervise.fallback`),
-   or re-raises the typed error if there is none.
+2. retries the work up to `restart limit=N` (each retry journaled as a `restart`
+   decision with `attempt`/`of`; `restart window=` is recorded in the journal but
+   not yet enforced — `sema check` warns "recorded in the journal but not
+   enforced yet"),
+3. on exhaustion, runs the heal gauntlet if a `heal` clause is present (below);
+   then — unless a live-applied patch made the re-run succeed — evaluates the
+   `fallback <expr>`, journals it (a `fallback` decision carrying the value), and
+   **discards the value**: the scope recovers and execution continues after the
+   block. With no fallback, the typed error re-raises.
 
-When a `heal` clause is present and restarts are exhausted, the runtime runs the **acceptance
-gauntlet**: the captured repair packet is handed to the configured generate/heal model (a
-journaled `heal.suggestion`), then *every* `require` gate is evaluated and journaled
-(`heal.gate` pass/fail). If any gate fails the patch is rejected and the scope recovers via
-`fallback`. If all gates hold, the patch is accepted and recorded as a **substantial
-modification** (`kind:"modification"`, EU AI Act Art. 12(a) — RUNTIME §6.6) with its
-`shadow → canary → full` rollout stages.
+When a `heal` clause is present and restarts are exhausted, the runtime runs the
+**acceptance gauntlet** — at most `budget=N` times per supervise scope (the budget
+is enforced; `heal window=` and `scope=` are recorded in the journal but not yet
+enforced, and `sema check` warns so): the captured repair packet is handed to the
+configured generate/heal model (a journaled `heal.suggestion`, bounded to a
+128-token proposal), then *every* `require` gate is evaluated and journaled
+(`decision:heal.gate` pass/fail/error). If any gate fails the patch is rejected
+and the scope recovers via `fallback`. If all gates hold, the patch is accepted
+and recorded as a **substantial modification** (`kind:"modification"`, status
+`staged` or `applied` per `[heal] apply`, EU AI Act Art. 12(a) — RUNTIME §6.6),
+and its `shadow → canary → full` rollout stages are journaled
+(`decision:heal.rollout`). One debugging consequence is stated honestly: the
+config clauses (`restart`/`fallback`/`on_error`) are split out of the work before
+the attempt loop, and heal gates are evaluated outside the per-statement hook —
+so a breakpoint on those lines can never fire, and the DAP adapter reports it
+**unverified with that reason** rather than pretending it is armed (§5.26).
 
 **How far the runtime may modify itself is a three-way design choice** — `[heal] apply` in
 `sema.toml` (or the `SEMA_HEAL_LIVE` env override):
 
 - `staged` *(default, safe)* — the accepted patch is recorded and staged for an external,
   governed deploy; the current run recovers via `fallback`. The runtime does **not** rewrite
-  running code.
+  running code — a guarantee of *staged mode only*: `live` and `persistent` exist
+  precisely to relax it.
 - `live` *(frontier, in-process, ephemeral)* — the runtime **hot-swaps the proposed source
   into the running program** (Erlang-style: an executing call finishes on its old body, the
   next call runs the new one) and **re-runs** the supervised work once with the patched code.
@@ -5257,11 +5358,19 @@ structurally valid `Summary` (constrained decoding — deterministic) with a gro
 
 ## 8. Decision record
 
+> **Decision-id reservation:** D129 belongs to the certified-totality slice
+> recorded in the outer repository's descendant deployment. That implementation
+> is not present in this source snapshot, so this table does not copy its claim
+> without its verifier/evidence. D130 deliberately avoids reusing the id.
+
 | # | Decision | Rationale (evidence) | Rejected alternatives |
 |---|---|---|---|
+| D130 | Sparse linear algebra is a first-class bounded runtime/equation domain. `sparse(...)` builds immutable canonical CSR; values cross and re-enter runtime/equation boundaries with inspectable shape/CSR fields and stable JSON. `sparse.matmul`/`sparse_matmul` preserve CSR for sparse operands; transpose, pivoted LU, solve, normal-equation least squares, and dominant-eigen power iteration remain sparse and carry explicit work, fill, finiteness, residual, iteration, and convergence gates. | A sparse value must remain sparse across composition; the former tagged-record exit and 128×128 densification ceiling prevented real sparse programs. Focused kernel/runtime/VM/registry tests cover pivoting, products, re-entry, serialization, least squares, and eigensolver evidence. | Implicit dense fallback; opaque records that cannot re-enter equations; unbounded fill; reporting an unconverged eigenpair as exact. |
+| D128 | Supervise/heal honesty slice (§5.11): `heal budget=N` is enforced — at most N acceptance-gauntlet attempts per supervise scope (previously hardcoded to one); `restart window=`, `heal window=`, and `heal scope=` stay recorded-only and `sema check` warns on each ("recorded in the journal but not enforced yet"); `lane`/`enter` are removed from the def-body directive whitelist (they were inert vocabulary — the generic unrecognized-directive warning now covers them; `lane` remains legitimate only inside `worker` profiles, §5.17) and `rollout` outside a `heal` block gets a targeted warning; acceptance gates are ordinary user predicates journaled per gate (`decision:heal.gate` `result:pass\|fail\|error`) and the previously documented gate builtins (`passes`/`replay`/`pre_patch_assure`/`new_obligations`/`failing_trace`/`monitors.conforming_after_burnin`) are re-labeled **target spec** — they never existed, so the old flagship example errored every gate and silently self-rejected; the escalation ladder is documented in its real order (restart → heal gauntlet → fallback, with the fallback value journaled and **discarded** — scope recovery, not a return value); rollout stages remain journal-recorded observations (`decision:heal.rollout`); DAP breakpoints on supervise config-clause lines (`restart`/`fallback`/`on_error`) and inside heal bodies now verify **false** with an honest reason — those lines can never fire because config clauses are split out before the attempt loop and heal gates evaluate outside the per-statement hook. | The shipped §5.11 example NameError'd all four gates, so every heal self-rejected while reading as if a proof gauntlet ran — fictional builtins laundering an unimplemented design as a working one; honesty demands enforced-vs-recorded be legible in the checker, the journal, and the debugger (BRIEF §3.8 "never silent"). | Implementing the gate builtins now (requires the frozen-oracle assure snapshot + a replay harness — ROADMAP Phase 2, D14 scope); keeping `lane`/`enter` silently whitelisted (inert no-ops in def bodies); enforcing `window=`/`scope=` prematurely (no wall-clock policy for deterministic runs yet); letting dead-clause breakpoints verify true (a debugger that lies). |
+| D127 | Effect rows are an **open vocabulary** with a checked call surface (§3.6): declaring any capability (`!{payments.read}`, `!{mysql.query}`) parses, containment-checks, and journals. A custom effect is a *marker* minted by a wrapper/connector module whose public defs carry the custom label plus the real underlying effects, so callers transitively need both and a policy can deny either by path; there is no namespace object behind a custom label (`mysql.query(...)` in a body NameErrors). `sema check` adds a near-miss lint for built-in namespaces in rows (`!{fss.read}` → "did you mean `fs`?"); genuinely distinct custom names stay clean. The docs-site effects catalog is rewritten as the canonical union of the runtime's effect maps (prelude `namespaced_effect`/`effect_op_known`/`builtin_effect`), the native-registry rows, the explicit `check_effect_op*` sites, and the governance capability map, each entry stating where it is checked, whether instances are scope-enforced, and which Cortex capability grants it — plus the honest enforcement model: per-op boundary checks + caller containment (checker and runtime) + policy row verdicts + scoped-instance enforcement only for net endpoints, skill loads, staged exec, and ffi bridges, with governance postures, the taint watermark, the command denylist, and the OS sandbox carrying what labels cannot. | Effect vocabulary is authority *labeling*, not OS confinement — documenting the open-row design next to where each effect is actually enforced prevents both the "closed catalog" misread and label-laundering assumptions (a custom kind cannot confine an `fs.write` holder away from db files); the wrapper pattern is the object-capability discipline applied to rows. | Closing the vocabulary to the built-in set (kills domain capabilities like `payments.*`); erroring on unknown namespaces (breaks the declarative-config escape and custom markers); a dynamic namespace object for custom effects (would swallow the very typos the near-miss lint catches). |
 | D126 | String-literal parity slice (§5.13): single and double quotes are interchangeable (incl. `'''…'''` triple form); ordinary bodies add the Python-oriented escapes `\'` `\a` `\b` `\f` `\v` `\xHH` `\uXXXX` `\UXXXXXXXX` and `\<newline>` continuation (unknown escapes stay loud lex errors; `\N{name}`/octal rejected); new raw `r"…"` and raw-template `rf"…"`/`fr"…"` prefixes keep backslashes literal (a backslash before the delimiter keeps both characters, so a raw string cannot end in a lone backslash) while `rf`/`fr` still interpolate `{expr}` with `{{`/`}}` as the literal-brace spelling; `re"…"` regex literals are now RAW so `\d+` needs no double escaping; prefixes stay lowercase-and-adjacent-only; triple-quoted bodies stay raw. `Tok::FStr` carries the raw flag so the splitter applies the Sema `\{`/`\}` extension only to non-raw f-strings | Prompt templating, command text, and SQL need Python-habit strings without escape fights; regex class escapes were unusable (`re"\d"` was a lex error); raw+interpolation is the standard prompt-template combination; loud unknown escapes preserve the no-silent-no-op ethos | Case-insensitive prefixes (one canonical spelling wins); escape-processing triple strings (would silently change existing docstrings/prompts/LaTeX); `\N{name}` (Unicode name-table dependency) and octal escapes (legacy footgun) |
 | D125 | Equation `pinv(A)`/`pseudoinverse(A)`, `lstsq(A, b)`/`least_squares(A, b)`, and `cond(A)`/`condition_number(A)` are pure exact-arity SVD-derived operations for finite, nonempty, rank-2 dense-real matrices. All share D121's cutoff $s_{max}\max(m,n)\epsilon$ and a stricter preflighted derived-work budget. For $A\in\mathbb{R}^{m\times n}$, pseudoinverse returns the $n\times m$ Moore-Penrose inverse; least squares accepts one finite length-$m$ right-hand side and returns `(solution, residual_norm, numerical_rank, singular_values)`, selecting the minimum-norm solution and checking $A^T(Ax-b)$ under the backward-error scale $\lVert A\rVert(\lVert A\rVert\lVert x\rVert+\lVert b\rVert)$ using a log-scaled ratio that cannot overflow or underflow merely while forming that denominator; condition number returns spectral $\kappa_2$ and positive infinity for numerical rank deficiency. | These operations form one coherent SVD-derived profile and close the immediate D121 downstream gap without duplicating unstable kernels. A pinned CPython 3.12.12/NumPy 2.4.6 process executes the same 1,000 rectangular, scaled, ill-conditioned, repeated, zero, and rank-deficient matrices with zero rank/classification/value divergences under conditioning-aware relative norm comparators. Every case additionally checks all four Moore-Penrose conditions; boundary tests cover nonfinite, shape, empty, arity-before-evaluation, derived-work failure, and representable `1e200` least squares; cheap RHS validation precedes decomposition; tree-walker and VM results/aliases agree; checker, reflected docs, LSP, and a three-test Silver example are green. The initial oracle exposed and repaired an unstable exact-fit normalization; independent review then exposed and repaired direct-denominator overflow, the missing projector-symmetry conditions, and a loose absolute comparator floor. | Forming $(A^T A)^{-1}A^T$ and squaring the condition number; returning an arbitrary rather than minimum-norm underdetermined solution; treating numerical rank deficiency as a finite condition number; componentwise or absolute-floor matrix comparison; forming the backward-error denominator with overflow-prone direct products; normalizing an exact-fit self-check by its near-zero residual; accepting bool, empty, nonfinite, complex, sparse, batched, symbolic, unit, AD, or device inputs silently; claiming multiple right-hand sides, alternate norms, benchmarks, platforms, or broad linalg completion. |
-| D124 | Equation dense linear algebra extends `matmul`, `matvec`, and `solve` to finite rank-2/rank-1 complex CPU tensors, with exact finite-real promotion and checked shape/work/nonfinite/singularity/conditioning/residual failures. Equation `sparse(rows, cols, row_indices, col_indices, values)` validates bounded finite-f64 COO triplets and canonicalizes them to sorted duplicate-free CSR; `sparse.matmul` accepts a dense-real vector or matrix; `sparse.solve` explicitly densifies only square systems through 128×128 and delegates to the checked dense LU. Sparse values exit as tagged inspectable `SparseMatrix` records but do not silently re-enter equations. Sparse-sparse fill-in and unimplemented sparse decompositions fail typed. | Complex contractions and sparse matrices are foundational scientific domains, but their resource and representation policy must be explicit. Shared registry metadata drives checking/docs/LSP, 12 kernel tests and 12 tree/VM boundary tests cover canonicalization, promotion, typed errors, arity order, serialization, non-re-entry, and the exact densification ceiling, and one pinned CPython 3.12.12 subprocess executes 400 SciPy 1.17.1 sparse construction/product cases, 300 sparse solves, and 360 NumPy 2.4.6 complex products/solves with zero divergence. | Silent duplicate aggregation; implicit sparse-sparse fill-in; an unbounded dense fallback mislabeled sparse solving; lossy complex promotion; treating an inspectable record as authenticated re-entry; claiming sparse LU/eigen/least-squares, complex inverse/QR/eigh/SVD, batching/devices, symbolic/unit/AD domains, benchmarks, platforms, or broad linalg completion. |
+| D124 | Historical dense-complex and initial CSR baseline, superseded for sparse behavior by D130. Dense `matmul`/`matvec`/`solve` still cover finite real/complex CPU tensors with exact real promotion and checked shape/work/nonfinite/singularity/conditioning/residual failures. | D124 established canonical COO→CSR construction and the dense-complex lane; D130 removes its sparse-record and bounded-densification restrictions. | Silent complex coercion; unchecked dense or sparse fallback. |
 | D123 | Equation `interpolate(xs, ys, x)` evaluates and `polynomial_interpolate(xs, ys)` expands the unique degree $\le n-1$ Newton-form interpolating polynomial over 1..=64 distinct knots. Lane selection is exactness-following and never silent: all-exact inputs stay canonical `QQ` under the shared 16,384-bit ceiling (coefficients ascending, exactly one entry per sample point, trailing zeros kept), while any float input selects a strict finite-real `f64` lane where non-finite inputs, intermediates, and results fail typed. Empty samples, length mismatches, duplicate knots, the point ceiling, bools, and symbolic inputs fail typed, and arity is rejected before arguments evaluate. | Polynomial interpolation is the first interpolation-family slice in the scientific ledger, reuses the existing exact/float dual-lane conventions (D112, D120), and its Newton form gives both an $O(n^2)$ preflightable work bound and exact QQ coefficients where the domain is exact. One pinned subprocess matches 260 exact SymPy 1.14.0 cases bit-for-bit and 260 finite-real cases against SciPy 1.17.1 barycentric evaluation, NumPy 2.4.6 `polyfit`, and correctly rounded exact references under scaled forward-error bounds — 520 cases, zero divergence — plus focused tree/VM parity, checker/docs/LSP metadata, and a Silver example. | Lagrange basis re-evaluation per query (no reusable coefficients, worse growth); barycentric-only form (no exact monomial coefficients); silent promotion of huge exact values to `f64` (violates fail-closed exactness); unbounded point counts (unpreflightable work) |
 | D122 | Equation `prime_nth(index)`/`prime(index)` use one-based positive exact-integer indexing through 100,000; `prime_count(value)`/`primepi(value)` count primes less than or equal to an exact non-negative integer through 2,000,000. All aliases share one deterministic preflighted sieve, reject arity before evaluation, allocate flags fallibly, and return exact integers or typed domain/dtype/profile/resource failures. | Prime indexing and counting are fundamental number-theory operations and close an explicit scientific-ledger gap without adding syntax. Rosser's upper bound makes the nth-prime sieve finite and sufficient. One pinned SymPy 1.14 process now covers 128 seeded/boundary prime pairs in addition to the existing number-theory corpus: 1,152 inputs and 4,864 exact checks total, with tree/VM, registry/checker/docs/LSP, and Silver-example evidence. | Zero-based indexing; repeated trial division for each candidate; unbounded allocation/search; evaluating a surplus undefined argument before arity failure; silently coercing bool/float/non-integral inputs; claiming modular/symbolic/tensor dispatch, large-prime algorithms, benchmark/platform qualification, or broad number-theory completion. |
 | D121 | Equation `svd(A)` is a pure exact-arity reduced singular-value decomposition for a finite, nonempty, rank-2 dense-real matrix. With $A\in\mathbb{R}^{m\times n}$ and $k=\min(m,n)$ it returns `(U, s, Vt)` with shapes $m\times k$, $k$, and $k\times n$; singular values are finite, nonnegative, descending, and reconstruct $A$ with orthonormal reduced factors. A bounded, scale-normalized one-sided Jacobi algorithm avoids forming $A^T A$, preflights output and worst-case work, reports nonconvergence and derived nonfinite values typed, and normalizes vector signs deterministically. Equation `rank(A)` uses the same singular values and NumPy's default relative threshold $s_{max}\max(m,n)\epsilon$, so nonzero scaling does not change rank. | SVD is the stable basis for rank, pseudoinverse, least squares, conditioning, nullspaces, and PCA-like programs. The previous Gauss-Jordan rank used an absolute `1e-10` pivot cutoff and therefore mislabeled a valid matrix such as `[[1e-12]]` as rank zero. One shared scale-relative decomposition law removes that correctness defect while establishing reusable residual, orthogonality, resource, and oracle evidence. | Computing eigenvectors of $A^T A$ and squaring the condition number; componentwise comparison of non-unique singular vectors; an absolute rank tolerance; returning full matrices without an explicit shape contract; silently accepting empty, nonfinite, bool, complex, sparse, batched, symbolic, or device inputs; claiming `pinv`/least-squares/condition-number completion, AD, benchmarks, or platform qualification from this reduced dense-real slice. |

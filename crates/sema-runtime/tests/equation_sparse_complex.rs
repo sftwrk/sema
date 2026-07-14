@@ -91,6 +91,35 @@ fn complex_dense_products_and_solve_cross_the_boundary() {
 }
 
 #[test]
+fn complex_decompositions_and_principal_matrix_functions_cross_both_engines() {
+    let source = r#"def main() -> any !{}:
+    a = tensor([[complex(2.0, 1.0), complex(0.0, 0.0)], [complex(0.0, 0.0), complex(1.0, -1.0)]])
+    positive = [[4.0, 0.0], [0.0, 9.0]]
+    equation:
+        determinant := det(a)
+        traced := trace(a)
+        inverse := inv(a)
+        factors := qr(a)
+        exponential := matrix_exp(a)
+        root := matrix_sqrt(positive)
+        logarithm := matrix_log(positive)
+    return (determinant, traced, inverse, factors, exponential, root, logarithm)
+"#;
+    let tree = run(source, false).unwrap();
+    let vm = run(source, true).unwrap();
+    assert_eq!(tree, vm);
+    assert!(
+        tree.starts_with("(complex(3.0, -1.0), complex(3.0, 0.0)"),
+        "{tree}"
+    );
+    assert!(tree.contains("complex(0.4, -0.2)"), "{tree}");
+    assert!(tree.contains("Tensor[complex; 2, 2]"), "{tree}");
+    assert!(tree.contains("Tensor[2, 2]([2, 0, 0, 3])"), "{tree}");
+    assert!(tree.contains("1.386294361"), "{tree}");
+    assert!(tree.contains("2.197224577"), "{tree}");
+}
+
+#[test]
 fn mixed_real_complex_operands_promote_exactly() {
     let source = r#"def main() -> any !{}:
     a = tensor([[2.0, 0.0], [0.0, 4.0]])
@@ -133,28 +162,10 @@ fn typed_sparse_and_complex_failures_survive_both_engines() {
         ("sparse(2, 2, [0, 5], [0, 0], [1.0, 2.0])", "ShapeError:"),
         // Non-finite values are typed.
         ("sparse(2, 2, [0], [0], [inf])", "NonFinite:"),
-        // Sparse x sparse is an honest refusal.
-        (
-            "sparse.matmul(sparse(1, 1, [0], [0], [1.0]), sparse(1, 1, [0], [0], [1.0]))",
-            "NotImplemented:",
-        ),
-        // Structurally singular sparse systems carry the dense LU verdict.
+        // Structurally singular sparse systems carry the sparse LU verdict.
         (
             "sparse.solve(sparse(2, 2, [0], [0], [1.0]), [1.0, 1.0])",
             "SingularMatrix:",
-        ),
-        // Unimplemented sparse decompositions are typed refusals.
-        (
-            "sparse.lu(sparse(1, 1, [0], [0], [1.0]))",
-            "NotImplemented:",
-        ),
-        (
-            "sparse.eigs(sparse(1, 1, [0], [0], [1.0]))",
-            "NotImplemented:",
-        ),
-        (
-            "sparse.lstsq(sparse(1, 1, [0], [0], [1.0]), [1.0])",
-            "NotImplemented:",
         ),
         // matmul is strictly rank-2 x rank-2.
         ("matmul([[1.0]], [1.0])", "ShapeError:"),
@@ -170,14 +181,11 @@ fn typed_sparse_and_complex_failures_survive_both_engines() {
 }
 
 #[test]
-fn complex_inputs_to_real_only_kernels_are_typed_refusals() {
+fn remaining_complex_real_only_kernels_are_typed_refusals() {
     for (call, fragment) in [
-        ("det(c)", "complex determinant"),
         ("svd(c)", "complex SVD"),
         ("eigh(c)", "complex symmetric eigen decomposition"),
         ("rank(c)", "complex matrix rank"),
-        ("inv(c)", "complex matrix inverse"),
-        ("qr(c)", "complex QR decomposition"),
     ] {
         let source = format!(
             "def main() -> any !{{}}:\n    c = tensor([[complex(1.0, 2.0)]])\n    equation:\n        result := {call}\n    return result\n"
@@ -244,36 +252,53 @@ fn sparse_records_serialize_tagged_and_complex_tensors_reject() {
 }
 
 #[test]
-fn sparse_records_do_not_reenter_equations() {
-    // Seeding skips non-numeric runtime values: the second block sees an
-    // undefined name, a typed failure rather than silent coercion.
+fn sparse_values_reenter_equations_and_equation_functions() {
     let source = r#"def main() -> any !{}:
     equation:
-        s := sparse(1, 1, [0], [0], [1.0])
+        s := sparse(1, 1, [0], [0], [2.0])
     equation:
-        t := sparse.matmul(s, [1.0])
-    return t
+        product := sparse.matmul(s, s)
+        t := sparse.matmul(product, [3.0])
+    return (s.schema, s.format, s.rows, s.nnz, t)
 "#;
-    for vm in [false, true] {
-        let error = run(source, vm).unwrap_err();
-        assert!(error.contains("Undefined"), "vm={vm}: {error}");
-    }
-    // Direct equation-call arguments reject the record with a typed error.
+    let tree = run(source, false).unwrap();
+    let vm = run(source, true).unwrap();
+    assert_eq!(tree, vm);
+    assert_eq!(
+        tree,
+        "(\"sema.sparse-matrix/v1\", \"csr\", 1, 1, Tensor[1]([12]))"
+    );
+
     let source = r#"equation apply(m: any, x: any) -> any:
     return sparse.matmul(m, x)
 
 def main() -> any !{}:
     equation:
-        s := sparse(1, 1, [0], [0], [1.0])
-    return apply(s, [1.0])
+        s := sparse(1, 1, [0], [0], [2.0])
+    return apply(s, [4.0])
 "#;
-    for vm in [false, true] {
-        let error = run(source, vm).unwrap_err();
-        assert!(
-            error.contains("equation arguments must be numeric"),
-            "vm={vm}: {error}"
-        );
-    }
+    assert_eq!(run(source, false).unwrap(), "Tensor[1]([8])");
+    assert_eq!(run(source, true).unwrap(), "Tensor[1]([8])");
+}
+
+#[test]
+fn sparse_factorization_iterative_and_least_squares_routes_execute() {
+    let source = r#"def main() -> any !{}:
+    equation:
+        a := sparse(2, 2, [0, 0, 1], [0, 1, 0], [1.0, 2.0, 3.0])
+        factors := sparse.lu(a)
+        transposed := sparse.transpose(a)
+        eigen := sparse.eigs(sparse(2, 2, [0, 1], [0, 1], [4.0, 1.0]))
+        fit := sparse.lstsq(sparse(3, 2, [0, 1, 2, 2], [0, 1, 0, 1], [1.0, 1.0, 1.0, 1.0]), [1.0, 2.0, 3.0])
+    return (factors, transposed, eigen, fit)
+"#;
+    let tree = run(source, false).unwrap();
+    let vm = run(source, true).unwrap();
+    assert_eq!(tree, vm);
+    assert!(tree.contains("[1, 0]"), "{tree}");
+    assert!(tree.contains("true"), "{tree}");
+    assert!(tree.ends_with("Tensor[2]([1, 2]))"), "{tree}");
+    assert_eq!(tree.matches("SparseMatrix[2x2]").count(), 3, "{tree}");
 }
 
 #[test]
@@ -324,20 +349,19 @@ fn unknown_namespaced_equation_calls_fail_typed() {
 }
 
 #[test]
-fn sparse_solve_densification_ceiling_is_typed_at_the_equation_surface() {
-    // 129 x 129 identity: one past the documented 16,384-element ceiling.
+fn sparse_solve_crosses_the_removed_dense_ceiling() {
     let n = 129;
     let indices = (0..n).map(|i| i.to_string()).collect::<Vec<_>>().join(", ");
-    let values = (0..n).map(|_| "1.0").collect::<Vec<_>>().join(", ");
-    let rhs = (0..n).map(|_| "1.0").collect::<Vec<_>>().join(", ");
+    let values = (0..n).map(|_| "2.0").collect::<Vec<_>>().join(", ");
+    let rhs = (0..n).map(|_| "4.0").collect::<Vec<_>>().join(", ");
     let source = top_level_equation(&format!(
         "sparse.solve(sparse({n}, {n}, [{indices}], [{indices}], [{values}]), [{rhs}])"
     ));
     for vm in [false, true] {
-        let error = run(&source, vm).unwrap_err();
+        let output = run(&source, vm).unwrap();
         assert!(
-            error.starts_with("ResourceLimit:") && error.contains("densification limit"),
-            "vm={vm}: {error}"
+            output.starts_with("Tensor[129]([2, 2, 2"),
+            "vm={vm}: {output}"
         );
     }
 }

@@ -7,17 +7,20 @@ use std::sync::atomic::{AtomicU64, Ordering};
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
 fn run(expression: &str, vm: bool) -> Result<String, String> {
+    run_source(
+        format!(
+            "equation probe(x: f64, y: f64) -> any:\n    return {expression}\n\ndef main() -> any !{{}}:\n    return probe(2.0, 3.0)\n"
+        ),
+        vm,
+    )
+}
+
+fn run_source(source: String, vm: bool) -> Result<String, String> {
     let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
         .join("equation-ad")
         .join(NEXT.fetch_add(1, Ordering::Relaxed).to_string());
     fs::create_dir_all(root.join("src")).unwrap();
-    fs::write(
-        root.join("src/main.sema"),
-        format!(
-            "equation probe(x: f64, y: f64) -> any:\n    return {expression}\n\ndef main() -> any !{{}}:\n    return probe(2.0, 3.0)\n"
-        ),
-    )
-    .unwrap();
+    fs::write(root.join("src/main.sema"), source).unwrap();
     sema_runtime::run_project_vm(&root, vm).map(|outcome| outcome.main_result.display())
 }
 
@@ -60,6 +63,55 @@ fn jvp_failures_are_typed_and_arity_is_preflighted() {
             let error = run(expression, vm).unwrap_err();
             assert!(
                 error.starts_with("NotDifferentiable:"),
+                "{expression}, vm={vm}: {error}"
+            );
+        }
+    }
+}
+
+#[test]
+fn vjp_contracts_vector_outputs_and_flat_vector_inputs_across_engines() {
+    let source = r#"equation vector_map(v: Vec) -> Vec:
+    return [v[0]^2 + v[1], v[0] * v[1]]
+
+equation probe() -> any:
+    return vjp(vector_map([2.0, 3.0]), [0.5, -1.0])
+
+def main() -> any !{}:
+    return probe()
+"#;
+    let tree = run_source(source.into(), false).unwrap();
+    let vm = run_source(source.into(), true).unwrap();
+    assert_eq!(tree, vm);
+    assert_eq!(tree, "Tensor[2]([-1, -1.5])");
+}
+
+#[test]
+fn wirtinger_reports_holomorphic_and_conjugate_derivatives() {
+    let expression = "wirtinger([x^2 - y^2, 2*x*y])";
+    let tree = run(expression, false).unwrap();
+    let vm = run(expression, true).unwrap();
+    assert_eq!(tree, vm);
+    assert!(tree.starts_with("Tensor[complex; 2]"), "{tree}");
+    assert!(tree.contains("complex(4, 6)"), "{tree}");
+    assert!(tree.contains("complex(0, 0)"), "{tree}");
+
+    let conjugate = run("wirtinger([x, 0 - y])", false).unwrap();
+    assert!(conjugate.contains("complex(0, 0)"), "{conjugate}");
+    assert!(conjugate.contains("complex(1, 0)"), "{conjugate}");
+}
+
+#[test]
+fn vjp_and_wirtinger_shape_failures_are_typed() {
+    for vm in [false, true] {
+        for expression in [
+            "vjp([x, y], [1.0])",
+            "wirtinger(x^2)",
+            "wirtinger([x, y, x+y])",
+        ] {
+            let error = run(expression, vm).unwrap_err();
+            assert!(
+                error.starts_with("ShapeError:"),
                 "{expression}, vm={vm}: {error}"
             );
         }

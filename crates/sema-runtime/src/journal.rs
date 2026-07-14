@@ -904,6 +904,13 @@ impl Journal {
         self.level != JournalLevel::Off
     }
 
+    pub(crate) fn parent_observation(&self) -> Option<(String, String)> {
+        Some((
+            self.context.parent_circuit_id.clone()?,
+            self.context.parent_node_id.clone()?,
+        ))
+    }
+
     pub(crate) fn path(&self) -> Option<&Path> {
         Some(&self.path)
     }
@@ -2403,6 +2410,10 @@ impl Journal {
     #[inline(always)]
     pub(crate) fn observations_enabled(&self) -> bool {
         false
+    }
+
+    pub(crate) fn parent_observation(&self) -> Option<(String, String)> {
+        None
     }
 
     pub(crate) fn path(&self) -> Option<&Path> {

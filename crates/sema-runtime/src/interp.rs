@@ -2,9 +2,10 @@
 //! statement execution. Call machinery lives in calls.rs, value construction
 //! in construct.rs, the mock model engine in engine.rs.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::time::Instant;
 
 use num_bigint::{BigInt, Sign};
 use num_rational::BigRational;
@@ -37,7 +38,8 @@ pub struct BudgetFrame {
 }
 
 pub struct EnumInfo {
-    pub variants: Vec<String>,
+    pub decl: Rc<EnumDecl>,
+    pub module: String,
 }
 
 #[derive(Clone)]
@@ -106,6 +108,14 @@ pub struct Interp {
     pub structs: BTreeMap<String, StructInfo>,
     pub enums: BTreeMap<String, EnumInfo>,
     pub suites: BTreeMap<String, SuiteInfo>,
+    /// Validated typed remote interfaces keyed by their language-level names.
+    pub(crate) services: BTreeMap<String, crate::service::ServiceInfo>,
+    /// Aggregate declarations used to derive transitive wire-schema artifacts.
+    pub(crate) wire_catalog: crate::service::WireCatalog,
+    /// Successful endpoint/schema handshakes cached for this interpreter run.
+    pub(crate) service_handshakes: BTreeSet<String>,
+    /// Monotonic per-run call identity used in remote correlation records.
+    pub(crate) next_service_call_id: u64,
     /// Declared traits by name (§3.9): supertraits + required/default methods.
     pub traits: BTreeMap<String, TraitInfo>,
     /// Type name -> the traits it declares conformance to (struct/enum header
@@ -181,9 +191,11 @@ pub struct Interp {
     /// Opt-in bytecode VM (§5.36): when set, compilable functions run on the VM
     /// instead of the tree-walker (identical semantics, less overhead).
     pub use_vm: bool,
-    /// Per-function compilation cache, keyed by `Rc<FnDef>` identity. `None`
-    /// means "tried, not compilable → tree-walk".
-    pub chunks: std::collections::HashMap<usize, Option<Rc<crate::bytecode::Chunk>>>,
+    /// Per-function compilation cache, keyed by `Rc<FnDef>` identity. Every
+    /// interpreter-only entry retains the exact compiler bail reason.
+    pub(crate) chunks: std::collections::HashMap<usize, crate::bytecode::CachedChunk>,
+    /// Per-function path counts used by run outcomes and execution evidence.
+    pub(crate) execution_counters: crate::bytecode::ExecutionCounters,
     /// Live MCP server sessions (§5.42): index = the handle returned to the
     /// program; `None` = closed. Children are killed on close / at program end.
     pub mcp_sessions: Vec<Option<crate::skills::McpSession>>,
@@ -261,10 +273,33 @@ pub struct Interp {
     /// observed). Leaked entries are terminally closed at the next hook or
     /// at circuit exit.
     pub(crate) supervise_observations: Vec<Option<crate::circuit_exec::SuperviseObservation>>,
+    /// Monotonic per-circuit operation identity used by typed observations.
+    pub(crate) observation_call_ordinal: u64,
+    /// Monotonic origin for linked child observations outside a local circuit.
+    pub(crate) observation_started: Instant,
+    /// Open function/tool/model/proof/effect nodes, enforcing nested edges.
+    pub(crate) observation_call_stack: Vec<String>,
     /// Dynamic task nesting used to enforce the active circuit's depth bound.
     pub(crate) current_spawn_depth: u64,
     /// Work-tree parent for recursive task and agent grafting.
     pub(crate) current_work_parent: Option<String>,
+}
+
+fn signal_type_expression(value: &Value) -> Option<String> {
+    match value {
+        Value::Builtin(name)
+            if sema_core::parser::parse_type(name).is_ok()
+                && !matches!(name.as_ref(), "signal" | "Signal") =>
+        {
+            Some(name.to_string())
+        }
+        Value::Tuple(items) if !items.is_empty() => items
+            .iter()
+            .map(signal_type_expression)
+            .collect::<Option<Vec<_>>>()
+            .map(|items| items.join(", ")),
+        _ => None,
+    }
 }
 
 impl Interp {
@@ -938,6 +973,20 @@ impl Interp {
                 return Ok(Value::Bool(if matches!(op, In) { found } else { !found }));
             }
             Lt | LtEq | Gt | GtEq => {
+                if let Some(ordering) = crate::domains::compare(&l, &r) {
+                    let ordering = match ordering {
+                        Ok(ordering) => ordering,
+                        Err(error) => return self.err_at(ctx, span, error.kind, &error.message),
+                    };
+                    let result = match op {
+                        Lt => ordering.is_lt(),
+                        LtEq => !ordering.is_gt(),
+                        Gt => ordering.is_gt(),
+                        GtEq => !ordering.is_lt(),
+                        _ => unreachable!("ordered comparison was matched"),
+                    };
+                    return Ok(Value::Bool(result));
+                }
                 if l.is_numeric_scalar() && r.is_numeric_scalar() {
                     let ordering = l.numeric_cmp(&r);
                     let res = match (op, ordering) {
@@ -1500,6 +1549,23 @@ impl Interp {
         Ok(out)
     }
 
+    pub(crate) fn agent_generate_observed(
+        &mut self,
+        ctx: &Ctx,
+        span: Span,
+        prompt: &str,
+        max_tokens: usize,
+        mock: impl FnOnce() -> String,
+    ) -> ExecResult<String> {
+        let observation = self.begin_model_observation(&ctx.module, span, prompt, max_tokens)?;
+        let result = self.agent_generate(prompt, max_tokens, mock);
+        self.finish_operation_observation(observation, result.as_ref().err().map(String::as_str))?;
+        match result {
+            Ok(output) => Ok(output),
+            Err(error) => self.model_err_at(ctx, span, &error),
+        }
+    }
+
     /// The effective heal-apply mode, parsed fail-closed during config loading.
     pub(crate) fn heal_mode(&self) -> crate::config::HealApply {
         self.config.heal_apply
@@ -1974,29 +2040,34 @@ impl Interp {
         Ok(())
     }
 
-    /// Get the compiled chunk for a function, compiling on first call and
-    /// caching the result (a chunk, or `None` if not VM-compilable). A name is
-    /// treated as a global (resolved at runtime) if it is a prelude/stdlib name
-    /// or lives in the function's module scope; anything else assigned in the
-    /// body is a local slot.
+    /// Get or classify a function's VM chunk. The cache retains the exact
+    /// compiler bail reason, so fallback execution is observable rather than a
+    /// transparent `Option::None`.
     pub(crate) fn get_or_compile(
         &mut self,
         module: &str,
         def: &Rc<FnDef>,
-    ) -> Option<Rc<crate::bytecode::Chunk>> {
+    ) -> crate::bytecode::CachedChunk {
         let key = Rc::as_ptr(def) as usize;
         if let Some(entry) = self.chunks.get(&key) {
             return entry.clone();
         }
         let menv = self.menv(module);
-        let is_global = |n: &str| {
-            crate::prelude::is_prelude_name(n)
-                || crate::prelude::is_stdlib_module(n)
-                || menv.get(n).is_some()
+        let is_global = |name: &str| {
+            crate::prelude::is_prelude_name(name)
+                || crate::prelude::is_stdlib_module(name)
+                || menv.get(name).is_some()
         };
-        let compiled = crate::bytecode::try_compile(def, &is_global).map(Rc::new);
-        self.chunks.insert(key, compiled.clone());
-        compiled
+        let cached = match crate::bytecode::try_compile(def, &is_global) {
+            crate::bytecode::CompileOutcome::Bytecode(chunk) => {
+                crate::bytecode::CachedChunk::Bytecode(Rc::new(chunk))
+            }
+            crate::bytecode::CompileOutcome::InterpreterOnly(reason) => {
+                crate::bytecode::CachedChunk::InterpreterOnly(reason)
+            }
+        };
+        self.chunks.insert(key, cached.clone());
+        cached
     }
 
     /// Materialize a value's iteration elements (shared by the tree-walker's
@@ -2087,6 +2158,40 @@ impl Interp {
         }
     }
 
+    fn tensor_transform_result(
+        &self,
+        ctx: &Ctx,
+        span: Span,
+        result: Result<Value, crate::tensor_transform::TensorTransformError>,
+    ) -> ExecResult<Value> {
+        match result {
+            Ok(value) => Ok(value),
+            Err(error) => {
+                let (kind, message) = match error {
+                    crate::tensor_transform::TensorTransformError::Shape(message) => {
+                        ("ShapeError", message)
+                    }
+                    crate::tensor_transform::TensorTransformError::DType(message) => {
+                        ("DTypeError", message)
+                    }
+                    crate::tensor_transform::TensorTransformError::Index(message) => {
+                        ("IndexError", message)
+                    }
+                    crate::tensor_transform::TensorTransformError::Resource(message) => {
+                        ("ResourceLimit", message)
+                    }
+                    crate::tensor_transform::TensorTransformError::Value(message) => {
+                        ("ValueError", message)
+                    }
+                    crate::tensor_transform::TensorTransformError::Overflow(message) => {
+                        ("OverflowError", message)
+                    }
+                };
+                self.err_at(ctx, span, kind, &message)
+            }
+        }
+    }
+
     /// `obj[start:stop:step]` over sequences, Python-style: negative indices count
     /// from the end, bounds are clamped, and a negative step reverses.
     pub(crate) fn eval_slice(
@@ -2154,6 +2259,17 @@ impl Interp {
         };
 
         match base {
+            Value::Tensor(tensor) => {
+                let indices = take(tensor.shape.first().copied().unwrap_or(0) as i64)
+                    .into_iter()
+                    .map(|index| index as i64)
+                    .collect::<Vec<_>>();
+                self.tensor_transform_result(
+                    ctx,
+                    span,
+                    crate::tensor_transform::gather(tensor, &indices, 0),
+                )
+            }
             Value::List(items) => {
                 let items = items.borrow();
                 let out: Vec<Value> = take(items.len() as i64)
@@ -2217,52 +2333,49 @@ impl Interp {
                     )
                 })
             }
-            (Value::Tensor(tensor), Value::Int(i)) => {
-                let length = tensor.shape.first().copied().unwrap_or(0) as i64;
-                let real = if *i < 0 { length + i } else { *i };
-                if real < 0 {
-                    return self.err_at(
-                        ctx,
-                        span,
-                        "IndexError",
-                        &format!("tensor index {i} out of range for axis 0 with size {length}"),
-                    );
-                }
-                match tensor.index_axis0(real as usize) {
-                    Ok(value) => Ok(value),
-                    Err(crate::value::TensorIndexError::OutOfBounds) => self.err_at(
-                        ctx,
-                        span,
-                        "IndexError",
-                        &format!("tensor index {i} out of range for axis 0 with size {length}"),
-                    ),
-                    Err(crate::value::TensorIndexError::ShapeOverflow) => self.err_at(
-                        ctx,
-                        span,
-                        "ResourceLimit",
-                        "tensor first-axis index shape multiplication overflowed",
-                    ),
-                    Err(crate::value::TensorIndexError::ShapeDataMismatch { expected, got }) => {
-                        self.err_at(
+            (Value::Tensor(tensor), Value::Int(index)) => self.tensor_transform_result(
+                ctx,
+                span,
+                crate::tensor_transform::index(tensor, &[*index]),
+            ),
+            (Value::Tensor(tensor), Value::Tuple(indices)) => {
+                let mut decoded = Vec::with_capacity(indices.len());
+                for index in indices.iter() {
+                    let Some(index) = index.as_i64_exact() else {
+                        return self.err_at(
                             ctx,
                             span,
-                            "ShapeError",
-                            &format!(
-                                "tensor shape requires {expected} elements but storage has {got}"
-                            ),
-                        )
-                    }
-                    Err(crate::value::TensorIndexError::CopyLimit { elements, limit }) => {
-                        self.err_at(
+                            "TypeError",
+                            "tensor tuple indices must be exact i64 integers",
+                        );
+                    };
+                    decoded.push(index);
+                }
+                self.tensor_transform_result(
+                    ctx,
+                    span,
+                    crate::tensor_transform::index(tensor, &decoded),
+                )
+            }
+            (Value::Tensor(tensor), Value::List(indices)) => {
+                let indices = indices.borrow();
+                let mut decoded = Vec::with_capacity(indices.len());
+                for index in indices.iter() {
+                    let Some(index) = index.as_i64_exact() else {
+                        return self.err_at(
                             ctx,
                             span,
-                            "ResourceLimit",
-                            &format!(
-                                "tensor first-axis index would copy {elements} elements, exceeding the {limit}-element limit"
-                            ),
-                        )
-                    }
+                            "TypeError",
+                            "tensor gather indices must be exact i64 integers",
+                        );
+                    };
+                    decoded.push(index);
                 }
+                self.tensor_transform_result(
+                    ctx,
+                    span,
+                    crate::tensor_transform::gather(tensor, &decoded, 0),
+                )
             }
             (Value::Dict(map), key) => {
                 let value = match map.borrow().get_value(key) {
@@ -2287,6 +2400,30 @@ impl Interp {
                     .map(|c| Value::str(c.to_string()))
                     .ok_or(())
                     .or_else(|_| self.err_at(ctx, span, "IndexError", "string index out of range"))
+            }
+            (Value::Builtin(base), type_argument)
+                if matches!(
+                    base.as_ref(),
+                    "signal"
+                        | "list"
+                        | "List"
+                        | "tuple"
+                        | "Tuple"
+                        | "dict"
+                        | "Dict"
+                        | "Map"
+                        | "Option"
+                ) =>
+            {
+                let Some(argument) = signal_type_expression(type_argument) else {
+                    return self.err_at(
+                        ctx,
+                        span,
+                        "TypeError",
+                        "signal type arguments must be durable named types",
+                    );
+                };
+                Ok(Value::Builtin(Rc::from(format!("{base}[{argument}]"))))
             }
             _ => self.err_at(
                 ctx,
@@ -2684,9 +2821,24 @@ impl Interp {
                 self.eval(ctx, e)?;
                 Ok(())
             }
-            StmtKind::Assign { target, value, .. } => {
-                let v = self.eval(ctx, value)?;
-                self.assign(ctx, target, v, stmt.span)
+            StmtKind::Assign {
+                target, ty, value, ..
+            } => {
+                let mut assigned = self.eval(ctx, value)?;
+                if let Some(annotation) = ty {
+                    assigned = self
+                        .coerce_runtime_annotation(assigned, annotation)
+                        .map_err(|reason| {
+                            Flow::Error(RtError::new(
+                                "TypeError",
+                                format!(
+                                    "annotated binding expects `{}`: {reason}",
+                                    annotation.canonical()
+                                ),
+                            ))
+                        })?;
+                }
+                self.assign(ctx, target, assigned, stmt.span)
             }
             StmtKind::Return(e) => {
                 let v = match e {

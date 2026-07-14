@@ -30,6 +30,21 @@ pub fn parse(src: &str) -> Result<Module, ParseError> {
     Parser::new(tokens).module()
 }
 
+/// Parse one source type with the same grammar used by declarations.
+pub fn parse_type(src: &str) -> Result<Type, ParseError> {
+    let tokens = lexer::lex(src).map_err(|error| ParseError {
+        message: format!("lex error: {}", error.message),
+        span: error.span,
+    })?;
+    let mut parser = Parser::new(tokens);
+    let ty = parser.type_()?;
+    parser.eat_newlines();
+    if !matches!(parser.peek(), Tok::Eof) {
+        return Err(parser.err(format!("expected end of type, found {:?}", parser.peek())));
+    }
+    Ok(ty)
+}
+
 /// Suite constructs recognized at declaration position: `kw [name] <head>:`.
 const SUITE_KWS: &[&str] = &[
     "policy",
@@ -1755,7 +1770,7 @@ impl Parser {
                         ));
                     }
                 }
-                Tok::Ident(_) if matches!(self.peek_at(1), Tok::Assign) => {
+                Tok::Ident(_) if name != "bind" && matches!(self.peek_at(1), Tok::Assign) => {
                     let k = self.ident("kwarg name")?;
                     self.bump(); // '='
                     let v = self.expr()?;
@@ -2008,26 +2023,25 @@ impl Parser {
     fn for_pattern(&mut self) -> Result<Pattern, ParseError> {
         let start = self.span();
         let first = self.ident("loop variable")?;
+        let binding = |name: String, span| Pattern {
+            span,
+            kind: if name == "_" {
+                PatternKind::Wildcard
+            } else {
+                PatternKind::Bind(name)
+            },
+        };
         if self.at(&Tok::Comma) {
-            let mut pats = vec![Pattern {
-                span: start,
-                kind: PatternKind::Bind(first),
-            }];
+            let mut patterns = vec![binding(first, start)];
             while self.eat(&Tok::Comma) {
-                let n = self.ident("loop variable")?;
-                pats.push(Pattern {
-                    span: self.prev_span(),
-                    kind: PatternKind::Bind(n),
-                });
+                let name = self.ident("loop variable")?;
+                patterns.push(binding(name, self.prev_span()));
             }
             return Ok(Pattern {
                 span: start.merge(self.prev_span()),
-                kind: PatternKind::Tuple(pats),
+                kind: PatternKind::Tuple(patterns),
             });
         }
-        Ok(Pattern {
-            span: start,
-            kind: PatternKind::Bind(first),
-        })
+        Ok(binding(first, start))
     }
 }

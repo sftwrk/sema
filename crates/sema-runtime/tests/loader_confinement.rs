@@ -356,14 +356,26 @@ fn unreadable_directory_error_is_propagated_when_permissions_apply() {
 }
 
 #[test]
-fn duplicate_project_stems_remain_a_loud_error() {
-    let project = Project::new("duplicate-stem");
-    project.write("src/a/shared.sema", "");
-    project.write("src/z/shared.sema", "");
+fn nested_project_paths_are_distinct_module_identities() {
+    let project = Project::new("nested-identity");
+    let package = project.package_name();
+    project.write(
+        "src/a/shared.sema",
+        "def value() -> int !{}:\n    return 1\n",
+    );
+    project.write(
+        "src/z/shared.sema",
+        "def value() -> int !{}:\n    return 2\n",
+    );
+    project.write(
+        "src/main.sema",
+        format!(
+            "from {package}.a.shared import value as left\nfrom {package}.z.shared import value as right\ndef main() -> int !{{}}:\n    return left() * 10 + right()\n"
+        ),
+    );
 
-    let error = project.check_error();
-    assert!(error.contains("duplicate module 'shared'"), "{error}");
-    assert!(error.find("src/a/shared.sema") < error.find("src/z/shared.sema"));
+    let outcome = sema_runtime::run_project(&project.root).unwrap();
+    assert_eq!(outcome.main_result.display(), "12");
 }
 
 #[test]

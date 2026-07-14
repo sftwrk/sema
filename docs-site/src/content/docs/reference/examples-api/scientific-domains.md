@@ -76,7 +76,12 @@ def bounded_sparse() -> any !{}:
         s := sparse(2, 2, [1, 0], [1, 0], [4.0, 2.0])
         applied := sparse.matmul(s, [1.0, 1.0])
         solved := sparse.solve(s, [2.0, 8.0])
-    return (s, applied, solved)
+        transposed := sparse.transpose(s)
+        product := sparse.matmul(s, transposed)
+        factors := sparse.lu(s)
+        fitted := sparse.lstsq(s, [2.0, 8.0])
+        eigen := sparse.eigs(s)
+    return (s, applied, solved, transposed, product, factors, fitted, eigen)
 
 def bounded_complex_linalg() -> any !{}:
     a = tensor([[complex(2.0, 1.0), complex(0.0, 0.0)], [complex(0.0, 0.0), complex(1.0, -1.0)]])
@@ -212,7 +217,7 @@ test "reduced SVD is reconstructable and matrix rank is scale relative":
     check factors[2][0][0] == 1.0 and factors[2][1][1] == 1.0
     check output[1] == 2
 
-test "bounded sparse CSR canonicalizes multiplies and solves":
+test "bounded sparse CSR composes, factors, fits, and solves":
     evidence = bounded_sparse()
     s = evidence[0]
     check s.schema == "sema.sparse-matrix/v1"
@@ -223,6 +228,11 @@ test "bounded sparse CSR canonicalizes multiplies and solves":
     check s.values == [2.0, 4.0]
     check evidence[1][0] == 2.0 and evidence[1][1] == 4.0
     check evidence[2][0] == 1.0 and evidence[2][1] == 2.0
+    check evidence[3].values == [2.0, 4.0]
+    check evidence[4].values == [4.0, 16.0]
+    check evidence[5][0].format == "csr" and evidence[5][1].format == "csr"
+    check evidence[6][0] == 1.0 and evidence[6][1] == 2.0
+    check evidence[7][4] and evidence[7][0] == 4.0
 
 test "bounded complex dense products solve and promote exactly":
     evidence = bounded_complex_linalg()
@@ -312,5 +322,75 @@ def main() -> dict !{observe.record}
 **Returns** `dict`
 
 **Effects** `!{observe.record}`
+
+
+
+# python (native adapter)
+
+Governed persistent Python worker — bring it in with `import python`; calls require their declared process effects.
+
+# interop
+
+## `python.import(module) -> any`
+
+Import a Python module through the governed persistent worker and return an authenticated immutable object handle.
+
+- domain: one nonempty dotted ASCII module name, at most 512 UTF-8 bytes
+- shape: scalar
+- returns: `any`
+- effects: `ffi.call`
+- example: `python.import("builtins")`
+
+## `python.call(module, member, args) -> any`
+
+Call one Python module member with explicit positional arguments and forwarded unique keyword arguments.
+
+- domain: bounded dotted ASCII module, one ASCII member, explicit positional-argument list, and unique forwarded keywords
+- shape: scalar
+- returns: `any`
+- keywords: any unique names
+- effects: `ffi.call`
+- example: `python.call("builtins", "len", [[1, 2]])`
+
+## `python.method(object, member, args) -> any`
+
+Resolve and call one exact member on an authenticated Python object handle.
+
+- domain: authenticated Python handle, one ASCII member, explicit positional-argument list, and unique forwarded keywords
+- shape: scalar
+- returns: `any`
+- keywords: any unique names
+- effects: `ffi.call`
+- example: `python.method(python.import("builtins"), "dict", [])`
+
+## `python.attr(object, member) -> any`
+
+Resolve one exact member on an authenticated Python object handle.
+
+- domain: authenticated Python handle and one ASCII member at most 256 UTF-8 bytes
+- shape: scalar
+- returns: `any`
+- effects: `ffi.call`
+- example: `python.attr(python.import("builtins"), "len")`
+
+## `python.str(object) -> str`
+
+Return Python's bounded string representation of an authenticated handle.
+
+- domain: authenticated Python object handle
+- shape: scalar
+- returns: `str`
+- effects: `ffi.call`
+- example: `python.str(python.import("builtins"))`
+
+## `python.free(object) -> any`
+
+Release an authenticated Python object handle and propagate worker failures.
+
+- domain: authenticated Python object handle
+- shape: scalar
+- returns: `any`
+- effects: `ffi.call`
+- example: `python.free(python.import("builtins"))`
 
 

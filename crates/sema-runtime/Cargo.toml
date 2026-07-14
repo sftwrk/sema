@@ -44,3 +44,6 @@ real-model = ["dep:sema-model"]
 # Compile-time observability baseline: execute programs without creating,
 # serializing, hashing, buffering, or publishing run-journal evidence.
 no-journal = []
+
+[dev-dependencies]
+serde_json = "1"

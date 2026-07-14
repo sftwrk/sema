@@ -418,6 +418,11 @@ module.exports = grammar({
 
     scope_statement: $ => seq('scope', ':', field('body', $.block)),
 
+    // Clauses mirror the runtime (calls.rs exec_supervise) and LANGUAGE §6:
+    // restart/fallback/heal only. `lane` belongs to worker profiles and
+    // `enter` is defined nowhere — both were removed from this rule (D128);
+    // inside a supervise body they parse as generic (inert) directives that
+    // `sema check` now flags.
     supervise_statement: $ => seq(
       'supervise',
       field('name', $.identifier),
@@ -428,8 +433,6 @@ module.exports = grammar({
         $.restart_clause,
         $.fallback_clause,
         $.heal_clause,
-        $.enter_clause,
-        $.lane_clause,
         $._statement,
       )),
       $._dedent,
@@ -437,7 +440,6 @@ module.exports = grammar({
 
     restart_clause: $ => seq('restart', commaSep1($.keyword_argument), $._newline),
     fallback_clause: $ => seq('fallback', $.expression, $._newline),
-    enter_clause: $ => seq('enter', field('name', $.identifier), $._newline),
 
     heal_clause: $ => seq(
       'heal',

@@ -866,6 +866,24 @@ impl EvalCtx {
                 }
                 return self.jvp(&args[0], &args[1]);
             }
+            "vjp" => {
+                if args.len() != 2 {
+                    return Err(MathError::ShapeError {
+                        expected: "2 arguments for vjp(target, cotangent)".into(),
+                        got: format!("{} arguments", args.len()),
+                    });
+                }
+                return self.vjp(&args[0], &args[1]);
+            }
+            "wirtinger" => {
+                if args.len() != 1 {
+                    return Err(MathError::ShapeError {
+                        expected: "1 argument for wirtinger(target)".into(),
+                        got: format!("{} arguments", args.len()),
+                    });
+                }
+                return self.wirtinger(&args[0]);
+            }
             "Reals" => {
                 return Err(MathError::DomainError {
                     msg: "Reals(n) is a domain marker, valid only in an optimization binder".into(),
@@ -883,12 +901,13 @@ impl EvalCtx {
             "floor" | "ceil" | "round" | "trunc" | "fract" => Some(1),
             "det" | "tr" | "trace" | "rank" | "dim" | "inv" | "qr" | "eigh" | "eig"
             | "eigenvalues" | "eigenvectors" | "spectrum" | "spec" | "svd" | "lu" | "cholesky"
-            | "pseudoinverse" | "pinv" | "condition_number" | "cond" => Some(1),
+            | "pseudoinverse" | "pinv" | "condition_number" | "cond" | "matrix_exp"
+            | "matrix_log" | "matrix_sqrt" => Some(1),
             "solve" | "outer" | "proj" | "convolution" | "convolve" | "cross_correlation"
             | "correlate" | "matmul" | "matvec" | "sparse.matmul" | "sparse.solve"
             | "sparse.lstsq" | "least_squares" | "lstsq" => Some(2),
             "sparse" => Some(5),
-            "sparse.lu" => Some(1),
+            "sparse.transpose" | "sparse.lu" | "sparse.eigs" => Some(1),
             "normal_pdf" | "normal_logpdf" | "normal_cdf" | "normal_sf" | "normal_logcdf"
             | "normal_logsf" | "normal_ppf" | "normal_logppf" => Some(3),
             _ => None,
@@ -1061,16 +1080,19 @@ impl EvalCtx {
             "interpolate" => equation_interpolate(&a),
             "polynomial_interpolate" => equation_polynomial_interpolate(&a),
             // Linear algebra.
-            "det" => Ok(MathValue::Num(determinant(&a[0])?)),
-            "tr" | "trace" => Ok(MathValue::Num(trace(&a[0])?)),
+            "det" => crate::sparse_complex::determinant_dispatch(&a[0]),
+            "tr" | "trace" => crate::sparse_complex::trace_dispatch(&a[0]),
             "rank" => Ok(MathValue::Int(matrix_rank(&a[0])? as i64)),
             "dim" => Ok(MathValue::Int(dim_of(&a[0]) as i64)),
-            "inv" => inverse(&a[0]),
+            "inv" => crate::sparse_complex::inverse_dispatch(&a[0]),
             "pseudoinverse" | "pinv" => pseudoinverse(&a[0]),
             "condition_number" | "cond" => Ok(MathValue::Num(condition_number(&a[0])?)),
             "least_squares" | "lstsq" => least_squares(&a[0], &a[1]),
-            "qr" => qr_decomposition(&a[0]),
+            "qr" => crate::sparse_complex::qr_dispatch(&a[0]),
             "svd" => singular_value_decomposition(&a[0]),
+            "matrix_exp" => crate::sparse_complex::matrix_exponential_dispatch(&a[0]),
+            "matrix_sqrt" => crate::sparse_complex::matrix_sqrt_dispatch(&a[0]),
+            "matrix_log" => crate::sparse_complex::matrix_logarithm_dispatch(&a[0]),
             "eigh" => symmetric_eigen(&a[0]).map(|result| {
                 MathValue::Tuple(vec![
                     MathValue::Vector(result.values),
@@ -1092,12 +1114,10 @@ impl EvalCtx {
             "sparse" => crate::sparse_complex::sparse_construct(&a),
             "sparse.matmul" => crate::sparse_complex::sparse_matmul(&a[0], &a[1]),
             "sparse.solve" => crate::sparse_complex::sparse_solve(&a[0], &a[1]),
-            // Honestly unimplemented sparse decompositions/solvers: typed
-            // refusals, never silent densification.
-            "sparse.lstsq" | "sparse.eigs" | "sparse.lu" => Err(MathError::NotImplemented {
-                atlas: "§30 sparse linear algebra".into(),
-                symbol: name.into(),
-            }),
+            "sparse.transpose" => crate::sparse_complex::sparse_transpose(&a[0]),
+            "sparse.lstsq" => crate::sparse_complex::sparse_lstsq(&a[0], &a[1]),
+            "sparse.lu" => crate::sparse_complex::sparse_lu(&a[0]),
+            "sparse.eigs" => crate::sparse_complex::sparse_eigs(&a[0], 1_000, 1e-10),
             "outer" => outer(&a[0], &a[1]),
             "proj" => projection(&a[0], &a[1]),
             "convolution" | "convolve" => convolution(&a[0], &a[1]),

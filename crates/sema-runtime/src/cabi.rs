@@ -969,6 +969,11 @@ fn render_type(ty: &Type) -> String {
             }
             rendered
         }
+        TypeKind::Union(items) => items
+            .iter()
+            .map(render_type)
+            .collect::<Vec<_>>()
+            .join(" | "),
         TypeKind::Tuple(_) => "tuple".into(),
         TypeKind::Fn { .. } => "function".into(),
         TypeKind::None => "None".into(),

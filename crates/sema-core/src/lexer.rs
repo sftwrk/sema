@@ -490,9 +490,7 @@ impl<'a> Lexer<'a> {
                     Some(d) if b.is_ascii_hexdigit() => d,
                     _ => {
                         return Err(self.err(
-                            format!(
-                                "escape sequence expects exactly {count} hex digits"
-                            ),
+                            format!("escape sequence expects exactly {count} hex digits"),
                             err_start,
                         ))
                     }
@@ -515,7 +513,9 @@ impl<'a> Lexer<'a> {
         loop {
             match self.peek() {
                 None => return Err(self.err("unterminated triple-quoted string", err_start)),
-                Some(b) if b == quote && self.peek2() == Some(quote) && self.peek3() == Some(quote) => {
+                Some(b)
+                    if b == quote && self.peek2() == Some(quote) && self.peek3() == Some(quote) =>
+                {
                     let body = self.src[body_start..self.pos].to_string();
                     self.pos += 3;
                     return Ok(body);
@@ -526,7 +526,6 @@ impl<'a> Lexer<'a> {
             }
         }
     }
-
 
     fn lex_number(&mut self, start: usize) -> Result<(), LexError> {
         let mut is_float = false;

@@ -58,6 +58,7 @@ mod rex;
 mod sandbox;
 mod scheduler;
 mod semantic;
+mod service;
 mod skills;
 mod solver;
 mod staged;
@@ -65,6 +66,7 @@ mod stdlib;
 mod stream;
 mod suites_rt;
 mod tensor;
+mod tensor_transform;
 mod tools;
 mod trace;
 mod typecheck;
@@ -76,7 +78,15 @@ mod yaml;
 pub mod check;
 #[cfg_attr(feature = "no-journal", allow(dead_code))]
 pub mod loader;
-pub use circuit::resume_project as resume_circuit_project;
+pub use bytecode::{
+    vm_construct_coverage, ExecutionCoverage, ExecutionEngine, FunctionExecutionCoverage,
+    VmConstructCoverage,
+};
+pub use circuit::{
+    deliver_signal as deliver_circuit_signal, fork_project as fork_circuit_project,
+    list_checkpoints as list_circuit_checkpoints, resume_project as resume_circuit_project,
+    CircuitCheckpoint,
+};
 pub use circuit_store::{
     cancel_run as cancel_circuit_run, list_runs as list_circuit_runs, show_run as show_circuit_run,
 };

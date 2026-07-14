@@ -118,7 +118,7 @@ interface EventsPage {
   page_truncated: boolean;
 }
 
-type ObservationNodeKind = "circuit" | "agent" | "task" | "fork" | "merge" | "decision" | "gate" | "artifact";
+type ObservationNodeKind = "circuit" | "agent" | "task" | "function" | "tool" | "model" | "world" | "proof" | "effect" | "retry" | "fork" | "merge" | "decision" | "gate" | "artifact";
 type ObservationEdgeKind = "dependency" | "ownership" | "fork_member" | "merge_member" | "merge_target";
 type ObservationStatus = "pending" | "running" | "awaiting_signal" | "suspended" | "complete" | "failed" | "cancelled";
 
@@ -129,6 +129,7 @@ type ObservationRecord =
   | { type: "span"; span_id: string; node_id: string; phase: "start" | "end"; monotonic_ns: number }
   | { type: "decision" | "gate"; node_id: string; outcome: string }
   | { type: "budget"; node_id: string; resource: "agents" | "tokens" | "model_calls" | "time_ns" | "restarts"; used: number; limit: number }
+  | { type: "input"; node_id: string; digest: string; complete: boolean }
   | { type: "artifact"; node_id: string; digest: string }
   | { type: "gap"; reason: string; lost_records: number };
 
@@ -160,6 +161,21 @@ interface ObservationPage {
   page_truncated: boolean;
 }
 
+interface ObservationGraphRun {
+  run_id: string;
+  parent_linkage: ObservationParentLinkage | null;
+  integrity: IntegrityState;
+  clock: "run_local_monotonic_ns";
+}
+
+interface ObservationGraphSnapshot {
+  schema: "sema.debug.observation-graph/v1";
+  root_run_id: string;
+  selected_run_id: string;
+  runs: ObservationGraphRun[];
+  observations: ObservationV1[];
+}
+
 export interface ObservationGraph {
   nodes: Array<Extract<ObservationRecord, { type: "node" }> & { status: ObservationStatus; reason: string }>;
   edges: Array<Extract<ObservationRecord, { type: "edge" }>>;
@@ -167,6 +183,7 @@ export interface ObservationGraph {
 
 export interface ObservationSpan {
   span_id: string;
+  run_id: string;
   node_id: string;
   start_ns: number;
   end_ns: number | null;
@@ -315,6 +332,9 @@ const state = {
   observationTerminalReady: false,
   observationCursor: 0,
   observationParentLinkage: undefined as ObservationParentLinkage | null | undefined,
+  mergedObservations: [] as ObservationV1[],
+  observationGraphRuns: [] as ObservationGraphRun[],
+  observationGraphLoaded: false,
 };
 
 type SourcePhase = "unavailable" | "loading-index" | "ready-index" | "loading-source" | "ready" | "error";
@@ -1025,7 +1045,7 @@ function isObservationRecord(value: unknown): value is ObservationRecord {
   if (!isObject(value) || typeof value.type !== "string") return false;
   if (value.type === "node") return hasExactKeys(value, ["type", "node_id", "node_kind", "title", "parent_id", "role", "attempt"])
     && isObservationId(value.node_id)
-    && ["circuit", "agent", "task", "fork", "merge", "decision", "gate", "artifact"].includes(String(value.node_kind))
+    && ["circuit", "agent", "task", "function", "tool", "model", "world", "proof", "effect", "retry", "fork", "merge", "decision", "gate", "artifact"].includes(String(value.node_kind))
     && isSafeLabel(value.title, 512)
     && (value.parent_id === null || isObservationId(value.parent_id))
     && (value.role === null || isSafeLabel(value.role, 512))
@@ -1050,6 +1070,8 @@ function isObservationRecord(value: unknown): value is ObservationRecord {
     && ["agents", "tokens", "model_calls", "time_ns", "restarts"].includes(String(value.resource))
     && isBoundedInteger(value.used, Number.MAX_SAFE_INTEGER)
     && isBoundedInteger(value.limit, Number.MAX_SAFE_INTEGER);
+  if (value.type === "input") return hasExactKeys(value, ["type", "node_id", "digest", "complete"])
+    && isObservationId(value.node_id) && isLowerHex(value.digest, 64) && typeof value.complete === "boolean";
   if (value.type === "artifact") return hasExactKeys(value, ["type", "node_id", "digest"])
     && isObservationId(value.node_id) && isLowerHex(value.digest, 64);
   return value.type === "gap" && hasExactKeys(value, ["type", "reason", "lost_records"])
@@ -1097,6 +1119,30 @@ export function isObservationPage(value: unknown): value is ObservationPage {
   return true;
 }
 
+function isObservationGraphRun(value: unknown): value is ObservationGraphRun {
+  return isObject(value)
+    && hasExactKeys(value, ["run_id", "parent_linkage", "integrity", "clock"])
+    && isSafeLabel(value.run_id, 512)
+    && (value.parent_linkage === null || isObservationParentLinkage(value.parent_linkage))
+    && isIntegrityState(value.integrity)
+    && value.clock === "run_local_monotonic_ns";
+}
+
+function isObservationGraphSnapshot(value: unknown): value is ObservationGraphSnapshot {
+  return isObject(value)
+    && hasExactKeys(value, ["schema", "root_run_id", "selected_run_id", "runs", "observations"])
+    && value.schema === "sema.debug.observation-graph/v1"
+    && isSafeLabel(value.root_run_id, 512)
+    && isSafeLabel(value.selected_run_id, 512)
+    && Array.isArray(value.runs)
+    && value.runs.length >= 1
+    && value.runs.length <= 64
+    && value.runs.every(isObservationGraphRun)
+    && Array.isArray(value.observations)
+    && value.observations.length <= OBSERVATION_LIMIT
+    && value.observations.every(isObservation);
+}
+
 export function advanceObservationCursor(previous: number, page: ObservationPage): number {
   if (page.next_after < previous || (page.has_more && page.next_after === previous)) {
     throw new Error("typed observation raw cursor did not make bounded pagination progress");
@@ -1104,10 +1150,26 @@ export function advanceObservationCursor(previous: number, page: ObservationPage
   return Math.max(previous, page.next_after);
 }
 
-export function projectObservationGraph(observations: ObservationV1[]): ObservationGraph {
+export function projectObservationGraph(
+  observations: ObservationV1[],
+  externalRoot?: string,
+): ObservationGraph {
   const nodes = new Map<string, ObservationGraph["nodes"][number]>();
   const edges = [] as ObservationGraph["edges"];
   const edgeKeys = new Set<string>();
+  if (externalRoot) {
+    nodes.set(externalRoot, {
+      type: "node",
+      node_id: externalRoot,
+      node_kind: "agent",
+      title: "parent process join",
+      parent_id: null,
+      role: "external",
+      attempt: 1,
+      status: "complete",
+      reason: "",
+    });
+  }
   for (const observation of observations) {
     const record = observation.record;
     if (record.type === "node") {
@@ -1171,10 +1233,20 @@ export function projectObservationSpans(observations: ObservationV1[]): Observat
     if (!nodeIds.has(record.node_id)) throw new Error(`span ${record.span_id} references undeclared node ${record.node_id}`);
     if (record.phase === "start") {
       if (spans.has(record.span_id)) throw new Error(`duplicate span start ${record.span_id}`);
-      spans.set(record.span_id, { span_id: record.span_id, node_id: record.node_id, start_ns: record.monotonic_ns, end_ns: null });
+      spans.set(record.span_id, {
+        span_id: record.span_id,
+        run_id: observation.run_id,
+        node_id: record.node_id,
+        start_ns: record.monotonic_ns,
+        end_ns: null,
+      });
     } else {
       const span = spans.get(record.span_id);
-      if (!span || span.node_id !== record.node_id || span.end_ns !== null || record.monotonic_ns < span.start_ns) {
+      if (!span
+        || span.run_id !== observation.run_id
+        || span.node_id !== record.node_id
+        || span.end_ns !== null
+        || record.monotonic_ns < span.start_ns) {
         throw new Error(`orphan or invalid span end ${record.span_id}`);
       }
       span.end_ns = record.monotonic_ns;
@@ -1300,8 +1372,14 @@ function validateObservationDecisionsForGraph(
   }
 }
 
-export function projectObservationArtifacts(observations: ObservationV1[]): Map<string, string[]> {
-  return projectObservationArtifactsForGraph(observations, projectObservationGraph(observations));
+export function projectObservationArtifacts(
+  observations: ObservationV1[],
+  externalRoot?: string,
+): Map<string, string[]> {
+  return projectObservationArtifactsForGraph(
+    observations,
+    projectObservationGraph(observations, externalRoot),
+  );
 }
 
 export function validateObservationCandidate(
@@ -1309,6 +1387,7 @@ export function validateObservationCandidate(
   incoming: ObservationV1[],
   expectedRunId: string | undefined,
   maxRecords = OBSERVATION_LIMIT,
+  externalRoot?: string,
 ): ObservationV1[] {
   if (!expectedRunId) throw new Error("observation validation requires a manifest run identity");
   const candidate = [...current, ...incoming];
@@ -1319,7 +1398,7 @@ export function validateObservationCandidate(
     if (cursor !== undefined && observation.cursor !== cursor + 1) throw new Error("typed observation cursor is not contiguous");
     cursor = observation.cursor;
   }
-  const graph = projectObservationGraph(candidate);
+  const graph = projectObservationGraph(candidate, externalRoot);
   projectObservationSpans(candidate);
   validateObservationDecisionsForGraph(candidate, graph);
   projectObservationArtifactsForGraph(candidate, graph);
@@ -1376,6 +1455,7 @@ export function validateObservationIncrement(
   expectedRunId: string | undefined,
   allowIncompleteTail: boolean,
   maxRecords = OBSERVATION_LIMIT,
+  externalRoot?: string,
 ): ObservationValidationResult {
   if (!expectedRunId) throw new Error("observation validation requires a manifest run identity");
   const staged = [...pending, ...incoming];
@@ -1388,14 +1468,29 @@ export function validateObservationIncrement(
     cursor = observation.cursor;
   }
   try {
-    return { accepted: validateObservationCandidate(current, staged, expectedRunId, maxRecords), pending: [] };
+    return {
+      accepted: validateObservationCandidate(
+        current,
+        staged,
+        expectedRunId,
+        maxRecords,
+        externalRoot,
+      ),
+      pending: [],
+    };
   } catch (error) {
     if (!allowIncompleteTail) throw error;
     const firstSplit = Math.max(0, staged.length - 5);
     for (let split = firstSplit; split < staged.length; split += 1) {
       let accepted: ObservationV1[];
       try {
-        accepted = validateObservationCandidate(current, staged.slice(0, split), expectedRunId, maxRecords);
+        accepted = validateObservationCandidate(
+          current,
+          staged.slice(0, split),
+          expectedRunId,
+          maxRecords,
+          externalRoot,
+        );
       } catch {
         continue;
       }
@@ -1418,6 +1513,7 @@ export function validateObservationTransition(
   pageHasMore: boolean,
   lifecycleState: RunLifecycle["state"] | undefined,
   maxRecords = OBSERVATION_LIMIT,
+  externalRoot?: string,
 ): ObservationLifecycleTransition {
   const next = validateObservationIncrement(
     current,
@@ -1426,11 +1522,70 @@ export function validateObservationTransition(
     expectedRunId,
     pageHasMore || lifecycleState === "unsealed",
     maxRecords,
+    externalRoot,
   );
   return {
     ...next,
     terminalReady: lifecycleState === "terminal" && !pageHasMore && next.pending.length === 0,
   };
+}
+
+export function validateObservationGraphSnapshot(
+  value: unknown,
+  manifestRunId: string | undefined,
+): ObservationGraphSnapshot {
+  if (!manifestRunId || !isObservationGraphSnapshot(value)) {
+    throw new Error("server returned an invalid merged observation graph");
+  }
+  if (value.selected_run_id !== manifestRunId
+    || value.runs[0]?.run_id !== value.root_run_id) {
+    throw new Error("merged observation graph identity differs from the selected manifest");
+  }
+  const runIndex = new Map<string, number>();
+  value.runs.forEach((run, index) => {
+    if (runIndex.has(run.run_id)) throw new Error(`duplicate merged observation run ${run.run_id}`);
+    runIndex.set(run.run_id, index);
+    if (run.parent_linkage) {
+      const parentIndex = runIndex.get(run.parent_linkage.run_id);
+      if (parentIndex === undefined || parentIndex >= index) {
+        throw new Error(`merged observation run ${run.run_id} precedes its parent`);
+      }
+    }
+  });
+  if (!runIndex.has(value.selected_run_id)) {
+    throw new Error("merged observation graph omits the selected run");
+  }
+  const cursorByRun = new Map<string, number>();
+  for (const observation of value.observations) {
+    if (!runIndex.has(observation.run_id)) {
+      throw new Error(`merged observation record names unknown run ${observation.run_id}`);
+    }
+    const expected = (cursorByRun.get(observation.run_id) ?? 0) + 1;
+    if (observation.cursor !== expected) {
+      throw new Error(`merged observation cursor for ${observation.run_id} is not contiguous`);
+    }
+    cursorByRun.set(observation.run_id, observation.cursor);
+  }
+  const graph = projectObservationGraph(value.observations);
+  projectObservationSpans(value.observations);
+  validateObservationDecisionsForGraph(value.observations, graph);
+  projectObservationArtifactsForGraph(value.observations, graph);
+  const declarations = new Map<string, ObservationV1>();
+  for (const observation of value.observations) {
+    if (observation.record.type === "node") {
+      declarations.set(observation.record.node_id, observation);
+    }
+  }
+  for (const run of value.runs) {
+    if (!run.parent_linkage) continue;
+    const declaration = declarations.get(run.parent_linkage.node_id);
+    if (!declaration
+      || declaration.run_id !== run.parent_linkage.run_id
+      || declaration.circuit_id !== run.parent_linkage.circuit_id) {
+      throw new Error(`merged observation linkage for ${run.run_id} is unresolved`);
+    }
+  }
+  return value;
 }
 
 export function isRunLifecycle(value: unknown): value is RunLifecycle {
@@ -1756,6 +1911,8 @@ async function refreshObservations(): Promise<void> {
       state.manifest?.run_id,
       value.has_more,
       state.lifecycle?.state,
+      OBSERVATION_LIMIT,
+      parentLinkage?.node_id,
     );
     const cursor = advanceObservationCursor(state.observationCursor, value);
     const linkageChanged = parentLinkage !== state.observationParentLinkage;
@@ -1773,6 +1930,26 @@ async function refreshObservations(): Promise<void> {
     observationsRejected = error instanceof Error ? error.message : String(error);
   }
 }
+
+let observationGraphRejected: string | null = null;
+let observationGraphRefreshedAt = 0;
+
+async function refreshObservationGraph(): Promise<void> {
+  if (observationGraphRejected !== null || Date.now() - observationGraphRefreshedAt < 2_000) return;
+  try {
+    const snapshot = validateObservationGraphSnapshot(
+      await getJson("api/observation-graph", PAGE_BYTES),
+      state.manifest?.run_id,
+    );
+    state.mergedObservations = snapshot.observations;
+    state.observationGraphRuns = snapshot.runs;
+    state.observationGraphLoaded = true;
+    observationGraphRefreshedAt = Date.now();
+  } catch (error) {
+    observationGraphRejected = error instanceof Error ? error.message : String(error);
+  }
+}
+
 
 function formatDuration(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds <= 0) return "0 ms";
@@ -2112,8 +2289,17 @@ export function edgePresentation(edgeKind: ObservationEdgeKind): { className: st
 function renderGraph(): void {
   const graph = element<SVGSVGElement>("transition-graph");
   graph.replaceChildren();
-  const projection = projectObservationGraph(state.observations);
-  const artifactDigests = projectObservationArtifacts(state.observations);
+  const observations = state.observationGraphLoaded
+    ? state.mergedObservations
+    : state.observations;
+  const projection = projectObservationGraph(
+    observations,
+    state.observationGraphLoaded ? undefined : state.observationParentLinkage?.node_id,
+  );
+  const artifactDigests = projectObservationArtifacts(
+    observations,
+    state.observationGraphLoaded ? undefined : state.observationParentLinkage?.node_id,
+  );
   const nodes = projection.nodes.slice(0, GRAPH_NODE_LIMIT);
   if (!nodes.length) {
     const label = svg("text", { x: "450", y: "195", "text-anchor": "middle", class: "graph-label" });
@@ -2147,7 +2333,7 @@ function renderGraph(): void {
     count.textContent = digests.length
       ? `${node.node_kind} · ${node.status} · sha256 ${digests[0].slice(0, 12)}${digests.length > 1 ? ` +${digests.length - 1}` : ""}`
       : `${node.node_kind} · ${node.status}`;
-    const observation = state.observations.find((item) => item.record.type === "node" && item.record.node_id === node.node_id);
+    const observation = observations.find((item) => item.record.type === "node" && item.record.node_id === node.node_id);
     circle.addEventListener("click", () => navigateObservation(observation));
     circle.addEventListener("keydown", (event) => {
       if ((event as KeyboardEvent).key === "Enter" || (event as KeyboardEvent).key === " ") navigateObservation(observation);
@@ -2160,38 +2346,51 @@ function renderGraph(): void {
 function renderTimeline(): void {
   const timeline = element<SVGSVGElement>("timeline");
   timeline.replaceChildren();
-  const graph = projectObservationGraph(state.observations);
+  const observations = state.observationGraphLoaded
+    ? state.mergedObservations
+    : state.observations;
+  const graph = projectObservationGraph(
+    observations,
+    state.observationGraphLoaded ? undefined : state.observationParentLinkage?.node_id,
+  );
   const nodeById = new Map(graph.nodes.map((node) => [node.node_id, node]));
-  const spans = projectObservationSpans(state.observations);
+  const spans = projectObservationSpans(observations);
   const visible = spans.slice(-TIMELINE_LIMIT);
   element("timeline-note").textContent = visible.length
-    ? `Showing last ${visible.length} of ${spans.length.toLocaleString()} typed spans`
+    ? `Showing last ${visible.length} of ${spans.length.toLocaleString()} typed spans · process clocks normalized independently`
     : "Waiting for typed spans";
   if (!visible.length) return;
   const laneIds = [...new Set(visible.map((span) => span.node_id))].slice(0, 10);
   const laneIndex = new Map(laneIds.map((nodeId, index) => [nodeId, index]));
-  const min = Math.min(...visible.map((span) => span.start_ns));
-  const max = Math.max(...visible.map((span) => span.end_ns ?? span.start_ns), min + 1);
-  const duration = Math.max(max - min, 1);
+  const rangeByRun = new Map<string, { min: number; max: number }>();
+  for (const span of visible) {
+    const range = rangeByRun.get(span.run_id) ?? { min: span.start_ns, max: span.start_ns + 1 };
+    range.min = Math.min(range.min, span.start_ns);
+    range.max = Math.max(range.max, span.end_ns ?? span.start_ns, range.min + 1);
+    rangeByRun.set(span.run_id, range);
+  }
   laneIds.forEach((nodeId, index) => {
     const y = 28 + index * 24;
     timeline.append(svg("line", { x1: "126", y1: String(y), x2: "982", y2: String(y), class: "lane-line" }));
     const label = svg("text", { x: "116", y: String(y + 4), "text-anchor": "end", class: "lane-label" });
-    const title = nodeById.get(nodeId)?.title ?? nodeId;
-    label.textContent = title.length > 17 ? `${title.slice(0, 15)}…` : title;
+    const span = visible.find((candidate) => candidate.node_id === nodeId)!;
+    const title = `${nodeById.get(nodeId)?.title ?? nodeId} · ${shortId(span.run_id)}`;
+    label.textContent = title.length > 28 ? `${title.slice(0, 26)}…` : title;
     timeline.append(label);
   });
   visible.forEach((span, index) => {
     const lane = laneIndex.get(span.node_id);
     if (lane === undefined) return;
-    const x = 126 + (span.start_ns - min) / duration * 856;
+    const range = rangeByRun.get(span.run_id)!;
+    const duration = Math.max(range.max - range.min, 1);
+    const x = 126 + (span.start_ns - range.min) / duration * 856;
     const y = 28 + lane * 24;
     if (span.end_ns !== null) {
       const width = Math.max(2, (span.end_ns - span.start_ns) / duration * 856);
       timeline.append(svg("rect", { x: String(x), y: String(y - 5), width: String(Math.min(width, 856)), height: "10", rx: "4", class: "event-bar", fill: colors[lane % colors.length] }));
     }
     const dot = svg("circle", { cx: String(x), cy: String(y), r: span.end_ns === null ? "5" : "3.5", class: "event-dot", fill: colors[index % colors.length], tabindex: "0", role: "button" });
-    const observation = state.observations.find((item) => item.record.type === "span" && item.record.span_id === span.span_id && item.record.phase === "start");
+    const observation = observations.find((item) => item.record.type === "span" && item.record.span_id === span.span_id && item.record.phase === "start");
     dot.addEventListener("click", () => navigateObservation(observation));
     dot.addEventListener("keydown", (event) => {
       if ((event as KeyboardEvent).key === "Enter" || (event as KeyboardEvent).key === " ") navigateObservation(observation);
@@ -2228,10 +2427,14 @@ async function poll(): Promise<void> {
     state.cursor = cursor;
     if (state.lifecycle?.state !== "terminal") await refreshLifecycle();
     await refreshObservations();
+    await refreshObservationGraph();
     if (state.lifecycle) renderLifecycle(state.lifecycle);
     renderAll();
     if (observationsRejected !== null) {
       notice(`Typed observations rejected fail-closed: ${observationsRejected}`);
+    }
+    if (observationGraphRejected !== null) {
+      notice(`Cross-process observation graph rejected fail-closed: ${observationGraphRejected}`);
     }
     const capped = value.scan_truncated || value.page_truncated;
     if (capped) setConnection("Bounded page", value.scan_truncated ? "error" : "pending");

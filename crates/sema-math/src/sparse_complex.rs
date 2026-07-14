@@ -1,18 +1,16 @@
-//! Equation-value glue for the bounded public sparse (CSR `f64`) and dense
-//! complex linear-algebra slices: `sparse(...)`, `sparse.matmul`,
-//! `sparse.solve`, `matmul`, `matvec`, and complex-aware `solve` routing.
-//!
-//! Real operands stay on checked real kernels; complex operands use the
-//! `complex_linalg` kernels; mixed real/complex operands promote the real
-//! side exactly (`x -> x + 0i`). Everything outside the slice is a typed
-//! `NotImplemented`/`Unsupported` outcome, never a silent fallback.
+//! Equation-value glue for bounded public sparse CSR and dense complex linear
+//! algebra. Sparse products, transpose, pivoted LU, solves, least squares, and
+//! dominant-eigen iteration preserve sparse storage and fail with typed limits.
 
 use std::rc::Rc;
 
 use num_traits::ToPrimitive;
 
 use crate::approx_domains::Complex64;
-use crate::complex_linalg::{complex_matmul, complex_matvec, complex_solve};
+use crate::complex_linalg::{
+    complex_determinant, complex_inverse, complex_matmul, complex_matrix_exponential,
+    complex_matrix_logarithm, complex_matrix_sqrt, complex_matvec, complex_qr, complex_solve,
+};
 use crate::matrix::{checked_matrix, checked_vector};
 use crate::sparse::CsrMatrix;
 use crate::value::{MathError, MathValue};
@@ -154,6 +152,36 @@ fn is_complex(v: &MathValue) -> bool {
         v,
         MathValue::ComplexVector(_) | MathValue::ComplexMatrix { .. }
     )
+}
+
+fn complex_matrix_value(
+    rows: usize,
+    cols: usize,
+    data: Vec<Complex64>,
+    preserve_complex: bool,
+) -> MathValue {
+    if preserve_complex || data.iter().any(|value| value.imag() != 0.0) {
+        MathValue::ComplexMatrix { rows, cols, data }
+    } else {
+        MathValue::Matrix {
+            rows,
+            cols,
+            data: data.into_iter().map(Complex64::real).collect(),
+        }
+    }
+}
+
+fn square_complex(value: &MathValue, operation: &str) -> R<(usize, Vec<Complex64>, bool)> {
+    let preserve_complex = is_complex(value);
+    let (rows, cols, data) = as_complex_matrix(value, operation)?
+        .ok_or_else(|| shape_err(&format!("square matrix for {operation}"), value))?;
+    if rows != cols {
+        return Err(MathError::ShapeError {
+            expected: format!("square matrix for {operation}"),
+            got: format!("{rows}x{cols}"),
+        });
+    }
+    Ok((rows, data, preserve_complex))
 }
 
 // ---- checked real kernels for the named matmul/matvec spellings -------------
@@ -334,9 +362,84 @@ pub(crate) fn solve_dispatch(a: &MathValue, b: &MathValue) -> R<MathValue> {
     crate::matrix::solve(a, b)
 }
 
+pub(crate) fn determinant_dispatch(value: &MathValue) -> R<MathValue> {
+    if !is_complex(value) {
+        return crate::matrix::determinant(value).map(MathValue::Num);
+    }
+    let (dimension, matrix, _) = square_complex(value, "determinant")?;
+    complex_determinant(dimension, &matrix)
+        .map(MathValue::Complex)
+        .map_err(|error| linalg_error("complex determinant", DENSE_ATLAS, error))
+}
+
+pub(crate) fn trace_dispatch(value: &MathValue) -> R<MathValue> {
+    if !is_complex(value) {
+        return crate::matrix::trace(value).map(MathValue::Num);
+    }
+    let (dimension, matrix, _) = square_complex(value, "trace")?;
+    let mut trace = promote_real(0.0, "complex trace")?;
+    for index in 0..dimension {
+        trace = trace
+            .checked_add(matrix[index * dimension + index])
+            .map_err(|_| MathError::NonFinite {
+                what: "complex trace".into(),
+            })?;
+    }
+    Ok(MathValue::Complex(trace))
+}
+
+pub(crate) fn inverse_dispatch(value: &MathValue) -> R<MathValue> {
+    if !is_complex(value) {
+        return crate::matrix::inverse(value);
+    }
+    let (dimension, matrix, preserve_complex) = square_complex(value, "matrix inverse")?;
+    complex_inverse(dimension, &matrix)
+        .map(|data| complex_matrix_value(dimension, dimension, data, preserve_complex))
+        .map_err(|error| linalg_error("complex matrix inverse", DENSE_ATLAS, error))
+}
+
+pub(crate) fn qr_dispatch(value: &MathValue) -> R<MathValue> {
+    if !is_complex(value) {
+        return crate::matrix::qr_decomposition(value);
+    }
+    let (rows, cols, matrix) = as_complex_matrix(value, "QR decomposition")?
+        .ok_or_else(|| shape_err("rank-2 matrix for QR decomposition", value))?;
+    complex_qr(rows, cols, &matrix)
+        .map(|factor| {
+            MathValue::Tuple(vec![
+                complex_matrix_value(factor.rows, factor.rows, factor.q, true),
+                complex_matrix_value(factor.rows, factor.cols, factor.r, true),
+            ])
+        })
+        .map_err(|error| linalg_error("complex QR decomposition", DENSE_ATLAS, error))
+}
+
+fn matrix_function_dispatch(
+    value: &MathValue,
+    operation: &str,
+    kernel: fn(usize, &[Complex64]) -> Result<Vec<Complex64>, LinalgError>,
+) -> R<MathValue> {
+    let (dimension, matrix, preserve_complex) = square_complex(value, operation)?;
+    kernel(dimension, &matrix)
+        .map(|data| complex_matrix_value(dimension, dimension, data, preserve_complex))
+        .map_err(|error| linalg_error(operation, DENSE_ATLAS, error))
+}
+
+pub(crate) fn matrix_exponential_dispatch(value: &MathValue) -> R<MathValue> {
+    matrix_function_dispatch(value, "matrix exponential", complex_matrix_exponential)
+}
+
+pub(crate) fn matrix_sqrt_dispatch(value: &MathValue) -> R<MathValue> {
+    matrix_function_dispatch(value, "matrix square root", complex_matrix_sqrt)
+}
+
+pub(crate) fn matrix_logarithm_dispatch(value: &MathValue) -> R<MathValue> {
+    matrix_function_dispatch(value, "matrix logarithm", complex_matrix_logarithm)
+}
+
 /// `sparse(rows, cols, row_indices, col_indices, values)`: validated COO
 /// construction of the canonical CSR value.
-pub(crate) fn sparse_construct(args: &[MathValue]) -> R<MathValue> {
+pub fn sparse_construct(args: &[MathValue]) -> R<MathValue> {
     let rows = exact_usize(&args[0], "sparse row count")?;
     let cols = exact_usize(&args[1], "sparse column count")?;
     let row_indices = exact_usize_list(&args[2], "sparse row indices")?;
@@ -358,19 +461,15 @@ fn expect_sparse<'v>(v: &'v MathValue, operation: &str) -> R<&'v CsrMatrix> {
     }
 }
 
-/// `sparse.matmul(a, x_or_b)`: CSR x dense vector -> dense vector, CSR x
-/// dense matrix -> dense matrix; sparse right operands and complex operands
-/// are typed refusals.
-pub(crate) fn sparse_matmul(a: &MathValue, b: &MathValue) -> R<MathValue> {
+/// `sparse.matmul(a, x_or_b)`: CSR × CSR preserves CSR; dense right operands
+/// produce the corresponding dense vector or matrix.
+pub fn sparse_matmul(a: &MathValue, b: &MathValue) -> R<MathValue> {
     let matrix = expect_sparse(a, "sparse.matmul")?;
     match b {
-        MathValue::SparseMatrix(other) => Err(linalg_error(
-            "sparse matmul",
-            SPARSE_ATLAS,
-            matrix
-                .matmul_sparse(other)
-                .expect_err("sparse x sparse is always a typed refusal"),
-        )),
+        MathValue::SparseMatrix(other) => matrix
+            .matmul_sparse(other)
+            .map(|result| MathValue::SparseMatrix(Rc::new(result)))
+            .map_err(|error| linalg_error("sparse matmul", SPARSE_ATLAS, error)),
         MathValue::ComplexVector(_) | MathValue::ComplexMatrix { .. } => {
             Err(MathError::NotImplemented {
                 atlas: SPARSE_ATLAS.into(),
@@ -402,9 +501,8 @@ pub(crate) fn sparse_matmul(a: &MathValue, b: &MathValue) -> R<MathValue> {
     }
 }
 
-/// `sparse.solve(a, b)`: square CSR solve through the documented bounded
-/// densification path.
-pub(crate) fn sparse_solve(a: &MathValue, b: &MathValue) -> R<MathValue> {
+/// `sparse.solve(a, b)`: square CSR solve through sparse pivoted LU.
+pub fn sparse_solve(a: &MathValue, b: &MathValue) -> R<MathValue> {
     let matrix = expect_sparse(a, "sparse.solve")?;
     if matches!(
         b,
@@ -421,4 +519,51 @@ pub(crate) fn sparse_solve(a: &MathValue, b: &MathValue) -> R<MathValue> {
         .solve(&rhs)
         .map(MathValue::Vector)
         .map_err(|error| linalg_error("sparse solve", SPARSE_ATLAS, error))
+}
+
+pub fn sparse_transpose(value: &MathValue) -> R<MathValue> {
+    expect_sparse(value, "sparse.transpose")?
+        .transpose()
+        .map(|matrix| MathValue::SparseMatrix(Rc::new(matrix)))
+        .map_err(|error| linalg_error("sparse transpose", SPARSE_ATLAS, error))
+}
+
+pub fn sparse_lu(value: &MathValue) -> R<MathValue> {
+    let factor = expect_sparse(value, "sparse.lu")?
+        .lu_factor()
+        .map_err(|error| linalg_error("sparse LU", SPARSE_ATLAS, error))?;
+    Ok(MathValue::Tuple(vec![
+        MathValue::SparseMatrix(Rc::new(factor.lower().clone())),
+        MathValue::SparseMatrix(Rc::new(factor.upper().clone())),
+        MathValue::List(
+            factor
+                .permutation()
+                .iter()
+                .map(|value| MathValue::Int(*value as i64))
+                .collect(),
+        ),
+    ]))
+}
+
+pub fn sparse_lstsq(a: &MathValue, b: &MathValue) -> R<MathValue> {
+    let matrix = expect_sparse(a, "sparse.lstsq")?;
+    let rhs = checked_vector(b, "sparse.lstsq")?
+        .ok_or_else(|| dtype("dense vector right-hand side for sparse.lstsq", b))?;
+    matrix
+        .least_squares(&rhs)
+        .map(MathValue::Vector)
+        .map_err(|error| linalg_error("sparse least squares", SPARSE_ATLAS, error))
+}
+
+pub fn sparse_eigs(value: &MathValue, max_iterations: usize, tolerance: f64) -> R<MathValue> {
+    let result = expect_sparse(value, "sparse.eigs")?
+        .dominant_eigen(max_iterations, tolerance)
+        .map_err(|error| linalg_error("sparse eigs", SPARSE_ATLAS, error))?;
+    Ok(MathValue::Tuple(vec![
+        MathValue::Num(result.value),
+        MathValue::Vector(result.vector),
+        MathValue::Num(result.residual),
+        MathValue::Int(result.iterations as i64),
+        MathValue::Bool(result.converged),
+    ]))
 }

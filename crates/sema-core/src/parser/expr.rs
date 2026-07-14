@@ -1034,9 +1034,10 @@ impl Parser {
         let mut i = 0;
         while i < bytes.len() {
             match bytes[i] {
-                b'\\' if !raw_form
-                    && i + 1 < bytes.len()
-                    && (bytes[i + 1] == b'{' || bytes[i + 1] == b'}') =>
+                b'\\'
+                    if !raw_form
+                        && i + 1 < bytes.len()
+                        && (bytes[i + 1] == b'{' || bytes[i + 1] == b'}') =>
                 {
                     lit.push(bytes[i + 1] as char);
                     i += 2;
@@ -1119,43 +1120,42 @@ impl Parser {
     pub(crate) fn for_pattern_pub(&mut self) -> Result<Pattern, ParseError> {
         let start = self.span();
         let first = self.ident("loop variable")?;
+        let binding = |name: String, span| Pattern {
+            span,
+            kind: if name == "_" {
+                PatternKind::Wildcard
+            } else {
+                PatternKind::Bind(name)
+            },
+        };
         if self.at(&Tok::Comma) && matches!(self.peek_at(1), Tok::Ident(_)) {
-            // Lookahead: `a, b in ...` tuple — but a comma may also end the
-            // comprehension context; only idents followed by `in`/`,` count.
+            // A comma may end the comprehension context; only a complete tuple
+            // pattern followed by `in` is consumed here.
             let save = self.save();
-            let mut pats = vec![Pattern {
-                span: start,
-                kind: PatternKind::Bind(first.clone()),
-            }];
-            let mut ok = true;
+            let mut patterns = vec![binding(first.clone(), start)];
+            let mut complete = true;
             while self.at(&Tok::Comma) {
                 self.bump();
                 match self.peek().clone() {
-                    Tok::Ident(n) => {
+                    Tok::Ident(name) => {
                         self.bump();
-                        pats.push(Pattern {
-                            span: self.prev_span(),
-                            kind: PatternKind::Bind(n),
-                        });
+                        patterns.push(binding(name, self.prev_span()));
                     }
                     _ => {
-                        ok = false;
+                        complete = false;
                         break;
                     }
                 }
             }
-            if ok && self.at(&Tok::Kw(Kw::In)) {
+            if complete && self.at(&Tok::Kw(Kw::In)) {
                 return Ok(Pattern {
                     span: start.merge(self.prev_span()),
-                    kind: PatternKind::Tuple(pats),
+                    kind: PatternKind::Tuple(patterns),
                 });
             }
             self.restore(save);
         }
-        Ok(Pattern {
-            span: start,
-            kind: PatternKind::Bind(first),
-        })
+        Ok(binding(first, start))
     }
 
     // ---- patterns ------------------------------------------------------
@@ -1284,6 +1284,25 @@ impl Parser {
 
     pub(crate) fn type_(&mut self) -> Result<Type, ParseError> {
         let _depth = self.enter_parse_frame()?;
+        let start = self.span();
+        let first = self.type_atom()?;
+        if !self.eat(&Tok::Pipe) {
+            return Ok(first);
+        }
+        let mut members = vec![first];
+        loop {
+            members.push(self.type_atom()?);
+            if !self.eat(&Tok::Pipe) {
+                break;
+            }
+        }
+        Ok(Type {
+            span: start.merge(self.prev_span()),
+            kind: TypeKind::Union(members),
+        })
+    }
+
+    fn type_atom(&mut self) -> Result<Type, ParseError> {
         let start = self.span();
         // `(T, U)` tuple or `(T, U) -> R` function type.
         if self.at(&Tok::LParen) {

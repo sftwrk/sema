@@ -361,6 +361,19 @@ impl Interp {
     pub(crate) fn coerce_to_type(&self, v: Value, ty: &Type) -> Result<Value, String> {
         let TypeKind::Named { path, args } = &ty.kind else {
             return match &ty.kind {
+                TypeKind::Union(types) => {
+                    let mut errors = Vec::with_capacity(types.len());
+                    for candidate in types {
+                        match self.coerce_to_type(v.clone(), candidate) {
+                            Ok(value) => return Ok(value),
+                            Err(error) => errors.push(error),
+                        }
+                    }
+                    Err(format!(
+                        "value did not match any union arm: {}",
+                        errors.join("; ")
+                    ))
+                }
                 TypeKind::None if matches!(v, Value::None) => Ok(v),
                 TypeKind::None => Err(format!("expected None, got {}", v.type_name())),
                 TypeKind::Tuple(types) => self.coerce_external_tuple(v, types),
@@ -439,6 +452,43 @@ impl Interp {
                 value @ Value::Str(_) => Ok(value),
                 other => Err(format!("expected {name}, got {}", other.type_name())),
             },
+            "Signal" => {
+                if args.len() != 1 {
+                    return Err("Signal expects exactly one payload type".to_string());
+                }
+                if !signal_payload_type_supported(&args[0]) {
+                    return Err(format!(
+                        "Signal payload type `{}` is not durably JSON-representable",
+                        args[0].canonical()
+                    ));
+                }
+                let Value::Struct(signal) = v else {
+                    return Err("expected Signal value".to_string());
+                };
+                if signal.ty != "Signal" {
+                    return Err(format!("expected Signal, got {}", signal.ty));
+                }
+                let schema = args[0].canonical();
+                let schema_sha256 = crate::observation::sha256_hex(schema.as_bytes());
+                let mut fields = signal.fields.borrow_mut();
+                if !matches!(fields.get("__signal_id"), Some(Value::Str(_))) {
+                    return Err("Signal value has no runtime identity".to_string());
+                }
+                if let Some(Value::Str(existing)) = fields.get("__signal_schema") {
+                    if existing.as_str() != schema {
+                        return Err(format!(
+                            "Signal schema is already bound to `{existing}`, not `{schema}`"
+                        ));
+                    }
+                }
+                fields.insert("__signal_schema".to_string(), Value::str(schema));
+                fields.insert(
+                    "__signal_schema_sha256".to_string(),
+                    Value::str(schema_sha256),
+                );
+                drop(fields);
+                Ok(Value::Struct(signal))
+            }
             "list" | "List" => {
                 if args.len() > 1 {
                     return Err(format!("{name} expects at most one type argument"));
@@ -546,21 +596,23 @@ impl Interp {
                 // Enum from its variant name (e.g. TS returns "low" -> RiskLevel.low).
                 if let Some(info) = self.enums.get(&name) {
                     if let Value::Enum(value) = &v {
-                        if value.enum_name == name
-                            && value.payload.is_empty()
-                            && info.variants.contains(&value.variant)
-                        {
+                        let valid = info.decl.variants.iter().any(|variant| {
+                            variant.name == value.variant
+                                && variant.params.len() == value.payload.len()
+                        });
+                        if value.enum_name == name && valid {
                             return Ok(v);
                         }
                         return Err(format!(
-                            "expected a valid nullary {name} variant, got {}",
+                            "expected a valid {name} variant, got {}",
                             v.display()
                         ));
                     }
-                    if let Value::Str(s) = &v {
-                        let want = s.as_str();
-                        if let Some(var) = info.variants.iter().find(|vn| vn.as_str() == want) {
-                            return Ok(Value::enum_val(&name, var, Vec::new()));
+                    if let Value::Str(text) = &v {
+                        if let Some(variant) = info.decl.variants.iter().find(|variant| {
+                            variant.name == text.as_str() && variant.params.is_empty()
+                        }) {
+                            return Ok(Value::enum_val(&name, &variant.name, Vec::new()));
                         }
                     }
                     return Err(format!(
@@ -662,6 +714,37 @@ impl Interp {
                 .collect::<Result<Vec<_>, _>>()?
         };
         Ok(Value::tuple(values))
+    }
+}
+
+pub(crate) fn signal_payload_type_supported(ty: &Type) -> bool {
+    match &ty.kind {
+        TypeKind::Fn { .. } => false,
+        TypeKind::Tuple(items) | TypeKind::Union(items) => {
+            !items.is_empty() && items.iter().all(signal_payload_type_supported)
+        }
+        TypeKind::Named { path, args } => {
+            let name = path.last().map(String::as_str).unwrap_or_default();
+            match name {
+                "None" | "none" | "bool" | "int" | "Int" | "ZZ" | "i64" | "i32" | "u64" | "u32"
+                | "i16" | "u16" | "i8" | "u8" | "float" | "f64" | "f32" | "str" | "String" => {
+                    args.is_empty()
+                }
+                "list" | "List" | "Option" => {
+                    args.len() == 1 && signal_payload_type_supported(&args[0])
+                }
+                "tuple" | "Tuple" => {
+                    !args.is_empty() && args.iter().all(signal_payload_type_supported)
+                }
+                "dict" | "Dict" | "Map" => {
+                    args.len() == 2
+                        && signal_payload_type_supported(&args[0])
+                        && signal_payload_type_supported(&args[1])
+                }
+                _ => false,
+            }
+        }
+        TypeKind::None => true,
     }
 }
 

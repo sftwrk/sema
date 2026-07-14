@@ -187,6 +187,20 @@ unchanged completed leaves. It may retry an incomplete read-only leaf, but an
 external mutation without recorded completion suspends as
 `NeedsReconciliation` instead of guessing.
 
+One run's durable life, end to end:
+
+```mermaid
+flowchart LR
+    R["sema circuit run"] --> J[".sema/runs/&lt;run-id&gt;/\natomic session state\nsegmented JSONL events\nleaf memos + artifacts"]
+    J -->|"crash or interrupt"| S["sema circuit resume\n&lt;run-id&gt;"]
+    S --> M["completed leaves reused\n(content-keyed memos)"]
+    M --> D["unfinished leaves re-run;\nexternal mutation without a\nrecorded completion suspends as\nNeedsReconciliation"]
+    D --> C["run completes"]
+```
+
+<img class="diagram diagram-light" src="/diagrams/circuit-durability-light.svg" alt="Flow of a durable circuit run: sema circuit run writes session state, JSONL events, leaf memos and artifacts under .sema/runs/&lt;run-id&gt;/; after a crash, sema circuit resume reuses completed leaves via content-keyed memos, re-runs only unfinished work (suspending as NeedsReconciliation on unrecorded external mutation), and completes the run." />
+<img class="diagram diagram-dark" src="/diagrams/circuit-durability-dark.svg" alt="Flow of a durable circuit run: sema circuit run writes session state, JSONL events, leaf memos and artifacts under .sema/runs/&lt;run-id&gt;/; after a crash, sema circuit resume reuses completed leaves via content-keyed memos, re-runs only unfinished work (suspending as NeedsReconciliation on unrecorded external mutation), and completes the run." />
+
 ```bash
 sema circuit run examples/agent-research
 sema circuit list examples/agent-research

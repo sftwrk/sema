@@ -21,6 +21,7 @@ fn main() -> ExitCode {
         Some("run") => cmd_run(&args[1..]),
         Some("check") => cmd_check(&args[1..]),
         Some("infer") => cmd_infer(&args[1..]),
+        Some("vm") => cmd_vm(&args[1..]),
         Some("doc") => doc::cmd_doc(&args[1..]),
         Some("assure") => cmd_assure(&args[1..]),
         Some("circuit") => cmd_circuit(&args[1..]),
@@ -72,7 +73,7 @@ fn main() -> ExitCode {
     }
 }
 
-const USAGE: &str = "usage: sema <tokens|parse|check|run|circuit|debug|lean|infer|doc|assure|repl|dap|add|remove|list|lsp> <args>";
+const USAGE: &str = "usage: sema <tokens|parse|check|run|vm|circuit|debug|lean|infer|doc|assure|repl|dap|add|remove|list|lsp> <args>";
 
 /// Top-level usage on stderr (bare `sema`, `--help`, unknown subcommand).
 /// Piped: today's exact bytes. TTY: the inline mascot header + the same
@@ -380,7 +381,7 @@ fn parse_port(value: Option<&String>) -> Option<u16> {
 /// boundary; it calls the chosen circuit with ordinary SEMA values.
 fn cmd_circuit(args: &[String]) -> ExitCode {
     let Some(action) = args.first().map(String::as_str) else {
-        eprintln!("usage: sema circuit <run|resume|list|show|cancel> ...");
+        eprintln!("usage: sema circuit <run|resume|signal|checkpoints|fork|list|show|cancel> ...");
         return ExitCode::from(2);
     };
     match action {
@@ -397,6 +398,92 @@ fn cmd_circuit(args: &[String]) -> ExitCode {
                 }
                 Err(error) => {
                     eprintln!("[sema] circuit resume: {error}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        "signal" => {
+            let (Some(project), Some(run_id), Some(signal_id), Some(value_json)) =
+                (args.get(1), args.get(2), args.get(3), args.get(4))
+            else {
+                eprintln!(
+                    "usage: sema circuit signal <project-dir> <run-id> <signal-id> <json-value> [--schema-sha256 <digest>]"
+                );
+                return ExitCode::from(2);
+            };
+            let expected_schema = match args.get(5).map(String::as_str) {
+                None => None,
+                Some("--schema-sha256") => {
+                    let Some(digest) = args.get(6) else {
+                        eprintln!("[sema] circuit signal: --schema-sha256 requires a digest");
+                        return ExitCode::from(2);
+                    };
+                    if args.len() != 7 {
+                        eprintln!("[sema] circuit signal: unexpected trailing arguments");
+                        return ExitCode::from(2);
+                    }
+                    Some(digest.as_str())
+                }
+                Some(_) => {
+                    eprintln!("[sema] circuit signal: unexpected trailing arguments");
+                    return ExitCode::from(2);
+                }
+            };
+            match sema_runtime::deliver_circuit_signal(
+                Path::new(project),
+                run_id,
+                signal_id,
+                value_json,
+                expected_schema,
+            ) {
+                Ok(value_sha256) => {
+                    println!("{value_sha256}");
+                    ExitCode::SUCCESS
+                }
+                Err(error) => {
+                    eprintln!("[sema] circuit signal failed: {error}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        "checkpoints" => {
+            let (Some(project), Some(run_id)) = (args.get(1), args.get(2)) else {
+                eprintln!("usage: sema circuit checkpoints <project-dir> <run-id>");
+                return ExitCode::from(2);
+            };
+            match sema_runtime::list_circuit_checkpoints(Path::new(project), run_id) {
+                Ok(checkpoints) => {
+                    for checkpoint in checkpoints {
+                        println!(
+                            "{{\"ordinal\":{},\"key\":\"{}\",\"artifact_sha256\":\"{}\",\"value_bytes\":{}}}",
+                            checkpoint.ordinal,
+                            checkpoint.key,
+                            checkpoint.artifact_sha256,
+                            checkpoint.value_bytes,
+                        );
+                    }
+                    ExitCode::SUCCESS
+                }
+                Err(error) => {
+                    eprintln!("[sema] circuit checkpoints failed: {error}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        "fork" => {
+            let (Some(project), Some(run_id), Some(checkpoint)) =
+                (args.get(1), args.get(2), args.get(3))
+            else {
+                eprintln!("usage: sema circuit fork <project-dir> <run-id> <checkpoint-key>");
+                return ExitCode::from(2);
+            };
+            match sema_runtime::fork_circuit_project(Path::new(project), run_id, checkpoint) {
+                Ok(outcome) => {
+                    println!("{}", outcome.main_result.display());
+                    ExitCode::SUCCESS
+                }
+                Err(error) => {
+                    eprintln!("[sema] circuit fork failed: {error}");
                     ExitCode::FAILURE
                 }
             }
@@ -440,7 +527,9 @@ fn cmd_circuit(args: &[String]) -> ExitCode {
             }
         }
         _ => {
-            eprintln!("usage: sema circuit <run|resume|list|show|cancel> ...");
+            eprintln!(
+                "usage: sema circuit <run|resume|signal|checkpoints|fork|list|show|cancel> ..."
+            );
             ExitCode::from(2)
         }
     }
@@ -504,6 +593,18 @@ fn cmd_infer(_args: &[String]) -> ExitCode {
     ExitCode::from(2)
 }
 
+fn cmd_vm(args: &[String]) -> ExitCode {
+    if args != ["coverage"] {
+        eprintln!("usage: sema vm coverage");
+        return ExitCode::from(2);
+    }
+    println!("construct\texecution\tnote");
+    for row in sema_runtime::vm_construct_coverage() {
+        println!("{}\t{}\t{}", row.construct, row.execution, row.note);
+    }
+    ExitCode::SUCCESS
+}
+
 fn cmd_run(args: &[String]) -> ExitCode {
     // Governance flags map to the env vars the runtime reads at load (governor.rs).
     // The Cortex launcher may set the same env vars directly instead.
@@ -540,10 +641,17 @@ fn cmd_run(args: &[String]) -> ExitCode {
         break;
     }
     let Some(dir) = dir else {
-        eprintln!("usage: sema run <project-dir> [--posture <id>] [--policy-snapshot <file>] [--policy-endpoint <sock>]");
+        eprintln!("usage: sema run <project-dir> [--vm] [--execution-report] [--posture <id>] [--policy-snapshot <file>] [--policy-endpoint <sock>]");
         return ExitCode::from(2);
     };
-    match sema_runtime::run_project(Path::new(dir)) {
+    let vm_requested = args.iter().any(|argument| argument == "--vm");
+    let execution_report = args.iter().any(|argument| argument == "--execution-report");
+    let result = if vm_requested {
+        sema_runtime::run_project_vm(Path::new(dir), true)
+    } else {
+        sema_runtime::run_project(Path::new(dir))
+    };
+    match result {
         Ok(outcome) => {
             let styled = style::styled(style::Stream::Stderr);
             let plain = if sema_runtime::JOURNAL_AVAILABLE {
@@ -565,6 +673,22 @@ fn cmd_run(args: &[String]) -> ExitCode {
                 "\n{}",
                 style::status(style::GLYPH_OK, style::OK, &plain, styled)
             );
+            if execution_report || outcome.execution_coverage.vm_requested {
+                eprintln!("[sema] execution {}", outcome.execution_coverage.summary());
+                for function in &outcome.execution_coverage.functions {
+                    let reason = function.interpreter_only_reason.as_deref().unwrap_or("-");
+                    eprintln!(
+                        "[sema] execution {}.{} bytecode={} tree_walker={} model={} foreign={} interpreter_only={}",
+                        function.module,
+                        function.function,
+                        function.bytecode_calls,
+                        function.tree_walker_calls,
+                        function.model_calls,
+                        function.foreign_calls,
+                        reason
+                    );
+                }
+            }
             ExitCode::SUCCESS
         }
         Err(msg) => {

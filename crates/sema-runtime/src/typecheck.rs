@@ -14,74 +14,141 @@
 //! locals never trip it. It is a linter for the errors a type system would catch,
 //! grown incrementally toward full inference.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use sema_core::ast::*;
-use sema_core::math_ast::{EqItem, EqItemKind, MathExpr, MathKind};
+use sema_core::math_ast::{
+    BigOpKind, EqItem, EqItemKind, EquationDef, MathBin, MathExpr, MathKind, MathUnary, OptKind,
+};
+use sema_core::typed_ir::StaticType as Base;
 
-/// A base type we can reason about without full inference.
-#[derive(Clone, PartialEq, Debug)]
-enum Base {
-    Int,
-    Rational,
-    Float,
-    Str,
-    Bool,
-    List,
-    Dict,
-    Tuple,
-    FiniteSet,
-    Named(String), // a struct/enum/other named type
-    /// A trait-object slot (§3.9): a value must *conform* to this trait. Also the
-    /// resolved form of a bounded type parameter (`[T: Ord]` → `Trait("Ord")`).
-    Trait(String),
-    /// A `list[Trait]`/`set[Trait]` slot: every element must conform to the trait.
-    TraitList(String),
-    Any, // unknown — never conflicts
-}
-
-impl Base {
-    /// Does an evident value type conflict with an expected slot? Only
-    /// unambiguous mismatches count;
-    /// `Any` never conflicts, and int/float are mutually acceptable (numeric).
-    /// Trait slots are conformance-checked separately (see `check_slot`), so they
-    /// never participate in scalar conflict.
-    fn conflicts(&self, other: &Base) -> bool {
-        use Base::*;
-        if matches!(self, Any | Trait(_) | TraitList(_))
-            || matches!(other, Any | Trait(_) | TraitList(_))
-        {
-            return false;
-        }
-        // An exact rational slot accepts integers by lossless widening, but a
-        // float never becomes QQ implicitly. The explicit QQ(...) constructor
-        // remains the deliberate float-to-exact-binary-rational conversion.
-        if matches!(other, Rational) && matches!(self, Float) {
-            return true;
-        }
-        // Other numeric annotations retain the existing interoperability rule.
-        let norm = |b: &Base| match b {
-            Int | Rational | Float => Float,
-            x => x.clone(),
-        };
-        norm(self) != norm(other)
-    }
-}
-
+#[derive(Clone)]
 struct FnSig {
     params: Vec<(String, Base, bool, ParamKind)>, // (name, type, has_default, kind)
     ret: Base,
+    effects: Option<std::collections::BTreeSet<String>>,
+}
+
+struct StructField {
+    name: String,
+    ty: Base,
+    has_default: bool,
+}
+
+#[derive(Clone, Default)]
+struct TypeEnv {
+    locals: BTreeMap<String, Base>,
+    allowed_effects: Option<std::collections::BTreeSet<String>>,
+    local_services: BTreeSet<String>,
+    ignored_effect_callee: Option<String>,
+}
+
+impl TypeEnv {
+    fn get(&self, name: &str) -> Base {
+        self.locals.get(name).cloned().unwrap_or(Base::Any)
+    }
+
+    fn set(&mut self, name: impl Into<String>, ty: Base) {
+        self.locals.insert(name.into(), ty);
+    }
+}
+fn canonical_effect(effect: &Effect) -> String {
+    if effect.is_wildcard() {
+        return "*".into();
+    }
+    let path = crate::governor::canonical_effect(&effect.path.join("."));
+    if effect.args.is_empty() {
+        return path;
+    }
+    let args = effect
+        .args
+        .iter()
+        .map(|argument| match &argument.kind {
+            ExprKind::Lit(Lit::Str(value)) => format!("{value:?}"),
+            ExprKind::Name(value) => value.clone(),
+            ExprKind::Lit(Lit::Int(value)) => value.to_string(),
+            _ => "<dynamic>".into(),
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    format!("{path}({args})")
+}
+
+fn canonical_required_effect(effect: &str) -> String {
+    match effect.split_once('(') {
+        Some((path, args)) => {
+            format!("{}({args}", crate::governor::canonical_effect(path))
+        }
+        None => crate::governor::canonical_effect(effect),
+    }
+}
+
+fn check_required_effects<'a>(
+    span: sema_core::span::Span,
+    callee: &str,
+    required: impl IntoIterator<Item = &'a str>,
+    env: &TypeEnv,
+    findings: &mut Vec<Finding>,
+) {
+    if env.ignored_effect_callee.as_deref() == Some(callee) {
+        return;
+    }
+    let Some(allowed) = &env.allowed_effects else {
+        return;
+    };
+    if allowed.contains("*") {
+        return;
+    }
+    let missing = required
+        .into_iter()
+        .map(canonical_required_effect)
+        .filter(|effect| effect == "*" || !effect_row_contains(allowed, effect))
+        .collect::<std::collections::BTreeSet<_>>();
+    if !missing.is_empty() {
+        findings.push((
+            span,
+            format!(
+                "call to `{callee}` requires undeclared effect(s) {}; add them to this function's effect row",
+                missing
+                    .iter()
+                    .map(|effect| format!("`{effect}`"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        ));
+    }
+}
+fn effect_row_contains(allowed: &std::collections::BTreeSet<String>, required: &str) -> bool {
+    let required_path = required.split_once('(').map_or(required, |(path, _)| path);
+    allowed.iter().any(|declared| {
+        if declared == required || declared == required_path {
+            return true;
+        }
+        if declared.contains('(') {
+            return false;
+        }
+        required_path
+            .strip_prefix(declared)
+            .is_some_and(|suffix| suffix.starts_with('.'))
+    })
 }
 
 /// Everything the checker knows about the program's declared types.
 struct Registry {
     fns: BTreeMap<String, FnSig>,
-    structs: BTreeMap<String, Vec<(String, bool)>>, // name -> [(field, has_default)]
-    types: std::collections::BTreeSet<String>,      // known struct/enum names
-    traits: std::collections::BTreeSet<String>,     // known trait names
-    supertraits: BTreeMap<String, Vec<String>>,     // trait -> its supertraits
-    conformances: BTreeMap<String, Vec<String>>,    // type -> traits it declares
+    structs: BTreeMap<String, Vec<StructField>>,
+    services: BTreeMap<String, BTreeMap<String, FnSig>>,
+    service_infos: BTreeMap<String, crate::service::ServiceInfo>,
+    container_local_services: BTreeMap<String, BTreeSet<String>>,
+    service_impl_effects: BTreeMap<String, BTreeMap<String, Option<BTreeSet<String>>>>,
+    wire_catalog: crate::service::WireCatalog,
+    enums: BTreeMap<String, std::collections::BTreeSet<String>>,
+    types: std::collections::BTreeSet<String>,
+    traits: std::collections::BTreeSet<String>,
+    supertraits: BTreeMap<String, Vec<String>>,
+    conformances: BTreeMap<String, Vec<String>>,
     /// Whether `math.<member>` native-signature checking applies at the point
+    enum_payloads: BTreeMap<(String, String), Vec<(String, Base, bool, ParamKind)>>,
     /// currently being walked. Set per module by `check` (the module must
     /// import `math` unaliased and keep the name unbound at top level);
     /// suppressed per function body that locally rebinds `math`.
@@ -135,8 +202,9 @@ pub fn check(modules: &[&Module]) -> Vec<Vec<Finding>> {
             reg.native_latex.set(native_latex_active(m));
             reg.native_python.set(native_python_active(m));
             let mut out = Vec::new();
+            let mut env = TypeEnv::default();
             for decl in &m.decls {
-                check_decl(decl, &reg, &mut out);
+                check_decl(decl, &reg, &mut env, &mut out);
             }
             out
         })
@@ -144,45 +212,58 @@ pub fn check(modules: &[&Module]) -> Vec<Vec<Finding>> {
 }
 
 fn build_registry(modules: &[&Module]) -> Registry {
+    let wire_catalog = crate::service::WireCatalog::from_modules(modules.iter().copied());
     let mut fns = BTreeMap::new();
     let mut structs = BTreeMap::new();
+    let mut enums = BTreeMap::new();
+    let mut services = BTreeMap::new();
+    let mut service_infos = BTreeMap::new();
+    let mut container_local_services = BTreeMap::new();
+    let mut enum_payloads = BTreeMap::new();
     let mut types = std::collections::BTreeSet::new();
     let mut traits = std::collections::BTreeSet::new();
     let mut supertraits: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut conformances: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    let record = |ty: &str, ts: &[String], m: &mut BTreeMap<String, Vec<String>>| {
-        let e = m.entry(ty.to_string()).or_default();
-        for t in ts {
-            if !e.contains(t) {
-                e.push(t.clone());
+    let record = |ty: &str, ts: &[String], map: &mut BTreeMap<String, Vec<String>>| {
+        let entries = map.entry(ty.to_string()).or_default();
+        for trait_ in ts {
+            if !entries.contains(trait_) {
+                entries.push(trait_.clone());
             }
         }
     };
-    // First pass: gather type/trait names + conformances so param/return
-    // resolution and trait-object checking see the whole project (§3.9).
-    for m in modules {
-        for decl in &m.decls {
-            match &decl.kind {
-                DeclKind::Struct(s) => {
-                    types.insert(s.name.clone());
-                    record(&s.name, &s.traits, &mut conformances);
+
+    for module in modules {
+        for declaration in &module.decls {
+            match &declaration.kind {
+                DeclKind::Struct(structure) => {
+                    types.insert(structure.name.clone());
+                    record(&structure.name, &structure.traits, &mut conformances);
                 }
-                DeclKind::Enum(e) => {
-                    types.insert(e.name.clone());
-                    record(&e.name, &e.traits, &mut conformances);
+                DeclKind::Enum(enum_) => {
+                    types.insert(enum_.name.clone());
+                    record(&enum_.name, &enum_.traits, &mut conformances);
+                    enums.insert(
+                        enum_.name.clone(),
+                        enum_
+                            .variants
+                            .iter()
+                            .map(|variant| variant.name.clone())
+                            .collect(),
+                    );
                 }
-                DeclKind::Trait(t) => {
-                    traits.insert(t.name.clone());
-                    if let Some(sups) = &t.on {
-                        supertraits.insert(t.name.clone(), sups.clone());
+                DeclKind::Trait(trait_) => {
+                    traits.insert(trait_.name.clone());
+                    if let Some(parents) = &trait_.on {
+                        supertraits.insert(trait_.name.clone(), parents.clone());
                     }
                 }
-                DeclKind::Impl(i) => {
-                    if let (Some(tn), TypeKind::Named { path, .. }) =
-                        (&i.trait_name, &i.for_type.kind)
+                DeclKind::Impl(implementation) => {
+                    if let (Some(trait_), TypeKind::Named { path, .. }) =
+                        (&implementation.trait_name, &implementation.for_type.kind)
                     {
                         if let Some(ty) = path.last() {
-                            record(ty, std::slice::from_ref(tn), &mut conformances);
+                            record(ty, std::slice::from_ref(trait_), &mut conformances);
                         }
                     }
                 }
@@ -190,68 +271,237 @@ fn build_registry(modules: &[&Module]) -> Registry {
             }
         }
     }
-    for m in modules {
-        for decl in &m.decls {
-            let callable = match &decl.kind {
-                DeclKind::Def(f) => Some(&**f),
-                DeclKind::Agent(a) => Some(&a.callable),
-                DeclKind::Circuit(c) => Some(&c.callable),
+
+    for module in modules {
+        for declaration in &module.decls {
+            let callable = match &declaration.kind {
+                DeclKind::Def(function) => Some(&**function),
+                DeclKind::Agent(agent) => Some(&agent.callable),
+                DeclKind::Circuit(circuit) => Some(&circuit.callable),
                 _ => None,
             };
-            if let Some(f) = callable {
-                if f.simulate || f.from.is_some() || f.sig_only {
-                    continue;
-                }
-                let bounds: BTreeMap<String, Vec<String>> = f
+            if let Some(function) = callable {
+                let bounds = function
                     .type_params
                     .iter()
-                    .map(|tp| (tp.name.clone(), tp.bounds.clone()))
-                    .collect();
-                let injected: std::collections::BTreeSet<usize> =
-                    crate::decorator::inject_targets(f)
-                        .unwrap_or_default()
-                        .into_iter()
-                        .map(|(i, _)| i)
-                        .collect();
-                let params = f
+                    .map(|parameter| (parameter.name.clone(), parameter.bounds.clone()))
+                    .collect::<BTreeMap<_, _>>();
+                let injected = crate::decorator::inject_targets(function)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|(index, _)| index)
+                    .collect::<std::collections::BTreeSet<_>>();
+                let params = function
                     .params
                     .iter()
                     .enumerate()
-                    .map(|(i, p)| {
+                    .map(|(index, parameter)| {
                         (
-                            p.name.clone(),
-                            p.ty.as_ref()
-                                .map(|t| param_base(t, &bounds, &types, &traits))
+                            parameter.name.clone(),
+                            parameter
+                                .ty
+                                .as_ref()
+                                .map(|ty| param_base(ty, &bounds, &types, &traits))
                                 .unwrap_or(Base::Any),
-                            p.default.is_some() || injected.contains(&i),
-                            p.kind,
+                            parameter.default.is_some() || injected.contains(&index),
+                            parameter.kind,
                         )
                     })
                     .collect();
-                let ret = f
+                let ret = function
                     .ret
                     .as_ref()
-                    .map(|t| param_base(t, &bounds, &types, &traits))
+                    .map(|ty| param_base(ty, &bounds, &types, &traits))
                     .unwrap_or(Base::Any);
-                fns.insert(f.name.clone(), FnSig { params, ret });
+                let effects = function
+                    .effects
+                    .as_ref()
+                    .map(|effects| effects.iter().map(canonical_effect).collect());
+                fns.insert(
+                    function.name.clone(),
+                    FnSig {
+                        params,
+                        ret,
+                        effects,
+                    },
+                );
                 continue;
             }
-            match &decl.kind {
-                DeclKind::Struct(s) => {
-                    let fields = s
-                        .fields
+
+            match &declaration.kind {
+                DeclKind::Struct(structure) => {
+                    structs.insert(
+                        structure.name.clone(),
+                        structure
+                            .fields
+                            .iter()
+                            .map(|field| StructField {
+                                name: field.name.clone(),
+                                ty: base_of(&field.ty, &types, &traits),
+                                has_default: field.default.is_some(),
+                            })
+                            .collect(),
+                    );
+                }
+                DeclKind::Enum(enum_) => {
+                    let bounds = enum_
+                        .type_params
                         .iter()
-                        .map(|fld| (fld.name.clone(), fld.default.is_some()))
+                        .map(|parameter| (parameter.name.clone(), parameter.bounds.clone()))
+                        .collect::<BTreeMap<_, _>>();
+                    for variant in &enum_.variants {
+                        enum_payloads.insert(
+                            (enum_.name.clone(), variant.name.clone()),
+                            variant
+                                .params
+                                .iter()
+                                .map(|parameter| {
+                                    (
+                                        parameter.name.clone(),
+                                        parameter
+                                            .ty
+                                            .as_ref()
+                                            .map(|ty| param_base(ty, &bounds, &types, &traits))
+                                            .unwrap_or(Base::Any),
+                                        parameter.default.is_some(),
+                                        parameter.kind,
+                                    )
+                                })
+                                .collect(),
+                        );
+                    }
+                }
+                DeclKind::Suite(service) if service.kw == "service" => {
+                    let Ok(service_info) =
+                        crate::service::build_service_info(service, &wire_catalog)
+                    else {
+                        continue;
+                    };
+                    let mut methods = BTreeMap::new();
+                    for (method_name, method) in &service_info.methods {
+                        let params = method
+                            .def
+                            .params
+                            .iter()
+                            .map(|parameter| {
+                                (
+                                    parameter.name.clone(),
+                                    base_of(
+                                        parameter.ty.as_ref().expect("validated service parameter"),
+                                        &types,
+                                        &traits,
+                                    ),
+                                    false,
+                                    parameter.kind,
+                                )
+                            })
+                            .collect();
+                        let ret = base_of(
+                            method.def.ret.as_ref().expect("validated service return"),
+                            &types,
+                            &traits,
+                        );
+                        let signature = FnSig {
+                            params,
+                            ret,
+                            effects: Some(BTreeSet::from([format!(
+                                "net.connect({:?})",
+                                service_info.endpoint
+                            )])),
+                        };
+                        fns.insert(
+                            format!("{}.{}", service.name, method_name),
+                            signature.clone(),
+                        );
+                        methods.insert(method_name.clone(), signature);
+                    }
+                    services.insert(service.name.clone(), methods);
+                    service_infos.insert(service.name.clone(), service_info);
+                }
+                DeclKind::Suite(container) if container.kw == "container" => {
+                    let local_services = container
+                        .body
+                        .iter()
+                        .filter_map(|statement| {
+                            let StmtKind::Directive {
+                                name, args, kwargs, ..
+                            } = &statement.kind
+                            else {
+                                return None;
+                            };
+                            if name != "bind"
+                                || !matches!(
+                                    kwargs.iter().find(|(name, _)| name == "="),
+                                    Some((_, Expr {
+                                        kind: ExprKind::Name(provider),
+                                        ..
+                                    })) if provider == "local"
+                                )
+                            {
+                                return None;
+                            }
+                            match args.first() {
+                                Some(Expr {
+                                    kind: ExprKind::Name(service),
+                                    ..
+                                }) => Some(service.clone()),
+                                _ => None,
+                            }
+                        })
                         .collect();
-                    structs.insert(s.name.clone(), fields);
+                    container_local_services.insert(container.name.clone(), local_services);
                 }
                 _ => {}
             }
         }
     }
+
+    let mut service_impl_effects =
+        BTreeMap::<String, BTreeMap<String, Option<BTreeSet<String>>>>::new();
+    for module in modules {
+        for declaration in &module.decls {
+            let DeclKind::Impl(implementation) = &declaration.kind else {
+                continue;
+            };
+            if implementation.trait_name.is_some() {
+                continue;
+            }
+            let TypeKind::Named { path, args } = &implementation.for_type.kind else {
+                continue;
+            };
+            let Some(service_name) = path.last().filter(|_| args.is_empty()) else {
+                continue;
+            };
+            if !service_infos.contains_key(service_name) {
+                continue;
+            }
+            let methods = service_impl_effects
+                .entry(service_name.clone())
+                .or_default();
+            for statement in &implementation.items {
+                if let StmtKind::Def(method) = &statement.kind {
+                    methods.insert(
+                        method.name.clone(),
+                        method
+                            .effects
+                            .as_ref()
+                            .map(|effects| effects.iter().map(canonical_effect).collect()),
+                    );
+                }
+            }
+        }
+    }
+
     Registry {
         fns,
         structs,
+        services,
+        service_infos,
+        container_local_services,
+        service_impl_effects,
+        wire_catalog,
+        enums,
+        enum_payloads,
         types,
         traits,
         supertraits,
@@ -265,63 +515,114 @@ fn build_registry(modules: &[&Module]) -> Registry {
 
 type NameSet = std::collections::BTreeSet<String>;
 
-fn base_of(t: &Type, types: &NameSet, traits: &NameSet) -> Base {
-    match &t.kind {
-        TypeKind::Named { path, args } => {
-            let name = path.last().map(|s| s.as_str()).unwrap_or("");
-            match name {
-                "int" | "Int" | "ZZ" | "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32"
-                | "u64" => Base::Int,
-                "QQ" | "Rational" | "rational" => Base::Rational,
-                "float" | "f8" | "f16" | "bf16" | "f32" | "f64" => Base::Float,
-                "str" => Base::Str,
-                "bool" => Base::Bool,
-                // `list[Trait]`/`set[Trait]` is a trait-object collection (§3.9):
-                // remember the element trait so every element is checked.
-                "list" => match args.first().map(|a| &a.kind) {
-                    Some(TypeKind::Named { path: p, .. })
-                        if p.last().is_some_and(|e| traits.contains(e)) =>
-                    {
-                        Base::TraitList(p.last().unwrap().clone())
-                    }
-                    _ => Base::List,
-                },
-                "set" | "Set" | "FiniteSet" => Base::FiniteSet,
-                "dict" => Base::Dict,
-                "tuple" => Base::Tuple,
-                other if traits.contains(other) => Base::Trait(other.to_string()),
-                other if types.contains(other) => Base::Named(other.to_string()),
-                _ => Base::Any, // Option/Result/generics/unknown → Any (conservative)
-            }
-        }
-        TypeKind::Tuple(_) => Base::Tuple,
-        _ => Base::Any,
-    }
+fn base_of(ty: &Type, types: &NameSet, traits: &NameSet) -> Base {
+    lower_type(ty, None, types, traits)
 }
 
-/// `base_of`, but a bare type parameter with a bound (`[T: Ord]`) resolves to a
-/// trait slot on its (first, known) bound — so `x: T` is checked like `x: Ord`.
 fn param_base(
-    t: &Type,
+    ty: &Type,
     bounds: &BTreeMap<String, Vec<String>>,
     types: &NameSet,
     traits: &NameSet,
 ) -> Base {
-    if let TypeKind::Named { path, args } = &t.kind {
-        if let Some(name) = path.last() {
+    lower_type(ty, Some(bounds), types, traits)
+}
+
+fn lower_type(
+    ty: &Type,
+    bounds: Option<&BTreeMap<String, Vec<String>>>,
+    types: &NameSet,
+    traits: &NameSet,
+) -> Base {
+    match &ty.kind {
+        TypeKind::Named { path, args } => {
+            let name = path.last().map(String::as_str).unwrap_or("");
             if args.is_empty() {
-                if let Some(bs) = bounds.get(name) {
-                    // Check against the first bound that is a trait we can see;
-                    // unbounded/unknown-bound type params stay `Any` (sound).
-                    return match bs.iter().find(|b| traits.contains(*b)) {
-                        Some(b) => Base::Trait(b.clone()),
-                        None => Base::Any,
+                if let Some(type_bounds) = bounds.and_then(|bounds| bounds.get(name)) {
+                    return Base::TypeVar {
+                        name: name.to_string(),
+                        bounds: type_bounds.clone(),
                     };
                 }
             }
+            let argument = |index| {
+                args.get(index)
+                    .map(|argument| lower_type(argument, bounds, types, traits))
+                    .unwrap_or(Base::Any)
+            };
+            match name {
+                "int" | "Int" | "ZZ" | "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32"
+                | "u64" => Base::Int,
+                "QQ" | "Rational" | "rational" => Base::Rational,
+                "float" | "f8" | "f16" | "bf16" | "f32" | "f64" | "Real" => Base::Float,
+                "str" => Base::Str,
+                "bool" => Base::Bool,
+                "list" => match args.first() {
+                    Some(_) => match argument(0) {
+                        Base::Trait(name) => Base::TraitList(name),
+                        item => Base::ListOf(Box::new(item)),
+                    },
+                    None => Base::List,
+                },
+                "set" | "Set" | "FiniteSet" => match args.first() {
+                    Some(_) => Base::SetOf(Box::new(argument(0))),
+                    None => Base::FiniteSet,
+                },
+                "dict" => match args.as_slice() {
+                    [_, _] => Base::DictOf(Box::new(argument(0)), Box::new(argument(1))),
+                    _ => Base::Dict,
+                },
+                "tuple" => match args.is_empty() {
+                    true => Base::Tuple,
+                    false => Base::TupleOf(
+                        args.iter()
+                            .map(|argument| lower_type(argument, bounds, types, traits))
+                            .collect(),
+                    ),
+                },
+                "Tensor" | "DenseTensor" | "SparseTensor" | "tensor" => Base::Tensor {
+                    element: Box::new(argument(0)),
+                    rank: None,
+                },
+                "Option" if args.len() == 1 => Base::Option(Box::new(argument(0))),
+                "Result" if args.len() == 2 => {
+                    Base::Result(Box::new(argument(0)), Box::new(argument(1)))
+                }
+                "Signal" if args.len() == 1 => Base::Signal(Box::new(argument(0))),
+                other if traits.contains(other) => Base::Trait(other.to_string()),
+                other if types.contains(other) => Base::Named(other.to_string()),
+                _ => Base::Any,
+            }
         }
+        TypeKind::Tuple(items) => Base::TupleOf(
+            items
+                .iter()
+                .map(|item| lower_type(item, bounds, types, traits))
+                .collect(),
+        ),
+        TypeKind::Union(items) => Base::union(
+            items
+                .iter()
+                .map(|item| lower_type(item, bounds, types, traits)),
+        ),
+        TypeKind::Fn {
+            params,
+            ret,
+            effects,
+        } => Base::Function {
+            params: params
+                .iter()
+                .map(|param| lower_type(param, bounds, types, traits))
+                .collect(),
+            ret: Box::new(lower_type(ret, bounds, types, traits)),
+            effects: effects
+                .iter()
+                .flatten()
+                .map(|effect| effect.path.join("."))
+                .collect(),
+        },
+        TypeKind::None => Base::None,
     }
-    base_of(t, types, traits)
 }
 
 /// The concrete type a value is *evidently* constructed as — a struct/enum
@@ -343,35 +644,112 @@ fn evident_named(e: &Expr, reg: &Registry) -> Option<String> {
 
 /// Conformance check for a value flowing into a trait-object slot. Sound: only a
 /// value whose concrete type is *evident* and *known not to conform* is flagged.
-fn check_slot(e: &Expr, slot: &Base, reg: &Registry, where_: &str, out: &mut Vec<Finding>) {
+fn check_slot(
+    expression: &Expr,
+    slot: &Base,
+    reg: &Registry,
+    where_: &str,
+    out: &mut Vec<Finding>,
+) {
     match slot {
-        Base::Trait(tr) => {
-            if let Some(ty) = evident_named(e, reg) {
-                if !reg.conforms(&ty, tr) {
-                    out.push((
-                        e.span,
-                        format!("`{ty}` does not conform to trait `{tr}` required by {where_}"),
-                    ));
+        Base::Trait(trait_) => check_trait(expression, trait_, reg, where_, out),
+        Base::TypeVar { bounds, .. } => {
+            for trait_ in bounds.iter().filter(|bound| reg.traits.contains(*bound)) {
+                check_trait(expression, trait_, reg, where_, out);
+            }
+        }
+        Base::TraitList(trait_) => {
+            if let ExprKind::List(items) = &expression.kind {
+                for item in items {
+                    check_trait(item, trait_, reg, where_, out);
                 }
             }
         }
-        Base::TraitList(tr) => {
-            if let ExprKind::List(items) = &e.kind {
-                for it in items {
-                    if let Some(ty) = evident_named(it, reg) {
-                        if !reg.conforms(&ty, tr) {
-                            out.push((
-                                it.span,
-                                format!(
-                                    "`{ty}` does not conform to trait `{tr}` required by {where_}"
-                                ),
-                            ));
-                        }
+        Base::ListOf(item) => {
+            if let ExprKind::List(items) = &expression.kind {
+                for expression in items {
+                    check_slot(expression, item, reg, where_, out);
+                }
+            }
+        }
+        Base::SetOf(item) => {
+            if let ExprKind::Set(items) = &expression.kind {
+                for expression in items {
+                    check_slot(expression, item, reg, where_, out);
+                }
+            }
+        }
+        Base::TupleOf(slots) => {
+            if let ExprKind::Tuple(items) = &expression.kind {
+                for (expression, slot) in items.iter().zip(slots) {
+                    check_slot(expression, slot, reg, where_, out);
+                }
+            }
+        }
+        Base::DictOf(key_slot, value_slot) => {
+            if let ExprKind::Dict(entries) = &expression.kind {
+                for (key, value) in entries {
+                    check_slot(key, key_slot, reg, where_, out);
+                    check_slot(value, value_slot, reg, where_, out);
+                }
+            }
+        }
+        Base::Option(slot) => {
+            if let ExprKind::Call { func, args } = &expression.kind {
+                if matches!(&func.kind, ExprKind::Name(name) if name == "Some") {
+                    if let Some(value) = args.args.first() {
+                        check_slot(value, slot, reg, where_, out);
                     }
                 }
             }
         }
+        Base::Result(ok, error) => {
+            if let ExprKind::Call { func, args } = &expression.kind {
+                let slot = match &func.kind {
+                    ExprKind::Name(name) if name == "Ok" => ok,
+                    ExprKind::Name(name) if name == "Err" => error,
+                    _ => return,
+                };
+                if let Some(value) = args.args.first() {
+                    check_slot(value, slot, reg, where_, out);
+                }
+            }
+        }
         _ => {}
+    }
+}
+
+fn check_trait(
+    expression: &Expr,
+    trait_: &str,
+    reg: &Registry,
+    where_: &str,
+    out: &mut Vec<Finding>,
+) {
+    if let Some(ty) = evident_named(expression, reg) {
+        if !reg.conforms(&ty, trait_) {
+            out.push((
+                expression.span,
+                format!("`{ty}` does not conform to trait `{trait_}` required by {where_}"),
+            ));
+        }
+    }
+}
+
+fn has_trait_constraints(ty: &Base) -> bool {
+    match ty {
+        Base::Trait(_) | Base::TraitList(_) => true,
+        Base::TypeVar { bounds, .. } => !bounds.is_empty(),
+        Base::ListOf(item) | Base::SetOf(item) | Base::Option(item) => has_trait_constraints(item),
+        Base::DictOf(key, value) | Base::Result(key, value) => {
+            has_trait_constraints(key) || has_trait_constraints(value)
+        }
+        Base::TupleOf(items) | Base::Union(items) => items.iter().any(has_trait_constraints),
+        Base::Tensor { element, .. } => has_trait_constraints(element),
+        Base::Function { params, ret, .. } => {
+            params.iter().any(has_trait_constraints) || has_trait_constraints(ret)
+        }
+        _ => false,
     }
 }
 
@@ -381,184 +759,1270 @@ fn base_of_lit(l: &Lit) -> Base {
         Lit::Float(_) => Base::Float,
         Lit::Str(_) => Base::Str,
         Lit::Bool(_) => Base::Bool,
-        Lit::NoneLit => Base::Any,
+        Lit::NoneLit => Base::None,
     }
 }
 
-/// The base type of an expression, only when certain — else `Any`.
-fn base_of_expr(e: &Expr) -> Base {
-    match &e.kind {
-        ExprKind::Lit(l) => base_of_lit(l),
-        ExprKind::FString(_) | ExprKind::SqlString(_) => Base::Str,
-        ExprKind::List(_) => Base::List,
-        ExprKind::Tuple(_) => Base::Tuple,
-        ExprKind::Dict(_) => Base::Dict,
-        ExprKind::Set(_) => Base::FiniteSet,
-        ExprKind::Call { func, .. } if matches!(&func.kind, ExprKind::Name(name) if matches!(name.as_str(), "QQ" | "Rational" | "rational")) => {
-            Base::Rational
-        }
-        ExprKind::Call { func, .. } if matches!(&func.kind, ExprKind::Name(name) if matches!(name.as_str(), "FiniteSet" | "set")) => {
-            Base::FiniteSet
-        }
-        _ => Base::Any,
-    }
-}
-
-fn check_decl(decl: &Decl, reg: &Registry, out: &mut Vec<Finding>) {
+fn check_decl(decl: &Decl, reg: &Registry, env: &mut TypeEnv, out: &mut Vec<Finding>) {
     match &decl.kind {
-        DeclKind::Def(f) => {
-            if f.simulate || f.from.is_some() || f.sig_only {
+        DeclKind::Def(function) => {
+            if function.simulate || function.from.is_some() || function.sig_only {
                 return;
             }
-            if let Err(e) = crate::decorator::inject_targets(f) {
-                out.push((f.span, e));
+            if let Err(error) = crate::decorator::inject_targets(function) {
+                out.push((function.span, error));
             }
-            let ret = reg.fns.get(&f.name).map(|s| &s.ret);
-            check_fn_body(f, &f.body, reg, ret, out);
+            let ret = reg.fns.get(&function.name).map(|signature| &signature.ret);
+            check_fn_body(function, &function.body, reg, ret, env, out);
         }
-        DeclKind::Circuit(c) => {
-            let ret = reg.fns.get(&c.callable.name).map(|s| &s.ret);
-            check_fn_body(&c.callable, &c.callable.body, reg, ret, out);
+        DeclKind::Circuit(circuit) => {
+            let ret = reg
+                .fns
+                .get(&circuit.callable.name)
+                .map(|signature| &signature.ret);
+            check_fn_body(
+                &circuit.callable,
+                &circuit.callable.body,
+                reg,
+                ret,
+                env,
+                out,
+            );
         }
-        DeclKind::Struct(s) => check_block(&s.items, reg, None, out),
-        DeclKind::Enum(e) => check_block(&e.items, reg, None, out),
-        DeclKind::Impl(i) => check_block(&i.items, reg, None, out),
-        DeclKind::Trait(t) => check_block(&t.body, reg, None, out),
-        DeclKind::Equation(equation) => check_equation_items(&equation.body, out),
-        DeclKind::Stmt(s) => check_stmt(s, reg, None, out),
+        DeclKind::Struct(structure) => {
+            check_block(&structure.items, reg, None, &mut env.clone(), out)
+        }
+        DeclKind::Enum(enumeration) => {
+            check_block(&enumeration.items, reg, None, &mut env.clone(), out)
+        }
+        DeclKind::Impl(implementation) => {
+            if let Err(error) = crate::service::validate_service_implementation(
+                implementation,
+                &reg.service_infos,
+                &reg.wire_catalog,
+            ) {
+                out.push((
+                    decl.span,
+                    format!("invalid service implementation: {error}"),
+                ));
+            }
+            check_block(&implementation.items, reg, None, &mut env.clone(), out)
+        }
+        DeclKind::Trait(trait_) => check_block(&trait_.body, reg, None, &mut env.clone(), out),
+        DeclKind::Suite(service) if service.kw == "service" => {
+            if let Err(error) = crate::service::build_service_info(service, &reg.wire_catalog) {
+                out.push((decl.span, format!("invalid service declaration: {error}")));
+            }
+        }
+        DeclKind::Equation(equation) => check_equation(equation, reg, out),
+        DeclKind::Stmt(statement) => check_stmt(statement, reg, None, env, out),
         _ => {}
     }
 }
 
-/// Walk a function body with native `math.` checking suppressed while the
-/// body (or its parameters) locally rebinds the name — a rebound `math` is a
-/// plain value there, so member checks would false-positive.
+/// Walk a function body in an isolated environment seeded from module globals
+/// and parameters. Native namespace checks are suppressed only when that
+/// namespace is rebound by this function.
 fn check_fn_body(
-    f: &FnDef,
+    function: &FnDef,
     body: &Block,
     reg: &Registry,
     ret: Option<&Base>,
+    parent_env: &TypeEnv,
     out: &mut Vec<Finding>,
 ) {
     let math_active = reg.native_math.get();
     let lean_active = reg.native_lean.get();
     let latex_active = reg.native_latex.get();
     let python_active = reg.native_python.get();
-    if math_active && fn_binds_name(f, "math") {
+    if math_active && fn_binds_name(function, "math") {
         reg.native_math.set(false);
     }
-    if lean_active && fn_binds_name(f, "lean") {
+    if lean_active && fn_binds_name(function, "lean") {
         reg.native_lean.set(false);
     }
-    if latex_active && fn_binds_name(f, "latex") {
+    if latex_active && fn_binds_name(function, "latex") {
         reg.native_latex.set(false);
     }
-    if python_active && fn_binds_name(f, "python") {
+    if python_active && fn_binds_name(function, "python") {
         reg.native_python.set(false);
     }
-    check_block(body, reg, ret, out);
+
+    let bounds = function
+        .type_params
+        .iter()
+        .map(|parameter| (parameter.name.clone(), parameter.bounds.clone()))
+        .collect::<BTreeMap<_, _>>();
+    let mut env = parent_env.clone();
+    env.allowed_effects = function.effects.as_ref().map(|effects| {
+        effects
+            .iter()
+            .map(|effect| canonical_effect(effect))
+            .collect()
+    });
+    for parameter in &function.params {
+        let ty = parameter
+            .ty
+            .as_ref()
+            .map(|ty| param_base(ty, &bounds, &reg.types, &reg.traits))
+            .unwrap_or(Base::Any);
+        env.set(parameter.name.clone(), ty);
+    }
+    check_block(body, reg, ret, &mut env, out);
     reg.native_math.set(math_active);
     reg.native_lean.set(lean_active);
     reg.native_latex.set(latex_active);
     reg.native_python.set(python_active);
 }
 
-fn check_block(block: &Block, reg: &Registry, ret: Option<&Base>, out: &mut Vec<Finding>) {
-    for stmt in block {
-        check_stmt(stmt, reg, ret, out);
+fn check_block(
+    block: &Block,
+    reg: &Registry,
+    ret: Option<&Base>,
+    env: &mut TypeEnv,
+    out: &mut Vec<Finding>,
+) {
+    for statement in block {
+        check_stmt(statement, reg, ret, env, out);
     }
 }
 
-fn check_stmt(stmt: &Stmt, reg: &Registry, ret: Option<&Base>, out: &mut Vec<Finding>) {
-    match &stmt.kind {
-        StmtKind::Expr(e) => check_expr(e, reg, out),
-        StmtKind::Assign { value, ty, .. } => {
-            check_expr(value, reg, out);
-            // A trait-object-typed binding (`x: Shape = ...`) must receive a
-            // conforming value (§3.9).
-            if let Some(t) = ty {
-                let slot = base_of(t, &reg.types, &reg.traits);
-                if matches!(slot, Base::Trait(_) | Base::TraitList(_)) {
-                    check_slot(value, &slot, reg, "the binding's type", out);
-                }
-            }
-        }
-        StmtKind::Return(Some(e)) => {
-            check_expr(e, reg, out);
-            if let Some(rt) = ret {
-                // Trait-object return: the value must conform (§3.9); otherwise
-                // the literal-base mismatch check.
-                if matches!(rt, Base::Trait(_) | Base::TraitList(_)) {
-                    check_slot(e, rt, reg, "the return type", out);
-                } else {
-                    let b = base_of_expr(e);
-                    if b.conflicts(rt) {
+fn check_stmt(
+    statement: &Stmt,
+    reg: &Registry,
+    ret: Option<&Base>,
+    env: &mut TypeEnv,
+    out: &mut Vec<Finding>,
+) {
+    match &statement.kind {
+        StmtKind::Expr(expression) => check_expr(expression, reg, env, out),
+        StmtKind::Assign {
+            target, ty, value, ..
+        } => {
+            check_expr(value, reg, env, out);
+            let actual = infer_expr(value, reg, env);
+            let binding = match ty {
+                Some(annotation) => {
+                    let expected = base_of(annotation, &reg.types, &reg.traits);
+                    if has_trait_constraints(&expected) {
+                        check_slot(value, &expected, reg, "the binding's type", out);
+                    } else if actual.conflicts_with(&expected) {
                         out.push((
-                            e.span,
+                            value.span,
                             format!(
-                                "returns `{}` but the function's return type is `{}`",
-                                show(&b),
-                                show(rt)
+                                "binding expects `{}`, got `{}`",
+                                show(&expected),
+                                show(&actual)
                             ),
                         ));
                     }
+                    expected
+                }
+                None => actual,
+            };
+            bind_assign_target(target, binding, reg, env);
+        }
+        StmtKind::Return(value) => {
+            let actual = match value {
+                Some(expression) => {
+                    check_expr(expression, reg, env, out);
+                    infer_expr(expression, reg, env)
+                }
+                None => Base::None,
+            };
+            if let Some(expected) = ret {
+                if let Some(expression) = value {
+                    if has_trait_constraints(expected) {
+                        check_slot(expression, expected, reg, "the return type", out);
+                    } else if actual.conflicts_with(expected) {
+                        out.push((
+                            expression.span,
+                            format!(
+                                "returns `{}` but the function's return type is `{}`",
+                                show(&actual),
+                                show(expected)
+                            ),
+                        ));
+                    }
+                } else if actual.conflicts_with(expected) {
+                    out.push((
+                        statement.span,
+                        format!(
+                            "returns `None` but the function's return type is `{}`",
+                            show(expected)
+                        ),
+                    ));
                 }
             }
         }
-        StmtKind::Return(None) => {}
-        StmtKind::Yield(e) => check_expr(e, reg, out),
+        StmtKind::Yield(expression) => check_expr(expression, reg, env, out),
         StmtKind::If { arms, else_ } => {
-            for (c, b) in arms {
-                check_expr(c, reg, out);
-                check_block(b, reg, ret, out);
+            let mut branches = Vec::new();
+            for (condition, body) in arms {
+                check_expr(condition, reg, env, out);
+                let mut branch = env.clone();
+                check_block(body, reg, ret, &mut branch, out);
+                branches.push(branch);
             }
-            if let Some(b) = else_ {
-                check_block(b, reg, ret, out);
+            if let Some(body) = else_ {
+                let mut branch = env.clone();
+                check_block(body, reg, ret, &mut branch, out);
+                branches.push(branch);
+            } else {
+                branches.push(env.clone());
             }
+            merge_branch_envs(env, &branches);
         }
         StmtKind::While { cond, body } => {
-            check_expr(cond, reg, out);
-            check_block(body, reg, ret, out);
+            check_expr(cond, reg, env, out);
+            let mut branch = env.clone();
+            check_block(body, reg, ret, &mut branch, out);
+            merge_loop_env(env, &branch);
         }
         StmtKind::LoopUntil {
             cond,
             max_iters,
             body,
         } => {
-            check_expr(cond, reg, out);
-            if let Some(m) = max_iters {
-                check_expr(m, reg, out);
+            let mut branch = env.clone();
+            check_block(body, reg, ret, &mut branch, out);
+            check_expr(cond, reg, &branch, out);
+            if let Some(max_iters) = max_iters {
+                check_expr(max_iters, reg, env, out);
+                let actual = infer_expr(max_iters, reg, env);
+                if actual.conflicts_with(&Base::Int) {
+                    out.push((
+                        max_iters.span,
+                        format!("`max_iters` expects `int`, got `{}`", show(&actual)),
+                    ));
+                }
             }
-            check_block(body, reg, ret, out);
+            *env = branch;
         }
-        StmtKind::For { iter, body, .. } => {
-            check_expr(iter, reg, out);
-            check_block(body, reg, ret, out);
+        StmtKind::For {
+            pattern,
+            iter,
+            body,
+        } => {
+            check_expr(iter, reg, env, out);
+            let mut branch = env.clone();
+            bind_pattern(
+                pattern,
+                iterable_item(infer_expr(iter, reg, env)),
+                reg,
+                &mut branch,
+            );
+            check_block(body, reg, ret, &mut branch, out);
+            merge_loop_env(env, &branch);
         }
         StmtKind::Match { scrutinee, arms } => {
-            check_expr(scrutinee, reg, out);
+            check_expr(scrutinee, reg, env, out);
+            let scrutinee_type = infer_expr(scrutinee, reg, env);
+            let mut branches = Vec::new();
             for arm in arms {
-                check_block(&arm.body, reg, ret, out);
+                let mut branch = env.clone();
+                bind_pattern(&arm.pattern, scrutinee_type.clone(), reg, &mut branch);
+                if let Some(guard) = &arm.guard {
+                    check_expr(guard, reg, &branch, out);
+                }
+                check_block(&arm.body, reg, ret, &mut branch, out);
+                branches.push(branch);
+            }
+            check_match_exhaustiveness(statement.span, &scrutinee_type, arms, reg, out);
+            if !branches.is_empty() {
+                merge_branch_envs(env, &branches);
             }
         }
-        StmtKind::With { body, .. } => check_block(body, reg, ret, out),
-        StmtKind::Expect { body, excepts, .. } => {
-            check_block(body, reg, ret, out);
+        StmtKind::With { head, body } => {
+            let mut branch = env.clone();
+            match head {
+                WithHead::Policy(value) => check_expr(value, reg, env, out),
+                WithHead::Bind { name, value } => {
+                    check_expr(value, reg, env, out);
+                    branch.set(name.join("."), infer_expr(value, reg, env));
+                }
+                WithHead::Expr { value, as_ } => {
+                    check_expr(value, reg, env, out);
+                    if let ExprKind::Name(container_name) = &value.kind {
+                        if let Some(local_services) =
+                            reg.container_local_services.get(container_name)
+                        {
+                            branch.local_services = local_services.clone();
+                        }
+                    }
+                    if let Some(name) = as_ {
+                        branch.set(name.clone(), infer_expr(value, reg, env));
+                    }
+                }
+            }
+            check_block(body, reg, ret, &mut branch, out);
+        }
+        StmtKind::Expect {
+            head,
+            body,
+            excepts,
+        } => {
+            let mut branches = Vec::new();
+            let mut success = env.clone();
+            match head {
+                ExpectHead::Bind { name, value } => {
+                    check_expr(value, reg, env, out);
+                    success.set(name.clone(), infer_expr(value, reg, env));
+                }
+                ExpectHead::Expr(value) => check_expr(value, reg, env, out),
+            }
+            check_block(body, reg, ret, &mut success, out);
+            branches.push(success);
             for arm in excepts {
-                check_block(&arm.body, reg, ret, out);
+                let mut branch = env.clone();
+                if let Some(name) = &arm.as_ {
+                    branch.set(name.clone(), Base::Named(arm.error.join(".")));
+                }
+                check_block(&arm.body, reg, ret, &mut branch, out);
+                branches.push(branch);
+            }
+            merge_branch_envs(env, &branches);
+        }
+        StmtKind::Emit { args, .. } => {
+            for argument in &args.args {
+                check_expr(argument, reg, env, out);
+            }
+            for (_, argument) in &args.kwargs {
+                check_expr(argument, reg, env, out);
             }
         }
-        StmtKind::Require(e)
-        | StmtKind::Ensure(e)
-        | StmtKind::Invariant(e)
-        | StmtKind::Check(e) => check_expr(e, reg, out),
-        StmtKind::Def(f) => {
-            if !(f.simulate || f.from.is_some() || f.sig_only) {
-                check_fn_body(f, &f.body, reg, None, out);
+        StmtKind::Require(expression)
+        | StmtKind::Ensure(expression)
+        | StmtKind::Invariant(expression)
+        | StmtKind::Check(expression) => check_expr(expression, reg, env, out),
+        StmtKind::Breakpoint {
+            when: Some(expression),
+        } => check_expr(expression, reg, env, out),
+        StmtKind::Def(function) => {
+            if !(function.simulate || function.from.is_some() || function.sig_only) {
+                check_fn_body(function, &function.body, reg, None, env, out);
             }
         }
         StmtKind::EquationBlock(items) => check_equation_items(items, out),
+        StmtKind::Directive {
+            args, kwargs, body, ..
+        } => {
+            for argument in args {
+                check_expr(argument, reg, env, out);
+            }
+            for (_, argument) in kwargs {
+                check_expr(argument, reg, env, out);
+            }
+            if let Some(body) = body {
+                check_block(body, reg, ret, &mut env.clone(), out);
+            }
+        }
         _ => {}
+    }
+}
+
+fn bind_assign_target(target: &AssignTarget, ty: Base, reg: &Registry, env: &mut TypeEnv) {
+    match target {
+        AssignTarget::Name(name) => env.set(name.clone(), ty),
+        AssignTarget::Tuple(patterns) => {
+            let members = match ty {
+                Base::TupleOf(members) if members.len() == patterns.len() => members,
+                other => vec![iterable_item(other); patterns.len()],
+            };
+            for (pattern, member) in patterns.iter().zip(members) {
+                bind_pattern(pattern, member, reg, env);
+            }
+        }
+        AssignTarget::Expr(_) => {}
+    }
+}
+
+fn bind_pattern(pattern: &Pattern, ty: Base, reg: &Registry, env: &mut TypeEnv) {
+    match &pattern.kind {
+        PatternKind::Bind(name) => env.set(name.clone(), ty),
+        PatternKind::Tuple(patterns) => {
+            let members = match ty {
+                Base::TupleOf(members) if members.len() == patterns.len() => members,
+                other => vec![iterable_item(other); patterns.len()],
+            };
+            for (pattern, member) in patterns.iter().zip(members) {
+                bind_pattern(pattern, member, reg, env);
+            }
+        }
+        PatternKind::Ctor { path, args, fields } => {
+            let variant = path.last().map(String::as_str).unwrap_or_default();
+            let payloads = match (&ty, variant) {
+                (Base::Option(item), "Some") => {
+                    vec![("value".into(), (**item).clone(), false, ParamKind::Normal)]
+                }
+                (Base::Result(ok, _), "Ok") => {
+                    vec![("value".into(), (**ok).clone(), false, ParamKind::Normal)]
+                }
+                (Base::Result(_, error), "Err") => {
+                    vec![("error".into(), (**error).clone(), false, ParamKind::Normal)]
+                }
+                (Base::Named(type_name), _) => reg
+                    .enum_payloads
+                    .get(&(type_name.clone(), variant.to_string()))
+                    .cloned()
+                    .unwrap_or_default(),
+                _ => Vec::new(),
+            };
+            for (index, argument) in args.iter().enumerate() {
+                bind_pattern(
+                    argument,
+                    payloads
+                        .get(index)
+                        .map(|(_, ty, _, _)| ty.clone())
+                        .unwrap_or(Base::Any),
+                    reg,
+                    env,
+                );
+            }
+
+            let structure = match &ty {
+                Base::Named(type_name) if reg.structs.contains_key(type_name) => {
+                    Some(type_name.as_str())
+                }
+                _ => path
+                    .last()
+                    .map(String::as_str)
+                    .filter(|type_name| reg.structs.contains_key(*type_name)),
+            };
+            for (name, field) in fields {
+                let field_type = payloads
+                    .iter()
+                    .find(|(parameter, _, _, _)| parameter == name)
+                    .map(|(_, ty, _, _)| ty.clone())
+                    .or_else(|| {
+                        structure
+                            .and_then(|type_name| reg.structs.get(type_name))
+                            .and_then(|declared| declared.iter().find(|item| item.name == *name))
+                            .map(|item| item.ty.clone())
+                    })
+                    .unwrap_or(Base::Any);
+                bind_pattern(field, field_type, reg, env);
+            }
+        }
+        PatternKind::Or(patterns) => {
+            let mut branches = Vec::new();
+            for pattern in patterns {
+                let mut branch = env.clone();
+                bind_pattern(pattern, ty.clone(), reg, &mut branch);
+                branches.push(branch);
+            }
+            if !branches.is_empty() {
+                merge_branch_envs(env, &branches);
+            }
+        }
+        PatternKind::Wildcard | PatternKind::Literal(_) | PatternKind::Regex(_) => {}
+    }
+}
+
+fn iterable_item(ty: Base) -> Base {
+    match ty {
+        Base::ListOf(item) | Base::SetOf(item) | Base::Option(item) => *item,
+        Base::DictOf(key, _) => *key,
+        Base::TupleOf(items) => Base::union(items),
+        Base::Tensor { element, rank } => Base::Tensor {
+            element,
+            rank: rank.map(|rank| rank.saturating_sub(1)),
+        },
+        Base::Str => Base::Str,
+        _ => Base::Any,
+    }
+}
+
+fn merge_branch_envs(env: &mut TypeEnv, branches: &[TypeEnv]) {
+    let Some(first) = branches.first() else {
+        return;
+    };
+    let mut merged = first.locals.clone();
+    merged.retain(|name, ty| {
+        for branch in &branches[1..] {
+            let Some(other) = branch.locals.get(name) else {
+                return false;
+            };
+            *ty = Base::join(ty.clone(), other.clone());
+        }
+        true
+    });
+    env.locals = merged;
+}
+
+fn merge_loop_env(env: &mut TypeEnv, body: &TypeEnv) {
+    for (name, original) in &mut env.locals {
+        if let Some(updated) = body.locals.get(name) {
+            *original = Base::join(original.clone(), updated.clone());
+        }
+    }
+}
+
+fn check_match_exhaustiveness(
+    span: sema_core::span::Span,
+    scrutinee: &Base,
+    arms: &[MatchArm],
+    reg: &Registry,
+    out: &mut Vec<Finding>,
+) {
+    let mut covered = std::collections::BTreeSet::new();
+    let mut catch_all = false;
+    for arm in arms.iter().filter(|arm| arm.guard.is_none()) {
+        record_pattern_coverage(&arm.pattern, &mut covered, &mut catch_all);
+    }
+    if catch_all {
+        return;
+    }
+    let expected = match scrutinee {
+        Base::Option(_) => ["None".to_string(), "Some".to_string()]
+            .into_iter()
+            .collect(),
+        Base::Result(_, _) => ["Err".to_string(), "Ok".to_string()].into_iter().collect(),
+        Base::Bool => ["false".to_string(), "true".to_string()]
+            .into_iter()
+            .collect(),
+        Base::Named(name) => match reg.enums.get(name) {
+            Some(variants) => variants.clone(),
+            None => return,
+        },
+        _ => return,
+    };
+    let missing = expected.difference(&covered).cloned().collect::<Vec<_>>();
+    if !missing.is_empty() {
+        out.push((
+            span,
+            format!(
+                "non-exhaustive match for `{}`; missing {}",
+                show(scrutinee),
+                missing
+                    .iter()
+                    .map(|variant| format!("`{variant}`"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        ));
+    }
+}
+
+fn record_pattern_coverage(
+    pattern: &Pattern,
+    covered: &mut std::collections::BTreeSet<String>,
+    catch_all: &mut bool,
+) {
+    match &pattern.kind {
+        PatternKind::Wildcard | PatternKind::Bind(_) => *catch_all = true,
+        PatternKind::Literal(Lit::NoneLit) => {
+            covered.insert("None".into());
+        }
+        PatternKind::Literal(Lit::Bool(value)) => {
+            covered.insert(value.to_string());
+        }
+        PatternKind::Ctor { path, .. } => {
+            if let Some(variant) = path.last() {
+                covered.insert(variant.clone());
+            }
+        }
+        PatternKind::Or(patterns) => {
+            for pattern in patterns {
+                record_pattern_coverage(pattern, covered, catch_all);
+            }
+        }
+        PatternKind::Literal(_) | PatternKind::Regex(_) | PatternKind::Tuple(_) => {}
+    }
+}
+
+fn infer_expr(expression: &Expr, reg: &Registry, env: &TypeEnv) -> Base {
+    match &expression.kind {
+        ExprKind::Lit(literal) => base_of_lit(literal),
+        ExprKind::Name(name) => {
+            let local = env.get(name);
+            if local != Base::Any {
+                return local;
+            }
+            if let Some(signature) = reg.fns.get(name) {
+                return Base::Function {
+                    params: signature
+                        .params
+                        .iter()
+                        .filter(|(_, _, _, kind)| *kind == ParamKind::Normal)
+                        .map(|(_, ty, _, _)| ty.clone())
+                        .collect(),
+                    ret: Box::new(signature.ret.clone()),
+                    effects: signature.effects.clone().unwrap_or_default(),
+                };
+            }
+            if reg.types.contains(name) {
+                Base::Named(name.clone())
+            } else {
+                Base::Any
+            }
+        }
+        ExprKind::FString(_) | ExprKind::SqlString(_) => Base::Str,
+        ExprKind::List(items) => infer_collection(items, reg, env, Base::List, Base::ListOf),
+        ExprKind::Set(items) => infer_collection(items, reg, env, Base::FiniteSet, Base::SetOf),
+        ExprKind::Tuple(items) => Base::TupleOf(
+            items
+                .iter()
+                .map(|item| infer_expr(item, reg, env))
+                .collect(),
+        ),
+        ExprKind::Dict(entries) => {
+            let Some((first_key, first_value)) = entries.first() else {
+                return Base::Dict;
+            };
+            let mut key = infer_expr(first_key, reg, env);
+            let mut value = infer_expr(first_value, reg, env);
+            for (next_key, next_value) in &entries[1..] {
+                key = Base::join(key, infer_expr(next_key, reg, env));
+                value = Base::join(value, infer_expr(next_value, reg, env));
+            }
+            Base::DictOf(Box::new(key), Box::new(value))
+        }
+        ExprKind::Attr { obj, name } => {
+            if let ExprKind::Name(namespace) = &obj.kind {
+                if namespace == "math" && reg.native_math.get() {
+                    if let Some(signature) = crate::native_registry::math_member(name) {
+                        return native_return_type(signature.returns, &[], reg, env);
+                    }
+                }
+                if let Some(variants) = reg.enums.get(namespace) {
+                    if variants.contains(name) {
+                        return Base::Named(namespace.clone());
+                    }
+                }
+            }
+            if let Base::Signal(payload) = infer_expr(obj, reg, env) {
+                if name == "wait" {
+                    return Base::Function {
+                        params: Vec::new(),
+                        ret: payload,
+                        effects: BTreeSet::new(),
+                    };
+                }
+            }
+            if let Base::Named(type_name) = infer_expr(obj, reg, env) {
+                if let Some(field) = reg
+                    .structs
+                    .get(&type_name)
+                    .and_then(|fields| fields.iter().find(|field| field.name == *name))
+                {
+                    return field.ty.clone();
+                }
+            }
+            Base::Any
+        }
+        ExprKind::Index { obj, index } => {
+            let object = infer_expr(obj, reg, env);
+            match object {
+                Base::ListOf(item) | Base::SetOf(item) => *item,
+                Base::DictOf(_, value) => *value,
+                Base::TupleOf(items) => match &index.kind {
+                    ExprKind::Lit(Lit::Int(index)) if *index >= 0 => {
+                        items.get(*index as usize).cloned().unwrap_or(Base::Any)
+                    }
+                    _ => Base::union(items),
+                },
+                Base::Tensor { element, rank } => Base::Tensor {
+                    element,
+                    rank: rank.map(|rank| rank.saturating_sub(1)),
+                },
+                Base::Str => Base::Str,
+                _ => Base::Any,
+            }
+        }
+        ExprKind::Slice { obj, .. } => infer_expr(obj, reg, env),
+        ExprKind::Call { func, args } => infer_call(func, args, reg, env),
+        ExprKind::Unary { op, expr } => match op {
+            UnaryOp::Not | UnaryOp::TruthNot | UnaryOp::SemNot => Base::Bool,
+            UnaryOp::Neg | UnaryOp::BitNot => infer_expr(expr, reg, env),
+        },
+        ExprKind::Binary { op, left, right } => {
+            binary_type(*op, infer_expr(left, reg, env), infer_expr(right, reg, env))
+        }
+        ExprKind::Sim { .. } | ExprKind::Is { .. } | ExprKind::Semantics(_) => Base::Bool,
+        ExprKind::Tap { value, .. } => infer_expr(value, reg, env),
+        ExprKind::Try(inner) => match infer_expr(inner, reg, env) {
+            Base::Option(value) | Base::Result(value, _) => *value,
+            _ => Base::Any,
+        },
+        ExprKind::Cond { then, else_, .. } => {
+            Base::join(infer_expr(then, reg, env), infer_expr(else_, reg, env))
+        }
+        ExprKind::Lambda { params, body } => {
+            let mut child = env.clone();
+            let params = params
+                .iter()
+                .map(|param| {
+                    let ty = param
+                        .ty
+                        .as_ref()
+                        .map(|ty| base_of(ty, &reg.types, &reg.traits))
+                        .unwrap_or(Base::Any);
+                    child.set(param.name.clone(), ty.clone());
+                    ty
+                })
+                .collect();
+            Base::Function {
+                params,
+                ret: Box::new(infer_expr(body, reg, &child)),
+                effects: Default::default(),
+            }
+        }
+        ExprKind::Parallel {
+            stream,
+            iterable,
+            op,
+            init,
+            lambda,
+            ..
+        } => {
+            let input = infer_expr(iterable, reg, env);
+            let output = match infer_expr(lambda, reg, env) {
+                Base::Function { ret, .. } => *ret,
+                _ => Base::Any,
+            };
+            if *stream {
+                return Base::Named("Stream".into());
+            }
+            match op.as_str() {
+                "map" => Base::ListOf(Box::new(output)),
+                "filter" => input,
+                "find" => Base::Option(Box::new(iterable_item(input))),
+                "any" | "all" => Base::Bool,
+                "reduce" => init
+                    .as_deref()
+                    .map(|value| infer_expr(value, reg, env))
+                    .unwrap_or(output),
+                _ => Base::Any,
+            }
+        }
+        ExprKind::ParallelComprehension(inner) => infer_expr(inner, reg, env),
+        ExprKind::Comprehension {
+            kind,
+            key,
+            value,
+            pattern,
+            iter,
+            ..
+        } => {
+            let mut child = env.clone();
+            bind_pattern(
+                pattern,
+                iterable_item(infer_expr(iter, reg, env)),
+                reg,
+                &mut child,
+            );
+            match kind {
+                ComprehensionKind::List => Base::ListOf(Box::new(infer_expr(key, reg, &child))),
+                ComprehensionKind::Set => Base::SetOf(Box::new(infer_expr(key, reg, &child))),
+                ComprehensionKind::Dict => Base::DictOf(
+                    Box::new(infer_expr(key, reg, &child)),
+                    Box::new(
+                        value
+                            .as_deref()
+                            .map(|value| infer_expr(value, reg, &child))
+                            .unwrap_or(Base::Any),
+                    ),
+                ),
+            }
+        }
+        ExprKind::Spawn(inner) => {
+            Base::Named(format!("Task[{}]", infer_expr(inner, reg, env).display()))
+        }
+        ExprKind::Validate { value, .. } | ExprKind::Spread(value) => infer_expr(value, reg, env),
+        ExprKind::Inject { ty, .. } => base_of(ty, &reg.types, &reg.traits),
+        ExprKind::SemIndex { .. } => Base::Any,
+    }
+}
+
+fn infer_collection(
+    items: &[Expr],
+    reg: &Registry,
+    env: &TypeEnv,
+    empty: Base,
+    wrap: fn(Box<Base>) -> Base,
+) -> Base {
+    let Some(first) = items.first() else {
+        return empty;
+    };
+    let mut item_type = infer_expr(first, reg, env);
+    for item in &items[1..] {
+        item_type = Base::join(item_type, infer_expr(item, reg, env));
+    }
+    wrap(Box::new(item_type))
+}
+
+fn infer_call(func: &Expr, args: &CallArgs, reg: &Registry, env: &TypeEnv) -> Base {
+    if let ExprKind::Name(name) = &func.kind {
+        match name.as_str() {
+            "Some" => {
+                return Base::Option(Box::new(
+                    args.args
+                        .first()
+                        .map(|argument| infer_expr(argument, reg, env))
+                        .unwrap_or(Base::Any),
+                ))
+            }
+            "Ok" => {
+                return Base::Result(
+                    Box::new(
+                        args.args
+                            .first()
+                            .map(|argument| infer_expr(argument, reg, env))
+                            .unwrap_or(Base::Any),
+                    ),
+                    Box::new(Base::Any),
+                )
+            }
+            "Err" => {
+                return Base::Result(
+                    Box::new(Base::Any),
+                    Box::new(
+                        args.args
+                            .first()
+                            .map(|argument| infer_expr(argument, reg, env))
+                            .unwrap_or(Base::Any),
+                    ),
+                )
+            }
+            "signal" => return Base::Signal(Box::new(Base::Any)),
+            "QQ" | "Rational" | "rational" => return Base::Rational,
+            "FiniteSet" | "set" => {
+                return Base::SetOf(Box::new(
+                    args.args
+                        .first()
+                        .map(|argument| infer_expr(argument, reg, env))
+                        .unwrap_or(Base::Any),
+                ))
+            }
+            _ => {}
+        }
+        if reg.types.contains(name) {
+            return Base::Named(name.clone());
+        }
+        if let Some(signature) = reg.fns.get(name) {
+            return infer_function_return(signature, args, reg, env);
+        }
+        if let Some(signature) = crate::native_registry::builtin_member(name) {
+            return native_return_type(signature.returns, &args.args, reg, env);
+        }
+    }
+    if let ExprKind::Attr { obj, name } = &func.kind {
+        if let ExprKind::Name(namespace) = &obj.kind {
+            if namespace == "math" && reg.native_math.get() {
+                if let Some(signature) = crate::native_registry::math_member(name) {
+                    return native_return_type(signature.returns, &args.args, reg, env);
+                }
+            }
+            if let Some(signature) = reg
+                .services
+                .get(namespace)
+                .and_then(|methods| methods.get(name))
+            {
+                return infer_function_return(signature, args, reg, env);
+            }
+            if let Some(variants) = reg.enums.get(namespace) {
+                if variants.contains(name) {
+                    return Base::Named(namespace.clone());
+                }
+            }
+        }
+    }
+    match infer_expr(func, reg, env) {
+        Base::Function { ret, .. } => *ret,
+        _ => Base::Any,
+    }
+}
+
+fn infer_function_return(
+    signature: &FnSig,
+    args: &CallArgs,
+    reg: &Registry,
+    env: &TypeEnv,
+) -> Base {
+    let normal = signature
+        .params
+        .iter()
+        .filter(|(_, _, _, kind)| *kind == ParamKind::Normal)
+        .collect::<Vec<_>>();
+    let mut substitutions = BTreeMap::new();
+    for (argument, (_, expected, _, _)) in args.args.iter().zip(&normal) {
+        let actual = infer_expr(argument, reg, env);
+        let _ = bind_type_variables(expected, &actual, &mut substitutions);
+    }
+    for (keyword, argument) in &args.kwargs {
+        if let Some((_, expected, _, _)) = normal
+            .iter()
+            .find(|(parameter, _, _, _)| parameter == keyword)
+        {
+            let actual = infer_expr(argument, reg, env);
+            let _ = bind_type_variables(expected, &actual, &mut substitutions);
+        }
+    }
+    instantiate_type(&signature.ret, &substitutions)
+}
+
+fn native_return_type(
+    returns: crate::native_registry::ReturnKind,
+    args: &[Expr],
+    reg: &Registry,
+    env: &TypeEnv,
+) -> Base {
+    let input = args
+        .first()
+        .map(|argument| infer_expr(argument, reg, env))
+        .unwrap_or(Base::Any);
+    native_return_from_input(returns, input)
+}
+
+fn native_return_from_input(returns: crate::native_registry::ReturnKind, input: Base) -> Base {
+    use crate::native_registry::ReturnKind;
+    let tensor = |rank| Base::Tensor {
+        element: Box::new(Base::Float),
+        rank,
+    };
+    let complex_tensor = |rank| Base::Tensor {
+        element: Box::new(Base::Any),
+        rank,
+    };
+    let matrix = || tensor(Some(2));
+    let vector = || tensor(Some(1));
+    match returns {
+        ReturnKind::Any | ReturnKind::Rounded | ReturnKind::Proof | ReturnKind::LeanCheck => {
+            Base::Any
+        }
+        ReturnKind::Bool | ReturnKind::Truth => Base::Bool,
+        ReturnKind::Float => Base::Float,
+        ReturnKind::ExactInt => Base::Int,
+        ReturnKind::Rational => Base::Rational,
+        ReturnKind::MatchInput => input,
+        ReturnKind::IntOrTensor => match input {
+            Base::Tensor { rank, .. } => tensor(rank),
+            _ => Base::Int,
+        },
+        ReturnKind::Number => match input {
+            Base::Int | Base::Rational | Base::Float => input,
+            _ => Base::Float,
+        },
+        ReturnKind::NumberOrTensor => match input {
+            Base::Tensor { .. } | Base::Int | Base::Rational | Base::Float => input,
+            _ => Base::Float,
+        },
+        ReturnKind::Tensor => tensor(collection_rank(&input)),
+        ReturnKind::Vector => vector(),
+        ReturnKind::ComplexAwareVector => complex_tensor(Some(1)),
+        ReturnKind::Matrix => matrix(),
+        ReturnKind::ComplexAwareMatrix => complex_tensor(Some(2)),
+        ReturnKind::ComplexAwareScalar => Base::union([Base::Float, Base::Named("complex".into())]),
+        ReturnKind::SparseMatrixRecord => Base::Named("SparseMatrix".into()),
+        ReturnKind::VectorOrMatrix => tensor(None),
+        ReturnKind::SparseProduct => {
+            Base::union([Base::Named("SparseMatrix".into()), vector(), matrix()])
+        }
+        ReturnKind::SparseLu => Base::TupleOf(vec![
+            Base::Named("SparseMatrix".into()),
+            Base::Named("SparseMatrix".into()),
+            Base::ListOf(Box::new(Base::Int)),
+        ]),
+        ReturnKind::SparseEigen => Base::TupleOf(vec![
+            Base::Float,
+            vector(),
+            Base::Float,
+            Base::Int,
+            Base::Bool,
+        ]),
+        ReturnKind::ScalarOrVector => Base::union([Base::Float, vector()]),
+        ReturnKind::BoolOrTensor => match input {
+            Base::Tensor { rank, .. } => Base::Tensor {
+                element: Box::new(Base::Bool),
+                rank,
+            },
+            _ => Base::Bool,
+        },
+        ReturnKind::Text => Base::Str,
+        ReturnKind::IntList => Base::ListOf(Box::new(Base::Int)),
+        ReturnKind::FloatList => Base::ListOf(Box::new(Base::Float)),
+        ReturnKind::NumberList | ReturnKind::Factorization => Base::ListOf(Box::new(Base::Any)),
+        ReturnKind::MatrixPair => Base::TupleOf(vec![matrix(), matrix()]),
+        ReturnKind::ComplexAwareMatrixPair => {
+            Base::TupleOf(vec![complex_tensor(Some(2)), complex_tensor(Some(2))])
+        }
+        ReturnKind::SymmetricEigenPair => Base::TupleOf(vec![vector(), matrix()]),
+        ReturnKind::NumberPair => Base::TupleOf(vec![Base::Any, Base::Any]),
+        ReturnKind::ExactIntPair => Base::TupleOf(vec![Base::Int, Base::Int]),
+        ReturnKind::SvdTriple => Base::TupleOf(vec![matrix(), vector(), matrix()]),
+        ReturnKind::LeastSquares => Base::TupleOf(vec![vector(), Base::Float, Base::Int, vector()]),
+        ReturnKind::SymbolicConditional | ReturnKind::OdeSolution | ReturnKind::LinearProgram => {
+            Base::Named(returns.display().into())
+        }
+        ReturnKind::Domain(name) => Base::Named(name.into()),
+        ReturnKind::FiniteSet => Base::FiniteSet,
+    }
+}
+
+fn collection_rank(ty: &Base) -> Option<usize> {
+    match ty {
+        Base::Tensor { rank, .. } => *rank,
+        Base::ListOf(item) => collection_rank(item).unwrap_or(0).checked_add(1),
+        Base::TupleOf(items) if !items.is_empty() => {
+            let rank = collection_rank(&items[0]).unwrap_or(0);
+            items
+                .iter()
+                .all(|item| collection_rank(item).unwrap_or(0) == rank)
+                .then(|| rank.saturating_add(1))
+        }
+        _ => None,
+    }
+}
+
+fn binary_type(op: BinOp, left: Base, right: Base) -> Base {
+    match op {
+        BinOp::Eq
+        | BinOp::NotEq
+        | BinOp::Lt
+        | BinOp::LtEq
+        | BinOp::Gt
+        | BinOp::GtEq
+        | BinOp::In
+        | BinOp::NotIn
+        | BinOp::Subset
+        | BinOp::ProperSubset
+        | BinOp::Superset
+        | BinOp::Or
+        | BinOp::And
+        | BinOp::TruthOr
+        | BinOp::TruthAnd
+        | BinOp::TruthXor
+        | BinOp::Implies
+        | BinOp::Iff
+        | BinOp::Xor
+        | BinOp::SemLt
+        | BinOp::SemGt
+        | BinOp::SemLe
+        | BinOp::SemGe
+        | BinOp::SemNe
+        | BinOp::SemIn
+        | BinOp::SemAnd
+        | BinOp::SemOr
+        | BinOp::SemXor => Base::Bool,
+        BinOp::SetUnion
+        | BinOp::SetIntersection
+        | BinOp::SetDifference
+        | BinOp::SymmetricDifference
+        | BinOp::SemAdd
+        | BinOp::SemSub => Base::join(left, right),
+        BinOp::BitOr | BinOp::BitXor | BinOp::BitAnd | BinOp::Shl | BinOp::Shr => Base::Int,
+        BinOp::Div => match (&left, &right) {
+            (Base::Tensor { .. }, _) | (_, Base::Tensor { .. }) => Base::join(left, right),
+            _ => Base::Float,
+        },
+        BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::FloorDiv | BinOp::Mod | BinOp::Pow => {
+            Base::join(left, right)
+        }
+    }
+}
+
+fn check_equation(equation: &EquationDef, reg: &Registry, out: &mut Vec<Finding>) {
+    let mut env = TypeEnv::default();
+    for parameter in &equation.params {
+        let ty = parameter
+            .ty
+            .as_ref()
+            .map(|ty| base_of(ty, &reg.types, &reg.traits))
+            .unwrap_or(Base::Any);
+        env.set(parameter.name.clone(), ty);
+    }
+    let mut result = (Base::Bool, equation.span);
+    for item in &equation.body {
+        let expression = match &item.kind {
+            EqItemKind::Define { expr, .. } | EqItemKind::Return(expr) | EqItemKind::Expr(expr) => {
+                expr
+            }
+        };
+        check_equation_expr(expression, out);
+        match &item.kind {
+            EqItemKind::Define { name, params, expr } => {
+                let (binding, item_result) = if let Some(params) = params {
+                    let mut child = env.clone();
+                    let param_types = params
+                        .iter()
+                        .map(|parameter| {
+                            let ty = parameter
+                                .ty
+                                .as_ref()
+                                .map(|ty| base_of(ty, &reg.types, &reg.traits))
+                                .unwrap_or(Base::Any);
+                            child.set(parameter.name.clone(), ty.clone());
+                            ty
+                        })
+                        .collect();
+                    (
+                        Base::Function {
+                            params: param_types,
+                            ret: Box::new(infer_equation_expr(expr, &child)),
+                            effects: Default::default(),
+                        },
+                        Base::Bool,
+                    )
+                } else {
+                    let value = infer_equation_expr(expr, &env);
+                    (value.clone(), value)
+                };
+                env.set(name.clone(), binding);
+                result = (item_result, expression.span);
+            }
+            EqItemKind::Return(expression) => {
+                result = (infer_equation_expr(expression, &env), expression.span);
+                break;
+            }
+            EqItemKind::Expr(expression) => {
+                result = (infer_equation_expr(expression, &env), expression.span);
+            }
+        }
+    }
+    if let Some(expected) = equation
+        .ret
+        .as_ref()
+        .map(|ty| base_of(ty, &reg.types, &reg.traits))
+    {
+        if result.0.conflicts_with(&expected) {
+            out.push((
+                result.1,
+                format!(
+                    "returns `{}` but equation `{}` declares `{}`",
+                    show(&result.0),
+                    equation.name,
+                    show(&expected)
+                ),
+            ));
+        }
+    }
+}
+
+fn infer_equation_expr(expression: &MathExpr, env: &TypeEnv) -> Base {
+    match &expression.kind {
+        MathKind::Int(_) | MathKind::BigInt(_) => Base::Int,
+        MathKind::Decimal(_) => Base::Rational,
+        MathKind::Bool(_) => Base::Bool,
+        MathKind::Str(_) => Base::Str,
+        MathKind::Infinity => Base::Float,
+        MathKind::Name(name) => env.get(name),
+        MathKind::Attr { .. } => Base::Any,
+        MathKind::Index { obj, index } => match infer_equation_expr(obj, env) {
+            Base::ListOf(item) | Base::SetOf(item) => *item,
+            Base::TupleOf(items) => match &index.kind {
+                MathKind::Int(index) => usize::try_from(*index)
+                    .ok()
+                    .and_then(|index| items.get(index).cloned())
+                    .unwrap_or(Base::Any),
+                _ => Base::union(items),
+            },
+            Base::Tensor { element, rank } => match rank {
+                Some(0 | 1) => *element,
+                Some(rank) => Base::Tensor {
+                    element,
+                    rank: Some(rank - 1),
+                },
+                None => Base::Tensor {
+                    element,
+                    rank: None,
+                },
+            },
+            _ => Base::Any,
+        },
+        MathKind::Call { func, args } => {
+            if let MathKind::Name(name) = &func.kind {
+                if let Base::Function { ret, .. } = env.get(name) {
+                    return *ret;
+                }
+            }
+            let name = match &func.kind {
+                MathKind::Name(name) => Some(name.clone()),
+                MathKind::Attr { obj, name } => match &obj.kind {
+                    MathKind::Name(namespace) => Some(format!("{namespace}.{name}")),
+                    _ => None,
+                },
+                _ => None,
+            };
+            name.and_then(|name| crate::native_registry::equation_member(&name))
+                .map(|signature| {
+                    let input = args
+                        .first()
+                        .map(|argument| infer_equation_expr(argument, env))
+                        .unwrap_or(Base::Any);
+                    native_return_from_input(signature.returns, input)
+                })
+                .unwrap_or(Base::Any)
+        }
+        MathKind::List(items) => Base::ListOf(Box::new(Base::union(
+            items.iter().map(|item| infer_equation_expr(item, env)),
+        ))),
+        MathKind::Tuple(items) => Base::TupleOf(
+            items
+                .iter()
+                .map(|item| infer_equation_expr(item, env))
+                .collect(),
+        ),
+        MathKind::SetLit(_) | MathKind::SetBuilder { .. } => Base::FiniteSet,
+        MathKind::Range { .. } => Base::ListOf(Box::new(Base::Int)),
+        MathKind::Interval { .. } => Base::Named("Interval".into()),
+        MathKind::Unary { op, expr } => match op {
+            MathUnary::Not => Base::Bool,
+            MathUnary::Neg => infer_equation_expr(expr, env),
+            MathUnary::Sqrt => match infer_equation_expr(expr, env) {
+                Base::Tensor { element, rank } => Base::Tensor { element, rank },
+                _ => Base::Rational,
+            },
+        },
+        MathKind::Binary { op, left, right } => {
+            let left = infer_equation_expr(left, env);
+            let right = infer_equation_expr(right, env);
+            match op {
+                MathBin::Eq
+                | MathBin::Ne
+                | MathBin::Lt
+                | MathBin::Le
+                | MathBin::Gt
+                | MathBin::Ge
+                | MathBin::And
+                | MathBin::Or
+                | MathBin::Xor
+                | MathBin::Implies
+                | MathBin::Iff
+                | MathBin::In
+                | MathBin::NotIn
+                | MathBin::Subset
+                | MathBin::SubsetEq
+                | MathBin::Superset => Base::Bool,
+                MathBin::Div => match (&left, &right) {
+                    (Base::Tensor { .. }, _) | (_, Base::Tensor { .. }) => Base::join(left, right),
+                    _ => Base::Rational,
+                },
+                _ => Base::join(left, right),
+            }
+        }
+        MathKind::Abs(expression)
+        | MathKind::Transpose(expression)
+        | MathKind::Diff {
+            target: expression, ..
+        } => infer_equation_expr(expression, env),
+        MathKind::Norm { .. } | MathKind::Inner(_, _) | MathKind::Integral { .. } => Base::Float,
+        MathKind::BigOp { op, body, .. } => match op {
+            BigOpKind::UnionN | BigOpKind::InterN => Base::FiniteSet,
+            BigOpKind::Sum | BigOpKind::Prod => infer_equation_expr(body, env),
+        },
+        MathKind::Quant { .. } => Base::Bool,
+        MathKind::Opt { op, body, .. } => match op {
+            OptKind::Min | OptKind::Max | OptKind::Sup | OptKind::Inf => {
+                infer_equation_expr(body, env)
+            }
+            OptKind::Argmin | OptKind::Argmax => Base::Any,
+        },
+        MathKind::Limit { body, .. } => infer_equation_expr(body, env),
+        MathKind::Factorial(expression) => match infer_equation_expr(expression, env) {
+            Base::Int => Base::Int,
+            _ => Base::Any,
+        },
     }
 }
 
@@ -825,123 +2289,301 @@ fn equation_literal_name(expression: &MathExpr) -> &'static str {
     }
 }
 
-fn check_expr(e: &Expr, reg: &Registry, out: &mut Vec<Finding>) {
-    // Recurse into children first.
-    match &e.kind {
+fn check_expr(expression: &Expr, reg: &Registry, env: &TypeEnv, out: &mut Vec<Finding>) {
+    match &expression.kind {
         ExprKind::Call { func, args } => {
-            check_expr(func, reg, out);
-            for a in &args.args {
-                check_expr(a, reg, out);
+            check_expr(func, reg, env, out);
+            for argument in &args.args {
+                check_expr(argument, reg, env, out);
             }
-            for (_, v) in &args.kwargs {
-                check_expr(v, reg, out);
+            for (_, argument) in &args.kwargs {
+                check_expr(argument, reg, env, out);
             }
-            check_call(func, args, reg, out);
+            check_call(func, args, env, reg, out);
         }
-        ExprKind::Binary { left, right, .. } | ExprKind::Sim { left, right, .. } => {
-            check_expr(left, reg, out);
-            check_expr(right, reg, out);
+        ExprKind::FString(parts) => {
+            for part in parts {
+                if let FStringPart::Expr { expr, .. } = part {
+                    check_expr(expr, reg, env, out);
+                }
+            }
+        }
+        ExprKind::Binary { op, left, right } => {
+            check_expr(left, reg, env, out);
+            check_expr(right, reg, env, out);
+            check_binary_operands(*op, left, right, reg, env, out);
+        }
+        ExprKind::Sim { left, right, with } => {
+            check_expr(left, reg, env, out);
+            check_expr(right, reg, env, out);
+            for (_, value) in with {
+                check_expr(value, reg, env, out);
+            }
         }
         ExprKind::Unary { expr, .. }
         | ExprKind::Try(expr)
-        | ExprKind::ParallelComprehension(expr) => check_expr(expr, reg, out),
+        | ExprKind::ParallelComprehension(expr)
+        | ExprKind::Spawn(expr)
+        | ExprKind::Spread(expr) => check_expr(expr, reg, env, out),
         ExprKind::Attr { obj, name } => {
-            // A `math.<member>` read (call or value position): an unknown
-            // member is certain to fail at runtime, so flag it here once —
-            // `check_call` only validates the shape of known members.
             if reg.native_math.get() {
-                if let ExprKind::Name(ns) = &obj.kind {
-                    if ns == "math" && crate::native_registry::math_member(name).is_none() {
-                        out.push((e.span, unknown_math_member_message(name)));
+                if let ExprKind::Name(namespace) = &obj.kind {
+                    if namespace == "math" && crate::native_registry::math_member(name).is_none() {
+                        out.push((expression.span, unknown_math_member_message(name)));
                     }
                 }
             }
             if reg.native_lean.get() {
-                if let ExprKind::Name(ns) = &obj.kind {
-                    if ns == "lean" && crate::native_registry::lean_member(name).is_none() {
-                        out.push((e.span, format!("`lean` has no member `{name}`")));
+                if let ExprKind::Name(namespace) = &obj.kind {
+                    if namespace == "lean" && crate::native_registry::lean_member(name).is_none() {
+                        out.push((expression.span, format!("`lean` has no member `{name}`")));
                     }
                 }
             }
             if reg.native_latex.get() {
-                if let ExprKind::Name(ns) = &obj.kind {
-                    if ns == "latex" && crate::native_registry::latex_member(name).is_none() {
-                        out.push((e.span, format!("`latex` has no member `{name}`")));
+                if let ExprKind::Name(namespace) = &obj.kind {
+                    if namespace == "latex" && crate::native_registry::latex_member(name).is_none()
+                    {
+                        out.push((expression.span, format!("`latex` has no member `{name}`")));
                     }
                 }
             }
             if reg.native_python.get() {
-                if let ExprKind::Name(ns) = &obj.kind {
-                    if ns == "python" && crate::native_registry::python_member(name).is_none() {
-                        out.push((e.span, format!("`python` has no member `{name}`")));
+                if let ExprKind::Name(namespace) = &obj.kind {
+                    if namespace == "python"
+                        && crate::native_registry::python_member(name).is_none()
+                    {
+                        out.push((expression.span, format!("`python` has no member `{name}`")));
                     }
                 }
             }
-            check_expr(obj, reg, out);
+            check_expr(obj, reg, env, out);
         }
         ExprKind::Index { obj, index } => {
-            check_expr(obj, reg, out);
-            check_expr(index, reg, out);
+            check_expr(obj, reg, env, out);
+            check_expr(index, reg, env, out);
+            let object = infer_expr(obj, reg, env);
+            let index_type = infer_expr(index, reg, env);
+            let expected = match object {
+                Base::Dict | Base::DictOf(_, _) | Base::Any => None,
+                Base::List
+                | Base::ListOf(_)
+                | Base::Tuple
+                | Base::TupleOf(_)
+                | Base::Tensor { .. }
+                | Base::Str => Some(Base::Int),
+                _ => None,
+            };
+            if let Some(expected) = expected {
+                if index_type.conflicts_with(&expected) {
+                    out.push((
+                        index.span,
+                        format!("index expects `int`, got `{}`", show(&index_type)),
+                    ));
+                }
+            }
+        }
+        ExprKind::Slice {
+            obj,
+            start,
+            stop,
+            step,
+        } => {
+            check_expr(obj, reg, env, out);
+            for component in [start, stop, step].into_iter().flatten() {
+                check_expr(component, reg, env, out);
+                let actual = infer_expr(component, reg, env);
+                if actual.conflicts_with(&Base::Int) {
+                    out.push((
+                        component.span,
+                        format!("slice component expects `int`, got `{}`", show(&actual)),
+                    ));
+                }
+            }
         }
         ExprKind::List(items) | ExprKind::Tuple(items) | ExprKind::Set(items) => {
-            for it in items {
-                check_expr(it, reg, out);
+            for item in items {
+                check_expr(item, reg, env, out);
             }
         }
-        ExprKind::Dict(pairs) => {
-            for (k, v) in pairs {
-                check_expr(k, reg, out);
-                check_expr(v, reg, out);
+        ExprKind::Dict(entries) => {
+            for (key, value) in entries {
+                check_expr(key, reg, env, out);
+                check_expr(value, reg, env, out);
             }
+        }
+        ExprKind::Tap { value, sink }
+        | ExprKind::SemIndex {
+            obj: value,
+            query: sink,
+        } => {
+            check_expr(value, reg, env, out);
+            check_expr(sink, reg, env, out);
         }
         ExprKind::Cond { then, cond, else_ } => {
-            check_expr(then, reg, out);
-            check_expr(cond, reg, out);
-            check_expr(else_, reg, out);
+            check_expr(then, reg, env, out);
+            check_expr(cond, reg, env, out);
+            check_expr(else_, reg, env, out);
         }
-        ExprKind::Is { value, .. } => check_expr(value, reg, out),
-        // Common Python-ism caught pre-run: `True`/`False`/`null` are undefined
-        // names in Sema (booleans are lowercase; the empty value is `None`).
-        ExprKind::Name(n) => {
-            if let Some(msg) = crate::interp::python_literal_fixit(n) {
-                out.push((e.span, msg));
+        ExprKind::Is { value, .. } => check_expr(value, reg, env, out),
+        ExprKind::Lambda { params, body } => {
+            let mut child = env.clone();
+            for parameter in params {
+                child.set(
+                    parameter.name.clone(),
+                    parameter
+                        .ty
+                        .as_ref()
+                        .map(|ty| base_of(ty, &reg.types, &reg.traits))
+                        .unwrap_or(Base::Any),
+                );
+            }
+            check_expr(body, reg, &child, out);
+        }
+        ExprKind::Parallel {
+            iterable,
+            init,
+            lambda,
+            by,
+            opts,
+            ..
+        } => {
+            check_expr(iterable, reg, env, out);
+            if let Some(init) = init {
+                check_expr(init, reg, env, out);
+            }
+            check_expr(lambda, reg, env, out);
+            if let Some(by) = by {
+                check_expr(by, reg, env, out);
+            }
+            for (_, option) in opts {
+                check_expr(option, reg, env, out);
             }
         }
-        _ => {}
+        ExprKind::Comprehension {
+            key,
+            value,
+            pattern,
+            iter,
+            cond,
+            ..
+        } => {
+            check_expr(iter, reg, env, out);
+            let mut child = env.clone();
+            bind_pattern(
+                pattern,
+                iterable_item(infer_expr(iter, reg, env)),
+                reg,
+                &mut child,
+            );
+            check_expr(key, reg, &child, out);
+            if let Some(value) = value {
+                check_expr(value, reg, &child, out);
+            }
+            if let Some(condition) = cond {
+                check_expr(condition, reg, &child, out);
+            }
+        }
+        ExprKind::Validate { value, body } => {
+            check_expr(value, reg, env, out);
+            check_block(body, reg, None, &mut env.clone(), out);
+        }
+        ExprKind::Semantics(args) => {
+            for argument in &args.args {
+                check_expr(argument, reg, env, out);
+            }
+            for (_, argument) in &args.kwargs {
+                check_expr(argument, reg, env, out);
+            }
+        }
+        ExprKind::Name(name) => {
+            if let Some(message) = crate::interp::python_literal_fixit(name) {
+                out.push((expression.span, message));
+            }
+        }
+        ExprKind::Lit(_) | ExprKind::SqlString(_) | ExprKind::Inject { .. } => {}
     }
 }
 
-fn check_call(func: &Expr, args: &CallArgs, reg: &Registry, out: &mut Vec<Finding>) {
+fn check_call(func: &Expr, args: &CallArgs, env: &TypeEnv, reg: &Registry, out: &mut Vec<Finding>) {
     if let ExprKind::Attr { obj, name } = &func.kind {
-        // Native-module member call (`math.sqrt(...)`): validated against the
-        // native signature registry. Unknown members were already flagged by
-        // the `Attr` arm of `check_expr`.
+        if let ExprKind::Name(service_name) = &obj.kind {
+            if let Some(methods) = reg.services.get(service_name) {
+                if methods.contains_key(name) {
+                    let qualified = Expr {
+                        span: func.span,
+                        kind: ExprKind::Name(format!("{service_name}.{name}")),
+                    };
+                    if env.local_services.contains(service_name) {
+                        let mut interface_env = env.clone();
+                        interface_env.ignored_effect_callee =
+                            Some(format!("{service_name}.{name}"));
+                        check_call(&qualified, args, &interface_env, reg, out);
+                        match reg
+                            .service_impl_effects
+                            .get(service_name)
+                            .and_then(|methods| methods.get(name))
+                        {
+                            Some(Some(required)) => check_required_effects(
+                                func.span,
+                                &format!("{service_name}.{name}"),
+                                required.iter().map(String::as_str),
+                                env,
+                                out,
+                            ),
+                            Some(None) => {}
+                            None => out.push((
+                                func.span,
+                                format!(
+                                    "container selects local service `{service_name}`, but `{service_name}.{name}` has no implementation"
+                                ),
+                            )),
+                        }
+                    } else {
+                        check_call(&qualified, args, env, reg, out);
+                    }
+                } else {
+                    out.push((
+                        func.span,
+                        format!("service `{service_name}` has no method `{name}`"),
+                    ));
+                }
+                return;
+            }
+        }
         if reg.native_math.get() {
-            if let ExprKind::Name(ns) = &obj.kind {
-                if ns == "math" {
-                    check_native_math_call(func.span, name, args, out);
+            if let ExprKind::Name(namespace) = &obj.kind {
+                if namespace == "math" {
+                    check_native_math_call(func.span, name, args, env, reg, out);
                 }
             }
         }
         if reg.native_lean.get() {
-            if let ExprKind::Name(ns) = &obj.kind {
-                if ns == "lean" {
-                    check_native_lean_call(func.span, name, args, out);
+            if let ExprKind::Name(namespace) = &obj.kind {
+                if namespace == "lean" {
+                    check_native_lean_call(func.span, name, args, env, reg, out);
                 }
             }
         }
         if reg.native_latex.get() {
-            if let ExprKind::Name(ns) = &obj.kind {
-                if ns == "latex" {
-                    check_native_latex_call(func.span, name, args, out);
+            if let ExprKind::Name(namespace) = &obj.kind {
+                if namespace == "latex" {
+                    check_native_latex_call(func.span, name, args, env, reg, out);
                 }
             }
         }
         if reg.native_python.get() {
-            if let ExprKind::Name(ns) = &obj.kind {
-                if ns == "python" {
-                    check_native_python_call(func.span, name, args, out);
+            if let ExprKind::Name(namespace) = &obj.kind {
+                if namespace == "python" {
+                    check_native_python_call(func.span, name, args, env, reg, out);
                 }
+            }
+        }
+        if let ExprKind::Name(enum_name) = &obj.kind {
+            if let Some(parameters) = reg.enum_payloads.get(&(enum_name.clone(), name.clone())) {
+                check_enum_constructor_call(
+                    func.span, enum_name, name, parameters, args, env, reg, out,
+                );
             }
         }
         return;
@@ -958,11 +2600,11 @@ fn check_call(func: &Expr, args: &CallArgs, reg: &Registry, out: &mut Vec<Findin
             ));
         }
         for (index, argument) in args.args.iter().take(2).enumerate() {
-            let base = base_of_expr(argument);
+            let actual = infer_expr(argument, reg, env);
             let accepted = if args.args.len() == 1 {
-                matches!(base, Base::Int | Base::Rational | Base::Float | Base::Any)
+                !actual.conflicts_with(&Base::Float)
             } else {
-                matches!(base, Base::Int | Base::Any)
+                !actual.conflicts_with(&Base::Int)
             };
             if !accepted {
                 out.push((
@@ -975,7 +2617,7 @@ fn check_call(func: &Expr, args: &CallArgs, reg: &Registry, out: &mut Vec<Findin
                         } else {
                             "`int`"
                         },
-                        show(&base)
+                        show(&actual)
                     ),
                 ));
             }
@@ -985,41 +2627,120 @@ fn check_call(func: &Expr, args: &CallArgs, reg: &Registry, out: &mut Vec<Findin
     if let Some(row) = crate::native_registry::builtin_member(name)
         .filter(|row| row.family == "sets_logic" || matches!(name.as_str(), "modint" | "Modular"))
     {
-        check_native_registry_call(func.span, name, row, args, out);
+        check_native_registry_call(func.span, name, row, args, env, reg, out);
         return;
     }
 
-    // Struct construction — check field names.
     if let Some(fields) = reg.structs.get(name) {
-        for (k, _) in &args.kwargs {
-            if !fields.iter().any(|(f, _)| f == k) {
-                out.push((func.span, format!("struct `{name}` has no field `{k}`")));
+        if args.args.len() > fields.len() {
+            out.push((
+                func.span,
+                format!(
+                    "struct `{name}` has {} field(s) but {} positional values were given",
+                    fields.len(),
+                    args.args.len()
+                ),
+            ));
+        }
+        let mut supplied = std::collections::BTreeSet::new();
+        for (index, argument) in args.args.iter().enumerate() {
+            if let Some(field) = fields.get(index) {
+                supplied.insert(field.name.as_str());
+                let mut substitutions = BTreeMap::new();
+                check_call_argument(
+                    argument,
+                    &field.ty,
+                    env,
+                    reg,
+                    &mut substitutions,
+                    &format!("field `{}` of struct `{name}`", field.name),
+                    out,
+                );
             }
+        }
+        for (keyword, argument) in &args.kwargs {
+            let Some(field) = fields.iter().find(|field| field.name == *keyword) else {
+                out.push((
+                    argument.span,
+                    format!("struct `{name}` has no field `{keyword}`"),
+                ));
+                continue;
+            };
+            if !supplied.insert(field.name.as_str()) {
+                out.push((
+                    argument.span,
+                    format!("struct `{name}` got multiple values for field `{keyword}`"),
+                ));
+            }
+            let mut substitutions = BTreeMap::new();
+            check_call_argument(
+                argument,
+                &field.ty,
+                env,
+                reg,
+                &mut substitutions,
+                &format!("field `{keyword}` of struct `{name}`"),
+                out,
+            );
+        }
+        let missing = fields
+            .iter()
+            .filter(|field| !field.has_default && !supplied.contains(field.name.as_str()))
+            .map(|field| format!("`{}`", field.name))
+            .collect::<Vec<_>>();
+        if !missing.is_empty() {
+            out.push((
+                func.span,
+                format!(
+                    "struct `{name}` is missing required field(s) {}",
+                    missing.join(", ")
+                ),
+            ));
         }
         return;
     }
-    // Enum constructor / unknown name / builtin → leave to other passes.
     if reg.types.contains(name) {
         return;
     }
-    let Some(sig) = reg.fns.get(name) else { return };
+    let Some(signature) = reg.fns.get(name) else {
+        if let Base::Function {
+            params, effects, ..
+        } = env.get(name)
+        {
+            check_required_effects(
+                func.span,
+                name,
+                effects.iter().map(String::as_str),
+                env,
+                out,
+            );
+            check_function_value_call(name, func.span, &params, args, env, reg, out);
+        }
+        return;
+    };
+    if let Some(required) = &signature.effects {
+        check_required_effects(
+            func.span,
+            name,
+            required.iter().map(String::as_str),
+            env,
+            out,
+        );
+    }
 
-    let has_varargs = sig
+    let has_varargs = signature
         .params
         .iter()
-        .any(|(_, _, _, kind)| matches!(kind, ParamKind::VarArgs));
-    let has_kwargs = sig
+        .any(|(_, _, _, kind)| *kind == ParamKind::VarArgs);
+    let has_kwargs = signature
         .params
         .iter()
-        .any(|(_, _, _, kind)| matches!(kind, ParamKind::KwArgs));
-    let normal = sig
+        .any(|(_, _, _, kind)| *kind == ParamKind::KwArgs);
+    let normal = signature
         .params
         .iter()
-        .filter(|(_, _, _, kind)| matches!(kind, ParamKind::Normal))
+        .filter(|(_, _, _, kind)| *kind == ParamKind::Normal)
         .collect::<Vec<_>>();
-    // `self` is an implicit receiver in methods; a free call won't pass it, so
-    // discount a leading `self`-less mismatch is handled by only checking free
-    // functions (methods are called as `x.m(...)` → func is Attr, not Name).
     let required = normal
         .iter()
         .filter(|(_, _, has_default, _)| !has_default)
@@ -1036,6 +2757,7 @@ fn check_call(func: &Expr, args: &CallArgs, reg: &Registry, out: &mut Vec<Findin
         ));
     }
 
+    let mut substitutions = BTreeMap::new();
     let mut seen_keywords = std::collections::BTreeSet::new();
     for (keyword, argument) in &args.kwargs {
         if !seen_keywords.insert(keyword.as_str()) {
@@ -1048,7 +2770,7 @@ fn check_call(func: &Expr, args: &CallArgs, reg: &Registry, out: &mut Vec<Findin
         match normal
             .iter()
             .enumerate()
-            .find(|(_, (param, _, _, _))| param == keyword)
+            .find(|(_, (parameter, _, _, _))| parameter == keyword)
         {
             Some((index, (_, expected, _, _))) => {
                 if index < positional {
@@ -1060,7 +2782,9 @@ fn check_call(func: &Expr, args: &CallArgs, reg: &Registry, out: &mut Vec<Findin
                 check_call_argument(
                     argument,
                     expected,
+                    env,
                     reg,
+                    &mut substitutions,
                     &format!("argument `{keyword}` of `{name}`"),
                     out,
                 );
@@ -1076,9 +2800,10 @@ fn check_call(func: &Expr, args: &CallArgs, reg: &Registry, out: &mut Vec<Findin
     let supplied_required = normal
         .iter()
         .enumerate()
-        .filter(|(index, (param, _, has_default, _))| {
+        .filter(|(index, (parameter, _, has_default, _))| {
             !*has_default
-                && (*index < positional || args.kwargs.iter().any(|(keyword, _)| keyword == param))
+                && (*index < positional
+                    || args.kwargs.iter().any(|(keyword, _)| keyword == parameter))
         })
         .count();
     if supplied_required < required {
@@ -1090,14 +2815,14 @@ fn check_call(func: &Expr, args: &CallArgs, reg: &Registry, out: &mut Vec<Findin
         ));
     }
 
-    // Argument checks against declared positional parameters: trait-object slots
-    // are conformance-checked (§3.9), other slots by literal base mismatch.
     for (index, argument) in args.args.iter().enumerate() {
         if let Some((_, expected, _, _)) = normal.get(index) {
             check_call_argument(
                 argument,
                 expected,
+                env,
                 reg,
+                &mut substitutions,
                 &format!("argument {} of `{name}`", index + 1),
                 out,
             );
@@ -1105,46 +2830,404 @@ fn check_call(func: &Expr, args: &CallArgs, reg: &Registry, out: &mut Vec<Findin
     }
 }
 
+fn check_enum_constructor_call(
+    span: sema_core::span::Span,
+    enum_name: &str,
+    variant: &str,
+    parameters: &[(String, Base, bool, ParamKind)],
+    args: &CallArgs,
+    env: &TypeEnv,
+    reg: &Registry,
+    out: &mut Vec<Finding>,
+) {
+    let qualified = format!("{enum_name}.{variant}");
+    if parameters.is_empty() {
+        out.push((
+            span,
+            format!("`{qualified}` is a nullary enum value; drop the call parentheses"),
+        ));
+        return;
+    }
+    let normal = parameters
+        .iter()
+        .filter(|(_, _, _, kind)| *kind == ParamKind::Normal)
+        .collect::<Vec<_>>();
+    let has_varargs = parameters
+        .iter()
+        .any(|(_, _, _, kind)| *kind == ParamKind::VarArgs);
+    let has_kwargs = parameters
+        .iter()
+        .any(|(_, _, _, kind)| *kind == ParamKind::KwArgs);
+    if !has_varargs && args.args.len() > normal.len() {
+        out.push((
+            span,
+            format!(
+                "`{qualified}` takes {} positional argument(s) but {} were given",
+                normal.len(),
+                args.args.len()
+            ),
+        ));
+    }
+
+    let mut substitutions = BTreeMap::new();
+    let mut supplied = std::collections::BTreeSet::new();
+    for (index, argument) in args.args.iter().enumerate() {
+        if let Some((name, expected, _, _)) = normal.get(index) {
+            supplied.insert(name.as_str());
+            check_call_argument(
+                argument,
+                expected,
+                env,
+                reg,
+                &mut substitutions,
+                &format!("argument {} of `{qualified}`", index + 1),
+                out,
+            );
+        }
+    }
+    for (keyword, argument) in &args.kwargs {
+        let Some((_, expected, _, _)) = normal
+            .iter()
+            .copied()
+            .find(|(name, _, _, _)| name == keyword)
+        else {
+            if !has_kwargs {
+                out.push((
+                    argument.span,
+                    format!("`{qualified}` has no keyword parameter `{keyword}`"),
+                ));
+            }
+            continue;
+        };
+        if !supplied.insert(keyword.as_str()) {
+            out.push((
+                argument.span,
+                format!("`{qualified}` got multiple values for argument `{keyword}`"),
+            ));
+        }
+        check_call_argument(
+            argument,
+            expected,
+            env,
+            reg,
+            &mut substitutions,
+            &format!("argument `{keyword}` of `{qualified}`"),
+            out,
+        );
+    }
+    let missing = normal
+        .iter()
+        .filter(|(name, _, has_default, _)| !*has_default && !supplied.contains(name.as_str()))
+        .map(|(name, _, _, _)| format!("`{name}`"))
+        .collect::<Vec<_>>();
+    if !missing.is_empty() {
+        out.push((
+            span,
+            format!(
+                "`{qualified}` is missing required argument(s) {}",
+                missing.join(", ")
+            ),
+        ));
+    }
+}
+
+fn check_function_value_call(
+    name: &str,
+    span: sema_core::span::Span,
+    params: &[Base],
+    args: &CallArgs,
+    env: &TypeEnv,
+    reg: &Registry,
+    out: &mut Vec<Finding>,
+) {
+    if args.args.len() != params.len() || !args.kwargs.is_empty() {
+        out.push((
+            span,
+            format!(
+                "function value `{name}` expects {} positional argument(s), got {}",
+                params.len(),
+                args.args.len()
+            ),
+        ));
+    }
+    let mut substitutions = BTreeMap::new();
+    for (index, (argument, expected)) in args.args.iter().zip(params).enumerate() {
+        check_call_argument(
+            argument,
+            expected,
+            env,
+            reg,
+            &mut substitutions,
+            &format!("argument {} of `{name}`", index + 1),
+            out,
+        );
+    }
+}
+
 fn check_call_argument(
     argument: &Expr,
     expected: &Base,
+    env: &TypeEnv,
     registry: &Registry,
+    substitutions: &mut BTreeMap<String, Base>,
     position: &str,
     findings: &mut Vec<Finding>,
 ) {
-    if matches!(expected, Base::Trait(_) | Base::TraitList(_)) {
+    if has_trait_constraints(expected) {
         check_slot(argument, expected, registry, position, findings);
+    }
+    let actual = infer_expr(argument, registry, env);
+    if let Some((name, previous)) = bind_type_variables(expected, &actual, substitutions) {
+        findings.push((
+            argument.span,
+            format!(
+                "{position} infers type parameter `{name}` as `{}`, conflicting with earlier `{}`",
+                show(&actual),
+                show(&previous)
+            ),
+        ));
         return;
     }
-    let actual = base_of_expr(argument);
-    if actual.conflicts(expected) {
+    let expected = instantiate_type(expected, substitutions);
+    if actual.conflicts_with(&expected) {
         findings.push((
             argument.span,
             format!(
                 "{position} expects `{}`, got `{}`",
-                show(expected),
+                show(&expected),
                 show(&actual)
             ),
         ));
     }
 }
 
-fn show(b: &Base) -> String {
-    match b {
-        Base::Int => "int".into(),
-        Base::Rational => "rational".into(),
-        Base::Float => "float".into(),
-        Base::Str => "str".into(),
-        Base::Bool => "bool".into(),
-        Base::List => "list".into(),
-        Base::Dict => "dict".into(),
-        Base::Tuple => "tuple".into(),
-        Base::FiniteSet => "FiniteSet".into(),
-        Base::Named(n) => n.clone(),
-        Base::Trait(n) => n.clone(),
-        Base::TraitList(n) => format!("list[{n}]"),
-        Base::Any => "any".into(),
+fn bind_type_variables(
+    expected: &Base,
+    actual: &Base,
+    substitutions: &mut BTreeMap<String, Base>,
+) -> Option<(String, Base)> {
+    match expected {
+        Base::TypeVar { name, .. } => {
+            if *actual == Base::Any {
+                return None;
+            }
+            if let Some(previous) = substitutions.get(name) {
+                if previous != actual {
+                    return Some((name.clone(), previous.clone()));
+                }
+            } else {
+                substitutions.insert(name.clone(), actual.clone());
+            }
+        }
+        Base::ListOf(expected) | Base::SetOf(expected) => match actual {
+            Base::ListOf(actual) | Base::SetOf(actual) => {
+                return bind_type_variables(expected, actual, substitutions)
+            }
+            _ => {}
+        },
+        Base::DictOf(expected_key, expected_value) => {
+            if let Base::DictOf(actual_key, actual_value) = actual {
+                if let Some(conflict) = bind_type_variables(expected_key, actual_key, substitutions)
+                {
+                    return Some(conflict);
+                }
+                return bind_type_variables(expected_value, actual_value, substitutions);
+            }
+        }
+        Base::TupleOf(expected) => {
+            if let Base::TupleOf(actual) = actual {
+                for (expected, actual) in expected.iter().zip(actual) {
+                    if let Some(conflict) = bind_type_variables(expected, actual, substitutions) {
+                        return Some(conflict);
+                    }
+                }
+            }
+        }
+        Base::Tensor {
+            element: expected, ..
+        } => {
+            if let Base::Tensor {
+                element: actual, ..
+            } = actual
+            {
+                return bind_type_variables(expected, actual, substitutions);
+            }
+        }
+        Base::Option(expected) => match actual {
+            Base::Option(actual) => return bind_type_variables(expected, actual, substitutions),
+            Base::None => {}
+            actual => return bind_type_variables(expected, actual, substitutions),
+        },
+        Base::Result(expected_ok, expected_error) => {
+            if let Base::Result(actual_ok, actual_error) = actual {
+                if let Some(conflict) = bind_type_variables(expected_ok, actual_ok, substitutions) {
+                    return Some(conflict);
+                }
+                return bind_type_variables(expected_error, actual_error, substitutions);
+            }
+        }
+        Base::Function {
+            params: expected_params,
+            ret: expected_ret,
+            ..
+        } => {
+            if let Base::Function {
+                params: actual_params,
+                ret: actual_ret,
+                ..
+            } = actual
+            {
+                for (expected, actual) in expected_params.iter().zip(actual_params) {
+                    if let Some(conflict) = bind_type_variables(expected, actual, substitutions) {
+                        return Some(conflict);
+                    }
+                }
+                return bind_type_variables(expected_ret, actual_ret, substitutions);
+            }
+        }
+        Base::Union(types) => {
+            if let Some(expected) = types
+                .iter()
+                .find(|expected| !actual.conflicts_with(expected))
+            {
+                return bind_type_variables(expected, actual, substitutions);
+            }
+        }
+        _ => {}
     }
+    None
+}
+
+fn instantiate_type(ty: &Base, substitutions: &BTreeMap<String, Base>) -> Base {
+    match ty {
+        Base::TypeVar { name, .. } => substitutions
+            .get(name)
+            .cloned()
+            .unwrap_or_else(|| ty.clone()),
+        Base::ListOf(item) => Base::ListOf(Box::new(instantiate_type(item, substitutions))),
+        Base::DictOf(key, value) => Base::DictOf(
+            Box::new(instantiate_type(key, substitutions)),
+            Box::new(instantiate_type(value, substitutions)),
+        ),
+        Base::TupleOf(items) => Base::TupleOf(
+            items
+                .iter()
+                .map(|item| instantiate_type(item, substitutions))
+                .collect(),
+        ),
+        Base::SetOf(item) => Base::SetOf(Box::new(instantiate_type(item, substitutions))),
+        Base::Tensor { element, rank } => Base::Tensor {
+            element: Box::new(instantiate_type(element, substitutions)),
+            rank: *rank,
+        },
+        Base::Option(item) => Base::Option(Box::new(instantiate_type(item, substitutions))),
+        Base::Result(ok, error) => Base::Result(
+            Box::new(instantiate_type(ok, substitutions)),
+            Box::new(instantiate_type(error, substitutions)),
+        ),
+        Base::Union(items) => Base::union(
+            items
+                .iter()
+                .map(|item| instantiate_type(item, substitutions)),
+        ),
+        Base::Function {
+            params,
+            ret,
+            effects,
+        } => Base::Function {
+            params: params
+                .iter()
+                .map(|param| instantiate_type(param, substitutions))
+                .collect(),
+            ret: Box::new(instantiate_type(ret, substitutions)),
+            effects: effects.clone(),
+        },
+        _ => ty.clone(),
+    }
+}
+
+fn check_binary_operands(
+    operator: BinOp,
+    left: &Expr,
+    right: &Expr,
+    reg: &Registry,
+    env: &TypeEnv,
+    out: &mut Vec<Finding>,
+) {
+    let left_type = infer_expr(left, reg, env);
+    let right_type = infer_expr(right, reg, env);
+    let invalid = match operator {
+        BinOp::BitOr | BinOp::BitXor | BinOp::BitAnd | BinOp::Shl | BinOp::Shr => {
+            primitive(&left_type) && left_type.conflicts_with(&Base::Int)
+                || primitive(&right_type) && right_type.conflicts_with(&Base::Int)
+        }
+        BinOp::Add => {
+            primitive(&left_type)
+                && primitive(&right_type)
+                && !numeric_pair(&left_type, &right_type)
+                && !matches!(
+                    (&left_type, &right_type),
+                    (Base::Str, Base::Str)
+                        | (Base::List | Base::ListOf(_), Base::List | Base::ListOf(_))
+                        | (
+                            Base::Tuple | Base::TupleOf(_),
+                            Base::Tuple | Base::TupleOf(_)
+                        )
+                )
+        }
+        BinOp::Sub | BinOp::Div | BinOp::FloorDiv | BinOp::Mod | BinOp::Pow => {
+            primitive(&left_type)
+                && primitive(&right_type)
+                && !numeric_pair(&left_type, &right_type)
+        }
+        BinOp::Mul => {
+            primitive(&left_type)
+                && primitive(&right_type)
+                && !numeric_pair(&left_type, &right_type)
+                && !matches!(
+                    (&left_type, &right_type),
+                    (Base::Str | Base::List | Base::ListOf(_), Base::Int)
+                        | (Base::Int, Base::Str | Base::List | Base::ListOf(_))
+                )
+        }
+        _ => false,
+    };
+    if invalid {
+        out.push((
+            left.span.merge(right.span),
+            format!(
+                "operator `{operator:?}` is not defined for `{}` and `{}`",
+                show(&left_type),
+                show(&right_type)
+            ),
+        ));
+    }
+}
+
+fn primitive(ty: &Base) -> bool {
+    !matches!(
+        ty,
+        Base::Any
+            | Base::Named(_)
+            | Base::Trait(_)
+            | Base::TraitList(_)
+            | Base::TypeVar { .. }
+            | Base::Function { .. }
+    )
+}
+
+fn numeric_pair(left: &Base, right: &Base) -> bool {
+    matches!(
+        left,
+        Base::Int | Base::Rational | Base::Float | Base::Tensor { .. }
+    ) && matches!(
+        right,
+        Base::Int | Base::Rational | Base::Float | Base::Tensor { .. }
+    )
+}
+
+fn show(base: &Base) -> String {
+    base.display()
 }
 
 // ----------------------------------------------------------------------------
@@ -1307,49 +3390,56 @@ fn check_native_math_call(
     span: sema_core::span::Span,
     attr: &str,
     args: &CallArgs,
+    env: &TypeEnv,
+    reg: &Registry,
     out: &mut Vec<Finding>,
 ) {
-    use crate::native_registry as registry;
-    let Some(row) = registry::math_member(attr) else {
-        return; // unknown members are reported by the Attr walker
+    let Some(row) = crate::native_registry::math_member(attr) else {
+        return;
     };
-    check_native_registry_call(span, &format!("math.{attr}"), row, args, out);
+    check_native_registry_call(span, &format!("math.{attr}"), row, args, env, reg, out);
 }
 
 fn check_native_lean_call(
     span: sema_core::span::Span,
     attr: &str,
     args: &CallArgs,
+    env: &TypeEnv,
+    reg: &Registry,
     out: &mut Vec<Finding>,
 ) {
     let Some(row) = crate::native_registry::lean_member(attr) else {
         return;
     };
-    check_native_registry_call(span, &format!("lean.{attr}"), row, args, out);
+    check_native_registry_call(span, &format!("lean.{attr}"), row, args, env, reg, out);
 }
 
 fn check_native_latex_call(
     span: sema_core::span::Span,
     attr: &str,
     args: &CallArgs,
+    env: &TypeEnv,
+    reg: &Registry,
     out: &mut Vec<Finding>,
 ) {
     let Some(row) = crate::native_registry::latex_member(attr) else {
         return;
     };
-    check_native_registry_call(span, &format!("latex.{attr}"), row, args, out);
+    check_native_registry_call(span, &format!("latex.{attr}"), row, args, env, reg, out);
 }
 
 fn check_native_python_call(
     span: sema_core::span::Span,
     attr: &str,
     args: &CallArgs,
+    env: &TypeEnv,
+    reg: &Registry,
     out: &mut Vec<Finding>,
 ) {
     let Some(row) = crate::native_registry::python_member(attr) else {
         return;
     };
-    check_native_registry_call(span, &format!("python.{attr}"), row, args, out);
+    check_native_registry_call(span, &format!("python.{attr}"), row, args, env, reg, out);
 }
 
 fn check_native_registry_call(
@@ -1357,6 +3447,8 @@ fn check_native_registry_call(
     qualified: &str,
     row: &crate::native_registry::NativeSignature,
     args: &CallArgs,
+    env: &TypeEnv,
+    reg: &Registry,
     out: &mut Vec<Finding>,
 ) {
     use crate::native_registry as registry;
@@ -1367,6 +3459,7 @@ fn check_native_registry_call(
         ));
         return;
     }
+    check_required_effects(span, qualified, row.effects.iter().copied(), env, out);
     if !row.accepts_positional(args.args.len()) {
         out.push((
             span,
@@ -1394,15 +3487,15 @@ fn check_native_registry_call(
         }
     }
     for (index, argument) in args.args.iter().enumerate() {
-        let base = base_of_expr(argument);
-        if literal_outside_domain(row.param_domain(index), &base) {
+        let actual = infer_expr(argument, reg, env);
+        if literal_outside_domain(row.param_domain(index), &actual) {
             out.push((
                 argument.span,
                 format!(
                     "argument {} of `{qualified}` expects {}, got `{}`",
                     index + 1,
                     domain_expectation(row.param_domain(index)),
-                    show(&base)
+                    show(&actual)
                 ),
             ));
         }
@@ -1416,39 +3509,79 @@ fn literal_outside_domain(domain: crate::native_registry::ArgDomain, base: &Base
     use crate::native_registry::ArgDomain;
     if matches!(
         base,
-        Base::Any | Base::Named(_) | Base::Trait(_) | Base::TraitList(_)
+        Base::Any | Base::Named(_) | Base::Trait(_) | Base::TraitList(_) | Base::TypeVar { .. }
     ) {
         return false;
     }
+    if let Base::Union(types) = base {
+        return types.iter().any(|ty| literal_outside_domain(domain, ty));
+    }
     match domain {
-        ArgDomain::Number | ArgDomain::NumberOrTensor => {
-            !matches!(base, Base::Int | Base::Rational | Base::Float)
-        }
+        ArgDomain::Number => !matches!(base, Base::Int | Base::Rational | Base::Float),
+        ArgDomain::NumberOrTensor => !matches!(
+            base,
+            Base::Int | Base::Rational | Base::Float | Base::Tensor { .. }
+        ),
         ArgDomain::Roundable => !matches!(
             base,
-            Base::Int | Base::Rational | Base::Float | Base::Str | Base::List | Base::Tuple
+            Base::Int
+                | Base::Rational
+                | Base::Float
+                | Base::Str
+                | Base::List
+                | Base::ListOf(_)
+                | Base::Tuple
+                | Base::TupleOf(_)
+                | Base::Tensor { .. }
         ),
-        // Exact rationals may canonicalize to integers, so only clearly
-        // non-integer literals are flagged.
         ArgDomain::Int => !matches!(base, Base::Int | Base::Rational),
         ArgDomain::TensorLike => !matches!(
             base,
-            Base::Int | Base::Rational | Base::Float | Base::List | Base::Tuple
+            Base::Int
+                | Base::Rational
+                | Base::Float
+                | Base::List
+                | Base::ListOf(_)
+                | Base::Tuple
+                | Base::TupleOf(_)
+                | Base::Tensor { .. }
         ),
-        ArgDomain::Shape => !matches!(base, Base::Int | Base::Rational | Base::List | Base::Tuple),
-        ArgDomain::NumericIterable => !matches!(base, Base::List | Base::Tuple),
-        ArgDomain::ExactIntIterable => !matches!(base, Base::List | Base::Tuple),
-        ArgDomain::FiniteSet => !matches!(base, Base::FiniteSet),
-        ArgDomain::FiniteSetFamily => !matches!(base, Base::List | Base::Tuple | Base::FiniteSet),
+        ArgDomain::Shape => !matches!(
+            base,
+            Base::Int
+                | Base::Rational
+                | Base::List
+                | Base::ListOf(_)
+                | Base::Tuple
+                | Base::TupleOf(_)
+        ),
+        ArgDomain::NumericIterable => !matches!(
+            base,
+            Base::List | Base::ListOf(_) | Base::Tuple | Base::TupleOf(_) | Base::Tensor { .. }
+        ),
+        ArgDomain::ExactIntIterable => !matches!(
+            base,
+            Base::List | Base::ListOf(_) | Base::Tuple | Base::TupleOf(_)
+        ),
+        ArgDomain::FiniteSet => !matches!(base, Base::FiniteSet | Base::SetOf(_)),
+        ArgDomain::FiniteSetFamily => !matches!(
+            base,
+            Base::List
+                | Base::ListOf(_)
+                | Base::Tuple
+                | Base::TupleOf(_)
+                | Base::FiniteSet
+                | Base::SetOf(_)
+        ),
         ArgDomain::TruthOrBool => !matches!(base, Base::Bool),
-        ArgDomain::DenseRealMatrix | ArgDomain::DenseMatrix => !matches!(base, Base::List),
-        // Only `sparse(...)` results inhabit this domain; every literal conflicts.
+        ArgDomain::DenseRealMatrix | ArgDomain::DenseMatrix => {
+            !matches!(base, Base::List | Base::ListOf(_) | Base::Tensor { .. })
+        }
         ArgDomain::SparseMatrix => true,
-        // The runtime coerces any value to text at this boundary.
         ArgDomain::Text => false,
         ArgDomain::StrictText => !matches!(base, Base::Str),
-        ArgDomain::List => !matches!(base, Base::List),
-        ArgDomain::Callable => false,
+        ArgDomain::List => !matches!(base, Base::List | Base::ListOf(_)),
+        ArgDomain::Callable => !matches!(base, Base::Function { .. }),
         ArgDomain::Any => false,
     }
 }

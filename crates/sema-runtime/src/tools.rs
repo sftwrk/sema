@@ -216,12 +216,9 @@ impl Interp {
             let prompt = flatten_prompt(&messages);
             let schemas_ref = &schemas;
             let messages_ref = &messages;
-            let reply = match self.agent_generate(&prompt, 128, || {
+            let reply = self.agent_generate_observed(ctx, span, &prompt, 128, || {
                 deterministic_agent_step(messages_ref, schemas_ref, seed)
-            }) {
-                Ok(reply) => reply,
-                Err(error) => return self.model_err_at(ctx, span, &error),
-            };
+            })?;
             if let Some(reason) = self.budget_exceeded() {
                 return self.err_at(ctx, span, "BudgetExceeded", &reason);
             }
@@ -283,44 +280,64 @@ impl Interp {
                                     );
                                 }
                             };
-                            match self.call_fn(&f, call_args, Vec::new(), Vec::new()) {
-                                Ok(v) => {
-                                    if let Err(reason) = crate::value::reject_rational_boundary(
-                                        &v,
-                                        "model tool protocol",
-                                    ) {
-                                        return self.err_at(
-                                            ctx,
-                                            span,
-                                            "ToolResultTypeError",
-                                            &format!("tool '{name}': {reason}"),
-                                        );
-                                    }
-                                    if let Err(reason) = crate::value::reject_typed_map_boundary(
-                                        &v,
-                                        "model tool protocol",
-                                    ) {
-                                        return self.err_at(
-                                            ctx,
-                                            span,
-                                            "ToolResultTypeError",
-                                            &format!("tool '{name}': {reason}"),
-                                        );
-                                    }
-                                    v.text()
+                            let observation = self.begin_operation_observation(
+                                &ctx.module,
+                                span,
+                                "tool",
+                                &name,
+                                &call_args,
+                                &[],
+                            )?;
+                            let call_result = (|| {
+                                let value = self.call_fn(&f, call_args, Vec::new(), Vec::new())?;
+                                if let Err(reason) = crate::value::reject_rational_boundary(
+                                    &value,
+                                    "model tool protocol",
+                                ) {
+                                    return self.err_at(
+                                        ctx,
+                                        span,
+                                        "ToolResultTypeError",
+                                        &format!("tool '{name}': {reason}"),
+                                    );
                                 }
-                                Err(Flow::Error(e)) => {
+                                if let Err(reason) = crate::value::reject_typed_map_boundary(
+                                    &value,
+                                    "model tool protocol",
+                                ) {
+                                    return self.err_at(
+                                        ctx,
+                                        span,
+                                        "ToolResultTypeError",
+                                        &format!("tool '{name}': {reason}"),
+                                    );
+                                }
+                                Ok(value.text())
+                            })();
+                            let failure = match &call_result {
+                                Err(Flow::Error(error)) => {
+                                    Some(format!("{}: {}", error.kind(), error.message()))
+                                }
+                                Err(_) => {
+                                    Some("non-local control flow escaped a tool call".to_string())
+                                }
+                                Ok(_) => None,
+                            };
+                            self.finish_operation_observation(observation, failure.as_deref())?;
+                            match call_result {
+                                Ok(text) => text,
+                                Err(Flow::Error(error)) => {
                                     self.degrade(
                                         ctx,
                                         span,
                                         "tools.exec",
                                         &format!(
                                             "tool '{name}' failed: {}: {}",
-                                            e.kind(),
-                                            e.message()
+                                            error.kind(),
+                                            error.message()
                                         ),
                                     )?;
-                                    format!("error: tool '{name}' failed: {}", e.message())
+                                    format!("error: tool '{name}' failed: {}", error.message())
                                 }
                                 Err(other) => return Err(other),
                             }

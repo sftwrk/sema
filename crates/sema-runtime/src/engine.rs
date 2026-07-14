@@ -176,14 +176,17 @@ pub fn simulate_call(interp: &mut Interp, ctx: &Ctx, def: &Rc<FnDef>) -> ExecRes
                     );
                 }
             } else if name == "budget" {
-                let mut rec: Vec<(&str, String)> = vec![("fn", def.name.clone())];
-                for (k, e) in kwargs {
-                    rec.push((
-                        "dim",
-                        format!("{k}={}", interp.span_text(&ctx.module, e.span)),
-                    ));
-                }
-                interp.journal.record("simulate.budget", &rec);
+                let dimensions = kwargs
+                    .iter()
+                    .map(|(key, expr)| {
+                        format!("{key}={}", interp.span_text(&ctx.module, expr.span))
+                    })
+                    .collect::<Vec<_>>()
+                    .join(",");
+                interp.journal.record(
+                    "simulate.budget",
+                    &[("fn", def.name.clone()), ("dimensions", dimensions)],
+                );
             }
         }
     }
@@ -566,10 +569,7 @@ fn simulate_generate(
     };
     crate::prelude::authorize_configured_model(interp, ctx, def.span, "generate", "generate")?;
     let (prompt, max_tokens) = render_simulate_prompt(interp, ctx, def, ret_name);
-    let text = match interp.agent_generate(&prompt, max_tokens, String::new) {
-        Ok(text) => text,
-        Err(error) => return interp.model_err_at(ctx, def.span, &error),
-    };
+    let text = interp.agent_generate_observed(ctx, def.span, &prompt, max_tokens, String::new)?;
     if let Some(reason) = interp.budget_exceeded() {
         return interp.err_at(ctx, def.span, "BudgetExceeded", &reason);
     }

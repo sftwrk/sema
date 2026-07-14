@@ -824,7 +824,9 @@ fn math_value_is_finite(value: &MathValue) -> bool {
         MathValue::Vector(values) => values.iter().all(|value| value.is_finite()),
         MathValue::Matrix { data, .. } => data.iter().all(|value| value.is_finite()),
         // Complex components and CSR values are finite by construction.
-        MathValue::ComplexVector(_) | MathValue::ComplexMatrix { .. } => true,
+        MathValue::Complex(_) | MathValue::ComplexVector(_) | MathValue::ComplexMatrix { .. } => {
+            true
+        }
         MathValue::SparseMatrix(_) => true,
         MathValue::Set(values) | MathValue::List(values) | MathValue::Tuple(values) => {
             values.iter().all(math_value_is_finite)

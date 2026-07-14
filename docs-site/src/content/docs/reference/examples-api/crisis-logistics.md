@@ -650,18 +650,30 @@ def persist_cycle(incidents: list[Incident], plan: DispatchPlan) -> None !{fs.wr
         "generated_epoch_s": plan.generated_epoch_s,
     }))
 
+def dispatch_gauntlet_smoke() -> bool !{}:
+    # Real pre-acceptance obligation: the degraded path this scope falls back
+    # to must itself uphold the cycle invariants before any patch is trusted.
+    probe = degraded_cycle_result(0, [], 0)
+    return probe.snapshot.degraded and len(probe.plan.assignments) == 0
+
+def failed_cycle_replays_fixed() -> bool !{}:
+    # Gate closed until a real replay harness exists — the patch stays
+    # rejected and the cycle recovers via the degraded fallback.
+    return false
+
+
 @CrisisService
 def run_coordination_cycle(raw_reports: list[Report], resources: list[Resource], prior_incidents: list[Incident], now_epoch_s: i64) -> CrisisCycleResult !{model.invoke, model.embed, fs.write, net.connect, ffi.call, code.patch}:
     # Supervision scopes are structural. The healer cannot modify policy and can
     # only patch the blamed Sema region after replay and verification.
     supervise crisis_cycle:
-        restart limit=3, window="90s"
+        restart limit=3
         fallback degraded_cycle_result(len(raw_reports), prior_incidents, now_epoch_s)
-        heal budget=1, window="4h", scope=patch:
-            require passes(pre_patch_assure)
-            require passes(new_obligations)
-            require replay(failing_trace)
-            require monitors.conforming_after_burnin
+        heal budget=1:
+            # Acceptance gates are ordinary user predicates (LANGUAGE §5.11):
+            # each is evaluated and journaled as decision:heal.gate.
+            require dispatch_gauntlet_smoke()
+            require failed_cycle_replays_fixed()
             rollout shadow -> canary -> full
         incidents = ingest_reports(raw_reports, prior_incidents, now_epoch_s)
         plan = build_dispatch_plan(incidents, resources, now_epoch_s)
@@ -1258,6 +1270,76 @@ def main() -> None !{fs.read, fs.write, net.connect, model.invoke, model.embed, 
 
 
 
+# python (native adapter)
+
+Governed persistent Python worker — bring it in with `import python`; calls require their declared process effects.
+
+# interop
+
+## `python.import(module) -> any`
+
+Import a Python module through the governed persistent worker and return an authenticated immutable object handle.
+
+- domain: one nonempty dotted ASCII module name, at most 512 UTF-8 bytes
+- shape: scalar
+- returns: `any`
+- effects: `ffi.call`
+- example: `python.import("builtins")`
+
+## `python.call(module, member, args) -> any`
+
+Call one Python module member with explicit positional arguments and forwarded unique keyword arguments.
+
+- domain: bounded dotted ASCII module, one ASCII member, explicit positional-argument list, and unique forwarded keywords
+- shape: scalar
+- returns: `any`
+- keywords: any unique names
+- effects: `ffi.call`
+- example: `python.call("builtins", "len", [[1, 2]])`
+
+## `python.method(object, member, args) -> any`
+
+Resolve and call one exact member on an authenticated Python object handle.
+
+- domain: authenticated Python handle, one ASCII member, explicit positional-argument list, and unique forwarded keywords
+- shape: scalar
+- returns: `any`
+- keywords: any unique names
+- effects: `ffi.call`
+- example: `python.method(python.import("builtins"), "dict", [])`
+
+## `python.attr(object, member) -> any`
+
+Resolve one exact member on an authenticated Python object handle.
+
+- domain: authenticated Python handle and one ASCII member at most 256 UTF-8 bytes
+- shape: scalar
+- returns: `any`
+- effects: `ffi.call`
+- example: `python.attr(python.import("builtins"), "len")`
+
+## `python.str(object) -> str`
+
+Return Python's bounded string representation of an authenticated handle.
+
+- domain: authenticated Python object handle
+- shape: scalar
+- returns: `str`
+- effects: `ffi.call`
+- example: `python.str(python.import("builtins"))`
+
+## `python.free(object) -> any`
+
+Release an authenticated Python object handle and propagate worker failures.
+
+- domain: authenticated Python object handle
+- shape: scalar
+- returns: `any`
+- effects: `ffi.call`
+- example: `python.free(python.import("builtins"))`
+
+
+
 # `policies`
 
 # `def redact_for_public`
@@ -1335,6 +1417,26 @@ def persist_cycle(incidents: list[Incident], plan: DispatchPlan) -> None !{fs.wr
 **Returns** `None`
 
 **Effects** `!{fs.write}`
+
+# `def dispatch_gauntlet_smoke`
+
+```sema
+def dispatch_gauntlet_smoke() -> bool !{}
+```
+
+**Returns** `bool`
+
+**Effects** `!{}`
+
+# `def failed_cycle_replays_fixed`
+
+```sema
+def failed_cycle_replays_fixed() -> bool !{}
+```
+
+**Returns** `bool`
+
+**Effects** `!{}`
 
 # `def run_coordination_cycle`
 

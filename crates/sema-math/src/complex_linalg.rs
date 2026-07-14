@@ -1,14 +1,11 @@
-//! Bounded dense complex (`Complex64`) linear algebra: matmul, matvec, and a
-//! partial-pivot LU solve.
+//! Bounded dense complex (`Complex64`) linear algebra.
 //!
-//! These kernels mirror the checked dense-real contracts in `linalg.rs`:
-//! nonempty rank-2 shapes, exact preflighted element/work ceilings, per-step
-//! finite validation, scale-aware singularity thresholds, and a normalized
-//! residual gate on `solve`. Complex work is preflighted with an explicit
-//! 4x multiplier because one complex multiply-add is four real ones.
-//! Everything outside this slice (complex determinant/inverse/QR/eig/SVD,
-//! batching, mixed precision) is a typed `Unsupported` outcome elsewhere,
-//! never a silent fallback.
+//! Products, pivoted LU solve/inverse/determinant, phase-correct Householder
+//! QR, and principal matrix exp/sqrt/log kernels share exact shape, finite,
+//! aggregate-work, residual, and convergence gates. Complex work is counted
+//! as four real multiply-adds. Iterative matrix functions fail typed when the
+//! bounded algorithm cannot establish convergence; they never return a partial
+//! approximation.
 
 use crate::approx_domains::{ApproxDomainError, Complex64};
 use crate::LinalgError;
@@ -21,6 +18,18 @@ pub const MAX_COMPLEX_WORK: usize = 10_000_000;
 const COMPLEX_FLOP_FACTOR: usize = 4;
 /// Normalized residual gate shared with the dense-real solver.
 const RESIDUAL_TOLERANCE: f64 = 1e-10;
+
+const MATRIX_FUNCTION_TOLERANCE: f64 = 1e-12;
+const MAX_MATRIX_FUNCTION_ITERATIONS: usize = 64;
+const MAX_MATRIX_SQRT_ITERATIONS: usize = 32;
+
+#[derive(Clone, Debug)]
+pub struct ComplexQrFactor {
+    pub rows: usize,
+    pub cols: usize,
+    pub q: Vec<Complex64>,
+    pub r: Vec<Complex64>,
+}
 
 fn resource(detail: impl Into<String>) -> LinalgError {
     LinalgError::Resource {
@@ -356,4 +365,545 @@ pub fn complex_solve(
         });
     }
     Ok(solution)
+}
+
+fn real(value: f64, what: &str) -> Result<Complex64, LinalgError> {
+    checked(Complex64::from_real(value), what)
+}
+
+fn norm2(values: &[Complex64], what: &str) -> Result<f64, LinalgError> {
+    let scale = values
+        .iter()
+        .map(|value| magnitude(*value))
+        .fold(0.0, f64::max);
+    if scale == 0.0 {
+        return Ok(0.0);
+    }
+    let sum = values.iter().try_fold(0.0, |sum, value| {
+        let real = value.real() / scale;
+        let imag = value.imag() / scale;
+        let next = sum + real * real + imag * imag;
+        if next.is_finite() {
+            Ok(next)
+        } else {
+            Err(non_finite(what))
+        }
+    })?;
+    let norm = scale * sum.sqrt();
+    if norm.is_finite() {
+        Ok(norm)
+    } else {
+        Err(non_finite(what))
+    }
+}
+
+fn matrix_norm_inf(n: usize, matrix: &[Complex64], what: &str) -> Result<f64, LinalgError> {
+    let mut norm = 0.0_f64;
+    for row in 0..n {
+        let mut row_sum = 0.0_f64;
+        for value in &matrix[row * n..(row + 1) * n] {
+            row_sum += value.abs().map_err(|_| non_finite(what))?;
+            if !row_sum.is_finite() {
+                return Err(non_finite(what));
+            }
+        }
+        norm = norm.max(row_sum);
+    }
+    Ok(norm)
+}
+
+fn identity(n: usize) -> Result<Vec<Complex64>, LinalgError> {
+    let one = real(1.0, "complex identity")?;
+    let mut result = vec![ZERO; n * n];
+    for index in 0..n {
+        result[index * n + index] = one;
+    }
+    Ok(result)
+}
+
+fn matrix_scale(
+    matrix: &[Complex64],
+    scalar: f64,
+    what: &str,
+) -> Result<Vec<Complex64>, LinalgError> {
+    let scalar = real(scalar, what)?;
+    matrix
+        .iter()
+        .map(|value| checked(value.checked_mul(scalar), what))
+        .collect()
+}
+
+fn matrix_add(
+    left: &[Complex64],
+    right: &[Complex64],
+    subtract: bool,
+    what: &str,
+) -> Result<Vec<Complex64>, LinalgError> {
+    if left.len() != right.len() {
+        return Err(shape(format!(
+            "{what} operands must have equal lengths, got {} and {}",
+            left.len(),
+            right.len()
+        )));
+    }
+    left.iter()
+        .zip(right)
+        .map(|(left, right)| {
+            if subtract {
+                checked(left.checked_sub(*right), what)
+            } else {
+                checked(left.checked_add(*right), what)
+            }
+        })
+        .collect()
+}
+
+fn matrix_residual(
+    actual: &[Complex64],
+    expected: &[Complex64],
+    scale: f64,
+    what: &str,
+) -> Result<f64, LinalgError> {
+    let mut residual = 0.0_f64;
+    for (actual, expected) in actual.iter().zip(expected) {
+        let difference = checked(actual.checked_sub(*expected), what)?;
+        residual = residual.max(magnitude(difference) / scale.max(f64::MIN_POSITIVE));
+    }
+    if residual.is_finite() {
+        Ok(residual)
+    } else {
+        Err(non_finite(what))
+    }
+}
+
+/// Complex determinant from the checked pivoted LU factorization.
+pub fn complex_determinant(n: usize, matrix: &[Complex64]) -> Result<Complex64, LinalgError> {
+    let factor = match complex_lu(n, matrix, 1) {
+        Ok(factor) => factor,
+        Err(LinalgError::Singular { .. }) => return Ok(ZERO),
+        Err(error) => return Err(error),
+    };
+    let mut determinant = real(1.0, "complex determinant identity")?;
+    for index in 0..n {
+        determinant = checked(
+            determinant.checked_mul(factor.data[index * n + index]),
+            "complex determinant product",
+        )?;
+        if factor.swaps[index] != index {
+            determinant = checked(
+                determinant.checked_mul(real(-1.0, "complex determinant sign")?),
+                "complex determinant sign",
+            )?;
+        }
+    }
+    Ok(determinant)
+}
+
+/// Checked inverse with a normalized residual gate for every output column.
+pub fn complex_inverse(n: usize, matrix: &[Complex64]) -> Result<Vec<Complex64>, LinalgError> {
+    let factor = complex_lu(n, matrix, 4)?;
+    let inverse = factor.inverse()?;
+    let product = complex_matmul(n, n, matrix, n, n, &inverse)?;
+    let expected = identity(n)?;
+    let residual = matrix_residual(
+        &product,
+        &expected,
+        matrix_norm_inf(n, matrix, "complex inverse scale")?
+            * matrix_norm_inf(n, &inverse, "complex inverse scale")?,
+        "complex inverse residual",
+    )?;
+    if residual > RESIDUAL_TOLERANCE {
+        return Err(LinalgError::IllConditioned {
+            condition: factor.norm * norm_inf(n, &inverse),
+            residual,
+            detail: "normalized complex inverse residual exceeds tolerance".into(),
+        });
+    }
+    Ok(inverse)
+}
+
+/// Full phase-correct Householder QR satisfying `A = Q R` and `QᴴQ = I`.
+pub fn complex_qr(
+    rows: usize,
+    cols: usize,
+    matrix: &[Complex64],
+) -> Result<ComplexQrFactor, LinalgError> {
+    let r_elements = checked_operand(rows, cols, matrix, "complex QR matrix")?;
+    checked_product(
+        &[rows, rows, cols, 6, COMPLEX_FLOP_FACTOR],
+        MAX_COMPLEX_WORK,
+        "complex QR work",
+    )?;
+    let q_elements = checked_product(
+        &[rows, rows],
+        MAX_COMPLEX_ELEMENTS,
+        "complex QR Q output elements",
+    )?;
+    if q_elements
+        .checked_add(r_elements)
+        .ok_or_else(|| resource("complex QR output element count overflows usize"))?
+        > MAX_COMPLEX_ELEMENTS
+    {
+        return Err(resource("complex QR output exceeds the element limit"));
+    }
+    let mut q = identity(rows)?;
+    let mut r = matrix.to_vec();
+    for column in 0..rows.min(cols) {
+        let mut reflector = (column..rows)
+            .map(|row| r[row * cols + column])
+            .collect::<Vec<_>>();
+        let norm = norm2(&reflector, "complex QR column norm")?;
+        if norm == 0.0 {
+            continue;
+        }
+        let head_abs = reflector[0]
+            .abs()
+            .map_err(|_| non_finite("complex QR reflector head"))?;
+        let phase = if head_abs == 0.0 {
+            real(1.0, "complex QR reflector phase")?
+        } else {
+            reflector[0]
+                .checked_div(real(head_abs, "complex QR reflector phase")?)
+                .map_err(|_| non_finite("complex QR reflector phase"))?
+        };
+        let alpha = checked(
+            phase.checked_mul(real(-norm, "complex QR diagonal")?),
+            "complex QR diagonal",
+        )?;
+        reflector[0] = checked(reflector[0].checked_sub(alpha), "complex QR reflector head")?;
+        let reflector_norm = norm2(&reflector, "complex QR reflector norm")?;
+        let inverse_norm = real(1.0 / reflector_norm, "complex QR reflector normalization")?;
+        for value in &mut reflector {
+            *value = checked(
+                value.checked_mul(inverse_norm),
+                "complex QR reflector normalization",
+            )?;
+        }
+        for target in column..cols {
+            let mut projection = ZERO;
+            for (offset, value) in reflector.iter().enumerate() {
+                projection = fused(
+                    projection,
+                    value.conjugate(),
+                    r[(column + offset) * cols + target],
+                    "complex QR R projection",
+                )?;
+            }
+            let twice = checked(
+                projection.checked_mul(real(2.0, "complex QR reflection")?),
+                "complex QR reflection",
+            )?;
+            for (offset, value) in reflector.iter().enumerate() {
+                let update = checked(value.checked_mul(twice), "complex QR R reflector product")?;
+                let index = (column + offset) * cols + target;
+                r[index] = checked(
+                    r[index].checked_sub(update),
+                    "complex QR R reflector update",
+                )?;
+            }
+        }
+        for row in 0..rows {
+            let mut projection = ZERO;
+            for (offset, value) in reflector.iter().enumerate() {
+                projection = fused(
+                    projection,
+                    q[row * rows + column + offset],
+                    *value,
+                    "complex QR Q projection",
+                )?;
+            }
+            let twice = checked(
+                projection.checked_mul(real(2.0, "complex QR reflection")?),
+                "complex QR reflection",
+            )?;
+            for (offset, value) in reflector.iter().enumerate() {
+                let update = checked(
+                    twice.checked_mul(value.conjugate()),
+                    "complex QR Q reflector product",
+                )?;
+                let index = row * rows + column + offset;
+                q[index] = checked(
+                    q[index].checked_sub(update),
+                    "complex QR Q reflector update",
+                )?;
+            }
+        }
+        r[column * cols + column] = alpha;
+        for row in column + 1..rows {
+            r[row * cols + column] = ZERO;
+        }
+    }
+    let mut orthogonality = 0.0_f64;
+    for left in 0..rows {
+        for right in 0..rows {
+            let mut product = ZERO;
+            for row in 0..rows {
+                product = fused(
+                    product,
+                    q[row * rows + left].conjugate(),
+                    q[row * rows + right],
+                    "complex QR orthogonality",
+                )?;
+            }
+            let expected = if left == right {
+                real(1.0, "complex QR orthogonality")?
+            } else {
+                ZERO
+            };
+            orthogonality = orthogonality.max(magnitude(checked(
+                product.checked_sub(expected),
+                "complex QR orthogonality",
+            )?));
+        }
+    }
+    let reconstructed = complex_matmul(rows, rows, &q, rows, cols, &r)?;
+    let residual = matrix_residual(
+        &reconstructed,
+        matrix,
+        matrix
+            .iter()
+            .map(|value| magnitude(*value))
+            .fold(0.0, f64::max),
+        "complex QR reconstruction",
+    )?;
+    let self_check = residual.max(orthogonality);
+    if self_check > RESIDUAL_TOLERANCE {
+        return Err(LinalgError::IllConditioned {
+            condition: f64::NAN,
+            residual: self_check,
+            detail: "complex QR self-check exceeds tolerance".into(),
+        });
+    }
+    Ok(ComplexQrFactor { rows, cols, q, r })
+}
+
+/// Principal matrix exponential by scaling, bounded Taylor evaluation, and
+/// squaring. The aggregate work ceiling includes every possible iteration.
+pub fn complex_matrix_exponential(
+    n: usize,
+    matrix: &[Complex64],
+) -> Result<Vec<Complex64>, LinalgError> {
+    checked_operand(n, n, matrix, "complex matrix exponential")?;
+    if n == 1 {
+        return Ok(vec![checked(
+            matrix[0].exp(),
+            "complex matrix exponential",
+        )?]);
+    }
+    let norm = matrix_norm_inf(n, matrix, "complex matrix exponential norm")?;
+    let squarings = if norm <= 0.5 {
+        0
+    } else {
+        (norm / 0.5).log2().ceil().max(0.0) as usize
+    };
+    if squarings > MAX_MATRIX_FUNCTION_ITERATIONS {
+        return Err(resource(format!(
+            "complex matrix exponential requires {squarings} scaling steps, exceeding the {} limit",
+            MAX_MATRIX_FUNCTION_ITERATIONS
+        )));
+    }
+    checked_product(
+        &[
+            n,
+            n,
+            n,
+            MAX_MATRIX_FUNCTION_ITERATIONS + squarings,
+            COMPLEX_FLOP_FACTOR,
+        ],
+        MAX_COMPLEX_WORK,
+        "complex matrix exponential aggregate work",
+    )?;
+    let divisor = 2.0_f64.powi(squarings as i32);
+    let scaled = matrix_scale(matrix, 1.0 / divisor, "complex matrix exponential scaling")?;
+    let mut sum = identity(n)?;
+    let mut term = sum.clone();
+    let mut converged = false;
+    for order in 1..=MAX_MATRIX_FUNCTION_ITERATIONS {
+        term = complex_matmul(n, n, &term, n, n, &scaled)?;
+        term = matrix_scale(
+            &term,
+            1.0 / order as f64,
+            "complex matrix exponential series",
+        )?;
+        sum = matrix_add(&sum, &term, false, "complex matrix exponential series")?;
+        let term_norm = matrix_norm_inf(n, &term, "complex matrix exponential term")?;
+        let sum_norm = matrix_norm_inf(n, &sum, "complex matrix exponential sum")?;
+        if term_norm <= MATRIX_FUNCTION_TOLERANCE * sum_norm.max(1.0) {
+            converged = true;
+            break;
+        }
+    }
+    if !converged {
+        return Err(LinalgError::IllConditioned {
+            condition: f64::NAN,
+            residual: matrix_norm_inf(n, &term, "complex matrix exponential residual")?,
+            detail: "complex matrix exponential series did not converge within its bounded order"
+                .into(),
+        });
+    }
+    for _ in 0..squarings {
+        sum = complex_matmul(n, n, &sum, n, n, &sum)?;
+    }
+    Ok(sum)
+}
+
+/// Principal matrix square root by bounded Denman-Beavers iteration.
+pub fn complex_matrix_sqrt(n: usize, matrix: &[Complex64]) -> Result<Vec<Complex64>, LinalgError> {
+    checked_operand(n, n, matrix, "complex matrix square root")?;
+    if n == 1 {
+        return Ok(vec![checked(
+            matrix[0].sqrt(),
+            "complex matrix square root",
+        )?]);
+    }
+    checked_product(
+        &[n, n, n, MAX_MATRIX_SQRT_ITERATIONS, 16, COMPLEX_FLOP_FACTOR],
+        MAX_COMPLEX_WORK,
+        "complex matrix square-root aggregate work",
+    )?;
+    let mut y = matrix.to_vec();
+    let mut z = identity(n)?;
+    let mut converged = false;
+    for _ in 0..MAX_MATRIX_SQRT_ITERATIONS {
+        let inverse_y = complex_inverse(n, &y)?;
+        let inverse_z = complex_inverse(n, &z)?;
+        let next_y = matrix_scale(
+            &matrix_add(&y, &inverse_z, false, "complex matrix square root")?,
+            0.5,
+            "complex matrix square root",
+        )?;
+        let next_z = matrix_scale(
+            &matrix_add(&z, &inverse_y, false, "complex matrix square root")?,
+            0.5,
+            "complex matrix square root",
+        )?;
+        let delta = matrix_residual(
+            &next_y,
+            &y,
+            matrix_norm_inf(n, &next_y, "complex matrix square-root scale")?,
+            "complex matrix square-root convergence",
+        )?;
+        y = next_y;
+        z = next_z;
+        if delta <= MATRIX_FUNCTION_TOLERANCE {
+            converged = true;
+            break;
+        }
+    }
+    let squared = complex_matmul(n, n, &y, n, n, &y)?;
+    let residual = matrix_residual(
+        &squared,
+        matrix,
+        matrix_norm_inf(n, matrix, "complex matrix square-root residual scale")?,
+        "complex matrix square-root residual",
+    )?;
+    if !converged || residual > RESIDUAL_TOLERANCE {
+        return Err(LinalgError::IllConditioned {
+            condition: f64::NAN,
+            residual,
+            detail:
+                "principal complex matrix square root did not converge within its bounded iteration"
+                    .into(),
+        });
+    }
+    Ok(y)
+}
+
+/// Principal matrix logarithm using repeated principal square roots followed
+/// by the matrix atanh series `log(A) = 2 * atanh((A-I)(A+I)^-1)`.
+pub fn complex_matrix_logarithm(
+    n: usize,
+    matrix: &[Complex64],
+) -> Result<Vec<Complex64>, LinalgError> {
+    checked_operand(n, n, matrix, "complex matrix logarithm")?;
+    if n == 1 {
+        return Ok(vec![checked(matrix[0].log(), "complex matrix logarithm")?]);
+    }
+    checked_product(
+        &[
+            n,
+            n,
+            n,
+            MAX_MATRIX_FUNCTION_ITERATIONS,
+            20,
+            COMPLEX_FLOP_FACTOR,
+        ],
+        MAX_COMPLEX_WORK,
+        "complex matrix logarithm aggregate work",
+    )?;
+    let identity = identity(n)?;
+    let mut reduced = matrix.to_vec();
+    let mut roots = 0_usize;
+    loop {
+        let distance = matrix_norm_inf(
+            n,
+            &matrix_add(
+                &reduced,
+                &identity,
+                true,
+                "complex matrix logarithm reduction",
+            )?,
+            "complex matrix logarithm reduction",
+        )?;
+        if distance <= 0.5 {
+            break;
+        }
+        if roots == 8 {
+            return Err(LinalgError::IllConditioned {
+                condition: f64::NAN,
+                residual: distance,
+                detail: "complex matrix logarithm did not enter its convergent series domain after 8 principal square roots"
+                    .into(),
+            });
+        }
+        reduced = complex_matrix_sqrt(n, &reduced)?;
+        roots += 1;
+    }
+    let numerator = matrix_add(
+        &reduced,
+        &identity,
+        true,
+        "complex matrix logarithm numerator",
+    )?;
+    let denominator = matrix_add(
+        &reduced,
+        &identity,
+        false,
+        "complex matrix logarithm denominator",
+    )?;
+    let denominator_inverse = complex_inverse(n, &denominator)?;
+    let y = complex_matmul(n, n, &numerator, n, n, &denominator_inverse)?;
+    let y_squared = complex_matmul(n, n, &y, n, n, &y)?;
+    let mut term = y.clone();
+    let mut sum = y;
+    let mut converged = false;
+    for order in 1..=MAX_MATRIX_FUNCTION_ITERATIONS {
+        term = complex_matmul(n, n, &term, n, n, &y_squared)?;
+        let scaled = matrix_scale(
+            &term,
+            1.0 / (2 * order + 1) as f64,
+            "complex matrix logarithm series",
+        )?;
+        sum = matrix_add(&sum, &scaled, false, "complex matrix logarithm series")?;
+        if matrix_norm_inf(n, &scaled, "complex matrix logarithm term")?
+            <= MATRIX_FUNCTION_TOLERANCE
+                * matrix_norm_inf(n, &sum, "complex matrix logarithm sum")?.max(1.0)
+        {
+            converged = true;
+            break;
+        }
+    }
+    if !converged {
+        return Err(LinalgError::IllConditioned {
+            condition: f64::NAN,
+            residual: matrix_norm_inf(n, &term, "complex matrix logarithm residual")?,
+            detail: "complex matrix logarithm series did not converge within its bounded order"
+                .into(),
+        });
+    }
+    matrix_scale(
+        &sum,
+        2.0_f64.powi(roots as i32 + 1),
+        "complex matrix logarithm rescaling",
+    )
 }

@@ -58,6 +58,9 @@ pub enum Value {
     /// Native n-dimensional dense tensor (§5.32): row-major typed data with a
     /// `shape`. Scalars are shape `[]`, vectors `[n]`, matrices `[r, c]`.
     Tensor(Rc<TensorVal>),
+    /// Immutable canonical CSR matrix. Sparse storage survives equation/runtime
+    /// crossings and can re-enter any sparse kernel without densification.
+    SparseMatrix(Rc<sema_math::CsrMatrix>),
     /// Owned, lazy task handle. The captured expression starts on `join`/
     /// `await`, may be cancelled before start, and records a typed terminal
     /// result instead of pretending an already-computed value is asynchronous.
@@ -917,6 +920,7 @@ impl Value {
             Value::Sim(_) => "Sim".into(),
             Value::Embedding(_) => "Embedding".into(),
             Value::Tensor(_) => "Tensor".into(),
+            Value::SparseMatrix(_) => "SparseMatrix".into(),
             Value::Task(_) => "Task".into(),
             Value::Agent(_) => "Agent".into(),
             Value::Circuit(_) => "CircuitRun".into(),
@@ -1085,6 +1089,7 @@ impl Value {
             (Value::Truth(a), Value::Truth(b)) => a == b,
             (Value::Dict(a), Value::Dict(b)) => a.borrow().eq_values(&b.borrow()),
             (Value::Tensor(a), Value::Tensor(b)) => a.shape == b.shape && a.data == b.data,
+            (Value::SparseMatrix(a), Value::SparseMatrix(b)) => a == b,
             (Value::Struct(a), Value::Struct(b)) => {
                 a.ty == b.ty && {
                     let (fa, fb) = (a.fields.borrow(), b.fields.borrow());
@@ -1357,6 +1362,12 @@ impl Renderer {
             Value::Sim(value) => self.push(&format!("Sim(score={value:.3})")),
             Value::Embedding(value) => self.push(&format!("Embedding[{}]", value.len())),
             Value::Tensor(value) => self.tensor(value),
+            Value::SparseMatrix(value) => self.push(&format!(
+                "SparseMatrix[{}x{}](nnz={}, format=csr)",
+                value.rows(),
+                value.cols(),
+                value.nnz()
+            )),
             Value::Task(value) => {
                 self.push(&format!("Task(id={}, status={})", value.id, value.status()))
             }

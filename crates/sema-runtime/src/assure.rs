@@ -2120,6 +2120,7 @@ enum Gen {
     },
     Tuple(Vec<Gen>),
     Option(Box<Gen>),
+    Union(Vec<Gen>),
     Embedding,
     Enum {
         name: String,
@@ -2214,6 +2215,10 @@ impl Gen {
                         vec![item.gen(interp, ctx, rng, budget)?],
                     ))
                 }
+            }
+            Gen::Union(items) => {
+                let index = (rng.next() as usize) % items.len();
+                items[index].gen(interp, ctx, rng, budget)
             }
             Gen::Embedding => {
                 // A bounded, non-empty embedding: fixed width 64 with rng-derived
@@ -2595,6 +2600,12 @@ fn gen_for_type(
         TypeKind::None => Err("the `None` type has no varying input domain".to_string()),
         TypeKind::Fn { .. } => Err("function-valued inputs are unsupported".to_string()),
         TypeKind::Tuple(items) => Ok(Gen::Tuple(
+            items
+                .iter()
+                .map(|item| gen_for_type(item, module, parsed, stack, nodes, depth + 1))
+                .collect::<Result<Vec<_>, _>>()?,
+        )),
+        TypeKind::Union(items) => Ok(Gen::Union(
             items
                 .iter()
                 .map(|item| gen_for_type(item, module, parsed, stack, nodes, depth + 1))

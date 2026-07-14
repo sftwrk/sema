@@ -610,16 +610,27 @@ def persist_safety_batch(events: list[AdverseEvent], packets: list[ReviewPacket]
         "packets": len(packets),
     }))
 
+def degraded_batch_is_conservative() -> bool !{}:
+    # Real pre-acceptance obligation: the degraded fallback must never claim
+    # events or board packets before any patch is trusted.
+    probe = degraded_safety_summary(0)
+    return probe.degraded and probe.events == 0 and probe.packets == 0
+
+def failed_batch_replays_fixed() -> bool !{}:
+    # Gate closed until a real replay harness exists — the patch stays
+    # rejected and the batch recovers via the degraded fallback.
+    return false
+
 @TrialSafetyOps
 def run_safety_batch(reports: list[SafetyReport], prior: list[AdverseEvent], labs: list[LabObservation]) -> SafetyRunSummary !{fs.read, fs.write, ffi.call, model.invoke, model.embed, code.patch, observe.record}:
     supervise safety_batch:
-        restart limit=2, window="120s"
+        restart limit=2
         fallback degraded_safety_summary(len(reports))
-        heal budget=1, window="24h", scope=patch:
-            require passes(pre_patch_assure)
-            require passes(new_obligations)
-            require replay(failing_trace)
-            require monitors.conforming_after_burnin
+        heal budget=1:
+            # Acceptance gates are ordinary user predicates (LANGUAGE §5.11):
+            # each is evaluated and journaled as decision:heal.gate.
+            require degraded_batch_is_conservative()
+            require failed_batch_replays_fixed()
             rollout shadow -> canary -> full
         events = intake_reports(reports, prior)
         packets = prepare_board_packets(events, labs)
@@ -1061,6 +1072,76 @@ def main() -> None !{fs.read, fs.write, net.connect, ffi.call, model.invoke, mod
 
 
 
+# python (native adapter)
+
+Governed persistent Python worker — bring it in with `import python`; calls require their declared process effects.
+
+# interop
+
+## `python.import(module) -> any`
+
+Import a Python module through the governed persistent worker and return an authenticated immutable object handle.
+
+- domain: one nonempty dotted ASCII module name, at most 512 UTF-8 bytes
+- shape: scalar
+- returns: `any`
+- effects: `ffi.call`
+- example: `python.import("builtins")`
+
+## `python.call(module, member, args) -> any`
+
+Call one Python module member with explicit positional arguments and forwarded unique keyword arguments.
+
+- domain: bounded dotted ASCII module, one ASCII member, explicit positional-argument list, and unique forwarded keywords
+- shape: scalar
+- returns: `any`
+- keywords: any unique names
+- effects: `ffi.call`
+- example: `python.call("builtins", "len", [[1, 2]])`
+
+## `python.method(object, member, args) -> any`
+
+Resolve and call one exact member on an authenticated Python object handle.
+
+- domain: authenticated Python handle, one ASCII member, explicit positional-argument list, and unique forwarded keywords
+- shape: scalar
+- returns: `any`
+- keywords: any unique names
+- effects: `ffi.call`
+- example: `python.method(python.import("builtins"), "dict", [])`
+
+## `python.attr(object, member) -> any`
+
+Resolve one exact member on an authenticated Python object handle.
+
+- domain: authenticated Python handle and one ASCII member at most 256 UTF-8 bytes
+- shape: scalar
+- returns: `any`
+- effects: `ffi.call`
+- example: `python.attr(python.import("builtins"), "len")`
+
+## `python.str(object) -> str`
+
+Return Python's bounded string representation of an authenticated handle.
+
+- domain: authenticated Python object handle
+- shape: scalar
+- returns: `str`
+- effects: `ffi.call`
+- example: `python.str(python.import("builtins"))`
+
+## `python.free(object) -> any`
+
+Release an authenticated Python object handle and propagate worker failures.
+
+- domain: authenticated Python object handle
+- shape: scalar
+- returns: `any`
+- effects: `ffi.call`
+- example: `python.free(python.import("builtins"))`
+
+
+
 # `policies`
 
 # `def mask_labeled_identifier`
@@ -1232,6 +1313,26 @@ def persist_safety_batch(events: list[AdverseEvent], packets: list[ReviewPacket]
 **Returns** `None`
 
 **Effects** `!{fs.write}`
+
+# `def degraded_batch_is_conservative`
+
+```sema
+def degraded_batch_is_conservative() -> bool !{}
+```
+
+**Returns** `bool`
+
+**Effects** `!{}`
+
+# `def failed_batch_replays_fixed`
+
+```sema
+def failed_batch_replays_fixed() -> bool !{}
+```
+
+**Returns** `bool`
+
+**Effects** `!{}`
 
 # `def run_safety_batch`
 

@@ -25,16 +25,27 @@ def persist_safety_batch(events: list[AdverseEvent], packets: list[ReviewPacket]
         "packets": len(packets),
     }))
 
+def degraded_batch_is_conservative() -> bool !{}:
+    # Real pre-acceptance obligation: the degraded fallback must never claim
+    # events or board packets before any patch is trusted.
+    probe = degraded_safety_summary(0)
+    return probe.degraded and probe.events == 0 and probe.packets == 0
+
+def failed_batch_replays_fixed() -> bool !{}:
+    # Gate closed until a real replay harness exists — the patch stays
+    # rejected and the batch recovers via the degraded fallback.
+    return false
+
 @TrialSafetyOps
 def run_safety_batch(reports: list[SafetyReport], prior: list[AdverseEvent], labs: list[LabObservation]) -> SafetyRunSummary !{fs.read, fs.write, ffi.call, model.invoke, model.embed, code.patch, observe.record}:
     supervise safety_batch:
-        restart limit=2, window="120s"
+        restart limit=2
         fallback degraded_safety_summary(len(reports))
-        heal budget=1, window="24h", scope=patch:
-            require passes(pre_patch_assure)
-            require passes(new_obligations)
-            require replay(failing_trace)
-            require monitors.conforming_after_burnin
+        heal budget=1:
+            # Acceptance gates are ordinary user predicates (LANGUAGE §5.11):
+            # each is evaluated and journaled as decision:heal.gate.
+            require degraded_batch_is_conservative()
+            require failed_batch_replays_fixed()
             rollout shadow -> canary -> full
         events = intake_reports(reports, prior)
         packets = prepare_board_packets(events, labs)

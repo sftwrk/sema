@@ -236,6 +236,11 @@ fn render_type(t: &Type) -> String {
                 )
             }
         }
+        TypeKind::Union(items) => items
+            .iter()
+            .map(render_type)
+            .collect::<Vec<_>>()
+            .join(" | "),
         TypeKind::Tuple(ts) => format!(
             "({})",
             ts.iter().map(render_type).collect::<Vec<_>>().join(", ")

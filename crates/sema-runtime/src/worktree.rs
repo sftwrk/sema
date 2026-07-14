@@ -20,7 +20,7 @@ impl WorkStatus {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct WorkUnit {
     pub id: String,
     pub parent: String,
@@ -30,7 +30,7 @@ pub struct WorkUnit {
     pub stall_reason: String,
 }
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct WorkTree {
     pub units: Vec<WorkUnit>,
 }

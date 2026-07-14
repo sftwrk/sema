@@ -103,6 +103,10 @@ impl Interp {
             TypeKind::Tuple(items) => {
                 Value::tuple(items.iter().map(|t| self.zero_value(t)).collect())
             }
+            TypeKind::Union(items) => items
+                .first()
+                .map(|item| self.zero_value(item))
+                .unwrap_or(Value::None),
             TypeKind::Fn { .. } => Value::None,
             TypeKind::Named { path, args } => {
                 let name = path.last().map(String::as_str).unwrap_or("");
@@ -123,8 +127,13 @@ impl Interp {
                     "Prompt" => Value::Prompt(Rc::new(PromptVal { lines: Vec::new() })),
                     _ => {
                         if let Some(info) = self.enums.get(name) {
-                            if let Some(first) = info.variants.first() {
-                                return Value::enum_val(name, first, Vec::new());
+                            if let Some(first) = info
+                                .decl
+                                .variants
+                                .iter()
+                                .find(|variant| variant.params.is_empty())
+                            {
+                                return Value::enum_val(name, &first.name, Vec::new());
                             }
                         }
                         if self.structs.contains_key(name) {

@@ -12,16 +12,27 @@ struct CellRunSummary:
     faulted: bool
     recovery_ticket: Option[RecoveryPlan]
 
+def cell_recovery_invariants_hold() -> bool !{}:
+    # Real pre-acceptance obligation: a completed summary must never carry a
+    # fault or a recovery ticket before any patch is trusted.
+    probe = completed_summary("gate-probe")
+    return probe.completed and not probe.faulted
+
+def failed_order_replays_fixed() -> bool !{}:
+    # Gate closed until a real replay harness exists — the patch stays
+    # rejected and the cell recovers via safe_stop.
+    return false
+
 @CellRuntime
 def run_supervised_order(order: WorkOrder, pick: Pose, place: Pose) -> CellRunSummary !{ffi.call, net.connect, model.invoke, model.embed, fs.write, code.patch}:
     supervise robot_cell:
-        restart limit=1, window="30s"
+        restart limit=1
         fallback safe_stop()
-        heal budget=1, window="12h", scope=patch:
-            require passes(pre_patch_assure)
-            require passes(new_obligations)
-            require replay(failing_trace)
-            require monitors.conforming_after_burnin
+        heal budget=1:
+            # Acceptance gates are ordinary user predicates (LANGUAGE §5.11):
+            # each is evaluated and journaled as decision:heal.gate.
+            require cell_recovery_invariants_hold()
+            require failed_order_replays_fixed()
             rollout shadow -> canary -> full
         execute_order(order, pick, place)
         return completed_summary(order.id)

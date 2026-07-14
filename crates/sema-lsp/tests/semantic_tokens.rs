@@ -156,7 +156,12 @@ fn semantic_tokens_cover_declarations_without_touching_strings() {
     assert!(tokens.contains(&(def_line, 4, 3, ty("function"))), "add");
     assert!(tokens.contains(&(def_line, 8, 1, ty("parameter"))), "a");
     assert!(tokens.contains(&(def_line, 16, 1, ty("parameter"))), "b");
-    let row_col = SOURCE.lines().nth(def_line as usize).unwrap().find("fs").unwrap() as u32;
+    let row_col = SOURCE
+        .lines()
+        .nth(def_line as usize)
+        .unwrap()
+        .find("fs")
+        .unwrap() as u32;
     assert!(
         tokens.contains(&(def_line, row_col, 2, ty("namespace"))),
         "fs capability"

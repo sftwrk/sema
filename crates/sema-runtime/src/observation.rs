@@ -1,7 +1,12 @@
 //! Versioned, bounded, redaction-safe debugger observation ABI (RUNTIME RT-17).
 #![cfg_attr(feature = "no-journal", allow(dead_code))]
 
+use sema_core::ast::FnDef;
+use sema_core::span::Span;
 use sha2::{Digest, Sha256};
+
+use crate::errors::{ExecResult, Flow, RtError};
+use crate::interp::Interp;
 
 use crate::json;
 use crate::value::Value;
@@ -57,6 +62,11 @@ pub(crate) enum ObservationRecord {
     Artifact {
         node_id: String,
         digest: String,
+    },
+    Input {
+        node_id: String,
+        digest: String,
+        complete: bool,
     },
     Gap {
         reason: String,
@@ -124,11 +134,17 @@ impl ObservationV1<'_> {
             Some(_) => return Err("observation source and AST ids must be canonical".into()),
             None => ("null".into(), "null".into()),
         };
-        if let ObservationRecord::Artifact { digest, .. } = &self.record {
-            match &self.payload {
+        match &self.record {
+            ObservationRecord::Artifact { digest, .. }
+            | ObservationRecord::Input { digest, .. } => match &self.payload {
                 ObservationPayload::Digest(payload_digest) if payload_digest == digest => {}
-                _ => return Err("artifact observation payload must carry the record digest".into()),
-            }
+                _ => {
+                    return Err(
+                        "artifact and input observations must carry their record digest".into(),
+                    )
+                }
+            },
+            _ => {}
         }
         let payload = self.payload.json()?;
         let record = self.record.json()?;
@@ -260,6 +276,20 @@ impl ObservationRecord {
                     json::escape(node_id),
                 ))
             }
+            Self::Input {
+                node_id,
+                digest,
+                complete,
+            } => {
+                validate_id(node_id, "input node")?;
+                if !valid_digest(digest) {
+                    return Err("input digest must be lowercase SHA-256".into());
+                }
+                Ok(format!(
+                    "{{\"type\":\"input\",\"node_id\":\"{}\",\"digest\":\"{digest}\",\"complete\":{complete}}}",
+                    json::escape(node_id),
+                ))
+            }
             Self::Gap {
                 reason,
                 lost_records,
@@ -280,7 +310,8 @@ impl ObservationRecord {
 }
 
 const NODE_KINDS: &[&str] = &[
-    "circuit", "agent", "task", "fork", "merge", "decision", "gate", "artifact",
+    "circuit", "agent", "task", "function", "tool", "model", "world", "proof", "effect", "retry",
+    "fork", "merge", "decision", "gate", "artifact",
 ];
 const EDGE_KINDS: &[&str] = &[
     "dependency",
@@ -332,6 +363,322 @@ pub(crate) fn redacted_status(
     )
 }
 
+pub(crate) struct OperationObservation {
+    circuit_id: String,
+    module: String,
+    span: Span,
+    node_id: String,
+    span_id: String,
+}
+
+pub(crate) fn function_node_kind(def: &FnDef) -> &'static str {
+    if def.effects.as_ref().is_some_and(|effects| {
+        effects.iter().any(|effect| {
+            effect.path.first().is_some_and(|root| {
+                matches!(root.as_str(), "lean" | "proof" | "solver" | "smt" | "z3")
+            })
+        })
+    }) {
+        "proof"
+    } else {
+        "function"
+    }
+}
+
+pub(crate) fn namespaced_node_kind(ns: &str, effectful: bool) -> Option<&'static str> {
+    match ns {
+        "model" | "semantic" => Some("model"),
+        "simulation" => Some("world"),
+        "lean" | "proof" | "solver" | "smt" | "z3" => Some("proof"),
+        _ if effectful => Some("effect"),
+        _ => None,
+    }
+}
+
+pub(crate) fn work_input_digest(args: &[Value], kwargs: &[(String, Value)]) -> (String, bool) {
+    let mut digest = Sha256::new();
+    digest.update(b"sema.work-input/v1\0");
+    digest.update((args.len() as u64).to_be_bytes());
+    let mut complete = true;
+    for value in args {
+        hash_input_value(&mut digest, value, &mut complete);
+    }
+    let mut ordered = kwargs.iter().collect::<Vec<_>>();
+    ordered.sort_unstable_by(|left, right| left.0.as_bytes().cmp(right.0.as_bytes()));
+    digest.update((ordered.len() as u64).to_be_bytes());
+    for (name, value) in ordered {
+        hash_bytes(&mut digest, name.as_bytes());
+        hash_input_value(&mut digest, value, &mut complete);
+    }
+    (hex(&digest.finalize()), complete)
+}
+
+fn hash_input_value(digest: &mut Sha256, value: &Value, complete: &mut bool) {
+    match json::try_to_json(value) {
+        Ok(encoded) => {
+            digest.update(b"value");
+            hash_bytes(digest, encoded.as_bytes());
+        }
+        Err(_) => {
+            *complete = false;
+            digest.update(b"redacted-unsupported");
+            hash_bytes(digest, value.type_name().as_bytes());
+        }
+    }
+}
+
+fn hash_bytes(digest: &mut Sha256, bytes: &[u8]) {
+    digest.update((bytes.len() as u64).to_be_bytes());
+    digest.update(bytes);
+}
+
+impl Interp {
+    pub(crate) fn begin_operation_observation(
+        &mut self,
+        module: &str,
+        span: Span,
+        node_kind: &'static str,
+        title: &str,
+        args: &[Value],
+        kwargs: &[(String, Value)],
+    ) -> ExecResult<Option<OperationObservation>> {
+        if !self.journal.observations_enabled()
+            || (self.circuit_stack.is_empty() && self.journal.parent_observation().is_none())
+        {
+            return Ok(None);
+        }
+        let (input_digest, complete) = work_input_digest(args, kwargs);
+        self.begin_operation_observation_digest(
+            module,
+            span,
+            node_kind,
+            title,
+            input_digest,
+            complete,
+        )
+    }
+
+    pub(crate) fn begin_model_observation(
+        &mut self,
+        module: &str,
+        span: Span,
+        prompt: &str,
+        max_tokens: usize,
+    ) -> ExecResult<Option<OperationObservation>> {
+        if !self.journal.observations_enabled()
+            || (self.circuit_stack.is_empty() && self.journal.parent_observation().is_none())
+        {
+            return Ok(None);
+        }
+        let mut digest = Sha256::new();
+        digest.update(b"sema.model-input/v1\0");
+        hash_bytes(&mut digest, prompt.as_bytes());
+        digest.update((max_tokens as u64).to_be_bytes());
+        self.begin_operation_observation_digest(
+            module,
+            span,
+            "model",
+            "model.generate",
+            hex(&digest.finalize()),
+            true,
+        )
+    }
+
+    fn begin_operation_observation_digest(
+        &mut self,
+        module: &str,
+        span: Span,
+        node_kind: &'static str,
+        title: &str,
+        input_digest: String,
+        complete: bool,
+    ) -> ExecResult<Option<OperationObservation>> {
+        let (circuit_id, circuit_node, identity_scope, started_ns) =
+            if let Some(frame) = self.circuit_stack.last() {
+                (
+                    frame.run_id.clone(),
+                    frame.observation_node_id(),
+                    frame.run_id.clone(),
+                    frame.observation_elapsed_ns(),
+                )
+            } else {
+                let (parent_circuit_id, parent_node_id) = self
+                    .journal
+                    .parent_observation()
+                    .expect("linked child observation context was checked");
+                let run_id = self
+                    .journal
+                    .run_id()
+                    .map_err(|message| Flow::Error(RtError::new("ObservationError", message)))?
+                    .to_string();
+                let elapsed = self.observation_started.elapsed().as_nanos();
+                (
+                    parent_circuit_id,
+                    parent_node_id,
+                    run_id,
+                    elapsed.min(u128::from(u64::MAX)) as u64,
+                )
+            };
+        self.observation_call_ordinal = self
+            .observation_call_ordinal
+            .checked_add(1)
+            .filter(|ordinal| *ordinal <= MAX_EXACT_JSON_INTEGER)
+            .ok_or_else(|| {
+                Flow::Error(RtError::new(
+                    "ObservationError",
+                    "operation observation ordinal exhausted the exact JSON integer range",
+                ))
+            })?;
+        let ordinal = self.observation_call_ordinal.to_string();
+        let attempt = self
+            .supervise_observations
+            .iter()
+            .rev()
+            .find_map(|entry| entry.as_ref().map(|entry| entry.attempt))
+            .unwrap_or(1);
+        let attempt_label = attempt.to_string();
+        let location = format!("{}:{}", span.start, span.end);
+        let node_id = stable_id(
+            "operation",
+            &[
+                &circuit_id,
+                module,
+                &location,
+                node_kind,
+                title,
+                &identity_scope,
+                &attempt_label,
+                &ordinal,
+            ],
+        );
+        let span_id = stable_id("span", &[&node_id]);
+        let parent = self
+            .observation_call_stack
+            .last()
+            .cloned()
+            .unwrap_or(circuit_node);
+        let records = vec![
+            (
+                ObservationPayload::None,
+                ObservationRecord::Node {
+                    node_id: node_id.clone(),
+                    node_kind,
+                    title: title.to_string(),
+                    parent_id: Some(parent.clone()),
+                    role: None,
+                    attempt,
+                },
+            ),
+            (
+                ObservationPayload::None,
+                ObservationRecord::Edge {
+                    from: parent,
+                    to: node_id.clone(),
+                    edge_kind: "dependency",
+                },
+            ),
+            (
+                ObservationPayload::Digest(input_digest.clone()),
+                ObservationRecord::Input {
+                    node_id: node_id.clone(),
+                    digest: input_digest,
+                    complete,
+                },
+            ),
+            (
+                ObservationPayload::None,
+                ObservationRecord::Span {
+                    span_id: span_id.clone(),
+                    node_id: node_id.clone(),
+                    phase: "start",
+                    monotonic_ns: started_ns,
+                },
+            ),
+            (
+                ObservationPayload::None,
+                ObservationRecord::Status {
+                    node_id: node_id.clone(),
+                    status: "running",
+                    reason: String::new(),
+                },
+            ),
+        ];
+        self.journal
+            .record_observation_batch(&circuit_id, Some((module, span)), records)
+            .map_err(|message| Flow::Error(RtError::new("ObservationError", message)))?;
+        self.observation_call_stack.push(node_id.clone());
+        Ok(Some(OperationObservation {
+            circuit_id,
+            module: module.to_string(),
+            span,
+            node_id,
+            span_id,
+        }))
+    }
+
+    pub(crate) fn finish_operation_observation(
+        &mut self,
+        observation: Option<OperationObservation>,
+        failure: Option<&str>,
+    ) -> ExecResult<()> {
+        let Some(observation) = observation else {
+            return Ok(());
+        };
+        let popped = self.observation_call_stack.pop();
+        if popped.as_deref() != Some(observation.node_id.as_str()) {
+            self.observation_call_stack.clear();
+            return Err(Flow::Error(RtError::new(
+                "ObservationError",
+                "operation observation stack lost nesting order",
+            )));
+        }
+        let finished_ns = self
+            .circuit_stack
+            .last()
+            .filter(|frame| frame.run_id == observation.circuit_id)
+            .map_or_else(
+                || {
+                    self.observation_started
+                        .elapsed()
+                        .as_nanos()
+                        .min(u128::from(u64::MAX)) as u64
+                },
+                |frame| frame.observation_elapsed_ns(),
+            );
+        let (payload, status) = failure.map_or_else(
+            || {
+                (
+                    ObservationPayload::None,
+                    ObservationRecord::Status {
+                        node_id: observation.node_id.clone(),
+                        status: "complete",
+                        reason: String::new(),
+                    },
+                )
+            },
+            |reason| redacted_status(observation.node_id.clone(), "failed", reason),
+        );
+        self.journal
+            .record_observations(
+                &observation.circuit_id,
+                Some((observation.module.as_str(), observation.span)),
+                [
+                    (payload, status),
+                    (
+                        ObservationPayload::None,
+                        ObservationRecord::Span {
+                            span_id: observation.span_id,
+                            node_id: observation.node_id,
+                            phase: "end",
+                            monotonic_ns: finished_ns,
+                        },
+                    ),
+                ],
+            )
+            .map_err(|message| Flow::Error(RtError::new("ObservationError", message)))
+    }
+}
+
 pub(crate) fn validate_value(value: &Value) -> Result<(), String> {
     exact_fields(
         value,
@@ -364,13 +711,16 @@ pub(crate) fn validate_value(value: &Value) -> Result<(), String> {
     validate_payload(&payload)?;
     let record = field(value, "record")?;
     validate_record(&record)?;
-    if string_field(&record, "type")? == "artifact" {
+    if matches!(
+        string_field(&record, "type")?.as_str(),
+        "artifact" | "input"
+    ) {
         match (field(&payload, "sha256")?, field(&record, "digest")?) {
             (Value::Str(payload_digest), Value::Str(record_digest))
                 if payload_digest == record_digest => {}
             _ => {
                 return Err(
-                    "artifact observation payload digest must match the record digest".into(),
+                    "digest-bearing observation payload must match the record digest".into(),
                 )
             }
         }
@@ -411,6 +761,7 @@ fn validate_record(value: &Value) -> Result<(), String> {
         "span" => &["type", "span_id", "node_id", "phase", "monotonic_ns"],
         "decision" | "gate" => &["type", "node_id", "outcome"],
         "budget" => &["type", "node_id", "resource", "used", "limit"],
+        "input" => &["type", "node_id", "digest", "complete"],
         "artifact" => &["type", "node_id", "digest"],
         "gap" => &["type", "reason", "lost_records"],
         _ => return Err("observation record has an unsupported type".into()),
@@ -456,6 +807,15 @@ fn validate_record(value: &Value) -> Result<(), String> {
             require_enum(value, "resource", BUDGET_RESOURCES)?;
             require_nonnegative(value, "used")?;
             require_nonnegative(value, "limit")?;
+        }
+        "input" => {
+            require_id(value, "node_id")?;
+            if !valid_digest(&string_field(value, "digest")?) {
+                return Err("observation input digest is invalid".into());
+            }
+            if !matches!(field(value, "complete")?, Value::Bool(_)) {
+                return Err("observation input completeness must be boolean".into());
+            }
         }
         "artifact" => {
             require_id(value, "node_id")?;

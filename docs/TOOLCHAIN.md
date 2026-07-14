@@ -1,6 +1,6 @@
 # Sema Toolchain — Compiler Pipeline, Verification Engine, and Developer Tooling
 
-> **Status:** design decision document (phase: research & design, no implementation).
+> **Status:** target architecture and historical design record. The current Rust reference implementation has a tree-walking interpreter, opt-in bytecode VM, checker, assurance engine, LSP, DAP, package manager, and bridge APIs; stages below remain normative targets only where the implementation ledgers say `planned` or `partial`.
 > **Requirements:** [./BRIEF.md](./BRIEF.md) §3.4 (`testable`), §3.6 (`monitor`), §6 (toolchain), §7 (guarantee map).
 > **Primary research inputs:** [./research/09-verification-testing.md](./research/09-verification-testing.md),
 > [./research/11-semantic-memory.md](./research/11-semantic-memory.md),

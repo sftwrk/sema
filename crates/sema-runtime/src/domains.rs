@@ -1,9 +1,13 @@
+use std::cmp::Ordering;
 use std::rc::Rc;
 
 use num_bigint::BigInt;
-use num_traits::ToPrimitive;
+use num_traits::{ToPrimitive, Zero};
 use sema_core::ast::BinOp;
-use sema_math::{ApproxDomainError, Complex64, Interval64, IntervalError, Quaternion64};
+use sema_math::{
+    AlgebraicReal, ApproxDomainError, Complex64, Interval64, IntervalError, Quantity64,
+    Quaternion64, RealBall64, ScientificDomainError,
+};
 
 use crate::decimal::{DecimalRounding, DecimalVal};
 use crate::value::Value;
@@ -11,9 +15,12 @@ use crate::value::Value;
 #[derive(Clone, Debug, PartialEq)]
 pub enum DomainVal {
     Complex(Complex64),
+    Algebraic(AlgebraicReal),
     Decimal(DecimalVal),
     Interval(Interval64),
     ModInt(ModIntVal),
+    Quantity(Quantity64),
+    RealBall(RealBall64),
     Quaternion(Quaternion64),
 }
 
@@ -58,6 +65,63 @@ pub(crate) fn interval(lower: f64, upper: f64) -> Result<Value, DomainOpError> {
     Interval64::new(lower, upper)
         .map(|value| Value::Domain(Rc::new(DomainVal::Interval(value))))
         .map_err(map_interval_error)
+}
+
+pub(crate) fn algebraic(
+    coefficients: &Value,
+    lower: &Value,
+    upper: &Value,
+) -> Result<Value, DomainOpError> {
+    let coefficients = exact_integer_values(coefficients, "algebraic coefficients")?;
+    let lower = exact_rational(lower, "algebraic lower bound")?;
+    let upper = exact_rational(upper, "algebraic upper bound")?;
+    AlgebraicReal::new(coefficients, lower, upper)
+        .map(|value| Value::Domain(Rc::new(DomainVal::Algebraic(value))))
+        .map_err(map_scientific_error)
+}
+
+pub(crate) fn real_ball(midpoint: f64, radius: f64) -> Result<Value, DomainOpError> {
+    RealBall64::new(midpoint, radius)
+        .map(|value| Value::Domain(Rc::new(DomainVal::RealBall(value))))
+        .map_err(map_scientific_error)
+}
+
+pub(crate) fn real_ball_bounds(lower: f64, upper: f64) -> Result<Value, DomainOpError> {
+    Interval64::new(lower, upper)
+        .map_err(map_interval_error)
+        .and_then(|enclosure| RealBall64::from_interval(enclosure).map_err(map_scientific_error))
+        .map(real_ball_value)
+}
+
+pub(crate) fn quantity(value: f64, unit: &str) -> Result<Value, DomainOpError> {
+    Quantity64::new(value, unit)
+        .map(|value| Value::Domain(Rc::new(DomainVal::Quantity(value))))
+        .map_err(map_scientific_error)
+}
+
+pub(crate) fn quantity_si(value_si: f64, dimensions: [i16; 7]) -> Result<Value, DomainOpError> {
+    Quantity64::from_si(value_si, dimensions)
+        .map(quantity_value)
+        .map_err(map_scientific_error)
+}
+
+pub(crate) fn convert_quantity(value: &Value, unit: &str) -> Result<Value, DomainOpError> {
+    let Value::Domain(value) = value else {
+        return Err(DomainOpError::new(
+            "TypeError",
+            "convert expects a quantity",
+        ));
+    };
+    let DomainVal::Quantity(value) = &**value else {
+        return Err(DomainOpError::new(
+            "TypeError",
+            "convert expects a quantity",
+        ));
+    };
+    value
+        .converted(unit)
+        .map(Value::Float)
+        .map_err(map_scientific_error)
 }
 
 pub(crate) fn quaternion(w: f64, x: f64, y: f64, z: f64) -> Result<Value, DomainOpError> {
@@ -123,10 +187,13 @@ pub(crate) fn decimal_context(value: &Value) -> Option<(u32, &'static str)> {
 
 pub(crate) fn type_name(value: &DomainVal) -> &'static str {
     match value {
+        DomainVal::Algebraic(_) => "algebraic",
         DomainVal::Complex(_) => "complex",
         DomainVal::Decimal(_) => "decimal",
         DomainVal::Interval(_) => "interval",
         DomainVal::ModInt(_) => "modint",
+        DomainVal::Quantity(_) => "quantity",
+        DomainVal::RealBall(_) => "real_ball",
         DomainVal::Quaternion(_) => "quaternion",
     }
 }
@@ -136,6 +203,17 @@ pub(crate) fn display(value: &DomainVal) -> String {
         DomainVal::Complex(value) => {
             format!("complex({:?}, {:?})", value.real(), value.imag())
         }
+        DomainVal::Algebraic(value) => format!(
+            "algebraic([{}], {}, {})",
+            value
+                .coefficients()
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(", "),
+            value.lower(),
+            value.upper()
+        ),
         DomainVal::Decimal(value) => value.to_string(),
         DomainVal::Interval(value) => {
             format!("interval({:?}, {:?})", value.lower(), value.upper())
@@ -150,18 +228,34 @@ pub(crate) fn display(value: &DomainVal) -> String {
         DomainVal::ModInt(value) => {
             format!("modint({}, {})", value.value(), value.modulus())
         }
+        DomainVal::Quantity(value) => {
+            format!(
+                "quantity_si({:?}, {:?})",
+                value.value_si(),
+                value.dimensions()
+            )
+        }
+        DomainVal::RealBall(value) => {
+            format!("real_ball_bounds({:?}, {:?})", value.lower(), value.upper())
+        }
     }
 }
 
 pub(crate) fn truthy(value: &DomainVal) -> bool {
     match value {
         DomainVal::Complex(value) => value.real() != 0.0 || value.imag() != 0.0,
+        DomainVal::Algebraic(value) => {
+            value.compare_rational(&num_rational::BigRational::from_integer(BigInt::from(0)))
+                != std::cmp::Ordering::Equal
+        }
         DomainVal::Decimal(value) => !value.is_zero(),
         DomainVal::Interval(value) => value.lower() != 0.0 || value.upper() != 0.0,
         DomainVal::Quaternion(value) => {
             value.w() != 0.0 || value.x() != 0.0 || value.y() != 0.0 || value.z() != 0.0
         }
         DomainVal::ModInt(value) => value.value() != 0,
+        DomainVal::Quantity(value) => value.value_si() != 0.0,
+        DomainVal::RealBall(value) => value.lower() != 0.0 || value.upper() != 0.0,
     }
 }
 
@@ -169,10 +263,13 @@ pub(crate) fn equal(left: &Value, right: &Value) -> bool {
     match (left, right) {
         (Value::Domain(left), Value::Domain(right)) => match (&**left, &**right) {
             (DomainVal::Complex(left), DomainVal::Complex(right)) => left == right,
+            (DomainVal::Algebraic(left), DomainVal::Algebraic(right)) => left == right,
             (DomainVal::Decimal(left), DomainVal::Decimal(right)) => left.same_number(right),
             (DomainVal::Interval(left), DomainVal::Interval(right)) => left == right,
             (DomainVal::Quaternion(left), DomainVal::Quaternion(right)) => left == right,
             (DomainVal::ModInt(left), DomainVal::ModInt(right)) => left == right,
+            (DomainVal::Quantity(left), DomainVal::Quantity(right)) => left == right,
+            (DomainVal::RealBall(left), DomainVal::RealBall(right)) => left == right,
             _ => false,
         },
         (Value::Domain(value), _) | (_, Value::Domain(value))
@@ -183,12 +280,16 @@ pub(crate) fn equal(left: &Value, right: &Value) -> bool {
                 _ => false,
             }
         }
-        _ => false,
+        _ => matches!(compare(left, right), Some(Ok(Ordering::Equal))),
     }
 }
 
 pub(crate) fn negate(value: &DomainVal) -> Result<Value, DomainOpError> {
     match value {
+        DomainVal::Algebraic(value) => value
+            .negated()
+            .map(|value| Value::Domain(Rc::new(DomainVal::Algebraic(value))))
+            .map_err(map_scientific_error),
         DomainVal::Complex(value) => complex(-value.real(), -value.imag()),
         DomainVal::Decimal(value) => Ok(decimal_value(value.negated())),
         DomainVal::Interval(value) => interval(-value.upper(), -value.lower()),
@@ -201,11 +302,29 @@ pub(crate) fn negate(value: &DomainVal) -> Result<Value, DomainOpError> {
             },
             modulus: value.modulus(),
         })),
+        DomainVal::Quantity(value) => value
+            .negated()
+            .map(quantity_value)
+            .map_err(map_scientific_error),
+        DomainVal::RealBall(value) => value
+            .negated()
+            .map(real_ball_value)
+            .map_err(map_scientific_error),
     }
 }
 
 pub(crate) fn abs(value: &DomainVal) -> Result<Value, DomainOpError> {
     match value {
+        DomainVal::Algebraic(value) => {
+            match value.compare_rational(&num_rational::BigRational::from_integer(BigInt::from(0)))
+            {
+                std::cmp::Ordering::Less => value
+                    .negated()
+                    .map(|value| Value::Domain(Rc::new(DomainVal::Algebraic(value))))
+                    .map_err(map_scientific_error),
+                _ => Ok(Value::Domain(Rc::new(DomainVal::Algebraic(value.clone())))),
+            }
+        }
         DomainVal::Complex(value) => value.abs().map(Value::Float).map_err(map_approx_error),
         DomainVal::Decimal(value) => Ok(decimal_value(value.absolute())),
         DomainVal::Interval(value) => value
@@ -217,11 +336,42 @@ pub(crate) fn abs(value: &DomainVal) -> Result<Value, DomainOpError> {
             "DomainError",
             "abs is not defined for residue classes",
         )),
+        DomainVal::Quantity(value) => value
+            .absolute()
+            .map(quantity_value)
+            .map_err(map_scientific_error),
+        DomainVal::RealBall(value) => value
+            .checked_abs()
+            .map(real_ball_value)
+            .map_err(map_scientific_error),
     }
 }
 
 pub(crate) fn attribute(value: &DomainVal, name: &str) -> Option<Result<Value, DomainOpError>> {
     match value {
+        DomainVal::Algebraic(value) => match name {
+            "degree" => Some(Ok(Value::Int(value.degree() as i64))),
+            "coefficients" => Some(Ok(Value::list(
+                value
+                    .coefficients()
+                    .iter()
+                    .cloned()
+                    .map(|coefficient| {
+                        Value::integer(coefficient)
+                            .expect("validated algebraic coefficients satisfy the integer limit")
+                    })
+                    .collect(),
+            ))),
+            "lower" => Some(rational_value(value.lower().clone())),
+            "upper" => Some(rational_value(value.upper().clone())),
+            "approx" => Some(
+                value
+                    .approximate()
+                    .map(Value::Float)
+                    .map_err(map_scientific_error),
+            ),
+            _ => None,
+        },
         DomainVal::Complex(value) => match name {
             "re" => Some(Ok(Value::Float(value.real()))),
             "im" => Some(Ok(Value::Float(value.imag()))),
@@ -269,6 +419,29 @@ pub(crate) fn attribute(value: &DomainVal, name: &str) -> Option<Result<Value, D
             "inverse" => Some(modular_inverse(*value).map(modint_value)),
             _ => None,
         },
+        DomainVal::Quantity(value) => match name {
+            "value_si" => Some(Ok(Value::Float(value.value_si()))),
+            "dimensions" => Some(Ok(Value::list(
+                value
+                    .dimensions()
+                    .into_iter()
+                    .map(|dimension| Value::Int(i64::from(dimension)))
+                    .collect(),
+            ))),
+            _ => None,
+        },
+        DomainVal::RealBall(value) => match name {
+            "lo" => Some(Ok(Value::Float(value.lower()))),
+            "hi" => Some(Ok(Value::Float(value.upper()))),
+            "mid" => Some(Ok(Value::Float(value.midpoint()))),
+            "radius" => Some(
+                value
+                    .radius()
+                    .map(Value::Float)
+                    .map_err(map_scientific_error),
+            ),
+            _ => None,
+        },
     }
 }
 
@@ -280,7 +453,13 @@ pub(crate) fn binary(
     if !matches!(left, Value::Domain(_)) && !matches!(right, Value::Domain(_)) {
         return None;
     }
-    let result = if is_interval(left) || is_interval(right) {
+    let result = if is_real_ball(left) || is_real_ball(right) {
+        real_ball_binary(op, left, right)
+    } else if is_quantity(left) || is_quantity(right) {
+        quantity_binary(op, left, right)
+    } else if is_algebraic(left) || is_algebraic(right) {
+        algebraic_binary(op, left, right)
+    } else if is_interval(left) || is_interval(right) {
         interval_binary(op, left, right)
     } else if is_decimal(left) || is_decimal(right) {
         decimal_binary(op, left, right)
@@ -292,6 +471,153 @@ pub(crate) fn binary(
         complex_binary(op, left, right)
     };
     Some(result)
+}
+
+fn algebraic_binary(op: BinOp, left: &Value, right: &Value) -> Result<Value, DomainOpError> {
+    let (algebraic, rational, algebraic_on_left) = match (left, right) {
+        (Value::Domain(value), right) if matches!(&**value, DomainVal::Algebraic(_)) => {
+            let DomainVal::Algebraic(algebraic) = &**value else {
+                unreachable!("guarded algebraic domain")
+            };
+            (algebraic, exact_rational(right, "algebraic scalar")?, true)
+        }
+        (left, Value::Domain(value)) if matches!(&**value, DomainVal::Algebraic(_)) => {
+            let DomainVal::Algebraic(algebraic) = &**value else {
+                unreachable!("guarded algebraic domain")
+            };
+            (algebraic, exact_rational(left, "algebraic scalar")?, false)
+        }
+        _ => {
+            return Err(DomainOpError::new(
+                "UnsupportedError",
+                "arithmetic between two algebraic roots requires a resultant kernel",
+            ))
+        }
+    };
+    let result = match (op, algebraic_on_left) {
+        (BinOp::Add, _) => algebraic.translated(&rational),
+        (BinOp::Sub, true) => algebraic.translated(&(-rational)),
+        (BinOp::Sub, false) => algebraic
+            .negated()
+            .and_then(|value| value.translated(&rational)),
+        (BinOp::Mul, _) => algebraic.scaled(&rational),
+        (BinOp::Div, true) if !rational.is_zero() => algebraic.scaled(&rational.recip()),
+        _ => {
+            return Err(DomainOpError::new(
+                "UnsupportedError",
+                "algebraic arithmetic supports exact-rational +, -, *, and right-hand /",
+            ))
+        }
+    };
+    result
+        .map(|value| Value::Domain(Rc::new(DomainVal::Algebraic(value))))
+        .map_err(map_scientific_error)
+}
+
+fn real_ball_binary(op: BinOp, left: &Value, right: &Value) -> Result<Value, DomainOpError> {
+    let left = as_real_ball(left)?;
+    if op == BinOp::Pow {
+        let exponent = right
+            .as_i64_exact()
+            .and_then(|value| i32::try_from(value).ok())
+            .ok_or_else(|| {
+                DomainOpError::new(
+                    "TypeError",
+                    "real-ball exponent must be an exact i32 integer",
+                )
+            })?;
+        return left
+            .checked_powi(exponent)
+            .map(real_ball_value)
+            .map_err(map_scientific_error);
+    }
+    let right = as_real_ball(right)?;
+    let result = match op {
+        BinOp::Add => left.checked_add(right),
+        BinOp::Sub => left.checked_sub(right),
+        BinOp::Mul => left.checked_mul(right),
+        BinOp::Div => left.checked_div(right),
+        _ => {
+            return Err(DomainOpError::new(
+                "UnsupportedError",
+                "real-ball arithmetic supports +, -, *, /, and exact integer powers",
+            ))
+        }
+    };
+    result.map(real_ball_value).map_err(map_scientific_error)
+}
+
+fn quantity_binary(op: BinOp, left: &Value, right: &Value) -> Result<Value, DomainOpError> {
+    if op == BinOp::Pow {
+        let quantity = as_quantity(left)?;
+        let exponent = right
+            .as_i64_exact()
+            .and_then(|value| i32::try_from(value).ok())
+            .ok_or_else(|| {
+                DomainOpError::new(
+                    "TypeError",
+                    "quantity exponent must be an exact i32 integer",
+                )
+            })?;
+        return quantity
+            .checked_pow(exponent)
+            .map(quantity_value)
+            .map_err(map_scientific_error);
+    }
+    let result = match (as_quantity(left), as_quantity(right)) {
+        (Ok(left), Ok(right)) => match op {
+            BinOp::Add => left.checked_add(right),
+            BinOp::Sub => left.checked_sub(right),
+            BinOp::Mul => left.checked_mul(right),
+            BinOp::Div => left.checked_div(right),
+            _ => {
+                return Err(DomainOpError::new(
+                    "UnsupportedError",
+                    "quantity arithmetic supports +, -, *, /, and exact integer powers",
+                ))
+            }
+        },
+        (Ok(quantity), Err(_)) if matches!(op, BinOp::Mul | BinOp::Div) => {
+            let scalar = finite_scalar(right, "quantity scalar")?;
+            quantity.checked_scale(if op == BinOp::Div {
+                if scalar == 0.0 {
+                    return Err(DomainOpError::new(
+                        "DivisionByZero",
+                        "quantity division by zero",
+                    ));
+                }
+                1.0 / scalar
+            } else {
+                scalar
+            })
+        }
+        (Err(_), Ok(quantity)) if op == BinOp::Mul => {
+            quantity.checked_scale(finite_scalar(left, "quantity scalar")?)
+        }
+        (Err(_), Ok(quantity)) if op == BinOp::Div => {
+            let scalar = finite_scalar(left, "quantity scalar")?;
+            if quantity.value_si() == 0.0 {
+                return Err(DomainOpError::new(
+                    "DivisionByZero",
+                    "quantity division by zero",
+                ));
+            }
+            let mut dimensions = quantity.dimensions();
+            for dimension in &mut dimensions {
+                *dimension = dimension.checked_neg().ok_or_else(|| {
+                    DomainOpError::new("ResourceLimit", "unit exponent exceeds i16 bounds")
+                })?;
+            }
+            Quantity64::from_si(scalar / quantity.value_si(), dimensions)
+        }
+        _ => {
+            return Err(DomainOpError::new(
+                "UnitError",
+                "quantity addition and subtraction require compatible quantities",
+            ))
+        }
+    };
+    result.map(quantity_value).map_err(map_scientific_error)
 }
 
 fn decimal_binary(op: BinOp, left: &Value, right: &Value) -> Result<Value, DomainOpError> {
@@ -449,6 +775,10 @@ fn interval_binary(op: BinOp, left: &Value, right: &Value) -> Result<Value, Doma
 
 pub(crate) fn math_unary(name: &str, value: &DomainVal) -> Result<Value, DomainOpError> {
     match value {
+        DomainVal::Algebraic(_) => Err(DomainOpError::new(
+            "DomainError",
+            format!("math.{name} is not certified for algebraic values"),
+        )),
         DomainVal::Complex(value) => {
             let result = match name {
                 "sqrt" => value.sqrt(),
@@ -494,6 +824,24 @@ pub(crate) fn math_unary(name: &str, value: &DomainVal) -> Result<Value, DomainO
             "DomainError",
             format!("math.{name} is not defined for residue classes"),
         )),
+        DomainVal::Quantity(_) => Err(DomainOpError::new(
+            "UnitError",
+            format!("math.{name} requires an explicitly dimensionless quantity"),
+        )),
+        DomainVal::RealBall(value) => {
+            let result = match name {
+                "sqrt" => value.checked_sqrt(),
+                "exp" => value.checked_exp(),
+                "log" | "ln" => value.checked_log(),
+                _ => {
+                    return Err(DomainOpError::new(
+                        "DomainError",
+                        format!("math.{name} is not certified for real-ball values"),
+                    ))
+                }
+            };
+            result.map(real_ball_value).map_err(map_scientific_error)
+        }
     }
 }
 
@@ -561,36 +909,190 @@ pub(crate) fn slerp(start: &Value, end: &Value, t: &Value) -> Result<Value, Doma
         .map_err(map_approx_error)
 }
 
+pub(crate) fn compare(left: &Value, right: &Value) -> Option<Result<Ordering, DomainOpError>> {
+    match (left, right) {
+        (Value::Domain(left), right)
+            if matches!(&**left, DomainVal::Algebraic(_))
+                && matches!(right, Value::Int(_) | Value::BigInt(_) | Value::Rational(_)) =>
+        {
+            let DomainVal::Algebraic(left) = &**left else {
+                unreachable!("algebraic guard");
+            };
+            Some(
+                exact_rational(right, "algebraic comparison operand")
+                    .map(|right| left.compare_rational(&right)),
+            )
+        }
+        (left, Value::Domain(right))
+            if matches!(&**right, DomainVal::Algebraic(_))
+                && matches!(left, Value::Int(_) | Value::BigInt(_) | Value::Rational(_)) =>
+        {
+            let DomainVal::Algebraic(right) = &**right else {
+                unreachable!("algebraic guard");
+            };
+            Some(
+                exact_rational(left, "algebraic comparison operand")
+                    .map(|left| right.compare_rational(&left).reverse()),
+            )
+        }
+        _ => None,
+    }
+}
+
 pub(crate) fn contains(
     container: &DomainVal,
     candidate: &Value,
 ) -> Option<Result<bool, DomainOpError>> {
-    let DomainVal::Interval(container) = container else {
-        return None;
-    };
-    Some(match candidate {
-        Value::Domain(candidate) => match &**candidate {
-            DomainVal::Interval(candidate) => Ok(container.contains_interval(*candidate)),
+    match container {
+        DomainVal::Interval(container) => Some(match candidate {
+            Value::Domain(candidate) => match &**candidate {
+                DomainVal::Interval(candidate) => Ok(container.contains_interval(*candidate)),
+                _ => Err(DomainOpError::new(
+                    "TypeError",
+                    "interval membership accepts a finite real or interval",
+                )),
+            },
+            candidate if candidate.is_numeric_scalar() => candidate
+                .as_f64()
+                .filter(|value| value.is_finite())
+                .map(|value| container.contains(value))
+                .ok_or_else(|| {
+                    DomainOpError::new(
+                        "DomainError",
+                        "interval membership requires a finite f64-representable real",
+                    )
+                }),
             _ => Err(DomainOpError::new(
                 "TypeError",
                 "interval membership accepts a finite real or interval",
             )),
-        },
-        candidate if candidate.is_numeric_scalar() => candidate
-            .as_f64()
-            .filter(|value| value.is_finite())
-            .map(|value| container.contains(value))
-            .ok_or_else(|| {
-                DomainOpError::new(
-                    "DomainError",
-                    "interval membership requires a finite f64-representable real",
-                )
-            }),
-        _ => Err(DomainOpError::new(
+        }),
+        DomainVal::RealBall(container) => Some(match candidate {
+            Value::Domain(candidate) => match &**candidate {
+                DomainVal::RealBall(candidate) => Ok(container.lower() <= candidate.lower()
+                    && candidate.upper() <= container.upper()),
+                _ => Err(DomainOpError::new(
+                    "TypeError",
+                    "real-ball membership accepts a finite real or real ball",
+                )),
+            },
+            candidate if candidate.is_numeric_scalar() => candidate
+                .as_f64()
+                .filter(|value| value.is_finite())
+                .map(|value| container.lower() <= value && value <= container.upper())
+                .ok_or_else(|| {
+                    DomainOpError::new(
+                        "DomainError",
+                        "real-ball membership requires a finite f64-representable real",
+                    )
+                }),
+            _ => Err(DomainOpError::new(
+                "TypeError",
+                "real-ball membership accepts a finite real or real ball",
+            )),
+        }),
+        _ => None,
+    }
+}
+
+fn exact_integer_values(value: &Value, label: &str) -> Result<Vec<BigInt>, DomainOpError> {
+    let values = match value {
+        Value::List(values) => values.borrow().clone(),
+        Value::Tuple(values) => values.as_ref().clone(),
+        other => {
+            return Err(DomainOpError::new(
+                "TypeError",
+                format!(
+                    "{label} must be a list or tuple of exact integers, got {}",
+                    other.type_name()
+                ),
+            ))
+        }
+    };
+    values
+        .iter()
+        .map(|value| {
+            value.as_bigint().ok_or_else(|| {
+                DomainOpError::new("TypeError", format!("{label} must contain exact integers"))
+            })
+        })
+        .collect()
+}
+
+fn exact_rational(value: &Value, label: &str) -> Result<num_rational::BigRational, DomainOpError> {
+    match value {
+        Value::Int(value) => Ok(num_rational::BigRational::from_integer(BigInt::from(
+            *value,
+        ))),
+        Value::BigInt(value) => Ok(num_rational::BigRational::from_integer((**value).clone())),
+        Value::Rational(value) => Ok((**value).clone()),
+        other => Err(DomainOpError::new(
             "TypeError",
-            "interval membership accepts a finite real or interval",
+            format!(
+                "{label} must be an exact int or rational, got {}",
+                other.type_name()
+            ),
         )),
-    })
+    }
+}
+
+fn rational_value(value: num_rational::BigRational) -> Result<Value, DomainOpError> {
+    Value::rational(value.numer().clone(), value.denom().clone())
+        .map_err(|error| DomainOpError::new("ResourceLimit", error.to_string()))
+}
+
+fn finite_scalar(value: &Value, label: &str) -> Result<f64, DomainOpError> {
+    value
+        .as_f64()
+        .filter(|value| value.is_finite())
+        .ok_or_else(|| {
+            DomainOpError::new(
+                "DomainError",
+                format!("{label} must be a finite f64-representable number"),
+            )
+        })
+}
+
+fn as_real_ball(value: &Value) -> Result<RealBall64, DomainOpError> {
+    match value {
+        Value::Domain(value) => match &**value {
+            DomainVal::RealBall(value) => Ok(value.clone()),
+            other => Err(DomainOpError::new(
+                "TypeError",
+                format!(
+                    "real-ball arithmetic does not accept {} values",
+                    type_name(other)
+                ),
+            )),
+        },
+        value if value.is_numeric_scalar() => {
+            RealBall64::new(finite_scalar(value, "real-ball scalar")?, 0.0)
+                .map_err(map_scientific_error)
+        }
+        other => Err(DomainOpError::new(
+            "TypeError",
+            format!("real-ball arithmetic does not accept {}", other.type_name()),
+        )),
+    }
+}
+
+fn as_quantity(value: &Value) -> Result<Quantity64, DomainOpError> {
+    match value {
+        Value::Domain(value) => match &**value {
+            DomainVal::Quantity(value) => Ok(*value),
+            other => Err(DomainOpError::new(
+                "TypeError",
+                format!(
+                    "quantity arithmetic does not accept {} values",
+                    type_name(other)
+                ),
+            )),
+        },
+        other => Err(DomainOpError::new(
+            "TypeError",
+            format!("quantity arithmetic does not accept {}", other.type_name()),
+        )),
+    }
 }
 
 fn as_complex(value: &Value) -> Result<Complex64, DomainOpError> {
@@ -756,6 +1258,18 @@ fn modular_pow(mut base: ModIntVal, exponent: i64) -> Result<ModIntVal, DomainOp
     })
 }
 
+fn is_algebraic(value: &Value) -> bool {
+    matches!(value, Value::Domain(value) if matches!(&**value, DomainVal::Algebraic(_)))
+}
+
+fn is_quantity(value: &Value) -> bool {
+    matches!(value, Value::Domain(value) if matches!(&**value, DomainVal::Quantity(_)))
+}
+
+fn is_real_ball(value: &Value) -> bool {
+    matches!(value, Value::Domain(value) if matches!(&**value, DomainVal::RealBall(_)))
+}
+
 fn is_interval(value: &Value) -> bool {
     matches!(value, Value::Domain(value) if matches!(&**value, DomainVal::Interval(_)))
 }
@@ -770,6 +1284,14 @@ fn is_quaternion(value: &Value) -> bool {
 
 fn is_modint(value: &Value) -> bool {
     matches!(value, Value::Domain(value) if matches!(&**value, DomainVal::ModInt(_)))
+}
+
+fn quantity_value(value: Quantity64) -> Value {
+    Value::Domain(Rc::new(DomainVal::Quantity(value)))
+}
+
+fn real_ball_value(value: RealBall64) -> Value {
+    Value::Domain(Rc::new(DomainVal::RealBall(value)))
 }
 
 fn interval_value(value: Interval64) -> Value {
@@ -802,6 +1324,17 @@ fn map_approx_error(error: ApproxDomainError) -> DomainOpError {
         | ApproxDomainError::InvalidRadius { .. }
         | ApproxDomainError::InterpolationOutOfRange { .. }
         | _ => "DomainError",
+    };
+    DomainOpError::new(kind, error.to_string())
+}
+
+fn map_scientific_error(error: ScientificDomainError) -> DomainOpError {
+    let kind = match &error {
+        ScientificDomainError::IncompatibleUnits { .. } | ScientificDomainError::UnknownUnit(_) => {
+            "UnitError"
+        }
+        ScientificDomainError::NonFinite(_) | ScientificDomainError::Domain(_) => "DomainError",
+        ScientificDomainError::Resource(_) => "ResourceLimit",
     };
     DomainOpError::new(kind, error.to_string())
 }

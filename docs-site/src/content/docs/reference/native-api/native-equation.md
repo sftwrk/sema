@@ -718,23 +718,59 @@ Validated CSR construction from COO triplets; duplicates are a typed ShapeError,
 - returns: `SparseMatrix`
 - example: `sparse(2, 2, [0, 1], [0, 1], [1.0, 2.0])`
 
-## `sparse.matmul(matrix, operand) -> Vec | Matrix`
+## `sparse.matmul(matrix, operand) -> SparseMatrix | Vec | Matrix`
 
-Sparse-dense product with checked finite accumulation: a vector operand yields a vector, a dense matrix operand a dense matrix.
+Checked sparse or sparse-dense product; sparse right operands preserve CSR storage.
 
-- domain: CSR matrix times a dense real vector or matrix under preflighted nnz-work and result-size ceilings; sparse or complex right operands are typed refusals
+- domain: CSR times CSR, a dense real vector, or a dense real matrix under exact work, fill-in, and result-size ceilings; sparse products preserve canonical CSR
 - shape: contraction
-- returns: `Vec | Matrix`
+- returns: `SparseMatrix | Vec | Matrix`
 - example: `sparse.matmul(sparse(2, 2, [0, 1], [0, 1], [1.0, 2.0]), [3.0, 4.0])`
 
 ## `sparse.solve(matrix, rhs) -> Vec`
 
-Solve sparse A x = b via an explicitly bounded densification ceiling; never a silent dense fallback beyond it.
+Solve sparse A x = b through bounded sparse LU without densification.
 
-- domain: square CSR system solved by documented bounded densification (rows*cols &lt;= 16384) through the checked dense LU with its conditioning and residual gates; larger systems are a typed ResourceLimit
+- domain: square CSR system solved through pivoted sparse LU under explicit work and factor fill-in ceilings, with finite arithmetic and a backward-residual gate
 - shape: contraction
 - returns: `Vec`
 - example: `sparse.solve(sparse(2, 2, [0, 1], [0, 1], [2.0, 4.0]), [2.0, 8.0])`
+
+## `sparse.transpose(matrix) -> SparseMatrix`
+
+Transpose a sparse matrix while preserving canonical CSR storage.
+
+- domain: canonical CSR matrix under the public shape and nnz ceilings
+- shape: decomposition
+- returns: `SparseMatrix`
+- example: `sparse.transpose(sparse(2, 3, [0, 1], [1, 2], [1.0, 2.0]))`
+
+## `sparse.lstsq(matrix, rhs) -> Vec`
+
+Bounded sparse normal-equation least squares with typed rank-deficiency.
+
+- domain: finite real CSR matrix and length-matching dense real right-hand side; normal equations, products, and solve remain sparse under work/fill ceilings
+- shape: contraction
+- returns: `Vec`
+- example: `sparse.lstsq(sparse(3, 2, [0, 1, 2], [0, 1, 1], [1.0, 1.0, 1.0]), [1.0, 2.0, 2.0])`
+
+## `sparse.lu(matrix) -> tuple[SparseMatrix, SparseMatrix, list[int]]`
+
+Pivoted sparse LU returning canonical CSR L and U plus the row permutation.
+
+- domain: square finite real CSR matrix under explicit pivot-search, elimination-work, and factor-fill ceilings
+- shape: decomposition
+- returns: `tuple[SparseMatrix, SparseMatrix, list[int]]`
+- example: `sparse.lu(sparse(2, 2, [0, 0, 1], [0, 1, 1], [2.0, 1.0, 3.0]))`
+
+## `sparse.eigs(matrix) -> tuple[float, Vec, float, int, bool]`
+
+Dominant-magnitude sparse eigenpair with explicit residual, iteration count, and convergence flag.
+
+- domain: square finite real CSR matrix; bounded power iteration (1000 iterations, 1e-10 residual tolerance)
+- shape: decomposition
+- returns: `tuple[float, Vec, float, int, bool]`
+- example: `sparse.eigs(sparse(2, 2, [0, 1], [0, 1], [3.0, 1.0]))`
 
 # equation
 

@@ -32,6 +32,322 @@ pub struct Chunk {
     n_slots: usize,
     param_slots: Vec<(String, u16)>,
 }
+#[derive(Clone)]
+pub(crate) enum CachedChunk {
+    Bytecode(Rc<Chunk>),
+    InterpreterOnly(&'static str),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExecutionEngine {
+    Bytecode,
+    TreeWalker,
+    Model,
+    Foreign,
+}
+
+impl ExecutionEngine {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Bytecode => "bytecode",
+            Self::TreeWalker => "tree-walker",
+            Self::Model => "model",
+            Self::Foreign => "foreign",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FunctionExecutionCoverage {
+    pub module: String,
+    pub function: String,
+    pub bytecode_calls: u64,
+    pub tree_walker_calls: u64,
+    pub model_calls: u64,
+    pub foreign_calls: u64,
+    pub interpreter_only_reason: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ExecutionCoverage {
+    pub vm_requested: bool,
+    pub bytecode_calls: u64,
+    pub tree_walker_calls: u64,
+    pub model_calls: u64,
+    pub foreign_calls: u64,
+    pub functions: Vec<FunctionExecutionCoverage>,
+}
+
+impl ExecutionCoverage {
+    pub fn summary(&self) -> String {
+        format!(
+            "vm_requested={} bytecode={} tree_walker={} model={} foreign={}",
+            self.vm_requested,
+            self.bytecode_calls,
+            self.tree_walker_calls,
+            self.model_calls,
+            self.foreign_calls
+        )
+    }
+
+    pub fn interpreter_only_constructs(&self) -> String {
+        let mut counts = std::collections::BTreeMap::new();
+        for function in &self.functions {
+            if let Some(reason) = &function.interpreter_only_reason {
+                *counts.entry(reason.as_str()).or_insert(0u64) += function.tree_walker_calls;
+            }
+        }
+        counts
+            .into_iter()
+            .map(|(reason, calls)| format!("{reason}:{calls}"))
+            .collect::<Vec<_>>()
+            .join(",")
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VmConstructCoverage {
+    pub construct: &'static str,
+    pub execution: &'static str,
+    pub note: &'static str,
+}
+
+pub fn vm_construct_coverage() -> &'static [VmConstructCoverage] {
+    VM_CONSTRUCT_COVERAGE
+}
+
+const VM_CONSTRUCT_COVERAGE: &[VmConstructCoverage] = &[
+    vm_bytecode("statement.pass"),
+    vm_bytecode("statement.expression"),
+    vm_bytecode("statement.return"),
+    vm_bytecode("statement.assign.name"),
+    vm_bytecode("statement.assign.index"),
+    vm_bytecode("statement.if"),
+    vm_bytecode("statement.while"),
+    vm_bytecode("statement.for.bind-or-wildcard"),
+    vm_bytecode("statement.break"),
+    vm_bytecode("statement.continue"),
+    vm_tree(
+        "statement.assign.attribute",
+        "assignment target needs object mutation semantics",
+    ),
+    vm_tree(
+        "statement.assign.tuple",
+        "destructuring remains interpreter-owned",
+    ),
+    vm_tree("statement.yield", "stream frames remain interpreter-owned"),
+    vm_tree(
+        "statement.loop_until",
+        "bounded-loop accounting remains interpreter-owned",
+    ),
+    vm_tree(
+        "statement.match",
+        "pattern binding remains interpreter-owned",
+    ),
+    vm_tree(
+        "statement.with",
+        "dynamic scope ownership remains interpreter-owned",
+    ),
+    vm_tree(
+        "statement.expect",
+        "typed exception arms remain interpreter-owned",
+    ),
+    vm_tree(
+        "statement.emit",
+        "event production remains interpreter-owned",
+    ),
+    vm_tree(
+        "statement.contract",
+        "contract scheduling remains interpreter-owned",
+    ),
+    vm_tree(
+        "statement.sem",
+        "semantic descriptors remain interpreter-owned",
+    ),
+    vm_tree(
+        "statement.breakpoint",
+        "debug suspension remains interpreter-owned",
+    ),
+    vm_tree(
+        "statement.equation",
+        "equation bridge remains interpreter-owned",
+    ),
+    vm_tree("statement.field", "declaration-only construct"),
+    vm_tree(
+        "statement.def",
+        "nested declaration binding remains interpreter-owned",
+    ),
+    vm_tree("statement.foreign", "foreign source is never bytecode"),
+    vm_tree(
+        "statement.directive",
+        "directive semantics remain interpreter-owned",
+    ),
+    vm_bytecode("expression.literal"),
+    vm_bytecode("expression.name"),
+    vm_bytecode("expression.list-without-spread"),
+    vm_bytecode("expression.tuple"),
+    vm_bytecode("expression.set-without-spread"),
+    vm_bytecode("expression.dict"),
+    vm_bytecode("expression.attribute"),
+    vm_bytecode("expression.index"),
+    vm_bytecode("expression.call-without-spread"),
+    vm_bytecode("expression.unary.not-or-neg"),
+    vm_bytecode("expression.binary"),
+    vm_tree(
+        "expression.fstring",
+        "template rendering remains interpreter-owned",
+    ),
+    vm_tree(
+        "expression.sql",
+        "SQL template values remain interpreter-owned",
+    ),
+    vm_tree(
+        "expression.slice",
+        "slice normalization remains interpreter-owned",
+    ),
+    vm_tree(
+        "expression.sim",
+        "semantic comparison remains interpreter-owned",
+    ),
+    vm_tree(
+        "expression.tap",
+        "collector side effects remain interpreter-owned",
+    ),
+    vm_tree(
+        "expression.try",
+        "flow propagation remains interpreter-owned",
+    ),
+    vm_tree(
+        "expression.conditional",
+        "conditional expressions remain interpreter-owned",
+    ),
+    vm_tree(
+        "expression.is",
+        "runtime conformance checks remain interpreter-owned",
+    ),
+    vm_tree(
+        "expression.lambda",
+        "closure capture remains interpreter-owned",
+    ),
+    vm_tree(
+        "expression.parallel",
+        "scheduler ownership remains interpreter-owned",
+    ),
+    vm_tree(
+        "expression.parallel_comprehension",
+        "scheduler ownership remains interpreter-owned",
+    ),
+    vm_tree(
+        "expression.comprehension",
+        "pattern scopes remain interpreter-owned",
+    ),
+    vm_tree(
+        "expression.spawn",
+        "task scheduling remains interpreter-owned",
+    ),
+    vm_tree(
+        "expression.validate",
+        "contract scope remains interpreter-owned",
+    ),
+    vm_tree(
+        "expression.semantics",
+        "model-backed semantics remain interpreter-owned",
+    ),
+    vm_tree(
+        "expression.inject",
+        "dependency injection remains interpreter-owned",
+    ),
+    vm_tree(
+        "expression.spread",
+        "spread flattening remains interpreter-owned",
+    ),
+    vm_tree(
+        "expression.semantic_index",
+        "model-backed lookup remains interpreter-owned",
+    ),
+    vm_tree(
+        "expression.unary.truth-semantic-bitwise",
+        "non-boolean unary dispatch remains interpreter-owned",
+    ),
+];
+
+const fn vm_bytecode(construct: &'static str) -> VmConstructCoverage {
+    VmConstructCoverage {
+        construct,
+        execution: "bytecode",
+        note: "",
+    }
+}
+
+const fn vm_tree(construct: &'static str, note: &'static str) -> VmConstructCoverage {
+    VmConstructCoverage {
+        construct,
+        execution: "interpreter-only",
+        note,
+    }
+}
+#[derive(Default)]
+pub(crate) struct ExecutionCounters {
+    functions: HashMap<usize, FunctionExecutionCoverage>,
+}
+
+impl ExecutionCounters {
+    pub(crate) fn record(
+        &mut self,
+        key: usize,
+        module: &str,
+        function: &str,
+        engine: ExecutionEngine,
+        interpreter_only_reason: Option<&'static str>,
+    ) {
+        let entry = self
+            .functions
+            .entry(key)
+            .or_insert_with(|| FunctionExecutionCoverage {
+                module: module.to_string(),
+                function: function.to_string(),
+                bytecode_calls: 0,
+                tree_walker_calls: 0,
+                model_calls: 0,
+                foreign_calls: 0,
+                interpreter_only_reason: interpreter_only_reason.map(str::to_string),
+            });
+        if entry.interpreter_only_reason.is_none() {
+            entry.interpreter_only_reason = interpreter_only_reason.map(str::to_string);
+        }
+        let calls = match engine {
+            ExecutionEngine::Bytecode => &mut entry.bytecode_calls,
+            ExecutionEngine::TreeWalker => &mut entry.tree_walker_calls,
+            ExecutionEngine::Model => &mut entry.model_calls,
+            ExecutionEngine::Foreign => &mut entry.foreign_calls,
+        };
+        *calls = calls.saturating_add(1);
+    }
+
+    pub(crate) fn snapshot(&self, vm_requested: bool) -> ExecutionCoverage {
+        let mut functions = self.functions.values().cloned().collect::<Vec<_>>();
+        functions.sort_by(|left, right| {
+            (&left.module, &left.function).cmp(&(&right.module, &right.function))
+        });
+        ExecutionCoverage {
+            vm_requested,
+            bytecode_calls: functions
+                .iter()
+                .map(|function| function.bytecode_calls)
+                .sum(),
+            tree_walker_calls: functions
+                .iter()
+                .map(|function| function.tree_walker_calls)
+                .sum(),
+            model_calls: functions.iter().map(|function| function.model_calls).sum(),
+            foreign_calls: functions
+                .iter()
+                .map(|function| function.foreign_calls)
+                .sum(),
+            functions,
+        }
+    }
+}
 
 #[derive(Clone)]
 enum Op {
@@ -94,35 +410,44 @@ struct LoopCtx {
     continue_jumps: Vec<usize>,
 }
 
-struct Unsupported;
+struct Unsupported(&'static str);
 type CR<T> = Result<T, Unsupported>;
 
-/// Try to compile a function body. Returns `None` if it uses any construct the
-/// VM doesn't support (the function then runs on the tree-walker).
-pub fn try_compile(def: &FnDef, is_global: &dyn Fn(&str) -> bool) -> Option<Chunk> {
-    // Bail on function shapes the VM path doesn't model.
-    if def.simulate || def.stream || def.sig_only {
-        return None;
+pub(crate) enum CompileOutcome {
+    Bytecode(Chunk),
+    InterpreterOnly(&'static str),
+}
+
+/// Compile a function or return the exact construct that keeps it on the
+/// tree-walker. This outcome is the runtime coverage source of truth.
+pub(crate) fn try_compile(def: &FnDef, is_global: &dyn Fn(&str) -> bool) -> CompileOutcome {
+    if def.simulate {
+        return CompileOutcome::InterpreterOnly("function.simulate");
     }
-    // Variadic / keyword params complicate slot binding — skip for now.
-    for p in &def.params {
-        if !matches!(p.kind, ParamKind::Normal) {
-            return None;
-        }
+    if def.stream {
+        return CompileOutcome::InterpreterOnly("function.stream");
+    }
+    if def.sig_only {
+        return CompileOutcome::InterpreterOnly("function.signature-only");
+    }
+    if def
+        .params
+        .iter()
+        .any(|parameter| !matches!(parameter.kind, ParamKind::Normal))
+    {
+        return CompileOutcome::InterpreterOnly("function.non-normal-parameter");
     }
     // A name assigned anywhere in the body is a local unless it shadows a global
-    // (writing a global needs different semantics → bail).
+    // (writing a global needs different semantics, so classify rather than race).
     let mut assigned: HashSet<String> = HashSet::new();
-    for s in &def.body {
-        collect_assigned(s, &mut assigned);
+    for statement in &def.body {
+        collect_assigned(statement, &mut assigned);
     }
-    for n in &assigned {
-        if is_global(n) {
-            return None;
-        }
+    if assigned.iter().any(|name| is_global(name)) {
+        return CompileOutcome::InterpreterOnly("statement.assign.global");
     }
 
-    let mut c = Compiler {
+    let mut compiler = Compiler {
         code: Vec::new(),
         consts: Vec::new(),
         names: Vec::new(),
@@ -131,19 +456,19 @@ pub fn try_compile(def: &FnDef, is_global: &dyn Fn(&str) -> bool) -> Option<Chun
         loops: Vec::new(),
     };
     let mut param_slots = Vec::new();
-    for p in &def.params {
-        let slot = c.local_slot(&p.name);
-        param_slots.push((p.name.clone(), slot));
+    for parameter in &def.params {
+        let slot = compiler.local_slot(&parameter.name);
+        param_slots.push((parameter.name.clone(), slot));
     }
-    if c.block(&def.body).is_err() {
-        return None;
+    if let Err(Unsupported(reason)) = compiler.block(&def.body) {
+        return CompileOutcome::InterpreterOnly(reason);
     }
-    c.code.push(Op::ReturnNone);
-    Some(Chunk {
-        code: c.code,
-        consts: c.consts,
-        names: c.names,
-        n_slots: c.next_slot as usize,
+    compiler.code.push(Op::ReturnNone);
+    CompileOutcome::Bytecode(Chunk {
+        code: compiler.code,
+        consts: compiler.consts,
+        names: compiler.names,
+        n_slots: compiler.next_slot as usize,
         param_slots,
     })
 }
@@ -182,6 +507,74 @@ fn collect_assigned(s: &Stmt, out: &mut HashSet<String>) {
             }
         }
         _ => {}
+    }
+}
+fn unsupported_statement(kind: &StmtKind) -> &'static str {
+    match kind {
+        StmtKind::Expr(_) => "statement.expression",
+        StmtKind::Assign { target, .. } => match target {
+            AssignTarget::Name(_) => "statement.assign.name",
+            AssignTarget::Expr(_) => "statement.assign.attribute",
+            AssignTarget::Tuple(_) => "statement.assign.tuple",
+        },
+        StmtKind::Return(_) => "statement.return",
+        StmtKind::Yield(_) => "statement.yield",
+        StmtKind::Pass => "statement.pass",
+        StmtKind::Break => "statement.break",
+        StmtKind::Continue => "statement.continue",
+        StmtKind::If { .. } => "statement.if",
+        StmtKind::While { .. } => "statement.while",
+        StmtKind::LoopUntil { .. } => "statement.loop_until",
+        StmtKind::For { .. } => "statement.for.pattern",
+        StmtKind::Match { .. } => "statement.match",
+        StmtKind::With { .. } => "statement.with",
+        StmtKind::Expect { .. } => "statement.expect",
+        StmtKind::Emit { .. } => "statement.emit",
+        StmtKind::Require(_)
+        | StmtKind::Ensure(_)
+        | StmtKind::Invariant(_)
+        | StmtKind::Check(_) => "statement.contract",
+        StmtKind::Sem { .. } => "statement.sem",
+        StmtKind::Breakpoint { .. } => "statement.breakpoint",
+        StmtKind::EquationBlock(_) => "statement.equation",
+        StmtKind::Field(_) => "statement.field",
+        StmtKind::Def(_) => "statement.def",
+        StmtKind::Foreign { .. } => "statement.foreign",
+        StmtKind::Directive { .. } => "statement.directive",
+    }
+}
+
+fn unsupported_expression(kind: &ExprKind) -> &'static str {
+    match kind {
+        ExprKind::Lit(_) => "expression.literal",
+        ExprKind::Name(_) => "expression.name",
+        ExprKind::FString(_) => "expression.fstring",
+        ExprKind::SqlString(_) => "expression.sql",
+        ExprKind::List(_) => "expression.list-without-spread",
+        ExprKind::Tuple(_) => "expression.tuple",
+        ExprKind::Dict(_) => "expression.dict",
+        ExprKind::Set(_) => "expression.set-without-spread",
+        ExprKind::Attr { .. } => "expression.attribute",
+        ExprKind::Index { .. } => "expression.index",
+        ExprKind::Slice { .. } => "expression.slice",
+        ExprKind::Call { .. } => "expression.call-without-spread",
+        ExprKind::Unary { .. } => "expression.unary.truth-semantic-bitwise",
+        ExprKind::Binary { .. } => "expression.binary",
+        ExprKind::Sim { .. } => "expression.sim",
+        ExprKind::Tap { .. } => "expression.tap",
+        ExprKind::Try(_) => "expression.try",
+        ExprKind::Cond { .. } => "expression.conditional",
+        ExprKind::Is { .. } => "expression.is",
+        ExprKind::Lambda { .. } => "expression.lambda",
+        ExprKind::Parallel { .. } => "expression.parallel",
+        ExprKind::ParallelComprehension(_) => "expression.parallel_comprehension",
+        ExprKind::Comprehension { .. } => "expression.comprehension",
+        ExprKind::Spawn(_) => "expression.spawn",
+        ExprKind::Validate { .. } => "expression.validate",
+        ExprKind::Semantics(_) => "expression.semantics",
+        ExprKind::Inject { .. } => "expression.inject",
+        ExprKind::Spread(_) => "expression.spread",
+        ExprKind::SemIndex { .. } => "expression.semantic_index",
     }
 }
 
@@ -259,16 +652,17 @@ impl Compiler {
                             self.code.push(Op::StoreIndex);
                             Ok(())
                         }
-                        _ => Err(Unsupported), // attribute assignment etc.
+                        _ => Err(Unsupported("statement.assign.attribute")),
                     },
-                    AssignTarget::Tuple(_) => Err(Unsupported),
+                    AssignTarget::Tuple(_) => Err(Unsupported("statement.assign.tuple")),
                 }
             }
             StmtKind::If { arms, else_ } => {
                 let mut end_jumps = Vec::new();
                 self.code.push(Op::BeginDecision(s.span));
                 for (arm_index, (cond, body)) in arms.iter().enumerate() {
-                    let arm_index = u32::try_from(arm_index).map_err(|_| Unsupported)?;
+                    let arm_index = u32::try_from(arm_index)
+                        .map_err(|_| Unsupported("statement.if.arm-count"))?;
                     self.expr(cond)?;
                     let jf = self.emit_jump(Op::JumpIfFalse(0));
                     self.code
@@ -324,9 +718,9 @@ impl Compiler {
                 body,
             } => {
                 let var = match &pattern.kind {
-                    PatternKind::Bind(n) => n.clone(),
-                    PatternKind::Wildcard => "_".to_string(),
-                    _ => return Err(Unsupported),
+                    PatternKind::Bind(name) => Some(name.as_str()),
+                    PatternKind::Wildcard => None,
+                    _ => return Err(Unsupported("statement.for.pattern")),
                 };
                 // Reserve before the iterable (the loop's scrutinee) evaluates.
                 self.code.push(Op::BeginLoopDecision(s.span, "for"));
@@ -345,12 +739,17 @@ impl Compiler {
                 self.code.push(Op::Len);
                 self.code.push(Op::Bin(BinOp::Lt));
                 let jf = self.emit_jump(Op::JumpIfFalse(0));
-                // var = it[idx]
+                // Bind patterns expose the element; wildcard patterns consume it
+                // without creating an observable `_` local, matching bind_pattern.
                 self.code.push(Op::LoadSlot(it_slot));
                 self.code.push(Op::LoadSlot(idx_slot));
                 self.code.push(Op::Index);
-                let var_slot = self.local_slot(&var);
-                self.code.push(Op::StoreSlot(var_slot));
+                if let Some(var) = var {
+                    let var_slot = self.local_slot(var);
+                    self.code.push(Op::StoreSlot(var_slot));
+                } else {
+                    self.code.push(Op::Pop);
+                }
                 self.code.push(Op::CountLoopIteration);
                 self.loops.push(LoopCtx {
                     break_jumps: Vec::new(),
@@ -385,7 +784,7 @@ impl Compiler {
                 let j = self.emit_jump(Op::Jump(0));
                 self.loops
                     .last_mut()
-                    .ok_or(Unsupported)?
+                    .ok_or(Unsupported("statement.break.outside-loop"))?
                     .break_jumps
                     .push(j);
                 Ok(())
@@ -394,12 +793,12 @@ impl Compiler {
                 let j = self.emit_jump(Op::Jump(0));
                 self.loops
                     .last_mut()
-                    .ok_or(Unsupported)?
+                    .ok_or(Unsupported("statement.continue.outside-loop"))?
                     .continue_jumps
                     .push(j);
                 Ok(())
             }
-            _ => Err(Unsupported),
+            _ => Err(Unsupported(unsupported_statement(&s.kind))),
         }
     }
 
@@ -426,7 +825,7 @@ impl Compiler {
             ExprKind::List(items) => {
                 for it in items {
                     if matches!(it.kind, ExprKind::Spread(_)) {
-                        return Err(Unsupported);
+                        return Err(Unsupported("expression.spread"));
                     }
                     self.expr(it)?;
                 }
@@ -443,7 +842,7 @@ impl Compiler {
             ExprKind::Set(items) => {
                 for it in items {
                     if matches!(it.kind, ExprKind::Spread(_)) {
-                        return Err(Unsupported);
+                        return Err(Unsupported("expression.spread"));
                     }
                     self.expr(it)?;
                 }
@@ -463,7 +862,7 @@ impl Compiler {
                 match op {
                     UnaryOp::Not => self.code.push(Op::Not),
                     UnaryOp::Neg => self.code.push(Op::Neg),
-                    _ => return Err(Unsupported),
+                    _ => return Err(Unsupported("expression.unary.truth-semantic-bitwise")),
                 }
                 Ok(())
             }
@@ -522,20 +921,21 @@ impl Compiler {
                 Ok(())
             }
             ExprKind::Call { func, args } => self.call(func, args, e.span),
-            _ => Err(Unsupported),
+            _ => Err(Unsupported(unsupported_expression(&e.kind))),
         }
     }
 
     fn call(&mut self, func: &Expr, args: &CallArgs, span: Span) -> CR<()> {
-        // Reject spreads (variadic call flattening) — VM doesn't model them.
+        // Spread flattening remains interpreter-owned.
         if args
             .args
             .iter()
-            .any(|a| matches!(a.kind, ExprKind::Spread(_)))
+            .any(|argument| matches!(argument.kind, ExprKind::Spread(_)))
         {
-            return Err(Unsupported);
+            return Err(Unsupported("expression.spread"));
         }
-        let argc = args.args.len() as u16;
+        let argc = u16::try_from(args.args.len())
+            .map_err(|_| Unsupported("expression.call.argument-count"))?;
         let has_kw = !args.kwargs.is_empty();
         let kw_const = if has_kw {
             let names: Vec<Value> = args

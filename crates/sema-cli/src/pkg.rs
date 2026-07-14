@@ -852,6 +852,10 @@ fn validate_pkg_name(name: &str) -> Result<(), String> {
         ))
     }
 }
+fn native_package_identity(name: &str) -> Result<String, String> {
+    validate_pkg_name(name)?;
+    Ok(name.replace('-', "_"))
+}
 
 /// Remaining copy allowance; decremented as the package tree is walked.
 struct CopyBudget {
@@ -922,8 +926,19 @@ fn stage_native_package(staged: &Path) -> Result<(String, PathBuf), String> {
             ))
         }
     };
-    let name = toml_value(&text, "name").ok_or("sema-pkg.toml missing name")?;
-    validate_pkg_name(&name)?;
+    let declared_name = toml_value(&text, "name").ok_or("sema-pkg.toml missing name")?;
+    let name = native_package_identity(&declared_name)?;
+    let source = std::fs::canonicalize(staged)
+        .map_err(|error| format!("canonicalize package source {}: {error}", staged.display()))?;
+    let state = std::fs::canonicalize(".sema")
+        .map_err(|error| format!("canonicalize package state .sema: {error}"))?;
+    if state.starts_with(&source) {
+        return Err(format!(
+            "PackageProvenanceError: package source {} contains the transaction state directory {}; stage the package outside the consuming project",
+            source.display(),
+            state.display()
+        ));
+    }
     let stage = temp_path(&format!("native-{name}"));
     ensure_unused_temp(&stage)?;
     let mut budget = CopyBudget {
@@ -1116,8 +1131,11 @@ pub fn cmd_remove(args: &[String]) -> ExitCode {
     let mut native = Vec::new();
     let mut python = Vec::new();
     for name in args {
-        if validate_pkg_name(name).is_ok() && native_names.contains(name.as_str()) {
-            native.push(name.clone());
+        let native_identity = native_package_identity(name).ok();
+        if let Some(identity) =
+            native_identity.filter(|identity| native_names.contains(identity.as_str()))
+        {
+            native.push(identity);
             continue;
         }
         let normalized = match distribution_name(name) {

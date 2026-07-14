@@ -1,14 +1,19 @@
-//! Kernel-level contracts for the bounded sparse (CSR f64) and dense complex
-//! linear-algebra slices: construction validation, canonical form, checked
-//! products/solves, typed refusals, and exact resource ceilings.
+//! Kernel contracts for canonical sparse CSR and dense complex linear algebra:
+//! validation, sparse products/factorization/solvers, and explicit ceilings.
 
 use sema_math::{
-    complex_matmul, complex_matvec, complex_solve, Complex64, CsrMatrix, LinalgError,
-    MAX_SPARSE_NNZ, MAX_SPARSE_SOLVE_DENSE_ELEMENTS,
+    complex_determinant, complex_inverse, complex_matmul, complex_matrix_exponential,
+    complex_matrix_logarithm, complex_matrix_sqrt, complex_matvec, complex_qr, complex_solve,
+    Complex64, CsrMatrix, LinalgError, MAX_SPARSE_NNZ,
 };
 
 fn z(real: f64, imag: f64) -> Complex64 {
     Complex64::new(real, imag).unwrap()
+}
+
+fn close(actual: Complex64, expected: Complex64, tolerance: f64) {
+    assert!((actual.real() - expected.real()).abs() <= tolerance);
+    assert!((actual.imag() - expected.imag()).abs() <= tolerance);
 }
 
 // ---- CSR construction --------------------------------------------------------
@@ -145,27 +150,34 @@ fn sparse_matmul_dense_matches_reference_and_bounds_work() {
 }
 
 #[test]
-fn sparse_sparse_products_are_typed_refusals() {
-    let a = CsrMatrix::from_coo(2, 2, &[0, 1], &[0, 1], &[1.0, 2.0]).unwrap();
-    let b = a.clone();
-    assert!(matches!(
-        a.matmul_sparse(&b),
-        Err(LinalgError::Unsupported { what }) if what.contains("fill-in is unbounded")
-    ));
+fn sparse_sparse_products_preserve_csr_and_drop_cancellation_zeros() {
+    let a = CsrMatrix::from_coo(2, 3, &[0, 0, 1], &[0, 2, 1], &[1.0, 2.0, 3.0]).unwrap();
+    let b = CsrMatrix::from_coo(3, 2, &[0, 1, 2], &[0, 1, 0], &[4.0, 5.0, -2.0]).unwrap();
+    let product = a.matmul_sparse(&b).unwrap();
+    assert_eq!(product.indptr(), &[0, 0, 1]);
+    assert_eq!(product.indices(), &[1]);
+    assert_eq!(product.values(), &[15.0]);
+    assert_eq!(product.to_dense().unwrap(), vec![0.0, 0.0, 0.0, 15.0]);
 }
 
-// ---- sparse solve (documented bounded densification) --------------------------
+// ---- sparse factorization and solves ----------------------------------------
 
 #[test]
-fn sparse_solve_reuses_the_checked_dense_path_inside_the_ceiling() {
-    let matrix =
-        CsrMatrix::from_coo(3, 3, &[0, 1, 2, 0], &[0, 1, 2, 1], &[2.0, 4.0, 5.0, 1.0]).unwrap();
-    // [[2, 1, 0], [0, 4, 0], [0, 0, 5]] x = [4, 8, 10] -> x = [1, 2, 2]
-    assert_eq!(
-        matrix.solve(&[4.0, 8.0, 10.0]).unwrap(),
-        vec![1.0, 2.0, 2.0]
-    );
-    // Singular sparse systems carry the dense LU's typed verdict.
+fn pivoted_sparse_lu_solves_without_densification() {
+    let matrix = CsrMatrix::from_coo(
+        3,
+        3,
+        &[0, 0, 1, 1, 2, 2],
+        &[1, 2, 0, 1, 0, 2],
+        &[2.0, 1.0, 1.0, 1.0, 2.0, 1.0],
+    )
+    .unwrap();
+    let factor = matrix.lu_factor().unwrap();
+    assert_eq!(factor.permutation(), &[2, 0, 1]);
+    assert_eq!(matrix.solve(&[7.0, 3.0, 5.0]).unwrap(), vec![1.0, 2.0, 3.0]);
+    assert_eq!(factor.lower().nnz(), 5);
+    assert_eq!(factor.upper().nnz(), 5);
+
     let singular = CsrMatrix::from_coo(2, 2, &[0], &[0], &[1.0]).unwrap();
     assert!(matches!(
         singular.solve(&[1.0, 1.0]),
@@ -183,25 +195,38 @@ fn sparse_solve_reuses_the_checked_dense_path_inside_the_ceiling() {
 }
 
 #[test]
-fn sparse_solve_densification_ceiling_is_exact() {
-    // 128 x 128 = 16_384 dense elements: exactly at the documented ceiling,
-    // and strictly inside the dense LU work admission it delegates to.
-    let n = 128usize;
-    let idx: Vec<usize> = (0..n).collect();
-    let identity = CsrMatrix::from_coo(n, n, &idx, &idx, &vec![2.0; n]).unwrap();
-    assert_eq!(n * n, MAX_SPARSE_SOLVE_DENSE_ELEMENTS);
-    let solution = identity.solve(&vec![4.0; n]).unwrap();
+fn sparse_factorization_crosses_the_removed_dense_ceiling() {
+    let dimension = 129;
+    let diagonal = (0..dimension).collect::<Vec<_>>();
+    let matrix = CsrMatrix::from_coo(
+        dimension,
+        dimension,
+        &diagonal,
+        &diagonal,
+        &vec![2.0; dimension],
+    )
+    .unwrap();
+    let solution = matrix.solve(&vec![4.0; dimension]).unwrap();
     assert!(solution.iter().all(|value| *value == 2.0));
-    // 129 x 129 is one past the ceiling: a typed Resource refusal that names
-    // the densification policy, never a silent dense fallback.
-    let n = 129usize;
-    let idx: Vec<usize> = (0..n).collect();
-    let over = CsrMatrix::from_coo(n, n, &idx, &idx, &vec![1.0; n]).unwrap();
-    assert!(matches!(
-        over.solve(&vec![1.0; n]),
-        Err(LinalgError::Resource { detail })
-            if detail.contains("densification limit") && detail.contains("16384")
-    ));
+}
+
+#[test]
+fn sparse_transpose_least_squares_and_dominant_eigen_are_bounded() {
+    let design =
+        CsrMatrix::from_coo(3, 2, &[0, 1, 2, 2], &[0, 1, 0, 1], &[1.0, 1.0, 1.0, 1.0]).unwrap();
+    assert_eq!(
+        design.transpose().unwrap().to_dense().unwrap(),
+        vec![1.0, 0.0, 1.0, 0.0, 1.0, 1.0]
+    );
+    let fit = design.least_squares(&[1.0, 2.0, 3.0]).unwrap();
+    assert!((fit[0] - 1.0).abs() < 1e-12);
+    assert!((fit[1] - 2.0).abs() < 1e-12);
+
+    let diagonal = CsrMatrix::from_coo(2, 2, &[0, 1], &[0, 1], &[4.0, 1.0]).unwrap();
+    let eigen = diagonal.dominant_eigen(100, 1e-10).unwrap();
+    assert!(eigen.converged);
+    assert!((eigen.value - 4.0).abs() < 1e-9);
+    assert!(eigen.residual <= 1e-10);
 }
 
 // ---- complex dense kernels -----------------------------------------------------
@@ -258,6 +283,63 @@ fn complex_solve_solves_and_gates_singular_systems() {
         complex_solve(2, &a, &[z(1.0, 0.0)]),
         Err(LinalgError::Shape { .. })
     ));
+}
+
+#[test]
+fn complex_determinant_inverse_and_qr_are_checked() {
+    let zero = Complex64::ZERO;
+    let matrix = vec![z(2.0, 1.0), zero, zero, z(1.0, -1.0)];
+    close(
+        complex_determinant(2, &matrix).unwrap(),
+        z(3.0, -1.0),
+        1e-12,
+    );
+    let inverse = complex_inverse(2, &matrix).unwrap();
+    close(inverse[0], z(0.4, -0.2), 1e-12);
+    close(inverse[3], z(0.5, 0.5), 1e-12);
+
+    let singular = vec![z(1.0, 1.0), z(2.0, 2.0), z(2.0, 2.0), z(4.0, 4.0)];
+    assert_eq!(complex_determinant(2, &singular).unwrap(), Complex64::ZERO);
+
+    let rectangular = vec![
+        z(1.0, 1.0),
+        z(2.0, 0.0),
+        z(0.0, -1.0),
+        z(1.0, 2.0),
+        z(3.0, 0.5),
+        z(-1.0, 1.0),
+    ];
+    let factor = complex_qr(3, 2, &rectangular).unwrap();
+    assert_eq!((factor.rows, factor.cols), (3, 2));
+    let reconstructed = complex_matmul(3, 3, &factor.q, 3, 2, &factor.r).unwrap();
+    for (actual, expected) in reconstructed.into_iter().zip(rectangular) {
+        close(actual, expected, 1e-10);
+    }
+}
+
+#[test]
+fn principal_complex_matrix_functions_round_trip_diagonal_inputs() {
+    let zero = Complex64::ZERO;
+    let matrix = vec![z(0.0, 1.0), zero, zero, z(2.0_f64.ln(), 0.0)];
+    let exponential = complex_matrix_exponential(2, &matrix).unwrap();
+    close(exponential[0], z(1.0_f64.cos(), 1.0_f64.sin()), 1e-11);
+    close(exponential[3], z(2.0, 0.0), 1e-11);
+
+    let positive = vec![z(4.0, 0.0), zero, zero, z(9.0, 0.0)];
+    let square_root = complex_matrix_sqrt(2, &positive).unwrap();
+    close(square_root[0], z(2.0, 0.0), 1e-11);
+    close(square_root[3], z(3.0, 0.0), 1e-11);
+
+    let logarithm = complex_matrix_logarithm(2, &positive).unwrap();
+    let round_trip = complex_matrix_exponential(2, &logarithm).unwrap();
+    for (actual, expected) in round_trip.into_iter().zip(positive) {
+        close(actual, expected, 1e-9);
+    }
+    close(
+        complex_matrix_logarithm(1, &[z(-1.0, 0.0)]).unwrap()[0],
+        z(0.0, std::f64::consts::PI),
+        1e-12,
+    );
 }
 
 #[test]

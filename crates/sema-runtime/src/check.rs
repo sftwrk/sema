@@ -86,6 +86,8 @@ pub fn check_file(path: &Path) -> Vec<Diagnostic> {
     contract_positions(&file, &src, &module, &mut diags);
     decorator_contracts(&file, &src, &module, &mut diags);
     policy_examples(&file, &src, &module, &mut diags);
+    effect_row_typos(&file, &src, &module, &mut diags);
+    unrecognized_directives(&file, &src, &module, &mut diags);
     // Single-file view: check conformance/bounds against what this file can see
     // (no cross-module traits), so unknown-name warnings are suppressed.
     let mods = [&module];
@@ -101,14 +103,9 @@ pub fn check_project(root: &Path) -> Result<Vec<Diagnostic>, String> {
     let mut diags = Vec::new();
     let manifest_grade = manifest_grade(root)?;
 
-    let paths: Vec<std::path::PathBuf> = crate::loader::discover_project_modules(root, true)?
-        .into_iter()
-        .map(|(_, p)| p)
-        .collect();
-
-    for path in &paths {
+    let discovered = crate::loader::discover_project_modules(root, true)?;
+    for (name, path) in &discovered {
         let file = path.display().to_string();
-        let name = path.file_stem().unwrap().to_string_lossy().to_string();
         let src = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
         match parser::parse(&src) {
             Ok(module) => {
@@ -119,8 +116,9 @@ pub fn check_project(root: &Path) -> Result<Vec<Diagnostic>, String> {
                 contract_positions(&file, &src, &module, &mut diags);
                 decorator_contracts(&file, &src, &module, &mut diags);
                 policy_examples(&file, &src, &module, &mut diags);
+                effect_row_typos(&file, &src, &module, &mut diags);
                 unrecognized_directives(&file, &src, &module, &mut diags);
-                modules.push((name, file, src, module));
+                modules.push((name.clone(), file, src, module));
             }
             Err(e) => diags.push(Diagnostic::new(
                 &file,
@@ -158,6 +156,30 @@ pub fn check_project(root: &Path) -> Result<Vec<Diagnostic>, String> {
     for (name, _, _, module) in &modules {
         exports.insert(name.clone(), top_level_names(module));
     }
+    let project_package = root
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("app")
+        .replace('-', "_");
+    let mut short_candidates = BTreeMap::<String, Vec<String>>::new();
+    for name in exports.keys().filter(|name| name.contains('.')) {
+        if let Some(stem) = name.rsplit('.').next() {
+            short_candidates
+                .entry(stem.to_string())
+                .or_default()
+                .push(name.clone());
+        }
+    }
+    let short_aliases = short_candidates
+        .into_iter()
+        .filter_map(|(stem, candidates)| {
+            if candidates.len() == 1 && !exports.contains_key(&stem) {
+                Some((stem, candidates[0].clone()))
+            } else {
+                None
+            }
+        })
+        .collect::<BTreeMap<_, _>>();
 
     // Import resolution.
     for (_, file, src, module) in &modules {
@@ -175,7 +197,18 @@ pub fn check_project(root: &Path) -> Result<Vec<Diagnostic>, String> {
                 continue; // native/ported packages are external
             }
             let Some(names) = names else { continue };
-            let source_mod = path.last().cloned().unwrap_or_default();
+            let qualified = if path.first().map(String::as_str) == Some(project_package.as_str()) {
+                path[1..].join(".")
+            } else {
+                path.join(".")
+            };
+            let source_mod = if exports.contains_key(&qualified) {
+                qualified
+            } else if let Some(target) = short_aliases.get(&qualified) {
+                target.clone()
+            } else {
+                path.last().cloned().unwrap_or_default()
+            };
             // Only check imports that target a sibling module in this project.
             let Some(exported) = exports.get(&source_mod) else {
                 continue;
@@ -694,12 +727,14 @@ const KNOWN_DEF_DIRECTIVES: &[&str] = &[
     "use",
     "repair",
     "differential",
-    // supervise / heal block clauses.
+    // supervise / heal block clauses. `lane` and `enter` were removed from
+    // this list on purpose: the runtime only journals them as generic
+    // directives inside def bodies (no semantics), so accepting them silently
+    // was itself the §3.6 no-op footgun. `lane` remains a real clause in
+    // `worker` profiles (suite bodies are not walked by this lint).
     "heal",
     "restart",
     "fallback",
-    "enter",
-    "lane",
     "rollout",
     // template / event body clauses (harmless to accept in def position too).
     "role",
@@ -713,22 +748,32 @@ const KNOWN_DEF_DIRECTIVES: &[&str] = &[
 fn unrecognized_directives(file: &str, src: &str, module: &Module, diags: &mut Vec<Diagnostic>) {
     for decl in &module.decls {
         match &decl.kind {
-            DeclKind::Def(def) => check_dir_block(&def.body, file, src, diags),
-            DeclKind::Circuit(circuit) => check_dir_block(&circuit.callable.body, file, src, diags),
+            DeclKind::Def(def) => check_dir_block(&def.body, file, src, false, diags),
+            DeclKind::Circuit(circuit) => {
+                check_dir_block(&circuit.callable.body, file, src, false, diags)
+            }
             _ => {}
         }
     }
 }
 
-fn check_dir_block(block: &[Stmt], file: &str, src: &str, diags: &mut Vec<Diagnostic>) {
+fn check_dir_block(
+    block: &[Stmt],
+    file: &str,
+    src: &str,
+    in_heal: bool,
+    diags: &mut Vec<Diagnostic>,
+) {
     for stmt in block {
-        check_dir_stmt(stmt, file, src, diags);
+        check_dir_stmt(stmt, file, src, in_heal, diags);
     }
 }
 
-fn check_dir_stmt(stmt: &Stmt, file: &str, src: &str, diags: &mut Vec<Diagnostic>) {
+fn check_dir_stmt(stmt: &Stmt, file: &str, src: &str, in_heal: bool, diags: &mut Vec<Diagnostic>) {
     match &stmt.kind {
-        StmtKind::Directive { name, body, .. } => {
+        StmtKind::Directive {
+            name, kwargs, body, ..
+        } => {
             if !KNOWN_DEF_DIRECTIVES.contains(&name.as_str()) {
                 diags.push(Diagnostic::warn(
                     file,
@@ -737,34 +782,67 @@ fn check_dir_stmt(stmt: &Stmt, file: &str, src: &str, diags: &mut Vec<Diagnostic
                     format!("unrecognized statement `{name}` — parsed but ignored at runtime (no effect); likely a typo or a misplaced clause"),
                 ));
             }
+            // Honesty warnings for accepted-but-partial clauses (§5.11):
+            // `rollout` has semantics (journaled stages) only inside `heal:`;
+            // `restart window=` and `heal window=`/`scope=` are recorded in
+            // the journal but not enforced yet. `heal budget=` IS enforced.
+            match name.as_str() {
+                "rollout" if !in_heal => diags.push(Diagnostic::warn(
+                    file,
+                    src,
+                    stmt.span,
+                    "`rollout` stages are recorded only inside a `heal:` block; here it is parsed but ignored — move it under `heal:`".to_string(),
+                )),
+                "restart" if kwargs.iter().any(|(k, _)| k == "window") => {
+                    diags.push(Diagnostic::warn(
+                        file,
+                        src,
+                        stmt.span,
+                        "`restart window=` is recorded in the journal but not enforced yet (§5.11 target); only `limit=` bounds the retries".to_string(),
+                    ))
+                }
+                "heal" => {
+                    for key in ["window", "scope"] {
+                        if kwargs.iter().any(|(k, _)| k == key) {
+                            diags.push(Diagnostic::warn(
+                                file,
+                                src,
+                                stmt.span,
+                                format!("`heal {key}=` is recorded in the journal but not enforced yet (§5.11 target); `budget=` is enforced"),
+                            ));
+                        }
+                    }
+                }
+                _ => {}
+            }
             if let Some(b) = body {
-                check_dir_block(b, file, src, diags);
+                check_dir_block(b, file, src, in_heal || name == "heal", diags);
             }
         }
         StmtKind::If { arms, else_ } => {
             for (_, b) in arms {
-                check_dir_block(b, file, src, diags);
+                check_dir_block(b, file, src, in_heal, diags);
             }
             if let Some(b) = else_ {
-                check_dir_block(b, file, src, diags);
+                check_dir_block(b, file, src, in_heal, diags);
             }
         }
         StmtKind::While { body, .. }
         | StmtKind::LoopUntil { body, .. }
         | StmtKind::For { body, .. }
-        | StmtKind::With { body, .. } => check_dir_block(body, file, src, diags),
+        | StmtKind::With { body, .. } => check_dir_block(body, file, src, in_heal, diags),
         StmtKind::Match { arms, .. } => {
             for arm in arms {
-                check_dir_block(&arm.body, file, src, diags);
+                check_dir_block(&arm.body, file, src, in_heal, diags);
             }
         }
         StmtKind::Expect { body, excepts, .. } => {
-            check_dir_block(body, file, src, diags);
+            check_dir_block(body, file, src, in_heal, diags);
             for ex in excepts {
-                check_dir_block(&ex.body, file, src, diags);
+                check_dir_block(&ex.body, file, src, in_heal, diags);
             }
         }
-        StmtKind::Def(f) => check_dir_block(&f.body, file, src, diags),
+        StmtKind::Def(f) => check_dir_block(&f.body, file, src, in_heal, diags),
         _ => {}
     }
 }
@@ -896,6 +974,113 @@ fn collect_fndefs_block<'a>(block: &'a [Stmt], out: &mut Vec<&'a FnDef>) {
     }
 }
 
+/// Built-in effect namespaces (mirrors `loader::is_effect_path` + the
+/// governance capability map). Rows are OPEN vocabulary — custom namespaces
+/// are a feature (§3.6 "Custom capabilities") — so this list exists only to
+/// catch near-miss typos of the built-ins, which would otherwise become
+/// silently-inert custom markers.
+const BUILTIN_EFFECT_NAMESPACES: &[&str] = &[
+    "fs", "net", "code", "proc", "observe", "memory", "event", "env", "config", "package", "ui",
+    "model", "db", "policy", "clock", "random", "ffi", "human", "agent",
+];
+
+/// Canonical row-level operations per built-in namespace (the codomain of the
+/// runtime's effect derivation plus the governance map). Unknown ops on a
+/// BUILT-IN namespace are near-certain typos (`fs.raed`): the row would
+/// declare authority nothing ever checks.
+fn builtin_row_ops(ns: &str) -> Option<&'static [&'static str]> {
+    Some(match ns {
+        "fs" => &["read", "write"],
+        "net" => &["connect", "listen", "send"],
+        "code" => &["exec", "patch", "gen"],
+        "proc" => &["run", "spawn"],
+        "db" => &["read", "write"],
+        "env" => &["read", "write"],
+        "memory" => &["read", "write"],
+        "model" => &["invoke", "embed", "load"],
+        "ui" => &["render", "notify"],
+        "human" => &["approve"],
+        "observe" => &["record", "export"],
+        "event" => &["emit"],
+        "config" => &["read"],
+        "package" => &["install"],
+        "clock" => &["read"],
+        "ffi" => &["call"],
+        "agent" => &["spawn"],
+        "policy" => &["change"],
+        _ => return None,
+    })
+}
+
+/// Levenshtein distance — used only to detect one-edit typos.
+fn edit_distance(a: &str, b: &str) -> usize {
+    let a: Vec<char> = a.chars().collect();
+    let b: Vec<char> = b.chars().collect();
+    let mut prev: Vec<usize> = (0..=b.len()).collect();
+    let mut current = vec![0usize; b.len() + 1];
+    for (i, ca) in a.iter().enumerate() {
+        current[0] = i + 1;
+        for (j, cb) in b.iter().enumerate() {
+            let cost = usize::from(ca != cb);
+            current[j + 1] = (prev[j + 1] + 1).min(current[j] + 1).min(prev[j] + cost);
+        }
+        std::mem::swap(&mut prev, &mut current);
+    }
+    prev[b.len()]
+}
+
+/// Warn on effect-row entries that look like typos of built-in capabilities:
+/// an unknown namespace one edit away from a built-in, or an unknown operation
+/// on a built-in namespace. Genuinely custom capabilities (distinct names,
+/// e.g. `mysql.query`) pass silently — the row vocabulary is open by design.
+fn effect_row_typos(file: &str, src: &str, module: &Module, diags: &mut Vec<Diagnostic>) {
+    let mut defs: Vec<&FnDef> = Vec::new();
+    for decl in &module.decls {
+        collect_fndefs_decl(&decl.kind, &mut defs);
+    }
+    for def in defs {
+        let Some(effects) = &def.effects else {
+            continue;
+        };
+        for effect in effects {
+            let path = effect.path.join(".");
+            if path == "*" {
+                continue;
+            }
+            let ns = effect.path.first().map(String::as_str).unwrap_or("");
+            if let Some(ops) = builtin_row_ops(ns) {
+                if let Some(op) = effect.path.get(1) {
+                    if !ops.contains(&op.as_str()) {
+                        diags.push(Diagnostic::warn(
+                            file,
+                            src,
+                            effect.span,
+                            format!(
+                                "effect `{path}` in `{}()` names an unknown operation on the built-in namespace `{ns}` (canonical: {}) — nothing checks this authority; likely a typo",
+                                def.name,
+                                ops.join(", ")
+                            ),
+                        ));
+                    }
+                }
+            } else if let Some(builtin) = BUILTIN_EFFECT_NAMESPACES
+                .iter()
+                .find(|builtin| edit_distance(ns, builtin) <= 1)
+            {
+                diags.push(Diagnostic::warn(
+                    file,
+                    src,
+                    effect.span,
+                    format!(
+                        "effect namespace `{ns}` in `{}()` is one edit away from the built-in `{builtin}` — likely a typo (custom capability names are allowed; pick a distinct name to silence this)",
+                        def.name
+                    ),
+                ));
+            }
+        }
+    }
+}
+
 fn duplicate_defs(file: &str, src: &str, module: &Module, diags: &mut Vec<Diagnostic>) {
     let mut seen: BTreeMap<String, Span> = BTreeMap::new();
     for decl in &module.decls {
@@ -926,6 +1111,19 @@ fn decorator_contracts(file: &str, src: &str, module: &Module, diags: &mut Vec<D
     let mut valid = BTreeSet::from(["inject".to_string(), "provides".to_string()]);
     let mut declared = BTreeSet::new();
     let mut qualified = BTreeSet::new();
+    let service_methods = module
+        .decls
+        .iter()
+        .filter_map(|declaration| match &declaration.kind {
+            DeclKind::Suite(service) if service.kw == "service" => Some(&service.body),
+            _ => None,
+        })
+        .flatten()
+        .filter_map(|statement| match &statement.kind {
+            StmtKind::Def(method) => Some(&**method as *const FnDef as usize),
+            _ => None,
+        })
+        .collect::<BTreeSet<_>>();
     for decl in &module.decls {
         match &decl.kind {
             DeclKind::Import {
@@ -968,7 +1166,10 @@ fn decorator_contracts(file: &str, src: &str, module: &Module, diags: &mut Vec<D
         for decorator in &def.decorators {
             let name = decorator.name.join(".");
             let head = decorator.name.first().cloned().unwrap_or_default();
-            if matches!(name.as_str(), "inject" | "provides" | "assure") {
+            if matches!(
+                name.as_str(),
+                "inject" | "provides" | "assure" | "idempotent"
+            ) {
                 if !native_seen.insert(name.clone()) {
                     diags.push(Diagnostic::new(
                         file,
@@ -1010,6 +1211,24 @@ fn decorator_contracts(file: &str, src: &str, module: &Module, diags: &mut Vec<D
                             src,
                             decorator.span,
                             "@assure requires exactly one grade: bronze, silver, or gold"
+                                .to_string(),
+                        ));
+                    }
+                }
+                if name == "idempotent" {
+                    let has_no_arguments = decorator
+                        .args
+                        .as_ref()
+                        .is_none_or(|args| args.args.is_empty() && args.kwargs.is_empty());
+                    if !service_methods.contains(&((def as *const FnDef) as usize))
+                        || !def.sig_only
+                        || !has_no_arguments
+                    {
+                        diags.push(Diagnostic::new(
+                            file,
+                            src,
+                            decorator.span,
+                            "@idempotent is argument-free and valid only on service method signatures"
                                 .to_string(),
                         ));
                     }
@@ -1725,5 +1944,77 @@ mod tests {
         assert!(!diagnostics(source)
             .iter()
             .any(|diagnostic| diagnostic.message.contains("unrecognized")));
+    }
+
+    #[test]
+    fn inert_supervise_vocabulary_is_flagged_loudly() {
+        // `lane`/`enter` have no runtime semantics inside def bodies (the
+        // runtime journals them as generic directives); accepting them
+        // silently was itself the no-op footgun. `lane` stays legal in
+        // `worker` profiles, whose suite bodies this lint never walks.
+        let source = "def robust(x: int) -> int !{}:\n    supervise cycle:\n        restart limit=2\n        lane best_effort\n        enter recovery\n        fallback 0\n        return x\n    return 0\n";
+        let messages: Vec<String> = diagnostics(source)
+            .iter()
+            .map(|d| d.message.clone())
+            .collect();
+        for inert in ["`lane`", "`enter`"] {
+            assert!(
+                messages
+                    .iter()
+                    .any(|m| m.contains("unrecognized") && m.contains(inert)),
+                "{inert} must be flagged: {messages:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn partial_supervise_clauses_warn_recorded_not_enforced() {
+        let source = "def robust(x: int) -> int !{}:\n    supervise cycle:\n        restart limit=2, window=\"30s\"\n        rollout shadow -> canary -> full\n        heal budget=1, window=\"1h\", scope=patch:\n            require true\n            rollout shadow -> full\n        fallback 0\n        return x\n    return 0\n";
+        let messages: Vec<String> = diagnostics(source)
+            .iter()
+            .map(|d| d.message.clone())
+            .collect();
+        assert!(messages
+            .iter()
+            .any(|m| m.contains("`restart window=` is recorded")));
+        assert!(messages
+            .iter()
+            .any(|m| m.contains("`heal window=` is recorded")));
+        assert!(messages
+            .iter()
+            .any(|m| m.contains("`heal scope=` is recorded")));
+        // rollout OUTSIDE heal is ignored — flagged; INSIDE heal it is
+        // recorded semantics and stays clean.
+        assert_eq!(
+            messages
+                .iter()
+                .filter(|m| m.contains("`rollout` stages are recorded only inside"))
+                .count(),
+            1,
+            "exactly the supervise-level rollout must warn: {messages:?}"
+        );
+        // budget= is enforced — no warning may target it.
+        assert!(!messages
+            .iter()
+            .any(|m| m.contains("`heal budget=` is recorded")));
+    }
+
+    #[test]
+    fn effect_row_typos_warn_but_custom_capabilities_pass() {
+        // Near-miss namespace: one edit from a built-in.
+        let typo_ns = "def f() -> int !{fss.read}:\n    return 1\n";
+        assert!(diagnostics(typo_ns)
+            .iter()
+            .any(|d| d.message.contains("one edit away from the built-in `fs`")));
+        // Unknown op on a built-in namespace.
+        let typo_op = "def f() -> int !{fs.raed}:\n    return 1\n";
+        assert!(diagnostics(typo_op).iter().any(|d| d
+            .message
+            .contains("unknown operation on the built-in namespace `fs`")));
+        // A genuinely custom capability is a feature — silent.
+        let custom = "def q() -> int !{mysql.query}:\n    return 7\n\ndef main() -> None !{mysql.query}:\n    print(q())\n";
+        assert!(!diagnostics(custom)
+            .iter()
+            .any(|d| d.message.contains("typo") || d.message.contains("edit away")));
     }
 }

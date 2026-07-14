@@ -457,10 +457,78 @@ impl Interp {
             ),
         }
     }
+    fn construct_enum_variant(
+        &mut self,
+        ctx: &Ctx,
+        enum_name: &str,
+        variant_name: &str,
+        args: Vec<Value>,
+        kwargs: Vec<(String, Value)>,
+        span: Span,
+    ) -> ExecResult<Value> {
+        let Some(info) = self.enums.get(enum_name) else {
+            return self.err_at(ctx, span, "TypeError", &format!("unknown enum {enum_name}"));
+        };
+        let declaration = info.decl.clone();
+        let module = info.module.clone();
+        let Some(variant) = declaration
+            .variants
+            .iter()
+            .find(|variant| variant.name == variant_name)
+        else {
+            return self.err_at(
+                ctx,
+                span,
+                "TypeError",
+                &format!("enum {enum_name} has no variant '{variant_name}'"),
+            );
+        };
+        let scope = Ctx {
+            module: module.clone(),
+            env: self.menv(&module).child(),
+        };
+        let qualified = format!("{enum_name}.{variant_name}");
+        self.bind_params(&scope, &variant.params, args, kwargs, &qualified)?;
+        let payload = variant
+            .params
+            .iter()
+            .map(|parameter| scope.env.get(&parameter.name).unwrap_or(Value::None))
+            .collect();
+        Ok(Value::enum_val(enum_name, variant_name, payload))
+    }
+
+    /// Observe every user function inside a durable circuit, then delegate to
+    /// the ordinary call implementation through one exit path so failures close
+    /// their typed span in stack order.
+    pub fn call_fn(
+        &mut self,
+        fnval: &FnVal,
+        args: Vec<Value>,
+        kwargs: Vec<(String, Value)>,
+        extra: Vec<(String, Value)>,
+    ) -> ExecResult<Value> {
+        let node_kind = crate::observation::function_node_kind(&fnval.def);
+        let observation = self.begin_operation_observation(
+            &fnval.module,
+            fnval.def.span,
+            node_kind,
+            &fnval.def.name,
+            &args,
+            &kwargs,
+        )?;
+        let result = self.call_fn_inner(fnval, args, kwargs, extra);
+        let failure = match &result {
+            Err(Flow::Error(error)) => Some(format!("{}: {}", error.kind(), error.message())),
+            Err(_) => Some("non-local control flow escaped a function call".to_string()),
+            Ok(_) => None,
+        };
+        self.finish_operation_observation(observation, failure.as_deref())?;
+        result
+    }
 
     /// Full function call: params, decorators (policy push / container),
     /// effect-row check, contract handling, simulate/extern dispatch.
-    pub fn call_fn(
+    fn call_fn_inner(
         &mut self,
         fnval: &FnVal,
         args: Vec<Value>,
@@ -861,7 +929,11 @@ impl Interp {
         Ok(v)
     }
 
-    fn coerce_runtime_annotation(&self, value: Value, ty: &Type) -> Result<Value, String> {
+    pub(crate) fn coerce_runtime_annotation(
+        &self,
+        value: Value,
+        ty: &Type,
+    ) -> Result<Value, String> {
         if self.should_coerce_runtime_annotation(ty) {
             self.coerce_to_type(value, ty)
         } else {
@@ -872,6 +944,12 @@ impl Interp {
     fn should_coerce_runtime_annotation(&self, ty: &Type) -> bool {
         match &ty.kind {
             TypeKind::Tuple(types) => {
+                !types.is_empty()
+                    && types
+                        .iter()
+                        .all(|element_type| self.annotation_codec_supported(element_type))
+            }
+            TypeKind::Union(types) => {
                 !types.is_empty()
                     && types
                         .iter()
@@ -917,6 +995,9 @@ impl Interp {
                             | "FiniteSet"
                             | "Truth"
                     )
+                    || name == "Signal"
+                        && args.len() == 1
+                        && self.annotation_codec_supported(&args[0])
                     || matches!(name, "dict" | "Dict" | "Map")
                         && args.len() == 2
                         && args
@@ -940,6 +1021,12 @@ impl Interp {
             TypeKind::Tuple(types) => types
                 .iter()
                 .all(|element_type| self.annotation_codec_supported(element_type)),
+            TypeKind::Union(types) => {
+                !types.is_empty()
+                    && types
+                        .iter()
+                        .all(|element_type| self.annotation_codec_supported(element_type))
+            }
             TypeKind::None => true,
             TypeKind::Fn { .. } => false,
             TypeKind::Named { path, args } => {
@@ -983,6 +1070,9 @@ impl Interp {
                             | "str"
                             | "String"
                     )
+                    || name == "Signal"
+                        && args.len() == 1
+                        && self.annotation_codec_supported(&args[0])
                     || matches!(name, "dict" | "Dict" | "Map")
                         && matches!(args.len(), 0 | 2)
                         && args
@@ -1029,22 +1119,61 @@ impl Interp {
                 ),
             );
         }
+        let coverage_key = Rc::as_ptr(def) as usize;
         if model_backed {
+            self.execution_counters.record(
+                coverage_key,
+                &ctx.module,
+                &def.name,
+                crate::bytecode::ExecutionEngine::Model,
+                None,
+            );
             return engine::simulate_call(self, ctx, def);
         }
         // Foreign boundaries dispatch by declaration identity, never by body
         // shape: an invalid executable body must not become a Sema fallback for
         // a ported or bridge-exposed declaration.
         if foreign {
+            self.execution_counters.record(
+                coverage_key,
+                &ctx.module,
+                &def.name,
+                crate::bytecode::ExecutionEngine::Foreign,
+                None,
+            );
             return self.call_extern(ctx, def);
         }
-        // Bytecode VM fast path (§5.36): compilable functions (no simulate/
-        // stream/contracts/extern — the compiler bails on those) run on the VM.
         // Params are already bound in ctx.env; run_chunk seeds slots from them.
         if self.use_vm {
-            if let Some(chunk) = self.get_or_compile(&ctx.module, def) {
-                return self.run_chunk(ctx, &chunk, def.span);
+            match self.get_or_compile(&ctx.module, def) {
+                crate::bytecode::CachedChunk::Bytecode(chunk) => {
+                    self.execution_counters.record(
+                        coverage_key,
+                        &ctx.module,
+                        &def.name,
+                        crate::bytecode::ExecutionEngine::Bytecode,
+                        None,
+                    );
+                    return self.run_chunk(ctx, &chunk, def.span);
+                }
+                crate::bytecode::CachedChunk::InterpreterOnly(reason) => {
+                    self.execution_counters.record(
+                        coverage_key,
+                        &ctx.module,
+                        &def.name,
+                        crate::bytecode::ExecutionEngine::TreeWalker,
+                        Some(reason),
+                    );
+                }
             }
+        } else {
+            self.execution_counters.record(
+                coverage_key,
+                &ctx.module,
+                &def.name,
+                crate::bytecode::ExecutionEngine::TreeWalker,
+                None,
+            );
         }
         if def.stream {
             ctx.env.declare("__yields", Value::list(Vec::new()));
@@ -1274,6 +1403,111 @@ impl Interp {
         let recv = &b.recv;
         let m = b.method.as_str();
         match recv {
+            Value::Struct(signal) if signal.ty == "Signal" => {
+                if m != "wait" {
+                    return self.err_at(
+                        ctx,
+                        span,
+                        "AttributeError",
+                        &format!("Signal has no method `{m}`"),
+                    );
+                }
+                if !args.is_empty() || !kwargs.is_empty() {
+                    return self.err_at(ctx, span, "TypeError", "Signal.wait expects no arguments");
+                }
+                let (signal_id, schema, schema_sha256) = {
+                    let fields = signal.fields.borrow();
+                    let text = |name: &str| match fields.get(name) {
+                        Some(Value::Str(value)) => Some(value.to_string()),
+                        _ => None,
+                    };
+                    (
+                        text("__signal_id"),
+                        text("__signal_schema"),
+                        text("__signal_schema_sha256"),
+                    )
+                };
+                let Some(signal_id) = signal_id else {
+                    return self.err_at(ctx, span, "SignalIdentityError", "Signal has no identity");
+                };
+                let Some(schema) = schema else {
+                    return self.err_at(ctx, span, "SignalSchemaError", "Signal has no schema");
+                };
+                let Some(schema_sha256) = schema_sha256 else {
+                    return self.err_at(
+                        ctx,
+                        span,
+                        "SignalSchemaError",
+                        "Signal has no schema digest",
+                    );
+                };
+                let payload_type = match sema_core::parser::parse_type(&schema) {
+                    Ok(payload_type) => payload_type,
+                    Err(error) => {
+                        return self.err_at(
+                            ctx,
+                            span,
+                            "SignalSchemaError",
+                            &format!("Signal schema is invalid: {}", error.message),
+                        );
+                    }
+                };
+                let poll = match self.circuit_stack.last_mut() {
+                    Some(frame) => frame.poll_signal(&signal_id, &schema, &schema_sha256),
+                    None => {
+                        return self.err_at(
+                            ctx,
+                            span,
+                            "SignalContextError",
+                            "Signal.wait is only valid inside a circuit",
+                        );
+                    }
+                };
+                match poll {
+                    Ok(crate::circuit::SignalPoll::Pending) => self.err_at(
+                        ctx,
+                        span,
+                        "NeedsSignal",
+                        &format!(
+                            "circuit is awaiting signal `{signal_id}` with schema {schema_sha256}"
+                        ),
+                    ),
+                    Err((kind, message)) => self.err_at(ctx, span, &kind, &message),
+                    Ok(crate::circuit::SignalPoll::Ready {
+                        value_json,
+                        value_sha256,
+                    }) => {
+                        let value = match crate::json::parse(&value_json) {
+                            Ok(value) => value,
+                            Err(error) => {
+                                return self.err_at(
+                                    ctx,
+                                    span,
+                                    "SignalDecodeError",
+                                    &format!("signal `{signal_id}` value is invalid: {error}"),
+                                );
+                            }
+                        };
+                        let value = match self.coerce_runtime_annotation(value, &payload_type) {
+                            Ok(value) => value,
+                            Err(error) => {
+                                return self.err_at(ctx, span, "SignalSchemaError", &error);
+                            }
+                        };
+                        if let Some(frame) = self.circuit_stack.last_mut() {
+                            if let Err(error) =
+                                frame.acknowledge_signal(&signal_id, &schema_sha256, &value_sha256)
+                            {
+                                return self.err_at(ctx, span, "CircuitStoreError", &error);
+                            }
+                        }
+                        Ok(value)
+                    }
+                }
+            }
+            Value::Suite(service) if service.kw == "service" => {
+                self.call_service(ctx, &service.name, m, args, kwargs, span)
+            }
             Value::List(items) => match m {
                 "append" => {
                     let value = args.into_iter().next().unwrap_or(Value::None);
@@ -1616,6 +1850,10 @@ impl Interp {
                     let name = name.clone();
                     Ok(self.parse_struct_json(ctx, &name, raw))
                 }
+                (TypeRef::Enum(name), variant) => {
+                    let name = name.clone();
+                    self.construct_enum_variant(ctx, &name, variant, args, kwargs, span)
+                }
                 _ => self.err_at(
                     ctx,
                     span,
@@ -1946,21 +2184,27 @@ impl Interp {
                 })))
             }
             Value::Type(t) => match &**t {
-                TypeRef::Enum(ename) => {
-                    let known = self
-                        .enums
-                        .get(ename)
-                        .map(|e| e.variants.iter().any(|v| v == name))
-                        .unwrap_or(false);
-                    if known {
-                        Ok(Value::enum_val(ename, name, Vec::new()))
-                    } else {
-                        self.err_at(
+                TypeRef::Enum(enum_name) => {
+                    let variant = self.enums.get(enum_name).and_then(|info| {
+                        info.decl
+                            .variants
+                            .iter()
+                            .find(|variant| variant.name == name)
+                    });
+                    match variant {
+                        Some(variant) if variant.params.is_empty() => {
+                            Ok(Value::enum_val(enum_name, name, Vec::new()))
+                        }
+                        Some(_) => Ok(Value::Bound(Rc::new(BoundVal {
+                            recv: base.clone(),
+                            method: name.to_string(),
+                        }))),
+                        None => self.err_at(
                             ctx,
                             span,
                             "AttributeError",
-                            &format!("enum {ename} has no variant '{name}'"),
-                        )
+                            &format!("enum {enum_name} has no variant '{name}'"),
+                        ),
                     }
                 }
                 TypeRef::Struct(_) => Ok(Value::Bound(Rc::new(BoundVal {
@@ -2140,6 +2384,40 @@ impl Interp {
                     ),
                 }
             }
+            Value::SparseMatrix(matrix) => match name {
+                "schema" => Ok(Value::str("sema.sparse-matrix/v1")),
+                "format" => Ok(Value::str("csr")),
+                "rows" => Ok(Value::Int(matrix.rows() as i64)),
+                "cols" => Ok(Value::Int(matrix.cols() as i64)),
+                "nnz" => Ok(Value::Int(matrix.nnz() as i64)),
+                "shape" => Ok(Value::list(vec![
+                    Value::Int(matrix.rows() as i64),
+                    Value::Int(matrix.cols() as i64),
+                ])),
+                "indptr" => Ok(Value::list(
+                    matrix
+                        .indptr()
+                        .iter()
+                        .map(|value| Value::Int(*value as i64))
+                        .collect(),
+                )),
+                "indices" => Ok(Value::list(
+                    matrix
+                        .indices()
+                        .iter()
+                        .map(|value| Value::Int(*value as i64))
+                        .collect(),
+                )),
+                "values" => Ok(Value::list(
+                    matrix.values().iter().copied().map(Value::Float).collect(),
+                )),
+                _ => self.err_at(
+                    ctx,
+                    span,
+                    "AttributeError",
+                    &format!("SparseMatrix has no attribute '{name}'"),
+                ),
+            },
             Value::List(_) | Value::Dict(_) | Value::Task(_) | Value::Code(_) => {
                 Ok(Value::Bound(Rc::new(BoundVal {
                     recv: base.clone(),
@@ -2701,6 +2979,14 @@ impl Interp {
             }
             WithHead::Expr { value, as_ } => {
                 let v = self.eval(ctx, value)?;
+                let mut previous_container = None;
+                let activates_container =
+                    matches!(&v, Value::Suite(suite) if suite.kw == "container");
+                if let Value::Suite(suite) = &v {
+                    if suite.kw == "container" {
+                        previous_container = self.active_container.replace(suite.name.clone());
+                    }
+                }
                 let scope = Ctx {
                     module: ctx.module.clone(),
                     env: ctx.env.child(),
@@ -2708,7 +2994,11 @@ impl Interp {
                 if let Some(n) = as_ {
                     scope.env.declare(n, v);
                 }
-                self.exec_block(&scope, body)
+                let result = self.exec_block(&scope, body);
+                if activates_container {
+                    self.active_container = previous_container;
+                }
+                result
             }
         }
     }
@@ -2899,10 +3189,12 @@ impl Interp {
     /// `supervise <scope>:` — a bounded, restart-first self-healing scope (§5.11).
     /// Runs the scope's executable work; on failure it captures the `trace`
     /// self-repair packet (§5.48), retries up to `restart limit=N`, and — if all
-    /// retries fail — runs the `fallback <expr>` (recovering) or re-raises. A
-    /// configured `heal`/generate model is handed the repair packet to record a
-    /// suggested fix (bounded), closing the debug→repair loop. Code patching stays
-    /// external: the runtime never rewrites running code, it retries + surfaces.
+    /// retries fail — runs the `heal` gauntlet (at most `budget=N` attempts, one
+    /// model-suggested patch each, every `require` gate journaled), then the
+    /// `fallback <expr>` (recovering) or re-raises. Patch APPLICATION is governed
+    /// by `[heal] apply` / `SEMA_HEAL_LIVE`: `staged` (default) records only —
+    /// the runtime does not rewrite running code; `live` hot-swaps in-process;
+    /// `persistent` additionally commits to the durable patch ledger.
     pub fn exec_supervise(
         &mut self,
         ctx: &Ctx,
@@ -2923,7 +3215,7 @@ impl Interp {
         // The `heal` block's config kwargs (budget/window/scope) + its acceptance
         // gauntlet body (`require` gates + `rollout` stages), captured for the
         // gauntlet run if restarts are exhausted (§5.11 / RUNTIME §5.2).
-        let mut heal: Option<(&Vec<(String, Expr)>, Option<&Block>)> = None;
+        let mut heal: Option<(Span, &Vec<(String, Expr)>, Option<&Block>)> = None;
         let mut work: Vec<&Stmt> = Vec::new();
         for stmt in body {
             match &stmt.kind {
@@ -2946,7 +3238,7 @@ impl Interp {
                 StmtKind::Directive {
                     name, kwargs, body, ..
                 } if name == "heal" => {
-                    heal = Some((kwargs, body.as_ref()));
+                    heal = Some((stmt.span, kwargs, body.as_ref()));
                 }
                 // Other config directives (on_error/...) are journaled.
                 StmtKind::Directive { name, .. } if matches!(name.as_str(), "on_error") => {
@@ -2965,11 +3257,41 @@ impl Interp {
                 .or_else(|| work.first().map(|s| s.span)),
             restart_limit,
         )?;
+        let retry_span = work.first().map_or_else(Span::dummy, |stmt| stmt.span);
+        let environment_snapshot = match crate::env::EnvSnapshot::capture(
+            self.module_envs.values().chain(std::iter::once(&ctx.env)),
+        ) {
+            Ok(snapshot) => snapshot,
+            Err(error) => {
+                self.finish_supervise_observation(supervise_depth, None)?;
+                return self.err_at(ctx, retry_span, "RetrySnapshotError", &error);
+            }
+        };
+        let circuit_snapshot = match self
+            .circuit_stack
+            .last()
+            .map(crate::circuit::CircuitFrame::snapshot_attempt)
+            .transpose()
+        {
+            Ok(snapshot) => snapshot,
+            Err(error) => {
+                self.finish_supervise_observation(supervise_depth, None)?;
+                return self.err_at(ctx, retry_span, "RetrySnapshotError", &error);
+            }
+        };
+        let next_task_id_snapshot = self.next_task_id;
+        let spawn_depth_snapshot = self.current_spawn_depth;
+        let work_parent_snapshot = self.current_work_parent.clone();
 
         // Run the work, retrying on error up to `restart_limit` times.
         let mut attempt = 0i64;
-        // At most one heal attempt per supervise entry (the `budget` bound).
-        let mut heal_used = false;
+        // Heal gauntlet budget (`heal budget=N`, §5.11): at most N gauntlet
+        // attempts per supervise entry. Enforced, and resolved LAZILY at the
+        // first gauntlet attempt — kwargs are expressions, so the happy path
+        // must not evaluate them. Fail-closed: a non-integer or non-positive
+        // budget is a typed error at that point, never a silent default.
+        let mut heal_budget: Option<i64> = None;
+        let mut heal_attempts = 0i64;
         loop {
             let mut failed: Option<crate::errors::RtError> = None;
             for stmt in &work {
@@ -2997,6 +3319,11 @@ impl Interp {
                 self.finish_supervise_observation(supervise_depth, None)?;
                 return Ok(());
             };
+            let error_kind = err.kind();
+            if matches!(error_kind.as_str(), "NeedsSignal" | "NeedsReconciliation") {
+                self.finish_supervise_observation(supervise_depth, Some(&err))?;
+                return Err(Flow::Error(err));
+            }
             // Capture the repair packet and record the failure.
             self.capture_error(&err);
             self.journal.record(
@@ -3004,10 +3331,33 @@ impl Interp {
                 &[
                     ("scope", label.clone()),
                     ("attempt", attempt.to_string()),
-                    ("error", format!("{}: {}", err.kind(), err.message())),
+                    ("error", format!("{error_kind}: {}", err.message())),
                 ],
             );
             self.record_supervise_attempt_failure(supervise_depth, &err)?;
+            environment_snapshot.rollback();
+            if let (Some(frame), Some(snapshot)) =
+                (self.circuit_stack.last_mut(), circuit_snapshot.as_ref())
+            {
+                if let Err(error) = frame.rollback_attempt(snapshot) {
+                    self.finish_supervise_observation(supervise_depth, Some(&err))?;
+                    return self.err_at(ctx, retry_span, "RetryRollbackError", &error);
+                }
+            }
+            self.next_task_id = next_task_id_snapshot;
+            self.current_spawn_depth = spawn_depth_snapshot;
+            self.current_work_parent.clone_from(&work_parent_snapshot);
+            let (frames, mutable_values) = environment_snapshot.counts();
+            self.journal.record(
+                "supervise.rollback",
+                &[
+                    ("scope", label.clone()),
+                    ("attempt", attempt.to_string()),
+                    ("frames", frames.to_string()),
+                    ("mutable_values", mutable_values.to_string()),
+                    ("boundary", "runtime_state".to_string()),
+                ],
+            );
             // Restart first (transient-fault assumption) — a governed decision.
             if attempt < restart_limit {
                 attempt += 1;
@@ -3028,16 +3378,40 @@ impl Interp {
             // hot-swaps the running code and we RE-RUN the work once with the
             // patched version. Otherwise the patch is staged and the run recovers
             // via `fallback` (applying to running code stays the external path).
-            if let Some((kwargs, hbody)) = heal {
-                if !heal_used {
-                    heal_used = true;
-                    if self.run_heal_gauntlet(ctx, &label, kwargs, hbody)? {
+            if let Some((heal_span, kwargs, hbody)) = heal {
+                // Resolve the budget once, at the first gauntlet attempt.
+                let budget = match heal_budget {
+                    Some(budget) => budget,
+                    None => {
+                        let budget = match kwargs.iter().find(|(k, _)| k == "budget") {
+                            Some((_, expr)) => match self.eval(ctx, expr)? {
+                                Value::Int(n) if n >= 1 => n,
+                                _ => {
+                                    return self.err_at(
+                                        ctx,
+                                        heal_span,
+                                        "HealConfigError",
+                                        "`heal budget=` must be a positive integer (the maximum gauntlet attempts per supervise entry)",
+                                    )
+                                }
+                            },
+                            None => 1,
+                        };
+                        heal_budget = Some(budget);
+                        budget
+                    }
+                };
+                if heal_attempts < budget {
+                    heal_attempts += 1;
+                    if self.run_heal_gauntlet(ctx, &label, kwargs, hbody, budget, heal_attempts)? {
                         self.journal.decision(
                             "heal",
                             &[
                                 ("scope", label.clone()),
                                 ("verdict", "applied".to_string()),
                                 ("action", "retry".to_string()),
+                                ("attempt", heal_attempts.to_string()),
+                                ("of", budget.to_string()),
                             ],
                         );
                         self.record_supervise_retry(supervise_depth, false)?;
@@ -3076,21 +3450,25 @@ impl Interp {
         scope: &str,
         kwargs: &[(String, Expr)],
         body: Option<&Block>,
+        budget: i64,
+        attempt: i64,
     ) -> ExecResult<bool> {
-        let eval_kw = |me: &mut Self, key: &str| -> Option<String> {
-            kwargs
-                .iter()
-                .find(|(k, _)| k == key)
-                .map(|(_, e)| me.eval(ctx, e).map(|v| v.display()).unwrap_or_default())
-        };
-        let budget = eval_kw(self, "budget").unwrap_or_else(|| "1".into());
-        let window = eval_kw(self, "window").unwrap_or_default();
+        // `budget` arrives resolved (evaluated exactly once per supervise
+        // entry by the caller). `window` is recorded-only, so it is journaled
+        // as SOURCE TEXT — never evaluated: a recorded-only kwarg must not run
+        // side effects or swallow errors.
+        let window = kwargs
+            .iter()
+            .find(|(k, _)| k == "window")
+            .map(|(_, e)| self.span_text(&ctx.module, e.span))
+            .unwrap_or_default();
         self.journal.decision(
             "heal",
             &[
                 ("scope", scope.to_string()),
                 ("verdict", "attempt".to_string()),
-                ("budget", budget),
+                ("attempt", attempt.to_string()),
+                ("budget", budget.to_string()),
                 ("window", window),
             ],
         );
@@ -3207,12 +3585,9 @@ impl Interp {
             "generate",
             "generate",
         )?;
-        let suggestion = match self.agent_generate(&prompt, 128, || {
+        let suggestion = self.agent_generate_observed(ctx, Span::dummy(), &prompt, 128, || {
             "(configure [models] generate for a heal suggestion)".to_string()
-        }) {
-            Ok(suggestion) => suggestion,
-            Err(error) => return self.model_err_at(ctx, Span::dummy(), &error),
-        };
+        })?;
         self.journal.decision(
             "heal.suggestion",
             &[

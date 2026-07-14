@@ -408,6 +408,7 @@ REQUIRED_CATALOG = {
         "sparse_construct",
         "sparse_matmul",
         "sparse_solve",
+        "sparse_transpose",
         "sparse_least_squares",
         "sparse_eigs",
         "sparse_lu",

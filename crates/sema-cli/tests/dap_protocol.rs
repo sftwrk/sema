@@ -628,8 +628,9 @@ fn unhittable_and_conditional_breakpoints_are_unverified_with_reasons() {
         );
     }
     assert!(
-        response
-            .contains(r#""verified":false,"line":5,"message":"conditional breakpoints are not supported""#),
+        response.contains(
+            r#""verified":false,"line":5,"message":"conditional breakpoints are not supported""#
+        ),
         "a condition field must be rejected loudly, never silently ignored: {response}"
     );
     assert!(

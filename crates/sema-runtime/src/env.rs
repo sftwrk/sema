@@ -8,7 +8,7 @@
 //! never observed; all dict/JSON output uses BTreeMap).
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{BuildHasherDefault, Hasher};
 use std::rc::Rc;
 
@@ -129,6 +129,229 @@ impl Env {
             .collect();
         out.sort_by(|a, b| a.0.cmp(&b.0));
         out
+    }
+}
+
+pub(crate) struct EnvSnapshot {
+    frames: Vec<(Rc<RefCell<Frame>>, Frame)>,
+    lists: Vec<(Rc<RefCell<Vec<Value>>>, Vec<Value>)>,
+    dicts: Vec<(Rc<RefCell<crate::dict::DictVal>>, crate::dict::DictVal)>,
+    structs: Vec<(Rc<crate::value::StructVal>, BTreeMap<String, Value>)>,
+    models: Vec<(Rc<crate::value::ModelVal>, Option<Value>)>,
+    tasks: Vec<(Rc<crate::value::TaskVal>, crate::value::TaskState)>,
+}
+
+impl EnvSnapshot {
+    const MAX_NODES: usize = 1_000_000;
+
+    pub(crate) fn capture<'a>(envs: impl IntoIterator<Item = &'a Env>) -> Result<Self, String> {
+        let mut collector = SnapshotCollector::default();
+        for env in envs {
+            collector.capture_env(env)?;
+        }
+        Ok(Self {
+            frames: collector.frames,
+            lists: collector.lists,
+            dicts: collector.dicts,
+            structs: collector.structs,
+            models: collector.models,
+            tasks: collector.tasks,
+        })
+    }
+
+    pub(crate) fn rollback(&self) {
+        for (list, values) in &self.lists {
+            *list.borrow_mut() = values.clone();
+        }
+        for (dict, values) in &self.dicts {
+            *dict.borrow_mut() = values.clone();
+        }
+        for (structure, fields) in &self.structs {
+            *structure.fields.borrow_mut() = fields.clone();
+        }
+        for (model, config) in &self.models {
+            *model.config.borrow_mut() = config.clone();
+        }
+        for (task, state) in &self.tasks {
+            *task.state.borrow_mut() = state.clone();
+        }
+        for (frame, values) in &self.frames {
+            *frame.borrow_mut() = values.clone();
+        }
+    }
+
+    pub(crate) fn counts(&self) -> (usize, usize) {
+        (
+            self.frames.len(),
+            self.lists.len()
+                + self.dicts.len()
+                + self.structs.len()
+                + self.models.len()
+                + self.tasks.len(),
+        )
+    }
+}
+
+#[derive(Default)]
+struct SnapshotCollector {
+    nodes: usize,
+    seen_frames: HashSet<usize>,
+    seen_lists: HashSet<usize>,
+    seen_dicts: HashSet<usize>,
+    seen_structs: HashSet<usize>,
+    seen_models: HashSet<usize>,
+    seen_tasks: HashSet<usize>,
+    frames: Vec<(Rc<RefCell<Frame>>, Frame)>,
+    lists: Vec<(Rc<RefCell<Vec<Value>>>, Vec<Value>)>,
+    dicts: Vec<(Rc<RefCell<crate::dict::DictVal>>, crate::dict::DictVal)>,
+    structs: Vec<(Rc<crate::value::StructVal>, BTreeMap<String, Value>)>,
+    models: Vec<(Rc<crate::value::ModelVal>, Option<Value>)>,
+    tasks: Vec<(Rc<crate::value::TaskVal>, crate::value::TaskState)>,
+}
+
+impl SnapshotCollector {
+    fn capture_env(&mut self, env: &Env) -> Result<(), String> {
+        let identity = Rc::as_ptr(&env.frame) as usize;
+        if !self.seen_frames.insert(identity) {
+            return Ok(());
+        }
+        self.bump()?;
+        let values = env.frame.borrow().clone();
+        for value in values.values() {
+            self.capture_value(value)?;
+        }
+        self.frames.push((env.frame.clone(), values));
+        if let Some(parent) = &env.parent {
+            self.capture_env(parent)?;
+        }
+        Ok(())
+    }
+
+    fn capture_value(&mut self, value: &Value) -> Result<(), String> {
+        self.bump()?;
+        match value {
+            Value::List(values) => {
+                let identity = Rc::as_ptr(values) as usize;
+                if self.seen_lists.insert(identity) {
+                    let snapshot = values.borrow().clone();
+                    for value in &snapshot {
+                        self.capture_value(value)?;
+                    }
+                    self.lists.push((values.clone(), snapshot));
+                }
+            }
+            Value::Dict(values) => {
+                let identity = Rc::as_ptr(values) as usize;
+                if self.seen_dicts.insert(identity) {
+                    let snapshot = values.borrow().clone();
+                    let nested = snapshot
+                        .entries()
+                        .flat_map(|(key, value)| [key.clone(), value.clone()])
+                        .collect::<Vec<_>>();
+                    for value in &nested {
+                        self.capture_value(value)?;
+                    }
+                    self.dicts.push((values.clone(), snapshot));
+                }
+            }
+            Value::Tuple(values) => {
+                for value in values.iter() {
+                    self.capture_value(value)?;
+                }
+            }
+            Value::Struct(value) => {
+                let identity = Rc::as_ptr(value) as usize;
+                if self.seen_structs.insert(identity) {
+                    let fields = value.fields.borrow().clone();
+                    for value in fields.values() {
+                        self.capture_value(value)?;
+                    }
+                    self.structs.push((value.clone(), fields));
+                }
+            }
+            Value::Enum(value) => {
+                for value in &value.payload {
+                    self.capture_value(value)?;
+                }
+            }
+            Value::Fn(value) => {
+                if let Some(captured) = &value.captured {
+                    self.capture_env(captured)?;
+                }
+            }
+            Value::Lambda(value) => self.capture_env(&value.env)?,
+            Value::Bound(value) => self.capture_value(&value.recv)?,
+            Value::Model(value) => {
+                let identity = Rc::as_ptr(value) as usize;
+                if self.seen_models.insert(identity) {
+                    let config = value.config.borrow().clone();
+                    if let Some(config) = &config {
+                        self.capture_value(config)?;
+                    }
+                    self.models.push((value.clone(), config));
+                }
+            }
+            Value::Task(value) => {
+                let identity = Rc::as_ptr(value) as usize;
+                if self.seen_tasks.insert(identity) {
+                    let state = value.state.borrow().clone();
+                    match &state {
+                        crate::value::TaskState::Pending { env, .. } => self.capture_env(env)?,
+                        crate::value::TaskState::Complete(value)
+                        | crate::value::TaskState::Failed(value) => {
+                            self.capture_value(value)?;
+                        }
+                        crate::value::TaskState::Running => {
+                            return Err(
+                                "retry rollback cannot snapshot reachable running task work"
+                                    .to_string(),
+                            );
+                        }
+                        crate::value::TaskState::Cancelled => {}
+                    }
+                    self.tasks.push((value.clone(), state));
+                }
+            }
+            Value::Agent(value) => {
+                for tool in &value.dynamic_tools {
+                    self.capture_value(tool)?;
+                }
+            }
+            Value::Code(value) => {
+                self.capture_env(&value.captured)?;
+                for tool in &value.tools {
+                    self.capture_value(tool)?;
+                }
+            }
+            Value::Error(value) => {
+                for evidence in &value.evidence {
+                    self.capture_value(evidence)?;
+                }
+            }
+            Value::Decorated(value) => {
+                self.capture_value(&value.inner)?;
+                self.capture_value(&value.decorator)?;
+                for argument in &value.dec_args {
+                    self.capture_value(argument)?;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn bump(&mut self) -> Result<(), String> {
+        self.nodes = self
+            .nodes
+            .checked_add(1)
+            .ok_or_else(|| "retry snapshot node count overflowed".to_string())?;
+        if self.nodes > EnvSnapshot::MAX_NODES {
+            return Err(format!(
+                "retry snapshot exceeds the {}-node limit",
+                EnvSnapshot::MAX_NODES
+            ));
+        }
+        Ok(())
     }
 }
 

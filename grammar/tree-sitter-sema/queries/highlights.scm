@@ -178,7 +178,7 @@
 ] @keyword
 
 [
-  "restart" "fallback" "heal" "enter" "rollout" "capture" "baseline" "on" "handle"
+  "restart" "fallback" "heal" "rollout" "capture" "baseline" "on" "handle"
   "queue" "key" "state" "slot" "transition" "replace" "append" "drop"
   "retention"
 ] @keyword

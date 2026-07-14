@@ -50,6 +50,7 @@ const MANIFEST_SCHEMA: &str = "sema.run-manifest/v1";
 const EVENT_SCHEMA: &str = "sema.journal-event/v0";
 const API_SCHEMA: &str = "sema.debug.events/v1";
 const LIFECYCLE_API_SCHEMA: &str = "sema.debug.lifecycle/v1";
+const OBSERVATION_GRAPH_SCHEMA: &str = "sema.debug.observation-graph/v1";
 const SOURCE_API_SCHEMA: &str = "sema.debug.source/v1";
 /// `patch:` prefix plus the maximum patch lineage id length.
 const MAX_ORIGIN_CHARS: usize = 6 + MAX_PATCH_LINEAGE_ID_CHARS;
@@ -65,6 +66,11 @@ const CHECKPOINT_STRIDE_BYTES: u64 = 1024 * 1024;
 const MAX_CHECKPOINTS: usize = (MAX_JOURNAL_BYTES / CHECKPOINT_STRIDE_BYTES) as usize + 2;
 const MAX_PAGE_BYTES: usize = 8 * 1024 * 1024;
 const MAX_PAGE_EVENTS: usize = 1_000;
+const MAX_LINKED_RUNS: usize = 64;
+const MAX_LINKED_RUN_DEPTH: usize = 8;
+const MAX_LINKED_RUN_SCAN: usize = 1_024;
+const MAX_MERGED_OBSERVATIONS: usize = 10_000;
+const MAX_MERGED_OBSERVATION_PAGES: usize = 256;
 const MAX_SOURCE_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
 const MAX_JSON_DEPTH: usize = 64;
 const MAX_CONNECTIONS: usize = 8;
@@ -1365,6 +1371,10 @@ impl DebugRun {
         .into_bytes())
     }
 
+    fn observation_graph(&self) -> Result<Vec<u8>, JournalReadError> {
+        build_observation_graph(self)
+    }
+
     fn events_page_with_scan_limit(
         &self,
         after: u64,
@@ -2038,6 +2048,515 @@ impl DebugRun {
         }
         Ok(())
     }
+}
+
+fn observation_graph_error(message: impl Into<String>) -> JournalReadError {
+    JournalReadError::new("observation.graph_invalid", message)
+}
+
+fn valid_run_store_id(value: &str) -> bool {
+    value.starts_with("run-")
+        && value.len() <= 512
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+}
+
+fn preview_linked_run(run_dir: &Path) -> Result<Option<LinkedRunPreview>, String> {
+    let mut manifest_file =
+        open_fixed_file(run_dir, "manifest.json", MAX_MANIFEST_BYTES, "run manifest")?;
+    let manifest = read_fixed_file(&mut manifest_file, MAX_MANIFEST_BYTES, "run manifest")?;
+    let text = std::str::from_utf8(&manifest)
+        .map_err(|_| "linked run manifest is not valid UTF-8".to_string())?;
+    validate_json_depth(text)?;
+    let parsed =
+        json::parse(text).map_err(|error| format!("invalid linked run manifest: {error}"))?;
+    require_string(&parsed, "schema", MANIFEST_SCHEMA)?;
+    require_string(&parsed, "event_schema", EVENT_SCHEMA)?;
+    require_string(&parsed, "journal_path", "journal.jsonl")?;
+    validate_manifest_integrity(&parsed)?;
+    let run_id = bounded_string(&parsed, "run_id", 512)?;
+    if !valid_run_store_id(&run_id)
+        || run_dir.file_name().and_then(|name| name.to_str()) != Some(run_id.as_str())
+    {
+        return Err("linked run manifest id does not match a canonical run directory".into());
+    }
+    Ok(
+        parse_parent_linkage(&parsed)?.map(|linkage| LinkedRunPreview {
+            run_id,
+            path: run_dir.to_path_buf(),
+            linkage,
+        }),
+    )
+}
+
+fn linked_run_previews(
+    runs_root: &Path,
+    selected_run_id: &str,
+) -> Result<Vec<LinkedRunPreview>, JournalReadError> {
+    let canonical_root = fs::canonicalize(runs_root).map_err(|error| {
+        observation_graph_error(format!("cannot resolve the linked run store: {error}"))
+    })?;
+    let entries = fs::read_dir(&canonical_root).map_err(|error| {
+        observation_graph_error(format!("cannot enumerate the linked run store: {error}"))
+    })?;
+    let mut scanned = 0_usize;
+    let mut previews = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|error| {
+            observation_graph_error(format!("cannot enumerate a linked run entry: {error}"))
+        })?;
+        let Some(run_id) = entry.file_name().to_str().map(str::to_string) else {
+            continue;
+        };
+        if run_id == selected_run_id || !valid_run_store_id(&run_id) {
+            continue;
+        }
+        scanned = scanned
+            .checked_add(1)
+            .ok_or_else(|| observation_graph_error("linked run scan counter exhausted"))?;
+        if scanned > MAX_LINKED_RUN_SCAN {
+            return Err(observation_graph_error(format!(
+                "linked run scan exceeds the {MAX_LINKED_RUN_SCAN}-directory limit"
+            )));
+        }
+        let metadata = entry.metadata().map_err(|error| {
+            observation_graph_error(format!("cannot inspect linked run {run_id}: {error}"))
+        })?;
+        if !metadata.is_dir() || metadata.file_type().is_symlink() {
+            return Err(observation_graph_error(format!(
+                "linked run {run_id} is not a real directory"
+            )));
+        }
+        let path = fs::canonicalize(entry.path()).map_err(|error| {
+            observation_graph_error(format!("cannot resolve linked run {run_id}: {error}"))
+        })?;
+        if path.parent() != Some(canonical_root.as_path()) {
+            return Err(observation_graph_error(format!(
+                "linked run {run_id} escapes its run store"
+            )));
+        }
+        if let Some(preview) = preview_linked_run(&path).map_err(observation_graph_error)? {
+            previews.push(preview);
+        }
+    }
+    previews.sort_unstable_by(|left, right| left.run_id.as_bytes().cmp(right.run_id.as_bytes()));
+    Ok(previews)
+}
+
+fn collect_run_observations(
+    run: &DebugRun,
+    remaining_observations: &mut usize,
+    remaining_pages: &mut usize,
+) -> Result<CollectedObservationRun, JournalReadError> {
+    let mut after = 0_u64;
+    let mut last_cursor = 0_u64;
+    let mut integrity = None;
+    let mut integrity_json = None;
+    let mut observations = Vec::new();
+    loop {
+        if *remaining_pages == 0 {
+            return Err(observation_graph_error(format!(
+                "merged observation pagination exceeds the {MAX_MERGED_OBSERVATION_PAGES}-page limit"
+            )));
+        }
+        *remaining_pages -= 1;
+        let page = run.observations_page(after, MAX_PAGE_EVENTS)?;
+        let text = std::str::from_utf8(&page)
+            .map_err(|_| observation_graph_error("merged observation page is not UTF-8"))?;
+        let value = json::parse(text).map_err(|error| {
+            observation_graph_error(format!("cannot parse merged observation page: {error}"))
+        })?;
+        let page_integrity = field(&value, "integrity")
+            .map_err(observation_graph_error)?
+            .ok_or_else(|| observation_graph_error("merged observation page lacks integrity"))?;
+        let encoded_integrity = json::try_to_json(&page_integrity)
+            .map_err(|error| observation_graph_error(error.to_string()))?;
+        if integrity_json
+            .as_ref()
+            .is_some_and(|known| known != &encoded_integrity)
+        {
+            return Err(observation_graph_error(
+                "merged observation integrity drifted between pages",
+            ));
+        }
+        integrity_json.get_or_insert(encoded_integrity);
+        integrity.get_or_insert(page_integrity);
+        let Some(Value::List(page_observations)) =
+            field(&value, "observations").map_err(observation_graph_error)?
+        else {
+            return Err(observation_graph_error(
+                "merged observation page lacks its record array",
+            ));
+        };
+        let page_observations = page_observations.borrow();
+        if page_observations.len() > *remaining_observations {
+            return Err(observation_graph_error(format!(
+                "merged observation graph exceeds the {MAX_MERGED_OBSERVATIONS}-record limit"
+            )));
+        }
+        for observation in page_observations.iter() {
+            let cursor = observation_cursor(observation)?;
+            let expected = last_cursor
+                .checked_add(1)
+                .ok_or_else(|| observation_graph_error("merged observation cursor exhausted"))?;
+            if cursor != expected {
+                return Err(observation_graph_error(format!(
+                    "run {} observation cursor {cursor} must equal {expected}",
+                    run.run_id
+                )));
+            }
+            last_cursor = cursor;
+            observations.push(observation.clone());
+        }
+        *remaining_observations -= page_observations.len();
+        let next_after = page_u64(&value, "next_after")?;
+        let has_more = page_bool(&value, "has_more")?;
+        if has_more && next_after <= after {
+            return Err(observation_graph_error(
+                "merged observation pagination made no progress",
+            ));
+        }
+        after = next_after;
+        if !has_more {
+            break;
+        }
+    }
+    Ok(CollectedObservationRun {
+        run_id: run.run_id.clone(),
+        linkage: run.parent_linkage.clone(),
+        integrity: integrity
+            .ok_or_else(|| observation_graph_error("merged run has no integrity page"))?,
+        observations,
+    })
+}
+
+fn build_observation_graph(selected: &DebugRun) -> Result<Vec<u8>, JournalReadError> {
+    let runs_root = selected
+        .run_dir
+        .parent()
+        .ok_or_else(|| observation_graph_error("selected run has no bounded run store"))?;
+    let previews = linked_run_previews(runs_root, &selected.run_id)?;
+    let mut seen_ancestors = BTreeSet::from([selected.run_id.clone()]);
+    let mut ancestors = Vec::new();
+    let mut linkage = selected.parent_linkage.clone();
+    while let Some(parent_linkage) = linkage {
+        if ancestors.len() >= MAX_LINKED_RUN_DEPTH {
+            return Err(observation_graph_error(format!(
+                "linked run ancestry exceeds the {MAX_LINKED_RUN_DEPTH}-level limit"
+            )));
+        }
+        if !valid_run_store_id(&parent_linkage.run_id)
+            || !seen_ancestors.insert(parent_linkage.run_id.clone())
+        {
+            return Err(observation_graph_error(
+                "linked run ancestry is cyclic or has an invalid run id",
+            ));
+        }
+        let parent = DebugRun::open(&runs_root.join(&parent_linkage.run_id))
+            .map_err(observation_graph_error)?;
+        linkage = parent.parent_linkage.clone();
+        ancestors.push(parent);
+    }
+    ancestors.reverse();
+    if ancestors.len() + 1 > MAX_LINKED_RUNS {
+        return Err(observation_graph_error(format!(
+            "linked observation graph exceeds the {MAX_LINKED_RUNS}-run limit"
+        )));
+    }
+
+    let mut remaining_observations = MAX_MERGED_OBSERVATIONS;
+    let mut remaining_pages = MAX_MERGED_OBSERVATION_PAGES;
+    let mut runs = Vec::new();
+    let mut accepted = BTreeSet::new();
+    for ancestor in &ancestors {
+        runs.push(collect_run_observations(
+            ancestor,
+            &mut remaining_observations,
+            &mut remaining_pages,
+        )?);
+        accepted.insert(ancestor.run_id.clone());
+    }
+    runs.push(collect_run_observations(
+        selected,
+        &mut remaining_observations,
+        &mut remaining_pages,
+    )?);
+    accepted.insert(selected.run_id.clone());
+
+    let mut frontier = accepted.clone();
+    for depth in 0..=MAX_LINKED_RUN_DEPTH {
+        let candidates = previews
+            .iter()
+            .filter(|preview| {
+                !accepted.contains(&preview.run_id) && frontier.contains(&preview.linkage.run_id)
+            })
+            .collect::<Vec<_>>();
+        if candidates.is_empty() {
+            break;
+        }
+        if depth == MAX_LINKED_RUN_DEPTH {
+            return Err(observation_graph_error(format!(
+                "linked run descendants exceed the {MAX_LINKED_RUN_DEPTH}-level limit"
+            )));
+        }
+        if runs.len() + candidates.len() > MAX_LINKED_RUNS {
+            return Err(observation_graph_error(format!(
+                "linked observation graph exceeds the {MAX_LINKED_RUNS}-run limit"
+            )));
+        }
+        let mut next_frontier = BTreeSet::new();
+        for preview in candidates {
+            let child = DebugRun::open(&preview.path).map_err(observation_graph_error)?;
+            let Some(child_linkage) = &child.parent_linkage else {
+                return Err(observation_graph_error(format!(
+                    "linked child {} lost its parent observation identity",
+                    child.run_id
+                )));
+            };
+            if child_linkage.run_id != preview.linkage.run_id
+                || child_linkage.circuit_id != preview.linkage.circuit_id
+                || child_linkage.node_id != preview.linkage.node_id
+            {
+                return Err(observation_graph_error(format!(
+                    "linked child {} changed identity after discovery",
+                    child.run_id
+                )));
+            }
+            runs.push(collect_run_observations(
+                &child,
+                &mut remaining_observations,
+                &mut remaining_pages,
+            )?);
+            accepted.insert(child.run_id.clone());
+            next_frontier.insert(child.run_id);
+        }
+        frontier = next_frontier;
+    }
+
+    validate_merged_observation_topology(&runs)?;
+    encode_observation_graph(selected, &runs)
+}
+
+fn required_graph_field(value: &Value, name: &str) -> Result<Value, JournalReadError> {
+    field(value, name)
+        .map_err(observation_graph_error)?
+        .ok_or_else(|| observation_graph_error(format!("observation lacks field {name:?}")))
+}
+
+fn graph_string(value: &Value, name: &str) -> Result<String, JournalReadError> {
+    bounded_string(value, name, 512).map_err(observation_graph_error)
+}
+
+fn validate_merged_observation_topology(
+    runs: &[CollectedObservationRun],
+) -> Result<(), JournalReadError> {
+    let mut nodes = BTreeMap::new();
+    let mut node_circuits = BTreeMap::new();
+    for run in runs {
+        for observation in &run.observations {
+            let record = required_graph_field(observation, "record")?;
+            if graph_string(&record, "type")? != "node" {
+                continue;
+            }
+            let node_id = graph_string(&record, "node_id")?;
+            if nodes.insert(node_id.clone(), run.run_id.clone()).is_some() {
+                return Err(observation_graph_error(format!(
+                    "merged graph contains duplicate node {node_id}"
+                )));
+            }
+            node_circuits.insert(node_id, graph_string(observation, "circuit_id")?);
+        }
+    }
+    for run in runs {
+        if let Some(linkage) = &run.linkage {
+            if nodes.get(&linkage.node_id) != Some(&linkage.run_id)
+                || node_circuits.get(&linkage.node_id) != Some(&linkage.circuit_id)
+            {
+                return Err(observation_graph_error(format!(
+                    "run {} parent linkage does not resolve to its declared graph node",
+                    run.run_id
+                )));
+            }
+        }
+    }
+
+    let mut adjacency = nodes
+        .keys()
+        .map(|node| (node.clone(), BTreeSet::new()))
+        .collect::<BTreeMap<_, _>>();
+    let mut indegree = nodes
+        .keys()
+        .map(|node| (node.clone(), 0_usize))
+        .collect::<BTreeMap<_, _>>();
+    let mut add_arc = |from: String, to: String| -> Result<(), JournalReadError> {
+        if from == to {
+            return Err(observation_graph_error(format!(
+                "merged graph contains self-cycle {from}"
+            )));
+        }
+        if !nodes.contains_key(&from) || !nodes.contains_key(&to) {
+            return Err(observation_graph_error(format!(
+                "merged graph edge {from} -> {to} is dangling"
+            )));
+        }
+        let targets = adjacency
+            .get_mut(&from)
+            .expect("declared graph node has adjacency");
+        if targets.insert(to.clone()) {
+            *indegree
+                .get_mut(&to)
+                .expect("declared graph node has indegree") += 1;
+        }
+        Ok(())
+    };
+
+    for run in runs {
+        let mut linked_node = false;
+        let mut linked_edge = false;
+        for observation in &run.observations {
+            let record = required_graph_field(observation, "record")?;
+            let kind = graph_string(&record, "type")?;
+            match kind.as_str() {
+                "node" => {
+                    let node_id = graph_string(&record, "node_id")?;
+                    match required_graph_field(&record, "parent_id")? {
+                        Value::None => {}
+                        Value::Str(parent_id) => {
+                            if run
+                                .linkage
+                                .as_ref()
+                                .is_some_and(|linkage| linkage.node_id == parent_id.as_str())
+                            {
+                                linked_node = true;
+                            }
+                            add_arc((*parent_id).clone(), node_id)?;
+                        }
+                        _ => {
+                            return Err(observation_graph_error(
+                                "observation node parent id is not nullable text",
+                            ))
+                        }
+                    }
+                }
+                "edge" => {
+                    let from = graph_string(&record, "from")?;
+                    let to = graph_string(&record, "to")?;
+                    if run
+                        .linkage
+                        .as_ref()
+                        .is_some_and(|linkage| linkage.node_id == from)
+                    {
+                        linked_edge = true;
+                    }
+                    add_arc(from, to)?;
+                }
+                "gap" => {}
+                _ => {
+                    let node_id = graph_string(&record, "node_id")?;
+                    if !nodes.contains_key(&node_id) {
+                        return Err(observation_graph_error(format!(
+                            "merged graph record references undeclared node {node_id}"
+                        )));
+                    }
+                }
+            }
+        }
+        if run.linkage.is_some()
+            && run.observations.iter().any(|observation| {
+                required_graph_field(observation, "record")
+                    .and_then(|record| graph_string(&record, "type"))
+                    .is_ok_and(|kind| kind == "node")
+            })
+            && (!linked_node || !linked_edge)
+        {
+            return Err(observation_graph_error(format!(
+                "run {} does not graft its first process node to the declared parent",
+                run.run_id
+            )));
+        }
+    }
+    drop(add_arc);
+
+    let mut ready = indegree
+        .iter()
+        .filter_map(|(node, degree)| (*degree == 0).then_some(node.clone()))
+        .collect::<Vec<_>>();
+    let mut visited = 0_usize;
+    let mut index = 0_usize;
+    while let Some(node) = ready.get(index).cloned() {
+        index += 1;
+        visited += 1;
+        for target in adjacency
+            .get(&node)
+            .expect("declared graph node has adjacency")
+        {
+            let degree = indegree
+                .get_mut(target)
+                .expect("declared graph node has indegree");
+            *degree -= 1;
+            if *degree == 0 {
+                ready.push(target.clone());
+            }
+        }
+    }
+    if visited != nodes.len() {
+        return Err(observation_graph_error(
+            "merged observation topology contains a cycle",
+        ));
+    }
+    Ok(())
+}
+
+fn encode_observation_graph(
+    selected: &DebugRun,
+    runs: &[CollectedObservationRun],
+) -> Result<Vec<u8>, JournalReadError> {
+    let root_run_id = runs
+        .first()
+        .map(|run| run.run_id.as_str())
+        .ok_or_else(|| observation_graph_error("merged observation graph has no runs"))?;
+    let mut encoded_runs = Vec::with_capacity(runs.len());
+    let mut encoded_observations = Vec::new();
+    for run in runs {
+        let linkage = run.linkage.as_ref().map_or_else(
+            || "null".to_string(),
+            |linkage| {
+                format!(
+                    "{{\"run_id\":\"{}\",\"circuit_id\":\"{}\",\"node_id\":\"{}\"}}",
+                    json::escape(&linkage.run_id),
+                    json::escape(&linkage.circuit_id),
+                    json::escape(&linkage.node_id),
+                )
+            },
+        );
+        let integrity = json::try_to_json(&run.integrity)
+            .map_err(|error| observation_graph_error(error.to_string()))?;
+        encoded_runs.push(format!(
+            "{{\"run_id\":\"{}\",\"parent_linkage\":{linkage},\"integrity\":{integrity},\"clock\":\"run_local_monotonic_ns\"}}",
+            json::escape(&run.run_id),
+        ));
+        for observation in &run.observations {
+            encoded_observations.push(
+                json::try_to_json(observation)
+                    .map_err(|error| observation_graph_error(error.to_string()))?,
+            );
+        }
+    }
+    let body = format!(
+        "{{\"schema\":\"{OBSERVATION_GRAPH_SCHEMA}\",\"root_run_id\":\"{}\",\"selected_run_id\":\"{}\",\"runs\":[{}],\"observations\":[{}]}}",
+        json::escape(root_run_id),
+        json::escape(&selected.run_id),
+        encoded_runs.join(","),
+        encoded_observations.join(","),
+    )
+    .into_bytes();
+    if body.len() > MAX_PAGE_BYTES {
+        return Err(observation_graph_error(format!(
+            "merged observation graph exceeds the {MAX_PAGE_BYTES}-byte response limit"
+        )));
+    }
+    Ok(body)
 }
 
 impl SourceStore {
@@ -3345,10 +3864,24 @@ fn optional_string(value: &Value, name: &str, max_chars: usize) -> Result<Option
 /// Manifest-declared cross-process observation identity (RT-17 correlation
 /// slice): the parent run, the parent's observation circuit id, and the
 /// parent's typed member node for this child.
+#[derive(Clone)]
 struct ParentLinkage {
     run_id: String,
     circuit_id: String,
     node_id: String,
+}
+
+struct LinkedRunPreview {
+    run_id: String,
+    path: PathBuf,
+    linkage: ParentLinkage,
+}
+
+struct CollectedObservationRun {
+    run_id: String,
+    linkage: Option<ParentLinkage>,
+    integrity: Value,
+    observations: Vec<Value>,
 }
 
 fn valid_observation_node_id(value: &str) -> bool {
@@ -4043,6 +4576,10 @@ fn handle_request(run: &DebugRun, bytes: &[u8], port: u16, attach_token: &str) -
                 Err(error) => Response::journal_error(&error),
             },
             Err(error) => Response::error(400, "Bad Request", &error),
+        },
+        "api/observation-graph" if query.is_empty() => match run.observation_graph() {
+            Ok(body) => Response::ok("application/json; charset=utf-8", body),
+            Err(error) => Response::journal_error(&error),
         },
         "api/sources" if query.is_empty() => match run.source_index() {
             Ok(body) => Response::ok("application/json; charset=utf-8", body),

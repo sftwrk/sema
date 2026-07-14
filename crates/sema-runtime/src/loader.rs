@@ -45,6 +45,7 @@ pub struct RunOutcome {
     #[cfg(not(feature = "no-journal"))]
     pub journal_path: PathBuf,
     pub main_result: Value,
+    pub execution_coverage: crate::bytecode::ExecutionCoverage,
 }
 
 impl RunOutcome {
@@ -58,6 +59,24 @@ impl RunOutcome {
             None
         }
     }
+}
+fn record_execution_coverage(interp: &mut Interp) -> crate::bytecode::ExecutionCoverage {
+    let coverage = interp.execution_counters.snapshot(interp.use_vm);
+    interp.journal.decision(
+        "execution.coverage",
+        &[
+            ("vm_requested", coverage.vm_requested.to_string()),
+            ("bytecode_calls", coverage.bytecode_calls.to_string()),
+            ("tree_walker_calls", coverage.tree_walker_calls.to_string()),
+            ("model_calls", coverage.model_calls.to_string()),
+            ("foreign_calls", coverage.foreign_calls.to_string()),
+            (
+                "interpreter_only_constructs",
+                coverage.interpreter_only_constructs(),
+            ),
+        ],
+    );
+    coverage
 }
 
 /// Load and run a project directory, executing `main()`.
@@ -73,6 +92,7 @@ pub struct Session {
     interp: Interp,
     calls: u64,
     failed: bool,
+    closed: bool,
 }
 
 #[derive(Debug)]
@@ -88,6 +108,7 @@ impl Session {
             interp: Interp::load(root)?,
             calls: 0,
             failed: false,
+            closed: false,
         })
     }
 
@@ -112,6 +133,7 @@ impl Session {
             interp: Interp::load_with_run_context(root, context)?,
             calls: 0,
             failed: false,
+            closed: false,
         })
     }
 
@@ -123,6 +145,8 @@ impl Session {
         } else {
             "ok"
         };
+        record_execution_coverage(&mut self.interp);
+        self.closed = true;
         self.interp.journal.finish(outcome)
     }
 
@@ -269,6 +293,9 @@ impl Session {
 
 impl Drop for Session {
     fn drop(&mut self) {
+        if self.closed {
+            return;
+        }
         let outcome = if self.failed {
             "error"
         } else if self.calls == 0 {
@@ -276,6 +303,7 @@ impl Drop for Session {
         } else {
             "ok"
         };
+        record_execution_coverage(&mut self.interp);
         if let Err(error) = self.interp.journal.finish(outcome) {
             eprintln!("[sema] session journal finalization failed: {error}");
         }
@@ -291,15 +319,45 @@ pub fn run_project_vm(root: &Path, use_vm: bool) -> Result<RunOutcome, String> {
 }
 
 pub(crate) fn run_loaded_project(mut interp: Interp) -> Result<RunOutcome, String> {
+    let project_source_root = fs::canonicalize(interp.root.join("src"))
+        .map_err(|error| format!("cannot resolve project source root: {error}"))?;
+    let is_project_module = |name: &str| {
+        interp
+            .source_paths
+            .get(name)
+            .is_some_and(|path| path.starts_with(&project_source_root))
+    };
+    let main_module = if is_project_module("main") {
+        "main".to_string()
+    } else {
+        let candidates = interp
+            .module_envs
+            .keys()
+            .filter(|name| {
+                name.rsplit('.').next() == Some("main") && is_project_module(name.as_str())
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        match candidates.as_slice() {
+            [module] => module.clone(),
+            [] => return Err("no main.sema module found in the project".to_string()),
+            _ => {
+                return Err(format!(
+                    "multiple nested main.sema modules found: {}; add src/main.sema or keep one nested entrypoint",
+                    candidates.join(", ")
+                ));
+            }
+        }
+    };
     let main_env = interp
         .module_envs
-        .get("main")
+        .get(&main_module)
         .cloned()
-        .ok_or_else(|| "no main.sema module found in the project".to_string())?;
+        .ok_or_else(|| format!("no {main_module} module found in the project"))?;
     let main_fn = main_env
         .get("main")
-        .ok_or_else(|| "no main() function found in main.sema".to_string())?;
-    let ctx = interp.ctx("main");
+        .ok_or_else(|| format!("no main() function found in {main_module}.sema"))?;
+    let ctx = interp.ctx(&main_module);
     let result = match interp.call_value(
         &ctx,
         &main_fn,
@@ -313,6 +371,7 @@ pub(crate) fn run_loaded_project(mut interp: Interp) -> Result<RunOutcome, Strin
             // same trace a program gets from the `trace` keyword — to stderr, so
             // both a human and an LLM have interfaces + docs + frames to self-fix.
             interp.capture_error(&e);
+            record_execution_coverage(&mut interp);
             interp.journal.finish(&format!("error: {}", e.kind()))?;
             if let Value::Struct(t) = interp.build_trace() {
                 if let Some(Value::Str(md)) = t.fields.borrow().get("markdown") {
@@ -335,6 +394,7 @@ pub(crate) fn run_loaded_project(mut interp: Interp) -> Result<RunOutcome, Strin
     // Flush collector buffers to `.sema/collectors/` (§5.16), then close the
     // period of use (EU AI Act Art. 12 — start/end of each use).
     interp.flush_collectors();
+    let execution_coverage = record_execution_coverage(&mut interp);
     interp.journal.finish("ok")?;
     Ok(RunOutcome {
         project: interp.pkg.clone(),
@@ -345,6 +405,7 @@ pub(crate) fn run_loaded_project(mut interp: Interp) -> Result<RunOutcome, Strin
             .expect("journal path is present when journaling is compiled in")
             .to_path_buf(),
         main_result: result,
+        execution_coverage,
     })
 }
 
@@ -571,30 +632,25 @@ impl Discovery {
                     )
                 })?
                 .to_string();
-            let (module_id, short_import) = if let Some(package) = package {
-                let relative = canonical.strip_prefix(source_root).map_err(|_| {
-                    format!(
-                        "installed source is outside its source root: {}",
-                        canonical.display()
-                    )
+            let relative = canonical.strip_prefix(source_root).map_err(|_| {
+                format!("source is outside its source root: {}", canonical.display())
+            })?;
+            let mut segments = Vec::new();
+            for component in relative.parent().into_iter().flat_map(Path::components) {
+                let segment = component.as_os_str().to_str().ok_or_else(|| {
+                    format!("module path is not valid UTF-8: {}", canonical.display())
                 })?;
-                let mut segments = Vec::new();
-                for component in relative.parent().into_iter().flat_map(Path::components) {
-                    let segment = component.as_os_str().to_str().ok_or_else(|| {
-                        format!(
-                            "installed module path is not valid UTF-8: {}",
-                            canonical.display()
-                        )
-                    })?;
-                    segments.push(segment.to_string());
-                }
-                segments.push(stem.clone());
+                segments.push(segment.to_string());
+            }
+            segments.push(stem.clone());
+            let physical_module = segments.join(".");
+            let (module_id, short_import) = if let Some(package) = package {
                 (
-                    format!("{package}.{}", segments.join(".")),
+                    format!("{package}.{physical_module}"),
                     Some(format!("{package}.{stem}")),
                 )
             } else {
-                (stem.clone(), None)
+                (physical_module, None)
             };
             self.module_count += 1;
             self.aggregate_bytes = aggregate_bytes;
@@ -672,19 +728,19 @@ fn sort_sources(files: &mut [DiscoveredSource]) {
         .sort_by(|left, right| (&left.module_id, &left.path).cmp(&(&right.module_id, &right.path)));
 }
 
-fn reject_duplicate_project_stems(
+fn reject_duplicate_project_modules(
     files: &[DiscoveredSource],
     include_tests: bool,
 ) -> Result<(), String> {
     let mut seen = BTreeMap::new();
     for source in files {
-        if let Some(previous) = seen.insert(source.stem.clone(), source.path.clone()) {
+        if let Some(previous) = seen.insert(source.module_id.clone(), source.path.clone()) {
             return Err(format!(
-                "duplicate module '{}': {} and {} — module ids are file stems, globally unique across src/ subfolders{}",
-                source.stem,
+                "duplicate module '{}': {} and {} — physical module ids are relative to src/{}",
+                source.module_id,
                 previous.display(),
                 source.path.display(),
-                if include_tests { " and tests/" } else { "" }
+                if include_tests { " or tests/" } else { "" }
             ));
         }
     }
@@ -715,7 +771,7 @@ fn discover_project_sources(
         }
     }
     sort_sources(&mut files);
-    reject_duplicate_project_stems(&files, include_tests)?;
+    reject_duplicate_project_modules(&files, include_tests)?;
     Ok((project_root, discovery, files))
 }
 
@@ -862,11 +918,13 @@ fn installed_import(
         return Ok(None);
     }
     let requested = path.join(".");
-    let candidates = if path.len() == 2 {
-        catalog.short.get(&requested)
-    } else {
-        catalog.exact.get(&requested)
-    };
+    let candidates = catalog.exact.get(&requested).or_else(|| {
+        if path.len() == 2 {
+            catalog.short.get(&requested)
+        } else {
+            None
+        }
+    });
     let Some(candidates) = candidates else {
         return Ok(None);
     };
@@ -1022,6 +1080,24 @@ fn load_reachable_sources(root: &Path, project_package: &str) -> Result<LoadedSo
     let mut source_paths = BTreeMap::new();
     let mut aliases = BTreeMap::new();
     let mut pending = BTreeSet::new();
+    let mut project_short = BTreeMap::<String, Vec<&DiscoveredSource>>::new();
+    for source in &project_sources {
+        if source.module_id != source.stem {
+            project_short
+                .entry(source.stem.clone())
+                .or_default()
+                .push(source);
+        }
+    }
+    for (stem, candidates) in project_short {
+        if candidates.len() == 1
+            && !project_sources
+                .iter()
+                .any(|source| source.module_id == stem)
+        {
+            aliases.insert(stem, candidates[0].module_id.clone());
+        }
+    }
 
     for source in &project_sources {
         let loaded = parse_discovered_source(source, &mut aggregate_bytes)?;
@@ -1074,9 +1150,9 @@ fn load_reachable_sources(root: &Path, project_package: &str) -> Result<LoadedSo
     Ok((parsed, source_paths, aliases))
 }
 
-/// Discover project modules as `(stem, path)`: `src/` recursively, plus `tests/`
-/// when `include_tests` (check/assure run test modules; a plain `run` does not).
-/// Module ids are file stems, globally unique — a collision is a loud error.
+/// Discover project modules as `(physical_module_id, path)`: `src/` recursively,
+/// plus `tests/` when `include_tests` (check/assure run test modules; a plain
+/// `run` does not). Nested modules retain their relative path identity.
 pub(crate) fn discover_project_modules(
     root: &Path,
     include_tests: bool,
@@ -1084,7 +1160,7 @@ pub(crate) fn discover_project_modules(
     let (_, _, files) = discover_project_sources(root, include_tests)?;
     Ok(files
         .into_iter()
-        .map(|source| (source.stem, source.path))
+        .map(|source| (source.module_id, source.path))
         .collect())
 }
 
@@ -1237,6 +1313,8 @@ impl Interp {
         }
         all_parsed.extend(parsed);
         let parsed = all_parsed;
+        let wire_catalog =
+            crate::service::WireCatalog::from_modules(parsed.iter().map(|(_, _, module)| module));
         let mut publish_hook = publish_hook;
         let journal = Journal::new_pending(root, &pkg, run_context)?;
 
@@ -1249,6 +1327,10 @@ impl Interp {
             structs: BTreeMap::new(),
             enums: BTreeMap::new(),
             suites: BTreeMap::new(),
+            services: BTreeMap::new(),
+            wire_catalog,
+            service_handshakes: BTreeSet::new(),
+            next_service_call_id: 1,
             traits: BTreeMap::new(),
             conformances: BTreeMap::new(),
             bridges: BTreeMap::new(),
@@ -1283,6 +1365,7 @@ impl Interp {
             // VM. Default off — the tree-walker is the reference until proven.
             use_vm: std::env::var("SEMA_VM").ok().as_deref() == Some("1"),
             chunks: std::collections::HashMap::new(),
+            execution_counters: Default::default(),
             mcp_sessions: Vec::new(),
             real: crate::realmodel::RealBackend::new(),
             py: None,
@@ -1308,6 +1391,9 @@ impl Interp {
             next_task_id: 1,
             circuit_stack: Vec::new(),
             supervise_observations: Vec::new(),
+            observation_call_ordinal: 0,
+            observation_started: std::time::Instant::now(),
+            observation_call_stack: Vec::new(),
             current_spawn_depth: 0,
             current_work_parent: None,
         };
@@ -1337,6 +1423,19 @@ impl Interp {
             // Pass 1: register declarations and bind own-module names.
             for (name, module) in &modules {
                 interp.register_module(name, module)?;
+            }
+            load_stage = "service_implementation_validation";
+            for (_, module) in &modules {
+                for declaration in &module.decls {
+                    if let DeclKind::Impl(implementation) = &declaration.kind {
+                        crate::service::validate_service_implementation(
+                            implementation,
+                            &interp.services,
+                            &interp.wire_catalog,
+                        )
+                        .map_err(|error| format!("ServiceImplementationError: {error}"))?;
+                    }
+                }
             }
             // Pass 1.5: graft trait default methods onto conforming types (§3.9).
             // Runs after every module is registered so a type can conform to a
@@ -1607,7 +1706,8 @@ impl Interp {
                     self.enums.insert(
                         e.name.clone(),
                         EnumInfo {
-                            variants: e.variants.iter().map(|v| v.name.clone()).collect(),
+                            decl: Rc::new((**e).clone()),
+                            module: module_name.to_string(),
                         },
                     );
                     env.declare(&e.name, Value::Type(Rc::new(TypeRef::Enum(e.name.clone()))));
@@ -1687,7 +1787,7 @@ impl Interp {
                     );
                 }
                 DeclKind::Suite(s) => {
-                    self.register_suite(module_name, &env, s);
+                    self.register_suite(module_name, &env, s)?;
                 }
                 DeclKind::Trait(t) => {
                     // Traits are types; register the name so annotations resolve.
@@ -1806,7 +1906,12 @@ impl Interp {
         }
     }
 
-    fn register_suite(&mut self, module_name: &str, env: &Env, s: &SuiteDecl) {
+    fn register_suite(
+        &mut self,
+        module_name: &str,
+        env: &Env,
+        s: &SuiteDecl,
+    ) -> Result<(), String> {
         self.suites.insert(
             s.name.clone(),
             SuiteInfo {
@@ -1814,6 +1919,16 @@ impl Interp {
                 module: module_name.to_string(),
             },
         );
+        if s.kw == "service" {
+            let service = crate::service::build_service_info(s, &self.wire_catalog)
+                .map_err(|error| format!("ServiceDefinitionError: {error}"))?;
+            if self.services.insert(s.name.clone(), service).is_some() {
+                return Err(format!(
+                    "ServiceDefinitionError: duplicate service `{}`",
+                    s.name
+                ));
+            }
+        }
         // A monitor `on <fn>` binds a monitor to that function's output.
         if s.kw == "monitor" {
             if let Some(on) = &s.on {
@@ -1857,6 +1972,7 @@ impl Interp {
                 }
             }
         }
+        Ok(())
     }
 
     fn resolve_imports(
@@ -1883,10 +1999,14 @@ impl Interp {
             };
             let leaf = path.last().cloned().unwrap_or_default();
             let qualified = path.join(".");
-            let source_mod = if matches!(path.first().map(String::as_str), Some("std"))
-                || path.first().map(String::as_str) == Some(self.pkg.as_str())
-            {
+            let source_mod = if matches!(path.first().map(String::as_str), Some("std")) {
                 leaf.clone()
+            } else if path.first().map(String::as_str) == Some(self.pkg.as_str()) {
+                let project_module = path[1..].join(".");
+                module_aliases
+                    .get(&project_module)
+                    .cloned()
+                    .unwrap_or(project_module)
             } else if let Some(target) = module_aliases.get(&qualified) {
                 target.clone()
             } else if self.module_envs.contains_key(&qualified) {
@@ -2054,6 +2174,7 @@ fn is_effect_path(path: &str) -> bool {
             | "random"
             | "ffi"
             | "human"
+            | "agent"
     )
 }
 

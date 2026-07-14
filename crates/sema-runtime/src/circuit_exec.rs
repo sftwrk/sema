@@ -30,7 +30,7 @@ pub(crate) struct SuperviseObservation {
     span: Span,
     attempt_node: String,
     attempt_span: String,
-    attempt: u32,
+    pub(crate) attempt: u32,
     attempt_open: bool,
     restart_limit: u64,
     restarts_used: u64,
@@ -392,7 +392,10 @@ impl Interp {
         let mut frame = self.circuit_stack.pop().expect("circuit frame was pushed");
         let (status, reason) = match &result {
             Ok(_) => ("complete", String::new()),
-            Err(Flow::Error(error)) if error.message().contains("NeedsReconciliation") => {
+            Err(Flow::Error(error)) if error.kind() == "NeedsSignal" => {
+                ("awaiting_signal", error.message())
+            }
+            Err(Flow::Error(error)) if error.kind() == "NeedsReconciliation" => {
                 ("suspended", error.message())
             }
             Err(Flow::Error(error)) => ("failed", error.message()),
@@ -525,7 +528,7 @@ impl Interp {
                         ObservationPayload::None,
                         ObservationRecord::Node {
                             node_id: attempt_node.clone(),
-                            node_kind: "task",
+                            node_kind: "retry",
                             title: "supervise attempt".into(),
                             parent_id: Some(scope_node.clone()),
                             role: None,
@@ -664,7 +667,7 @@ impl Interp {
                         ObservationPayload::None,
                         ObservationRecord::Node {
                             node_id: attempt_node.clone(),
-                            node_kind: "task",
+                            node_kind: "retry",
                             title: "supervise attempt".into(),
                             parent_id: Some(scope_node.clone()),
                             role: None,

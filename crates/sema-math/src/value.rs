@@ -23,6 +23,8 @@ pub enum MathValue {
     /// This is the numeric exact lane; `Sym` remains the symbolic lane.
     Exact(BigRational),
     Num(f64),
+    /// Finite complex scalar returned by complex equation kernels.
+    Complex(Complex64),
     Bool(bool),
     Truth(MathTruth),
     Vector(Vec<f64>),
@@ -313,6 +315,7 @@ impl MathValue {
             MathValue::Int(_) => "int",
             MathValue::Exact(_) => "exact",
             MathValue::Num(_) => "num",
+            MathValue::Complex(_) => "complex",
             MathValue::Bool(_) => "bool",
             MathValue::Truth(_) => "Truth",
             MathValue::Vector(_) => "vector",
@@ -342,6 +345,7 @@ impl MathValue {
                 }
             }
             MathValue::Num(n) => fmt_num(*n),
+            MathValue::Complex(value) => fmt_complex(*value),
             MathValue::Bool(b) => b.to_string(),
             MathValue::Truth(MathTruth::False) => "Truth.false".into(),
             MathValue::Truth(MathTruth::Unknown(reason)) => format!("Truth.unknown({reason:?})"),
@@ -479,6 +483,7 @@ impl MathValue {
                 exact_float(*float).is_some_and(|value| value == *exact)
             }
             (MathValue::Num(a), MathValue::Num(b)) => a == b,
+            (MathValue::Complex(a), MathValue::Complex(b)) => a == b,
             (MathValue::Int(integer), MathValue::Num(float))
             | (MathValue::Num(float), MathValue::Int(integer)) => exact_float(*float)
                 .is_some_and(|value| value == BigRational::from_integer(BigInt::from(*integer))),

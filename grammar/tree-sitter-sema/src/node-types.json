@@ -2605,22 +2605,6 @@
     }
   },
   {
-    "type": "enter_clause",
-    "named": true,
-    "fields": {
-      "name": {
-        "multiple": false,
-        "required": true,
-        "types": [
-          {
-            "type": "identifier",
-            "named": true
-          }
-        ]
-      }
-    }
-  },
-  {
     "type": "enum_definition",
     "named": true,
     "fields": {
@@ -6722,10 +6706,6 @@
           "named": true
         },
         {
-          "type": "enter_clause",
-          "named": true
-        },
-        {
           "type": "enum_definition",
           "named": true
         },
@@ -6779,10 +6759,6 @@
         },
         {
           "type": "invariant_clause",
-          "named": true
-        },
-        {
-          "type": "lane_clause",
           "named": true
         },
         {
@@ -8808,10 +8784,6 @@
   },
   {
     "type": "ensure",
-    "named": false
-  },
-  {
-    "type": "enter",
     "named": false
   },
   {

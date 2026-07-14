@@ -259,6 +259,24 @@ Finite approximate complex scalar with checked arithmetic and C99 branch convent
 - returns: `complex`
 - example: `complex(1.5, -2.0)`
 
+## `Algebraic(coefficients, lower, upper) -> algebraic`
+
+Certified exact real algebraic number represented by a square-free polynomial and isolating interval.
+
+- domain: primitive bounded integer polynomial and exact rational isolating interval containing exactly one real root
+- shape: constructor
+- returns: `algebraic`
+- example: `Algebraic([-2, 0, 1], 1, 2)`
+
+## `algebraic(coefficients, lower, upper) -> algebraic`
+
+Lowercase exact algebraic-real constructor.
+
+- domain: primitive bounded integer polynomial and exact rational isolating interval containing exactly one real root
+- shape: constructor
+- returns: `algebraic`
+- example: `algebraic([-2, 0, 1], 1, 2)`
+
 ## `interval(lower, upper?) -> interval`
 
 Certified closed f64 interval with outward-rounded arithmetic and transcendentals.
@@ -267,6 +285,60 @@ Certified closed f64 interval with outward-rounded arithmetic and transcendental
 - shape: constructor
 - returns: `interval`
 - example: `interval(-0.1, 0.1)`
+
+## `real_ball(midpoint, radius?) -> real_ball`
+
+Certified outward-rounded real ball for validated approximate computation.
+
+- domain: finite f64 midpoint and optional nonnegative finite radius
+- shape: constructor
+- returns: `real_ball`
+- example: `real_ball(1.0, 0.01)`
+
+## `Quantity(value, unit) -> quantity`
+
+Physical quantity stored in SI base dimensions.
+
+- domain: finite f64 value and a supported SI-derived unit expression
+- shape: constructor
+- returns: `quantity`
+- example: `Quantity(1.0, "km")`
+
+## `quantity(value, unit) -> quantity`
+
+Lowercase physical-quantity constructor.
+
+- domain: finite f64 value and a supported SI-derived unit expression
+- shape: constructor
+- returns: `quantity`
+- example: `quantity(1.0, "km")`
+
+## `to_quantity(value, unit) -> quantity`
+
+Construct a physical quantity in a named unit.
+
+- domain: finite f64 value and a supported SI-derived unit expression
+- shape: constructor
+- returns: `quantity`
+- example: `to_quantity(1.0, "km")`
+
+## `convert_unit(quantity, unit) -> float`
+
+Return the quantity's numeric value expressed in the target unit.
+
+- domain: physical quantity and a dimension-compatible supported unit expression
+- shape: scalar
+- returns: `float`
+- example: `convert_unit(quantity(1.0, "km"), "m")`
+
+## `to_unit(quantity, unit) -> float`
+
+Alias for convert_unit.
+
+- domain: physical quantity and a dimension-compatible supported unit expression
+- shape: scalar
+- returns: `float`
+- example: `to_unit(quantity(1.0, "km"), "m")`
 
 ## `quaternion(w?, x?, y?, z?) -> quaternion`
 
@@ -389,6 +461,223 @@ n×n identity matrix.
 - returns: `Tensor`
 - example: `arange(4)`
 
+## `full(shape, value) -> Tensor`
+
+Build a typed dense tensor filled with one value.
+
+- domain: bounded shape and finite numeric, bool, or complex fill value
+- shape: constructor
+- returns: `Tensor`
+- example: `full([2, 2], 3.0)`
+
+## `reshape(tensor, shape) -> Tensor`
+
+Reshape contiguous storage without changing element order.
+
+- domain: Tensor and bounded shape with exactly the same element count
+- shape: constructor
+- returns: `Tensor`
+- example: `reshape(arange(6), [2, 3])`
+
+## `flatten(value) -> any`
+
+Flatten a Tensor to rank one or flatten one level of a list.
+
+- domain: Tensor or ordinary list; tensors preserve dtype
+- shape: constructor
+- returns: `any`
+- example: `flatten(reshape(arange(6), [2, 3]))`
+
+## `squeeze(tensor, axis?) -> Tensor`
+
+Remove singleton dimensions.
+
+- domain: Tensor and optional singleton axis
+- shape: constructor
+- returns: `Tensor`
+- keywords: `axis`
+- example: `squeeze(zeros([1, 2, 1]))`
+
+## `unsqueeze(tensor, axis) -> Tensor`
+
+Insert a singleton dimension.
+
+- domain: Tensor and insertion axis
+- shape: constructor
+- returns: `Tensor`
+- example: `unsqueeze(arange(3), 0)`
+
+## `transpose_axes(tensor, axes?) -> Tensor`
+
+Permute tensor axes into new contiguous storage.
+
+- domain: Tensor and optional complete signed-axis permutation
+- shape: constructor
+- returns: `Tensor`
+- example: `transpose_axes(reshape(arange(6), [2, 3]), [1, 0])`
+
+## `broadcast_to(tensor, shape) -> Tensor`
+
+Materialize NumPy-compatible broadcasting.
+
+- domain: Tensor and compatible higher-rank bounded shape
+- shape: elementwise
+- returns: `Tensor`
+- example: `broadcast_to(tensor([1.0, 2.0]), [2, 2])`
+
+## `broadcast_arrays(tensors...) -> any`
+
+Broadcast all tensors to their common bounded shape.
+
+- domain: one tensor list or variadic broadcast-compatible tensors
+- shape: elementwise
+- returns: `any`
+- example: `broadcast_arrays(tensor([[1.0], [2.0]]), tensor([3.0, 4.0]))`
+
+## `concatenate(tensors, axis?) -> Tensor`
+
+Concatenate tensors along one axis.
+
+- domain: nonempty same-rank, same-dtype tensor list with matching non-concatenated dimensions
+- shape: constructor
+- returns: `Tensor`
+- keywords: `axis`
+- example: `concatenate([arange(2), arange(3)])`
+
+## `concat(tensors, axis?) -> Tensor`
+
+Alias for concatenate.
+
+- domain: same contract as concatenate
+- shape: constructor
+- returns: `Tensor`
+- keywords: `axis`
+- example: `concat([arange(2), arange(3)])`
+
+## `stack(tensors, axis?) -> Tensor`
+
+Stack tensors along a new axis.
+
+- domain: nonempty identical-shape, same-dtype tensor list
+- shape: constructor
+- returns: `Tensor`
+- keywords: `axis`
+- example: `stack([arange(3), arange(3)])`
+
+## `batch(tensors, axis?) -> Tensor`
+
+Build a dense batch by stacking equal-shape tensors.
+
+- domain: same contract as stack
+- shape: constructor
+- returns: `Tensor`
+- keywords: `axis`
+- example: `batch([arange(3), arange(3)])`
+
+## `split(tensor, sections, axis?) -> any`
+
+Split a tensor into equal contiguous sections.
+
+- domain: Tensor, bounded positive section count exactly dividing the selected axis
+- shape: constructor
+- returns: `any`
+- keywords: `axis`
+- example: `split(arange(6), 3)`
+
+## `slice(tensor, start, stop, step?, axis?) -> Tensor`
+
+Copy a signed-step slice along one axis.
+
+- domain: Tensor and bounded Python-style signed slice coordinates
+- shape: constructor
+- returns: `Tensor`
+- keywords: `step`, `axis`
+- example: `slice(arange(6), 1, 5, 2)`
+
+## `index(tensor, indices) -> any`
+
+Read a scalar or trailing subtensor by signed prefix indices.
+
+- domain: Tensor and exact integer or prefix index tuple/list
+- shape: introspection
+- returns: `any`
+- example: `index(reshape(arange(6), [2, 3]), [1, 2])`
+
+## `gather(tensor, indices, axis?) -> Tensor`
+
+Gather positions along one axis.
+
+- domain: Tensor and bounded signed integer index list
+- shape: constructor
+- returns: `Tensor`
+- keywords: `axis`
+- example: `gather(arange(4), [3, 1])`
+
+## `scatter(tensor, indices, updates, axis?) -> Tensor`
+
+Return an immutable tensor with indexed updates applied.
+
+- domain: Tensor, bounded signed indices, and same-dtype updates of the gathered shape
+- shape: constructor
+- returns: `Tensor`
+- keywords: `axis`
+- example: `scatter(arange(4), [1, 3], tensor([9.0, 8.0]))`
+
+## `einsum(specification, operands) -> Tensor`
+
+Bounded Einstein summation with exact shape validation.
+
+- domain: explicit-output ASCII-label Einstein notation over one or two same-dtype f64 or complex tensors
+- shape: contraction
+- returns: `Tensor`
+- example: `einsum("ij,jk->ik", eye(2), ones([2, 2]))`
+
+## `tensordot(left, right, axes?) -> Tensor`
+
+Contract the final left and initial right axes.
+
+- domain: matching f64 or complex tensors and bounded trailing/leading contraction-axis count
+- shape: contraction
+- returns: `Tensor`
+- keywords: `axes`
+- example: `tensordot(eye(2), ones([2, 2]), 1)`
+
+## `contiguous(tensor) -> Tensor`
+
+Return the tensor unchanged; all native tensors are contiguous.
+
+- domain: native Tensor (already row-major contiguous by invariant)
+- shape: introspection
+- returns: `Tensor`
+- example: `contiguous(arange(3))`
+
+## `device(tensor) -> str`
+
+Report the honest native backend device (`cpu`).
+
+- domain: native Tensor
+- shape: introspection
+- returns: `str`
+- example: `device(arange(3))`
+
+## `to_device(tensor, device) -> Tensor`
+
+Select the native CPU device without fake accelerator transfers.
+
+- domain: native Tensor and `cpu` or `auto`; unsupported devices fail loudly
+- shape: introspection
+- returns: `Tensor`
+- example: `to_device(arange(3), "cpu")`
+
+## `to_dtype(tensor, dtype) -> Tensor`
+
+Convert tensor elements to a supported dtype.
+
+- domain: native Tensor and f64, bool, or complex dtype with checked conversion
+- shape: elementwise
+- returns: `Tensor`
+- example: `to_dtype(arange(3), "complex")`
+
 ## `shape(value) -> list[int]`
 
 Dimensions of a tensor as a list of ints.
@@ -415,6 +704,71 @@ Select broadcast branch elements using a boolean tensor condition.
 - shape: elementwise (binary broadcast)
 - returns: `Tensor`
 - example: `where(tensor([true, false]), tensor([1.0, 2.0]), 0.0)`
+
+# sparse_linalg
+
+## `sparse(rows, cols, row_indices, col_indices, values) -> SparseMatrix`
+
+Construct a first-class canonical sparse CSR matrix.
+
+- domain: validated finite COO triplets canonicalized to immutable CSR under shape and nnz ceilings
+- shape: constructor
+- returns: `SparseMatrix`
+- example: `sparse(2, 2, [0, 1], [0, 1], [1.0, 2.0])`
+
+## `sparse_matmul(matrix, operand) -> SparseMatrix | Vec | Matrix`
+
+Sparse-preserving product; dense operands produce dense tensors.
+
+- domain: CSR times CSR or a dense real vector/matrix under exact work and fill ceilings
+- shape: contraction
+- returns: `SparseMatrix | Vec | Matrix`
+- example: `sparse_matmul(sparse(1, 1, [0], [0], [2.0]), sparse(1, 1, [0], [0], [3.0]))`
+
+## `sparse_solve(matrix, rhs) -> Vec`
+
+Solve through bounded pivoted sparse LU without densification.
+
+- domain: square finite CSR system and length-matching dense real right-hand side
+- shape: contraction
+- returns: `Vec`
+- example: `sparse_solve(sparse(1, 1, [0], [0], [2.0]), [4.0])`
+
+## `sparse_transpose(matrix) -> SparseMatrix`
+
+Transpose while preserving canonical CSR storage.
+
+- domain: canonical CSR matrix under shape and nnz ceilings
+- shape: decomposition
+- returns: `SparseMatrix`
+- example: `sparse_transpose(sparse(1, 2, [0], [1], [2.0]))`
+
+## `sparse_lu(matrix) -> tuple[SparseMatrix, SparseMatrix, list[int]]`
+
+Return sparse L/U factors and row permutation.
+
+- domain: square finite CSR matrix under pivot-search, work, and factor-fill ceilings
+- shape: decomposition
+- returns: `tuple[SparseMatrix, SparseMatrix, list[int]]`
+- example: `sparse_lu(sparse(1, 1, [0], [0], [2.0]))`
+
+## `sparse_lstsq(matrix, rhs) -> Vec`
+
+Sparse normal-equation least squares with typed rank deficiency.
+
+- domain: finite CSR design matrix and length-matching dense real right-hand side
+- shape: contraction
+- returns: `Vec`
+- example: `sparse_lstsq(sparse(2, 1, [0, 1], [0, 0], [1.0, 1.0]), [1.0, 3.0])`
+
+## `sparse_eigs(matrix, iterations?, tolerance?) -> tuple[float, Vec, float, int, bool]`
+
+Dominant sparse eigenpair with residual and convergence evidence.
+
+- domain: square finite CSR matrix, optional bounded positive iterations and finite positive tolerance
+- shape: decomposition
+- returns: `tuple[float, Vec, float, int, bool]`
+- example: `sparse_eigs(sparse(2, 2, [0, 1], [0, 1], [4.0, 1.0]), 100, 0.0000000001)`
 
 # reduction
 

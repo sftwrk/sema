@@ -24,6 +24,7 @@ mod optimization;
 mod proof;
 mod proof_checker;
 mod proof_producer;
+mod scientific_domains;
 mod smt;
 mod solvers;
 mod sparse;
@@ -39,7 +40,9 @@ pub use calculus::{
     CalcError, CondSym, Condition, LimitResult, LimitSide, LimitVerdict, MAX_SERIES_ORDER,
 };
 pub use complex_linalg::{
-    complex_matmul, complex_matvec, complex_solve, MAX_COMPLEX_ELEMENTS, MAX_COMPLEX_WORK,
+    complex_determinant, complex_inverse, complex_matmul, complex_matrix_exponential,
+    complex_matrix_logarithm, complex_matrix_sqrt, complex_matvec, complex_qr, complex_solve,
+    ComplexQrFactor, MAX_COMPLEX_ELEMENTS, MAX_COMPLEX_WORK,
 };
 pub use distributions::{
     normal_cdf, normal_logcdf, normal_logpdf, normal_logppf, normal_logsf, normal_pdf, normal_ppf,
@@ -73,14 +76,22 @@ pub use proof::{
 };
 pub use proof_checker::{check_bezout_certificate, check_polynomial_certificate};
 pub use proof_producer::{produce_bezout_certificate, produce_polynomial_certificate};
+pub use scientific_domains::{
+    AlgebraicReal, Quantity64, RealBall64, ScientificDomainError, MAX_ALGEBRAIC_COEFFICIENT_BITS,
+    MAX_ALGEBRAIC_DEGREE, MAX_ALGEBRAIC_REFINEMENT_STEPS,
+};
 pub use smt::{
     csp_z3_completeness, csp_z3_model_set, eval_claim_exact, prove_claim, prove_claim_with,
     solve_finite_csp, verify_csp_certificate, verify_smt_solver_evidence, CspCertificate, CspVar,
     FiniteCsp, SmtLogic, SmtProofResult, SmtSolverEvidence, Z3Solver,
 };
 pub use sparse::{
-    CsrMatrix, MAX_SPARSE_DIMENSION, MAX_SPARSE_NNZ, MAX_SPARSE_RESULT_ELEMENTS,
-    MAX_SPARSE_SOLVE_DENSE_ELEMENTS, MAX_SPARSE_WORK,
+    CsrMatrix, SparseEigen, SparseLuFactor, MAX_SPARSE_DIMENSION, MAX_SPARSE_FACTOR_NNZ,
+    MAX_SPARSE_ITERATIONS, MAX_SPARSE_NNZ, MAX_SPARSE_RESULT_ELEMENTS, MAX_SPARSE_WORK,
+};
+pub use sparse_complex::{
+    sparse_construct, sparse_eigs, sparse_lstsq, sparse_lu, sparse_matmul, sparse_solve,
+    sparse_transpose,
 };
 pub use statistics::{
     correlation, covariance, cross_entropy, entropy, js_divergence, kl_divergence, mean,

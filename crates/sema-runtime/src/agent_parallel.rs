@@ -389,7 +389,7 @@ impl Interp {
                 // One member is one atomic producer batch: its declaration,
                 // fork/merge membership, real grafted work dependencies, and
                 // initial status/span land in one chained event or not at all.
-                let mut records = Vec::with_capacity(5 + dependency_nodes.len());
+                let mut records = Vec::with_capacity(6 + dependency_nodes.len());
                 records.push((
                     ObservationPayload::None,
                     ObservationRecord::Node {
@@ -427,6 +427,23 @@ impl Interp {
                         },
                     ));
                 }
+                let (input_digest, input_complete) = match input_json.as_deref() {
+                    Some(encoded) => (crate::observation::sha256_hex(encoded.as_bytes()), true),
+                    None => (
+                        crate::observation::sha256_hex(
+                            format!("memoized-work-key:{key}").as_bytes(),
+                        ),
+                        false,
+                    ),
+                };
+                records.push((
+                    ObservationPayload::Digest(input_digest.clone()),
+                    ObservationRecord::Input {
+                        node_id: work_node.clone(),
+                        digest: input_digest,
+                        complete: input_complete,
+                    },
+                ));
                 records.push((
                     ObservationPayload::None,
                     ObservationRecord::Status {

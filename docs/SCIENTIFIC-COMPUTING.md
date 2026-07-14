@@ -50,7 +50,7 @@ exists but the domain is not yet complete enough to claim compatibility.
 | Modular/finite fields | Exact modular arithmetic, inverses, polynomial domains | Partial public bounded `modint(value, modulus)` / `Modular(value, modulus)` residue class for `2 <= modulus <= 2^63`: canonical reduction, same-modulus `+ - * /`, signed-i64 powers, inverse, negation, annotations, tagged JSON, registry-backed checking, and LSP completion. A pinned CPython 3.12.12 structural oracle passes 320 arithmetic cases plus 102 adversarial constructor cases per spelling in tree and VM. The immutable operation-exclusive 30-sample/3-warmup native macOS-arm64 qualifying shard binds its raw report and passes parse/check, exact tree/VM values, every off/standard trace artifact, RSS/page-fault, serialization, and tensor-rank1/tensor-rank2/bridge rejection gates; hosted native three-platform shards, archive/report-bound final-v2 aggregation, Linux/Windows benchmarks, general finite fields, polynomial rings, and tensor/symbolic dispatch remain open |
 | Symbolic expression | Typed AST, assumptions, canonical domains, safe rewrites | Partial: bounded CAS exists; domain-aware completion is open |
 | Dense tensor/matrix | Shape, dtype, device, elementwise/reduction/linalg semantics | Partial dense CPU `f64`/`bool`/`complex`: NumPy trailing-axis real/complex arithmetic, real/bool comparisons, same-dtype boolean-mask `where`, real and complex numeric signed-axis reductions, boolean reductions, explicit dtype introspection/validation, and bounded equation `matmul`/`matvec`/`solve` with exact real-to-complex promotion. Integer/device tensors, ordered complex reductions, complex inverse/decompositions, reshaping/indexing breadth, batched linalg, benchmarks, and platforms remain open |
-| Sparse/structured tensor | Sparse formats, structure preservation, sparse solvers | Partial equation-only finite-f64 slice: `sparse(rows, cols, row_indices, col_indices, values)` validates COO triplets and canonicalizes to sorted duplicate-free CSR; `sparse.matmul` supports dense-real vector/matrix operands; `sparse.solve` explicitly densifies only square systems through 128×128 and reuses checked LU. Sparse values exit as tagged inspectable records and intentionally do not re-enter equations. A pinned SciPy 1.17.1 oracle passes 400 construction/product and 300 solve cases; sparse-sparse fill-in, true sparse factorization/decompositions, runtime sparse tensor storage, complex/symbolic/unit/device domains, benchmarks, and platforms remain open |
+| Sparse/structured tensor | Sparse formats, structure preservation, sparse solvers | First-class bounded CPU-f64 CSR: validated COO canonicalization, immutable runtime/equation/VM re-entry, stable JSON and inspectable fields, CSR×dense and CSR×CSR products, transpose, pivoted sparse LU/solve without densification, normal-equation least squares, and dominant-eigen iteration with residual/convergence evidence. Established SciPy construction/product/solve parity remains green; focused tests cover the added kernels. Alternate formats, complex/symbolic/unit domains, batching/acceleration, benchmarks, and platforms remain open |
 | Units/dimensions | Quantity types, conversion, dimensional checking | Missing |
 
 ## 3. Scientific operation inventory
@@ -64,8 +64,8 @@ support.
 
 The fail-closed source is `impl/scientific-conformance.json`; run
 `python3 scripts/validate_scientific_conformance.py` to validate and expand it.
-The 2026-07-12 baseline has 30 required families, 463 canonical operations, and
-650 per-spelling rows across all 15 required domains: 219 rows are partial, 431
+The 2026-07-13 baseline has 30 required families, 464 canonical operations, and
+651 per-spelling rows across all 15 required domains: 234 rows are partial, 417
 are planned, and none is implemented/shipping. It explicitly includes domain
 construction/conversion/predicates/interchange, core tensor semantics, number
 theory, distributions, units, sets/logic, and interpolation/approximation.
@@ -89,7 +89,7 @@ gaps, not broad-CAS completion.
 | Numerical calculus | quadrature, limits, differentiation, root finding with error evidence | Partial bounded kernels; required SciPy gate covers 250 integrals / general limits/interpolation remain open |
 | Interpolation/approximation | interpolation, splines, rational/orthogonal approximation, fitting, resampling | Partial public equation `interpolate(xs, ys, x)` and `polynomial_interpolate(xs, ys)` over 1..=64 distinct knots: the all-exact lane keeps QQ coefficients/values exact under the 16,384-bit ceiling and any float input selects a strict finite-real Newton lane; duplicate knots, shape mismatches, the point ceiling, and nonfinite values fail typed before work. A pinned single-process gate matches 520 seeded cases (260 exact SymPy 1.14.0 comparisons bit-for-bit, 260 finite-real cases against SciPy 1.17.1 barycentric evaluation, NumPy 2.4.6 polyfit, and correctly rounded exact references under forward-error bounds) with zero divergence; tree/VM/checker/docs/LSP are green. Piecewise/spline/rational modes, extrapolation policies, wider domains, benchmarks, and platforms remain open |
 | Number theory | primality, factorization, modular arithmetic, CRT, Diophantine solving, certificates | Partial public exact `is_prime`/`factorint`/`next_prime`/`prev_prime`/`totient`/`divisors`/`divisor_count`/`mobius` through $2^{32}-1$, one-based `prime_nth`/`prime` through index 100,000, inclusive `prime_count`/`primepi` through 2,000,000, plus 16,384-bit bounded `mod_inverse` and generalized non-coprime `crt`/`chinese_remainder`; tree/VM/checker/docs/LSP and 1,152-input / 4,864-check pinned SymPy evidence are green. Larger/faster prime algorithms, gcdex certificates, symbolic/tensor dispatch, Diophantine APIs, benchmarks, and platforms remain open |
-| Linear algebra | dense/sparse solves, decompositions, eigen/SVD, matrix functions, conditioning | Partial bounded dense-real `det`/`solve`/`inv`/`qr`/symmetric-`eigh`, reduced rectangular `svd`, scale-relative `rank`, SVD-derived `pinv`/`pseudoinverse`, `lstsq`/`least_squares`, and spectral `cond`/`condition_number`; dense real/complex `matmul`/`matvec`/`solve`; and validated CSR construction/dense product/bounded-densification solve. D103 covers 1,500 dense-real cases, the shared D121/D125 gate covers 1,000 rectangular SVD/rank/solver cases, and D124 covers 1,060 sparse/complex cases with zero divergence / wider dense and batched operations, complex decompositions, multiple least-squares right-hand sides, alternate condition norms, true sparse factorization, device APIs, benchmarks, and platforms open |
+| Linear algebra | dense/sparse solves, decompositions, eigen/SVD, matrix functions, conditioning | Strong bounded dense-real and dense-complex slices plus first-class CSR product/transpose/pivoted-LU/solve/least-squares/dominant-eigen routes. D103 covers 1,500 dense-real cases, D121/D125 covers 1,000 rectangular solver cases, D124 covers 1,060 sparse/complex cases, and focused tests cover D130's sparse expansion / wider dense and batched operations, complex decompositions, multiple right-hand sides, alternate sparse formats and condition norms, devices, matrix functions, benchmarks, and platforms remain open |
 | Optimization | LP, QP, convex NLP, local/global NLP, least squares, MIP, multi-objective | Partial local/discrete kernels / SciPy plus dedicated solver adapters |
 | Constraint solving | CSP, SAT, SMT, quantified theories, optimization modulo theories | Partial Z3 4.15.4 QF_LIA/QF_LRA adapter: negation-`unsat` is explicit `UnverifiedUnsat` integrity evidence, exact counterexamples replay locally, and 500 CSP comparisons pass; authenticated solver identity, checked proof objects, quantified/nonlinear/general SMT remain open |
 | Probability/statistics | distributions, moments, inference, tests, regression, uncertainty | Partial equation-only finite-real population `expectation`/`mean`/`variance`/`std`/`covariance`/`correlation`, strict-simplex entropy/cross-entropy/KL/JS in nats, and scalar Normal PDF/log-PDF/CDF/survival/log-CDF/log-survival/PPF/log-PPF evaluation. Separate kernel oracles match 960 statistics outcomes and 8,198 Normal outcomes against pinned NumPy 2.4.6/SciPy 1.17.1; focused smoke corpora cover tree/VM/checker/docs/LSP and typed finite/resource boundaries. Axes, weights, missing data, sample estimators, distribution objects/defaults/sampling/fitting/inference/regression, tensors/devices, benchmarks, and platforms remain open |
@@ -301,10 +301,11 @@ tensor inputs. The rules are semantic, not an implementation accident:
    and conditioning-aware relative bounds plus all four Moore-Penrose
    conditions. The least-squares optimality check evaluates its full
    backward-error scale without overflowing on representable extreme inputs.
-   General eig, tensor batching/dtypes/devices, wider complex decompositions, true sparse
-   factorization, full/batched SVD, multiple least-squares right-hand sides,
-   alternate condition norms, LU/Cholesky, performance, and platforms remain
-   open. Matrix exponential/logarithm are not elementwise exp/log.
+   General eig, tensor batching/devices, wider complex decompositions, alternate
+   sparse formats and domains, full/batched SVD, multiple least-squares
+   right-hand sides, alternate condition norms, Cholesky, matrix functions,
+   performance, and platforms remain open. Matrix exponential/logarithm are not
+   elementwise exp/log.
 5. Boolean predicates use D102's explicit bool tensor payload; numeric and bool
    comparisons produce bool tensors, `where` requires a bool condition and
    same-dtype branches, and numeric tensors are rejected by `any`/`all`.
@@ -588,10 +589,11 @@ denominator (the exact computation is specified in
 sufficient: the shipping flip itself still requires the ledger's exact
 `sema.scientific-machine-evidence/v2` artifacts.
 
-At proposal time (2026-07-12) the conservative boundary advertises every
-ledger row with status `implemented` or `partial` backed by live fail-closed
-evidence anchors and excludes every `planned` row: 219 of 650 spelling rows
-across 171 operations and 23 families, plus 56 of 58 language-ledger rows.
+At the current proposal baseline (2026-07-13), the conservative boundary
+advertises every ledger row with status `implemented` or `partial` backed by
+live fail-closed evidence anchors and excludes every `planned` row: 234 of 651
+spelling rows across 182 of 464 operations and 24 families, plus 57 of 59
+language-ledger rows.
 Review must prune or extend that boundary before approval; the validator
 output, not this paragraph, is authoritative for current numbers.
 

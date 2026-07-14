@@ -149,3 +149,76 @@ fn heal_stays_staged_when_live_disabled() {
         "recovered via fallback"
     );
 }
+
+// A provider whose "fix" still fails, so a live-applied patch fails again and
+// the gauntlet re-enters — proving `heal budget=N` bounds the attempts.
+const HEAL_BUDGET_TWO: &str = "\
+@provides(\"generate\")
+def repair(prompt: str, max_tokens: int) -> str !{}:
+    return \"def boom() -> int:\\n    ensure false\\n    return 1\"
+def boom() -> int !{code.patch}:
+    ensure false
+    return 1
+def main() -> None !{code.patch, model.invoke}:
+    supervise s:
+        restart limit=0
+        fallback 7
+        heal budget=2:
+            require true
+        print(boom())
+    print(\"recovered\")
+";
+
+#[test]
+fn heal_budget_bounds_gauntlet_attempts() {
+    let (res, lines) = run(LIVE, HEAL_BUDGET_TWO);
+    assert!(
+        res.is_ok(),
+        "recovers via fallback after the budget: {res:?}"
+    );
+    // Exactly two gauntlet attempts (budget=2), numbered in the journal.
+    let attempts: Vec<&String> = lines
+        .iter()
+        .filter(|l| l.contains("\"decision\":\"heal\"") && l.contains("\"verdict\":\"attempt\""))
+        .collect();
+    assert_eq!(
+        attempts.len(),
+        2,
+        "budget=2 allows exactly two gauntlet attempts: {attempts:?}"
+    );
+    assert!(attempts[0].contains("\"attempt\":\"1\""));
+    assert!(attempts[1].contains("\"attempt\":\"2\""));
+    // The budget exhausted → the scope recovered via fallback.
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.contains("\"decision\":\"fallback\"")),
+        "fallback after budget exhaustion"
+    );
+}
+
+const HEAL_BUDGET_INVALID: &str = "\
+def boom() -> int !{}:
+    ensure false
+    return 1
+def main() -> None !{code.patch, model.invoke}:
+    supervise s:
+        restart limit=0
+        fallback 7
+        heal budget=0:
+            require true
+        print(boom())
+    print(\"recovered\")
+";
+
+#[test]
+fn heal_budget_is_fail_closed() {
+    // `budget=0` (or any non-positive/non-integer) is a typed error at the
+    // first gauntlet attempt — never a silent default.
+    let (res, _) = run(STAGED, HEAL_BUDGET_INVALID);
+    let err = res.unwrap_err();
+    assert!(
+        err.contains("HealConfigError") && err.contains("positive integer"),
+        "fail-closed budget parse: {err}"
+    );
+}

@@ -1888,6 +1888,7 @@ dependencies = [
  "sema-core",
  "sema-math",
  "sema-model",
+ "serde_json",
  "sha2",
  "tempfile",
  "txm",

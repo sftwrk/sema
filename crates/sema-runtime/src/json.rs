@@ -577,10 +577,13 @@ fn decode_object(mut map: BTreeMap<String, Value>) -> Result<Value, String> {
         (SEMA_CODEC_VERSION, "float") => decode_float(payload),
         (SEMA_CODEC_VERSION, "int") => decode_integer(payload),
         (SEMA_CODEC_VERSION, "rational") => decode_rational(payload),
+        (SEMA_CODEC_VERSION, "algebraic") => decode_algebraic(payload),
         (SEMA_CODEC_VERSION, "complex") => decode_complex(payload),
         (SEMA_CODEC_VERSION, "interval") => decode_interval(payload),
         (SEMA_CODEC_VERSION, "quaternion") => decode_quaternion(payload),
         (SEMA_CODEC_VERSION, "modint") => decode_modint(payload),
+        (SEMA_CODEC_VERSION, "quantity") => decode_quantity(payload),
+        (SEMA_CODEC_VERSION, "real_ball") => decode_real_ball(payload),
         (SEMA_CODEC_VERSION, "decimal") => decode_decimal(payload),
         (SEMA_CODEC_VERSION, "dict") => decode_escaped_dict(payload),
         (SEMA_TYPED_MAP_CODEC_VERSION, "map") => decode_typed_map(payload),
@@ -628,6 +631,108 @@ fn decode_rational(payload: Value) -> Result<Value, String> {
         return Err("Sema rational codec payload must be canonical and reduced".into());
     }
     Ok(value)
+}
+
+fn decode_algebraic(payload: Value) -> Result<Value, String> {
+    let Value::Dict(fields) = payload else {
+        return Err("Sema algebraic codec payload must be an object".into());
+    };
+    let fields = fields.borrow();
+    if fields.len() != 5 {
+        return Err(
+            "Sema algebraic codec payload requires coefficients and two rational bounds".into(),
+        );
+    }
+    let Some(Value::List(coefficients)) = fields.get("coefficients") else {
+        return Err("Sema algebraic coefficients must be a list of decimal strings".into());
+    };
+    let coefficients = coefficients
+        .borrow()
+        .iter()
+        .enumerate()
+        .map(|(index, value)| decode_codec_integer(value, &format!("coefficient {index}")))
+        .collect::<Result<Vec<_>, _>>()?;
+    let bound = |prefix: &str| {
+        let numerator = decode_rational_component(
+            fields.get(&format!("{prefix}_numerator")),
+            &format!("{prefix} numerator"),
+        )?;
+        let denominator = decode_rational_component(
+            fields.get(&format!("{prefix}_denominator")),
+            &format!("{prefix} denominator"),
+        )?;
+        Value::rational(numerator, denominator)
+            .map_err(|error| format!("invalid algebraic {prefix} bound: {error}"))
+    };
+    crate::domains::algebraic(
+        &Value::list(coefficients),
+        &bound("lower")?,
+        &bound("upper")?,
+    )
+    .map_err(|error| format!("invalid Sema algebraic codec payload: {}", error.message))
+}
+
+fn decode_real_ball(payload: Value) -> Result<Value, String> {
+    let Value::Dict(fields) = payload else {
+        return Err("Sema real-ball codec payload must be an object".into());
+    };
+    let fields = fields.borrow();
+    if fields.len() != 2 {
+        return Err("Sema real-ball codec payload requires exactly lo and hi".into());
+    }
+    let endpoint = |name| match fields.get(name) {
+        Some(Value::Float(value)) if value.is_finite() => Ok(*value),
+        _ => Err(format!(
+            "Sema real-ball codec field '{name}' must be a finite float"
+        )),
+    };
+    crate::domains::real_ball_bounds(endpoint("lo")?, endpoint("hi")?)
+        .map_err(|error| format!("invalid Sema real-ball codec payload: {}", error.message))
+}
+
+fn decode_quantity(payload: Value) -> Result<Value, String> {
+    let Value::Dict(fields) = payload else {
+        return Err("Sema quantity codec payload must be an object".into());
+    };
+    let fields = fields.borrow();
+    if fields.len() != 2 {
+        return Err("Sema quantity codec payload requires value_si and dimensions".into());
+    }
+    let Some(Value::Float(value_si)) = fields.get("value_si") else {
+        return Err("Sema quantity value_si must be a finite float".into());
+    };
+    if !value_si.is_finite() {
+        return Err("Sema quantity value_si must be a finite float".into());
+    }
+    let Some(Value::List(dimensions)) = fields.get("dimensions") else {
+        return Err("Sema quantity dimensions must be a seven-integer list".into());
+    };
+    let dimensions = dimensions.borrow();
+    if dimensions.len() != 7 {
+        return Err("Sema quantity dimensions must contain seven integers".into());
+    }
+    let mut decoded = [0_i16; 7];
+    for (index, value) in dimensions.iter().enumerate() {
+        let Value::Int(value) = value else {
+            return Err("Sema quantity dimensions must contain i16 integers".into());
+        };
+        decoded[index] = i16::try_from(*value)
+            .map_err(|_| "Sema quantity dimension exceeds i16 bounds".to_string())?;
+    }
+    crate::domains::quantity_si(*value_si, decoded)
+        .map_err(|error| format!("invalid Sema quantity codec payload: {}", error.message))
+}
+
+fn decode_codec_integer(value: &Value, label: &str) -> Result<Value, String> {
+    let Value::Str(decimal) = value else {
+        return Err(format!("Sema {label} must be a decimal string"));
+    };
+    let integer =
+        Value::parse_integer(decimal).map_err(|error| format!("invalid Sema {label}: {error}"))?;
+    if integer.display() != decimal.as_str() {
+        return Err(format!("Sema {label} must use canonical decimal notation"));
+    }
+    Ok(integer)
 }
 
 fn decode_complex(payload: Value) -> Result<Value, String> {
@@ -1196,6 +1301,28 @@ where
                 self.push("}}")
             }
             Value::Domain(value) => match &**value {
+                DomainVal::Algebraic(value) => {
+                    self.check_depth(depth + 3)?;
+                    self.add_members(8 + value.coefficients().len())?;
+                    self.push(
+                        "{\"$sema.codec\":1,\"$sema.type\":\"algebraic\",\"$sema.value\":{\"coefficients\":[",
+                    )?;
+                    for (index, coefficient) in value.coefficients().iter().enumerate() {
+                        if index != 0 {
+                            self.push(",")?;
+                        }
+                        self.string(&coefficient.to_string())?;
+                    }
+                    self.push("],\"lower_numerator\":")?;
+                    self.string(&value.lower().numer().to_string())?;
+                    self.push(",\"lower_denominator\":")?;
+                    self.string(&value.lower().denom().to_string())?;
+                    self.push(",\"upper_numerator\":")?;
+                    self.string(&value.upper().numer().to_string())?;
+                    self.push(",\"upper_denominator\":")?;
+                    self.string(&value.upper().denom().to_string())?;
+                    self.push("}}")
+                }
                 DomainVal::Complex(value) => {
                     self.check_depth(depth + 2)?;
                     self.add_members(5)?;
@@ -1244,6 +1371,33 @@ where
                     self.string(&value.modulus().to_string())?;
                     self.push("}}")
                 }
+                DomainVal::Quantity(value) => {
+                    self.check_depth(depth + 3)?;
+                    self.add_members(12)?;
+                    self.push(
+                        "{\"$sema.codec\":1,\"$sema.type\":\"quantity\",\"$sema.value\":{\"value_si\":",
+                    )?;
+                    self.float(value.value_si(), depth + 2)?;
+                    self.push(",\"dimensions\":[")?;
+                    for (index, dimension) in value.dimensions().into_iter().enumerate() {
+                        if index != 0 {
+                            self.push(",")?;
+                        }
+                        self.push(&dimension.to_string())?;
+                    }
+                    self.push("]}}")
+                }
+                DomainVal::RealBall(value) => {
+                    self.check_depth(depth + 2)?;
+                    self.add_members(5)?;
+                    self.push(
+                        "{\"$sema.codec\":1,\"$sema.type\":\"real_ball\",\"$sema.value\":{\"lo\":",
+                    )?;
+                    self.float(value.lower(), depth + 2)?;
+                    self.push(",\"hi\":")?;
+                    self.float(value.upper(), depth + 2)?;
+                    self.push("}}")
+                }
                 DomainVal::Decimal(value) => {
                     self.check_depth(depth + 2)?;
                     self.add_members(7)?;
@@ -1265,6 +1419,7 @@ where
             Value::Embedding(items) => self.float_sequence(items, depth),
             Value::Dict(map) => self.dict(&map.borrow(), depth, allow_extension),
             Value::Struct(value) => self.string_map(&value.fields.borrow(), depth, allow_extension),
+            Value::SparseMatrix(matrix) => self.sparse_matrix(matrix, depth),
             Value::Enum(value) if value.payload.is_empty() => self.string(&value.variant),
             Value::Enum(value) => {
                 self.check_depth(depth + 1)?;
@@ -1319,6 +1474,45 @@ where
             self.float(*value, depth + 1)?;
         }
         self.push("]")
+    }
+
+    fn sparse_matrix(
+        &mut self,
+        matrix: &sema_math::CsrMatrix,
+        depth: usize,
+    ) -> Result<(), JsonEncodeError> {
+        self.check_depth(depth + 2)?;
+        self.add_members(
+            7 + matrix.indptr().len() + matrix.indices().len() + matrix.values().len(),
+        )?;
+        self.push("{\"cols\":")?;
+        self.push(&matrix.cols().to_string())?;
+        self.push(",\"format\":\"csr\",\"indices\":[")?;
+        for (index, value) in matrix.indices().iter().enumerate() {
+            if index > 0 {
+                self.push(",")?;
+            }
+            self.push(&value.to_string())?;
+        }
+        self.push("],\"indptr\":[")?;
+        for (index, value) in matrix.indptr().iter().enumerate() {
+            if index > 0 {
+                self.push(",")?;
+            }
+            self.push(&value.to_string())?;
+        }
+        self.push("],\"nnz\":")?;
+        self.push(&matrix.nnz().to_string())?;
+        self.push(",\"rows\":")?;
+        self.push(&matrix.rows().to_string())?;
+        self.push(",\"schema\":\"sema.sparse-matrix/v1\",\"values\":[")?;
+        for (index, value) in matrix.values().iter().enumerate() {
+            if index > 0 {
+                self.push(",")?;
+            }
+            self.float(*value, depth + 2)?;
+        }
+        self.push("]}")
     }
 
     fn string_map(

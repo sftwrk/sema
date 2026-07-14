@@ -23,6 +23,7 @@ SIZE_LIMITS_BYTES = {
     "stdlib/sema/provenance.sema": 16 * 1024,
     "stdlib/sema/usage.sema": 16 * 1024,
     "stdlib/sema/web.sema": 16 * 1024,
+    "stdlib/sema/world_model.sema": 16 * 1024,
 }
 ASSETS = tuple(SIZE_LIMITS_BYTES)
 TOTAL_LIMIT_BYTES = 192 * 1024

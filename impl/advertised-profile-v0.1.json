@@ -4,10 +4,10 @@
   "metadata": {
     "status": "proposed",
     "proposer": "production-readiness W2 AdvertisedProfile lane",
-    "date": "2026-07-12",
+    "date": "2026-07-13",
     "review_required": true,
     "reviewers": [],
-    "rationale": "Conservative v0.1 boundary: every ledger row that is implemented or partial with live fail-closed evidence anchors is advertised; every planned row stays out of profile as honest unsupported/planned surface. Review must prune or extend this boundary before approval; per-row missing_evidence lists the classes that still block each shipping flip."
+    "rationale": "Conservative v0.1 boundary: every ledger row that is implemented or partial with live fail-closed evidence anchors is advertised; every planned row stays out of profile as honest unsupported/planned surface. Review must prune or extend that boundary before approval; per-row missing_evidence lists the classes that still block each shipping flip."
   },
   "ledgers": {
     "language": "impl/conformance.json",
@@ -769,6 +769,23 @@
     },
     {
       "id": "math.transforms",
+      "status": "partial",
+      "missing_evidence": [
+        "lexer",
+        "parser",
+        "ast",
+        "runtime",
+        "checker",
+        "grammar",
+        "tree_sitter",
+        "textmate",
+        "lsp",
+        "tests",
+        "evidence"
+      ]
+    },
+    {
+      "id": "module.latex",
       "status": "partial",
       "missing_evidence": [
         "lexer",
@@ -1557,6 +1574,40 @@
       ]
     },
     {
+      "id": "dense_linalg.condition_number#0",
+      "spelling": "condition_number",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "dense_linalg.condition_number#1",
+      "spelling": "cond",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
       "id": "dense_linalg.determinant#1",
       "spelling": "det",
       "status": "partial",
@@ -1625,6 +1676,57 @@
       ]
     },
     {
+      "id": "dense_linalg.least_squares#0",
+      "spelling": "least_squares",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "dense_linalg.least_squares#1",
+      "spelling": "lstsq",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "dense_linalg.matmul#0",
+      "spelling": "matmul",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
       "id": "dense_linalg.matmul#2",
       "spelling": "*",
       "status": "partial",
@@ -1642,8 +1744,59 @@
       ]
     },
     {
+      "id": "dense_linalg.matvec#0",
+      "spelling": "matvec",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
       "id": "dense_linalg.norm#2",
       "spelling": "‖·‖_p",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "dense_linalg.pseudoinverse#0",
+      "spelling": "pseudoinverse",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "dense_linalg.pseudoinverse#1",
+      "spelling": "pinv",
       "status": "partial",
       "missing_evidence": [
         "runtime",
@@ -1697,12 +1850,10 @@
       "spelling": "solve",
       "status": "partial",
       "missing_evidence": [
-        "runtime",
         "vm",
         "checker",
         "docs",
         "lsp",
-        "tests",
         "oracle",
         "comparator",
         "benchmark",
@@ -3740,6 +3891,121 @@
     {
       "id": "sets_logic.union#1",
       "spelling": "∪",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "sparse_linalg.sparse_construct#0",
+      "spelling": "sparse",
+      "status": "partial",
+      "missing_evidence": [
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "sparse_linalg.sparse_eigs#0",
+      "spelling": "sparse.eigs",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "sparse_linalg.sparse_least_squares#0",
+      "spelling": "sparse.lstsq",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "sparse_linalg.sparse_lu#0",
+      "spelling": "sparse.lu",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "sparse_linalg.sparse_matmul#0",
+      "spelling": "sparse.matmul",
+      "status": "partial",
+      "missing_evidence": [
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "sparse_linalg.sparse_solve#0",
+      "spelling": "sparse.solve",
+      "status": "partial",
+      "missing_evidence": [
+        "runtime",
+        "vm",
+        "checker",
+        "docs",
+        "lsp",
+        "tests",
+        "oracle",
+        "comparator",
+        "benchmark",
+        "platform"
+      ]
+    },
+    {
+      "id": "sparse_linalg.sparse_transpose#0",
+      "spelling": "sparse.transpose",
       "status": "partial",
       "missing_evidence": [
         "runtime",

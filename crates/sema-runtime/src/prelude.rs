@@ -15,7 +15,7 @@ use sema_core::ast::BinOp;
 use sema_core::span::Span;
 
 use crate::dict::{DictKey, DictVal};
-use crate::errors::ExecResult;
+use crate::errors::{ExecResult, Flow, RtError};
 use crate::interp::{Ctx, Interp};
 use crate::json;
 use crate::tensor::{MAX_TENSOR_ELEMENTS, MAX_TENSOR_RANK, MAX_TENSOR_REDUCTION_WORK};
@@ -31,9 +31,31 @@ const HTTP_REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Namespace roots that resolve to a module handle whose members dispatch here.
 const NAMESPACES: &[&str] = &[
-    "log", "path", "sql", "db", "clock", "csv", "json", "yaml", "monitors", "fs", "net", "code",
-    "proc", "observe", "memory", "event", "env", "config", "package", "ui", "semantic", "protocol",
-    "Agent", "Truth",
+    "log",
+    "path",
+    "sql",
+    "db",
+    "clock",
+    "csv",
+    "json",
+    "yaml",
+    "monitors",
+    "fs",
+    "net",
+    "code",
+    "proc",
+    "observe",
+    "simulation",
+    "memory",
+    "event",
+    "env",
+    "config",
+    "package",
+    "ui",
+    "semantic",
+    "protocol",
+    "Agent",
+    "Truth",
 ];
 
 /// Standard-library *library* modules — pure/utility APIs (as opposed to the
@@ -101,7 +123,15 @@ const BUILTINS: &[&str] = &[
     "Rational",
     "rational",
     "complex",
+    "Algebraic",
+    "algebraic",
     "interval",
+    "real_ball",
+    "Quantity",
+    "quantity",
+    "to_quantity",
+    "convert_unit",
+    "to_unit",
     "quaternion",
     "modint",
     "Modular",
@@ -161,10 +191,39 @@ const BUILTINS: &[&str] = &[
     "list",
     "tensor",
     "matmul",
+    "sparse",
+    "sparse_matmul",
+    "sparse_solve",
+    "sparse_transpose",
+    "sparse_lu",
+    "sparse_lstsq",
+    "sparse_eigs",
     "zeros",
     "ones",
     "eye",
     "arange",
+    "full",
+    "reshape",
+    "squeeze",
+    "unsqueeze",
+    "transpose_axes",
+    "broadcast_to",
+    "broadcast_arrays",
+    "concatenate",
+    "concat",
+    "stack",
+    "batch",
+    "split",
+    "slice",
+    "index",
+    "gather",
+    "scatter",
+    "einsum",
+    "tensordot",
+    "contiguous",
+    "to_device",
+    "device",
+    "to_dtype",
     "shape",
     "embed",
     "dot",
@@ -210,6 +269,7 @@ const BUILTINS: &[&str] = &[
     "sample",
     "ring",
     "compile",
+    "signal",
 ];
 
 pub fn is_prelude_name(name: &str) -> bool {
@@ -240,11 +300,91 @@ pub fn call_builtin(
     if let Some(effect) = builtin_effect(name) {
         interp.check_effect_op(ctx, span, effect)?;
     }
-    // Multimodal message builtins (§5.49): image/audio/attachment/message/compose.
-    if let Some(result) = interp.multimodal_builtin(ctx, name, &args, span) {
-        return result;
-    }
-    match name {
+    let operation_kind = builtin_effect(name).map(|effect| {
+        if effect.starts_with("model.") {
+            "model"
+        } else {
+            "effect"
+        }
+    });
+    let observation = if interp.journal.observations_enabled() && !interp.circuit_stack.is_empty() {
+        match operation_kind {
+            Some(node_kind) => interp.begin_operation_observation(
+                &ctx.module,
+                span,
+                node_kind,
+                name,
+                &args,
+                &kwargs,
+            )?,
+            None => None,
+        }
+    } else {
+        None
+    };
+    let result = (|| {
+        // Multimodal message builtins (§5.49): image/audio/attachment/message/compose.
+        if let Some(result) = interp.multimodal_builtin(ctx, name, &args, span) {
+            return result;
+        }
+        match name {
+        "signal" => interp.err_at(
+            ctx,
+            span,
+            "TypeError",
+            "signal requires an explicit durable payload type, for example signal[int](\"approval\")",
+        ),
+        typed_signal
+            if typed_signal.starts_with("signal[") && typed_signal.ends_with(']') =>
+        {
+            if !kwargs.is_empty() || args.len() != 1 {
+                return interp.err_at(
+                    ctx,
+                    span,
+                    "TypeError",
+                    &format!(
+                        "typed signal expects exactly one positional string id, got {}",
+                        args.len()
+                    ),
+                );
+            }
+            let Value::Str(id) = &args[0] else {
+                return interp.err_at(ctx, span, "TypeError", "signal id must be str");
+            };
+            let payload_source = &typed_signal["signal[".len()..typed_signal.len() - 1];
+            let payload_type = match sema_core::parser::parse_type(payload_source) {
+                Ok(payload_type) => payload_type,
+                Err(error) => {
+                    return interp.err_at(
+                        ctx,
+                        span,
+                        "SignalSchemaError",
+                        &format!("invalid signal payload schema: {}", error.message),
+                    );
+                }
+            };
+            if !crate::interop::signal_payload_type_supported(&payload_type) {
+                return interp.err_at(
+                    ctx,
+                    span,
+                    "SignalSchemaError",
+                    "signal payloads must use durable scalar, list, tuple, dict, Option, or union types",
+                );
+            }
+            let schema = payload_type.canonical();
+            let schema_sha256 = crate::observation::sha256_hex(schema.as_bytes());
+            let mut fields = BTreeMap::new();
+            fields.insert("__signal_id".to_string(), Value::str(id.to_string()));
+            fields.insert("__signal_schema".to_string(), Value::str(schema));
+            fields.insert(
+                "__signal_schema_sha256".to_string(),
+                Value::str(schema_sha256),
+            );
+            Ok(Value::Struct(Rc::new(StructVal {
+                ty: "Signal".to_string(),
+                fields: std::cell::RefCell::new(fields),
+            })))
+        }
         "len" => match args.first() {
             Some(Value::List(_))
             | Some(Value::Dict(_))
@@ -373,6 +513,22 @@ pub fn call_builtin(
                 Err(error) => interp.err_at(ctx, span, error.kind, &error.message),
             }
         }
+        constructor @ ("Algebraic" | "algebraic") => {
+            if !kwargs.is_empty() || args.len() != 3 {
+                return interp.err_at(
+                    ctx,
+                    span,
+                    "TypeError",
+                    &format!(
+                        "{constructor} expects coefficients, lower bound, and upper bound"
+                    ),
+                );
+            }
+            match crate::domains::algebraic(&args[0], &args[1], &args[2]) {
+                Ok(value) => Ok(value),
+                Err(error) => interp.err_at(ctx, span, error.kind, &error.message),
+            }
+        }
         "interval" => {
             if !kwargs.is_empty() || !matches!(args.len(), 1 | 2) {
                 return interp.err_at(
@@ -421,6 +577,91 @@ pub fn call_builtin(
                 Err((kind, message)) => return interp.err_at(ctx, span, kind, &message),
             };
             match crate::domains::interval(lower, upper) {
+                Ok(value) => Ok(value),
+                Err(error) => interp.err_at(ctx, span, error.kind, &error.message),
+            }
+        }
+        "real_ball" => {
+            if !kwargs.is_empty() || !matches!(args.len(), 1 | 2) {
+                return interp.err_at(
+                    ctx,
+                    span,
+                    "TypeError",
+                    "real_ball expects a midpoint and optional radius",
+                );
+            }
+            let scalar = |value: &Value, label| {
+                value
+                    .as_f64()
+                    .filter(|value| value.is_finite())
+                    .ok_or_else(|| {
+                        (
+                            "TypeError",
+                            format!("real_ball {label} must be a finite real number"),
+                        )
+                    })
+            };
+            let midpoint = match scalar(&args[0], "midpoint") {
+                Ok(value) => value,
+                Err((kind, message)) => return interp.err_at(ctx, span, kind, &message),
+            };
+            let radius = match args.get(1).map(|value| scalar(value, "radius")).transpose() {
+                Ok(value) => value.unwrap_or(0.0),
+                Err((kind, message)) => return interp.err_at(ctx, span, kind, &message),
+            };
+            match crate::domains::real_ball(midpoint, radius) {
+                Ok(value) => Ok(value),
+                Err(error) => interp.err_at(ctx, span, error.kind, &error.message),
+            }
+        }
+        constructor @ ("Quantity" | "quantity" | "to_quantity") => {
+            if !kwargs.is_empty() || args.len() != 2 {
+                return interp.err_at(
+                    ctx,
+                    span,
+                    "TypeError",
+                    &format!("{constructor} expects a finite value and unit name"),
+                );
+            }
+            let Some(value) = args[0].as_f64().filter(|value| value.is_finite()) else {
+                return interp.err_at(
+                    ctx,
+                    span,
+                    "TypeError",
+                    &format!("{constructor} value must be a finite real number"),
+                );
+            };
+            let Value::Str(unit) = &args[1] else {
+                return interp.err_at(
+                    ctx,
+                    span,
+                    "TypeError",
+                    &format!("{constructor} unit must be a string"),
+                );
+            };
+            match crate::domains::quantity(value, unit) {
+                Ok(value) => Ok(value),
+                Err(error) => interp.err_at(ctx, span, error.kind, &error.message),
+            }
+        }
+        converter @ ("convert_unit" | "to_unit") => {
+            if !kwargs.is_empty() || args.len() != 2 {
+                return interp.err_at(
+                    ctx,
+                    span,
+                    "TypeError",
+                    &format!("{converter} expects a quantity and unit name"),
+                );
+            }
+            let Value::Str(unit) = &args[1] else {
+                return interp.err_at(
+                    ctx,
+                    span,
+                    "TypeError",
+                    &format!("{converter} unit must be a string"),
+                );
+            };
+            match crate::domains::convert_quantity(&args[0], unit) {
                 Ok(value) => Ok(value),
                 Err(error) => interp.err_at(ctx, span, error.kind, &error.message),
             }
@@ -741,6 +982,22 @@ pub fn call_builtin(
             Ok(Value::list(out))
         }
         "flatten" => {
+            if let [Value::Tensor(tensor)] = args.as_slice() {
+                if !kwargs.is_empty() {
+                    return interp.err_at(
+                        ctx,
+                        span,
+                        "TypeError",
+                        "flatten(Tensor) does not accept keyword arguments",
+                    );
+                }
+                return tensor_transform_result(
+                    interp,
+                    ctx,
+                    span,
+                    crate::tensor_transform::flatten(tensor),
+                );
+            }
             let mut out = Vec::new();
             for v in as_list(args.first()) {
                 match v {
@@ -938,6 +1195,10 @@ pub fn call_builtin(
                 }
             }
         }
+        "sparse" | "sparse_matmul" | "sparse_solve" | "sparse_transpose" | "sparse_lu"
+        | "sparse_lstsq" | "sparse_eigs" => {
+            sparse_builtin(interp, ctx, name, &args, &kwargs, span)
+        }
         "matmul" => {
             if !kwargs.is_empty() || args.len() != 2 {
                 return interp.err_at(
@@ -1023,6 +1284,12 @@ pub fn call_builtin(
         "ones" => fill_tensor(interp, ctx, &args, &kwargs, 1.0, span),
         "eye" => eye_tensor(interp, ctx, &args, &kwargs, span),
         "arange" => arange_tensor(interp, ctx, &args, &kwargs, span),
+        "full" | "reshape" | "squeeze" | "unsqueeze" | "transpose_axes"
+        | "broadcast_to" | "broadcast_arrays" | "concatenate" | "concat" | "stack"
+        | "batch" | "split" | "slice" | "index" | "gather" | "scatter" | "einsum"
+        | "tensordot" | "contiguous" | "to_device" | "device" | "to_dtype" => {
+            tensor_transform_builtin(interp, ctx, name, &args, &kwargs, span)
+        }
         "shape" => {
             if !kwargs.is_empty() || args.len() != 1 {
                 return interp.err_at(
@@ -1129,11 +1396,9 @@ pub fn call_builtin(
             validate_model_prompt(interp, ctx, span, &prompt)?;
             let max = model_max_tokens(interp, ctx, span, args.get(1), 128)?;
             authorize_configured_model(interp, ctx, span, "generate", "generate")?;
-            let out =
-                match interp.agent_generate(&prompt, max, || deterministic_completion(&prompt)) {
-                    Ok(out) => out,
-                    Err(error) => return interp.model_err_at(ctx, span, &error),
-                };
+            let out = interp.agent_generate_observed(ctx, span, &prompt, max, || {
+                deterministic_completion(&prompt)
+            })?;
             // A `with budget(...)` scope that this call pushed over its cap fails
             // loudly (§3.6) rather than silently overspending.
             if let Some(reason) = interp.budget_exceeded() {
@@ -1501,6 +1766,14 @@ pub fn call_builtin(
         }
         _ => interp.err_at(ctx, span, "NameError", &format!("unknown builtin '{name}'")),
     }
+    })();
+    let failure = match &result {
+        Err(Flow::Error(error)) => Some(format!("{}: {}", error.kind(), error.message())),
+        Err(_) => Some("non-local control flow escaped a builtin operation".to_string()),
+        Ok(_) => None,
+    };
+    interp.finish_operation_observation(observation, failure.as_deref())?;
+    result
 }
 
 pub(crate) fn call_namespaced(
@@ -1519,288 +1792,309 @@ pub(crate) fn call_namespaced(
             interp.check_effect_op(ctx, span, effect)?;
         }
     }
-    match (ns, op) {
-        ("Agent", "build") => interp.agent_build(ctx, args, kwargs, span),
-        ("Truth", "unknown") => {
-            if !kwargs.is_empty() || args.len() > 1 {
-                return interp.err_at(
-                    ctx,
-                    span,
-                    "TypeError",
-                    "Truth.unknown expects zero or one reason string",
-                );
-            }
-            let reason = match args.first() {
-                None => Rc::<str>::from("explicit unknown"),
-                Some(Value::Str(reason)) => Rc::from(reason.as_str()),
-                Some(value) => {
+    let operation_kind =
+        crate::observation::namespaced_node_kind(ns, namespaced_effect(ns, op).is_some());
+    let observation = if interp.journal.observations_enabled() && !interp.circuit_stack.is_empty() {
+        match operation_kind {
+            Some(node_kind) => interp.begin_operation_observation(
+                &ctx.module,
+                span,
+                node_kind,
+                &format!("{ns}.{op}"),
+                &args,
+                &kwargs,
+            )?,
+            None => None,
+        }
+    } else {
+        None
+    };
+    let result = (|| {
+        match (ns, op) {
+            ("Agent", "build") => interp.agent_build(ctx, args, kwargs, span),
+            ("Truth", "unknown") => {
+                if !kwargs.is_empty() || args.len() > 1 {
                     return interp.err_at(
                         ctx,
                         span,
                         "TypeError",
-                        &format!(
-                            "Truth.unknown reason must be str, got {}",
-                            value.type_name()
-                        ),
-                    )
-                }
-            };
-            match crate::finite::TruthValue::unknown(reason) {
-                Ok(value) => Ok(Value::Truth(value)),
-                Err(error) => interp.err_at(ctx, span, error.kind, &error.message),
-            }
-        }
-        ("Truth", "not" | "and" | "or" | "xor" | "implies" | "iff") => {
-            truth_builtin(interp, ctx, &format!("logical_{op}"), &args, &kwargs, span)
-        }
-        ("log", level) => {
-            let msg = args.first().map(|v| v.display()).unwrap_or_default();
-            let mut fields = String::new();
-            for (k, v) in &kwargs {
-                fields.push_str(&format!(" {k}={}", v.repr()));
-            }
-            let text = format!("[{level}] {msg}{fields}");
-            if !interp.dbg_output("stdout", &format!("{text}\n")) {
-                println!("{text}");
-            }
-            interp
-                .journal
-                .record("log", &[("level", level.to_string()), ("msg", msg)]);
-            Ok(Value::None)
-        }
-        // Real path algebra, filesystem, environment, memory, process, network,
-        // code, and terminal I/O (§3.6) — see native_ops.rs.
-        ("path", op) => interp.path_op(ctx, op, args, span),
-        ("fs", op) => interp.fs_op(ctx, op, args, span),
-        ("env", op) => interp.env_op(ctx, op, args, span),
-        ("memory", op) => interp.memory_op(ctx, op, args, span),
-        ("lean", op) => interp.lean_op(ctx, op, args, kwargs, span),
-        ("latex", op) => interp.latex_op(ctx, op, args, kwargs, span),
-        ("proc", op) => interp.proc_op(ctx, op, args, span),
-        ("code", op) => interp.code_op(ctx, op, args, span),
-        ("ui", op) => interp.ui_op(ctx, op, args, span),
-        // net_op enforces the per-endpoint policy (§5.8) on the resolved URL.
-        ("net", op) => interp.net_op(ctx, op, args, span),
-        ("sql", "read_only") => {
-            let q = args.first().map(Value::text).unwrap_or_default();
-            let head = q.trim_start().to_lowercase();
-            Ok(Value::Bool(
-                head.starts_with("select") || head.starts_with("with"),
-            ))
-        }
-        ("sql", "has_parameter") => {
-            let q = args.first().map(Value::text).unwrap_or_default();
-            let param = args.get(1).map(Value::text).unwrap_or_default();
-            Ok(Value::Bool(q.contains(&format!("{{{param}}}"))))
-        }
-        ("db", op) => interp.db_op(ctx, op, args, span),
-        // Session-type protocol runtime (§5.12): open/step/state/can.
-        ("protocol", op) => interp.protocol_op(ctx, op, args, span),
-        ("semantic", op) => {
-            // The SymbolicAI primitive surface, first-party (§5.30). Each verb
-            // lowers to the semantic pipeline; the query/instruction comes from
-            // the second positional arg or a well-known kwarg.
-            let subject = args.first().cloned().unwrap_or(Value::None);
-            let kw = |name: &str| {
-                kwargs
-                    .iter()
-                    .find(|(k, _)| k == name)
-                    .map(|(_, v)| v.clone())
-            };
-            let query = args
-                .get(1)
-                .cloned()
-                .or_else(|| kw("by"))
-                .or_else(|| kw("criteria"))
-                .or_else(|| kw("instruction"))
-                .or_else(|| kw("pattern"))
-                .or_else(|| kw("question"))
-                .unwrap_or(Value::str(""));
-            let (canon, extra): (&str, Vec<Value>) = match op {
-                "filter" => ("filter", Vec::new()),
-                "rank" => ("rank", Vec::new()),
-                "map" => ("map", Vec::new()),
-                "extract" => ("extract", Vec::new()),
-                "summarize" => ("summarize", Vec::new()),
-                "unique" => ("unique", Vec::new()),
-                // Similarity clustering / near-duplicate removal (design ⑧). The
-                // threshold comes from `threshold=`, the 2nd positional arg, or the
-                // `[semantic] cluster_threshold` config default — never hardcoded.
-                "cluster" | "dedup" => {
-                    let default = interp
-                        .config
-                        .values
-                        .get("semantic.cluster_threshold")
-                        .and_then(|v| v.parse::<f64>().ok())
-                        .unwrap_or(0.9);
-                    (
-                        op,
-                        vec![kw("threshold")
-                            .or_else(|| args.get(1).cloned())
-                            .unwrap_or(Value::Float(default))],
-                    )
-                }
-                "correct" => ("correct", Vec::new()),
-                "query" => ("query", Vec::new()),
-                "translate" => (
-                    "translate",
-                    vec![kw("to")
-                        .or_else(|| args.get(1).cloned())
-                        .unwrap_or(Value::str("en"))],
-                ),
-                "choose" | "classify" => (
-                    "classify",
-                    vec![kw("options")
-                        .or_else(|| args.get(1).cloned())
-                        .unwrap_or(Value::list(Vec::new()))],
-                ),
-                "combine" => ("combine", vec![args.get(1).cloned().unwrap_or(Value::None)]),
-                "similar" => ("similar", vec![args.get(1).cloned().unwrap_or(Value::None)]),
-                "select" => ("select", Vec::new()),
-                other => {
-                    return interp.err_at(
-                        ctx,
-                        span,
-                        "NameError",
-                        &format!("unknown semantic op 'semantic.{other}'"),
-                    )
-                }
-            };
-            interp.semantic_op(ctx, canon, subject, query, extra, span)
-        }
-        // Rust std math, elementwise over scalars and tensors (§5.32).
-        ("math", func) => {
-            let scientific = math_fn(func).is_some()
-                || math_binary_fn(func).is_some()
-                || is_integer_math_fn(func)
-                || is_integer_round_fn(func);
-            if scientific && !kwargs.is_empty() {
-                return interp.err_at(
-                    ctx,
-                    span,
-                    "TypeError",
-                    &format!("math.{func} does not accept keyword arguments"),
-                );
-            }
-            if is_integer_math_fn(func) {
-                return call_integer_math(interp, ctx, func, &args, span);
-            }
-            if is_integer_round_fn(func) {
-                return call_integer_round(interp, ctx, func, &args, kwargs.len(), span);
-            }
-            if func == "log" && args.len() != 1 {
-                if args.len() == 2 {
-                    return call_binary_math(interp, ctx, func, &args, span);
-                }
-                return interp.err_at(
-                    ctx,
-                    span,
-                    "TypeError",
-                    &format!("math.log expects one or two arguments, got {}", args.len()),
-                );
-            }
-            if func != "log" && math_binary_fn(func).is_some() {
-                return call_binary_math(interp, ctx, func, &args, span);
-            }
-            if let Some(f) = math_fn(func) {
-                if args.len() != 1 {
-                    return interp.err_at(
-                        ctx,
-                        span,
-                        "TypeError",
-                        &format!(
-                            "math.{func} expects exactly one argument, got {}",
-                            args.len()
-                        ),
+                        "Truth.unknown expects zero or one reason string",
                     );
                 }
-                let v = args.first().cloned().unwrap_or(Value::None);
-                if let Value::Domain(value) = &v {
-                    return match crate::domains::math_unary(func, value) {
-                        Ok(value) => Ok(value),
-                        Err(error) => interp.err_at(ctx, span, error.kind, &error.message),
-                    };
-                }
-                // Scalar domain check: a finite input yielding NaN/±inf is a
-                // domain error (sqrt of a negative, log of a non-positive, asin
-                // out of range, exp overflow). Surface it rather than propagate
-                // NaN silently (§5.40) — matching Python's math domain errors.
-                if v.is_numeric_scalar() {
-                    if let Some(x) = v.as_f64() {
-                        let y = f(x);
-                        if (x.is_finite() && !y.is_finite()) || (!x.is_nan() && y.is_nan()) {
-                            return interp.err_at(
-                                ctx,
-                                span,
-                                "DomainError",
-                                &format!("math domain error: math.{func}({x})"),
-                            );
-                        }
-                        return Ok(Value::Float(y));
-                    }
-                    return interp.err_at(
-                        ctx,
-                        span,
-                        "OverflowError",
-                        &format!("math.{func} operand is outside the finite f64 range"),
-                    );
-                }
-                if matches!(v, Value::Tensor(_) | Value::Embedding(_)) {
-                    let tensor = match crate::tensor::coerce_tensor(&v) {
-                        Ok(tensor) => tensor,
-                        Err(error) => return interp.tensor_build_error(ctx, span, error),
-                    };
-                    if let Some(data) = tensor.complexes() {
-                        let mut output = Vec::with_capacity(data.len());
-                        for (index, input) in data.iter().copied().enumerate() {
-                            let result = match func {
-                                "sqrt" => input.sqrt(),
-                                "exp" => input.exp(),
-                                "log" | "ln" => input.log(),
-                                "sin" => input.sin(),
-                                "cos" => input.cos(),
-                                "tan" => input.tan(),
-                                _ => {
-                                    return interp.err_at(
-                                        ctx,
-                                        span,
-                                        "DomainError",
-                                        &format!("math.{func} is not defined for complex tensors"),
-                                    )
-                                }
-                            };
-                            match result {
-                                Ok(value) => output.push(value),
-                                Err(error) => {
-                                    let (kind, message) = crate::tensor::complex_error_parts(error);
-                                    return interp.err_at(
-                                        ctx,
-                                        span,
-                                        kind,
-                                        &format!(
-                                            "math.{func} complex tensor element {index}: {message}"
-                                        ),
-                                    );
-                                }
-                            }
-                        }
-                        return Ok(crate::tensor::complex_tensor(tensor.shape.clone(), output));
-                    }
-                    let Some(data) = tensor.f64s() else {
+                let reason = match args.first() {
+                    None => Rc::<str>::from("explicit unknown"),
+                    Some(Value::Str(reason)) => Rc::from(reason.as_str()),
+                    Some(value) => {
                         return interp.err_at(
                             ctx,
                             span,
-                            "DTypeError",
-                            &format!("math.{func} requires an f64 tensor"),
+                            "TypeError",
+                            &format!(
+                                "Truth.unknown reason must be str, got {}",
+                                value.type_name()
+                            ),
+                        )
+                    }
+                };
+                match crate::finite::TruthValue::unknown(reason) {
+                    Ok(value) => Ok(Value::Truth(value)),
+                    Err(error) => interp.err_at(ctx, span, error.kind, &error.message),
+                }
+            }
+            ("Truth", "not" | "and" | "or" | "xor" | "implies" | "iff") => {
+                truth_builtin(interp, ctx, &format!("logical_{op}"), &args, &kwargs, span)
+            }
+            ("log", level) => {
+                let msg = args.first().map(|v| v.display()).unwrap_or_default();
+                let mut fields = String::new();
+                for (k, v) in &kwargs {
+                    fields.push_str(&format!(" {k}={}", v.repr()));
+                }
+                let text = format!("[{level}] {msg}{fields}");
+                if !interp.dbg_output("stdout", &format!("{text}\n")) {
+                    println!("{text}");
+                }
+                interp
+                    .journal
+                    .record("log", &[("level", level.to_string()), ("msg", msg)]);
+                Ok(Value::None)
+            }
+            // Real path algebra, filesystem, environment, memory, process, network,
+            // code, and terminal I/O (§3.6) — see native_ops.rs.
+            ("path", op) => interp.path_op(ctx, op, args, span),
+            ("fs", op) => interp.fs_op(ctx, op, args, span),
+            ("env", op) => interp.env_op(ctx, op, args, span),
+            ("memory", op) => interp.memory_op(ctx, op, args, span),
+            ("lean", op) => interp.lean_op(ctx, op, args, kwargs, span),
+            ("latex", op) => interp.latex_op(ctx, op, args, kwargs, span),
+            ("proc", op) => interp.proc_op(ctx, op, args, span),
+            ("code", op) => interp.code_op(ctx, op, args, span),
+            ("ui", op) => interp.ui_op(ctx, op, args, span),
+            // net_op enforces the per-endpoint policy (§5.8) on the resolved URL.
+            ("net", op) => interp.net_op(ctx, op, args, span),
+            ("sql", "read_only") => {
+                let q = args.first().map(Value::text).unwrap_or_default();
+                let head = q.trim_start().to_lowercase();
+                Ok(Value::Bool(
+                    head.starts_with("select") || head.starts_with("with"),
+                ))
+            }
+            ("sql", "has_parameter") => {
+                let q = args.first().map(Value::text).unwrap_or_default();
+                let param = args.get(1).map(Value::text).unwrap_or_default();
+                Ok(Value::Bool(q.contains(&format!("{{{param}}}"))))
+            }
+            ("db", op) => interp.db_op(ctx, op, args, span),
+            // Session-type protocol runtime (§5.12): open/step/state/can.
+            ("protocol", op) => interp.protocol_op(ctx, op, args, span),
+            ("semantic", op) => {
+                // The SymbolicAI primitive surface, first-party (§5.30). Each verb
+                // lowers to the semantic pipeline; the query/instruction comes from
+                // the second positional arg or a well-known kwarg.
+                let subject = args.first().cloned().unwrap_or(Value::None);
+                let kw = |name: &str| {
+                    kwargs
+                        .iter()
+                        .find(|(k, _)| k == name)
+                        .map(|(_, v)| v.clone())
+                };
+                let query = args
+                    .get(1)
+                    .cloned()
+                    .or_else(|| kw("by"))
+                    .or_else(|| kw("criteria"))
+                    .or_else(|| kw("instruction"))
+                    .or_else(|| kw("pattern"))
+                    .or_else(|| kw("question"))
+                    .unwrap_or(Value::str(""));
+                let (canon, extra): (&str, Vec<Value>) = match op {
+                    "filter" => ("filter", Vec::new()),
+                    "rank" => ("rank", Vec::new()),
+                    "map" => ("map", Vec::new()),
+                    "extract" => ("extract", Vec::new()),
+                    "summarize" => ("summarize", Vec::new()),
+                    "unique" => ("unique", Vec::new()),
+                    // Similarity clustering / near-duplicate removal (design ⑧). The
+                    // threshold comes from `threshold=`, the 2nd positional arg, or the
+                    // `[semantic] cluster_threshold` config default — never hardcoded.
+                    "cluster" | "dedup" => {
+                        let default = interp
+                            .config
+                            .values
+                            .get("semantic.cluster_threshold")
+                            .and_then(|v| v.parse::<f64>().ok())
+                            .unwrap_or(0.9);
+                        (
+                            op,
+                            vec![kw("threshold")
+                                .or_else(|| args.get(1).cloned())
+                                .unwrap_or(Value::Float(default))],
+                        )
+                    }
+                    "correct" => ("correct", Vec::new()),
+                    "query" => ("query", Vec::new()),
+                    "translate" => (
+                        "translate",
+                        vec![kw("to")
+                            .or_else(|| args.get(1).cloned())
+                            .unwrap_or(Value::str("en"))],
+                    ),
+                    "choose" | "classify" => (
+                        "classify",
+                        vec![kw("options")
+                            .or_else(|| args.get(1).cloned())
+                            .unwrap_or(Value::list(Vec::new()))],
+                    ),
+                    "combine" => ("combine", vec![args.get(1).cloned().unwrap_or(Value::None)]),
+                    "similar" => ("similar", vec![args.get(1).cloned().unwrap_or(Value::None)]),
+                    "select" => ("select", Vec::new()),
+                    other => {
+                        return interp.err_at(
+                            ctx,
+                            span,
+                            "NameError",
+                            &format!("unknown semantic op 'semantic.{other}'"),
+                        )
+                    }
+                };
+                interp.semantic_op(ctx, canon, subject, query, extra, span)
+            }
+            // Rust std math, elementwise over scalars and tensors (§5.32).
+            ("math", func) => {
+                let scientific = math_fn(func).is_some()
+                    || math_binary_fn(func).is_some()
+                    || is_integer_math_fn(func)
+                    || is_integer_round_fn(func);
+                if scientific && !kwargs.is_empty() {
+                    return interp.err_at(
+                        ctx,
+                        span,
+                        "TypeError",
+                        &format!("math.{func} does not accept keyword arguments"),
+                    );
+                }
+                if is_integer_math_fn(func) {
+                    return call_integer_math(interp, ctx, func, &args, span);
+                }
+                if is_integer_round_fn(func) {
+                    return call_integer_round(interp, ctx, func, &args, kwargs.len(), span);
+                }
+                if func == "log" && args.len() != 1 {
+                    if args.len() == 2 {
+                        return call_binary_math(interp, ctx, func, &args, span);
+                    }
+                    return interp.err_at(
+                        ctx,
+                        span,
+                        "TypeError",
+                        &format!("math.log expects one or two arguments, got {}", args.len()),
+                    );
+                }
+                if func != "log" && math_binary_fn(func).is_some() {
+                    return call_binary_math(interp, ctx, func, &args, span);
+                }
+                if let Some(f) = math_fn(func) {
+                    if args.len() != 1 {
+                        return interp.err_at(
+                            ctx,
+                            span,
+                            "TypeError",
+                            &format!(
+                                "math.{func} expects exactly one argument, got {}",
+                                args.len()
+                            ),
                         );
-                    };
-                    let mut output = Vec::with_capacity(data.len());
-                    for (index, input) in data.iter().copied().enumerate() {
-                        let result = f(input);
-                        if (input.is_finite() && !result.is_finite())
-                            || (!input.is_nan() && result.is_nan())
-                        {
+                    }
+                    let v = args.first().cloned().unwrap_or(Value::None);
+                    if let Value::Domain(value) = &v {
+                        return match crate::domains::math_unary(func, value) {
+                            Ok(value) => Ok(value),
+                            Err(error) => interp.err_at(ctx, span, error.kind, &error.message),
+                        };
+                    }
+                    // Scalar domain check: a finite input yielding NaN/±inf is a
+                    // domain error (sqrt of a negative, log of a non-positive, asin
+                    // out of range, exp overflow). Surface it rather than propagate
+                    // NaN silently (§5.40) — matching Python's math domain errors.
+                    if v.is_numeric_scalar() {
+                        if let Some(x) = v.as_f64() {
+                            let y = f(x);
+                            if (x.is_finite() && !y.is_finite()) || (!x.is_nan() && y.is_nan()) {
+                                return interp.err_at(
+                                    ctx,
+                                    span,
+                                    "DomainError",
+                                    &format!("math domain error: math.{func}({x})"),
+                                );
+                            }
+                            return Ok(Value::Float(y));
+                        }
+                        return interp.err_at(
+                            ctx,
+                            span,
+                            "OverflowError",
+                            &format!("math.{func} operand is outside the finite f64 range"),
+                        );
+                    }
+                    if matches!(v, Value::Tensor(_) | Value::Embedding(_)) {
+                        let tensor = match crate::tensor::coerce_tensor(&v) {
+                            Ok(tensor) => tensor,
+                            Err(error) => return interp.tensor_build_error(ctx, span, error),
+                        };
+                        if let Some(data) = tensor.complexes() {
+                            let mut output = Vec::with_capacity(data.len());
+                            for (index, input) in data.iter().copied().enumerate() {
+                                let result = match func {
+                                    "sqrt" => input.sqrt(),
+                                    "exp" => input.exp(),
+                                    "log" | "ln" => input.log(),
+                                    "sin" => input.sin(),
+                                    "cos" => input.cos(),
+                                    "tan" => input.tan(),
+                                    _ => {
+                                        return interp.err_at(
+                                            ctx,
+                                            span,
+                                            "DomainError",
+                                            &format!(
+                                                "math.{func} is not defined for complex tensors"
+                                            ),
+                                        )
+                                    }
+                                };
+                                match result {
+                                    Ok(value) => output.push(value),
+                                    Err(error) => {
+                                        let (kind, message) =
+                                            crate::tensor::complex_error_parts(error);
+                                        return interp.err_at(
+                                            ctx,
+                                            span,
+                                            kind,
+                                            &format!(
+                                            "math.{func} complex tensor element {index}: {message}"
+                                        ),
+                                        );
+                                    }
+                                }
+                            }
+                            return Ok(crate::tensor::complex_tensor(tensor.shape.clone(), output));
+                        }
+                        let Some(data) = tensor.f64s() else {
                             return interp.err_at(
+                                ctx,
+                                span,
+                                "DTypeError",
+                                &format!("math.{func} requires an f64 tensor"),
+                            );
+                        };
+                        let mut output = Vec::with_capacity(data.len());
+                        for (index, input) in data.iter().copied().enumerate() {
+                            let result = f(input);
+                            if (input.is_finite() && !result.is_finite())
+                                || (!input.is_nan() && result.is_nan())
+                            {
+                                return interp.err_at(
                                 ctx,
                                 span,
                                 "DomainError",
@@ -1808,124 +2102,128 @@ pub(crate) fn call_namespaced(
                                     "math domain error: math.{func} tensor element {index} ({input})"
                                 ),
                             );
+                            }
+                            output.push(result);
                         }
-                        output.push(result);
+                        return Ok(crate::tensor::tensor(tensor.shape.clone(), output));
                     }
-                    return Ok(crate::tensor::tensor(tensor.shape.clone(), output));
+                    return interp.err_at(
+                        ctx,
+                        span,
+                        "TypeError",
+                        &format!("math.{func} expects a number or tensor"),
+                    );
                 }
-                return interp.err_at(
-                    ctx,
-                    span,
-                    "TypeError",
-                    &format!("math.{func} expects a number or tensor"),
-                );
+                if MATH_TENSOR_FORWARD_NAMES.contains(&func) {
+                    return call_builtin(interp, ctx, func, args, kwargs, span);
+                }
+                // `math.pi()` never reaches here: constants resolve to their value
+                // at attribute time (calls.rs), so the call fails as "not callable".
+                interp.err_at(ctx, span, "NameError", &format!("unknown math.{func}"))
             }
-            if MATH_TENSOR_FORWARD_NAMES.contains(&func) {
-                return call_builtin(interp, ctx, func, args, kwargs, span);
+            // Native long-stream processing with compaction (§5.37).
+            ("stream", op) => interp.stream_op(ctx, op, args, kwargs, span),
+            // Native skills + MCP (§5.39).
+            ("skills", op) => interp.skills_op(ctx, op, args, kwargs, span),
+            ("mcp", op) => interp.mcp_op(ctx, op, args, span),
+            // Native tool calling (§5.41).
+            ("tools", op) => interp.tools_op(ctx, op, args, kwargs, span),
+            // Sema -> Python bridge (§5.44): reuse Python libraries.
+            ("python", op) => interp.python_op(ctx, op, args, kwargs, span),
+            // Project config + smart defaults (§5.38): `config.get("section.key")`,
+            // `config.model("embed")` (which model backs a capability).
+            ("config", "get") => {
+                let key = args.first().map(Value::text).unwrap_or_default();
+                Ok(interp
+                    .config
+                    .values
+                    .get(&key)
+                    .map(|v| Value::str(v.clone()))
+                    .unwrap_or(Value::None))
             }
-            // `math.pi()` never reaches here: constants resolve to their value
-            // at attribute time (calls.rs), so the call fails as "not callable".
-            interp.err_at(ctx, span, "NameError", &format!("unknown math.{func}"))
-        }
-        // Native long-stream processing with compaction (§5.37).
-        ("stream", op) => interp.stream_op(ctx, op, args, kwargs, span),
-        // Native skills + MCP (§5.39).
-        ("skills", op) => interp.skills_op(ctx, op, args, kwargs, span),
-        ("mcp", op) => interp.mcp_op(ctx, op, args, span),
-        // Native tool calling (§5.41).
-        ("tools", op) => interp.tools_op(ctx, op, args, kwargs, span),
-        // Sema -> Python bridge (§5.44): reuse Python libraries.
-        ("python", op) => interp.python_op(ctx, op, args, kwargs, span),
-        // Project config + smart defaults (§5.38): `config.get("section.key")`,
-        // `config.model("embed")` (which model backs a capability).
-        ("config", "get") => {
-            let key = args.first().map(Value::text).unwrap_or_default();
-            Ok(interp
-                .config
-                .values
-                .get(&key)
-                .map(|v| Value::str(v.clone()))
-                .unwrap_or(Value::None))
-        }
-        ("config", "model") => {
-            let cap = args.first().map(Value::text).unwrap_or_default();
-            Ok(interp
-                .config
-                .models
-                .get(&cap)
-                .map(|v| Value::str(v.clone()))
-                .unwrap_or(Value::None))
-        }
-        ("config", "temperature") => Ok(Value::Float(interp.config.temperature)),
-        // HTTP server (§5.34): `http.serve(port, handler)`. Each request builds a
-        // dict {method, path, query, body, headers}; `headers` keys are lowercased.
-        // The handler returns EITHER a string (→ 200, application/json) OR a dict
-        // {status?, content_type?, headers?, body?} for full control of the status
-        // line, content type, and extra response headers (auth 401s, CORS, base64
-        // JSON payloads such as a rendered PDF returned in a field, …).
-        ("http", "serve") => {
-            let port = args.first().and_then(|v| v.as_f64()).unwrap_or(8080.0) as u16;
-            let handler = args.get(1).cloned().unwrap_or(Value::None);
-            // Optional 3rd arg = bind host (default 127.0.0.1, safe for local dev;
-            // pass "0.0.0.0" to serve inside a container). A plain argument, so the
-            // CALLER owns any config/env read that chose it — this native op reads
-            // no env, keeping effect governance honest.
-            let host = args
-                .get(2)
-                .map(Value::text)
-                .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| "127.0.0.1".to_string());
-            let listener = match std::net::TcpListener::bind((host.as_str(), port)) {
-                Ok(l) => l,
-                Err(e) => {
-                    return interp.err_at(ctx, span, "IoError", &format!("bind {host}:{port}: {e}"))
-                }
-            };
-            eprintln!("[sema] http.serve listening on http://{host}:{port}");
-            use std::io::Write as _;
-            for stream in listener.incoming() {
-                let Ok(mut stream) = stream else { continue };
-                if stream
-                    .set_write_timeout(Some(HTTP_REQUEST_TIMEOUT))
-                    .is_err()
-                {
-                    continue;
-                }
-                let (method, path, query, headers, body) = match read_request(&mut stream) {
-                    Ok(request) => request,
-                    Err(_) => {
-                        let response = trusted_http_error(400, "{\"error\":\"bad request\"}");
-                        let _ = stream.write_all(response.as_bytes());
-                        continue;
+            ("config", "model") => {
+                let cap = args.first().map(Value::text).unwrap_or_default();
+                Ok(interp
+                    .config
+                    .models
+                    .get(&cap)
+                    .map(|v| Value::str(v.clone()))
+                    .unwrap_or(Value::None))
+            }
+            ("config", "temperature") => Ok(Value::Float(interp.config.temperature)),
+            // HTTP server (§5.34): `http.serve(port, handler)`. Each request builds a
+            // dict {method, path, query, body, headers}; `headers` keys are lowercased.
+            // The handler returns EITHER a string (→ 200, application/json) OR a dict
+            // {status?, content_type?, headers?, body?} for full control of the status
+            // line, content type, and extra response headers (auth 401s, CORS, base64
+            // JSON payloads such as a rendered PDF returned in a field, …).
+            ("http", "serve") => {
+                let port = args.first().and_then(|v| v.as_f64()).unwrap_or(8080.0) as u16;
+                let handler = args.get(1).cloned().unwrap_or(Value::None);
+                // Optional 3rd arg = bind host (default 127.0.0.1, safe for local dev;
+                // pass "0.0.0.0" to serve inside a container). A plain argument, so the
+                // CALLER owns any config/env read that chose it — this native op reads
+                // no env, keeping effect governance honest.
+                let host = args
+                    .get(2)
+                    .map(Value::text)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| "127.0.0.1".to_string());
+                let listener = match std::net::TcpListener::bind((host.as_str(), port)) {
+                    Ok(l) => l,
+                    Err(e) => {
+                        return interp.err_at(
+                            ctx,
+                            span,
+                            "IoError",
+                            &format!("bind {host}:{port}: {e}"),
+                        )
                     }
                 };
-                let mut map: std::collections::BTreeMap<String, Value> =
-                    std::collections::BTreeMap::new();
-                map.insert("method".into(), Value::str(method));
-                map.insert("path".into(), Value::str(path));
-                map.insert("query".into(), Value::str(query));
-                map.insert("body".into(), Value::str(body));
-                map.insert("headers".into(), Value::dict(headers));
-                let req = Value::dict(map);
-                let (status, content_type, extra_headers, resp_body) =
-                    match interp.call_value(ctx, &handler, vec![req], Vec::new(), span) {
-                        Ok(Value::Dict(d)) => {
-                            let d = d.borrow();
-                            let status = d
-                                .get("status")
-                                .and_then(|v| v.as_f64())
-                                .map(|x| x as u16)
-                                .unwrap_or(200);
-                            let content_type = d
-                                .get("content_type")
-                                .map(Value::text)
-                                .unwrap_or_else(|| "application/json".to_string());
-                            let rb = d.get("body").map(Value::text).unwrap_or_default();
-                            let mut hs: Vec<(String, String)> = Vec::new();
-                            if let Some(Value::Dict(h)) = d.get("headers") {
-                                let header_map = h.borrow();
-                                let headers =
-                                    match header_map.string_entries() {
+                eprintln!("[sema] http.serve listening on http://{host}:{port}");
+                use std::io::Write as _;
+                for stream in listener.incoming() {
+                    let Ok(mut stream) = stream else { continue };
+                    if stream
+                        .set_write_timeout(Some(HTTP_REQUEST_TIMEOUT))
+                        .is_err()
+                    {
+                        continue;
+                    }
+                    let (method, path, query, headers, body) = match read_request(&mut stream) {
+                        Ok(request) => request,
+                        Err(_) => {
+                            let response = trusted_http_error(400, "{\"error\":\"bad request\"}");
+                            let _ = stream.write_all(response.as_bytes());
+                            continue;
+                        }
+                    };
+                    let mut map: std::collections::BTreeMap<String, Value> =
+                        std::collections::BTreeMap::new();
+                    map.insert("method".into(), Value::str(method));
+                    map.insert("path".into(), Value::str(path));
+                    map.insert("query".into(), Value::str(query));
+                    map.insert("body".into(), Value::str(body));
+                    map.insert("headers".into(), Value::dict(headers));
+                    let req = Value::dict(map);
+                    let (status, content_type, extra_headers, resp_body) =
+                        match interp.call_value(ctx, &handler, vec![req], Vec::new(), span) {
+                            Ok(Value::Dict(d)) => {
+                                let d = d.borrow();
+                                let status = d
+                                    .get("status")
+                                    .and_then(|v| v.as_f64())
+                                    .map(|x| x as u16)
+                                    .unwrap_or(200);
+                                let content_type = d
+                                    .get("content_type")
+                                    .map(Value::text)
+                                    .unwrap_or_else(|| "application/json".to_string());
+                                let rb = d.get("body").map(Value::text).unwrap_or_default();
+                                let mut hs: Vec<(String, String)> = Vec::new();
+                                if let Some(Value::Dict(h)) = d.get("headers") {
+                                    let header_map = h.borrow();
+                                    let headers = match header_map.string_entries() {
                                         Ok(headers) => headers,
                                         Err(_) => return interp.err_at(
                                             ctx,
@@ -1934,228 +2232,240 @@ pub(crate) fn call_namespaced(
                                             "HTTP response headers require string dictionary keys",
                                         ),
                                     };
-                                for (k, v) in headers {
-                                    hs.push((k.to_string(), v.text()));
+                                    for (k, v) in headers {
+                                        hs.push((k.to_string(), v.text()));
+                                    }
                                 }
+                                (status, content_type, hs, rb)
                             }
-                            (status, content_type, hs, rb)
-                        }
-                        Ok(v) => (200u16, "application/json".to_string(), Vec::new(), v.text()),
-                        Err(_) => (
-                            500u16,
-                            "application/json".to_string(),
-                            Vec::new(),
-                            "{\"error\":\"handler failed\"}".to_string(),
-                        ),
-                    };
-                let resp =
-                    match build_http_response(status, &content_type, &extra_headers, &resp_body) {
+                            Ok(v) => (200u16, "application/json".to_string(), Vec::new(), v.text()),
+                            Err(_) => (
+                                500u16,
+                                "application/json".to_string(),
+                                Vec::new(),
+                                "{\"error\":\"handler failed\"}".to_string(),
+                            ),
+                        };
+                    let resp = match build_http_response(
+                        status,
+                        &content_type,
+                        &extra_headers,
+                        &resp_body,
+                    ) {
                         Ok(response) => response,
                         Err(error) => {
                             eprintln!("[sema] rejected unsafe HTTP response: {error}");
                             trusted_http_error(500, "{\"error\":\"invalid handler response\"}")
                         }
                     };
-                let _ = stream.write_all(resp.as_bytes());
+                    let _ = stream.write_all(resp.as_bytes());
+                }
+                Ok(Value::None)
             }
-            Ok(Value::None)
-        }
-        // IO stdlib binding (§5.32): a thin, honest surface over Rust std::fs /
-        // std::io. Paths resolve relative to the project root.
-        ("io", op) => {
-            let path = args.first().map(Value::text).unwrap_or_default();
-            let full = match interp.project_path(&path) {
-                Ok(path) => path,
-                Err(e) => return interp.err_at(ctx, span, "Denied", &e),
-            };
-            match op {
-                "read_file" | "read" => match std::fs::read_to_string(&full) {
-                    Ok(s) => Ok(Value::str(s)),
-                    Err(e) => Ok(Value::err(Value::error(
-                        "IoError",
-                        format!("read {path}: {e}"),
-                    ))),
-                },
-                "write_file" | "write" => {
-                    if let Some(reason) = interp.protected_write_reason(&full) {
-                        return interp.err_at(ctx, span, "Denied", &reason);
-                    }
-                    let content = args.get(1).map(Value::text).unwrap_or_default();
-                    if let Some(p) = full.parent() {
-                        let _ = std::fs::create_dir_all(p);
-                    }
-                    match std::fs::write(&full, content) {
-                        Ok(()) => Ok(Value::ok(Value::None)),
+            // IO stdlib binding (§5.32): a thin, honest surface over Rust std::fs /
+            // std::io. Paths resolve relative to the project root.
+            ("io", op) => {
+                let path = args.first().map(Value::text).unwrap_or_default();
+                let full = match interp.project_path(&path) {
+                    Ok(path) => path,
+                    Err(e) => return interp.err_at(ctx, span, "Denied", &e),
+                };
+                match op {
+                    "read_file" | "read" => match std::fs::read_to_string(&full) {
+                        Ok(s) => Ok(Value::str(s)),
                         Err(e) => Ok(Value::err(Value::error(
                             "IoError",
-                            format!("write {path}: {e}"),
+                            format!("read {path}: {e}"),
                         ))),
+                    },
+                    "write_file" | "write" => {
+                        if let Some(reason) = interp.protected_write_reason(&full) {
+                            return interp.err_at(ctx, span, "Denied", &reason);
+                        }
+                        let content = args.get(1).map(Value::text).unwrap_or_default();
+                        if let Some(p) = full.parent() {
+                            let _ = std::fs::create_dir_all(p);
+                        }
+                        match std::fs::write(&full, content) {
+                            Ok(()) => Ok(Value::ok(Value::None)),
+                            Err(e) => Ok(Value::err(Value::error(
+                                "IoError",
+                                format!("write {path}: {e}"),
+                            ))),
+                        }
                     }
-                }
-                "lines" => match std::fs::read_to_string(&full) {
-                    Ok(s) => Ok(Value::list(s.lines().map(Value::str).collect())),
-                    Err(_) => Ok(Value::list(Vec::new())),
-                },
-                "exists" => Ok(Value::Bool(full.exists())),
-                "print" => {
-                    let text = args
-                        .iter()
-                        .map(|v| v.display())
-                        .collect::<Vec<_>>()
-                        .join(" ");
-                    if !interp.dbg_output("stdout", &text) {
-                        print!("{text}");
+                    "lines" => match std::fs::read_to_string(&full) {
+                        Ok(s) => Ok(Value::list(s.lines().map(Value::str).collect())),
+                        Err(_) => Ok(Value::list(Vec::new())),
+                    },
+                    "exists" => Ok(Value::Bool(full.exists())),
+                    "print" => {
+                        let text = args
+                            .iter()
+                            .map(|v| v.display())
+                            .collect::<Vec<_>>()
+                            .join(" ");
+                        if !interp.dbg_output("stdout", &text) {
+                            print!("{text}");
+                        }
+                        Ok(Value::None)
                     }
-                    Ok(Value::None)
-                }
-                "println" | "print_line" => {
-                    let text = args
-                        .iter()
-                        .map(|v| v.display())
-                        .collect::<Vec<_>>()
-                        .join(" ");
-                    if !interp.dbg_output("stdout", &format!("{text}\n")) {
-                        println!("{text}");
+                    "println" | "print_line" => {
+                        let text = args
+                            .iter()
+                            .map(|v| v.display())
+                            .collect::<Vec<_>>()
+                            .join(" ");
+                        if !interp.dbg_output("stdout", &format!("{text}\n")) {
+                            println!("{text}");
+                        }
+                        Ok(Value::None)
                     }
-                    Ok(Value::None)
-                }
-                "eprint" | "error" => {
-                    let text = args
-                        .iter()
-                        .map(|v| v.display())
-                        .collect::<Vec<_>>()
-                        .join(" ");
-                    if !interp.dbg_output("stderr", &format!("{text}\n")) {
-                        eprintln!("{text}");
+                    "eprint" | "error" => {
+                        let text = args
+                            .iter()
+                            .map(|v| v.display())
+                            .collect::<Vec<_>>()
+                            .join(" ");
+                        if !interp.dbg_output("stderr", &format!("{text}\n")) {
+                            eprintln!("{text}");
+                        }
+                        Ok(Value::None)
                     }
-                    Ok(Value::None)
+                    _ => interp.err_at(ctx, span, "NameError", &format!("unknown io.{op}")),
                 }
-                _ => interp.err_at(ctx, span, "NameError", &format!("unknown io.{op}")),
             }
-        }
-        // `clock.now` is the deterministic epoch (hermetic runs + VM parity);
-        // `clock.wall_*`/`clock.mono_ms` read the real wall clock (§3.6).
-        ("clock", op) => interp.clock_op(ctx, op, span),
-        ("csv", "read_rows") => {
-            let p = args.first().map(Value::text).unwrap_or_default();
-            read_csv(interp, &p)
-        }
-        ("json", "parse") | ("json", "read") | ("json", "items") => {
-            let p = args.first().map(Value::text).unwrap_or_default();
-            let path = match interp.project_path(&p) {
-                Ok(path) => path,
-                Err(e) => return interp.err_at(ctx, span, "Denied", &e),
-            };
-            match std::fs::read_to_string(&path) {
-                Ok(text) => match json::parse(&text) {
-                    Ok(value) => Ok(value),
+            // `clock.now` is the deterministic epoch (hermetic runs + VM parity);
+            // `clock.wall_*`/`clock.mono_ms` read the real wall clock (§3.6).
+            ("clock", op) => interp.clock_op(ctx, op, span),
+            ("csv", "read_rows") => {
+                let p = args.first().map(Value::text).unwrap_or_default();
+                read_csv(interp, &p)
+            }
+            ("json", "parse") | ("json", "read") | ("json", "items") => {
+                let p = args.first().map(Value::text).unwrap_or_default();
+                let path = match interp.project_path(&p) {
+                    Ok(path) => path,
+                    Err(e) => return interp.err_at(ctx, span, "Denied", &e),
+                };
+                match std::fs::read_to_string(&path) {
+                    Ok(text) => match json::parse(&text) {
+                        Ok(value) => Ok(value),
+                        Err(error) => interp.err_at(
+                            ctx,
+                            span,
+                            "JsonError",
+                            &format!("json {}: {error}", path.display()),
+                        ),
+                    },
                     Err(error) => interp.err_at(
                         ctx,
                         span,
-                        "JsonError",
-                        &format!("json {}: {error}", path.display()),
+                        "IoError",
+                        &format!("json source not readable: {} ({error})", path.display()),
                     ),
-                },
-                Err(error) => interp.err_at(
-                    ctx,
-                    span,
-                    "IoError",
-                    &format!("json source not readable: {} ({error})", path.display()),
-                ),
+                }
             }
-        }
-        // Serialize a value to a JSON string; `decode` parses a JSON string back
-        // (the string counterparts of `parse`, which reads a file).
-        ("json", "stringify") | ("json", "dumps") | ("json", "encode") => {
-            match json::try_to_json(&args.first().cloned().unwrap_or(Value::None)) {
-                Ok(encoded) => Ok(Value::str(encoded)),
-                Err(error) => interp.err_at(ctx, span, "JsonError", &error.to_string()),
+            // Serialize a value to a JSON string; `decode` parses a JSON string back
+            // (the string counterparts of `parse`, which reads a file).
+            ("json", "stringify") | ("json", "dumps") | ("json", "encode") => {
+                match json::try_to_json(&args.first().cloned().unwrap_or(Value::None)) {
+                    Ok(encoded) => Ok(Value::str(encoded)),
+                    Err(error) => interp.err_at(ctx, span, "JsonError", &error.to_string()),
+                }
             }
-        }
-        ("json", "decode") | ("json", "loads") => {
-            let s = args.first().map(Value::text).unwrap_or_default();
-            match json::parse(&s) {
-                Ok(value) => Ok(value),
-                Err(error) => interp.err_at(ctx, span, "JsonError", &format!("json: {error}")),
+            ("json", "decode") | ("json", "loads") => {
+                let s = args.first().map(Value::text).unwrap_or_default();
+                match json::parse(&s) {
+                    Ok(value) => Ok(value),
+                    Err(error) => interp.err_at(ctx, span, "JsonError", &format!("json: {error}")),
+                }
             }
-        }
-        // YAML config surface (LANGUAGE §5.15): `parse`/`read` load a file,
-        // `decode`/`loads` parse a string — same value model as `json`, so both
-        // feed the config overlay identically. Malformed YAML errors loudly.
-        ("yaml", "parse") | ("yaml", "read") => {
-            let p = args.first().map(Value::text).unwrap_or_default();
-            let path = match interp.project_path(&p) {
-                Ok(path) => path,
-                Err(e) => return interp.err_at(ctx, span, "Denied", &e),
-            };
-            match std::fs::read_to_string(&path) {
-                Ok(text) => match crate::yaml::parse(&text) {
-                    Ok(v) => Ok(v),
+            // YAML config surface (LANGUAGE §5.15): `parse`/`read` load a file,
+            // `decode`/`loads` parse a string — same value model as `json`, so both
+            // feed the config overlay identically. Malformed YAML errors loudly.
+            ("yaml", "parse") | ("yaml", "read") => {
+                let p = args.first().map(Value::text).unwrap_or_default();
+                let path = match interp.project_path(&p) {
+                    Ok(path) => path,
+                    Err(e) => return interp.err_at(ctx, span, "Denied", &e),
+                };
+                match std::fs::read_to_string(&path) {
+                    Ok(text) => match crate::yaml::parse(&text) {
+                        Ok(v) => Ok(v),
+                        Err(e) => interp.err_at(
+                            ctx,
+                            span,
+                            "ConfigError",
+                            &format!("yaml {}: {e}", path.display()),
+                        ),
+                    },
                     Err(e) => interp.err_at(
                         ctx,
                         span,
                         "ConfigError",
-                        &format!("yaml {}: {e}", path.display()),
+                        &format!("yaml source not readable: {} ({e})", path.display()),
                     ),
-                },
-                Err(e) => interp.err_at(
-                    ctx,
-                    span,
-                    "ConfigError",
-                    &format!("yaml source not readable: {} ({e})", path.display()),
-                ),
+                }
             }
-        }
-        ("yaml", "decode") | ("yaml", "loads") => {
-            let s = args.first().map(Value::text).unwrap_or_default();
-            match crate::yaml::parse(&s) {
-                Ok(v) => Ok(v),
-                Err(e) => interp.err_at(ctx, span, "ConfigError", &format!("yaml: {e}")),
+            ("yaml", "decode") | ("yaml", "loads") => {
+                let s = args.first().map(Value::text).unwrap_or_default();
+                match crate::yaml::parse(&s) {
+                    Ok(v) => Ok(v),
+                    Err(e) => interp.err_at(ctx, span, "ConfigError", &format!("yaml: {e}")),
+                }
             }
-        }
-        // The remaining effect roots are recorded as journaled observations:
-        // `observe.*` is telemetry (the journal IS the sink), `event.*` non-emit
-        // hooks, `config.*` reload/watch, and `package.*`. Their real ops are the
-        // recorded crossing; an unrecognized op is still a typo and errors (§3.6).
-        ("observe" | "event" | "config" | "package", _) => {
-            if !effect_op_known(ns, op) {
-                return interp.err_at(
-                    ctx,
-                    span,
-                    "NameError",
-                    &format!("unknown operation '{ns}.{op}' — not a recognized {ns} operation"),
-                );
+            // The remaining effect roots are recorded as journaled observations:
+            // `observe.*` is telemetry (the journal IS the sink), `event.*` non-emit
+            // hooks, `config.*` reload/watch, and `package.*`. Their real ops are the
+            // recorded crossing; an unrecognized op is still a typo and errors (§3.6).
+            ("observe" | "simulation" | "event" | "config" | "package", _) => {
+                if !effect_op_known(ns, op) {
+                    return interp.err_at(
+                        ctx,
+                        span,
+                        "NameError",
+                        &format!("unknown operation '{ns}.{op}' — not a recognized {ns} operation"),
+                    );
+                }
+                if ns == "observe" && op == "record" {
+                    interp.journal.record_observe_boundary();
+                } else {
+                    interp
+                        .journal
+                        .record("effect", &[("op", format!("{ns}.{op}"))]);
+                }
+                Ok(Value::None)
             }
-            if ns == "observe" && op == "record" {
-                interp.journal.record_observe_boundary();
-            } else {
+            _ => {
+                // A call to an unrecognized operation on a known *library* namespace
+                // (json/csv/http/sql/monitors) is a typo — its real ops are matched
+                // above, so reaching here means the op does not exist. Error like any
+                // unknown builtin rather than silently returning None (§3.6). Dynamic
+                // namespaces (log/path/tools/…) have their own catch-alls and never
+                // reach here; a genuinely-unknown namespace keeps the effect default.
+                if NAMESPACES.contains(&ns) || is_stdlib_module(ns) {
+                    return interp.err_at(
+                        ctx,
+                        span,
+                        "NameError",
+                        &format!("unknown operation '{ns}.{op}' — not a recognized {ns} operation"),
+                    );
+                }
                 interp
                     .journal
                     .record("effect", &[("op", format!("{ns}.{op}"))]);
+                Ok(Value::None)
             }
-            Ok(Value::None)
         }
-        _ => {
-            // A call to an unrecognized operation on a known *library* namespace
-            // (json/csv/http/sql/monitors) is a typo — its real ops are matched
-            // above, so reaching here means the op does not exist. Error like any
-            // unknown builtin rather than silently returning None (§3.6). Dynamic
-            // namespaces (log/path/tools/…) have their own catch-alls and never
-            // reach here; a genuinely-unknown namespace keeps the effect default.
-            if NAMESPACES.contains(&ns) || is_stdlib_module(ns) {
-                return interp.err_at(
-                    ctx,
-                    span,
-                    "NameError",
-                    &format!("unknown operation '{ns}.{op}' — not a recognized {ns} operation"),
-                );
-            }
-            interp
-                .journal
-                .record("effect", &[("op", format!("{ns}.{op}"))]);
-            Ok(Value::None)
-        }
-    }
+    })();
+    let failure = match &result {
+        Err(Flow::Error(error)) => Some(format!("{}: {}", error.kind(), error.message())),
+        Err(_) => Some("non-local control flow escaped an effect operation".to_string()),
+        Ok(_) => None,
+    };
+    interp.finish_operation_observation(observation, failure.as_deref())?;
+    result
 }
 
 // --- helpers ---------------------------------------------------------------
@@ -2779,6 +3089,7 @@ fn namespaced_effect(ns: &str, op: &str) -> Option<&'static str> {
             _ => Some("model.invoke"),
         },
         "observe" => Some("observe.record"),
+        "simulation" => Some("observe.record"),
         "event" => Some("event.emit"),
         "config" => Some("config.read"),
         "package" => Some("package.install"),
@@ -2852,6 +3163,7 @@ fn effect_op_known(ns: &str, op: &str) -> bool {
             "event",
             "flush",
         ],
+        "simulation" => &["transition", "replay", "branch", "shrink"],
         "memory" => &[
             "query", "retain", "get", "set", "put", "delete", "remove", "search", "recall",
             "store", "list", "forget", "clear", "keys", "has",
@@ -3798,6 +4110,707 @@ fn tensor_bool_reduction(
             interp.err_at(ctx, span, "OverflowError", &message)
         }
     }
+}
+
+fn sparse_builtin(
+    interp: &mut Interp,
+    ctx: &Ctx,
+    name: &str,
+    args: &[Value],
+    kwargs: &[(String, Value)],
+    span: Span,
+) -> ExecResult<Value> {
+    if !kwargs.is_empty() {
+        return interp.err_at(
+            ctx,
+            span,
+            "TypeError",
+            &format!("{name} does not accept keyword arguments"),
+        );
+    }
+    let expected = match name {
+        "sparse" => (5, 5),
+        "sparse_matmul" | "sparse_solve" | "sparse_lstsq" => (2, 2),
+        "sparse_transpose" | "sparse_lu" => (1, 1),
+        "sparse_eigs" => (1, 3),
+        _ => unreachable!("sparse dispatcher only receives sparse builtins"),
+    };
+    if args.len() < expected.0 || args.len() > expected.1 {
+        return interp.err_at(
+            ctx,
+            span,
+            "TypeError",
+            &format!(
+                "{name} expects {}..={} positional arguments, got {}",
+                expected.0,
+                expected.1,
+                args.len()
+            ),
+        );
+    }
+    let math_args = args
+        .iter()
+        .map(crate::math_bridge::to_math)
+        .collect::<Option<Vec<_>>>()
+        .ok_or_else(|| {
+            Flow::Error(RtError::new(
+                "DTypeError",
+                format!("{name} received a value outside the sparse numeric domain"),
+            ))
+        })?;
+    let result = match name {
+        "sparse" => sema_math::sparse_construct(&math_args),
+        "sparse_matmul" => sema_math::sparse_matmul(&math_args[0], &math_args[1]),
+        "sparse_solve" => sema_math::sparse_solve(&math_args[0], &math_args[1]),
+        "sparse_transpose" => sema_math::sparse_transpose(&math_args[0]),
+        "sparse_lu" => sema_math::sparse_lu(&math_args[0]),
+        "sparse_lstsq" => sema_math::sparse_lstsq(&math_args[0], &math_args[1]),
+        "sparse_eigs" => {
+            let iterations = match args.get(1) {
+                Some(value) => value
+                    .as_i64_exact()
+                    .and_then(|value| usize::try_from(value).ok())
+                    .ok_or_else(|| {
+                        Flow::Error(RtError::new(
+                            "TypeError",
+                            "sparse_eigs iterations must be an exact nonnegative integer",
+                        ))
+                    })?,
+                None => 1_000,
+            };
+            let tolerance = match args.get(2) {
+                Some(value) => value.as_f64().ok_or_else(|| {
+                    Flow::Error(RtError::new(
+                        "TypeError",
+                        "sparse_eigs tolerance must be a finite float",
+                    ))
+                })?,
+                None => 1e-10,
+            };
+            sema_math::sparse_eigs(&math_args[0], iterations, tolerance)
+        }
+        _ => unreachable!("sparse dispatcher only receives sparse builtins"),
+    };
+    crate::math_bridge::from_math_result(result)
+}
+
+fn tensor_transform_builtin(
+    interp: &mut Interp,
+    ctx: &Ctx,
+    name: &str,
+    args: &[Value],
+    kwargs: &[(String, Value)],
+    span: Span,
+) -> ExecResult<Value> {
+    match name {
+        "full" => {
+            if args.len() != 2 || !kwargs.is_empty() {
+                return interp.err_at(ctx, span, "TypeError", "full expects shape and value");
+            }
+            let (shape, elements) = parse_tensor_shape(interp, ctx, &args[0], span)?;
+            match &args[1] {
+                Value::Bool(value) => Ok(crate::tensor::bool_tensor(
+                    shape,
+                    vec![u8::from(*value); elements],
+                )),
+                Value::Domain(value)
+                    if matches!(&**value, crate::domains::DomainVal::Complex(_)) =>
+                {
+                    let crate::domains::DomainVal::Complex(value) = &**value else {
+                        unreachable!("complex guard")
+                    };
+                    Ok(crate::tensor::complex_tensor(shape, vec![*value; elements]))
+                }
+                value => {
+                    let Some(value) = value.as_f64().filter(|value| value.is_finite()) else {
+                        return interp.err_at(
+                            ctx,
+                            span,
+                            "TypeError",
+                            "full value must be a finite number, bool, or complex",
+                        );
+                    };
+                    Ok(crate::tensor::tensor(shape, vec![value; elements]))
+                }
+            }
+        }
+        "reshape" => {
+            if args.len() != 2 || !kwargs.is_empty() {
+                return interp.err_at(ctx, span, "TypeError", "reshape expects Tensor and shape");
+            }
+            let tensor = require_tensor(interp, ctx, &args[0], "reshape", span)?;
+            let (shape, _) = parse_tensor_shape(interp, ctx, &args[1], span)?;
+            tensor_transform_result(
+                interp,
+                ctx,
+                span,
+                crate::tensor_transform::reshape(&tensor, shape),
+            )
+        }
+        "squeeze" => {
+            if args.is_empty() || args.len() > 2 {
+                return interp.err_at(
+                    ctx,
+                    span,
+                    "TypeError",
+                    "squeeze expects Tensor and optional axis",
+                );
+            }
+            let tensor = require_tensor(interp, ctx, &args[0], "squeeze", span)?;
+            let axis = tensor_axis(interp, ctx, args.get(1), kwargs, None, "squeeze", span)?;
+            tensor_transform_result(
+                interp,
+                ctx,
+                span,
+                crate::tensor_transform::squeeze(&tensor, axis),
+            )
+        }
+        "unsqueeze" => {
+            if args.len() != 2 || !kwargs.is_empty() {
+                return interp.err_at(ctx, span, "TypeError", "unsqueeze expects Tensor and axis");
+            }
+            let tensor = require_tensor(interp, ctx, &args[0], "unsqueeze", span)?;
+            let axis = exact_i64(interp, ctx, &args[1], "unsqueeze axis", span)?;
+            tensor_transform_result(
+                interp,
+                ctx,
+                span,
+                crate::tensor_transform::unsqueeze(&tensor, axis),
+            )
+        }
+        "transpose_axes" => {
+            if args.is_empty() || args.len() > 2 || !kwargs.is_empty() {
+                return interp.err_at(
+                    ctx,
+                    span,
+                    "TypeError",
+                    "transpose_axes expects Tensor and optional axis permutation",
+                );
+            }
+            let tensor = require_tensor(interp, ctx, &args[0], "transpose_axes", span)?;
+            let axes = args
+                .get(1)
+                .map(|value| exact_i64_values(interp, ctx, value, "transpose axes", span))
+                .transpose()?;
+            tensor_transform_result(
+                interp,
+                ctx,
+                span,
+                crate::tensor_transform::transpose(&tensor, axes.as_deref()),
+            )
+        }
+        "broadcast_to" => {
+            if args.len() != 2 || !kwargs.is_empty() {
+                return interp.err_at(
+                    ctx,
+                    span,
+                    "TypeError",
+                    "broadcast_to expects Tensor and shape",
+                );
+            }
+            let tensor = require_tensor(interp, ctx, &args[0], "broadcast_to", span)?;
+            let (shape, _) = parse_tensor_shape(interp, ctx, &args[1], span)?;
+            tensor_transform_result(
+                interp,
+                ctx,
+                span,
+                crate::tensor_transform::broadcast_to(&tensor, shape),
+            )
+        }
+        "broadcast_arrays" => {
+            if args.is_empty() || !kwargs.is_empty() {
+                return interp.err_at(
+                    ctx,
+                    span,
+                    "TypeError",
+                    "broadcast_arrays expects tensors or one tensor list",
+                );
+            }
+            let tensors = if args.len() == 1 && matches!(&args[0], Value::List(_) | Value::Tuple(_))
+            {
+                tensor_values(interp, ctx, &args[0], "broadcast_arrays", span)?
+            } else {
+                args.iter()
+                    .map(|value| require_tensor(interp, ctx, value, "broadcast_arrays", span))
+                    .collect::<ExecResult<Vec<_>>>()?
+            };
+            let mut shape = Vec::new();
+            for tensor in &tensors {
+                shape = match crate::tensor::broadcast_shapes(&shape, &tensor.shape) {
+                    Ok(shape) => shape,
+                    Err(message) => return interp.err_at(ctx, span, "ShapeError", &message),
+                };
+            }
+            let mut result = Vec::with_capacity(tensors.len());
+            for tensor in tensors {
+                result.push(tensor_transform_value(
+                    interp,
+                    ctx,
+                    span,
+                    crate::tensor_transform::broadcast_to(&tensor, shape.clone()),
+                )?);
+            }
+            Ok(Value::list(result))
+        }
+        "concatenate" | "concat" | "stack" | "batch" => {
+            if args.is_empty() || args.len() > 2 {
+                return interp.err_at(
+                    ctx,
+                    span,
+                    "TypeError",
+                    &format!("{name} expects a tensor list and optional axis"),
+                );
+            }
+            let tensors = tensor_values(interp, ctx, &args[0], name, span)?;
+            let axis = tensor_axis(interp, ctx, args.get(1), kwargs, Some(0), name, span)?
+                .expect("default axis is present");
+            let result = if matches!(name, "stack" | "batch") {
+                crate::tensor_transform::stack(&tensors, axis)
+            } else {
+                crate::tensor_transform::concatenate(&tensors, axis)
+            };
+            tensor_transform_result(interp, ctx, span, result)
+        }
+        "split" => {
+            if args.len() < 2 || args.len() > 3 {
+                return interp.err_at(
+                    ctx,
+                    span,
+                    "TypeError",
+                    "split expects Tensor, section count, and optional axis",
+                );
+            }
+            let tensor = require_tensor(interp, ctx, &args[0], "split", span)?;
+            let sections = exact_usize(interp, ctx, &args[1], "split sections", span)?;
+            let axis = tensor_axis(interp, ctx, args.get(2), kwargs, Some(0), "split", span)?
+                .expect("default axis is present");
+            match crate::tensor_transform::split(&tensor, sections, axis) {
+                Ok(values) => Ok(Value::list(values)),
+                Err(error) => tensor_transform_error(interp, ctx, span, error),
+            }
+        }
+        "slice" => {
+            if args.len() < 3 || args.len() > 5 {
+                return interp.err_at(
+                    ctx,
+                    span,
+                    "TypeError",
+                    "slice expects Tensor, start, stop, optional step, and optional axis",
+                );
+            }
+            let tensor = require_tensor(interp, ctx, &args[0], "slice", span)?;
+            let start = exact_i64(interp, ctx, &args[1], "slice start", span)?;
+            let stop = exact_i64(interp, ctx, &args[2], "slice stop", span)?;
+            let mut step = args
+                .get(3)
+                .map(|value| exact_i64(interp, ctx, value, "slice step", span))
+                .transpose()?
+                .unwrap_or(1);
+            let mut axis = args
+                .get(4)
+                .map(|value| exact_i64(interp, ctx, value, "slice axis", span))
+                .transpose()?
+                .unwrap_or(0);
+            for (key, value) in kwargs {
+                match key.as_str() {
+                    "step" if args.len() < 4 => {
+                        step = exact_i64(interp, ctx, value, "slice step", span)?
+                    }
+                    "axis" if args.len() < 5 => {
+                        axis = exact_i64(interp, ctx, value, "slice axis", span)?
+                    }
+                    "step" | "axis" => {
+                        return interp.err_at(
+                            ctx,
+                            span,
+                            "TypeError",
+                            &format!("slice received duplicate {key}"),
+                        )
+                    }
+                    _ => {
+                        return interp.err_at(
+                            ctx,
+                            span,
+                            "TypeError",
+                            "slice accepts only step and axis keywords",
+                        )
+                    }
+                }
+            }
+            tensor_transform_result(
+                interp,
+                ctx,
+                span,
+                crate::tensor_transform::slice(&tensor, start, stop, step, axis),
+            )
+        }
+        "index" => {
+            if args.len() != 2 || !kwargs.is_empty() {
+                return interp.err_at(
+                    ctx,
+                    span,
+                    "TypeError",
+                    "index expects Tensor and integer index or index list",
+                );
+            }
+            let tensor = require_tensor(interp, ctx, &args[0], "index", span)?;
+            let indices = exact_i64_values(interp, ctx, &args[1], "tensor indices", span)?;
+            tensor_transform_result(
+                interp,
+                ctx,
+                span,
+                crate::tensor_transform::index(&tensor, &indices),
+            )
+        }
+        "gather" => {
+            if args.len() < 2 || args.len() > 3 {
+                return interp.err_at(
+                    ctx,
+                    span,
+                    "TypeError",
+                    "gather expects Tensor, indices, and optional axis",
+                );
+            }
+            let tensor = require_tensor(interp, ctx, &args[0], "gather", span)?;
+            let indices = exact_i64_values(interp, ctx, &args[1], "gather indices", span)?;
+            let axis = tensor_axis(interp, ctx, args.get(2), kwargs, Some(0), "gather", span)?
+                .expect("default axis is present");
+            tensor_transform_result(
+                interp,
+                ctx,
+                span,
+                crate::tensor_transform::gather(&tensor, &indices, axis),
+            )
+        }
+        "scatter" => {
+            if args.len() < 3 || args.len() > 4 {
+                return interp.err_at(
+                    ctx,
+                    span,
+                    "TypeError",
+                    "scatter expects Tensor, indices, updates, and optional axis",
+                );
+            }
+            let tensor = require_tensor(interp, ctx, &args[0], "scatter", span)?;
+            let indices = exact_i64_values(interp, ctx, &args[1], "scatter indices", span)?;
+            let updates = require_tensor(interp, ctx, &args[2], "scatter updates", span)?;
+            let axis = tensor_axis(interp, ctx, args.get(3), kwargs, Some(0), "scatter", span)?
+                .expect("default axis is present");
+            tensor_transform_result(
+                interp,
+                ctx,
+                span,
+                crate::tensor_transform::scatter(&tensor, &indices, &updates, axis),
+            )
+        }
+        "einsum" => {
+            if args.len() < 2 || !kwargs.is_empty() {
+                return interp.err_at(
+                    ctx,
+                    span,
+                    "TypeError",
+                    "einsum expects a specification and one or two tensors",
+                );
+            }
+            let Value::Str(specification) = &args[0] else {
+                return interp.err_at(
+                    ctx,
+                    span,
+                    "TypeError",
+                    "einsum specification must be a string",
+                );
+            };
+            let operands = args[1..]
+                .iter()
+                .map(|value| require_tensor(interp, ctx, value, "einsum", span))
+                .collect::<ExecResult<Vec<_>>>()?;
+            tensor_transform_result(
+                interp,
+                ctx,
+                span,
+                crate::tensor_transform::einsum(specification, &operands),
+            )
+        }
+        "tensordot" => {
+            if args.len() < 2 || args.len() > 3 {
+                return interp.err_at(
+                    ctx,
+                    span,
+                    "TypeError",
+                    "tensordot expects two tensors and optional axes",
+                );
+            }
+            let left = require_tensor(interp, ctx, &args[0], "tensordot", span)?;
+            let right = require_tensor(interp, ctx, &args[1], "tensordot", span)?;
+            let mut axes = args
+                .get(2)
+                .map(|value| exact_usize(interp, ctx, value, "tensordot axes", span))
+                .transpose()?
+                .unwrap_or(2);
+            for (key, value) in kwargs {
+                if key != "axes" || args.len() == 3 {
+                    return interp.err_at(
+                        ctx,
+                        span,
+                        "TypeError",
+                        "tensordot accepts one axes value",
+                    );
+                }
+                axes = exact_usize(interp, ctx, value, "tensordot axes", span)?;
+            }
+            tensor_transform_result(
+                interp,
+                ctx,
+                span,
+                crate::tensor_transform::tensordot(&left, &right, axes),
+            )
+        }
+        "contiguous" => {
+            if args.len() != 1 || !kwargs.is_empty() {
+                return interp.err_at(
+                    ctx,
+                    span,
+                    "TypeError",
+                    "contiguous expects exactly one Tensor",
+                );
+            }
+            let tensor = require_tensor(interp, ctx, &args[0], "contiguous", span)?;
+            Ok(Value::Tensor(tensor))
+        }
+        "device" => {
+            if args.len() != 1 || !kwargs.is_empty() {
+                return interp.err_at(ctx, span, "TypeError", "device expects exactly one Tensor");
+            }
+            require_tensor(interp, ctx, &args[0], "device", span)?;
+            Ok(Value::str("cpu"))
+        }
+        "to_device" => {
+            if args.len() != 2 || !kwargs.is_empty() {
+                return interp.err_at(
+                    ctx,
+                    span,
+                    "TypeError",
+                    "to_device expects Tensor and device name",
+                );
+            }
+            let tensor = require_tensor(interp, ctx, &args[0], "to_device", span)?;
+            let Value::Str(device) = &args[1] else {
+                return interp.err_at(ctx, span, "TypeError", "to_device name must be a string");
+            };
+            if !matches!(device.as_str(), "cpu" | "auto") {
+                return interp.err_at(
+                    ctx,
+                    span,
+                    "UnsupportedError",
+                    "the deterministic native tensor backend supports only the CPU device",
+                );
+            }
+            Ok(Value::Tensor(tensor))
+        }
+        "to_dtype" => {
+            if args.len() != 2 || !kwargs.is_empty() {
+                return interp.err_at(
+                    ctx,
+                    span,
+                    "TypeError",
+                    "to_dtype expects Tensor and dtype name",
+                );
+            }
+            let tensor = require_tensor(interp, ctx, &args[0], "to_dtype", span)?;
+            let Value::Str(dtype) = &args[1] else {
+                return interp.err_at(ctx, span, "TypeError", "to_dtype name must be a string");
+            };
+            tensor_transform_result(
+                interp,
+                ctx,
+                span,
+                crate::tensor_transform::cast(&tensor, dtype),
+            )
+        }
+        _ => unreachable!("tensor transform builtin is registered"),
+    }
+}
+
+fn tensor_transform_result(
+    interp: &Interp,
+    ctx: &Ctx,
+    span: Span,
+    result: Result<Value, crate::tensor_transform::TensorTransformError>,
+) -> ExecResult<Value> {
+    match result {
+        Ok(value) => Ok(value),
+        Err(error) => tensor_transform_error(interp, ctx, span, error),
+    }
+}
+
+fn tensor_transform_value(
+    interp: &Interp,
+    ctx: &Ctx,
+    span: Span,
+    result: Result<Value, crate::tensor_transform::TensorTransformError>,
+) -> ExecResult<Value> {
+    tensor_transform_result(interp, ctx, span, result)
+}
+
+fn tensor_transform_error(
+    interp: &Interp,
+    ctx: &Ctx,
+    span: Span,
+    error: crate::tensor_transform::TensorTransformError,
+) -> ExecResult<Value> {
+    let (kind, message) = match error {
+        crate::tensor_transform::TensorTransformError::Shape(message) => ("ShapeError", message),
+        crate::tensor_transform::TensorTransformError::DType(message) => ("DTypeError", message),
+        crate::tensor_transform::TensorTransformError::Index(message) => ("IndexError", message),
+        crate::tensor_transform::TensorTransformError::Resource(message) => {
+            ("ResourceLimit", message)
+        }
+        crate::tensor_transform::TensorTransformError::Value(message) => ("ValueError", message),
+        crate::tensor_transform::TensorTransformError::Overflow(message) => {
+            ("OverflowError", message)
+        }
+    };
+    interp.err_at(ctx, span, kind, &message)
+}
+
+fn require_tensor(
+    interp: &Interp,
+    ctx: &Ctx,
+    value: &Value,
+    operation: &str,
+    span: Span,
+) -> ExecResult<Rc<TensorVal>> {
+    match value {
+        Value::Tensor(tensor) => Ok(tensor.clone()),
+        other => interp.err_at(
+            ctx,
+            span,
+            "TypeError",
+            &format!("{operation} expects a Tensor, got {}", other.type_name()),
+        ),
+    }
+}
+
+fn tensor_values(
+    interp: &Interp,
+    ctx: &Ctx,
+    value: &Value,
+    operation: &str,
+    span: Span,
+) -> ExecResult<Vec<Rc<TensorVal>>> {
+    let values = match value {
+        Value::List(values) => values.borrow().clone(),
+        Value::Tuple(values) => values.to_vec(),
+        other => {
+            return interp.err_at(
+                ctx,
+                span,
+                "TypeError",
+                &format!(
+                    "{operation} expects a list of tensors, got {}",
+                    other.type_name()
+                ),
+            )
+        }
+    };
+    values
+        .iter()
+        .map(|value| require_tensor(interp, ctx, value, operation, span))
+        .collect()
+}
+
+fn tensor_axis(
+    interp: &Interp,
+    ctx: &Ctx,
+    positional: Option<&Value>,
+    kwargs: &[(String, Value)],
+    default: Option<i64>,
+    operation: &str,
+    span: Span,
+) -> ExecResult<Option<i64>> {
+    let mut axis = positional
+        .map(|value| exact_i64(interp, ctx, value, &format!("{operation} axis"), span))
+        .transpose()?
+        .or(default);
+    for (key, value) in kwargs {
+        if key != "axis" || positional.is_some() {
+            return interp.err_at(
+                ctx,
+                span,
+                "TypeError",
+                &format!("{operation} accepts one axis value"),
+            );
+        }
+        axis = Some(exact_i64(
+            interp,
+            ctx,
+            value,
+            &format!("{operation} axis"),
+            span,
+        )?);
+    }
+    Ok(axis)
+}
+
+fn exact_i64(
+    interp: &Interp,
+    ctx: &Ctx,
+    value: &Value,
+    label: &str,
+    span: Span,
+) -> ExecResult<i64> {
+    value.as_i64_exact().map_or_else(
+        || {
+            interp.err_at(
+                ctx,
+                span,
+                "TypeError",
+                &format!("{label} must be an exact i64 integer"),
+            )
+        },
+        Ok,
+    )
+}
+
+fn exact_usize(
+    interp: &Interp,
+    ctx: &Ctx,
+    value: &Value,
+    label: &str,
+    span: Span,
+) -> ExecResult<usize> {
+    value
+        .as_u64_exact()
+        .and_then(|value| usize::try_from(value).ok())
+        .map_or_else(
+            || {
+                interp.err_at(
+                    ctx,
+                    span,
+                    "TypeError",
+                    &format!("{label} must be an exact nonnegative integer"),
+                )
+            },
+            Ok,
+        )
+}
+
+fn exact_i64_values(
+    interp: &Interp,
+    ctx: &Ctx,
+    value: &Value,
+    label: &str,
+    span: Span,
+) -> ExecResult<Vec<i64>> {
+    let values = match value {
+        Value::List(values) => values.borrow().clone(),
+        Value::Tuple(values) => values.to_vec(),
+        scalar => vec![scalar.clone()],
+    };
+    values
+        .iter()
+        .map(|value| exact_i64(interp, ctx, value, label, span))
+        .collect()
 }
 
 fn tensor_where(

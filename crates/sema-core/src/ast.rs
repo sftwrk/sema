@@ -494,6 +494,8 @@ pub enum TypeKind {
     Named { path: Vec<String>, args: Vec<Type> },
     /// `(T, U)` tuple type.
     Tuple(Vec<Type>),
+    /// `A | B` sum type. Nested sums are flattened by typed-IR lowering.
+    Union(Vec<Type>),
     /// `(T, U) -> R !{row}` function type.
     Fn {
         params: Vec<Type>,
@@ -502,6 +504,66 @@ pub enum TypeKind {
     },
     /// `None` in `Option`-position annotations etc.
     None,
+}
+
+impl Type {
+    /// Stable source spelling used by schema-bound runtime artifacts.
+    pub fn canonical(&self) -> String {
+        match &self.kind {
+            TypeKind::Named { path, args } => {
+                let name = path.join(".");
+                if args.is_empty() {
+                    name
+                } else {
+                    format!(
+                        "{name}[{}]",
+                        args.iter()
+                            .map(Type::canonical)
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    )
+                }
+            }
+            TypeKind::Tuple(items) => format!(
+                "({})",
+                items
+                    .iter()
+                    .map(Type::canonical)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+            TypeKind::Union(items) => items
+                .iter()
+                .map(Type::canonical)
+                .collect::<Vec<_>>()
+                .join(" | "),
+            TypeKind::Fn {
+                params,
+                ret,
+                effects,
+            } => {
+                let params = params
+                    .iter()
+                    .map(Type::canonical)
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let mut rendered = format!("({params}) -> {}", ret.canonical());
+                if let Some(effects) = effects {
+                    rendered.push_str(" !{");
+                    rendered.push_str(
+                        &effects
+                            .iter()
+                            .map(|effect| effect.path.join("."))
+                            .collect::<Vec<_>>()
+                            .join(", "),
+                    );
+                    rendered.push('}');
+                }
+                rendered
+            }
+            TypeKind::None => "None".to_string(),
+        }
+    }
 }
 
 #[derive(Debug, Clone)]

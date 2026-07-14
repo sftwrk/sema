@@ -370,6 +370,61 @@ and do nothing. `sema check` **warns** on any directive in a `def`/`simulate`
 body that no runtime handler recognizes, so these silent no-ops surface at check
 time without closing the open design.
 
+**Custom capabilities — the row vocabulary is open.** The catalog above is the
+built-in vocabulary, not a closed set: a row may declare namespaces the runtime
+has never heard of — `!{mysql.query}` parses, is containment-checked, and is
+journaled like any built-in path. A custom effect is a **marker**: there is no
+namespace object behind it (`mysql.query(...)` in a body is a `NameError` at the
+call site), so the way to mint one is the **wrapper-module pattern** — a
+connector module whose public defs carry the custom effect *plus* the real
+underlying effects they exercise. Callers then transitively need BOTH labels:
+`sema check` rejects an uncontained caller (`call to payments_read requires
+undeclared effect(s) payments.read`), the runtime denies a call whose active row
+lacks the label, and a policy can deny either the domain label or the underlying
+capability by path, with scoped instances load-verified like any other rule
+(§5.8).
+
+```sema
+# payments.sema — the connector module is the only place the label is minted.
+def payments_read(account: str) -> list[dict] !{payments.read, db.read}:
+    return db.query("SELECT amount, account FROM payments WHERE account = ?", [account])
+
+# main.sema
+from payments import payments_read
+
+policy NoPaymentReads:
+    forbid cap:
+        payments.read
+    justification "auditors may not touch payment rows in this scope"
+
+def audit_exposure(account: str) -> int !{payments.read, db.read}:
+    return len(payments_read(account))
+
+def main() -> None !{payments.read, db.read, db.write, observe.record, ui.render}:
+    db.exec("CREATE TABLE IF NOT EXISTS payments (account TEXT, amount REAL)")
+    db.insert("payments", {"account": "acct-1", "amount": 12.5})
+    log.info("payments visible", rows=audit_exposure("acct-1"))
+    with policy(NoPaymentReads):
+        expect n = audit_exposure("acct-1"):
+            log.info("policy failed to bite", rows=n)
+        except Denied as d:
+            # "policy NoPaymentReads denies effect payments.read in
+            #  audit_exposure(): forbidden capability"
+            log.info("denied as designed", why=d.message)
+```
+
+Two honest boundaries. First, **effect vocabulary is authority labeling, not
+OS-level confinement**: `payments.read` gates payment rows only because the
+wrapper module is the sole minting site — a function holding plain `fs.write`
+cannot be prevented from touching database *files* by effect kind alone. Keep
+the underlying capability behind scoped instances (`fs.read("data/**")`, the
+`db.*` surface behind the wrapper) and let governance postures and the OS
+sandbox (GOVERNANCE.md) carry the confinement that labels cannot. Second,
+**typos vs. vocabulary**: `sema check` lints near-misses of the *built-in*
+namespaces in a row (`!{fss.read}` → "did you mean `fs`?"), while genuinely
+distinct custom names are intentional and stay clean — `mysql.query` is
+vocabulary, `fss.read` is a typo.
+
 **These operations are real, not mocked.** `path.*` is real path algebra
 (`join`/`basename`/`dirname`/`extension`/`stem`/`normalize`/…); `fs.*` reads,
 writes, appends, lists, copies, and removes real files under the project root;

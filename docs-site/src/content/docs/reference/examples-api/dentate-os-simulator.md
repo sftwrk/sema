@@ -22,11 +22,30 @@ sema assure examples/dentate-os-simulator --grade silver
 ```sema
 """Bounded deterministic port of Dentate's pinned M6 OS-simulator materializer."""
 
+from std.world_model import State, Action, Transition, Trajectory, action, advance, bounds, fork, project_replay, project_shrink, project_trajectory, project_world, replay, reward, shrink, start, state, terminal, transition, world_tree
+
 assure silver
 
 BASE_EPOCH = 1767225600
 PROMPT = "root@sandbox:~# "
 PINNED_SHA = "2084188481" + "321255ba41" + "7ddb1852a9" + "61f5342760"
+
+struct DentateVisible:
+    steps: list[any]
+    turns: list[any]
+    index: int
+    invariant index >= 0
+    invariant len(steps) == index
+    invariant len(turns) == 2 + 2 * index
+
+struct DentateHidden:
+    diff: dict[str, any]
+    target_steps: int
+    mode: str
+    scenario: str
+    invariant target_steps > 0
+    invariant mode == "solve" or mode == "recovery" or mode == "negative"
+    invariant len(scenario) > 0
 
 def system_prompt() -> str !{}:
     return "You are an autonomous command-line agent working on a Ubuntu 22.04 LTS machine through its bash shell. The user gives you a task in natural language; accomplish it by reasoning about their intent and interacting with the system one command at a time.\n" + "Work in a think → act → observe loop: in <think></think> reason about what the user actually wants, what you still need to find out, and why your next command helps — refining your understanding as you gather information; then issue exactly ONE shell command as your action; read the output; and repeat. When the task is done, give the final answer in <out></out>. Prefer inspecting before modifying, and avoid destructive or irreversible actions without good reason."
@@ -282,6 +301,76 @@ def make_step(item: dict[str, any], index: int, diff: dict[str, any]) -> dict[st
         "diff": diff, "files": item["files"], "ts": BASE_EPOCH + index,
     }
 
+def copy_items(values: list[any]) -> list[any] !{}:
+    mut result = []
+    for value in values:
+        result.append(value)
+    return result
+
+def dentate_bounds(target_steps: int) -> any !{}:
+    return bounds(target_steps, 8, 64, 32)
+
+def dentate_invariant(item: State) -> bool !{}:
+    visible = item.visible
+    hidden = item.hidden.value
+    return visible.index == item.tick and len(visible.steps) == item.tick and len(visible.turns) == 2 + 2 * item.tick and item.tick <= hidden.target_steps
+
+def initial_episode(data: dict[str, any], scenario: str, seed: int, mode: str, target_steps: int) -> State !{}:
+    visible = DentateVisible(
+        steps=[],
+        turns=[{"role": "system", "content": system_prompt()}, {"role": "user", "content": data["question"]}],
+        index=0,
+    )
+    hidden = DentateHidden(diff=empty_diff(), target_steps=target_steps, mode=mode, scenario=scenario)
+    return state(
+        visible,
+        hidden,
+        "dentate-private-" + scenario + "-" + str(seed) + "-" + mode,
+        "dentate-clock-" + str(BASE_EPOCH),
+        "dentate-seed-" + str(seed),
+    )
+
+def episode_action(item: dict[str, any]) -> Action !{}:
+    return action("shell.command", item)
+
+def episode_step(before: State, selected: Action) -> Transition !{}:
+    require selected.kind == "shell.command"
+    item = selected.payload
+    private = before.hidden.value
+    mut diff = private.diff
+    if item["mutation"] != "":
+        diff = changed_diff(item["mutation"], item["path"])
+    index = before.tick + 1
+    steps = copy_items(before.visible.steps)
+    turns = copy_items(before.visible.turns)
+    steps.append(make_step(item, index, diff))
+    turns.append({"role": "assistant", "think": item["think"], "tool_call": tool_call(item["command"])})
+    turns.append({"role": "tool", "content": item["stdout"] + item["stderr"]})
+    done = index == private.target_steps
+    solved = private.mode != "negative"
+    score = 1.0 if done and solved else 0.0
+    visible = DentateVisible(steps=steps, turns=turns, index=index)
+    hidden = DentateHidden(diff=diff, target_steps=private.target_steps, mode=private.mode, scenario=private.scenario)
+    observed = {"stdout": item["stdout"], "stderr": item["stderr"], "exit": item["exit"], "frames": item["frames"]}
+    return transition(
+        before,
+        selected,
+        visible,
+        hidden,
+        observed,
+        reward(score, "episode complete" if done else "step"),
+        terminal(done, "episode complete" if done else ""),
+        true,
+    )
+
+def execute_plan(data: dict[str, any], scenario: str, seed: int, mode: str, plan: list[any]) -> Trajectory !{}:
+    trace = start(initial_episode(data, scenario, seed, mode, len(plan)), dentate_bounds(len(plan)), dentate_invariant)
+    for item in plan:
+        trace = advance(trace, episode_action(item), episode_step, dentate_invariant)
+    ensure len(trace.transitions) == len(plan)
+    ensure trace.transitions[len(trace.transitions) - 1].terminal.done
+    return trace
+
 def selected_plan(base: list[any], mode: str, files: int) -> list[any] !{}:
     mut result = []
     if mode == "recovery":
@@ -303,17 +392,9 @@ def materialize(kind: str, seed: int, mode: str) -> dict[str, any] !{}:
     require mode == "solve" or mode == "recovery" or mode == "negative"
     data = fixture(kind, seed)
     plan = selected_plan(data["plan"], mode, data["base_files"])
-    mut steps = []
-    mut turns = [{"role": "system", "content": system_prompt()}, {"role": "user", "content": data["question"]}]
-    mut cumulative = empty_diff()
-    mut index = 0
-    for item in plan:
-        index = index + 1
-        if item["mutation"] != "":
-            cumulative = changed_diff(item["mutation"], item["path"])
-        steps.append(make_step(item, index, cumulative))
-        turns.append({"role": "assistant", "think": item["think"], "tool_call": tool_call(item["command"])})
-        turns.append({"role": "tool", "content": item["stdout"] + item["stderr"]})
+    trace = execute_plan(data, kind, seed, mode, plan)
+    steps = copy_items(trace.state.visible.steps)
+    turns = copy_items(trace.state.visible.turns)
     solved = mode != "negative"
     answer = "done" if solved else "failed"
     final_think = "The task is complete." if solved else "The task could not be completed."
@@ -384,6 +465,18 @@ test "pinned corpus matrix and digest anchors remain exact":
     ensure negative["reward"] == 0.0
     ensure not negative["solved"]
 
+test "shared contract preserves hidden state identities and exact replay":
+    data = fixture("office", 0)
+    plan = selected_plan(data["plan"], "solve", data["base_files"])
+    trace = execute_plan(data, "office", 0, "solve", plan)
+    exact = replay(trace, episode_step, dentate_invariant)
+    ensure json.dumps(exact.state.visible) == json.dumps(trace.state.visible)
+    ensure exact.state.clock_id == "dentate-clock-" + str(BASE_EPOCH)
+    ensure exact.state.rng_id == "dentate-seed-0"
+    ensure exact.transitions[len(exact.transitions) - 1].reward.value == 1.0
+    for item in exact.transitions:
+        ensure exact.state.hidden.identity not in json.dumps(item.observation.value)
+
 test "risk and logical-clock probes remain deterministic":
     ensure classify("rm -rf /")["risk"] == "high"
     ensure classify("ssh host")["risk"] == "medium"
@@ -391,7 +484,47 @@ test "risk and logical-clock probes remain deterministic":
     ensure clock_probe()["steps"][0]["ts"] == BASE_EPOCH + 1
     ensure clock_probe()["initial_vfs_digest"] == clock_probe()["final_vfs_digest"]
 
-def main() -> str !{}:
+def has_failed_command(trace: Trajectory) -> bool !{}:
+    for item in trace.transitions:
+        if item.observation.value["exit"] != 0:
+            return true
+    return false
+
+
+circuit project_episode(trace: Trajectory, exact: Trajectory, branches: any, reduced: any) -> None !{observe.record}:
+    budget agents=1, spawn_depth=0, model_calls=1, tokens=1
+    project_trajectory(trace)
+    project_replay(trace, exact)
+    project_world(branches)
+    project_shrink(reduced)
+
+
+def inspect_contract() -> None !{observe.record}:
+    data = fixture("office", 0)
+    plan = selected_plan(data["plan"], "solve", data["base_files"])
+    trace = execute_plan(data, "office", 0, "solve", plan)
+    exact = replay(trace, episode_step, dentate_invariant)
+    branches = fork(
+        world_tree(trace),
+        "root",
+        "recovery-probe",
+        1,
+        [episode_action(recovery_step(data["base_files"])), episode_action(plan[2]), episode_action(plan[3])],
+        episode_step,
+        dentate_invariant,
+    )
+    ensure len(branches.branches) == 1
+    counter_plan = [plan[0], recovery_step(data["base_files"]), plan[1]]
+    counterexample = start(initial_episode(data, "office", 0, "solve", len(counter_plan)), dentate_bounds(len(counter_plan)), dentate_invariant)
+    for item in counter_plan:
+        counterexample = advance(counterexample, episode_action(item), episode_step, dentate_invariant)
+    reduced = shrink(counterexample, episode_step, dentate_invariant, has_failed_command)
+    ensure len(reduced.trajectory.transitions) == 1
+    project_episode(trace, exact, branches, reduced)
+
+
+def main() -> str !{observe.record}:
+    inspect_contract()
     return json.dumps(corpus())
 ```
 
@@ -400,6 +533,27 @@ def main() -> str !{}:
 # `main`
 
 Bounded deterministic port of Dentate's pinned M6 OS-simulator materializer.
+
+# `struct DentateVisible`
+
+**Fields**
+
+| field | type | descriptor |
+|---|---|---|
+| `steps` | `list[any]` |  |
+| `turns` | `list[any]` |  |
+| `index` | `int` |  |
+
+# `struct DentateHidden`
+
+**Fields**
+
+| field | type | descriptor |
+|---|---|---|
+| `diff` | `dict[str, any]` |  |
+| `target_steps` | `int` |  |
+| `mode` | `str` |  |
+| `scenario` | `str` |  |
 
 # `def system_prompt`
 
@@ -835,6 +989,127 @@ def make_step(item: dict[str, any], index: int, diff: dict[str, any]) -> dict[st
 
 **Effects** `!{}`
 
+# `def copy_items`
+
+```sema
+def copy_items(values: list[any]) -> list[any] !{}
+```
+
+**Parameters**
+
+| name | type |
+|---|---|
+| `values` | `list[any]` |
+
+**Returns** `list[any]`
+
+**Effects** `!{}`
+
+# `def dentate_bounds`
+
+```sema
+def dentate_bounds(target_steps: int) -> any !{}
+```
+
+**Parameters**
+
+| name | type |
+|---|---|
+| `target_steps` | `int` |
+
+**Returns** `any`
+
+**Effects** `!{}`
+
+# `def dentate_invariant`
+
+```sema
+def dentate_invariant(item: State) -> bool !{}
+```
+
+**Parameters**
+
+| name | type |
+|---|---|
+| `item` | `State` |
+
+**Returns** `bool`
+
+**Effects** `!{}`
+
+# `def initial_episode`
+
+```sema
+def initial_episode(data: dict[str, any], scenario: str, seed: int, mode: str, target_steps: int) -> State !{}
+```
+
+**Parameters**
+
+| name | type |
+|---|---|
+| `data` | `dict[str, any]` |
+| `scenario` | `str` |
+| `seed` | `int` |
+| `mode` | `str` |
+| `target_steps` | `int` |
+
+**Returns** `State`
+
+**Effects** `!{}`
+
+# `def episode_action`
+
+```sema
+def episode_action(item: dict[str, any]) -> Action !{}
+```
+
+**Parameters**
+
+| name | type |
+|---|---|
+| `item` | `dict[str, any]` |
+
+**Returns** `Action`
+
+**Effects** `!{}`
+
+# `def episode_step`
+
+```sema
+def episode_step(before: State, selected: Action) -> Transition !{}
+```
+
+**Parameters**
+
+| name | type |
+|---|---|
+| `before` | `State` |
+| `selected` | `Action` |
+
+**Returns** `Transition`
+
+**Effects** `!{}`
+
+# `def execute_plan`
+
+```sema
+def execute_plan(data: dict[str, any], scenario: str, seed: int, mode: str, plan: list[any]) -> Trajectory !{}
+```
+
+**Parameters**
+
+| name | type |
+|---|---|
+| `data` | `dict[str, any]` |
+| `scenario` | `str` |
+| `seed` | `int` |
+| `mode` | `str` |
+| `plan` | `list[any]` |
+
+**Returns** `Trajectory`
+
+**Effects** `!{}`
+
 # `def selected_plan`
 
 ```sema
@@ -928,14 +1203,129 @@ def corpus() -> dict[str, any] !{}
 
 **Effects** `!{}`
 
+# `def has_failed_command`
+
+```sema
+def has_failed_command(trace: Trajectory) -> bool !{}
+```
+
+**Parameters**
+
+| name | type |
+|---|---|
+| `trace` | `Trajectory` |
+
+**Returns** `bool`
+
+**Effects** `!{}`
+
+# `circuit project_episode`
+
+```sema
+circuit project_episode(trace: Trajectory, exact: Trajectory, branches: any, reduced: any) -> None !{observe.record}
+```
+
+**Parameters**
+
+| name | type |
+|---|---|
+| `trace` | `Trajectory` |
+| `exact` | `Trajectory` |
+| `branches` | `any` |
+| `reduced` | `any` |
+
+**Returns** `None`
+
+**Effects** `!{observe.record}`
+
+# `def inspect_contract`
+
+```sema
+def inspect_contract() -> None !{observe.record}
+```
+
+**Returns** `None`
+
+**Effects** `!{observe.record}`
+
 # `def main`
 
 ```sema
-def main() -> str !{}
+def main() -> str !{observe.record}
 ```
 
 **Returns** `str`
 
-**Effects** `!{}`
+**Effects** `!{observe.record}`
+
+
+
+# python (native adapter)
+
+Governed persistent Python worker — bring it in with `import python`; calls require their declared process effects.
+
+# interop
+
+## `python.import(module) -> any`
+
+Import a Python module through the governed persistent worker and return an authenticated immutable object handle.
+
+- domain: one nonempty dotted ASCII module name, at most 512 UTF-8 bytes
+- shape: scalar
+- returns: `any`
+- effects: `ffi.call`
+- example: `python.import("builtins")`
+
+## `python.call(module, member, args) -> any`
+
+Call one Python module member with explicit positional arguments and forwarded unique keyword arguments.
+
+- domain: bounded dotted ASCII module, one ASCII member, explicit positional-argument list, and unique forwarded keywords
+- shape: scalar
+- returns: `any`
+- keywords: any unique names
+- effects: `ffi.call`
+- example: `python.call("builtins", "len", [[1, 2]])`
+
+## `python.method(object, member, args) -> any`
+
+Resolve and call one exact member on an authenticated Python object handle.
+
+- domain: authenticated Python handle, one ASCII member, explicit positional-argument list, and unique forwarded keywords
+- shape: scalar
+- returns: `any`
+- keywords: any unique names
+- effects: `ffi.call`
+- example: `python.method(python.import("builtins"), "dict", [])`
+
+## `python.attr(object, member) -> any`
+
+Resolve one exact member on an authenticated Python object handle.
+
+- domain: authenticated Python handle and one ASCII member at most 256 UTF-8 bytes
+- shape: scalar
+- returns: `any`
+- effects: `ffi.call`
+- example: `python.attr(python.import("builtins"), "len")`
+
+## `python.str(object) -> str`
+
+Return Python's bounded string representation of an authenticated handle.
+
+- domain: authenticated Python object handle
+- shape: scalar
+- returns: `str`
+- effects: `ffi.call`
+- example: `python.str(python.import("builtins"))`
+
+## `python.free(object) -> any`
+
+Release an authenticated Python object handle and propagate worker failures.
+
+- domain: authenticated Python object handle
+- shape: scalar
+- returns: `any`
+- effects: `ffi.call`
+- example: `python.free(python.import("builtins"))`
 
 

@@ -42,7 +42,7 @@ the environment, denies network and most writes, and revalidates the toolchain
 around both child invocations. The work directory contains no source file:
 Sema writes the exact bounded source bytes once to the child stdin pipe and
 Lean opens `/dev/fd/0`, removing the former same-UID pathname swap/restore
-race. The deterministic 32-field `sema.lean-certificate/v2` record binds that
+race. The deterministic 39-field `sema.lean-certificate/v3` record binds that
 transport and replay rejects every field corruption.
 
 The candidate proof fragment is `sema.lean-fragment/v3`: one or more named,

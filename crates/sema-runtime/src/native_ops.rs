@@ -1029,10 +1029,10 @@ impl Interp {
                 crate::prelude::authorize_configured_model(
                     self, ctx, span, "generate", "generate",
                 )?;
-                match self.agent_generate(&prompt, 512, || format!("// [deterministic] {prompt}")) {
-                    Ok(text) => Ok(Value::str(text)),
-                    Err(error) => self.model_err_at(ctx, span, &error),
-                }
+                self.agent_generate_observed(ctx, span, &prompt, 512, || {
+                    format!("// [deterministic] {prompt}")
+                })
+                .map(Value::str)
             }
             // LIVE hot-patch of the running program (§5.11 frontier): reparse
             // `source` and swap the named functions/methods in the running

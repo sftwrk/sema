@@ -12,6 +12,7 @@
 //!             itself to both humans and models.
 //!   --html    also render bounded self-contained HTML with inert inline CSS.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -99,6 +100,22 @@ pub fn cmd_doc(args: &[String]) -> ExitCode {
                     render_html(&title, &markdown),
                 );
             }
+        }
+    }
+    let manifest_name = "native-signatures.json";
+    match render_native_manifest() {
+        Ok(manifest) => {
+            if let Err(error) = std::fs::write(out.join(manifest_name), manifest) {
+                eprintln!("sema doc: cannot write {manifest_name}: {error}");
+                return ExitCode::FAILURE;
+            }
+            index.push_str(&format!(
+                "- [machine-readable signatures]({manifest_name})\n"
+            ));
+        }
+        Err(error) => {
+            eprintln!("sema doc: cannot encode native signatures: {error}");
+            return ExitCode::FAILURE;
         }
     }
     let _ = std::fs::write(out.join("index.md"), index);
@@ -374,6 +391,11 @@ fn render_type(t: &Type) -> String {
                 )
             }
         }
+        TypeKind::Union(items) => items
+            .iter()
+            .map(render_type)
+            .collect::<Vec<_>>()
+            .join(" | "),
         TypeKind::Tuple(ts) => format!(
             "({})",
             ts.iter().map(render_type).collect::<Vec<_>>().join(", ")
@@ -430,6 +452,12 @@ fn render_native_pages() -> Vec<(String, String, String)> {
             "Bounded console LaTeX math rendering via the pinned txm 0.1.4 layout engine — bring it in with `import latex`; both members are pure.",
         ),
         (
+            NativeModule::Python,
+            "native-python",
+            "python (native adapter)",
+            "Governed persistent Python worker — bring it in with `import python`; calls require their declared process effects.",
+        ),
+        (
             NativeModule::Builtin,
             "native-builtins",
             "native builtins",
@@ -451,6 +479,126 @@ fn render_native_pages() -> Vec<(String, String, String)> {
         )
     })
     .collect()
+}
+fn render_native_manifest() -> Result<String, String> {
+    use sema_runtime::native_registry::{self, Availability, KeywordPolicy, MemberKind};
+    let signatures = native_registry::all()
+        .iter()
+        .map(|signature| {
+            let (keyword_policy, keyword_names) = match signature.keywords {
+                KeywordPolicy::Rejected => ("rejected", Vec::new()),
+                KeywordPolicy::Only(names) => ("only", names.to_vec()),
+                KeywordPolicy::Any => ("any", Vec::new()),
+            };
+            let params = signature
+                .params
+                .iter()
+                .map(|(name, domain)| {
+                    sema_runtime::Value::dict(BTreeMap::from([
+                        ("name".into(), sema_runtime::Value::str(*name)),
+                        ("domain".into(), sema_runtime::Value::str(domain.label())),
+                    ]))
+                })
+                .collect();
+            sema_runtime::Value::dict(BTreeMap::from([
+                (
+                    "qualified_name".into(),
+                    sema_runtime::Value::str(signature.qualified_name()),
+                ),
+                (
+                    "module".into(),
+                    sema_runtime::Value::str(signature.module.label()),
+                ),
+                ("name".into(), sema_runtime::Value::str(signature.name)),
+                (
+                    "kind".into(),
+                    sema_runtime::Value::str(match signature.kind {
+                        MemberKind::Function => "function",
+                        MemberKind::Constant => "constant",
+                    }),
+                ),
+                (
+                    "availability".into(),
+                    sema_runtime::Value::str(match signature.availability {
+                        Availability::Runtime => "runtime",
+                        Availability::EquationOnly => "equation-only",
+                    }),
+                ),
+                ("family".into(), sema_runtime::Value::str(signature.family)),
+                (
+                    "arity_min".into(),
+                    sema_runtime::Value::Int(signature.arity.min as i64),
+                ),
+                (
+                    "arity_max".into(),
+                    signature
+                        .arity
+                        .max
+                        .map(|value| sema_runtime::Value::Int(value as i64))
+                        .unwrap_or(sema_runtime::Value::None),
+                ),
+                ("params".into(), sema_runtime::Value::list(params)),
+                (
+                    "keyword_policy".into(),
+                    sema_runtime::Value::str(keyword_policy),
+                ),
+                (
+                    "keyword_names".into(),
+                    sema_runtime::Value::list(
+                        keyword_names
+                            .into_iter()
+                            .map(sema_runtime::Value::str)
+                            .collect(),
+                    ),
+                ),
+                ("domain".into(), sema_runtime::Value::str(signature.domain)),
+                (
+                    "returns".into(),
+                    sema_runtime::Value::str(signature.returns.display()),
+                ),
+                (
+                    "shape".into(),
+                    sema_runtime::Value::str(signature.shape.label()),
+                ),
+                (
+                    "effects".into(),
+                    sema_runtime::Value::list(
+                        signature
+                            .effects
+                            .iter()
+                            .map(|effect| sema_runtime::Value::str(*effect))
+                            .collect(),
+                    ),
+                ),
+                (
+                    "signature".into(),
+                    sema_runtime::Value::str(signature.signature()),
+                ),
+                (
+                    "example".into(),
+                    sema_runtime::Value::str(signature.example),
+                ),
+                ("doc".into(), sema_runtime::Value::str(signature.doc)),
+            ]))
+        })
+        .collect();
+    let manifest = sema_runtime::Value::dict(BTreeMap::from([
+        (
+            "schema".into(),
+            sema_runtime::Value::str("sema.native-signatures/v1"),
+        ),
+        (
+            "row_count".into(),
+            sema_runtime::Value::Int(native_registry::all().len() as i64),
+        ),
+        ("signatures".into(), sema_runtime::Value::list(signatures)),
+    ]));
+    sema_runtime::encode_json(&manifest)
+        .map(|mut json| {
+            json.push('\n');
+            json
+        })
+        .map_err(|error| error.to_string())
 }
 
 fn render_native_page(
