@@ -3677,16 +3677,66 @@ equation solutions() -> list[str]:
 
 Verbs: `sym(name)` (make a symbol), `simplify`, `expand`, `diff` (symbolic
 differentiation with the product/chain/power rules and `sin`/`cos`/`exp`/`ln`/
-`sqrt`/`tan`), `factor` and `solve` (linear + quadratic), `subst`. Symbolic
-values propagate automatically — the moment an operand is symbolic, `+`, `-`,
-`*`, `/`, `^`, and unary `-` build a symbolic tree rather than a number;
-`simplify` canonicalizes (flatten, fold constants, combine like terms and
-powers) and renders in descending polynomial degree. A symbolic value crosses
-back to the runtime as its rendered string. **Honesty bound:** solving is exact
-for linear and quadratic polynomials and returns a typed error otherwise (no
-silent wrong-branch simplification — the §5.28 rejected-alternatives rule);
-higher-degree/transcendental solving, multivariate factoring, and symbolic
-integration are the remaining CAS surface (Q19).
+`sqrt`/`tan`), `factor` and `solve` (linear + quadratic), and `subst`. D131 adds
+one bounded exact multivariate-polynomial profile over `QQ`: `normalize(expr)`,
+`collect(expr, variable)`, `resultant(left, right, variable)`,
+`groebner(polynomials, ordered_variables)`,
+`normal_form(expr, basis, ordered_variables)`, and `assumptions(expr)`.
+`assumptions` reports normalized representable definedness obligations as
+`nonzero`, `nonnegative`, or `positive` symbolic predicates; it is not a
+general implication engine.
+
+D132 broadens the bounded exact calculus without changing the symbolic opt-in
+rule. `partial(expr, variable)` is the exact `diff` spelling used by the public
+equation registry. `integrate` handles polynomial/rational powers and affine
+`exp`/`sin`/`cos`/`sinh`/`cosh`/`ln`/`sqrt`/reciprocal forms, retaining every
+representable source-domain condition. Exact finite-point `limit` first uses
+the rational one-sided kernel, then validated direct substitution for
+continuous elementary expressions. `series` and `taylor` share an order-12
+kernel: rational recurrence when available, otherwise exact repeated
+differentiation. `symbolic.sum(expr, index, lower, upper)` and
+`symbolic.product(...)` perform inclusive exact substitution folds over at most
+1,024 integer points. Empty folds use the additive or multiplicative identity.
+All expansion, exact-scalar, derivative, and fold-work ceilings remain active.
+
+`rewrite(left, right)` is proof-producing rather than a string rewrite. It
+constructs a bounded integer-polynomial identity certificate and accepts it
+only after independent replay against the original claim, returning the same
+typed `ProofResult` domain as the formal equation surface. Producer failure,
+checker failure, non-polynomial input, and out-of-profile work can never become
+`Proved`.
+
+```sema
+equation bounded_calculus() -> any:
+    area = integrate("x"^-1, "x", 1, 2)             # ("ln(2)", [])
+    local = taylor(exp("x"), "x", 0, 4)
+    squares = symbolic.sum("k"^2, "k", 1, 4)        # 30
+    identity = rewrite(("x" + 1)^2, "x"^2 + 2*"x" + 1)
+    return (area, local, squares, identity)
+```
+
+```sema
+equation elimination() -> any:
+    r = resultant("x"^2 - "y", "x" - 1, "x")       # -> "(-1)*y + 1"
+    g = groebner(["x"^2 - "y", "x"*"y" - 1],
+                 ["x", "y"])                        # reduced lex basis
+    n = normal_form("x"^2, ["x"^2 - "y"], ["x", "y"]) # -> "y"
+    return (r, g, n, assumptions(1 / "x"))
+```
+
+Symbolic values propagate automatically — the moment an operand is symbolic,
+`+`, `-`, `*`, `/`, `^`, and unary `-` build a symbolic tree rather than a
+number. `simplify` canonicalizes general supported trees; the D131 polynomial
+verbs instead require exact polynomial input and fail typed on approximate or
+transcendental coefficients. The common ring bounds work before expression
+swell: at most 8 variables, degree 64, 4,096 retained terms, 16 Gröbner
+generators, 32 basis elements, 2,048 Buchberger pairs, 32,768 reduction steps,
+and dimension-12 Sylvester resultants. A symbolic value crosses back to the
+runtime as its rendered string. **Honesty bound:** solving remains exact only
+for linear and quadratic polynomials; alternate monomial orders, modular or
+subresultant algorithms, certificates, broad assumption implication,
+higher-degree/transcendental solving, multivariate factoring, and general
+symbolic integration remain open and fail typed rather than approximating.
 
 *Rejected alternatives:* CAS-by-default for all equations (expression swell —
 symbolic is opt-in via symbols, numeric stays the default, §5.28 D42);
@@ -3733,6 +3783,36 @@ dimension safety, the "linter yells at you" goal) is the natural next layer on
 the same shape metadata (Q20). Tensors bridge the equation engine both ways: a
 `Vector`/`Matrix` result from §5.28 returns as a `Tensor`, and a `Tensor` flows
 into an `equation`.
+
+**Equation transforms.** The pure equation registry exposes one bounded,
+deterministic CPU transform slice over nonempty finite rank-1 real/complex
+signals: `dft`/`DFT`, `fft`/`FFT`, `ifft`/`IFFT`, `autocorrelation`,
+`stft`/`STFT`, and `wavelet`; `hilbert_transform` accepts real signals only.
+`dft` and `fft` use the negative-exponent convention with no forward
+normalization; `ifft` uses the positive exponent and divides by the signal
+length. `fft`/`ifft` use iterative radix-2 butterflies for power-of-two lengths
+and the checked direct kernel otherwise, so the result contract does not depend
+on the chosen algorithm.
+
+`autocorrelation(x)` returns the full complex-conjugating sequence at increasing
+lags `-(n-1)..n-1`. `stft(x, window_size, hop_size)` uses a periodic Hann window,
+complete frames only, no padding, and returns shape
+`[1 + floor((n-window_size)/hop_size), window_size]`.
+`wavelet(x, levels)` is the orthonormal Haar transform: `n` must be a power of
+two and `1 <= levels <= log2(n)`. `hilbert_transform(x)` returns the analytic
+signal using the canonical doubled-positive/zeroed-negative FFT spectrum.
+
+`radon_transform(image, angles)` is the finite rank-2 real companion: each
+radian angle produces one odd-width diagonal-covering detector row using
+pixel-driven linear bin splitting, preserving total image mass per projection.
+Signals are capped at 16,384 points, direct Fourier/autocorrelation work at
+4,194,304 terms, aggregate STFT/wavelet/Radon work at 32,000,000 units, and
+Radon angles at 720. Allocation failure, work overflow, nonfinite values,
+unsupported dtype/rank, and invalid window/level/domain inputs fail typed.
+Outputs cross the equation boundary as indexable real or complex tensors.
+Axis selection, alternate normalization/window/padding modes, sparse/device/AD/
+symbolic/unit semantics, inverse wavelets, Laplace/Z transforms, and a qualified
+external Radon oracle remain outside this slice.
 
 **Standard-library bindings.** Rather than reimplement, Sema surfaces host
 libraries under namespaces, adapted to its syntax:
@@ -5446,6 +5526,11 @@ structurally valid `Summary` (constrained decoding — deterministic) with a gro
 
 | # | Decision | Rationale (evidence) | Rejected alternatives |
 |---|---|---|---|
+| D135 | Equation-only bounded scalar distributions add explicit-parameter `normal_sample`/`normal_moments`/`normal_fit`/`normal_log_likelihood` plus PMF/PDF, CDF, strict-interior PPF, explicit-seed sampling, analytic moments, maximum-likelihood fit, and compensated log-likelihood surfaces for Bernoulli, Uniform, Exponential, and Poisson. Sampling always requires a nonnegative 64-bit seed and uses a versioned local SplitMix64 stream; Normal uses Box-Muller and Poisson uses a preflighted bounded Knuth product loop. Sample counts and flat fit/likelihood inputs are capped at 1,000,000, Poisson rates at 64, all parameters and outputs must be finite, integer observations remain exact, and every invalid support/parameter/resource case fails typed. Returned vectors/lists re-enter ordinary indexing with tree/VM parity. A pinned NumPy 2.4.6/SciPy 1.17.1 comparator covers 64 deterministic parameter/sample cases and 3,008 non-sampling scalar outcomes; deterministic sampling has internal replay/invariant evidence, not a false cross-RNG equality claim. | A useful distribution substrate needs sampling and inference to share one explicit, replayable parameter contract rather than adding ambient entropy or opaque distribution objects before event/batch semantics exist. Registry metadata drives checker, reflected docs, and LSP signatures. The profile remains `partial`/non-shipping: distribution objects/defaults, tensor/batch/symbolic/AD and reparameterized sampling, broader families, inference uncertainty/tests/regression, cross-platform statistical qualification, benchmarks, and platform evidence remain open. | Ambient/process RNG; pretending SciPy RNG byte parity across different algorithms; unbounded rejection sampling; accepting endpoint quantiles that produce infinities; silently coercing fractional discrete observations; advertising broad distribution-object or statistical-inference parity. |
+| D134 | Ordinary-differential-equation integration has one generic equation operator, `ode(rhs, t0, y0, t1, rtol, atol, max_steps, params, method)`. The model callback and mathematical bounds come first; the replaceable method id is always the final argument. The initial supported method is `"rk45"` (bounded adaptive Dormand–Prince 5(4)); unsupported method ids fail typed. This is a clean public cutover from the method-specific ambient spelling `ode_rk45`, which remains only an internal Rust kernel name. No grammar keyword is added. | A stable mathematical capability should not reserve one global public name per numerical implementation. The registry drives checker, runtime, reflected docs, and LSP metadata; tree/VM tests cover method selection, parameters, evidence, and typed rejection. | One ambient operator per method; implicit method selection; a new `ode` keyword; exposing RK45 as the stable language abstraction. |
+| D133 | Equation-only finite transforms add `dft`/`DFT`, radix-2-or-bounded-direct `fft`/`FFT`, normalized `ifft`/`IFFT`, full conjugating `autocorrelation`, periodic-Hann complete-frame `stft`/`STFT`, orthonormal multilevel Haar `wavelet`, real-input analytic `hilbert_transform`, and finite rank-2 `radon_transform`. All routes preflight shape, finiteness, allocation, point/work/angle ceilings and return indexable real/complex tensors with tree/VM parity. The pinned NumPy 2.4.6/SciPy 1.17.1 comparator covers 128 deterministic cases and 32,123 scalar outcomes for every slice except Radon; Radon retains invariant and tree/VM evidence without claiming an external oracle. | A coherent signal/image transform substrate is more useful than isolated names, but alternate conventions and broad device/symbolic semantics would turn a bounded first implementation into an unqualified general claim. | String-only transform placeholders; silently padding STFT; quadratic FFT at unbounded sizes; attaching non-existent external-oracle evidence to Radon. |
+| D132 | Bounded exact equation calculus expands D104/D45 without importing an unbounded CAS. `partial` shares formal differentiation; `integrate` covers rational powers and affine `exp`/`sin`/`cos`/`sinh`/`cosh`/`ln`/`sqrt`/reciprocal forms with retained real-domain conditions; exact finite-point limits add validated continuous substitution; `series`/`taylor` use rational recurrence or repeated exact derivatives through order 12; `symbolic.sum`/`symbolic.product` fold at most 1,024 inclusive integer substitutions. `rewrite(lhs, rhs)` produces a bounded `ZZ` polynomial-identity certificate and returns `Proved` only after an independent checker replays the original claim. | This closes the smallest coherent integration/limit/series/finite-fold/certified-rewrite vertical while preserving typed failure, source-domain obligations, tree/VM parity, and explicit work ceilings. Runtime/VM acceptance, registry-driven checker/docs/LSP metadata, and the machine-readable scientific ledger bind the implemented spellings. | General CAS delegation; approximate fallback for exact operations; dropping conditions after substitution; trusting a rewrite producer without replay; unbounded symbolic iteration or expansion. |
+| D131 | Equation symbolic algebra exposes a bounded exact multivariate polynomial profile over `QQ`: `normalize`, `collect`, multivariate-coefficient `resultant`, reduced lexicographic `groebner`, and `normal_form`, plus `assumptions` for normalized representable definedness conditions. Polynomial inputs are explicit symbolic values; approximate or transcendental coefficients fail typed. The shared ring caps variables at 8, degree at 64, retained terms at 4,096, input generators at 16, basis size at 32, Buchberger pairs at 2,048, reduction at 32,768 steps, and Sylvester resultants at dimension 12. Resultants use a division-free subset determinant over the polynomial coefficient ring; Gröbner bases are monic and reduced under the caller's explicit variable order. | This closes the smallest coherent multivariate-CAS vertical without importing an unbounded external CAS into the trusted runtime. One implementation serves tree-walker and VM equation calls; registry metadata drives checker, reflected docs, and LSP; focused parity tests cover successful and typed-failure boundaries. The scientific ledger remains honestly partial because alternate monomial orders, modular algorithms, certificates, broad assumption implication, external SymPy replay, performance qualification, and platform evidence remain open. | String-only rewrites; silently delegating exact results to an optional Python process; unbounded Buchberger or determinant work; claiming general assumptions or CAS completeness. |
 | D129 | **Certified totality on the exact fragment** (§3.6): `ensure total` in a def's signature preamble claims "terminates and yields a value of the return type on every input satisfying the `require` clauses" — `require` clauses are domain refinements. No new keyword: contracts are the claim vocabulary, following `ensure semantics(...)` as the second interpreted clause. Verified by `sema check` AND at module registration (parity, fail-closed): an unprovable claim is a load error; a claim executing from an unverified path (REPL, live patch) is a typed `ContractViolation`; a hot-swap drops the module's verified status (a sibling's proof may depend on the patched body); a patch may not claim totality. The v1 fragment is exact arithmetic: exact-typed signatures (arbitrary-precision `int`, `bool`, `str`, exact collections, recursively-exact structs/enums; floats excluded — non-finite results raise), explicit `!{}` row, no `while`, bounded `loop until`, provably finite iterables, no recursion, callees restricted to claiming defs + exact-fragment `equation`s + a curated builtin whitelist. Partial primitives discharge against preamble `require` facts by normalized AST equality over never-assigned names (`//`/`%` nonzero, `**`/shifts nonnegative, sequence indexing bounds, dict membership); whitelisted mutators are fact-monotone (`append` grows `len`; typed-key dict insertion only adds keys). `/` stays rejected even on ints (exact-rational-then-`f64` rounding can raise). Body-position claims, `total`-named bindings in scope, and claims on `simulate`/`stream`/ported defs are loud errors. `sema doc` renders the **Total** badge only after re-running the verifier. Target spec: termination measures for recursion, exact `QQ` division under facts, float totality via interval analysis, Lean-certified escape hatches. | Koka's `total` ≠ `pure` distinction is the load-bearing tier for a mathematical language, and Sema's `!{}` is only the `pure` analogue (divergence and typed errors remain); certifying the decidable exact fragment — where arbitrary-precision integers make `+`/`-`/`*` genuinely total — turns "mathematical function" from prose into a checked, fail-closed claim with check/run parity, mirroring the policy-examples precedent (§5.8). Explicitly NOT claimed, stated in §3.6: `ResourceLimit`/memory exhaustion (operational faults, as in every proof assistant's extracted code), `ensure` postcondition soundness (runtime-checked), dynamic type errors (the type checker's dimension). | A `total def` keyword modifier (grows the modifier zoo, ripples through lexer/tree-sitter/TextMate/LSP, and duplicates the contract vocabulary); totality-by-construct for `equation` (false — CAS/iterative kernels carry typed non-convergence outcomes; equations verify transitively against the exact math fragment instead); textual guard matching (unsound under aliasing/mutation — normalized AST facts over never-assigned names only); silent totality inference (a refactor could lose the property without breaking anything; claims must be explicit and checked); redefining `!{}` as total (breaks every pure-but-looping def; the tiers are orthogonal). |
 | D130 | Sparse linear algebra is a first-class bounded runtime/equation domain. `sparse(...)` builds immutable canonical CSR; values cross and re-enter runtime/equation boundaries with inspectable shape/CSR fields and stable JSON. `sparse.matmul`/`sparse_matmul` preserve CSR for sparse operands; transpose, pivoted LU, solve, normal-equation least squares, and dominant-eigen power iteration remain sparse and carry explicit work, fill, finiteness, residual, iteration, and convergence gates. | A sparse value must remain sparse across composition; the former tagged-record exit and 128×128 densification ceiling prevented real sparse programs. Focused kernel/runtime/VM/registry tests cover pivoting, products, re-entry, serialization, least squares, and eigensolver evidence. | Implicit dense fallback; opaque records that cannot re-enter equations; unbounded fill; reporting an unconverged eigenpair as exact. |
 | D128 | Supervise/heal honesty slice (§5.11): `heal budget=N` is enforced — at most N acceptance-gauntlet attempts per supervise scope (previously hardcoded to one); `restart window=`, `heal window=`, and `heal scope=` stay recorded-only and `sema check` warns on each ("recorded in the journal but not enforced yet"); `lane`/`enter` are removed from the def-body directive whitelist (they were inert vocabulary — the generic unrecognized-directive warning now covers them; `lane` remains legitimate only inside `worker` profiles, §5.17) and `rollout` outside a `heal` block gets a targeted warning; acceptance gates are ordinary user predicates journaled per gate (`decision:heal.gate` `result:pass\|fail\|error`) and the previously documented gate builtins (`passes`/`replay`/`pre_patch_assure`/`new_obligations`/`failing_trace`/`monitors.conforming_after_burnin`) are re-labeled **target spec** — they never existed, so the old flagship example errored every gate and silently self-rejected; the escalation ladder is documented in its real order (restart → heal gauntlet → fallback, with the fallback value journaled and **discarded** — scope recovery, not a return value); rollout stages remain journal-recorded observations (`decision:heal.rollout`); DAP breakpoints on supervise config-clause lines (`restart`/`fallback`/`on_error`) and inside heal bodies now verify **false** with an honest reason — those lines can never fire because config clauses are split out before the attempt loop and heal gates evaluate outside the per-statement hook. | The shipped §5.11 example NameError'd all four gates, so every heal self-rejected while reading as if a proof gauntlet ran — fictional builtins laundering an unimplemented design as a working one; honesty demands enforced-vs-recorded be legible in the checker, the journal, and the debugger (BRIEF §3.8 "never silent"). | Implementing the gate builtins now (requires the frozen-oracle assure snapshot + a replay harness — ROADMAP Phase 2, D14 scope); keeping `lane`/`enter` silently whitelisted (inert no-ops in def bodies); enforcing `window=`/`scope=` prematurely (no wall-clock policy for deterministic runs yet); letting dead-clause breakpoints verify true (a debugger that lies). |

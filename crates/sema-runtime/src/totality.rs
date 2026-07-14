@@ -1735,7 +1735,8 @@ mod tests {
 
     #[test]
     fn exact_unions_verify_only_when_every_member_is_exact() {
-        let exact = "def identity(x: int | str) -> int | str !{}:\n    ensure total\n    return x\n";
+        let exact =
+            "def identity(x: int | str) -> int | str !{}:\n    ensure total\n    return x\n";
         assert!(
             totality_errors(exact).is_empty(),
             "{:?}",

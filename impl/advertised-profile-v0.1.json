@@ -3142,7 +3142,7 @@
     },
     {
       "id": "ode.solve_ivp#1",
-      "spelling": "ode_rk45",
+      "spelling": "ode",
       "status": "partial",
       "missing_evidence": [
         "runtime",

@@ -1,7 +1,8 @@
 //! Bounded dense complex (`Complex64`) linear algebra.
 //!
-//! Products, pivoted LU solve/inverse/determinant, phase-correct Householder
-//! QR, and principal matrix exp/sqrt/log kernels share exact shape, finite,
+//! Products, pivoted LU solve/inverse/determinant/factors, phase-correct
+//! Householder QR, Hermitian eigendecomposition, reduced SVD, Cholesky, and
+//! principal matrix exp/sqrt/log kernels share exact shape, finite,
 //! aggregate-work, residual, and convergence gates. Complex work is counted
 //! as four real multiply-adds. Iterative matrix functions fail typed when the
 //! bounded algorithm cannot establish convergence; they never return a partial
@@ -29,6 +30,34 @@ pub struct ComplexQrFactor {
     pub cols: usize,
     pub q: Vec<Complex64>,
     pub r: Vec<Complex64>,
+}
+
+#[derive(Clone, Debug)]
+pub struct ComplexLuDecomposition {
+    pub dimension: usize,
+    pub lower: Vec<Complex64>,
+    pub upper: Vec<Complex64>,
+    pub permutation: Vec<usize>,
+}
+
+#[derive(Clone, Debug)]
+pub struct ComplexHermitianEigen {
+    pub dimension: usize,
+    pub values: Vec<f64>,
+    /// Row-major matrix whose columns are normalized complex eigenvectors.
+    pub vectors: Vec<Complex64>,
+}
+
+#[derive(Clone, Debug)]
+pub struct ComplexSvdFactor {
+    pub rows: usize,
+    pub cols: usize,
+    pub rank: usize,
+    /// Reduced `rows x rank` left singular vectors.
+    pub u: Vec<Complex64>,
+    pub singular_values: Vec<f64>,
+    /// Reduced `rank x cols` conjugate-transposed right singular vectors.
+    pub vh: Vec<Complex64>,
 }
 
 fn resource(detail: impl Into<String>) -> LinalgError {
@@ -906,4 +935,531 @@ pub fn complex_matrix_logarithm(
         2.0_f64.powi(roots as i32 + 1),
         "complex matrix logarithm rescaling",
     )
+}
+
+/// Pivoted complex LU factors satisfying `P A = L U`.
+pub fn complex_lu_decomposition(
+    n: usize,
+    matrix: &[Complex64],
+) -> Result<ComplexLuDecomposition, LinalgError> {
+    let factor = complex_lu(n, matrix, 2)?;
+    let mut lower = vec![ZERO; n * n];
+    let mut upper = vec![ZERO; n * n];
+    let one = real(1.0, "complex LU identity")?;
+    for row in 0..n {
+        lower[row * n + row] = one;
+        for column in 0..n {
+            if row > column {
+                lower[row * n + column] = factor.data[row * n + column];
+            } else {
+                upper[row * n + column] = factor.data[row * n + column];
+            }
+        }
+    }
+    let mut permutation = (0..n).collect::<Vec<_>>();
+    for (row, pivot) in factor.swaps.iter().copied().enumerate() {
+        permutation.swap(row, pivot);
+    }
+    let reconstructed = complex_matmul(n, n, &lower, n, n, &upper)?;
+    let mut permuted = Vec::with_capacity(n * n);
+    for source_row in &permutation {
+        permuted.extend_from_slice(&matrix[*source_row * n..(*source_row + 1) * n]);
+    }
+    let residual = matrix_residual(
+        &reconstructed,
+        &permuted,
+        matrix_norm_inf(n, matrix, "complex LU residual scale")?,
+        "complex LU reconstruction",
+    )?;
+    if residual > RESIDUAL_TOLERANCE {
+        return Err(LinalgError::IllConditioned {
+            condition: f64::NAN,
+            residual,
+            detail: "complex LU reconstruction residual exceeds tolerance".into(),
+        });
+    }
+    Ok(ComplexLuDecomposition {
+        dimension: n,
+        lower,
+        upper,
+        permutation,
+    })
+}
+
+/// Lower-triangular complex Cholesky factor satisfying `A = L Lᴴ`.
+pub fn complex_cholesky(n: usize, matrix: &[Complex64]) -> Result<Vec<Complex64>, LinalgError> {
+    checked_operand(n, n, matrix, "complex Cholesky matrix")?;
+    checked_product(
+        &[n, n, n, 3, COMPLEX_FLOP_FACTOR],
+        MAX_COMPLEX_WORK,
+        "complex Cholesky work",
+    )?;
+    let scale = matrix_norm_inf(n, matrix, "complex Cholesky scale")?;
+    let tolerance = f64::EPSILON * n as f64 * scale.max(1.0);
+    for row in 0..n {
+        for column in 0..row {
+            let difference = checked(
+                matrix[row * n + column].checked_sub(matrix[column * n + row].conjugate()),
+                "complex Cholesky Hermitian check",
+            )?;
+            if magnitude(difference) > tolerance {
+                return Err(LinalgError::NonSymmetric {
+                    max_asymmetry: magnitude(difference),
+                });
+            }
+        }
+    }
+    let mut lower = vec![ZERO; n * n];
+    for row in 0..n {
+        for column in 0..=row {
+            let mut sum = matrix[row * n + column];
+            for inner in 0..column {
+                let product = checked(
+                    lower[row * n + inner].checked_mul(lower[column * n + inner].conjugate()),
+                    "complex Cholesky product",
+                )?;
+                sum = checked(sum.checked_sub(product), "complex Cholesky update")?;
+            }
+            if row == column {
+                if sum.imag().abs() > tolerance || sum.real() <= tolerance {
+                    return Err(LinalgError::Singular {
+                        detail: format!(
+                            "complex Cholesky pivot {row} is not positive real within tolerance"
+                        ),
+                    });
+                }
+                lower[row * n + column] = real(sum.real().sqrt(), "complex Cholesky diagonal")?;
+            } else {
+                lower[row * n + column] = checked(
+                    sum.checked_div(lower[column * n + column]),
+                    "complex Cholesky division",
+                )?;
+            }
+        }
+    }
+    let mut reconstructed = vec![ZERO; n * n];
+    for row in 0..n {
+        for column in 0..n {
+            let mut value = ZERO;
+            for inner in 0..n {
+                value = fused(
+                    value,
+                    lower[row * n + inner],
+                    lower[column * n + inner].conjugate(),
+                    "complex Cholesky reconstruction",
+                )?;
+            }
+            reconstructed[row * n + column] = value;
+        }
+    }
+    let residual = matrix_residual(&reconstructed, matrix, scale, "complex Cholesky residual")?;
+    if residual > RESIDUAL_TOLERANCE {
+        return Err(LinalgError::IllConditioned {
+            condition: f64::NAN,
+            residual,
+            detail: "complex Cholesky reconstruction residual exceeds tolerance".into(),
+        });
+    }
+    Ok(lower)
+}
+
+/// Hermitian complex eigendecomposition. The checked real self-adjoint
+/// embedding is reduced back to one complex basis vector from each conjugate
+/// pair, then independently checked under the complex inner product.
+pub fn complex_hermitian_eigen(
+    n: usize,
+    matrix: &[Complex64],
+) -> Result<ComplexHermitianEigen, LinalgError> {
+    checked_operand(n, n, matrix, "complex Hermitian eigen matrix")?;
+    let doubled = n
+        .checked_mul(2)
+        .ok_or_else(|| resource("complex Hermitian embedding dimension overflows usize"))?;
+    checked_product(
+        &[doubled, doubled],
+        MAX_COMPLEX_ELEMENTS,
+        "complex Hermitian embedding elements",
+    )?;
+    let scale = matrix_norm_inf(n, matrix, "complex Hermitian eigen scale")?;
+    let tolerance = f64::EPSILON * n as f64 * scale.max(1.0) * 8.0;
+    let mut asymmetry = 0.0_f64;
+    for row in 0..n {
+        for column in 0..n {
+            let difference = checked(
+                matrix[row * n + column].checked_sub(matrix[column * n + row].conjugate()),
+                "complex Hermitian check",
+            )?;
+            asymmetry = asymmetry.max(magnitude(difference));
+        }
+    }
+    if asymmetry > tolerance {
+        return Err(LinalgError::NonSymmetric {
+            max_asymmetry: asymmetry,
+        });
+    }
+    let mut embedded = vec![0.0_f64; doubled * doubled];
+    for row in 0..n {
+        for column in 0..n {
+            let value = matrix[row * n + column];
+            embedded[row * doubled + column] = value.real();
+            embedded[row * doubled + column + n] = -value.imag();
+            embedded[(row + n) * doubled + column] = value.imag();
+            embedded[(row + n) * doubled + column + n] = value.real();
+        }
+    }
+    let real_eigen = crate::linalg::eigh(doubled, &embedded)?;
+    let mut columns = Vec::<Vec<Complex64>>::with_capacity(n);
+    let mut values = Vec::with_capacity(n);
+    for candidate_index in 0..doubled {
+        let mut candidate = (0..n)
+            .map(|row| {
+                Complex64::new(
+                    real_eigen.vectors[row * doubled + candidate_index],
+                    real_eigen.vectors[(row + n) * doubled + candidate_index],
+                )
+                .map_err(|_| non_finite("complex Hermitian eigenvector"))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        for basis in &columns {
+            let mut projection = ZERO;
+            for row in 0..n {
+                projection = fused(
+                    projection,
+                    basis[row].conjugate(),
+                    candidate[row],
+                    "complex Hermitian eigenvector projection",
+                )?;
+            }
+            for row in 0..n {
+                let update = checked(
+                    basis[row].checked_mul(projection),
+                    "complex Hermitian eigenvector projection",
+                )?;
+                candidate[row] = checked(
+                    candidate[row].checked_sub(update),
+                    "complex Hermitian eigenvector orthogonalization",
+                )?;
+            }
+        }
+        let candidate_norm = norm2(&candidate, "complex Hermitian eigenvector norm")?;
+        if candidate_norm <= 1e-8 {
+            continue;
+        }
+        let inverse_norm = real(
+            1.0 / candidate_norm,
+            "complex Hermitian eigenvector normalization",
+        )?;
+        for value in &mut candidate {
+            *value = checked(
+                value.checked_mul(inverse_norm),
+                "complex Hermitian eigenvector normalization",
+            )?;
+        }
+        columns.push(candidate);
+        values.push(real_eigen.values[candidate_index]);
+        if columns.len() == n {
+            break;
+        }
+    }
+    if columns.len() != n {
+        return Err(LinalgError::IllConditioned {
+            condition: f64::NAN,
+            residual: f64::INFINITY,
+            detail: "complex Hermitian embedding did not yield a complete independent basis".into(),
+        });
+    }
+    let mut vectors = vec![ZERO; n * n];
+    for (column, values) in columns.iter().enumerate() {
+        for row in 0..n {
+            vectors[row * n + column] = values[row];
+        }
+    }
+    let mut residual = 0.0_f64;
+    let mut orthogonality = 0.0_f64;
+    for column in 0..n {
+        for row in 0..n {
+            let mut actual = ZERO;
+            for inner in 0..n {
+                actual = fused(
+                    actual,
+                    matrix[row * n + inner],
+                    vectors[inner * n + column],
+                    "complex Hermitian eigen residual",
+                )?;
+            }
+            let expected = checked(
+                vectors[row * n + column].checked_mul(real(values[column], "complex eigenvalue")?),
+                "complex Hermitian eigen residual",
+            )?;
+            residual = residual.max(
+                magnitude(checked(
+                    actual.checked_sub(expected),
+                    "complex Hermitian eigen residual",
+                )?) / scale.max(f64::MIN_POSITIVE),
+            );
+        }
+        for other in 0..n {
+            let mut product = ZERO;
+            for row in 0..n {
+                product = fused(
+                    product,
+                    vectors[row * n + column].conjugate(),
+                    vectors[row * n + other],
+                    "complex Hermitian eigen orthogonality",
+                )?;
+            }
+            let expected = if column == other {
+                real(1.0, "complex Hermitian eigen orthogonality")?
+            } else {
+                ZERO
+            };
+            orthogonality = orthogonality.max(magnitude(checked(
+                product.checked_sub(expected),
+                "complex Hermitian eigen orthogonality",
+            )?));
+        }
+    }
+    let self_check = residual.max(orthogonality);
+    if self_check > RESIDUAL_TOLERANCE {
+        return Err(LinalgError::IllConditioned {
+            condition: f64::NAN,
+            residual: self_check,
+            detail: "complex Hermitian eigendecomposition self-check exceeds tolerance".into(),
+        });
+    }
+    Ok(ComplexHermitianEigen {
+        dimension: n,
+        values,
+        vectors,
+    })
+}
+
+/// Reduced complex SVD derived from the checked Hermitian eigensystem of
+/// `AᴴA`; zero singular lanes receive a deterministic orthonormal completion.
+pub fn complex_svd(
+    rows: usize,
+    cols: usize,
+    matrix: &[Complex64],
+) -> Result<ComplexSvdFactor, LinalgError> {
+    checked_operand(rows, cols, matrix, "complex SVD matrix")?;
+    let rank = rows.min(cols);
+    checked_product(
+        &[
+            rows.max(cols),
+            rows.max(cols),
+            rows.max(cols),
+            32,
+            COMPLEX_FLOP_FACTOR,
+        ],
+        MAX_COMPLEX_WORK,
+        "complex SVD aggregate work",
+    )?;
+    let mut gram = vec![ZERO; cols * cols];
+    for left in 0..cols {
+        for right in 0..cols {
+            let mut value = ZERO;
+            for row in 0..rows {
+                value = fused(
+                    value,
+                    matrix[row * cols + left].conjugate(),
+                    matrix[row * cols + right],
+                    "complex SVD Gram matrix",
+                )?;
+            }
+            gram[left * cols + right] = value;
+        }
+    }
+    let eigen = complex_hermitian_eigen(cols, &gram)?;
+    let order = (0..cols).rev().take(rank).collect::<Vec<_>>();
+    let largest = eigen.values.last().copied().unwrap_or(0.0).max(0.0).sqrt();
+    let threshold = f64::EPSILON * rows.max(cols) as f64 * largest.max(1.0);
+    let mut singular_values = Vec::with_capacity(rank);
+    let mut right_columns = Vec::with_capacity(rank);
+    let mut left_columns = Vec::<Vec<Complex64>>::with_capacity(rank);
+    for eigen_index in order {
+        let eigenvalue = eigen.values[eigen_index];
+        if eigenvalue < -RESIDUAL_TOLERANCE * largest.max(1.0).powi(2) {
+            return Err(LinalgError::IllConditioned {
+                condition: f64::NAN,
+                residual: eigenvalue.abs(),
+                detail: "complex SVD Gram matrix produced a materially negative eigenvalue".into(),
+            });
+        }
+        let singular = eigenvalue.max(0.0).sqrt();
+        let right = (0..cols)
+            .map(|row| eigen.vectors[row * cols + eigen_index])
+            .collect::<Vec<_>>();
+        let mut left = vec![ZERO; rows];
+        if singular > threshold {
+            let inverse = real(1.0 / singular, "complex SVD inverse singular value")?;
+            for row in 0..rows {
+                let mut value = ZERO;
+                for column in 0..cols {
+                    value = fused(
+                        value,
+                        matrix[row * cols + column],
+                        right[column],
+                        "complex SVD left vector",
+                    )?;
+                }
+                left[row] = checked(
+                    value.checked_mul(inverse),
+                    "complex SVD left vector scaling",
+                )?;
+            }
+        } else {
+            let mut completed = false;
+            for basis_index in 0..rows {
+                left.fill(ZERO);
+                left[basis_index] = real(1.0, "complex SVD null basis")?;
+                for basis in &left_columns {
+                    let mut projection = ZERO;
+                    for row in 0..rows {
+                        projection = fused(
+                            projection,
+                            basis[row].conjugate(),
+                            left[row],
+                            "complex SVD null projection",
+                        )?;
+                    }
+                    for row in 0..rows {
+                        let update = checked(
+                            basis[row].checked_mul(projection),
+                            "complex SVD null projection",
+                        )?;
+                        left[row] = checked(
+                            left[row].checked_sub(update),
+                            "complex SVD null orthogonalization",
+                        )?;
+                    }
+                }
+                if norm2(&left, "complex SVD null norm")? > 1e-8 {
+                    completed = true;
+                    break;
+                }
+            }
+            if !completed {
+                return Err(LinalgError::IllConditioned {
+                    condition: f64::NAN,
+                    residual: f64::INFINITY,
+                    detail: "complex SVD could not complete the null left-singular basis".into(),
+                });
+            }
+        }
+        for basis in &left_columns {
+            let mut projection = ZERO;
+            for row in 0..rows {
+                projection = fused(
+                    projection,
+                    basis[row].conjugate(),
+                    left[row],
+                    "complex SVD left orthogonalization",
+                )?;
+            }
+            for row in 0..rows {
+                let update = checked(
+                    basis[row].checked_mul(projection),
+                    "complex SVD left orthogonalization",
+                )?;
+                left[row] = checked(
+                    left[row].checked_sub(update),
+                    "complex SVD left orthogonalization",
+                )?;
+            }
+        }
+        let left_norm = norm2(&left, "complex SVD left norm")?;
+        if left_norm <= 1e-8 {
+            return Err(LinalgError::IllConditioned {
+                condition: f64::NAN,
+                residual: left_norm,
+                detail: "complex SVD left singular vector lost numerical independence".into(),
+            });
+        }
+        let inverse_norm = real(1.0 / left_norm, "complex SVD left normalization")?;
+        for value in &mut left {
+            *value = checked(
+                value.checked_mul(inverse_norm),
+                "complex SVD left normalization",
+            )?;
+        }
+        singular_values.push(singular);
+        right_columns.push(right);
+        left_columns.push(left);
+    }
+    let mut u = vec![ZERO; rows * rank];
+    let mut vh = vec![ZERO; rank * cols];
+    for column in 0..rank {
+        for row in 0..rows {
+            u[row * rank + column] = left_columns[column][row];
+        }
+        for right in 0..cols {
+            vh[column * cols + right] = right_columns[column][right].conjugate();
+        }
+    }
+    let mut scaled_u = u.clone();
+    for row in 0..rows {
+        for column in 0..rank {
+            scaled_u[row * rank + column] = checked(
+                scaled_u[row * rank + column]
+                    .checked_mul(real(singular_values[column], "complex SVD singular value")?),
+                "complex SVD scaled left vector",
+            )?;
+        }
+    }
+    let reconstructed = complex_matmul(rows, rank, &scaled_u, rank, cols, &vh)?;
+    let scale = matrix
+        .iter()
+        .map(|value| magnitude(*value))
+        .fold(0.0, f64::max);
+    let mut self_check =
+        matrix_residual(&reconstructed, matrix, scale, "complex SVD reconstruction")?;
+    for left in 0..rank {
+        for right in 0..rank {
+            let mut u_product = ZERO;
+            let mut v_product = ZERO;
+            for row in 0..rows {
+                u_product = fused(
+                    u_product,
+                    u[row * rank + left].conjugate(),
+                    u[row * rank + right],
+                    "complex SVD U orthogonality",
+                )?;
+            }
+            for column in 0..cols {
+                v_product = fused(
+                    v_product,
+                    vh[left * cols + column],
+                    vh[right * cols + column].conjugate(),
+                    "complex SVD V orthogonality",
+                )?;
+            }
+            let expected = if left == right {
+                real(1.0, "complex SVD orthogonality")?
+            } else {
+                ZERO
+            };
+            self_check = self_check.max(magnitude(checked(
+                u_product.checked_sub(expected),
+                "complex SVD U orthogonality",
+            )?));
+            self_check = self_check.max(magnitude(checked(
+                v_product.checked_sub(expected),
+                "complex SVD V orthogonality",
+            )?));
+        }
+    }
+    if self_check > RESIDUAL_TOLERANCE {
+        return Err(LinalgError::IllConditioned {
+            condition: f64::NAN,
+            residual: self_check,
+            detail: "complex SVD self-check exceeds tolerance".into(),
+        });
+    }
+    Ok(ComplexSvdFactor {
+        rows,
+        cols,
+        rank,
+        u,
+        singular_values,
+        vh,
+    })
 }

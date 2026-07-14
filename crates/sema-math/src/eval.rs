@@ -850,12 +850,18 @@ impl EvalCtx {
         // ordinary eager argument path.
         match name {
             "Fix" => return self.kernel_fix(args),
-            "ode_rk45" => return self.kernel_ode_rk45(args),
+            "ode" => return self.kernel_ode(args),
             "linear_program" | "lp" => return self.kernel_linear_program(args),
-            "prove_identity" if args.len() == 2 => {
+            "prove_identity" | "rewrite" => {
+                if args.len() != 2 {
+                    return Err(MathError::ShapeError {
+                        expected: format!("2 arguments for {name}"),
+                        got: format!("{} arguments", args.len()),
+                    });
+                }
                 return Ok(MathValue::Proof(crate::prove_polynomial_identity(
                     &args[0], &args[1],
-                )))
+                )));
             }
             "jvp" => {
                 if args.len() != 2 {
@@ -899,17 +905,107 @@ impl EvalCtx {
         }
         let numeric_arity = match name {
             "floor" | "ceil" | "round" | "trunc" | "fract" => Some(1),
-            "det" | "tr" | "trace" | "rank" | "dim" | "inv" | "qr" | "eigh" | "eig"
-            | "eigenvalues" | "eigenvectors" | "spectrum" | "spec" | "svd" | "lu" | "cholesky"
-            | "pseudoinverse" | "pinv" | "condition_number" | "cond" | "matrix_exp"
-            | "matrix_log" | "matrix_sqrt" => Some(1),
-            "solve" | "outer" | "proj" | "convolution" | "convolve" | "cross_correlation"
-            | "correlate" | "matmul" | "matvec" | "sparse.matmul" | "sparse.solve"
-            | "sparse.lstsq" | "least_squares" | "lstsq" => Some(2),
+            "det"
+            | "tr"
+            | "trace"
+            | "rank"
+            | "dim"
+            | "inv"
+            | "qr"
+            | "eigh"
+            | "eig"
+            | "eigenvalues"
+            | "eigenvectors"
+            | "spectrum"
+            | "spec"
+            | "svd"
+            | "lu"
+            | "cholesky"
+            | "pseudoinverse"
+            | "pinv"
+            | "condition_number"
+            | "cond"
+            | "matrix_exp"
+            | "matrix_log"
+            | "matrix_sqrt"
+            | "dft"
+            | "DFT"
+            | "fft"
+            | "FFT"
+            | "ifft"
+            | "IFFT"
+            | "fourier"
+            | "autocorrelation"
+            | "hilbert_transform"
+            | "normal_fit"
+            | "bernoulli_moments"
+            | "bernoulli_fit"
+            | "uniform_fit"
+            | "exponential_moments"
+            | "exponential_fit"
+            | "poisson_moments"
+            | "poisson_fit"
+            | "anova_oneway" => Some(1),
+            "solve"
+            | "outer"
+            | "proj"
+            | "convolution"
+            | "convolve"
+            | "cross_correlation"
+            | "correlate"
+            | "matmul"
+            | "matvec"
+            | "sparse.matmul"
+            | "sparse.solve"
+            | "sparse.lstsq"
+            | "least_squares"
+            | "lstsq"
+            | "wavelet"
+            | "radon_transform"
+            | "normal_moments"
+            | "bernoulli_pmf"
+            | "bernoulli_cdf"
+            | "bernoulli_ppf"
+            | "bernoulli_log_likelihood"
+            | "uniform_moments"
+            | "exponential_pdf"
+            | "exponential_cdf"
+            | "exponential_ppf"
+            | "exponential_log_likelihood"
+            | "poisson_pmf"
+            | "poisson_cdf"
+            | "poisson_ppf"
+            | "poisson_log_likelihood"
+            | "linear_regression"
+            | "pearson_test"
+            | "spearman_test"
+            | "t_test_1samp"
+            | "t_test_ind"
+            | "t_test_rel"
+            | "chi_square_test"
+            | "mann_whitney_u" => Some(2),
             "sparse" => Some(5),
             "sparse.transpose" | "sparse.lu" | "sparse.eigs" => Some(1),
-            "normal_pdf" | "normal_logpdf" | "normal_cdf" | "normal_sf" | "normal_logcdf"
-            | "normal_logsf" | "normal_ppf" | "normal_logppf" => Some(3),
+            "normal_pdf"
+            | "normal_logpdf"
+            | "normal_cdf"
+            | "normal_sf"
+            | "normal_logcdf"
+            | "normal_logsf"
+            | "normal_ppf"
+            | "normal_logppf"
+            | "uniform_pdf"
+            | "uniform_cdf"
+            | "uniform_ppf"
+            | "bernoulli_sample"
+            | "exponential_sample"
+            | "poisson_sample"
+            | "normal_log_likelihood"
+            | "uniform_log_likelihood"
+            | "stft"
+            | "STFT"
+            | "ks_normal_test" => Some(3),
+            "normal_sample" | "uniform_sample" => Some(4),
             _ => None,
         };
         if let Some(expected) = numeric_arity {
@@ -921,6 +1017,39 @@ impl EvalCtx {
             }
         }
         match name {
+            "partial" if args.len() != 2 => {
+                return Err(MathError::ShapeError {
+                    expected: "2 arguments for partial".into(),
+                    got: format!("{} arguments", args.len()),
+                })
+            }
+            "taylor" | "symbolic.sum" | "symbolic.product" | "symbolic_sum"
+            | "symbolic_product"
+                if args.len() != 4 =>
+            {
+                return Err(MathError::ShapeError {
+                    expected: format!("4 arguments for {name}"),
+                    got: format!("{} arguments", args.len()),
+                })
+            }
+            "normalize" | "assumptions" if args.len() != 1 => {
+                return Err(MathError::ShapeError {
+                    expected: format!("1 argument for {name}"),
+                    got: format!("{} arguments", args.len()),
+                })
+            }
+            "collect" | "groebner" if args.len() != 2 => {
+                return Err(MathError::ShapeError {
+                    expected: format!("2 arguments for {name}"),
+                    got: format!("{} arguments", args.len()),
+                })
+            }
+            "resultant" | "normal_form" if args.len() != 3 => {
+                return Err(MathError::ShapeError {
+                    expected: format!("3 arguments for {name}"),
+                    got: format!("{} arguments", args.len()),
+                })
+            }
             "cancel" if args.len() != 1 => {
                 return Err(MathError::ShapeError {
                     expected: "1 argument for cancel".into(),
@@ -1082,27 +1211,26 @@ impl EvalCtx {
             // Linear algebra.
             "det" => crate::sparse_complex::determinant_dispatch(&a[0]),
             "tr" | "trace" => crate::sparse_complex::trace_dispatch(&a[0]),
-            "rank" => Ok(MathValue::Int(matrix_rank(&a[0])? as i64)),
+            "rank" => Ok(MathValue::Int(
+                crate::sparse_complex::rank_dispatch(&a[0])? as i64
+            )),
             "dim" => Ok(MathValue::Int(dim_of(&a[0]) as i64)),
             "inv" => crate::sparse_complex::inverse_dispatch(&a[0]),
-            "pseudoinverse" | "pinv" => pseudoinverse(&a[0]),
-            "condition_number" | "cond" => Ok(MathValue::Num(condition_number(&a[0])?)),
-            "least_squares" | "lstsq" => least_squares(&a[0], &a[1]),
+            "pseudoinverse" | "pinv" => crate::sparse_complex::pseudoinverse_dispatch(&a[0]),
+            "condition_number" | "cond" => Ok(MathValue::Num(
+                crate::sparse_complex::condition_number_dispatch(&a[0])?,
+            )),
+            "least_squares" | "lstsq" => {
+                crate::sparse_complex::least_squares_dispatch(&a[0], &a[1])
+            }
             "qr" => crate::sparse_complex::qr_dispatch(&a[0]),
-            "svd" => singular_value_decomposition(&a[0]),
+            "lu" => crate::sparse_complex::lu_dispatch(&a[0]),
+            "cholesky" => crate::sparse_complex::cholesky_dispatch(&a[0]),
+            "svd" => crate::sparse_complex::svd_dispatch(&a[0]),
             "matrix_exp" => crate::sparse_complex::matrix_exponential_dispatch(&a[0]),
             "matrix_sqrt" => crate::sparse_complex::matrix_sqrt_dispatch(&a[0]),
             "matrix_log" => crate::sparse_complex::matrix_logarithm_dispatch(&a[0]),
-            "eigh" => symmetric_eigen(&a[0]).map(|result| {
-                MathValue::Tuple(vec![
-                    MathValue::Vector(result.values),
-                    MathValue::Matrix {
-                        rows: result.dimension,
-                        cols: result.dimension,
-                        data: result.vectors,
-                    },
-                ])
-            }),
+            "eigh" => crate::sparse_complex::eigh_dispatch(&a[0]),
             // Linear-algebra solve `A x = b`; symbolic `solve(expr, var)` is
             // routed to the CAS arm below when the first arg is symbolic.
             "solve" if !matches!(a.first(), Some(MathValue::Sym(_))) => {
@@ -1122,6 +1250,33 @@ impl EvalCtx {
             "proj" => projection(&a[0], &a[1]),
             "convolution" | "convolve" => convolution(&a[0], &a[1]),
             "cross_correlation" | "correlate" => cross_correlation(&a[0], &a[1]),
+            "dft" | "DFT" => crate::dft_value(&a[0]),
+            "fft" | "FFT" | "fourier" => crate::fft_value(&a[0]),
+            "ifft" | "IFFT" => crate::ifft_value(&a[0]),
+            "autocorrelation" => crate::autocorrelation_value(&a[0]),
+            "stft" | "STFT" => crate::stft_value(
+                &a[0],
+                exact_integer_arg(name, &a, 1)?.to_usize().ok_or_else(|| {
+                    MathError::DomainError {
+                        msg: "stft window_size must be a non-negative machine integer".into(),
+                    }
+                })?,
+                exact_integer_arg(name, &a, 2)?.to_usize().ok_or_else(|| {
+                    MathError::DomainError {
+                        msg: "stft hop_size must be a non-negative machine integer".into(),
+                    }
+                })?,
+            ),
+            "hilbert_transform" => crate::hilbert_transform_value(&a[0]),
+            "wavelet" => crate::haar_wavelet_value(
+                &a[0],
+                exact_integer_arg(name, &a, 1)?.to_usize().ok_or_else(|| {
+                    MathError::DomainError {
+                        msg: "wavelet levels must be a non-negative machine integer".into(),
+                    }
+                })?,
+            ),
+            "radon_transform" => crate::radon_transform_value(&a[0], &a[1]),
             "normal_pdf" => Ok(MathValue::Num(crate::normal_pdf(
                 normal_scalar(&a[0], "x")?,
                 normal_scalar(&a[1], "loc")?,
@@ -1162,6 +1317,182 @@ impl EvalCtx {
                 normal_scalar(&a[1], "loc")?,
                 normal_scalar(&a[2], "scale")?,
             )?)),
+            "normal_sample" => Ok(MathValue::Vector(crate::normal_sample(
+                distribution_scalar(&a[0], name, "location")?,
+                distribution_scalar(&a[1], name, "scale")?,
+                sample_count(name, &a, 2)?,
+                sample_seed(name, &a, 3)?,
+            )?)),
+            "normal_moments" => Ok(MathValue::Vector(
+                crate::normal_moments(
+                    distribution_scalar(&a[0], name, "location")?,
+                    distribution_scalar(&a[1], name, "scale")?,
+                )?
+                .to_vec(),
+            )),
+            "normal_fit" => Ok(MathValue::Vector(
+                crate::normal_fit(&data_vec(&a[0])?)?.to_vec(),
+            )),
+            "normal_log_likelihood" => Ok(MathValue::Num(crate::normal_log_likelihood(
+                &data_vec(&a[0])?,
+                distribution_scalar(&a[1], name, "location")?,
+                distribution_scalar(&a[2], name, "scale")?,
+            )?)),
+            "bernoulli_pmf" => Ok(MathValue::Num(crate::bernoulli_pmf(
+                strict_i64_arg(name, &a, 0)?,
+                distribution_scalar(&a[1], name, "probability")?,
+            )?)),
+            "bernoulli_cdf" => Ok(MathValue::Num(crate::bernoulli_cdf(
+                strict_i64_arg(name, &a, 0)?,
+                distribution_scalar(&a[1], name, "probability")?,
+            )?)),
+            "bernoulli_ppf" => Ok(MathValue::Int(crate::bernoulli_ppf(
+                distribution_scalar(&a[0], name, "quantile")?,
+                distribution_scalar(&a[1], name, "probability")?,
+            )?)),
+            "bernoulli_sample" => Ok(integer_list(crate::bernoulli_sample(
+                distribution_scalar(&a[0], name, "probability")?,
+                sample_count(name, &a, 1)?,
+                sample_seed(name, &a, 2)?,
+            )?)),
+            "bernoulli_moments" => Ok(MathValue::Vector(
+                crate::bernoulli_moments(distribution_scalar(&a[0], name, "probability")?)?
+                    .to_vec(),
+            )),
+            "bernoulli_fit" => Ok(MathValue::Num(crate::bernoulli_fit(&integer_data(
+                name, &a, 0,
+            )?)?)),
+            "bernoulli_log_likelihood" => Ok(MathValue::Num(crate::bernoulli_log_likelihood(
+                &integer_data(name, &a, 0)?,
+                distribution_scalar(&a[1], name, "probability")?,
+            )?)),
+            "uniform_pdf" => Ok(MathValue::Num(crate::uniform_pdf(
+                distribution_scalar(&a[0], name, "value")?,
+                distribution_scalar(&a[1], name, "low")?,
+                distribution_scalar(&a[2], name, "high")?,
+            )?)),
+            "uniform_cdf" => Ok(MathValue::Num(crate::uniform_cdf(
+                distribution_scalar(&a[0], name, "value")?,
+                distribution_scalar(&a[1], name, "low")?,
+                distribution_scalar(&a[2], name, "high")?,
+            )?)),
+            "uniform_ppf" => Ok(MathValue::Num(crate::uniform_ppf(
+                distribution_scalar(&a[0], name, "quantile")?,
+                distribution_scalar(&a[1], name, "low")?,
+                distribution_scalar(&a[2], name, "high")?,
+            )?)),
+            "uniform_sample" => Ok(MathValue::Vector(crate::uniform_sample(
+                distribution_scalar(&a[0], name, "low")?,
+                distribution_scalar(&a[1], name, "high")?,
+                sample_count(name, &a, 2)?,
+                sample_seed(name, &a, 3)?,
+            )?)),
+            "uniform_moments" => Ok(MathValue::Vector(
+                crate::uniform_moments(
+                    distribution_scalar(&a[0], name, "low")?,
+                    distribution_scalar(&a[1], name, "high")?,
+                )?
+                .to_vec(),
+            )),
+            "uniform_fit" => Ok(MathValue::Vector(
+                crate::uniform_fit(&data_vec(&a[0])?)?.to_vec(),
+            )),
+            "uniform_log_likelihood" => Ok(MathValue::Num(crate::uniform_log_likelihood(
+                &data_vec(&a[0])?,
+                distribution_scalar(&a[1], name, "low")?,
+                distribution_scalar(&a[2], name, "high")?,
+            )?)),
+            "exponential_pdf" => Ok(MathValue::Num(crate::exponential_pdf(
+                distribution_scalar(&a[0], name, "value")?,
+                distribution_scalar(&a[1], name, "rate")?,
+            )?)),
+            "exponential_cdf" => Ok(MathValue::Num(crate::exponential_cdf(
+                distribution_scalar(&a[0], name, "value")?,
+                distribution_scalar(&a[1], name, "rate")?,
+            )?)),
+            "exponential_ppf" => Ok(MathValue::Num(crate::exponential_ppf(
+                distribution_scalar(&a[0], name, "quantile")?,
+                distribution_scalar(&a[1], name, "rate")?,
+            )?)),
+            "exponential_sample" => Ok(MathValue::Vector(crate::exponential_sample(
+                distribution_scalar(&a[0], name, "rate")?,
+                sample_count(name, &a, 1)?,
+                sample_seed(name, &a, 2)?,
+            )?)),
+            "exponential_moments" => Ok(MathValue::Vector(
+                crate::exponential_moments(distribution_scalar(&a[0], name, "rate")?)?.to_vec(),
+            )),
+            "exponential_fit" => Ok(MathValue::Num(crate::exponential_fit(&data_vec(&a[0])?)?)),
+            "exponential_log_likelihood" => Ok(MathValue::Num(crate::exponential_log_likelihood(
+                &data_vec(&a[0])?,
+                distribution_scalar(&a[1], name, "rate")?,
+            )?)),
+            "poisson_pmf" => Ok(MathValue::Num(crate::poisson_pmf(
+                strict_i64_arg(name, &a, 0)?,
+                distribution_scalar(&a[1], name, "rate")?,
+            )?)),
+            "poisson_cdf" => Ok(MathValue::Num(crate::poisson_cdf(
+                strict_i64_arg(name, &a, 0)?,
+                distribution_scalar(&a[1], name, "rate")?,
+            )?)),
+            "poisson_ppf" => Ok(MathValue::Int(crate::poisson_ppf(
+                distribution_scalar(&a[0], name, "quantile")?,
+                distribution_scalar(&a[1], name, "rate")?,
+            )?)),
+            "poisson_sample" => Ok(integer_list(crate::poisson_sample(
+                distribution_scalar(&a[0], name, "rate")?,
+                sample_count(name, &a, 1)?,
+                sample_seed(name, &a, 2)?,
+            )?)),
+            "poisson_moments" => Ok(MathValue::Vector(
+                crate::poisson_moments(distribution_scalar(&a[0], name, "rate")?)?.to_vec(),
+            )),
+            "poisson_fit" => Ok(MathValue::Num(crate::poisson_fit(&integer_data(
+                name, &a, 0,
+            )?)?)),
+            "poisson_log_likelihood" => Ok(MathValue::Num(crate::poisson_log_likelihood(
+                &integer_data(name, &a, 0)?,
+                distribution_scalar(&a[1], name, "rate")?,
+            )?)),
+            "linear_regression" => Ok(MathValue::Vector(
+                crate::linear_regression(&data_vec(&a[0])?, &data_vec(&a[1])?)?.to_vec(),
+            )),
+            "pearson_test" => Ok(MathValue::Vector(
+                crate::pearson_test(&data_vec(&a[0])?, &data_vec(&a[1])?)?.to_vec(),
+            )),
+            "spearman_test" => Ok(MathValue::Vector(
+                crate::spearman_test(&data_vec(&a[0])?, &data_vec(&a[1])?)?.to_vec(),
+            )),
+            "t_test_1samp" => Ok(MathValue::Vector(
+                crate::t_test_1samp(
+                    &data_vec(&a[0])?,
+                    distribution_scalar(&a[1], name, "expected_mean")?,
+                )?
+                .to_vec(),
+            )),
+            "t_test_ind" => Ok(MathValue::Vector(
+                crate::t_test_ind(&data_vec(&a[0])?, &data_vec(&a[1])?)?.to_vec(),
+            )),
+            "t_test_rel" => Ok(MathValue::Vector(
+                crate::t_test_rel(&data_vec(&a[0])?, &data_vec(&a[1])?)?.to_vec(),
+            )),
+            "chi_square_test" => Ok(MathValue::Vector(
+                crate::chi_square_test(&data_vec(&a[0])?, &data_vec(&a[1])?)?.to_vec(),
+            )),
+            "anova_oneway" => Ok(MathValue::Vector(
+                crate::anova_oneway(&grouped_data(&a[0])?)?.to_vec(),
+            )),
+            "mann_whitney_u" => Ok(MathValue::Vector(
+                crate::mann_whitney_u(&data_vec(&a[0])?, &data_vec(&a[1])?)?.to_vec(),
+            )),
+            "ks_normal_test" => Ok(MathValue::Vector(
+                crate::ks_normal_test(
+                    &data_vec(&a[0])?,
+                    distribution_scalar(&a[1], name, "location")?,
+                    distribution_scalar(&a[2], name, "scale")?,
+                )?
+                .to_vec(),
+            )),
             // Probability / information (over concrete lists).
             "expectation" | "E" | "mean" => Ok(MathValue::Num(crate::mean(&data_vec(&a[0])?)?)),
             "variance" | "Var" => Ok(MathValue::Num(crate::variance(&data_vec(&a[0])?)?)),
@@ -1192,6 +1523,42 @@ impl EvalCtx {
             // Symbolic algebra (§5.31): build and manipulate symbolic forms.
             "sym" => Ok(MathValue::Sym(Rc::new(as_sym(&a[0])?))),
             "simplify" => Ok(MathValue::Sym(Rc::new(as_sym(&a[0])?.simplify()))),
+            "normalize" => multivariate_symbolic(crate::polynomial_normalize(&as_sym(&a[0])?)),
+            "collect" => {
+                multivariate_symbolic(crate::polynomial_collect(&as_sym(&a[0])?, &sym_var(&a[1])))
+            }
+            "resultant" => multivariate_symbolic(crate::resultant(
+                &as_sym(&a[0])?,
+                &as_sym(&a[1])?,
+                &sym_var(&a[2]),
+            )),
+            "groebner" => {
+                let expressions = symbolic_values(&a[0])?;
+                let variables = ordered_variables(&a[1])?;
+                let basis = crate::groebner(&expressions, &variables)
+                    .map_err(|msg| MathError::DomainError { msg })?;
+                Ok(MathValue::List(
+                    basis
+                        .into_iter()
+                        .map(|value| MathValue::Sym(Rc::new(value)))
+                        .collect(),
+                ))
+            }
+            "normal_form" => {
+                let basis = symbolic_values(&a[1])?;
+                let variables = ordered_variables(&a[2])?;
+                multivariate_symbolic(crate::normal_form(&as_sym(&a[0])?, &basis, &variables))
+            }
+            "assumptions" => {
+                let conditions = crate::conditional_simplify(&as_sym(&a[0])?)?.conditions;
+                Ok(MathValue::List(
+                    conditions
+                        .into_iter()
+                        .map(condition_symbol)
+                        .map(|value| MathValue::Sym(Rc::new(value)))
+                        .collect(),
+                ))
+            }
             "cancel" => conditional_value(crate::conditional_simplify(&as_sym(&a[0])?)?),
             "integrate" => {
                 let expression = as_sym(&a[0])?;
@@ -1210,6 +1577,20 @@ impl EvalCtx {
                     crate::integrate_definite(&expression, &variable, &lower, &upper)
                 };
                 conditional_value(result?)
+            }
+            "symbolic.sum" | "symbolic_sum" => Ok(MathValue::Sym(Rc::new(crate::symbolic_sum(
+                &as_sym(&a[0])?,
+                &sym_var(&a[1]),
+                &exact_integer_arg(name, &a, 2)?,
+                &exact_integer_arg(name, &a, 3)?,
+            )?))),
+            "symbolic.product" | "symbolic_product" => {
+                Ok(MathValue::Sym(Rc::new(crate::symbolic_product(
+                    &as_sym(&a[0])?,
+                    &sym_var(&a[1]),
+                    &exact_integer_arg(name, &a, 2)?,
+                    &exact_integer_arg(name, &a, 3)?,
+                )?)))
             }
             "limit" => {
                 let expression = as_sym(&a[0])?;
@@ -1236,7 +1617,7 @@ impl EvalCtx {
                 };
                 limit_value(crate::limit_rational(&expression, &variable, &point, side)?)
             }
-            "series" => {
+            "series" | "taylor" => {
                 let expression = as_sym(&a[0])?;
                 let variable = sym_var(&a[1]);
                 let point = a[2].exact_rational().ok_or(MathError::ShapeError {
@@ -1265,8 +1646,10 @@ impl EvalCtx {
             "expand" => {
                 symbolic_result(as_sym(&a[0])?.expand()).map(|value| MathValue::Sym(Rc::new(value)))
             }
-            "diff" if a.len() >= 2 => symbolic_result(as_sym(&a[0])?.diff(&sym_var(&a[1])))
-                .map(|value| MathValue::Sym(Rc::new(value))),
+            "diff" | "partial" if a.len() >= 2 => {
+                symbolic_result(as_sym(&a[0])?.diff(&sym_var(&a[1])))
+                    .map(|value| MathValue::Sym(Rc::new(value)))
+            }
             "factor" if a.len() >= 2 => symbolic_result(as_sym(&a[0])?.factor(&sym_var(&a[1])))
                 .map(|value| MathValue::Sym(Rc::new(value))),
             "subst" if a.len() >= 3 => {
@@ -1292,14 +1675,12 @@ impl EvalCtx {
                     symbol: name.into(),
                 })
             }
-            "lu" | "cholesky" => Err(MathError::NotImplemented {
-                atlas: "§6".into(),
-                symbol: name.into(),
-            }),
-            "fft" | "dft" | "fourier" | "laplace" => Err(MathError::NotImplemented {
-                atlas: "§13".into(),
-                symbol: name.into(),
-            }),
+            "laplace" | "laplace_transform" | "inverse_laplace" | "z_transform" | "inverse_z" => {
+                Err(MathError::NotImplemented {
+                    atlas: "§13".into(),
+                    symbol: name.into(),
+                })
+            }
             _ => Err(MathError::Undefined { name: name.into() }),
         }
     }
@@ -1677,6 +2058,61 @@ fn sym_var(v: &MathValue) -> String {
             other => other.render(),
         },
         other => other.display(),
+    }
+}
+
+fn multivariate_symbolic(result: Result<crate::Sym, String>) -> R<MathValue> {
+    result
+        .map(|value| MathValue::Sym(Rc::new(value)))
+        .map_err(|msg| MathError::DomainError { msg })
+}
+
+fn symbolic_values(value: &MathValue) -> R<Vec<crate::Sym>> {
+    let values = match value {
+        MathValue::List(values) | MathValue::Tuple(values) | MathValue::Set(values) => values,
+        other => {
+            return Err(MathError::ShapeError {
+                expected: "a finite list or tuple of symbolic polynomials".into(),
+                got: other.type_name().into(),
+            })
+        }
+    };
+    values.iter().map(as_sym).collect()
+}
+
+fn ordered_variables(value: &MathValue) -> R<Vec<String>> {
+    let values = match value {
+        MathValue::List(values) | MathValue::Tuple(values) => values,
+        other => {
+            return Err(MathError::ShapeError {
+                expected: "an ordered list or tuple of symbolic variables".into(),
+                got: other.type_name().into(),
+            })
+        }
+    };
+    values
+        .iter()
+        .map(|value| match value {
+            MathValue::Sym(symbol) => match &**symbol {
+                crate::Sym::Var(name) => Ok(name.clone()),
+                _ => Err(MathError::ShapeError {
+                    expected: "a symbolic variable".into(),
+                    got: value.display(),
+                }),
+            },
+            other => Err(MathError::ShapeError {
+                expected: "a symbolic variable".into(),
+                got: other.type_name().into(),
+            }),
+        })
+        .collect()
+}
+
+fn condition_symbol(condition: crate::Condition) -> crate::Sym {
+    match condition {
+        crate::Condition::NonZero(value) => crate::Sym::func("nonzero", value),
+        crate::Condition::NonNegative(value) => crate::Sym::func("nonnegative", value),
+        crate::Condition::Positive(value) => crate::Sym::func("positive", value),
     }
 }
 
@@ -2344,6 +2780,16 @@ fn data_vec(v: &MathValue) -> R<Vec<f64>> {
     }
 }
 
+fn grouped_data(value: &MathValue) -> R<Vec<Vec<f64>>> {
+    match value {
+        MathValue::List(groups) | MathValue::Tuple(groups) => groups.iter().map(data_vec).collect(),
+        _ => Err(MathError::ShapeError {
+            expected: "list or tuple of finite-real observation groups".into(),
+            got: value.type_name().into(),
+        }),
+    }
+}
+
 fn normal_scalar(value: &MathValue, name: &str) -> R<f64> {
     let scalar = match value {
         MathValue::Int(_) | MathValue::Exact(_) | MathValue::Num(_) => value
@@ -2363,4 +2809,64 @@ fn normal_scalar(value: &MathValue, name: &str) -> R<f64> {
             what: format!("normal {name}"),
         })
     }
+}
+
+fn distribution_scalar(value: &MathValue, operation: &str, parameter: &str) -> R<f64> {
+    let value = match value {
+        MathValue::Int(_) | MathValue::Exact(_) | MathValue::Num(_) => value
+            .as_f64()
+            .expect("matched distribution scalar must convert to f64"),
+        _ => {
+            return Err(MathError::DTypeError {
+                expected: format!("finite real {parameter} for {operation}"),
+                got: value.type_name().into(),
+            })
+        }
+    };
+    if value.is_finite() {
+        Ok(value)
+    } else {
+        Err(MathError::NonFinite {
+            what: format!("{operation} {parameter}"),
+        })
+    }
+}
+
+fn strict_i64_arg(name: &str, args: &[MathValue], index: usize) -> R<i64> {
+    exact_integer_arg(name, args, index)?
+        .to_i64()
+        .ok_or_else(|| MathError::ResourceLimit {
+            msg: format!("{name} argument {} exceeds i64", index + 1),
+        })
+}
+
+fn sample_count(name: &str, args: &[MathValue], index: usize) -> R<usize> {
+    exact_integer_arg(name, args, index)?
+        .to_usize()
+        .ok_or_else(|| MathError::DomainError {
+            msg: format!("{name} count must be a non-negative machine integer"),
+        })
+}
+
+fn sample_seed(name: &str, args: &[MathValue], index: usize) -> R<u64> {
+    exact_integer_arg(name, args, index)?
+        .to_u64()
+        .ok_or_else(|| MathError::DomainError {
+            msg: format!("{name} seed must be a non-negative 64-bit integer"),
+        })
+}
+
+fn integer_data(name: &str, args: &[MathValue], index: usize) -> R<Vec<i64>> {
+    exact_integer_list_arg(name, args, index)?
+        .into_iter()
+        .map(|value| {
+            value.to_i64().ok_or_else(|| MathError::ResourceLimit {
+                msg: format!("{name} sample exceeds i64"),
+            })
+        })
+        .collect()
+}
+
+fn integer_list(values: Vec<i64>) -> MathValue {
+    MathValue::List(values.into_iter().map(MathValue::Int).collect())
 }

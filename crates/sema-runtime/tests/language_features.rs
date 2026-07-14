@@ -9,7 +9,10 @@ fn fixture() -> PathBuf {
 
 #[test]
 fn language_features_run() {
-    let outcome = sema_runtime::run_project(&fixture()).expect("language-features program runs");
-    assert_eq!(outcome.project, "language");
-    assert!(outcome.journal_path.exists());
+    for vm in [false, true] {
+        let outcome =
+            sema_runtime::run_project_vm(&fixture(), vm).expect("language-features program runs");
+        assert_eq!(outcome.project, "language");
+        assert!(outcome.journal_path.exists());
+    }
 }

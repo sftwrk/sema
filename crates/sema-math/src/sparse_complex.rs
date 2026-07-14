@@ -8,8 +8,9 @@ use num_traits::ToPrimitive;
 
 use crate::approx_domains::Complex64;
 use crate::complex_linalg::{
-    complex_determinant, complex_inverse, complex_matmul, complex_matrix_exponential,
-    complex_matrix_logarithm, complex_matrix_sqrt, complex_matvec, complex_qr, complex_solve,
+    complex_cholesky, complex_determinant, complex_hermitian_eigen, complex_inverse,
+    complex_lu_decomposition, complex_matmul, complex_matrix_exponential, complex_matrix_logarithm,
+    complex_matrix_sqrt, complex_matvec, complex_qr, complex_solve, complex_svd, ComplexSvdFactor,
 };
 use crate::matrix::{checked_matrix, checked_vector};
 use crate::sparse::CsrMatrix;
@@ -412,6 +413,261 @@ pub(crate) fn qr_dispatch(value: &MathValue) -> R<MathValue> {
             ])
         })
         .map_err(|error| linalg_error("complex QR decomposition", DENSE_ATLAS, error))
+}
+
+pub(crate) fn lu_dispatch(value: &MathValue) -> R<MathValue> {
+    let (dimension, matrix, preserve_complex) = square_complex(value, "LU decomposition")?;
+    complex_lu_decomposition(dimension, &matrix)
+        .map(|factor| {
+            MathValue::Tuple(vec![
+                complex_matrix_value(
+                    factor.dimension,
+                    factor.dimension,
+                    factor.lower,
+                    preserve_complex,
+                ),
+                complex_matrix_value(
+                    factor.dimension,
+                    factor.dimension,
+                    factor.upper,
+                    preserve_complex,
+                ),
+                MathValue::List(
+                    factor
+                        .permutation
+                        .into_iter()
+                        .map(|index| MathValue::Int(index as i64))
+                        .collect(),
+                ),
+            ])
+        })
+        .map_err(|error| linalg_error("complex-aware LU decomposition", DENSE_ATLAS, error))
+}
+
+pub(crate) fn cholesky_dispatch(value: &MathValue) -> R<MathValue> {
+    let (dimension, matrix, preserve_complex) = square_complex(value, "Cholesky decomposition")?;
+    complex_cholesky(dimension, &matrix)
+        .map(|data| complex_matrix_value(dimension, dimension, data, preserve_complex))
+        .map_err(|error| linalg_error("complex-aware Cholesky decomposition", DENSE_ATLAS, error))
+}
+
+pub(crate) fn eigh_dispatch(value: &MathValue) -> R<MathValue> {
+    if !is_complex(value) {
+        return crate::matrix::symmetric_eigen(value).map(|result| {
+            MathValue::Tuple(vec![
+                MathValue::Vector(result.values),
+                MathValue::Matrix {
+                    rows: result.dimension,
+                    cols: result.dimension,
+                    data: result.vectors,
+                },
+            ])
+        });
+    }
+    let (dimension, matrix, _) = square_complex(value, "Hermitian eigen decomposition")?;
+    complex_hermitian_eigen(dimension, &matrix)
+        .map(|result| {
+            MathValue::Tuple(vec![
+                MathValue::Vector(result.values),
+                complex_matrix_value(result.dimension, result.dimension, result.vectors, true),
+            ])
+        })
+        .map_err(|error| linalg_error("complex Hermitian eigen decomposition", DENSE_ATLAS, error))
+}
+
+pub(crate) fn svd_dispatch(value: &MathValue) -> R<MathValue> {
+    if !is_complex(value) {
+        return crate::matrix::singular_value_decomposition(value);
+    }
+    let (rows, cols, matrix) = as_complex_matrix(value, "SVD")?
+        .ok_or_else(|| shape_err("rank-2 matrix for SVD", value))?;
+    complex_svd(rows, cols, &matrix)
+        .map(|factor| {
+            MathValue::Tuple(vec![
+                complex_matrix_value(factor.rows, factor.rank, factor.u, true),
+                MathValue::Vector(factor.singular_values),
+                complex_matrix_value(factor.rank, factor.cols, factor.vh, true),
+            ])
+        })
+        .map_err(|error| linalg_error("complex SVD", DENSE_ATLAS, error))
+}
+
+fn complex_svd_threshold(factor: &ComplexSvdFactor) -> f64 {
+    factor.singular_values[0] * factor.rows.max(factor.cols) as f64 * f64::EPSILON
+}
+
+pub(crate) fn rank_dispatch(value: &MathValue) -> R<usize> {
+    if !is_complex(value) {
+        return crate::matrix::matrix_rank(value);
+    }
+    let (rows, cols, matrix) = as_complex_matrix(value, "matrix rank")?
+        .ok_or_else(|| shape_err("rank-2 matrix for matrix rank", value))?;
+    let factor = complex_svd(rows, cols, &matrix)
+        .map_err(|error| linalg_error("complex matrix rank", DENSE_ATLAS, error))?;
+    let threshold = complex_svd_threshold(&factor);
+    Ok(factor
+        .singular_values
+        .iter()
+        .filter(|value| **value > threshold)
+        .count())
+}
+
+pub(crate) fn pseudoinverse_dispatch(value: &MathValue) -> R<MathValue> {
+    if !is_complex(value) {
+        return crate::matrix::pseudoinverse(value);
+    }
+    let (rows, cols, matrix) = as_complex_matrix(value, "pseudoinverse")?
+        .ok_or_else(|| shape_err("rank-2 matrix for pseudoinverse", value))?;
+    let factor = complex_svd(rows, cols, &matrix)
+        .map_err(|error| linalg_error("complex pseudoinverse", DENSE_ATLAS, error))?;
+    let threshold = complex_svd_threshold(&factor);
+    let mut output = vec![Complex64::ZERO; cols * rows];
+    for row in 0..cols {
+        for column in 0..rows {
+            let mut value = Complex64::ZERO;
+            for inner in 0..factor.rank {
+                if factor.singular_values[inner] <= threshold {
+                    continue;
+                }
+                let right = factor.vh[inner * cols + row].conjugate();
+                let left = factor.u[column * factor.rank + inner].conjugate();
+                let scaled = right
+                    .checked_mul(left)
+                    .and_then(|product| {
+                        product.checked_div(
+                            Complex64::from_real(factor.singular_values[inner])
+                                .expect("finite positive singular value"),
+                        )
+                    })
+                    .map_err(|_| MathError::NonFinite {
+                        what: "complex pseudoinverse product".into(),
+                    })?;
+                value = value
+                    .checked_add(scaled)
+                    .map_err(|_| MathError::NonFinite {
+                        what: "complex pseudoinverse sum".into(),
+                    })?;
+            }
+            output[row * rows + column] = value;
+        }
+    }
+    Ok(complex_matrix_value(cols, rows, output, true))
+}
+
+pub(crate) fn condition_number_dispatch(value: &MathValue) -> R<f64> {
+    if !is_complex(value) {
+        return crate::matrix::condition_number(value);
+    }
+    let (rows, cols, matrix) = as_complex_matrix(value, "condition number")?
+        .ok_or_else(|| shape_err("rank-2 matrix for condition number", value))?;
+    let factor = complex_svd(rows, cols, &matrix)
+        .map_err(|error| linalg_error("complex condition number", DENSE_ATLAS, error))?;
+    let largest = factor.singular_values[0];
+    let smallest = *factor
+        .singular_values
+        .last()
+        .expect("complex SVD is nonempty");
+    if largest == 0.0 || smallest <= complex_svd_threshold(&factor) {
+        Ok(f64::INFINITY)
+    } else {
+        Ok(largest / smallest)
+    }
+}
+
+pub(crate) fn least_squares_dispatch(matrix: &MathValue, rhs: &MathValue) -> R<MathValue> {
+    if !is_complex(matrix) && !is_complex(rhs) {
+        return crate::matrix::least_squares(matrix, rhs);
+    }
+    let (rows, cols, matrix) = as_complex_matrix(matrix, "least squares")?
+        .ok_or_else(|| shape_err("rank-2 matrix for least squares", matrix))?;
+    let rhs = as_complex_vector(rhs, "least squares")?
+        .ok_or_else(|| shape_err("rank-1 vector for least squares", rhs))?;
+    if rhs.len() != rows {
+        return Err(MathError::ShapeError {
+            expected: format!("least-squares right-hand side length {rows}"),
+            got: format!("length {}", rhs.len()),
+        });
+    }
+    let factor = complex_svd(rows, cols, &matrix)
+        .map_err(|error| linalg_error("complex least squares", DENSE_ATLAS, error))?;
+    let threshold = complex_svd_threshold(&factor);
+    let mut coefficients = vec![Complex64::ZERO; factor.rank];
+    let mut numerical_rank = 0;
+    for inner in 0..factor.rank {
+        if factor.singular_values[inner] <= threshold {
+            continue;
+        }
+        numerical_rank += 1;
+        let mut projection = Complex64::ZERO;
+        for row in 0..rows {
+            projection = projection
+                .checked_add(
+                    factor.u[row * factor.rank + inner]
+                        .conjugate()
+                        .checked_mul(rhs[row])
+                        .map_err(|_| MathError::NonFinite {
+                            what: "complex least-squares projection".into(),
+                        })?,
+                )
+                .map_err(|_| MathError::NonFinite {
+                    what: "complex least-squares projection".into(),
+                })?;
+        }
+        coefficients[inner] = projection
+            .checked_div(
+                Complex64::from_real(factor.singular_values[inner])
+                    .expect("finite positive singular value"),
+            )
+            .map_err(|_| MathError::NonFinite {
+                what: "complex least-squares coefficient".into(),
+            })?;
+    }
+    let mut solution = vec![Complex64::ZERO; cols];
+    for column in 0..cols {
+        for inner in 0..factor.rank {
+            solution[column] = solution[column]
+                .checked_add(
+                    factor.vh[inner * cols + column]
+                        .conjugate()
+                        .checked_mul(coefficients[inner])
+                        .map_err(|_| MathError::NonFinite {
+                            what: "complex least-squares solution".into(),
+                        })?,
+                )
+                .map_err(|_| MathError::NonFinite {
+                    what: "complex least-squares solution".into(),
+                })?;
+        }
+    }
+    let prediction = complex_matvec(rows, cols, &matrix, &solution)
+        .map_err(|error| linalg_error("complex least squares", DENSE_ATLAS, error))?;
+    let residual = prediction
+        .iter()
+        .zip(&rhs)
+        .map(|(actual, expected)| {
+            actual
+                .checked_sub(*expected)
+                .and_then(Complex64::abs)
+                .map(|value| value * value)
+                .map_err(|_| MathError::NonFinite {
+                    what: "complex least-squares residual".into(),
+                })
+        })
+        .collect::<R<Vec<_>>>()?
+        .into_iter()
+        .sum::<f64>()
+        .sqrt();
+    if !residual.is_finite() {
+        return Err(MathError::NonFinite {
+            what: "complex least-squares residual".into(),
+        });
+    }
+    Ok(MathValue::Tuple(vec![
+        MathValue::ComplexVector(solution),
+        MathValue::Num(residual),
+        MathValue::Int(numerical_rank as i64),
+        MathValue::Vector(factor.singular_values),
+    ]))
 }
 
 fn matrix_function_dispatch(

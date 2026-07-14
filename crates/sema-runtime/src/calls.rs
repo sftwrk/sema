@@ -1014,8 +1014,14 @@ impl Interp {
                         && args
                             .iter()
                             .all(|element_type| self.annotation_codec_supported(element_type))
-                    || self.structs.contains_key(name)
-                    || self.enums.contains_key(name)
+                    || self
+                        .structs
+                        .get(name)
+                        .is_some_and(|_| args.iter().all(|ty| self.annotation_codec_supported(ty)))
+                    || self
+                        .enums
+                        .get(name)
+                        .is_some_and(|_| args.iter().all(|ty| self.annotation_codec_supported(ty)))
             }
         }
     }

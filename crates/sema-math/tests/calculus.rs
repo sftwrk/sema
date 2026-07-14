@@ -6,8 +6,8 @@ use num_bigint::BigInt;
 use num_rational::BigRational;
 use num_traits::Zero;
 use sema_math::{
-    conditional_simplify, integrate, integrate_definite, limit_rational, taylor_series_rational,
-    CalcError, Condition, LimitSide, LimitVerdict, Sym,
+    conditional_simplify, integrate, integrate_definite, limit_rational, symbolic_product,
+    symbolic_sum, taylor_series_rational, CalcError, Condition, LimitSide, LimitVerdict, Sym,
 };
 
 #[test]
@@ -219,9 +219,26 @@ fn definite_integration_checks_the_whole_interval() {
 }
 
 #[test]
-fn unsupported_integrands_fail_loudly() {
+fn affine_elementary_integrands_are_exact_and_nonlinear_forms_fail_loudly() {
+    let x = Sym::var("x");
+    for integrand in [
+        Sym::func(
+            "sin",
+            Sym::add(Sym::mul(Sym::int(2), x.clone()), Sym::int(1)),
+        ),
+        Sym::func("exp", Sym::mul(Sym::int(3), x.clone())),
+        Sym::func("ln", x.clone()),
+    ] {
+        let antiderivative = integrate(&integrand, "x").unwrap();
+        let derivative = antiderivative.expr.diff("x").unwrap();
+        let difference = conditional_simplify(&Sym::sub(derivative, integrand)).unwrap();
+        assert_eq!(difference.expr, Sym::int(0));
+    }
+
+    let logarithm = integrate(&Sym::func("ln", x.clone()), "x").unwrap();
+    assert_eq!(logarithm.conditions, vec![Condition::Positive(x.clone())]);
     assert!(matches!(
-        integrate(&Sym::func("sin", Sym::var("x")), "x"),
+        integrate(&Sym::func("sin", Sym::pow(x, Sym::int(2))), "x"),
         Err(CalcError::Unsupported {
             op: "integrate",
             ..
@@ -281,9 +298,19 @@ fn rational_limits_distinguish_sides_and_infinities() {
 }
 
 #[test]
-fn unsupported_limit_is_typed_unknown() {
+fn continuous_limits_substitute_exactly_and_unsupported_limits_stay_unknown() {
+    let x = Sym::var("x");
     let result = limit_rational(
-        &Sym::func("sin", Sym::var("x")),
+        &Sym::func("sin", x.clone()),
+        "x",
+        &BigRational::zero(),
+        LimitSide::Both,
+    )
+    .unwrap();
+    assert_eq!(result.verdict, LimitVerdict::Finite(Sym::int(0)));
+
+    let result = limit_rational(
+        &Sym::func("sign", x),
         "x",
         &BigRational::zero(),
         LimitSide::Both,
@@ -336,6 +363,52 @@ fn rational_taylor_series_is_exact_and_bounded() {
             &BigRational::zero(),
             LimitSide::Both,
         ),
+        Err(CalcError::Resource { .. })
+    ));
+}
+
+#[test]
+fn derivative_taylor_series_and_finite_symbolic_folds_are_exact_and_bounded() {
+    let x = Sym::var("x");
+    let series =
+        taylor_series_rational(&Sym::func("exp", x), "x", &BigRational::zero(), 4).unwrap();
+    assert_eq!(
+        series.expr.exact_poly_coeffs("x").unwrap(),
+        vec![
+            BigRational::from_integer(1.into()),
+            BigRational::from_integer(1.into()),
+            BigRational::new(1.into(), 2.into()),
+            BigRational::new(1.into(), 6.into()),
+            BigRational::new(1.into(), 24.into()),
+        ]
+    );
+    assert!(series.conditions.is_empty());
+
+    let index = Sym::var("k");
+    assert_eq!(
+        symbolic_sum(
+            &Sym::pow(index.clone(), Sym::int(2)),
+            "k",
+            &1.into(),
+            &4.into(),
+        )
+        .unwrap(),
+        Sym::int(30)
+    );
+    assert_eq!(
+        symbolic_product(&index, "k", &1.into(), &5.into()).unwrap(),
+        Sym::int(120)
+    );
+    assert_eq!(
+        symbolic_sum(&index, "k", &1.into(), &0.into()).unwrap(),
+        Sym::int(0)
+    );
+    assert_eq!(
+        symbolic_product(&index, "k", &1.into(), &0.into()).unwrap(),
+        Sym::int(1)
+    );
+    assert!(matches!(
+        symbolic_sum(&index, "k", &0.into(), &1_024.into()),
         Err(CalcError::Resource { .. })
     ));
 }

@@ -59,6 +59,60 @@ Signed fractional part x - trunc(x), applied recursively to numeric containers.
 
 # symbolic
 
+## `normalize(expression) -> any`
+
+Canonical expanded multivariate polynomial in deterministic lexicographic variable order.
+
+- domain: bounded exact multivariate polynomial over QQ with at most 8 variables, degree 64, and 4096 terms
+- shape: symbolic
+- returns: `any`
+- example: `normalize(("x" + "y")^2)`
+
+## `collect(expression, variable) -> any`
+
+Collect an exact multivariate polynomial by descending powers of one variable.
+
+- domain: bounded exact multivariate polynomial over QQ and one symbolic collection variable
+- shape: symbolic
+- returns: `any`
+- example: `collect(("x" + "y")^2, "x")`
+
+## `resultant(left, right, variable) -> any`
+
+Exact multivariate resultant using a bounded division-free Sylvester determinant.
+
+- domain: two bounded exact multivariate polynomials over QQ; Sylvester dimension at most 12
+- shape: symbolic
+- returns: `any`
+- example: `resultant("x"^2 - "y", "x" - 1, "x")`
+
+## `groebner(polynomials, variables) -> any`
+
+Reduced monic lexicographic Groebner basis from a bounded exact Buchberger computation.
+
+- domain: 1..16 exact polynomials over QQ, 1..8 ordered variables, basis size at most 32 and at most 2048 Buchberger pairs
+- shape: symbolic
+- returns: `any`
+- example: `groebner(["x"^2 - "y", "x" * "y" - 1], ["x", "y"])`
+
+## `normal_form(expression, basis, variables) -> any`
+
+Deterministic exact multivariate remainder modulo an ordered polynomial basis.
+
+- domain: one exact polynomial, at most 32 exact basis polynomials, and 1..8 ordered variables
+- shape: symbolic
+- returns: `any`
+- example: `normal_form("x"^2, ["x"^2 - "y"], ["x", "y"])`
+
+## `assumptions(expression) -> any`
+
+Return the normalized explicit domain assumptions required by a symbolic expression.
+
+- domain: bounded real symbolic expression with representable nonzero, nonnegative, or positive definedness conditions
+- shape: symbolic
+- returns: `any`
+- example: `assumptions(1 / "x")`
+
 ## `cancel(expression) -> tuple[Sym, list[Sym]]`
 
 Condition-aware cancellation returning the simplified expression and every required real-domain condition.
@@ -70,30 +124,95 @@ Condition-aware cancellation returning the simplified expression and every requi
 
 ## `integrate(expression, variable, lower?, upper?) -> tuple[Sym, list[Sym]]`
 
-Exact conditional antiderivative, or exact definite integral when lower and upper bounds are provided.
+Exact conditional antiderivative for the bounded polynomial, rational-power, and affine-elementary fragment, or an exact definite integral when bounds are provided.
 
-- domain: bounded exact rational-power fragment; optional exact bounds must satisfy every side condition
+- domain: bounded exact rational powers plus affine exp/sin/cos/sinh/cosh/ln/sqrt/reciprocal forms; optional exact bounds must satisfy every side condition
 - shape: symbolic
 - returns: `tuple[Sym, list[Sym]]`
 - example: `integrate("x"^2, "x")`
 
 ## `limit(expression, variable, point, side?) -> tuple[Sym, list[Sym]]`
 
-Exact rational-function limit with explicit one-sided pole behavior, source-domain conditions, and typed unknown/unsupported results.
+Exact rational-function limit with one-sided pole behavior or substitution-checked continuous elementary limit, preserving source-domain conditions and typed unknown outcomes.
 
-- domain: bounded exact univariate rational function at an exact finite point; side is both, left, or right
+- domain: bounded exact univariate rational functions or domain-valid continuous elementary expressions at an exact finite point; side is both, left, or right
 - shape: symbolic
 - returns: `tuple[Sym, list[Sym]]`
 - example: `limit(("x"^2 - 1) / ("x" - 1), "x", 1)`
 
 ## `series(expression, variable, point, order) -> tuple[Sym, list[Sym]]`
 
-Exact Taylor polynomial through the requested order with source-domain conditions; the omitted remainder is O((x-point)^(order+1)).
+Exact rational-recurrence or derivative-generated Taylor polynomial through the requested order with source-domain conditions.
 
-- domain: bounded exact univariate rational Taylor series at an exact finite point, order 0..=12; Laurent poles unsupported
+- domain: bounded exact univariate rational or differentiable elementary Taylor series at an exact finite point, order 0..=12; Laurent poles unsupported
 - shape: symbolic
 - returns: `tuple[Sym, list[Sym]]`
 - example: `series(1 / (1 - "x"), "x", 0, 3)`
+
+## `partial(expression, variable) -> any`
+
+Symbolic partial derivative using the checked product, chain, and power rules.
+
+- domain: bounded exact/formal symbolic expression and one explicit differentiation variable
+- shape: symbolic
+- returns: `any`
+- example: `partial(sin("x") * "x", "x")`
+
+## `taylor(expression, variable, point, order) -> tuple[Sym, list[Sym]]`
+
+Alias of the checked bounded Taylor-series kernel.
+
+- domain: bounded exact univariate rational or differentiable elementary Taylor series at an exact finite point, order 0..=12
+- shape: symbolic
+- returns: `tuple[Sym, list[Sym]]`
+- example: `taylor(exp("x"), "x", 0, 4)`
+
+## `symbolic.sum(expression, variable, lower, upper) -> any`
+
+Exact bounded inclusive symbolic summation by checked substitution.
+
+- domain: exact symbolic expression over an inclusive finite i64 interval of at most 1024 terms
+- shape: reduction
+- returns: `any`
+- example: `symbolic.sum("k"^2, "k", 1, 4)`
+
+## `symbolic.product(expression, variable, lower, upper) -> any`
+
+Exact bounded inclusive symbolic product by checked substitution.
+
+- domain: exact symbolic expression over an inclusive finite i64 interval of at most 1024 terms
+- shape: reduction
+- returns: `any`
+- example: `symbolic.product("k", "k", 1, 5)`
+
+# formal
+
+## `rewrite(source, target) -> ProofResult`
+
+Produce and independently replay an exact polynomial identity certificate authorizing the requested rewrite; never returns Proved from producer output alone.
+
+- domain: bounded exact ZZ polynomial identity: at most 8 variables, degree 32, 4096 terms, and i128 coefficients
+- shape: constructor
+- returns: `ProofResult`
+- example: `rewrite(("x" + 1)^2, "x"^2 + 2*"x" + 1)`
+
+## `prove_bezout(left, right) -> ProofResult`
+
+Produce and independently replay an exact ZZ certificate that left*x + right*y equals the canonical nonnegative gcd. Results expose typed certificate_data and a domain-separated SHA-256 proof_ref while retaining legacy certificate text and legacy_proof_ref for migration; unsupported bounds return Unknown.
+
+- domain: exact integers of at most 4,096 bits; producer and independent checker each allow at most 10,000 Euclidean steps
+- shape: constructor
+- returns: `ProofResult`
+- example: `prove_bezout(-240, 46)`
+
+## `verify_bezout(left, right, gcd, left_coefficient, right_coefficient) -> ProofResult`
+
+Independently replay caller-supplied certificate fields; corruption and resource bounds return Unknown and can never forge an accepted proof.
+
+- domain: caller-supplied v1/ZZ Bézout fields, each at most 4,096 bits; independent checker allows at most 10,000 Euclidean steps
+- shape: constructor
+- returns: `ProofResult`
+- example: `verify_bezout(-240, 46, 2, 9, 47)`
 
 # number_theory
 
@@ -251,26 +370,6 @@ Ascending monomial coefficients (exactly one per sample point) of the unique int
 - shape: constructor
 - returns: `list[int | rational | float]`
 - example: `polynomial_interpolate([0, 1, 2], [1, 3, 7])`
-
-# formal
-
-## `prove_bezout(left, right) -> ProofResult`
-
-Produce and independently replay an exact ZZ certificate that left*x + right*y equals the canonical nonnegative gcd. Results expose typed certificate_data and a domain-separated SHA-256 proof_ref while retaining legacy certificate text and legacy_proof_ref for migration; unsupported bounds return Unknown.
-
-- domain: exact integers of at most 4,096 bits; producer and independent checker each allow at most 10,000 Euclidean steps
-- shape: constructor
-- returns: `ProofResult`
-- example: `prove_bezout(-240, 46)`
-
-## `verify_bezout(left, right, gcd, left_coefficient, right_coefficient) -> ProofResult`
-
-Independently replay caller-supplied certificate fields; corruption and resource bounds return Unknown and can never forge an accepted proof.
-
-- domain: caller-supplied v1/ZZ Bézout fields, each at most 4,096 bits; independent checker allows at most 10,000 Euclidean steps
-- shape: constructor
-- returns: `ProofResult`
-- example: `verify_bezout(-240, 46, 2, 9, 47)`
 
 # statistics
 
@@ -465,6 +564,114 @@ Deterministic rank-1 full cross-correlation in ascending lag order with compensa
 - returns: `Vec`
 - example: `correlate([1.0, 2.0, 3.0], [4.0, 5.0])`
 
+## `dft(signal) -> Vec[float | complex]`
+
+Deterministic forward discrete Fourier transform with the negative-exponent convention and no forward normalization.
+
+- domain: nonempty finite real/complex rank-1 signal of at most 16,384 points; direct work is capped at 4,194,304 terms
+- shape: transform
+- returns: `Vec[float | complex]`
+- example: `dft([1.0, 0.0, -1.0, 0.0])`
+
+## `DFT(signal) -> Vec[float | complex]`
+
+Uppercase alias of dft.
+
+- domain: same bounded signal contract as dft
+- shape: transform
+- returns: `Vec[float | complex]`
+- example: `DFT([1.0, 0.0, -1.0, 0.0])`
+
+## `fft(signal) -> Vec[float | complex]`
+
+Deterministic forward FFT with the DFT convention; arbitrary bounded lengths are accepted.
+
+- domain: nonempty finite real/complex rank-1 signal of at most 16,384 points; power-of-two inputs use radix-2 and other lengths use the bounded direct transform
+- shape: transform
+- returns: `Vec[float | complex]`
+- example: `fft([1.0, 0.0, -1.0, 0.0])`
+
+## `FFT(signal) -> Vec[float | complex]`
+
+Uppercase alias of fft.
+
+- domain: same bounded signal contract as fft
+- shape: transform
+- returns: `Vec[float | complex]`
+- example: `FFT([1.0, 0.0, -1.0, 0.0])`
+
+## `ifft(signal) -> Vec[float | complex]`
+
+Inverse DFT/FFT using positive exponent and exact 1/n normalization.
+
+- domain: nonempty finite real/complex rank-1 spectrum of at most 16,384 points under the same work ceilings as fft
+- shape: transform
+- returns: `Vec[float | complex]`
+- example: `ifft(fft([1.0, 2.0, 3.0, 4.0]))`
+
+## `IFFT(signal) -> Vec[float | complex]`
+
+Uppercase alias of ifft.
+
+- domain: same bounded spectrum contract as ifft
+- shape: transform
+- returns: `Vec[float | complex]`
+- example: `IFFT(FFT([1.0, 2.0, 3.0, 4.0]))`
+
+## `autocorrelation(signal) -> Vec[float | complex]`
+
+Full Hermitian autocorrelation in ascending lag order from -(n-1) through n-1.
+
+- domain: nonempty finite real/complex rank-1 signal whose direct n^2 work is at most 4,194,304 terms
+- shape: transform
+- returns: `Vec[float | complex]`
+- example: `autocorrelation([1.0, 2.0, 3.0])`
+
+## `stft(signal, window_size, hop_size) -> Matrix[float | complex]`
+
+Short-time Fourier transform returning a frame-by-frequency complex matrix with deterministic framing and no implicit padding.
+
+- domain: nonempty finite real/complex rank-1 signal; 1 &lt;= hop_size &lt;= window_size &lt;= signal length; complete frames only, periodic Hann window, at most 32,000,000 bounded transform-work units
+- shape: transform
+- returns: `Matrix[float | complex]`
+- example: `stft([1.0, 2.0, 3.0, 4.0], 2, 1)`
+
+## `STFT(signal, window_size, hop_size) -> Matrix[float | complex]`
+
+Short-time Fourier transform returning a frame-by-frequency complex matrix with deterministic framing and no implicit padding.
+
+- domain: nonempty finite real/complex rank-1 signal; 1 &lt;= hop_size &lt;= window_size &lt;= signal length; complete frames only, periodic Hann window, at most 32,000,000 bounded transform-work units
+- shape: transform
+- returns: `Matrix[float | complex]`
+- example: `stft([1.0, 2.0, 3.0, 4.0], 2, 1)`
+
+## `hilbert_transform(signal) -> Vec[float | complex]`
+
+Analytic signal formed by the standard one-sided DFT multiplier; the real part reconstructs the input.
+
+- domain: nonempty finite-real rank-1 signal of at most 16,384 points under the fft work contract
+- shape: transform
+- returns: `Vec[float | complex]`
+- example: `hilbert_transform([1.0, 0.0, -1.0, 0.0])`
+
+## `wavelet(signal, levels) -> Vec[float | complex]`
+
+Orthonormal Haar discrete wavelet transform with recursively packed approximation/detail coefficients.
+
+- domain: nonempty finite real/complex power-of-two rank-1 signal through 16,384 points; levels is in 1..=log2(length)
+- shape: transform
+- returns: `Vec[float | complex]`
+- example: `wavelet([1.0, 1.0, -1.0, -1.0], 2)`
+
+## `radon_transform(image, angles) -> Matrix`
+
+Deterministic pixel-driven parallel-beam Radon transform using linear detector-bin splatting.
+
+- domain: nonempty finite rank-2 real image and 1..=720 finite angles in radians; detector count spans the odd diagonal and pixel/angle work is capped at 32,000,000
+- shape: transform
+- returns: `Matrix`
+- example: `radon_transform([[1.0, 0.0], [0.0, 1.0]], [0.0, 1.5707963267948966])`
+
 # distributions
 
 ## `normal_pdf(x, loc, scale) -> float`
@@ -539,16 +746,304 @@ Normal quantile from a strict negative log-probability, preserving underflowed a
 - returns: `float`
 - example: `normal_logppf(-800.0, 0.0, 1.0)`
 
+## `normal_sample(loc, scale, count, seed) -> Vec`
+
+Deterministic explicit-seed Normal sampling via SplitMix64 and Box-Muller; no ambient entropy.
+
+- domain: finite loc, scale &gt; 0, count in 1..=1,000,000, and a nonnegative 64-bit explicit seed
+- shape: constructor
+- returns: `Vec`
+- example: `normal_sample(0.0, 1.0, 4, 42)`
+
+## `normal_moments(loc, scale) -> Vec`
+
+Normal [mean, variance, skewness, excess_kurtosis].
+
+- domain: finite loc and scale &gt; 0
+- shape: constructor
+- returns: `Vec`
+- example: `normal_moments(2.0, 3.0)`
+
+## `normal_fit(samples) -> Vec`
+
+Bounded Normal maximum-likelihood [location, scale] fit using stable online moments.
+
+- domain: 2..=1,000,000 finite real samples with positive MLE variance
+- shape: reduction
+- returns: `Vec`
+- example: `normal_fit([-1.0, 1.0])`
+
+## `normal_log_likelihood(samples, loc, scale) -> float`
+
+Compensated finite Normal log-likelihood.
+
+- domain: 1..=1,000,000 finite real samples, finite loc, and scale &gt; 0
+- shape: reduction
+- returns: `float`
+- example: `normal_log_likelihood([-1.0, 1.0], 0.0, 1.0)`
+
+## `bernoulli_pmf(outcome, probability) -> float`
+
+Bernoulli probability mass, returning zero outside outcomes {0, 1}.
+
+- domain: exact integer outcome and finite 0 &lt; probability &lt; 1
+- shape: scalar
+- returns: `float`
+- example: `bernoulli_pmf(1, 0.25)`
+
+## `bernoulli_cdf(outcome, probability) -> float`
+
+Bernoulli cumulative distribution.
+
+- domain: exact integer outcome and finite 0 &lt; probability &lt; 1
+- shape: scalar
+- returns: `float`
+- example: `bernoulli_cdf(0, 0.25)`
+
+## `bernoulli_ppf(quantile, probability) -> int`
+
+Bernoulli inverse cumulative distribution.
+
+- domain: finite strict-interior quantile and 0 &lt; probability &lt; 1
+- shape: scalar
+- returns: `int`
+- example: `bernoulli_ppf(0.8, 0.25)`
+
+## `bernoulli_sample(probability, count, seed) -> list[int]`
+
+Deterministic explicit-seed Bernoulli samples.
+
+- domain: finite 0 &lt; probability &lt; 1, count in 1..=1,000,000, and a nonnegative 64-bit explicit seed
+- shape: constructor
+- returns: `list[int]`
+- example: `bernoulli_sample(0.25, 4, 42)`
+
+## `bernoulli_moments(probability) -> Vec`
+
+Bernoulli [mean, variance, skewness, excess_kurtosis].
+
+- domain: finite 0 &lt; probability &lt; 1
+- shape: constructor
+- returns: `Vec`
+- example: `bernoulli_moments(0.25)`
+
+## `bernoulli_fit(samples) -> float`
+
+Bernoulli maximum-likelihood probability fit.
+
+- domain: 1..=1,000,000 exact samples in {0, 1}
+- shape: reduction
+- returns: `float`
+- example: `bernoulli_fit([0, 1, 1, 0])`
+
+## `bernoulli_log_likelihood(samples, probability) -> float`
+
+Finite Bernoulli log-likelihood.
+
+- domain: 1..=1,000,000 exact samples in {0, 1} and finite 0 &lt; probability &lt; 1
+- shape: reduction
+- returns: `float`
+- example: `bernoulli_log_likelihood([0, 1], 0.5)`
+
+## `uniform_pdf(value, low, high) -> float`
+
+Continuous uniform density on the closed support.
+
+- domain: finite value and finite high &gt; low
+- shape: scalar
+- returns: `float`
+- example: `uniform_pdf(0.0, -1.0, 1.0)`
+
+## `uniform_cdf(value, low, high) -> float`
+
+Continuous uniform cumulative distribution.
+
+- domain: finite value and finite high &gt; low
+- shape: scalar
+- returns: `float`
+- example: `uniform_cdf(0.0, -1.0, 1.0)`
+
+## `uniform_ppf(quantile, low, high) -> float`
+
+Continuous uniform inverse cumulative distribution.
+
+- domain: finite 0 &lt; quantile &lt; 1 and finite high &gt; low
+- shape: scalar
+- returns: `float`
+- example: `uniform_ppf(0.75, -1.0, 1.0)`
+
+## `uniform_sample(low, high, count, seed) -> Vec`
+
+Deterministic explicit-seed continuous uniform samples.
+
+- domain: finite high &gt; low, count in 1..=1,000,000, and a nonnegative 64-bit explicit seed
+- shape: constructor
+- returns: `Vec`
+- example: `uniform_sample(-1.0, 1.0, 4, 42)`
+
+## `uniform_moments(low, high) -> Vec`
+
+Continuous uniform [mean, variance, skewness, excess_kurtosis].
+
+- domain: finite high &gt; low
+- shape: constructor
+- returns: `Vec`
+- example: `uniform_moments(-1.0, 1.0)`
+
+## `uniform_fit(samples) -> Vec`
+
+Continuous uniform [low, high] maximum-likelihood support fit.
+
+- domain: 1..=1,000,000 finite real samples with distinct extrema
+- shape: reduction
+- returns: `Vec`
+- example: `uniform_fit([-2.0, 1.0, 4.0])`
+
+## `uniform_log_likelihood(samples, low, high) -> float`
+
+Finite continuous uniform log-likelihood; out-of-support samples fail typed.
+
+- domain: 1..=1,000,000 finite real samples all inside finite high &gt; low
+- shape: reduction
+- returns: `float`
+- example: `uniform_log_likelihood([-1.0, 1.0], -2.0, 2.0)`
+
+## `exponential_pdf(value, rate) -> float`
+
+Exponential density, zero below its support.
+
+- domain: finite value and finite rate &gt; 0
+- shape: scalar
+- returns: `float`
+- example: `exponential_pdf(1.0, 2.0)`
+
+## `exponential_cdf(value, rate) -> float`
+
+Stable exponential cumulative distribution.
+
+- domain: finite value and finite rate &gt; 0
+- shape: scalar
+- returns: `float`
+- example: `exponential_cdf(1.0, 2.0)`
+
+## `exponential_ppf(quantile, rate) -> float`
+
+Exponential inverse cumulative distribution using log1p.
+
+- domain: finite 0 &lt; quantile &lt; 1 and finite rate &gt; 0
+- shape: scalar
+- returns: `float`
+- example: `exponential_ppf(0.8, 2.0)`
+
+## `exponential_sample(rate, count, seed) -> Vec`
+
+Deterministic explicit-seed exponential samples by inverse transform.
+
+- domain: finite rate &gt; 0, count in 1..=1,000,000, and a nonnegative 64-bit explicit seed
+- shape: constructor
+- returns: `Vec`
+- example: `exponential_sample(2.0, 4, 42)`
+
+## `exponential_moments(rate) -> Vec`
+
+Exponential [mean, variance, skewness, excess_kurtosis].
+
+- domain: finite rate &gt; 0
+- shape: constructor
+- returns: `Vec`
+- example: `exponential_moments(2.0)`
+
+## `exponential_fit(samples) -> float`
+
+Exponential maximum-likelihood rate fit.
+
+- domain: 1..=1,000,000 finite nonnegative samples with positive sum
+- shape: reduction
+- returns: `float`
+- example: `exponential_fit([0.25, 0.75])`
+
+## `exponential_log_likelihood(samples, rate) -> float`
+
+Compensated finite exponential log-likelihood.
+
+- domain: 1..=1,000,000 finite nonnegative samples and finite rate &gt; 0
+- shape: reduction
+- returns: `float`
+- example: `exponential_log_likelihood([0.25, 0.75], 2.0)`
+
+## `poisson_pmf(outcome, rate) -> float`
+
+Poisson probability mass with log-gamma scaling; negative outcomes return zero.
+
+- domain: exact integer outcome and finite 0 &lt; rate &lt;= 64
+- shape: scalar
+- returns: `float`
+- example: `poisson_pmf(4, 4.0)`
+
+## `poisson_cdf(outcome, rate) -> float`
+
+Poisson cumulative distribution by bounded compensated recurrence.
+
+- domain: exact integer outcome, finite 0 &lt; rate &lt;= 64, and at most 1,000,000 recurrence steps
+- shape: scalar
+- returns: `float`
+- example: `poisson_cdf(4, 4.0)`
+
+## `poisson_ppf(quantile, rate) -> int`
+
+Poisson inverse cumulative distribution by bounded recurrence.
+
+- domain: finite 0 &lt; quantile &lt; 1, finite 0 &lt; rate &lt;= 64, and at most 1,000,000 recurrence steps
+- shape: scalar
+- returns: `int`
+- example: `poisson_ppf(0.5, 4.0)`
+
+## `poisson_sample(rate, count, seed) -> list[int]`
+
+Deterministic explicit-seed Poisson samples using bounded Knuth draws.
+
+- domain: finite 0 &lt; rate &lt;= 64, count in 1..=1,000,000, a nonnegative 64-bit explicit seed, and at most 32,000,000 draws
+- shape: constructor
+- returns: `list[int]`
+- example: `poisson_sample(4.0, 4, 42)`
+
+## `poisson_moments(rate) -> Vec`
+
+Poisson [mean, variance, skewness, excess_kurtosis].
+
+- domain: finite 0 &lt; rate &lt;= 64
+- shape: constructor
+- returns: `Vec`
+- example: `poisson_moments(4.0)`
+
+## `poisson_fit(samples) -> float`
+
+Poisson maximum-likelihood rate fit.
+
+- domain: 1..=1,000,000 exact nonnegative samples
+- shape: reduction
+- returns: `float`
+- example: `poisson_fit([2, 4, 6])`
+
+## `poisson_log_likelihood(samples, rate) -> float`
+
+Compensated finite Poisson log-likelihood.
+
+- domain: 1..=1,000,000 exact nonnegative samples and finite 0 &lt; rate &lt;= 64
+- shape: reduction
+- returns: `float`
+- example: `poisson_log_likelihood([2, 4, 6], 4.0)`
+
 # numerics
 
-## `ode_rk45(rhs, t0, y0, t1, rtol, atol, max_steps) -> tuple[Approx[Vec], int, int]`
+## `ode(rhs, t0, y0, t1, rtol, atol, max_steps, params, method) -> tuple[Approx[Vec], int, int]`
 
-Dormand-Prince 5(4) integration returning (Approx(final_state), accepted_steps, rejected_steps); stiffness, events, dense output, DAE, and PDE are unsupported.
+Bounded ordinary-differential-equation solver selected by its final method argument; `rk45` uses adaptive Dormand-Prince 5(4) and returns (Approx(final_state), accepted_steps, rejected_steps). Parameter-vector items are appended to callback arguments after (t, y). Unsupported methods, stiffness, events, dense output, DAE, and PDE fail typed.
 
-- domain: finite dense real state of dimension 1..=256, finite rtol &gt; 0, atol &gt;= 0, and max_steps in 1..=1,000,000; explicit non-stiff systems only
+- domain: finite dense real state of dimension 1..=256, finite rtol &gt; 0, atol &gt;= 0, max_steps in 1..=1,000,000, finite real parameter vector of length 0..=64, and a final supported literal solver id (currently `rk45`)
 - shape: time evolution
 - returns: `tuple[Approx[Vec], int, int]`
-- example: `ode_rk45(ode_rhs, 0.0, [1.0], 1.0, 1e-9, 1e-12, 10000)`
+- example: `ode(ode_rhs, 0.0, [1.0], 1.0, 1e-9, 1e-12, 10000, [], "rk45")`
 
 # optimization
 
@@ -572,13 +1067,13 @@ Alias of linear_program with identical status, residual, bounds, and determinist
 
 # linalg
 
-## `det(matrix) -> float`
+## `det(matrix) -> float | complex`
 
-Determinant via checked partial-pivot LU; singular matrices return 0.0.
+Determinant via checked partial-pivot LU; singular matrices return numeric zero in the input domain.
 
-- domain: finite non-empty square dense real matrix within the bounded LU work profile
+- domain: finite non-empty square dense real or complex matrix within the bounded pivoted-LU work profile
 - shape: reduction
-- returns: `float`
+- returns: `float | complex`
 - example: `det([[1.0, 2.0], [3.0, 4.0]])`
 
 ## `solve(matrix, rhs) -> Vec[float | complex]`
@@ -590,104 +1085,167 @@ Solve A x = b with checked LU, conditioning, and residual validation; any comple
 - returns: `Vec[float | complex]`
 - example: `solve([[2.0, 0.0], [0.0, 4.0]], [2.0, 8.0])`
 
-## `inv(matrix) -> Matrix`
+## `inv(matrix) -> Matrix[float | complex]`
 
-Checked dense matrix inverse with condition and residual validation.
+Checked dense real or complex matrix inverse with conditioning and residual validation.
 
-- domain: finite non-singular square dense real matrix within the bounded LU work profile
+- domain: finite non-singular square dense real or complex matrix within the bounded pivoted-LU work profile
 - shape: decomposition
-- returns: `Matrix`
+- returns: `Matrix[float | complex]`
 - example: `inv([[4.0, 7.0], [2.0, 6.0]])`
 
-## `qr(matrix) -> tuple[Matrix, Matrix]`
+## `qr(matrix) -> tuple[Matrix[float | complex], Matrix[float | complex]]`
 
-Checked Householder QR decomposition returning (Q, R).
+Checked Householder QR returning (Q, R); complex inputs use phase-correct reflectors and conjugate orthogonality checks.
 
-- domain: finite non-empty dense real matrix within the bounded Householder work profile
+- domain: finite non-empty dense real or complex matrix within the bounded Householder work profile
 - shape: decomposition
-- returns: `tuple[Matrix, Matrix]`
+- returns: `tuple[Matrix[float | complex], Matrix[float | complex]]`
 - example: `qr([[1.0, 0.0], [0.0, 2.0]])`
 
-## `svd(matrix) -> tuple[Matrix, Vec, Matrix]`
+## `lu(matrix) -> tuple[Matrix[float | complex], Matrix[float | complex], list[int]]`
 
-Reduced singular-value decomposition returning (U, descending singular values, Vt) with reconstruction and orthogonality checks.
+Checked partial-pivot LU returning (L, U, permutation) with P A = L U; real operands retain real matrices.
 
-- domain: finite nonempty rank-2 dense real matrix; reduced outputs and bounded scale-normalized one-sided Jacobi work
+- domain: finite non-empty square dense real or complex matrix within the bounded checked partial-pivot LU work profile
 - shape: decomposition
-- returns: `tuple[Matrix, Vec, Matrix]`
+- returns: `tuple[Matrix[float | complex], Matrix[float | complex], list[int]]`
+- example: `lu([[2.0, 1.0], [1.0, 3.0]])`
+
+## `cholesky(matrix) -> Matrix[float | complex]`
+
+Lower-triangular Cholesky factor with Hermitian, positive-definite, and reconstruction checks.
+
+- domain: finite non-empty Hermitian positive-definite dense real or complex matrix within the bounded cubic work profile
+- shape: decomposition
+- returns: `Matrix[float | complex]`
+- example: `cholesky([[4.0, 2.0], [2.0, 5.0]])`
+
+## `trace(matrix) -> float | complex`
+
+Checked diagonal sum preserving real or complex dtype.
+
+- domain: finite non-empty square dense real or complex matrix
+- shape: reduction
+- returns: `float | complex`
+- example: `trace([[1.0, 0.0], [0.0, 2.0]])`
+
+## `tr(matrix) -> float | complex`
+
+Alias of trace with identical checked diagonal-sum semantics.
+
+- domain: alias of trace over the same finite non-empty square dense real or complex matrix domain
+- shape: reduction
+- returns: `float | complex`
+- example: `tr([[1.0, 0.0], [0.0, 2.0]])`
+
+## `matrix_exp(matrix) -> Matrix[float | complex]`
+
+Principal matrix exponential with aggregate work and convergence gates.
+
+- domain: finite non-empty square dense real or complex matrix; bounded scaling-and-squaring Taylor profile
+- shape: decomposition
+- returns: `Matrix[float | complex]`
+- example: `matrix_exp([[0.0, 1.0], [-1.0, 0.0]])`
+
+## `matrix_sqrt(matrix) -> Matrix[float | complex]`
+
+Principal matrix square root with iteration, aggregate-work, and reconstruction-residual gates.
+
+- domain: finite non-singular square dense real or complex matrix in the convergent bounded Denman-Beavers profile
+- shape: decomposition
+- returns: `Matrix[float | complex]`
+- example: `matrix_sqrt([[4.0, 0.0], [0.0, 9.0]])`
+
+## `matrix_log(matrix) -> Matrix[float | complex]`
+
+Principal matrix logarithm with bounded root reduction, aggregate work, and series convergence gates.
+
+- domain: finite non-singular square dense real or complex matrix in the bounded principal-root and atanh-series profile
+- shape: decomposition
+- returns: `Matrix[float | complex]`
+- example: `matrix_log([[1.0, 0.0], [0.0, 2.0]])`
+
+## `svd(matrix) -> tuple[Matrix[float | complex], Vec[float], Matrix[float | complex]]`
+
+Reduced real/complex singular-value decomposition returning (U, descending real singular values, Vh) with reconstruction and conjugate-orthogonality checks.
+
+- domain: finite nonempty rank-2 dense real or complex matrix; reduced outputs and bounded scale-normalized Hermitian Jacobi work
+- shape: decomposition
+- returns: `tuple[Matrix[float | complex], Vec[float], Matrix[float | complex]]`
 - example: `svd([[3.0, 0.0], [0.0, 2.0]])`
 
-## `pseudoinverse(matrix) -> Matrix`
+## `pseudoinverse(matrix) -> Matrix[float | complex]`
 
-Moore-Penrose pseudoinverse derived from the checked reduced SVD with the public rank cutoff.
+Moore-Penrose pseudoinverse derived from the checked reduced real/complex SVD with the public rank cutoff.
 
-- domain: finite nonempty rank-2 dense real matrix; SVD cutoff s_max * max(rows, cols) * f64::EPSILON; output shape cols x rows; bounded derived work
+- domain: finite nonempty rank-2 dense real or complex matrix; SVD cutoff s_max * max(rows, cols) * f64::EPSILON; output shape cols x rows; bounded derived work
 - shape: decomposition
-- returns: `Matrix`
+- returns: `Matrix[float | complex]`
 - example: `pinv([[1.0, 0.0], [0.0, 2.0]])`
 
-## `pinv(matrix) -> Matrix`
+## `pinv(matrix) -> Matrix[float | complex]`
 
-Moore-Penrose pseudoinverse derived from the checked reduced SVD with the public rank cutoff.
+Moore-Penrose pseudoinverse derived from the checked reduced real/complex SVD with the public rank cutoff.
 
-- domain: finite nonempty rank-2 dense real matrix; SVD cutoff s_max * max(rows, cols) * f64::EPSILON; output shape cols x rows; bounded derived work
+- domain: finite nonempty rank-2 dense real or complex matrix; SVD cutoff s_max * max(rows, cols) * f64::EPSILON; output shape cols x rows; bounded derived work
 - shape: decomposition
-- returns: `Matrix`
+- returns: `Matrix[float | complex]`
 - example: `pinv([[1.0, 0.0], [0.0, 2.0]])`
 
-## `least_squares(matrix, rhs) -> tuple[Vec, float, int, Vec]`
+## `least_squares(matrix, rhs) -> tuple[Vec[float | complex], float, int, Vec[float]]`
 
-Minimum-norm SVD least-squares result as (solution, residual norm, numerical rank, singular values), with a normal-equation self-check.
+Minimum-norm real/complex SVD least-squares result as (solution, residual norm, numerical rank, singular values), with an explicit residual.
 
-- domain: finite nonempty rank-2 dense real matrix and finite right-hand side of length rows; same SVD cutoff as rank/pinv; bounded derived work
+- domain: finite nonempty rank-2 dense real or complex matrix and finite real or complex right-hand side of length rows; same SVD cutoff as rank/pinv; bounded derived work
 - shape: decomposition
-- returns: `tuple[Vec, float, int, Vec]`
+- returns: `tuple[Vec[float | complex], float, int, Vec[float]]`
 - example: `lstsq([[1.0], [1.0]], [1.0, 2.0])`
 
-## `lstsq(matrix, rhs) -> tuple[Vec, float, int, Vec]`
+## `lstsq(matrix, rhs) -> tuple[Vec[float | complex], float, int, Vec[float]]`
 
-Minimum-norm SVD least-squares result as (solution, residual norm, numerical rank, singular values), with a normal-equation self-check.
+Minimum-norm real/complex SVD least-squares result as (solution, residual norm, numerical rank, singular values), with an explicit residual.
 
-- domain: finite nonempty rank-2 dense real matrix and finite right-hand side of length rows; same SVD cutoff as rank/pinv; bounded derived work
+- domain: finite nonempty rank-2 dense real or complex matrix and finite real or complex right-hand side of length rows; same SVD cutoff as rank/pinv; bounded derived work
 - shape: decomposition
-- returns: `tuple[Vec, float, int, Vec]`
+- returns: `tuple[Vec[float | complex], float, int, Vec[float]]`
 - example: `lstsq([[1.0], [1.0]], [1.0, 2.0])`
 
 ## `condition_number(matrix) -> float`
 
-Spectral condition number from checked singular values; infinity explicitly represents numerical rank deficiency.
+Spectral condition number from checked real/complex singular values; infinity explicitly represents numerical rank deficiency.
 
-- domain: finite nonempty rank-2 dense real matrix; spectral 2-norm condition using the public SVD cutoff; numerically rank-deficient matrices return infinity
+- domain: finite nonempty rank-2 dense real or complex matrix; spectral 2-norm condition using the public SVD cutoff; numerically rank-deficient matrices return infinity
 - shape: reduction
 - returns: `float`
 - example: `cond([[1.0, 0.0], [0.0, 2.0]])`
 
 ## `cond(matrix) -> float`
 
-Spectral condition number from checked singular values; infinity explicitly represents numerical rank deficiency.
+Spectral condition number from checked real/complex singular values; infinity explicitly represents numerical rank deficiency.
 
-- domain: finite nonempty rank-2 dense real matrix; spectral 2-norm condition using the public SVD cutoff; numerically rank-deficient matrices return infinity
+- domain: finite nonempty rank-2 dense real or complex matrix; spectral 2-norm condition using the public SVD cutoff; numerically rank-deficient matrices return infinity
 - shape: reduction
 - returns: `float`
 - example: `cond([[1.0, 0.0], [0.0, 2.0]])`
 
 ## `rank(matrix) -> int`
 
-Scale-relative numerical matrix rank using the same singular values as svd.
+Scale-relative numerical matrix rank using the same real singular values as the checked real/complex SVD.
 
-- domain: same finite nonempty reduced-SVD domain; threshold s_max * max(rows, cols) * f64::EPSILON
+- domain: finite nonempty rank-2 dense real or complex reduced-SVD domain; threshold s_max * max(rows, cols) * f64::EPSILON
 - shape: reduction
 - returns: `int`
-- example: `rank([[1e-12]])`
+- example: `rank([[1.0, 0.0], [0.0, 0.0]])`
 
-## `eigh(matrix) -> tuple[Vec, Matrix]`
+## `eigh(matrix) -> tuple[Vec[float], Matrix[float | complex]]`
 
-Symmetric eigendecomposition with ascending eigenvalues and normalized eigenvectors.
+Symmetric/Hermitian eigendecomposition with ascending real eigenvalues, normalized eigenvectors, and reconstruction checks.
 
-- domain: finite symmetric non-empty square dense real matrix within the bounded Jacobi profile
+- domain: finite Hermitian non-empty square dense real or complex matrix within the bounded real-symmetric Jacobi profile
 - shape: decomposition
-- returns: `tuple[Vec, Matrix]`
-- example: `eigh([[2.0, 1.0], [1.0, 2.0]])`
+- returns: `tuple[Vec[float], Matrix[float | complex]]`
+- example: `eigh([[2.0, 1.0], [1.0, 3.0]])`
 
 ## `matmul(a, b) -> Matrix[float | complex]`
 
@@ -782,6 +1340,24 @@ Forward-mode Jacobian-vector product without materializing the Jacobian; variabl
 - shape: differential
 - returns: `float | Vec`
 - example: `jvp([x^2, x * y], [1.0, -0.5])`
+
+## `vjp(target, cotangent) -> float | Vec`
+
+Vector-Jacobian product. The bounded reference lane contracts the exact forward-dual Jacobian and does not allocate an unbounded reverse tape.
+
+- domain: scalar or flat-vector result over a user function's first real scalar/flat-vector argument, or sorted free real scalar variables; finite one-dimensional cotangent with exactly one lane per result (bounded dual-Jacobian contraction)
+- shape: differential
+- returns: `float | Vec`
+- example: `vjp([x^2, x * y], [0.5, -1.0])`
+
+## `wirtinger(target) -> Vec[float | complex]`
+
+Returns complex [∂f/∂z, ∂f/∂z̄]; a zero second lane is the explicit holomorphic criterion.
+
+- domain: two real outputs [u,v] over exactly two real coordinates [x,y], interpreted as f(x+i*y)=u+i*v; finite differentiable path
+- shape: differential
+- returns: `Vec[float | complex]`
+- example: `wirtinger([x^2 - y^2, 2*x*y])`
 
 ## `jacobian(target) -> Matrix`
 

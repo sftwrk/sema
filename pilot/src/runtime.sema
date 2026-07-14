@@ -1,0 +1,166 @@
+"""Bounded observe-update-detect-adapt-validate-act runtime cycle."""
+
+from pilot.domain import AdaptiveRuntimeResult, BaselineMetrics, CandidateBundle, ControlAction, LorenzParameters, Observation, StepForecast, benchmark_evidence, nominal_parameters
+from pilot.equations import forecast_residual, predict_observation
+from pilot.estimation import active_nominal, fit_candidates, maximum, mean, parameters_from_model, population_scale, transition_errors, window_error
+from pilot.horizons import estimate_horizon
+from pilot.policy import forecast_decision
+from std.adaptive_dynamics import ActivationDecision, AdaptationDecision, AdaptationMode, ModelDescriptor, RegimeStatus, ResidualDetector, SelectionPolicy, TransitionKind, ValidationStatus, activate_validated, choose_adaptation, make_detector, transition, update_detector
+
+
+enum RegimeDetection:
+    detected(step: int, baseline_mean: f64, baseline_scale: f64)
+    absent(baseline_mean: f64, baseline_scale: f64)
+
+
+struct ControlOutcome:
+    model: ModelDescriptor
+    parameters: LorenzParameters
+    recovery_step: int
+    horizon_at_detection: int
+    horizon_after_recovery: int
+    metrics: BaselineMetrics
+    audits: list[std.adaptive_dynamics.ModelTransition]
+
+
+def selection_policy() -> SelectionPolicy !{}:
+    return SelectionPolicy(min_validation_improvement=0.3, max_validation_error=0.02, max_invariant_violations=0, min_dwell_steps=8, hysteresis_margin=0.02, required_horizon_steps=4)
+
+
+def calibrated_detector(stream: list[Observation], calibration_count: int, dt: f64, parameters: LorenzParameters) -> ResidualDetector !{}:
+    require calibration_count >= 4 and calibration_count < len(stream)
+    residuals = transition_errors(stream, 0, calibration_count, dt, parameters)
+    center = mean(residuals)
+    scale = max(0.001, population_scale(residuals, center))
+    mut detector = make_detector(16, 3, 5.0, 3, center, scale)
+    for index in range(1, calibration_count + 1):
+        detector = update_detector(detector, residuals[index - 1], stream[index].t)
+    return detector
+
+
+def detect_regime(stream: list[Observation], calibration_count: int, dt: f64) -> RegimeDetection !{}:
+    detector = calibrated_detector(stream, calibration_count, dt, nominal_parameters())
+    mut current = detector
+    for index in range(calibration_count + 1, len(stream)):
+        residual = forecast_residual(stream[index - 1], stream[index], dt, nominal_parameters())
+        current = update_detector(current, residual, stream[index].t)
+        if current.status == RegimeStatus.shifted:
+            return RegimeDetection.detected(index, current.baseline_mean, current.baseline_scale)
+    return RegimeDetection.absent(current.baseline_mean, current.baseline_scale)
+
+
+def append_audit(audits: list[std.adaptive_dynamics.ModelTransition], kind: TransitionKind, from_model_id: str, to_model_id: str, regime: RegimeStatus, adaptation: AdaptationMode, reason: str, evidence: list[std.epistemic.Evidence], occurred_at: f64) -> list[std.adaptive_dynamics.ModelTransition] !{}:
+    mut updated = []
+    for item in audits:
+        updated.append(item)
+    updated.append(transition(len(updated), kind, from_model_id, to_model_id, regime, adaptation, reason, evidence, occurred_at))
+    return updated
+
+
+def run_control(stream: list[Observation], dt: f64, error_limit: f64, detection_step: int, adaptation_step: int, baseline_mean: f64, baseline_scale: f64, initial_model: ModelDescriptor, fits: CandidateBundle, policy: SelectionPolicy) -> Result[ControlOutcome, str] !{}:
+    mut detector = make_detector(16, 3, 5.0, 3, baseline_mean, baseline_scale)
+    mut active_model = initial_model
+    mut active_parameters = nominal_parameters()
+    mut previous_execute = true
+    mut actions = 0
+    mut invalid_actions = 0
+    mut abstentions = 0
+    mut recovery_step = 0
+    mut horizon_at_detection = 0
+    mut horizon_after_recovery = 0
+    mut errors = []
+    mut audits = []
+
+    for index in range(1, len(stream)):
+        forecast = predict_observation(stream[index - 1], dt, active_parameters)
+        residual = forecast_residual(stream[index - 1], stream[index], dt, active_parameters)
+        errors.append(residual)
+        if previous_execute:
+            actions = actions + 1
+            if residual > error_limit:
+                invalid_actions = invalid_actions + 1
+        detector = update_detector(detector, residual, stream[index].t)
+        horizon = estimate_horizon(stream[index], active_parameters, residual, dt, error_limit, 8)
+
+        if index == detection_step:
+            horizon_at_detection = horizon.steps
+            evidence = benchmark_evidence("regime-" + str(index), "three consecutive standardized residual excursions", stream[index].t, 0.99)
+            audits = append_audit(audits, TransitionKind.regime_shifted, active_model.id, active_model.id, RegimeStatus.shifted, AdaptationMode.safe_unknown, "residual detector confirmed a regime shift", [evidence], stream[index].t)
+            audits = append_audit(audits, TransitionKind.horizon_contracted, active_model.id, active_model.id, RegimeStatus.shifted, AdaptationMode.safe_unknown, "combined reliable horizon fell below the decision requirement", [evidence], stream[index].t)
+
+        if index == adaptation_step:
+            parameter_evidence = fits.parameter.evidence
+            structural_evidence = fits.structural.evidence
+            if fits.parameter.status != ValidationStatus.failed:
+                return Err("parameter-only candidate unexpectedly passed validation")
+            audits = append_audit(audits, TransitionKind.candidate_rejected, active_model.id, fits.parameter.model.id, RegimeStatus.shifted, AdaptationMode.parameter_refit, "parameter-only candidate failed held-out validation", parameter_evidence, stream[index].t)
+            if fits.structural.status != ValidationStatus.passed:
+                return Err("structural candidate did not pass validation")
+            audits = append_audit(audits, TransitionKind.candidate_validated, active_model.id, fits.structural.model.id, RegimeStatus.shifted, AdaptationMode.structural_switch, "structural candidate passed held-out validation and invariants", structural_evidence, stream[index].t)
+            selection = choose_adaptation(RegimeStatus.shifted, fits.parameter, fits.structural)
+            match selection:
+                case AdaptationDecision.selected(mode, model, reason):
+                    if mode != AdaptationMode.structural_switch:
+                        return Err("adaptation policy did not select structural switching")
+                case AdaptationDecision.abstained(mode, reason):
+                    return Err("adaptation policy found no validated candidate: " + reason)
+            activation = activate_validated(active_model, fits.structural.model, index, len(audits), structural_evidence, policy)
+            match activation:
+                case ActivationDecision.activated(previous, current, record):
+                    active_model = current
+                    active_parameters = parameters_from_model(current)
+                    audits.append(record)
+                case ActivationDecision.blocked(reason, record):
+                    audits.append(record)
+                    return Err("validated activation blocked: " + reason)
+
+        decision = forecast_decision(forecast, residual, horizon, detector.status, policy.required_horizon_steps, error_limit)
+        previous_execute = decision.action == ControlAction.execute
+        if not previous_execute:
+            abstentions = abstentions + 1
+            evidence = benchmark_evidence("abstain-" + str(index), decision.reason, stream[index].t, 0.99)
+            audits = append_audit(audits, TransitionKind.action_abstained, active_model.id, active_model.id, detector.status, AdaptationMode.safe_unknown, decision.reason, [evidence], stream[index].t)
+        elif index > adaptation_step and recovery_step == 0:
+            recovery_step = index
+            horizon_after_recovery = horizon.steps
+            evidence = benchmark_evidence("recovery-" + str(index), "validated model restored the required reliable horizon", stream[index].t, 0.99)
+            audits = append_audit(audits, TransitionKind.horizon_restored, active_model.id, active_model.id, RegimeStatus.stable, AdaptationMode.retain, "conditional forecast guarantee restored", [evidence], stream[index].t)
+
+    if recovery_step == 0:
+        return Err("reliable horizon was not restored")
+    metrics = BaselineMetrics(name="complete-epistemic-runtime", actions=actions, invalid_actions=invalid_actions, abstentions=abstentions, mean_error=mean(errors), max_error=maximum(errors))
+    return Ok(ControlOutcome(model=active_model, parameters=active_parameters, recovery_step=recovery_step, horizon_at_detection=horizon_at_detection, horizon_after_recovery=horizon_after_recovery, metrics=metrics, audits=audits))
+
+
+def run_adaptive(stream: list[Observation], calibration_count: int, dt: f64, error_limit: f64) -> Result[AdaptiveRuntimeResult, str] !{}:
+    require len(stream) > calibration_count + 12
+    detection = detect_regime(stream, calibration_count, dt)
+    match detection:
+        case RegimeDetection.absent(baseline_mean, baseline_scale):
+            return Err("bounded residual detector found no regime shift")
+        case RegimeDetection.detected(detection_step, baseline_mean, baseline_scale):
+            adaptation_step = detection_step + 6
+            if adaptation_step >= len(stream):
+                return Err("insufficient post-detection observations for held-out validation")
+            training_start = adaptation_step - 8
+            reference_validation = window_error(stream, training_start + 4, 4, dt, nominal_parameters())
+            initial = active_nominal(reference_validation)
+            fits = fit_candidates(stream, training_start, 4, training_start + 4, 4, dt, initial, selection_policy())
+            controlled = run_control(stream, dt, error_limit, detection_step, adaptation_step, baseline_mean, baseline_scale, initial, fits, selection_policy())
+            match controlled:
+                case Err(reason):
+                    return Err(reason)
+                case Ok(outcome):
+                    return Ok(AdaptiveRuntimeResult(
+                        active_model=outcome.model,
+                        active_parameters=outcome.parameters,
+                        detection_step=detection_step,
+                        adaptation_step=adaptation_step,
+                        recovery_step=outcome.recovery_step,
+                        horizon_at_detection=outcome.horizon_at_detection,
+                        horizon_after_recovery=outcome.horizon_after_recovery,
+                        complete_metrics=outcome.metrics,
+                        parameter_fit=fits.parameter,
+                        structural_fit=fits.structural,
+                        audits=outcome.audits,
+                    ))

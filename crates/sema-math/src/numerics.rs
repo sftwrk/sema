@@ -15,6 +15,7 @@ use crate::value::{FuncVal, MathError, MathValue};
 
 const MAX_ODE_DIMENSION: usize = 256;
 const MAX_ODE_STEPS: u32 = 1_000_000;
+const MAX_ODE_PARAMETERS: usize = 64;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum NumericsError {
@@ -43,18 +44,43 @@ pub struct OdeSolution {
 }
 
 impl EvalCtx {
-    /// Equation surface: `ode_rk45(f, t0, y0, t1, rtol, atol, max_steps)`.
-    pub(crate) fn kernel_ode_rk45(&mut self, args: &[MathExpr]) -> R<MathValue> {
-        if args.len() != 7 {
+    /// Equation surface: `ode(f, t0, y0, t1, rtol, atol, max_steps, params, method)`.
+    ///
+    /// Parameter items are appended to callback arguments after `(t, y)`;
+    /// the replaceable numerical method is deliberately the final argument.
+    pub(crate) fn kernel_ode(&mut self, args: &[MathExpr]) -> R<MathValue> {
+        if args.len() != 9 {
             return Err(MathError::ShapeError {
-                expected: "7 arguments for ode_rk45(f, t0, y0, t1, rtol, atol, max_steps)".into(),
+                expected:
+                    "9 arguments for ode(f, t0, y0, t1, rtol, atol, max_steps, params, method)"
+                        .into(),
                 got: format!("{} arguments", args.len()),
             });
         }
+        let method = match &args[8].kind {
+            MathKind::Str(method) => method.as_str(),
+            _ => {
+                return Err(MathError::ShapeError {
+                    expected: "a literal ODE method id as the final argument".into(),
+                    got: "non-literal method".into(),
+                });
+            }
+        };
+        if method != "rk45" {
+            return Err(MathError::DomainError {
+                msg: format!("unsupported ODE method `{method}`; supported methods: `rk45`"),
+            });
+        }
+
         let callback = ode_callback(self, &args[0])?;
-        if callback.params.len() != 2 {
+        let parameters = ode_parameters(self.eval(&args[7])?)?;
+        let callback_arity = 2 + parameters.len();
+        if callback.params.len() != callback_arity {
             return Err(MathError::ShapeError {
-                expected: "an ODE callback with exactly 2 arguments (t, y)".into(),
+                expected: format!(
+                    "an ODE callback with exactly {callback_arity} arguments (t, y, then {} parameter(s))",
+                    parameters.len()
+                ),
                 got: format!("{} callback arguments", callback.params.len()),
             });
         }
@@ -76,15 +102,16 @@ impl EvalCtx {
         let mut callback_error = None;
         let solution = ode_rk45(
             |t, y| {
-                let value = match self.apply(
-                    &callback,
-                    vec![MathValue::Num(t), MathValue::Vector(y.to_vec())],
-                ) {
+                let mut callback_args = Vec::with_capacity(callback_arity);
+                callback_args.push(MathValue::Num(t));
+                callback_args.push(MathValue::Vector(y.to_vec()));
+                callback_args.extend(parameters.iter().copied().map(MathValue::Num));
+                let value = match self.apply(&callback, callback_args) {
                     Ok(value) => value,
                     Err(error) => {
                         callback_error = Some(error);
                         return Err(NumericsError::Domain {
-                            msg: "ode_rk45 callback failed".into(),
+                            msg: "ODE callback failed".into(),
                         });
                     }
                 };
@@ -93,7 +120,7 @@ impl EvalCtx {
                     Err(error) => {
                         callback_error = Some(error);
                         Err(NumericsError::Domain {
-                            msg: "ode_rk45 callback returned an invalid derivative".into(),
+                            msg: "ODE callback returned an invalid derivative".into(),
                         })
                     }
                 }
@@ -115,7 +142,7 @@ impl EvalCtx {
                 value: Box::new(MathValue::Vector(solution.y)),
                 residual: solution.max_error_estimate,
                 converged: true,
-                method: "dormand-prince-rk45".into(),
+                method: "ode:rk45:dormand-prince-5(4)".into(),
                 iterations,
             },
             MathValue::Int(i64::from(solution.steps_accepted)),
@@ -133,7 +160,7 @@ fn ode_callback(context: &mut EvalCtx, expression: &MathExpr) -> R<Rc<FuncVal>> 
         },
     }
     .ok_or_else(|| MathError::ShapeError {
-        expected: "a registered equation callback f(t, y)".into(),
+        expected: "a registered equation callback f(t, y, parameters...)".into(),
         got: "non-callable".into(),
     })
 }
@@ -163,6 +190,24 @@ fn ode_vector(value: MathValue, name: &str) -> R<Vec<f64>> {
             got: other.type_name().into(),
         }),
     }
+}
+
+fn ode_parameters(value: MathValue) -> R<Vec<f64>> {
+    let parameters = ode_vector(value, "ODE parameters")?;
+    if parameters.len() > MAX_ODE_PARAMETERS {
+        return Err(MathError::ResourceLimit {
+            msg: format!(
+                "ODE parameter count {} exceeds the supported maximum {MAX_ODE_PARAMETERS}",
+                parameters.len()
+            ),
+        });
+    }
+    if parameters.iter().any(|parameter| !parameter.is_finite()) {
+        return Err(MathError::DomainError {
+            msg: "ODE parameters must be finite real scalars".into(),
+        });
+    }
+    Ok(parameters)
 }
 
 fn math_error(error: NumericsError) -> MathError {
@@ -207,7 +252,7 @@ where
         if accepted + rejected >= max_steps {
             return Err(NumericsError::Resource {
                 msg: format!(
-                    "ode_rk45 exhausted {max_steps} steps at t={t:e} (accepted={accepted}, rejected={rejected})"
+                    "ODE method `rk45` exhausted {max_steps} steps at t={t:e} (accepted={accepted}, rejected={rejected})"
                 ),
             });
         }
@@ -216,7 +261,7 @@ where
         }
         if t + h == t {
             return Err(NumericsError::Resource {
-                msg: format!("ode_rk45 step underflow at t={t:e}"),
+                msg: format!("ODE method `rk45` step underflow at t={t:e}"),
             });
         }
 
@@ -254,22 +299,22 @@ fn validate_inputs(
 ) -> Result<(), NumericsError> {
     if !t0.is_finite() || !t1.is_finite() || y0.iter().any(|value| !value.is_finite()) {
         return Err(NumericsError::Domain {
-            msg: "ode_rk45 requires finite times and initial state".into(),
+            msg: "ODE method `rk45` requires finite times and initial state".into(),
         });
     }
     if y0.is_empty() || y0.len() > MAX_ODE_DIMENSION {
         return Err(NumericsError::Domain {
-            msg: format!("ode_rk45 state dimension must be in 1..={MAX_ODE_DIMENSION}"),
+            msg: format!("ODE method `rk45` state dimension must be in 1..={MAX_ODE_DIMENSION}"),
         });
     }
     if !rtol.is_finite() || rtol <= 0.0 || !atol.is_finite() || atol < 0.0 {
         return Err(NumericsError::Domain {
-            msg: "ode_rk45 requires finite rtol > 0 and atol >= 0".into(),
+            msg: "ODE method `rk45` requires finite rtol > 0 and atol >= 0".into(),
         });
     }
     if max_steps == 0 || max_steps > MAX_ODE_STEPS {
         return Err(NumericsError::Domain {
-            msg: format!("ode_rk45 max_steps must be in 1..={MAX_ODE_STEPS}"),
+            msg: format!("ODE method `rk45` max_steps must be in 1..={MAX_ODE_STEPS}"),
         });
     }
     Ok(())
@@ -366,7 +411,9 @@ where
     let error = (squared / y.len() as f64).sqrt();
     if !error.is_finite() || candidate.iter().any(|value| !value.is_finite()) {
         return Err(NumericsError::Domain {
-            msg: format!("ode_rk45 produced a non-finite state or error estimate at t={t:e}"),
+            msg: format!(
+                "ODE method `rk45` produced a non-finite state or error estimate at t={t:e}"
+            ),
         });
     }
     Ok((candidate, error))
@@ -394,14 +441,14 @@ where
     if result.len() != dimension {
         return Err(NumericsError::Domain {
             msg: format!(
-                "ode_rk45 derivative returned dimension {}, expected {dimension}",
+                "ODE method `rk45` derivative returned dimension {}, expected {dimension}",
                 result.len()
             ),
         });
     }
     if result.iter().any(|value| !value.is_finite()) {
         return Err(NumericsError::Domain {
-            msg: format!("ode_rk45 derivative returned a non-finite value at t={t:e}"),
+            msg: format!("ODE method `rk45` derivative returned a non-finite value at t={t:e}"),
         });
     }
     Ok(result)

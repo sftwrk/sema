@@ -1689,7 +1689,7 @@ def net_position(amounts: list[int]) -> int !{}
 
 **Effects** `!{}`
 
-**Total** verified — terminates and yields a value on every input satisfying its `require` domain (§3.7)
+**Total** verified — terminates and yields a value on every input satisfying its `require` domain (§3.6)
 
 # `def mean_amount_floor`
 
@@ -1707,7 +1707,7 @@ def mean_amount_floor(amounts: list[int]) -> int !{}
 
 **Effects** `!{}`
 
-**Total** verified — terminates and yields a value on every input satisfying its `require` domain (§3.7)
+**Total** verified — terminates and yields a value on every input satisfying its `require` domain (§3.6)
 
 # `def escalation_threshold`
 
@@ -1726,7 +1726,7 @@ def escalation_threshold(thresholds: dict[str, int], tier: str) -> int !{}
 
 **Effects** `!{}`
 
-**Total** verified — terminates and yields a value on every input satisfying its `require` domain (§3.7)
+**Total** verified — terminates and yields a value on every input satisfying its `require` domain (§3.6)
 
 # `def fee_estimate`
 
@@ -1745,6 +1745,6 @@ def fee_estimate(amount: int, bps: int) -> int !{}
 
 **Effects** `!{}`
 
-**Total** verified — terminates and yields a value on every input satisfying its `require` domain (§3.7)
+**Total** verified — terminates and yields a value on every input satisfying its `require` domain (§3.6)
 
 

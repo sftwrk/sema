@@ -12,12 +12,14 @@ mod approx_domains;
 mod calculus;
 mod complex_linalg;
 mod diff;
+mod distribution_inference;
 mod distributions;
 mod eval;
 mod interpolation;
 mod interval;
 mod linalg;
 mod matrix;
+mod multivariate;
 mod number_theory;
 mod numerics;
 mod optimization;
@@ -29,20 +31,33 @@ mod smt;
 mod solvers;
 mod sparse;
 mod sparse_complex;
+mod statistical_inference;
 mod statistics;
 mod svd;
 mod symbolic;
+mod transforms;
 mod value;
 
 pub use approx_domains::{ApproxDomainError, Complex64, Quaternion64};
 pub use calculus::{
-    conditional_simplify, integrate, integrate_definite, limit_rational, taylor_series_rational,
-    CalcError, CondSym, Condition, LimitResult, LimitSide, LimitVerdict, MAX_SERIES_ORDER,
+    conditional_simplify, integrate, integrate_definite, limit_rational, symbolic_product,
+    symbolic_sum, taylor_series_rational, CalcError, CondSym, Condition, LimitResult, LimitSide,
+    LimitVerdict, MAX_SERIES_ORDER, MAX_SYMBOLIC_FOLD_TERMS,
 };
 pub use complex_linalg::{
-    complex_determinant, complex_inverse, complex_matmul, complex_matrix_exponential,
-    complex_matrix_logarithm, complex_matrix_sqrt, complex_matvec, complex_qr, complex_solve,
-    ComplexQrFactor, MAX_COMPLEX_ELEMENTS, MAX_COMPLEX_WORK,
+    complex_cholesky, complex_determinant, complex_hermitian_eigen, complex_inverse,
+    complex_lu_decomposition, complex_matmul, complex_matrix_exponential, complex_matrix_logarithm,
+    complex_matrix_sqrt, complex_matvec, complex_qr, complex_solve, complex_svd,
+    ComplexHermitianEigen, ComplexLuDecomposition, ComplexQrFactor, ComplexSvdFactor,
+    MAX_COMPLEX_ELEMENTS, MAX_COMPLEX_WORK,
+};
+pub use distribution_inference::{
+    bernoulli_cdf, bernoulli_fit, bernoulli_log_likelihood, bernoulli_moments, bernoulli_pmf,
+    bernoulli_ppf, bernoulli_sample, exponential_cdf, exponential_fit, exponential_log_likelihood,
+    exponential_moments, exponential_pdf, exponential_ppf, exponential_sample, normal_fit,
+    normal_log_likelihood, normal_moments, normal_sample, poisson_cdf, poisson_fit,
+    poisson_log_likelihood, poisson_moments, poisson_pmf, poisson_ppf, poisson_sample, uniform_cdf,
+    uniform_fit, uniform_log_likelihood, uniform_moments, uniform_pdf, uniform_ppf, uniform_sample,
 };
 pub use distributions::{
     normal_cdf, normal_logcdf, normal_logpdf, normal_logppf, normal_logsf, normal_pdf, normal_ppf,
@@ -60,6 +75,10 @@ pub use linalg::{
     LinalgError, QrFactor, SymmetricEigen,
 };
 pub use matrix::{convolution, cross_correlation};
+pub use multivariate::{
+    collect as polynomial_collect, groebner, normal_form, normalize as polynomial_normalize,
+    resultant,
+};
 pub use number_theory::{
     crt, divisor_count, divisors, factorint, is_prime, mobius, mod_inverse, next_prime, prev_prime,
     prime_count, prime_nth, totient, MAX_CRT_CONGRUENCES, MAX_FACTOR_INPUT, MAX_PRIME_COUNT_INPUT,
@@ -93,6 +112,10 @@ pub use sparse_complex::{
     sparse_construct, sparse_eigs, sparse_lstsq, sparse_lu, sparse_matmul, sparse_solve,
     sparse_transpose,
 };
+pub use statistical_inference::{
+    anova_oneway, chi_square_test, ks_normal_test, linear_regression, mann_whitney_u, pearson_test,
+    spearman_test, t_test_1samp, t_test_ind, t_test_rel,
+};
 pub use statistics::{
     correlation, covariance, cross_entropy, entropy, js_divergence, kl_divergence, mean,
     standard_deviation, variance, MAX_STATISTIC_SAMPLES,
@@ -103,6 +126,11 @@ pub use svd::{
 };
 pub use svd::{rank as dense_rank, svd as dense_svd, SvdFactor};
 pub use symbolic::Sym;
+pub use transforms::{
+    autocorrelation_value, dft_value, fft_value, haar_wavelet_value, hilbert_transform_value,
+    ifft_value, radon_transform_value, stft_value, MAX_DIRECT_TRANSFORM_WORK, MAX_RADON_ANGLES,
+    MAX_TRANSFORM_POINTS, MAX_TRANSFORM_WORK,
+};
 pub use value::{FuncBody, FuncVal, MathError, MathTruth, MathValue};
 
 use sema_core::math_ast::EquationDef;

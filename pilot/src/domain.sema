@@ -1,0 +1,182 @@
+"""Typed domain model for the bounded Lorenz regime-shift pilot."""
+
+from std.adaptive_dynamics import CandidateValidation, ModelDescriptor, ModelTransition
+from std.epistemic import Assumption, CompositionRule, Evidence, Uncertainty, ValidityRegion
+
+
+enum ModelFamily:
+    nominal | forced
+
+enum ControlAction:
+    execute | observe | adapt | abstain | safe_stop
+
+
+struct LorenzState:
+    x: f64
+    y: f64
+    z: f64
+    t: f64
+    step: int
+    invariant t >= 0.0
+    invariant step >= 0
+
+
+struct LorenzParameters:
+    sigma: f64
+    rho: f64
+    beta: f64
+    forcing: f64
+    family: ModelFamily
+    invariant sigma > 0.0
+    invariant rho > 0.0
+    invariant beta > 0.0
+    invariant abs(forcing) <= 64.0
+
+
+struct Observation:
+    x: f64
+    y: f64
+    z: f64
+    t: f64
+    step: int
+    invariant t >= 0.0
+    invariant step >= 0
+
+
+struct WorldSample:
+    truth: LorenzState
+    observation: Observation
+    numerical_error: f64
+    invariant numerical_error >= 0.0
+
+
+struct StepForecast:
+    state: LorenzState
+    numerical_error: f64
+    accepted_steps: int
+    rejected_steps: int
+    invariant numerical_error >= 0.0
+    invariant accepted_steps >= 0
+    invariant rejected_steps >= 0
+
+
+struct CandidateBundle:
+    parameter: CandidateValidation
+    structural: CandidateValidation
+
+
+struct ControlDecision:
+    action: ControlAction
+    reason: str
+    horizon_steps: int
+    residual: f64
+    invariant len(reason) > 0
+    invariant horizon_steps >= 0
+    invariant residual >= 0.0
+
+
+struct BaselineMetrics:
+    name: str
+    actions: int
+    invalid_actions: int
+    abstentions: int
+    mean_error: f64
+    max_error: f64
+    invariant len(name) > 0
+    invariant actions >= 0
+    invariant invalid_actions >= 0 and invalid_actions <= actions
+    invariant abstentions >= 0
+    invariant mean_error >= 0.0
+    invariant max_error >= mean_error
+
+
+struct AdaptiveRuntimeResult:
+    active_model: ModelDescriptor
+    active_parameters: LorenzParameters
+    detection_step: int
+    adaptation_step: int
+    recovery_step: int
+    horizon_at_detection: int
+    horizon_after_recovery: int
+    complete_metrics: BaselineMetrics
+    parameter_fit: CandidateValidation
+    structural_fit: CandidateValidation
+    audits: list[ModelTransition]
+    invariant detection_step > 0
+    invariant adaptation_step >= detection_step
+    invariant recovery_step > adaptation_step
+    invariant horizon_at_detection >= 0
+    invariant horizon_after_recovery >= horizon_at_detection
+    invariant len(audits) > 0 and len(audits) <= 256
+
+
+struct PilotReport:
+    samples: int
+    shift_step: int
+    detection_step: int
+    adaptation_step: int
+    recovery_step: int
+    active_family: str
+    parameter_validation_error: f64
+    structural_validation_error: f64
+    horizon_at_detection: int
+    horizon_after_recovery: int
+    static_baseline: BaselineMetrics
+    adaptation_baseline: BaselineMetrics
+    complete_runtime: BaselineMetrics
+    audit_records: int
+    parameter_rejected: bool
+    structural_activated: bool
+    guarantee_restored: bool
+    final_x: f64
+    final_y: f64
+    final_z: f64
+    audits: list[ModelTransition]
+    invariant samples > 0
+    invariant shift_step > 0 and shift_step < samples
+    invariant detection_step >= shift_step
+    invariant adaptation_step >= detection_step
+    invariant recovery_step > adaptation_step
+    invariant len(active_family) > 0
+    invariant parameter_validation_error >= 0.0
+    invariant structural_validation_error >= 0.0
+    invariant audit_records == len(audits)
+    invariant audit_records > 0 and audit_records <= 256
+
+
+def nominal_parameters() -> LorenzParameters !{}:
+    return LorenzParameters(sigma=10.0, rho=28.0, beta=8.0 / 3.0, forcing=0.0, family=ModelFamily.nominal)
+
+
+def forced_parameters(forcing: f64) -> LorenzParameters !{}:
+    return LorenzParameters(sigma=10.0, rho=28.0, beta=8.0 / 3.0, forcing=forcing, family=ModelFamily.forced)
+
+
+def observation_state(observation: Observation) -> LorenzState !{}:
+    return LorenzState(x=observation.x, y=observation.y, z=observation.z, t=observation.t, step=observation.step)
+
+
+def family_name(family: ModelFamily) -> str !{}:
+    if family == ModelFamily.forced:
+        return "forced"
+    return "nominal"
+
+
+def benchmark_evidence(id: str, summary: str, observed_at: f64, reliability: f64) -> Evidence !{}:
+    return Evidence(id=id, source="adaptive-pilot", observed_at=observed_at, reliability=reliability, summary=summary, provenance=["lorenz63", "rk45"])
+
+
+def benchmark_assumption(id: str, statement: str, checked_at: f64, active: bool) -> Assumption !{}:
+    return Assumption(id=id, statement=statement, active=active, checked_at=checked_at, evidence_ids=[])
+
+
+def benchmark_validity(checked_at: f64, in_scope: bool) -> ValidityRegion !{}:
+    return ValidityRegion(label="bounded Lorenz-63 state region", in_scope=in_scope, distance_to_boundary=1.0 if in_scope else 0.0, checked_at=checked_at)
+
+
+def stable_uncertainty(numerical: f64) -> Uncertainty !{}:
+    return Uncertainty(aleatoric=0.02, epistemic=0.02, parameter=0.01, structural=0.01, distributional=0.01, numerical=min(0.05, numerical), evidence=0.01, agent=0.0, rule=CompositionRule.conservative)
+
+
+def shifted_uncertainty(numerical: f64) -> Uncertainty !{}:
+    return Uncertainty(aleatoric=0.03, epistemic=0.08, parameter=0.08, structural=0.55, distributional=0.15, numerical=min(0.05, numerical), evidence=0.05, agent=0.0, rule=CompositionRule.conservative)

@@ -2781,16 +2781,66 @@ equation solutions() -> list[str]:
 
 Verbs: `sym(name)` (make a symbol), `simplify`, `expand`, `diff` (symbolic
 differentiation with the product/chain/power rules and `sin`/`cos`/`exp`/`ln`/
-`sqrt`/`tan`), `factor` and `solve` (linear + quadratic), `subst`. Symbolic
-values propagate automatically — the moment an operand is symbolic, `+`, `-`,
-`*`, `/`, `^`, and unary `-` build a symbolic tree rather than a number;
-`simplify` canonicalizes (flatten, fold constants, combine like terms and
-powers) and renders in descending polynomial degree. A symbolic value crosses
-back to the runtime as its rendered string. **Honesty bound:** solving is exact
-for linear and quadratic polynomials and returns a typed error otherwise (no
-silent wrong-branch simplification — the §5.28 rejected-alternatives rule);
-higher-degree/transcendental solving, multivariate factoring, and symbolic
-integration are the remaining CAS surface (Q19).
+`sqrt`/`tan`), `factor` and `solve` (linear + quadratic), and `subst`. D131 adds
+one bounded exact multivariate-polynomial profile over `QQ`: `normalize(expr)`,
+`collect(expr, variable)`, `resultant(left, right, variable)`,
+`groebner(polynomials, ordered_variables)`,
+`normal_form(expr, basis, ordered_variables)`, and `assumptions(expr)`.
+`assumptions` reports normalized representable definedness obligations as
+`nonzero`, `nonnegative`, or `positive` symbolic predicates; it is not a
+general implication engine.
+
+D132 broadens the bounded exact calculus without changing the symbolic opt-in
+rule. `partial(expr, variable)` is the exact `diff` spelling used by the public
+equation registry. `integrate` handles polynomial/rational powers and affine
+`exp`/`sin`/`cos`/`sinh`/`cosh`/`ln`/`sqrt`/reciprocal forms, retaining every
+representable source-domain condition. Exact finite-point `limit` first uses
+the rational one-sided kernel, then validated direct substitution for
+continuous elementary expressions. `series` and `taylor` share an order-12
+kernel: rational recurrence when available, otherwise exact repeated
+differentiation. `symbolic.sum(expr, index, lower, upper)` and
+`symbolic.product(...)` perform inclusive exact substitution folds over at most
+1,024 integer points. Empty folds use the additive or multiplicative identity.
+All expansion, exact-scalar, derivative, and fold-work ceilings remain active.
+
+`rewrite(left, right)` is proof-producing rather than a string rewrite. It
+constructs a bounded integer-polynomial identity certificate and accepts it
+only after independent replay against the original claim, returning the same
+typed `ProofResult` domain as the formal equation surface. Producer failure,
+checker failure, non-polynomial input, and out-of-profile work can never become
+`Proved`.
+
+```sema
+equation bounded_calculus() -> any:
+    area = integrate("x"^-1, "x", 1, 2)             # ("ln(2)", [])
+    local = taylor(exp("x"), "x", 0, 4)
+    squares = symbolic.sum("k"^2, "k", 1, 4)        # 30
+    identity = rewrite(("x" + 1)^2, "x"^2 + 2*"x" + 1)
+    return (area, local, squares, identity)
+```
+
+```sema
+equation elimination() -> any:
+    r = resultant("x"^2 - "y", "x" - 1, "x")       # -> "(-1)*y + 1"
+    g = groebner(["x"^2 - "y", "x"*"y" - 1],
+                 ["x", "y"])                        # reduced lex basis
+    n = normal_form("x"^2, ["x"^2 - "y"], ["x", "y"]) # -> "y"
+    return (r, g, n, assumptions(1 / "x"))
+```
+
+Symbolic values propagate automatically — the moment an operand is symbolic,
+`+`, `-`, `*`, `/`, `^`, and unary `-` build a symbolic tree rather than a
+number. `simplify` canonicalizes general supported trees; the D131 polynomial
+verbs instead require exact polynomial input and fail typed on approximate or
+transcendental coefficients. The common ring bounds work before expression
+swell: at most 8 variables, degree 64, 4,096 retained terms, 16 Gröbner
+generators, 32 basis elements, 2,048 Buchberger pairs, 32,768 reduction steps,
+and dimension-12 Sylvester resultants. A symbolic value crosses back to the
+runtime as its rendered string. **Honesty bound:** solving remains exact only
+for linear and quadratic polynomials; alternate monomial orders, modular or
+subresultant algorithms, certificates, broad assumption implication,
+higher-degree/transcendental solving, multivariate factoring, and general
+symbolic integration remain open and fail typed rather than approximating.
 
 *Rejected alternatives:* CAS-by-default for all equations (expression swell —
 symbolic is opt-in via symbols, numeric stays the default, §5.28 D42);
@@ -2837,6 +2887,36 @@ dimension safety, the "linter yells at you" goal) is the natural next layer on
 the same shape metadata (Q20). Tensors bridge the equation engine both ways: a
 `Vector`/`Matrix` result from §5.28 returns as a `Tensor`, and a `Tensor` flows
 into an `equation`.
+
+**Equation transforms.** The pure equation registry exposes one bounded,
+deterministic CPU transform slice over nonempty finite rank-1 real/complex
+signals: `dft`/`DFT`, `fft`/`FFT`, `ifft`/`IFFT`, `autocorrelation`,
+`stft`/`STFT`, and `wavelet`; `hilbert_transform` accepts real signals only.
+`dft` and `fft` use the negative-exponent convention with no forward
+normalization; `ifft` uses the positive exponent and divides by the signal
+length. `fft`/`ifft` use iterative radix-2 butterflies for power-of-two lengths
+and the checked direct kernel otherwise, so the result contract does not depend
+on the chosen algorithm.
+
+`autocorrelation(x)` returns the full complex-conjugating sequence at increasing
+lags `-(n-1)..n-1`. `stft(x, window_size, hop_size)` uses a periodic Hann window,
+complete frames only, no padding, and returns shape
+`[1 + floor((n-window_size)/hop_size), window_size]`.
+`wavelet(x, levels)` is the orthonormal Haar transform: `n` must be a power of
+two and `1 <= levels <= log2(n)`. `hilbert_transform(x)` returns the analytic
+signal using the canonical doubled-positive/zeroed-negative FFT spectrum.
+
+`radon_transform(image, angles)` is the finite rank-2 real companion: each
+radian angle produces one odd-width diagonal-covering detector row using
+pixel-driven linear bin splitting, preserving total image mass per projection.
+Signals are capped at 16,384 points, direct Fourier/autocorrelation work at
+4,194,304 terms, aggregate STFT/wavelet/Radon work at 32,000,000 units, and
+Radon angles at 720. Allocation failure, work overflow, nonfinite values,
+unsupported dtype/rank, and invalid window/level/domain inputs fail typed.
+Outputs cross the equation boundary as indexable real or complex tensors.
+Axis selection, alternate normalization/window/padding modes, sparse/device/AD/
+symbolic/unit semantics, inverse wavelets, Laplace/Z transforms, and a qualified
+external Radon oracle remain outside this slice.
 
 **Standard-library bindings.** Rather than reimplement, Sema surfaces host
 libraries under namespaces, adapted to its syntax:

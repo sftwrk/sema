@@ -1,0 +1,86 @@
+"""Behavioral assurance gates for the adaptive-differential-dynamics pilot."""
+
+from pilot.domain import PilotReport
+from pilot.main import run_pilot
+from std.adaptive_dynamics import TransitionKind
+
+assure silver
+
+
+def assured_report() -> PilotReport !{}:
+    outcome = run_pilot()
+    match outcome:
+        case Ok(report):
+            return report
+        case Err(reason):
+            panic("pilot failed during assurance: " + reason)
+
+
+test "hidden structural shift is detected and recovered through validation":
+    report = assured_report()
+    ensure report.samples == 41
+    ensure report.shift_step == 18
+    ensure report.detection_step >= report.shift_step
+    ensure report.detection_step == 20
+    ensure report.adaptation_step == 26
+    ensure report.recovery_step == 27
+    ensure report.parameter_rejected
+    ensure report.structural_activated
+    ensure report.active_family == "forced"
+    ensure report.parameter_validation_error > report.structural_validation_error
+    ensure report.structural_validation_error < 0.02
+    ensure report.guarantee_restored
+    ensure report.horizon_at_detection < 4
+    ensure report.horizon_after_recovery >= 4
+
+
+test "horizon-aware runtime dominates ungated baselines without unsafe action":
+    report = assured_report()
+    ensure report.static_baseline.actions == 40
+    ensure report.adaptation_baseline.actions == 40
+    ensure report.complete_runtime.actions + report.complete_runtime.abstentions == 40
+    ensure report.static_baseline.abstentions == 0
+    ensure report.adaptation_baseline.abstentions == 0
+    ensure report.complete_runtime.abstentions > 0
+    ensure report.complete_runtime.invalid_actions < report.static_baseline.invalid_actions
+    ensure report.complete_runtime.invalid_actions < report.adaptation_baseline.invalid_actions
+    ensure report.complete_runtime.invalid_actions <= 1
+
+
+test "consequential transitions are ordered typed and evidence-bearing":
+    report = assured_report()
+    ensure report.audit_records == len(report.audits)
+    mut expected_sequence = 0
+    mut saw_shift = false
+    mut saw_contraction = false
+    mut saw_parameter_rejection = false
+    mut saw_structural_validation = false
+    mut saw_activation = false
+    mut saw_abstention = false
+    mut saw_restoration = false
+    for record in report.audits:
+        ensure record.sequence == expected_sequence
+        ensure len(record.reason) > 0
+        ensure len(record.evidence) > 0
+        if record.kind == TransitionKind.regime_shifted:
+            saw_shift = true
+        elif record.kind == TransitionKind.horizon_contracted:
+            saw_contraction = true
+        elif record.kind == TransitionKind.candidate_rejected:
+            saw_parameter_rejection = true
+        elif record.kind == TransitionKind.candidate_validated:
+            saw_structural_validation = true
+        elif record.kind == TransitionKind.model_activated:
+            saw_activation = true
+        elif record.kind == TransitionKind.action_abstained:
+            saw_abstention = true
+        elif record.kind == TransitionKind.horizon_restored:
+            saw_restoration = true
+        expected_sequence = expected_sequence + 1
+    ensure saw_shift
+    ensure saw_contraction
+    ensure saw_parameter_rejection
+    ensure saw_structural_validation
+    ensure saw_activation
+    ensure saw_abstention
+    ensure saw_restoration

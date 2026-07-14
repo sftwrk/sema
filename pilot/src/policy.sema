@@ -1,0 +1,21 @@
+"""Horizon-aware policy: accept only explicitly supported forecast guarantees."""
+
+from pilot.domain import ControlAction, ControlDecision, StepForecast, benchmark_assumption, benchmark_evidence, benchmark_validity, shifted_uncertainty, stable_uncertainty
+from std.adaptive_dynamics import RegimeStatus
+from std.epistemic import EpistemicDecision, EpistemicStatus, Horizon, decide, evaluate_guarantee, known_value
+
+
+def forecast_decision(forecast: StepForecast, residual: f64, horizon: Horizon, regime: RegimeStatus, required_horizon_steps: int, error_limit: f64) -> ControlDecision !{}:
+    require residual >= 0.0 and required_horizon_steps >= 0 and error_limit > 0.0
+    shifted = regime == RegimeStatus.shifted or regime == RegimeStatus.suspected
+    uncertainty = shifted_uncertainty(forecast.numerical_error) if shifted else stable_uncertainty(forecast.numerical_error)
+    evidence = benchmark_evidence("forecast-" + str(forecast.state.step), "one-step residual and RK45 local-error evidence", forecast.state.t, 0.99)
+    assumption = benchmark_assumption("active-model", "the active equation family remains valid over the reported horizon", forecast.state.t, not shifted)
+    estimate = known_value(forecast.state, EpistemicStatus.degraded if shifted else EpistemicStatus.known, uncertainty, [evidence], [assumption], benchmark_validity(forecast.state.t, true), ["observation", "active-model", "rk45"], forecast.state.t)
+    guarantee = evaluate_guarantee("forecast error remains within policy limit", error_limit, residual, horizon.coverage, horizon, [assumption], [evidence])
+    verdict = decide(estimate, guarantee, required_horizon_steps, 0.25, 0.9)
+    match verdict:
+        case EpistemicDecision.accepted(accepted, accepted_guarantee):
+            return ControlDecision(action=ControlAction.execute, reason="conditional forecast guarantee supported", horizon_steps=accepted_guarantee.horizon.steps, residual=residual)
+        case EpistemicDecision.abstained(reason, detail, rejected_evidence):
+            return ControlDecision(action=ControlAction.abstain, reason=str(reason) + ": " + detail, horizon_steps=horizon.steps, residual=residual)

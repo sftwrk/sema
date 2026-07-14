@@ -1,0 +1,122 @@
+"""Residual statistics, bounded parameter fitting, and structural validation."""
+
+import math
+
+from pilot.domain import CandidateBundle, LorenzParameters, ModelFamily, Observation, benchmark_assumption, benchmark_evidence, benchmark_validity, family_name, forced_parameters, nominal_parameters
+from pilot.equations import forecast_residual
+from std.adaptive_dynamics import CandidateValidation, ModelDescriptor, ModelLifecycle, SelectionPolicy, model_with_lifecycle, validate_candidate
+
+
+def mean(values: list[f64]) -> f64 !{}:
+    require len(values) > 0
+    mut total = 0.0
+    for value in values:
+        total = total + value
+    return total / f64(len(values))
+
+def maximum(values: list[f64]) -> f64 !{}:
+    require len(values) > 0
+    mut largest = values[0]
+    for value in values:
+        if value > largest:
+            largest = value
+    return largest
+
+
+def population_scale(values: list[f64], center: f64) -> f64 !{}:
+    require len(values) > 0
+    mut squared = 0.0
+    for value in values:
+        delta = value - center
+        squared = squared + delta * delta
+    return math.sqrt(squared / f64(len(values)))
+
+
+def transition_errors(stream: list[Observation], start: int, count: int, dt: f64, parameters: LorenzParameters) -> list[f64] !{}:
+    require start >= 0 and count > 0 and start + count < len(stream)
+    mut errors = []
+    for offset in range(count):
+        index = start + offset
+        errors.append(forecast_residual(stream[index], stream[index + 1], dt, parameters))
+    return errors
+
+
+def window_error(stream: list[Observation], start: int, count: int, dt: f64, parameters: LorenzParameters) -> f64 !{}:
+    return mean(transition_errors(stream, start, count, dt, parameters))
+
+
+def descriptor(id: str, parameters: LorenzParameters, lifecycle: ModelLifecycle, fit_error: f64, validation_error: f64, created_at: f64, activated_step: int) -> ModelDescriptor !{}:
+    assumption = benchmark_assumption("ode-family", "Lorenz state remains inside the bounded benchmark region", created_at, true)
+    return ModelDescriptor(
+        id=id,
+        family=family_name(parameters.family),
+        version=1,
+        lifecycle=lifecycle,
+        parameter_names=["sigma", "rho", "beta", "forcing"],
+        parameters=[parameters.sigma, parameters.rho, parameters.beta, parameters.forcing],
+        structure_signature="lorenz63:" + family_name(parameters.family),
+        assumptions=[assumption],
+        validity=benchmark_validity(created_at, true),
+        fit_error=fit_error,
+        validation_error=validation_error,
+        created_at=created_at,
+        activated_step=activated_step,
+    )
+
+
+def parameters_from_model(model: ModelDescriptor) -> LorenzParameters !{}:
+    require len(model.parameters) == 4
+    family = ModelFamily.nominal
+    if model.family == "forced":
+        family = ModelFamily.forced
+    return LorenzParameters(sigma=model.parameters[0], rho=model.parameters[1], beta=model.parameters[2], forcing=model.parameters[3], family=family)
+
+
+def active_nominal(baseline_error: f64) -> ModelDescriptor !{}:
+    return descriptor("nominal-v1", nominal_parameters(), ModelLifecycle.active, baseline_error, baseline_error, 0.0, 0)
+
+
+def best_parameter_candidate(stream: list[Observation], training_start: int, training_count: int, validation_start: int, validation_count: int, dt: f64, active: ModelDescriptor, policy: SelectionPolicy) -> CandidateValidation !{}:
+    rhos = [26.0, 27.0, 28.0, 29.0, 30.0]
+    mut best_rho = rhos[0]
+    mut best_training = window_error(stream, training_start, training_count, dt, LorenzParameters(sigma=10.0, rho=best_rho, beta=8.0 / 3.0, forcing=0.0, family=ModelFamily.nominal))
+    for rho in rhos:
+        candidate_parameters = LorenzParameters(sigma=10.0, rho=rho, beta=8.0 / 3.0, forcing=0.0, family=ModelFamily.nominal)
+        error = window_error(stream, training_start, training_count, dt, candidate_parameters)
+        if error < best_training:
+            best_training = error
+            best_rho = rho
+    parameters = LorenzParameters(sigma=10.0, rho=best_rho, beta=8.0 / 3.0, forcing=0.0, family=ModelFamily.nominal)
+    validation_error = window_error(stream, validation_start, validation_count, dt, parameters)
+    reference_training = window_error(stream, training_start, training_count, dt, parameters_from_model(active))
+    reference_validation = window_error(stream, validation_start, validation_count, dt, parameters_from_model(active))
+    evaluated_active = model_with_lifecycle(active, ModelLifecycle.active, reference_training, reference_validation, active.activated_step)
+    candidate = descriptor("parameter-rho-" + str(best_rho), parameters, ModelLifecycle.proposed, best_training, validation_error, stream[validation_start].t, active.activated_step)
+    evidence = benchmark_evidence("fit-parameter", "bounded rho grid fitted on training transitions and scored on held-out transitions", stream[validation_start + validation_count].t, 0.99)
+    return validate_candidate(evaluated_active, candidate, best_training, validation_error, 0, [evidence], evidence.observed_at, policy)
+
+
+def best_structural_candidate(stream: list[Observation], training_start: int, training_count: int, validation_start: int, validation_count: int, dt: f64, active: ModelDescriptor, policy: SelectionPolicy) -> CandidateValidation !{}:
+    forcings = [4.0, 6.0, 8.0, 10.0, 12.0]
+    mut best_forcing = forcings[0]
+    mut best_training = window_error(stream, training_start, training_count, dt, forced_parameters(best_forcing))
+    for forcing in forcings:
+        parameters = forced_parameters(forcing)
+        error = window_error(stream, training_start, training_count, dt, parameters)
+        if error < best_training:
+            best_training = error
+            best_forcing = forcing
+    parameters = forced_parameters(best_forcing)
+    validation_error = window_error(stream, validation_start, validation_count, dt, parameters)
+    reference_training = window_error(stream, training_start, training_count, dt, parameters_from_model(active))
+    reference_validation = window_error(stream, validation_start, validation_count, dt, parameters_from_model(active))
+    evaluated_active = model_with_lifecycle(active, ModelLifecycle.active, reference_training, reference_validation, active.activated_step)
+    candidate = descriptor("forced-" + str(best_forcing), parameters, ModelLifecycle.proposed, best_training, validation_error, stream[validation_start].t, active.activated_step)
+    evidence = benchmark_evidence("fit-structural", "forced-family grid fitted on training transitions and scored on held-out transitions", stream[validation_start + validation_count].t, 0.99)
+    return validate_candidate(evaluated_active, candidate, best_training, validation_error, 0, [evidence], evidence.observed_at, policy)
+
+
+def fit_candidates(stream: list[Observation], training_start: int, training_count: int, validation_start: int, validation_count: int, dt: f64, active: ModelDescriptor, policy: SelectionPolicy) -> CandidateBundle !{}:
+    parameter = best_parameter_candidate(stream, training_start, training_count, validation_start, validation_count, dt, active, policy)
+    structural = best_structural_candidate(stream, training_start, training_count, validation_start, validation_count, dt, active, policy)
+    return CandidateBundle(parameter=parameter, structural=structural)

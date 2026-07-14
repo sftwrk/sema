@@ -25,7 +25,7 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use num_traits::ToPrimitive;
-use sema_core::ast::{BridgeDecl, FnDef, StmtKind, Type, TypeKind};
+use sema_core::ast::{BridgeDecl, FnDef, StmtKind, Type, TypeKind, TypeParam};
 use sema_core::span::Span;
 
 use crate::dict::DictVal;
@@ -217,6 +217,89 @@ pub(crate) fn validate_bridge_call(
         }
         Some(LiveBridgeFamily::C) => crate::cabi::validate_c_call(def, params),
         None => Ok(()),
+    }
+}
+
+fn validate_type_argument_arity(
+    name: &str,
+    parameters: &[TypeParam],
+    arguments: &[Type],
+) -> Result<(), String> {
+    if parameters.is_empty() && !arguments.is_empty() {
+        return Err(format!("{name} does not accept type arguments"));
+    }
+    if !arguments.is_empty() && arguments.len() != parameters.len() {
+        return Err(format!(
+            "{name} expects exactly {} type argument(s), got {}",
+            parameters.len(),
+            arguments.len()
+        ));
+    }
+    Ok(())
+}
+
+fn substitute_type_parameters(ty: &Type, parameters: &[TypeParam], arguments: &[Type]) -> Type {
+    match &ty.kind {
+        TypeKind::Named { path, args } => {
+            if path.len() == 1 {
+                if let Some(index) = parameters
+                    .iter()
+                    .position(|parameter| parameter.name == path[0])
+                {
+                    return arguments.get(index).cloned().unwrap_or_else(|| Type {
+                        span: ty.span,
+                        kind: TypeKind::Named {
+                            path: vec!["any".to_string()],
+                            args: Vec::new(),
+                        },
+                    });
+                }
+            }
+            Type {
+                span: ty.span,
+                kind: TypeKind::Named {
+                    path: path.clone(),
+                    args: args
+                        .iter()
+                        .map(|arg| substitute_type_parameters(arg, parameters, arguments))
+                        .collect(),
+                },
+            }
+        }
+        TypeKind::Tuple(items) => Type {
+            span: ty.span,
+            kind: TypeKind::Tuple(
+                items
+                    .iter()
+                    .map(|item| substitute_type_parameters(item, parameters, arguments))
+                    .collect(),
+            ),
+        },
+        TypeKind::Union(items) => Type {
+            span: ty.span,
+            kind: TypeKind::Union(
+                items
+                    .iter()
+                    .map(|item| substitute_type_parameters(item, parameters, arguments))
+                    .collect(),
+            ),
+        },
+        TypeKind::Fn {
+            params,
+            ret,
+            effects,
+        } => Type {
+            span: ty.span,
+            kind: TypeKind::Fn {
+                params: params
+                    .iter()
+                    .map(|param| substitute_type_parameters(param, parameters, arguments))
+                    .collect(),
+                ret: Box::new(substitute_type_parameters(ret, parameters, arguments)),
+                effects: effects.clone(),
+            },
+        },
+        TypeKind::None => ty.clone(),
     }
 }
 
@@ -595,18 +678,46 @@ impl Interp {
             _ => {
                 // Enum from its variant name (e.g. TS returns "low" -> RiskLevel.low).
                 if let Some(info) = self.enums.get(&name) {
+                    validate_type_argument_arity(&name, &info.decl.type_params, args)?;
                     if let Value::Enum(value) = &v {
-                        let valid = info.decl.variants.iter().any(|variant| {
-                            variant.name == value.variant
-                                && variant.params.len() == value.payload.len()
-                        });
-                        if value.enum_name == name && valid {
-                            return Ok(v);
+                        let variant = info
+                            .decl
+                            .variants
+                            .iter()
+                            .find(|variant| variant.name == value.variant);
+                        let Some(variant) = variant else {
+                            return Err(format!(
+                                "expected a valid {name} variant, got {}",
+                                v.display()
+                            ));
+                        };
+                        if value.enum_name != name || variant.params.len() != value.payload.len() {
+                            return Err(format!(
+                                "expected a valid {name} variant, got {}",
+                                v.display()
+                            ));
                         }
-                        return Err(format!(
-                            "expected a valid {name} variant, got {}",
-                            v.display()
-                        ));
+                        let mut payload = Vec::with_capacity(value.payload.len());
+                        let mut changed = false;
+                        for (item, parameter) in value.payload.iter().zip(&variant.params) {
+                            let coerced = match &parameter.ty {
+                                Some(ty) => {
+                                    let ty = substitute_type_parameters(
+                                        ty,
+                                        &info.decl.type_params,
+                                        args,
+                                    );
+                                    self.coerce_to_type(item.clone(), &ty)?
+                                }
+                                None => item.clone(),
+                            };
+                            changed |= !same_runtime_representation(item, &coerced);
+                            payload.push(coerced);
+                        }
+                        if changed {
+                            return Ok(Value::enum_val(&name, &value.variant, payload));
+                        }
+                        return Ok(v);
                     }
                     if let Value::Str(text) = &v {
                         if let Some(variant) = info.decl.variants.iter().find(|variant| {
@@ -622,6 +733,7 @@ impl Interp {
                 }
                 // Struct from a JSON object: coerce each declared field.
                 if let Some(sinfo) = self.structs.get(&name) {
+                    validate_type_argument_arity(&name, &sinfo.decl.type_params, args)?;
                     let original = match &v {
                         Value::Struct(value) if value.ty == name => Some(value.clone()),
                         _ => None,
@@ -652,7 +764,9 @@ impl Interp {
                         let value = source.get(&field.name).ok_or_else(|| {
                             format!("missing required field `{}` for {name}", field.name)
                         })?;
-                        let coerced = self.coerce_to_type(value.clone(), &field.ty)?;
+                        let field_type =
+                            substitute_type_parameters(&field.ty, &sinfo.decl.type_params, args);
+                        let coerced = self.coerce_to_type(value.clone(), &field_type)?;
                         changed |= !same_runtime_representation(value, &coerced);
                         fields.insert(field.name.clone(), coerced);
                     }

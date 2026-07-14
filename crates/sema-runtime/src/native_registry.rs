@@ -117,6 +117,8 @@ pub enum ArgDomain {
     Shape,
     /// Iterable of numbers: list, tuple, `Tensor`, or `Embedding`.
     NumericIterable,
+    /// Iterable of finite real or complex numbers.
+    ComplexNumericIterable,
     /// Exact-integer list/tuple; floating tensor lanes cannot preserve this domain.
     ExactIntIterable,
     /// Text.
@@ -202,6 +204,7 @@ impl ArgDomain {
             ArgDomain::TensorLike => "Tensor | list | number",
             ArgDomain::Shape => "int | list[int]",
             ArgDomain::NumericIterable => "iterable[number]",
+            ArgDomain::ComplexNumericIterable => "iterable[number | complex]",
             ArgDomain::ExactIntIterable => "list[int] | tuple[int]",
             ArgDomain::Text => "str",
             ArgDomain::StrictText => "str",
@@ -282,6 +285,15 @@ pub enum ReturnKind {
     ComplexAwareMatrix,
     /// Two-matrix factorization following operand dtype (real or complex).
     ComplexAwareMatrixPair,
+    /// LU result following operand dtype: `(L, U, permutation)`.
+    ComplexAwareLu,
+    /// Hermitian/symmetric eigen result with real eigenvalues and real or
+    /// complex eigenvectors.
+    ComplexAwareEigenPair,
+    /// Reduced SVD with real singular values and real or complex factors.
+    ComplexAwareSvdTriple,
+    /// Least-squares result with a real or complex solution.
+    ComplexAwareLeastSquares,
     /// Sparse product result: `Vec` for a vector operand, `Matrix` for a
     /// dense-matrix operand.
     VectorOrMatrix,
@@ -349,6 +361,16 @@ impl ReturnKind {
             ReturnKind::ComplexAwareMatrixPair => {
                 "tuple[Matrix[float | complex], Matrix[float | complex]]"
             }
+            ReturnKind::ComplexAwareLu => {
+                "tuple[Matrix[float | complex], Matrix[float | complex], list[int]]"
+            }
+            ReturnKind::ComplexAwareEigenPair => "tuple[Vec[float], Matrix[float | complex]]",
+            ReturnKind::ComplexAwareSvdTriple => {
+                "tuple[Matrix[float | complex], Vec[float], Matrix[float | complex]]"
+            }
+            ReturnKind::ComplexAwareLeastSquares => {
+                "tuple[Vec[float | complex], float, int, Vec[float]]"
+            }
             ReturnKind::VectorOrMatrix => "Vec | Matrix",
             ReturnKind::SparseMatrixRecord => "SparseMatrix",
             ReturnKind::SparseProduct => "SparseMatrix | Vec | Matrix",
@@ -395,6 +417,8 @@ pub enum ShapeBehavior {
     TimeEvolution,
     /// Bounded optimization problem with status and residual evidence.
     Optimization,
+    /// Finite signal/image transform with shape and normalization metadata.
+    Transform,
     /// Symbolic transform preserving explicit domain conditions.
     Symbolic,
     /// Exact bounded finite-set/logic operation.
@@ -416,6 +440,7 @@ impl ShapeBehavior {
             ShapeBehavior::Differential => "differential",
             ShapeBehavior::TimeEvolution => "time evolution",
             ShapeBehavior::Optimization => "optimization",
+            ShapeBehavior::Transform => "transform",
             ShapeBehavior::Symbolic => "symbolic",
             ShapeBehavior::SetLogic => "finite set / three-valued logic",
         }
@@ -1990,6 +2015,114 @@ pub const NATIVE_SIGNATURES: &[NativeSignature] = &[
         "fract(-7 / 2)",
         "Signed fractional part x - trunc(x), applied recursively to numeric containers.",
     ),
+    // ---- equation-block bounded exact symbolic algebra ----
+    NativeSignature {
+        module: NativeModule::Equation,
+        name: "normalize",
+        kind: MemberKind::Function,
+        availability: Availability::EquationOnly,
+        family: "symbolic",
+        arity: Arity { min: 1, max: Some(1) },
+        params: &[("expression", ArgDomain::Any)],
+        keywords: KeywordPolicy::Rejected,
+        domain: "bounded exact multivariate polynomial over QQ with at most 8 variables, degree 64, and 4096 terms",
+        returns: ReturnKind::Any,
+        shape: ShapeBehavior::Symbolic,
+        effects: &[],
+        example: "normalize((\"x\" + \"y\")^2)",
+        doc: "Canonical expanded multivariate polynomial in deterministic lexicographic variable order.",
+    },
+    NativeSignature {
+        module: NativeModule::Equation,
+        name: "collect",
+        kind: MemberKind::Function,
+        availability: Availability::EquationOnly,
+        family: "symbolic",
+        arity: Arity { min: 2, max: Some(2) },
+        params: &[("expression", ArgDomain::Any), ("variable", ArgDomain::Any)],
+        keywords: KeywordPolicy::Rejected,
+        domain: "bounded exact multivariate polynomial over QQ and one symbolic collection variable",
+        returns: ReturnKind::Any,
+        shape: ShapeBehavior::Symbolic,
+        effects: &[],
+        example: "collect((\"x\" + \"y\")^2, \"x\")",
+        doc: "Collect an exact multivariate polynomial by descending powers of one variable.",
+    },
+    NativeSignature {
+        module: NativeModule::Equation,
+        name: "resultant",
+        kind: MemberKind::Function,
+        availability: Availability::EquationOnly,
+        family: "symbolic",
+        arity: Arity { min: 3, max: Some(3) },
+        params: &[
+            ("left", ArgDomain::Any),
+            ("right", ArgDomain::Any),
+            ("variable", ArgDomain::Any),
+        ],
+        keywords: KeywordPolicy::Rejected,
+        domain: "two bounded exact multivariate polynomials over QQ; Sylvester dimension at most 12",
+        returns: ReturnKind::Any,
+        shape: ShapeBehavior::Symbolic,
+        effects: &[],
+        example: "resultant(\"x\"^2 - \"y\", \"x\" - 1, \"x\")",
+        doc: "Exact multivariate resultant using a bounded division-free Sylvester determinant.",
+    },
+    NativeSignature {
+        module: NativeModule::Equation,
+        name: "groebner",
+        kind: MemberKind::Function,
+        availability: Availability::EquationOnly,
+        family: "symbolic",
+        arity: Arity { min: 2, max: Some(2) },
+        params: &[
+            ("polynomials", ArgDomain::List),
+            ("variables", ArgDomain::List),
+        ],
+        keywords: KeywordPolicy::Rejected,
+        domain: "1..16 exact polynomials over QQ, 1..8 ordered variables, basis size at most 32 and at most 2048 Buchberger pairs",
+        returns: ReturnKind::Any,
+        shape: ShapeBehavior::Symbolic,
+        effects: &[],
+        example: "groebner([\"x\"^2 - \"y\", \"x\" * \"y\" - 1], [\"x\", \"y\"])",
+        doc: "Reduced monic lexicographic Groebner basis from a bounded exact Buchberger computation.",
+    },
+    NativeSignature {
+        module: NativeModule::Equation,
+        name: "normal_form",
+        kind: MemberKind::Function,
+        availability: Availability::EquationOnly,
+        family: "symbolic",
+        arity: Arity { min: 3, max: Some(3) },
+        params: &[
+            ("expression", ArgDomain::Any),
+            ("basis", ArgDomain::List),
+            ("variables", ArgDomain::List),
+        ],
+        keywords: KeywordPolicy::Rejected,
+        domain: "one exact polynomial, at most 32 exact basis polynomials, and 1..8 ordered variables",
+        returns: ReturnKind::Any,
+        shape: ShapeBehavior::Symbolic,
+        effects: &[],
+        example: "normal_form(\"x\"^2, [\"x\"^2 - \"y\"], [\"x\", \"y\"])",
+        doc: "Deterministic exact multivariate remainder modulo an ordered polynomial basis.",
+    },
+    NativeSignature {
+        module: NativeModule::Equation,
+        name: "assumptions",
+        kind: MemberKind::Function,
+        availability: Availability::EquationOnly,
+        family: "symbolic",
+        arity: Arity { min: 1, max: Some(1) },
+        params: &[("expression", ArgDomain::Any)],
+        keywords: KeywordPolicy::Rejected,
+        domain: "bounded real symbolic expression with representable nonzero, nonnegative, or positive definedness conditions",
+        returns: ReturnKind::Any,
+        shape: ShapeBehavior::Symbolic,
+        effects: &[],
+        example: "assumptions(1 / \"x\")",
+        doc: "Return the normalized explicit domain assumptions required by a symbolic expression.",
+    },
     // ---- equation-block conditional symbolic calculus ----
     NativeSignature {
         module: NativeModule::Equation,
@@ -2021,12 +2154,12 @@ pub const NATIVE_SIGNATURES: &[NativeSignature] = &[
             ("upper", ArgDomain::Any),
         ],
         keywords: KeywordPolicy::Rejected,
-        domain: "bounded exact rational-power fragment; optional exact bounds must satisfy every side condition",
+        domain: "bounded exact rational powers plus affine exp/sin/cos/sinh/cosh/ln/sqrt/reciprocal forms; optional exact bounds must satisfy every side condition",
         returns: ReturnKind::SymbolicConditional,
         shape: ShapeBehavior::Symbolic,
         effects: &[],
         example: "integrate(\"x\"^2, \"x\")",
-        doc: "Exact conditional antiderivative, or exact definite integral when lower and upper bounds are provided.",
+        doc: "Exact conditional antiderivative for the bounded polynomial, rational-power, and affine-elementary fragment, or an exact definite integral when bounds are provided.",
     },
     NativeSignature {
         module: NativeModule::Equation,
@@ -2042,12 +2175,12 @@ pub const NATIVE_SIGNATURES: &[NativeSignature] = &[
             ("side", ArgDomain::Any),
         ],
         keywords: KeywordPolicy::Rejected,
-        domain: "bounded exact univariate rational function at an exact finite point; side is both, left, or right",
+        domain: "bounded exact univariate rational functions or domain-valid continuous elementary expressions at an exact finite point; side is both, left, or right",
         returns: ReturnKind::SymbolicConditional,
         shape: ShapeBehavior::Symbolic,
         effects: &[],
         example: "limit((\"x\"^2 - 1) / (\"x\" - 1), \"x\", 1)",
-        doc: "Exact rational-function limit with explicit one-sided pole behavior, source-domain conditions, and typed unknown/unsupported results.",
+        doc: "Exact rational-function limit with one-sided pole behavior or substitution-checked continuous elementary limit, preserving source-domain conditions and typed unknown outcomes.",
     },
     NativeSignature {
         module: NativeModule::Equation,
@@ -2063,12 +2196,107 @@ pub const NATIVE_SIGNATURES: &[NativeSignature] = &[
             ("order", ArgDomain::Int),
         ],
         keywords: KeywordPolicy::Rejected,
-        domain: "bounded exact univariate rational Taylor series at an exact finite point, order 0..=12; Laurent poles unsupported",
+        domain: "bounded exact univariate rational or differentiable elementary Taylor series at an exact finite point, order 0..=12; Laurent poles unsupported",
         returns: ReturnKind::SymbolicConditional,
         shape: ShapeBehavior::Symbolic,
         effects: &[],
         example: "series(1 / (1 - \"x\"), \"x\", 0, 3)",
-        doc: "Exact Taylor polynomial through the requested order with source-domain conditions; the omitted remainder is O((x-point)^(order+1)).",
+        doc: "Exact rational-recurrence or derivative-generated Taylor polynomial through the requested order with source-domain conditions.",
+    },
+    NativeSignature {
+        module: NativeModule::Equation,
+        name: "partial",
+        kind: MemberKind::Function,
+        availability: Availability::EquationOnly,
+        family: "symbolic",
+        arity: Arity { min: 2, max: Some(2) },
+        params: &[("expression", ArgDomain::Any), ("variable", ArgDomain::Any)],
+        keywords: KeywordPolicy::Rejected,
+        domain: "bounded exact/formal symbolic expression and one explicit differentiation variable",
+        returns: ReturnKind::Any,
+        shape: ShapeBehavior::Symbolic,
+        effects: &[],
+        example: "partial(sin(\"x\") * \"x\", \"x\")",
+        doc: "Symbolic partial derivative using the checked product, chain, and power rules.",
+    },
+    NativeSignature {
+        module: NativeModule::Equation,
+        name: "taylor",
+        kind: MemberKind::Function,
+        availability: Availability::EquationOnly,
+        family: "symbolic",
+        arity: Arity { min: 4, max: Some(4) },
+        params: &[
+            ("expression", ArgDomain::Any),
+            ("variable", ArgDomain::Any),
+            ("point", ArgDomain::Number),
+            ("order", ArgDomain::Int),
+        ],
+        keywords: KeywordPolicy::Rejected,
+        domain: "bounded exact univariate rational or differentiable elementary Taylor series at an exact finite point, order 0..=12",
+        returns: ReturnKind::SymbolicConditional,
+        shape: ShapeBehavior::Symbolic,
+        effects: &[],
+        example: "taylor(exp(\"x\"), \"x\", 0, 4)",
+        doc: "Alias of the checked bounded Taylor-series kernel.",
+    },
+    NativeSignature {
+        module: NativeModule::Equation,
+        name: "symbolic.sum",
+        kind: MemberKind::Function,
+        availability: Availability::EquationOnly,
+        family: "symbolic",
+        arity: Arity { min: 4, max: Some(4) },
+        params: &[
+            ("expression", ArgDomain::Any),
+            ("variable", ArgDomain::Any),
+            ("lower", ArgDomain::Int),
+            ("upper", ArgDomain::Int),
+        ],
+        keywords: KeywordPolicy::Rejected,
+        domain: "exact symbolic expression over an inclusive finite i64 interval of at most 1024 terms",
+        returns: ReturnKind::Any,
+        shape: ShapeBehavior::Reduction,
+        effects: &[],
+        example: "symbolic.sum(\"k\"^2, \"k\", 1, 4)",
+        doc: "Exact bounded inclusive symbolic summation by checked substitution.",
+    },
+    NativeSignature {
+        module: NativeModule::Equation,
+        name: "symbolic.product",
+        kind: MemberKind::Function,
+        availability: Availability::EquationOnly,
+        family: "symbolic",
+        arity: Arity { min: 4, max: Some(4) },
+        params: &[
+            ("expression", ArgDomain::Any),
+            ("variable", ArgDomain::Any),
+            ("lower", ArgDomain::Int),
+            ("upper", ArgDomain::Int),
+        ],
+        keywords: KeywordPolicy::Rejected,
+        domain: "exact symbolic expression over an inclusive finite i64 interval of at most 1024 terms",
+        returns: ReturnKind::Any,
+        shape: ShapeBehavior::Reduction,
+        effects: &[],
+        example: "symbolic.product(\"k\", \"k\", 1, 5)",
+        doc: "Exact bounded inclusive symbolic product by checked substitution.",
+    },
+    NativeSignature {
+        module: NativeModule::Equation,
+        name: "rewrite",
+        kind: MemberKind::Function,
+        availability: Availability::EquationOnly,
+        family: "formal",
+        arity: Arity { min: 2, max: Some(2) },
+        params: &[("source", ArgDomain::Any), ("target", ArgDomain::Any)],
+        keywords: KeywordPolicy::Rejected,
+        domain: "bounded exact ZZ polynomial identity: at most 8 variables, degree 32, 4096 terms, and i128 coefficients",
+        returns: ReturnKind::Proof,
+        shape: ShapeBehavior::Constructor,
+        effects: &[],
+        example: "rewrite((\"x\" + 1)^2, \"x\"^2 + 2*\"x\" + 1)",
+        doc: "Produce and independently replay an exact polynomial identity certificate authorizing the requested rewrite; never returns Proved from producer output alone.",
     },
     NativeSignature {
         module: NativeModule::Equation,
@@ -2414,6 +2642,18 @@ pub const NATIVE_SIGNATURES: &[NativeSignature] = &[
     equation_convolution("convolve"),
     equation_cross_correlation("cross_correlation"),
     equation_cross_correlation("correlate"),
+    equation_transform_unary("dft", COMPLEX_TRANSFORM_SIGNAL, "nonempty finite real/complex rank-1 signal of at most 16,384 points; direct work is capped at 4,194,304 terms", ReturnKind::ComplexAwareVector, "dft([1.0, 0.0, -1.0, 0.0])", "Deterministic forward discrete Fourier transform with the negative-exponent convention and no forward normalization."),
+    equation_transform_unary("DFT", COMPLEX_TRANSFORM_SIGNAL, "same bounded signal contract as dft", ReturnKind::ComplexAwareVector, "DFT([1.0, 0.0, -1.0, 0.0])", "Uppercase alias of dft."),
+    equation_transform_unary("fft", COMPLEX_TRANSFORM_SIGNAL, "nonempty finite real/complex rank-1 signal of at most 16,384 points; power-of-two inputs use radix-2 and other lengths use the bounded direct transform", ReturnKind::ComplexAwareVector, "fft([1.0, 0.0, -1.0, 0.0])", "Deterministic forward FFT with the DFT convention; arbitrary bounded lengths are accepted."),
+    equation_transform_unary("FFT", COMPLEX_TRANSFORM_SIGNAL, "same bounded signal contract as fft", ReturnKind::ComplexAwareVector, "FFT([1.0, 0.0, -1.0, 0.0])", "Uppercase alias of fft."),
+    equation_transform_unary("ifft", COMPLEX_TRANSFORM_SIGNAL, "nonempty finite real/complex rank-1 spectrum of at most 16,384 points under the same work ceilings as fft", ReturnKind::ComplexAwareVector, "ifft(fft([1.0, 2.0, 3.0, 4.0]))", "Inverse DFT/FFT using positive exponent and exact 1/n normalization."),
+    equation_transform_unary("IFFT", COMPLEX_TRANSFORM_SIGNAL, "same bounded spectrum contract as ifft", ReturnKind::ComplexAwareVector, "IFFT(FFT([1.0, 2.0, 3.0, 4.0]))", "Uppercase alias of ifft."),
+    equation_transform_unary("autocorrelation", COMPLEX_TRANSFORM_SIGNAL, "nonempty finite real/complex rank-1 signal whose direct n^2 work is at most 4,194,304 terms", ReturnKind::ComplexAwareVector, "autocorrelation([1.0, 2.0, 3.0])", "Full Hermitian autocorrelation in ascending lag order from -(n-1) through n-1."),
+    equation_stft("stft"),
+    equation_stft("STFT"),
+    equation_transform_unary("hilbert_transform", REAL_TRANSFORM_SIGNAL, "nonempty finite-real rank-1 signal of at most 16,384 points under the fft work contract", ReturnKind::ComplexAwareVector, "hilbert_transform([1.0, 0.0, -1.0, 0.0])", "Analytic signal formed by the standard one-sided DFT multiplier; the real part reconstructs the input."),
+    equation_wavelet(),
+    equation_radon(),
     equation_normal("normal_pdf", "normal_pdf(1.0, 0.0, 1.0)", "Normal probability density; finite tail underflow returns canonical +0.0."),
     equation_normal("normal_logpdf", "normal_logpdf(1.0, 0.0, 1.0)", "Normal log-density computed directly without taking the logarithm of an underflowed density."),
     equation_normal("normal_cdf", "normal_cdf(1.0, 0.0, 1.0)", "Normal cumulative distribution with stable finite-tail evaluation and closed [0, 1] saturation."),
@@ -2422,13 +2662,55 @@ pub const NATIVE_SIGNATURES: &[NativeSignature] = &[
     equation_normal("normal_logsf", "normal_logsf(1.0, 0.0, 1.0)", "Normal log-survival evaluated directly with stable upper-tail precision."),
     equation_normal_inverse("normal_ppf", NORMAL_PPF_PARAMS, "finite real p, loc, and scale with 0 < p < 1 and scale > 0; scalar only; unrepresentable results fail typed", "normal_ppf(0.975, 0.0, 1.0)", "Normal quantile for a strict interior probability, with location and scale transformation."),
     equation_normal_inverse("normal_logppf", NORMAL_LOGPPF_PARAMS, "finite real log_p, loc, and scale with log_p < 0 and scale > 0; scalar only; unrepresentable results fail typed", "normal_logppf(-800.0, 0.0, 1.0)", "Normal quantile from a strict negative log-probability, preserving underflowed and near-one probabilities."),
+    equation_distribution("normal_sample", &[("loc", ArgDomain::Number), ("scale", ArgDomain::Number), ("count", ArgDomain::Int), ("seed", ArgDomain::Int)], ReturnKind::Vector, ShapeBehavior::Constructor, "finite loc, scale > 0, count in 1..=1,000,000, and a nonnegative 64-bit explicit seed", "normal_sample(0.0, 1.0, 4, 42)", "Deterministic explicit-seed Normal sampling via SplitMix64 and Box-Muller; no ambient entropy."),
+    equation_distribution("normal_moments", &[("loc", ArgDomain::Number), ("scale", ArgDomain::Number)], ReturnKind::Vector, ShapeBehavior::Constructor, "finite loc and scale > 0", "normal_moments(2.0, 3.0)", "Normal [mean, variance, skewness, excess_kurtosis]."),
+    equation_distribution("normal_fit", &[("samples", ArgDomain::NumericIterable)], ReturnKind::Vector, ShapeBehavior::Reduction, "2..=1,000,000 finite real samples with positive MLE variance", "normal_fit([-1.0, 1.0])", "Bounded Normal maximum-likelihood [location, scale] fit using stable online moments."),
+    equation_distribution("normal_log_likelihood", &[("samples", ArgDomain::NumericIterable), ("loc", ArgDomain::Number), ("scale", ArgDomain::Number)], ReturnKind::Float, ShapeBehavior::Reduction, "1..=1,000,000 finite real samples, finite loc, and scale > 0", "normal_log_likelihood([-1.0, 1.0], 0.0, 1.0)", "Compensated finite Normal log-likelihood."),
+    equation_distribution("bernoulli_pmf", &[("outcome", ArgDomain::Int), ("probability", ArgDomain::Number)], ReturnKind::Float, ShapeBehavior::ScalarOnly, "exact integer outcome and finite 0 < probability < 1", "bernoulli_pmf(1, 0.25)", "Bernoulli probability mass, returning zero outside outcomes {0, 1}."),
+    equation_distribution("bernoulli_cdf", &[("outcome", ArgDomain::Int), ("probability", ArgDomain::Number)], ReturnKind::Float, ShapeBehavior::ScalarOnly, "exact integer outcome and finite 0 < probability < 1", "bernoulli_cdf(0, 0.25)", "Bernoulli cumulative distribution."),
+    equation_distribution("bernoulli_ppf", &[("quantile", ArgDomain::Number), ("probability", ArgDomain::Number)], ReturnKind::ExactInt, ShapeBehavior::ScalarOnly, "finite strict-interior quantile and 0 < probability < 1", "bernoulli_ppf(0.8, 0.25)", "Bernoulli inverse cumulative distribution."),
+    equation_distribution("bernoulli_sample", &[("probability", ArgDomain::Number), ("count", ArgDomain::Int), ("seed", ArgDomain::Int)], ReturnKind::IntList, ShapeBehavior::Constructor, "finite 0 < probability < 1, count in 1..=1,000,000, and a nonnegative 64-bit explicit seed", "bernoulli_sample(0.25, 4, 42)", "Deterministic explicit-seed Bernoulli samples."),
+    equation_distribution("bernoulli_moments", &[("probability", ArgDomain::Number)], ReturnKind::Vector, ShapeBehavior::Constructor, "finite 0 < probability < 1", "bernoulli_moments(0.25)", "Bernoulli [mean, variance, skewness, excess_kurtosis]."),
+    equation_distribution("bernoulli_fit", &[("samples", ArgDomain::ExactIntIterable)], ReturnKind::Float, ShapeBehavior::Reduction, "1..=1,000,000 exact samples in {0, 1}", "bernoulli_fit([0, 1, 1, 0])", "Bernoulli maximum-likelihood probability fit."),
+    equation_distribution("bernoulli_log_likelihood", &[("samples", ArgDomain::ExactIntIterable), ("probability", ArgDomain::Number)], ReturnKind::Float, ShapeBehavior::Reduction, "1..=1,000,000 exact samples in {0, 1} and finite 0 < probability < 1", "bernoulli_log_likelihood([0, 1], 0.5)", "Finite Bernoulli log-likelihood."),
+    equation_distribution("uniform_pdf", &[("value", ArgDomain::Number), ("low", ArgDomain::Number), ("high", ArgDomain::Number)], ReturnKind::Float, ShapeBehavior::ScalarOnly, "finite value and finite high > low", "uniform_pdf(0.0, -1.0, 1.0)", "Continuous uniform density on the closed support."),
+    equation_distribution("uniform_cdf", &[("value", ArgDomain::Number), ("low", ArgDomain::Number), ("high", ArgDomain::Number)], ReturnKind::Float, ShapeBehavior::ScalarOnly, "finite value and finite high > low", "uniform_cdf(0.0, -1.0, 1.0)", "Continuous uniform cumulative distribution."),
+    equation_distribution("uniform_ppf", &[("quantile", ArgDomain::Number), ("low", ArgDomain::Number), ("high", ArgDomain::Number)], ReturnKind::Float, ShapeBehavior::ScalarOnly, "finite 0 < quantile < 1 and finite high > low", "uniform_ppf(0.75, -1.0, 1.0)", "Continuous uniform inverse cumulative distribution."),
+    equation_distribution("uniform_sample", &[("low", ArgDomain::Number), ("high", ArgDomain::Number), ("count", ArgDomain::Int), ("seed", ArgDomain::Int)], ReturnKind::Vector, ShapeBehavior::Constructor, "finite high > low, count in 1..=1,000,000, and a nonnegative 64-bit explicit seed", "uniform_sample(-1.0, 1.0, 4, 42)", "Deterministic explicit-seed continuous uniform samples."),
+    equation_distribution("uniform_moments", &[("low", ArgDomain::Number), ("high", ArgDomain::Number)], ReturnKind::Vector, ShapeBehavior::Constructor, "finite high > low", "uniform_moments(-1.0, 1.0)", "Continuous uniform [mean, variance, skewness, excess_kurtosis]."),
+    equation_distribution("uniform_fit", &[("samples", ArgDomain::NumericIterable)], ReturnKind::Vector, ShapeBehavior::Reduction, "1..=1,000,000 finite real samples with distinct extrema", "uniform_fit([-2.0, 1.0, 4.0])", "Continuous uniform [low, high] maximum-likelihood support fit."),
+    equation_distribution("uniform_log_likelihood", &[("samples", ArgDomain::NumericIterable), ("low", ArgDomain::Number), ("high", ArgDomain::Number)], ReturnKind::Float, ShapeBehavior::Reduction, "1..=1,000,000 finite real samples all inside finite high > low", "uniform_log_likelihood([-1.0, 1.0], -2.0, 2.0)", "Finite continuous uniform log-likelihood; out-of-support samples fail typed."),
+    equation_distribution("exponential_pdf", &[("value", ArgDomain::Number), ("rate", ArgDomain::Number)], ReturnKind::Float, ShapeBehavior::ScalarOnly, "finite value and finite rate > 0", "exponential_pdf(1.0, 2.0)", "Exponential density, zero below its support."),
+    equation_distribution("exponential_cdf", &[("value", ArgDomain::Number), ("rate", ArgDomain::Number)], ReturnKind::Float, ShapeBehavior::ScalarOnly, "finite value and finite rate > 0", "exponential_cdf(1.0, 2.0)", "Stable exponential cumulative distribution."),
+    equation_distribution("exponential_ppf", &[("quantile", ArgDomain::Number), ("rate", ArgDomain::Number)], ReturnKind::Float, ShapeBehavior::ScalarOnly, "finite 0 < quantile < 1 and finite rate > 0", "exponential_ppf(0.8, 2.0)", "Exponential inverse cumulative distribution using log1p."),
+    equation_distribution("exponential_sample", &[("rate", ArgDomain::Number), ("count", ArgDomain::Int), ("seed", ArgDomain::Int)], ReturnKind::Vector, ShapeBehavior::Constructor, "finite rate > 0, count in 1..=1,000,000, and a nonnegative 64-bit explicit seed", "exponential_sample(2.0, 4, 42)", "Deterministic explicit-seed exponential samples by inverse transform."),
+    equation_distribution("exponential_moments", &[("rate", ArgDomain::Number)], ReturnKind::Vector, ShapeBehavior::Constructor, "finite rate > 0", "exponential_moments(2.0)", "Exponential [mean, variance, skewness, excess_kurtosis]."),
+    equation_distribution("exponential_fit", &[("samples", ArgDomain::NumericIterable)], ReturnKind::Float, ShapeBehavior::Reduction, "1..=1,000,000 finite nonnegative samples with positive sum", "exponential_fit([0.25, 0.75])", "Exponential maximum-likelihood rate fit."),
+    equation_distribution("exponential_log_likelihood", &[("samples", ArgDomain::NumericIterable), ("rate", ArgDomain::Number)], ReturnKind::Float, ShapeBehavior::Reduction, "1..=1,000,000 finite nonnegative samples and finite rate > 0", "exponential_log_likelihood([0.25, 0.75], 2.0)", "Compensated finite exponential log-likelihood."),
+    equation_distribution("poisson_pmf", &[("outcome", ArgDomain::Int), ("rate", ArgDomain::Number)], ReturnKind::Float, ShapeBehavior::ScalarOnly, "exact integer outcome and finite 0 < rate <= 64", "poisson_pmf(4, 4.0)", "Poisson probability mass with log-gamma scaling; negative outcomes return zero."),
+    equation_distribution("poisson_cdf", &[("outcome", ArgDomain::Int), ("rate", ArgDomain::Number)], ReturnKind::Float, ShapeBehavior::ScalarOnly, "exact integer outcome, finite 0 < rate <= 64, and at most 1,000,000 recurrence steps", "poisson_cdf(4, 4.0)", "Poisson cumulative distribution by bounded compensated recurrence."),
+    equation_distribution("poisson_ppf", &[("quantile", ArgDomain::Number), ("rate", ArgDomain::Number)], ReturnKind::ExactInt, ShapeBehavior::ScalarOnly, "finite 0 < quantile < 1, finite 0 < rate <= 64, and at most 1,000,000 recurrence steps", "poisson_ppf(0.5, 4.0)", "Poisson inverse cumulative distribution by bounded recurrence."),
+    equation_distribution("poisson_sample", &[("rate", ArgDomain::Number), ("count", ArgDomain::Int), ("seed", ArgDomain::Int)], ReturnKind::IntList, ShapeBehavior::Constructor, "finite 0 < rate <= 64, count in 1..=1,000,000, a nonnegative 64-bit explicit seed, and at most 32,000,000 draws", "poisson_sample(4.0, 4, 42)", "Deterministic explicit-seed Poisson samples using bounded Knuth draws."),
+    equation_distribution("poisson_moments", &[("rate", ArgDomain::Number)], ReturnKind::Vector, ShapeBehavior::Constructor, "finite 0 < rate <= 64", "poisson_moments(4.0)", "Poisson [mean, variance, skewness, excess_kurtosis]."),
+    equation_distribution("poisson_fit", &[("samples", ArgDomain::ExactIntIterable)], ReturnKind::Float, ShapeBehavior::Reduction, "1..=1,000,000 exact nonnegative samples", "poisson_fit([2, 4, 6])", "Poisson maximum-likelihood rate fit."),
+    equation_distribution("poisson_log_likelihood", &[("samples", ArgDomain::ExactIntIterable), ("rate", ArgDomain::Number)], ReturnKind::Float, ShapeBehavior::Reduction, "1..=1,000,000 exact nonnegative samples and finite 0 < rate <= 64", "poisson_log_likelihood([2, 4, 6], 4.0)", "Compensated finite Poisson log-likelihood."),
+    equation_inference("linear_regression", &[("xs", ArgDomain::NumericIterable), ("ys", ArgDomain::NumericIterable)], "equal finite vectors of length 3..=1,000,000 with nonconstant xs; finite ordinary least-squares outputs", "linear_regression([1.0, 2.0, 3.0], [2.0, 4.0, 5.0])", "Simple ordinary least squares returning [slope, intercept, Pearson r, two-sided p-value, slope stderr, intercept stderr]."),
+    equation_inference("pearson_test", &[("left", ArgDomain::NumericIterable), ("right", ArgDomain::NumericIterable)], "equal finite vectors of length 3..=1,000,000 with positive variance on both sides", "pearson_test([1.0, 2.0, 3.0], [1.0, 2.0, 4.0])", "Pearson product-moment correlation and finite two-sided Student-t p-value."),
+    equation_inference("spearman_test", &[("left", ArgDomain::NumericIterable), ("right", ArgDomain::NumericIterable)], "equal finite vectors of length 3..=100,000 with nonconstant average-tie ranks", "spearman_test([1.0, 2.0, 2.0, 4.0], [4.0, 1.0, 2.0, 3.0])", "Spearman average-tie rank correlation with asymptotic two-sided p-value."),
+    equation_inference("t_test_1samp", &[("samples", ArgDomain::NumericIterable), ("expected_mean", ArgDomain::Number)], "2..=1,000,000 finite samples with positive variance and a finite expected mean", "t_test_1samp([1.0, 2.0, 4.0], 2.0)", "One-sample Student t statistic, two-sided p-value, and degrees of freedom."),
+    equation_inference("t_test_ind", &[("left", ArgDomain::NumericIterable), ("right", ArgDomain::NumericIterable)], "two finite samples of length 2..=1,000,000 with positive combined Welch variance", "t_test_ind([1.0, 2.0, 3.0], [3.0, 4.0, 6.0])", "Welch independent-samples t statistic, two-sided p-value, and effective degrees of freedom."),
+    equation_inference("t_test_rel", &[("left", ArgDomain::NumericIterable), ("right", ArgDomain::NumericIterable)], "equal finite vectors of length 2..=1,000,000 with positive paired-difference variance", "t_test_rel([1.0, 2.0, 4.0], [1.5, 1.5, 2.0])", "Paired-samples t statistic, two-sided p-value, and degrees of freedom."),
+    equation_inference("chi_square_test", &[("observed", ArgDomain::NumericIterable), ("expected", ArgDomain::NumericIterable)], "equal finite vectors of length 2..=1,000,000; observed >= 0, expected > 0, and totals equal within 64 eps", "chi_square_test([12.0, 18.0, 30.0], [15.0, 15.0, 30.0])", "Pearson chi-square goodness-of-fit statistic, survival probability, and degrees of freedom."),
+    equation_inference("anova_oneway", &[("groups", ArgDomain::Any)], "a list or tuple of at least two nonempty finite-real groups, at most 1,000,000 total observations, positive within-group variance, and total observations > groups", "anova_oneway([[1.0, 2.0, 3.0], [3.0, 4.0, 6.0]])", "Classical one-way ANOVA F statistic, survival probability, numerator degrees of freedom, and denominator degrees of freedom."),
+    equation_inference("mann_whitney_u", &[("left", ArgDomain::NumericIterable), ("right", ArgDomain::NumericIterable)], "two nonempty finite samples with at most 100,000 combined sortable observations and positive tie-corrected variance", "mann_whitney_u([1.0, 2.0, 3.0], [3.0, 4.0, 6.0])", "Mann-Whitney U for the first sample with tie correction, continuity correction, and asymptotic two-sided p-value."),
+    equation_inference("ks_normal_test", &[("samples", ArgDomain::NumericIterable), ("loc", ArgDomain::Number), ("scale", ArgDomain::Number)], "1..=100,000 finite sortable observations, finite loc, and finite scale > 0", "ks_normal_test([-1.0, 0.0, 1.0], 0.0, 1.0)", "One-sample Kolmogorov-Smirnov statistic against a Normal CDF with bounded asymptotic two-sided p-value."),
     NativeSignature {
         module: NativeModule::Equation,
-        name: "ode_rk45",
+        name: "ode",
         kind: MemberKind::Function,
         availability: Availability::EquationOnly,
         family: "numerics",
-        arity: Arity { min: 7, max: Some(7) },
+        arity: Arity { min: 9, max: Some(9) },
         params: &[
             ("rhs", ArgDomain::Callable),
             ("t0", ArgDomain::Number),
@@ -2437,14 +2719,16 @@ pub const NATIVE_SIGNATURES: &[NativeSignature] = &[
             ("rtol", ArgDomain::Number),
             ("atol", ArgDomain::Number),
             ("max_steps", ArgDomain::Int),
+            ("params", ArgDomain::NumericIterable),
+            ("method", ArgDomain::StrictText),
         ],
         keywords: KeywordPolicy::Rejected,
-        domain: "finite dense real state of dimension 1..=256, finite rtol > 0, atol >= 0, and max_steps in 1..=1,000,000; explicit non-stiff systems only",
+        domain: "finite dense real state of dimension 1..=256, finite rtol > 0, atol >= 0, max_steps in 1..=1,000,000, finite real parameter vector of length 0..=64, and a final supported literal solver id (currently `rk45`)",
         returns: ReturnKind::OdeSolution,
         shape: ShapeBehavior::TimeEvolution,
         effects: &[],
-        example: "ode_rk45(ode_rhs, 0.0, [1.0], 1.0, 1e-9, 1e-12, 10000)",
-        doc: "Dormand-Prince 5(4) integration returning (Approx(final_state), accepted_steps, rejected_steps); stiffness, events, dense output, DAE, and PDE are unsupported.",
+        example: "ode(ode_rhs, 0.0, [1.0], 1.0, 1e-9, 1e-12, 10000, [], \"rk45\")",
+        doc: "Bounded ordinary-differential-equation solver selected by its final method argument; `rk45` uses adaptive Dormand-Prince 5(4) and returns (Approx(final_state), accepted_steps, rejected_steps). Parameter-vector items are appended to callback arguments after (t, y). Unsupported methods, stiffness, events, dense output, DAE, and PDE fail typed.",
     },
     NativeSignature {
         module: NativeModule::Equation,
@@ -2555,6 +2839,38 @@ pub const NATIVE_SIGNATURES: &[NativeSignature] = &[
     },
     NativeSignature {
         module: NativeModule::Equation,
+        name: "lu",
+        kind: MemberKind::Function,
+        availability: Availability::EquationOnly,
+        family: "linalg",
+        arity: Arity { min: 1, max: Some(1) },
+        params: &[("matrix", ArgDomain::DenseMatrix)],
+        keywords: KeywordPolicy::Rejected,
+        domain: "finite non-empty square dense real or complex matrix within the bounded checked partial-pivot LU work profile",
+        returns: ReturnKind::ComplexAwareLu,
+        shape: ShapeBehavior::Decomposition,
+        effects: &[],
+        example: "lu([[2.0, 1.0], [1.0, 3.0]])",
+        doc: "Checked partial-pivot LU returning (L, U, permutation) with P A = L U; real operands retain real matrices.",
+    },
+    NativeSignature {
+        module: NativeModule::Equation,
+        name: "cholesky",
+        kind: MemberKind::Function,
+        availability: Availability::EquationOnly,
+        family: "linalg",
+        arity: Arity { min: 1, max: Some(1) },
+        params: &[("matrix", ArgDomain::DenseMatrix)],
+        keywords: KeywordPolicy::Rejected,
+        domain: "finite non-empty Hermitian positive-definite dense real or complex matrix within the bounded cubic work profile",
+        returns: ReturnKind::ComplexAwareMatrix,
+        shape: ShapeBehavior::Decomposition,
+        effects: &[],
+        example: "cholesky([[4.0, 2.0], [2.0, 5.0]])",
+        doc: "Lower-triangular Cholesky factor with Hermitian, positive-definite, and reconstruction checks.",
+    },
+    NativeSignature {
+        module: NativeModule::Equation,
         name: "trace",
         kind: MemberKind::Function,
         availability: Availability::EquationOnly,
@@ -2640,14 +2956,14 @@ pub const NATIVE_SIGNATURES: &[NativeSignature] = &[
         availability: Availability::EquationOnly,
         family: "linalg",
         arity: Arity { min: 1, max: Some(1) },
-        params: &[("matrix", ArgDomain::DenseRealMatrix)],
+        params: &[("matrix", ArgDomain::DenseMatrix)],
         keywords: KeywordPolicy::Rejected,
-        domain: "finite nonempty rank-2 dense real matrix; reduced outputs and bounded scale-normalized one-sided Jacobi work",
-        returns: ReturnKind::SvdTriple,
+        domain: "finite nonempty rank-2 dense real or complex matrix; reduced outputs and bounded scale-normalized Hermitian Jacobi work",
+        returns: ReturnKind::ComplexAwareSvdTriple,
         shape: ShapeBehavior::Decomposition,
         effects: &[],
         example: "svd([[3.0, 0.0], [0.0, 2.0]])",
-        doc: "Reduced singular-value decomposition returning (U, descending singular values, Vt) with reconstruction and orthogonality checks.",
+        doc: "Reduced real/complex singular-value decomposition returning (U, descending real singular values, Vh) with reconstruction and conjugate-orthogonality checks.",
     },
     equation_pseudoinverse("pseudoinverse"),
     equation_pseudoinverse("pinv"),
@@ -2662,14 +2978,14 @@ pub const NATIVE_SIGNATURES: &[NativeSignature] = &[
         availability: Availability::EquationOnly,
         family: "linalg",
         arity: Arity { min: 1, max: Some(1) },
-        params: &[("matrix", ArgDomain::DenseRealMatrix)],
+        params: &[("matrix", ArgDomain::DenseMatrix)],
         keywords: KeywordPolicy::Rejected,
-        domain: "same finite nonempty reduced-SVD domain; threshold s_max * max(rows, cols) * f64::EPSILON",
+        domain: "finite nonempty rank-2 dense real or complex reduced-SVD domain; threshold s_max * max(rows, cols) * f64::EPSILON",
         returns: ReturnKind::ExactInt,
         shape: ShapeBehavior::Reduction,
         effects: &[],
-        example: "rank([[1e-12]])",
-        doc: "Scale-relative numerical matrix rank using the same singular values as svd.",
+        example: "rank([[1.0, 0.0], [0.0, 0.0]])",
+        doc: "Scale-relative numerical matrix rank using the same real singular values as the checked real/complex SVD.",
     },
     NativeSignature {
         module: NativeModule::Equation,
@@ -2678,14 +2994,14 @@ pub const NATIVE_SIGNATURES: &[NativeSignature] = &[
         availability: Availability::EquationOnly,
         family: "linalg",
         arity: Arity { min: 1, max: Some(1) },
-        params: &[("matrix", ArgDomain::DenseRealMatrix)],
+        params: &[("matrix", ArgDomain::DenseMatrix)],
         keywords: KeywordPolicy::Rejected,
-        domain: "finite symmetric non-empty square dense real matrix within the bounded Jacobi profile",
-        returns: ReturnKind::SymmetricEigenPair,
+        domain: "finite Hermitian non-empty square dense real or complex matrix within the bounded real-symmetric Jacobi profile",
+        returns: ReturnKind::ComplexAwareEigenPair,
         shape: ShapeBehavior::Decomposition,
         effects: &[],
-        example: "eigh([[2.0, 1.0], [1.0, 2.0]])",
-        doc: "Symmetric eigendecomposition with ascending eigenvalues and normalized eigenvectors.",
+        example: "eigh([[2.0, 1.0], [1.0, 3.0]])",
+        doc: "Symmetric/Hermitian eigendecomposition with ascending real eigenvalues, normalized eigenvectors, and reconstruction checks.",
     },
     // ---- equation-block dense complex products (never `math.<name>`) ----
     NativeSignature {
@@ -2973,14 +3289,14 @@ const fn equation_pseudoinverse(name: &'static str) -> NativeSignature {
         availability: Availability::EquationOnly,
         family: "linalg",
         arity: Arity { min: 1, max: Some(1) },
-        params: &[("matrix", ArgDomain::DenseRealMatrix)],
+        params: &[("matrix", ArgDomain::DenseMatrix)],
         keywords: KeywordPolicy::Rejected,
-        domain: "finite nonempty rank-2 dense real matrix; SVD cutoff s_max * max(rows, cols) * f64::EPSILON; output shape cols x rows; bounded derived work",
-        returns: ReturnKind::Matrix,
+        domain: "finite nonempty rank-2 dense real or complex matrix; SVD cutoff s_max * max(rows, cols) * f64::EPSILON; output shape cols x rows; bounded derived work",
+        returns: ReturnKind::ComplexAwareMatrix,
         shape: ShapeBehavior::Decomposition,
         effects: &[],
         example: "pinv([[1.0, 0.0], [0.0, 2.0]])",
-        doc: "Moore-Penrose pseudoinverse derived from the checked reduced SVD with the public rank cutoff.",
+        doc: "Moore-Penrose pseudoinverse derived from the checked reduced real/complex SVD with the public rank cutoff.",
     }
 }
 
@@ -2992,14 +3308,17 @@ const fn equation_least_squares(name: &'static str) -> NativeSignature {
         availability: Availability::EquationOnly,
         family: "linalg",
         arity: Arity { min: 2, max: Some(2) },
-        params: &[("matrix", ArgDomain::DenseRealMatrix), ("rhs", ArgDomain::NumericIterable)],
+        params: &[
+            ("matrix", ArgDomain::DenseMatrix),
+            ("rhs", ArgDomain::ComplexNumericIterable),
+        ],
         keywords: KeywordPolicy::Rejected,
-        domain: "finite nonempty rank-2 dense real matrix and finite right-hand side of length rows; same SVD cutoff as rank/pinv; bounded derived work",
-        returns: ReturnKind::LeastSquares,
+        domain: "finite nonempty rank-2 dense real or complex matrix and finite real or complex right-hand side of length rows; same SVD cutoff as rank/pinv; bounded derived work",
+        returns: ReturnKind::ComplexAwareLeastSquares,
         shape: ShapeBehavior::Decomposition,
         effects: &[],
         example: "lstsq([[1.0], [1.0]], [1.0, 2.0])",
-        doc: "Minimum-norm SVD least-squares result as (solution, residual norm, numerical rank, singular values), with a normal-equation self-check.",
+        doc: "Minimum-norm real/complex SVD least-squares result as (solution, residual norm, numerical rank, singular values), with an explicit residual.",
     }
 }
 
@@ -3011,14 +3330,14 @@ const fn equation_condition_number(name: &'static str) -> NativeSignature {
         availability: Availability::EquationOnly,
         family: "linalg",
         arity: Arity { min: 1, max: Some(1) },
-        params: &[("matrix", ArgDomain::DenseRealMatrix)],
+        params: &[("matrix", ArgDomain::DenseMatrix)],
         keywords: KeywordPolicy::Rejected,
-        domain: "finite nonempty rank-2 dense real matrix; spectral 2-norm condition using the public SVD cutoff; numerically rank-deficient matrices return infinity",
+        domain: "finite nonempty rank-2 dense real or complex matrix; spectral 2-norm condition using the public SVD cutoff; numerically rank-deficient matrices return infinity",
         returns: ReturnKind::Float,
         shape: ShapeBehavior::Reduction,
         effects: &[],
         example: "cond([[1.0, 0.0], [0.0, 2.0]])",
-        doc: "Spectral condition number from checked singular values; infinity explicitly represents numerical rank deficiency.",
+        doc: "Spectral condition number from checked real/complex singular values; infinity explicitly represents numerical rank deficiency.",
     }
 }
 
@@ -3092,6 +3411,115 @@ const fn equation_cross_correlation(name: &'static str) -> NativeSignature {
     }
 }
 
+const COMPLEX_TRANSFORM_SIGNAL: &[(&str, ArgDomain)] =
+    &[("signal", ArgDomain::ComplexNumericIterable)];
+const REAL_TRANSFORM_SIGNAL: &[(&str, ArgDomain)] = &[("signal", ArgDomain::NumericIterable)];
+
+const fn equation_transform_unary(
+    name: &'static str,
+    params: &'static [(&'static str, ArgDomain)],
+    domain: &'static str,
+    returns: ReturnKind,
+    example: &'static str,
+    doc: &'static str,
+) -> NativeSignature {
+    NativeSignature {
+        module: NativeModule::Equation,
+        name,
+        kind: MemberKind::Function,
+        availability: Availability::EquationOnly,
+        family: "transforms",
+        arity: Arity {
+            min: 1,
+            max: Some(1),
+        },
+        params,
+        keywords: KeywordPolicy::Rejected,
+        domain,
+        returns,
+        shape: ShapeBehavior::Transform,
+        effects: &[],
+        example,
+        doc,
+    }
+}
+
+const fn equation_stft(name: &'static str) -> NativeSignature {
+    NativeSignature {
+        module: NativeModule::Equation,
+        name,
+        kind: MemberKind::Function,
+        availability: Availability::EquationOnly,
+        family: "transforms",
+        arity: Arity {
+            min: 3,
+            max: Some(3),
+        },
+        params: &[
+            ("signal", ArgDomain::ComplexNumericIterable),
+            ("window_size", ArgDomain::Int),
+            ("hop_size", ArgDomain::Int),
+        ],
+        keywords: KeywordPolicy::Rejected,
+        domain: "nonempty finite real/complex rank-1 signal; 1 <= hop_size <= window_size <= signal length; complete frames only, periodic Hann window, at most 32,000,000 bounded transform-work units",
+        returns: ReturnKind::ComplexAwareMatrix,
+        shape: ShapeBehavior::Transform,
+        effects: &[],
+        example: "stft([1.0, 2.0, 3.0, 4.0], 2, 1)",
+        doc: "Short-time Fourier transform returning a frame-by-frequency complex matrix with deterministic framing and no implicit padding.",
+    }
+}
+
+const fn equation_wavelet() -> NativeSignature {
+    NativeSignature {
+        module: NativeModule::Equation,
+        name: "wavelet",
+        kind: MemberKind::Function,
+        availability: Availability::EquationOnly,
+        family: "transforms",
+        arity: Arity {
+            min: 2,
+            max: Some(2),
+        },
+        params: &[
+            ("signal", ArgDomain::ComplexNumericIterable),
+            ("levels", ArgDomain::Int),
+        ],
+        keywords: KeywordPolicy::Rejected,
+        domain: "nonempty finite real/complex power-of-two rank-1 signal through 16,384 points; levels is in 1..=log2(length)",
+        returns: ReturnKind::ComplexAwareVector,
+        shape: ShapeBehavior::Transform,
+        effects: &[],
+        example: "wavelet([1.0, 1.0, -1.0, -1.0], 2)",
+        doc: "Orthonormal Haar discrete wavelet transform with recursively packed approximation/detail coefficients.",
+    }
+}
+
+const fn equation_radon() -> NativeSignature {
+    NativeSignature {
+        module: NativeModule::Equation,
+        name: "radon_transform",
+        kind: MemberKind::Function,
+        availability: Availability::EquationOnly,
+        family: "transforms",
+        arity: Arity {
+            min: 2,
+            max: Some(2),
+        },
+        params: &[
+            ("image", ArgDomain::DenseRealMatrix),
+            ("angles", ArgDomain::NumericIterable),
+        ],
+        keywords: KeywordPolicy::Rejected,
+        domain: "nonempty finite rank-2 real image and 1..=720 finite angles in radians; detector count spans the odd diagonal and pixel/angle work is capped at 32,000,000",
+        returns: ReturnKind::Matrix,
+        shape: ShapeBehavior::Transform,
+        effects: &[],
+        example: "radon_transform([[1.0, 0.0], [0.0, 1.0]], [0.0, 1.5707963267948966])",
+        doc: "Deterministic pixel-driven parallel-beam Radon transform using linear detector-bin splatting.",
+    }
+}
+
 const fn equation_normal(
     name: &'static str,
     example: &'static str,
@@ -3152,6 +3580,64 @@ const fn equation_normal_inverse(
         domain,
         returns: ReturnKind::Float,
         shape: ShapeBehavior::ScalarOnly,
+        effects: &[],
+        example,
+        doc,
+    }
+}
+
+const fn equation_distribution(
+    name: &'static str,
+    params: &'static [(&'static str, ArgDomain)],
+    returns: ReturnKind,
+    shape: ShapeBehavior,
+    domain: &'static str,
+    example: &'static str,
+    doc: &'static str,
+) -> NativeSignature {
+    NativeSignature {
+        module: NativeModule::Equation,
+        name,
+        kind: MemberKind::Function,
+        availability: Availability::EquationOnly,
+        family: "distributions",
+        arity: Arity {
+            min: params.len(),
+            max: Some(params.len()),
+        },
+        params,
+        keywords: KeywordPolicy::Rejected,
+        domain,
+        returns,
+        shape,
+        effects: &[],
+        example,
+        doc,
+    }
+}
+
+const fn equation_inference(
+    name: &'static str,
+    params: &'static [(&'static str, ArgDomain)],
+    domain: &'static str,
+    example: &'static str,
+    doc: &'static str,
+) -> NativeSignature {
+    NativeSignature {
+        module: NativeModule::Equation,
+        name,
+        kind: MemberKind::Function,
+        availability: Availability::EquationOnly,
+        family: "inference",
+        arity: Arity {
+            min: params.len(),
+            max: Some(params.len()),
+        },
+        params,
+        keywords: KeywordPolicy::Rejected,
+        domain,
+        returns: ReturnKind::Vector,
+        shape: ShapeBehavior::Reduction,
         effects: &[],
         example,
         doc,
@@ -3701,15 +4187,15 @@ mod tests {
         );
         assert_eq!(
             equation_member("qr").unwrap().signature(),
-            "qr(matrix) -> tuple[Matrix, Matrix]"
+            "qr(matrix) -> tuple[Matrix[float | complex], Matrix[float | complex]]"
         );
         assert_eq!(
             equation_member("eigh").unwrap().signature(),
-            "eigh(matrix) -> tuple[Vec, Matrix]"
+            "eigh(matrix) -> tuple[Vec[float], Matrix[float | complex]]"
         );
         assert_eq!(
-            equation_member("ode_rk45").unwrap().signature(),
-            "ode_rk45(rhs, t0, y0, t1, rtol, atol, max_steps) -> tuple[Approx[Vec], int, int]"
+            equation_member("ode").unwrap().signature(),
+            "ode(rhs, t0, y0, t1, rtol, atol, max_steps, params, method) -> tuple[Approx[Vec], int, int]"
         );
         assert_eq!(
             equation_member("linear_program").unwrap().signature(),
@@ -3813,6 +4299,7 @@ mod tests {
         assert_eq!(
             names,
             std::collections::BTreeSet::from([
+                "cholesky",
                 "cond",
                 "condition_number",
                 "det",
@@ -3820,14 +4307,20 @@ mod tests {
                 "inv",
                 "least_squares",
                 "lstsq",
+                "lu",
                 "matmul",
+                "matrix_exp",
+                "matrix_log",
+                "matrix_sqrt",
                 "matvec",
                 "pinv",
                 "pseudoinverse",
                 "qr",
                 "rank",
                 "solve",
-                "svd"
+                "svd",
+                "tr",
+                "trace",
             ])
         );
     }
@@ -3901,6 +4394,58 @@ mod tests {
         assert_eq!(
             equation_member("solve").unwrap().signature(),
             "solve(matrix, rhs) -> Vec[float | complex]"
+        );
+    }
+
+    #[test]
+    fn equation_complex_decomposition_rows_are_typed_and_documented() {
+        for name in [
+            "det",
+            "trace",
+            "inv",
+            "qr",
+            "lu",
+            "cholesky",
+            "svd",
+            "eigh",
+            "rank",
+            "pinv",
+            "cond",
+            "lstsq",
+            "matrix_exp",
+            "matrix_sqrt",
+            "matrix_log",
+        ] {
+            let signature = equation_member(name).unwrap();
+            assert!(
+                signature.domain.contains("complex"),
+                "`{name}` domain must state its complex lane: {}",
+                signature.domain
+            );
+        }
+        assert_eq!(
+            equation_member("lu").unwrap().signature(),
+            "lu(matrix) -> tuple[Matrix[float | complex], Matrix[float | complex], list[int]]"
+        );
+        assert_eq!(
+            equation_member("cholesky").unwrap().signature(),
+            "cholesky(matrix) -> Matrix[float | complex]"
+        );
+        assert_eq!(
+            equation_member("svd").unwrap().signature(),
+            "svd(matrix) -> tuple[Matrix[float | complex], Vec[float], Matrix[float | complex]]"
+        );
+        assert_eq!(
+            equation_member("eigh").unwrap().signature(),
+            "eigh(matrix) -> tuple[Vec[float], Matrix[float | complex]]"
+        );
+        assert_eq!(
+            equation_member("pinv").unwrap().signature(),
+            "pinv(matrix) -> Matrix[float | complex]"
+        );
+        assert_eq!(
+            equation_member("lstsq").unwrap().signature(),
+            "lstsq(matrix, rhs) -> tuple[Vec[float | complex], float, int, Vec[float]]"
         );
     }
 
@@ -3996,7 +4541,7 @@ mod tests {
     }
 
     #[test]
-    fn equation_convolution_registry_is_complete() {
+    fn equation_transform_registry_is_complete() {
         let names = all()
             .iter()
             .filter(|signature| signature.family == "transforms")
@@ -4005,11 +4550,39 @@ mod tests {
         assert_eq!(
             names,
             std::collections::BTreeSet::from([
+                "DFT",
+                "FFT",
+                "IFFT",
+                "STFT",
+                "autocorrelation",
                 "convolution",
                 "convolve",
                 "correlate",
                 "cross_correlation",
+                "dft",
+                "fft",
+                "hilbert_transform",
+                "ifft",
+                "radon_transform",
+                "stft",
+                "wavelet",
             ])
+        );
+        assert_eq!(
+            equation_member("fft").unwrap().signature(),
+            "fft(signal) -> Vec[float | complex]"
+        );
+        assert_eq!(
+            equation_member("stft").unwrap().signature(),
+            "stft(signal, window_size, hop_size) -> Matrix[float | complex]"
+        );
+        assert_eq!(
+            equation_member("wavelet").unwrap().signature(),
+            "wavelet(signal, levels) -> Vec[float | complex]"
+        );
+        assert_eq!(
+            equation_member("radon_transform").unwrap().signature(),
+            "radon_transform(image, angles) -> Matrix"
         );
         assert_eq!(
             equation_member("convolve").unwrap().signature(),
@@ -4026,7 +4599,7 @@ mod tests {
     }
 
     #[test]
-    fn equation_normal_distribution_registry_is_complete() {
+    fn equation_distribution_registry_is_complete() {
         let names = all()
             .iter()
             .filter(|signature| signature.family == "distributions")
@@ -4035,17 +4608,82 @@ mod tests {
         assert_eq!(
             names,
             std::collections::BTreeSet::from([
+                "bernoulli_cdf",
+                "bernoulli_fit",
+                "bernoulli_log_likelihood",
+                "bernoulli_moments",
+                "bernoulli_pmf",
+                "bernoulli_ppf",
+                "bernoulli_sample",
+                "exponential_cdf",
+                "exponential_fit",
+                "exponential_log_likelihood",
+                "exponential_moments",
+                "exponential_pdf",
+                "exponential_ppf",
+                "exponential_sample",
                 "normal_cdf",
+                "normal_fit",
+                "normal_log_likelihood",
                 "normal_logcdf",
                 "normal_logpdf",
                 "normal_logppf",
                 "normal_logsf",
+                "normal_moments",
                 "normal_pdf",
                 "normal_ppf",
+                "normal_sample",
                 "normal_sf",
+                "poisson_cdf",
+                "poisson_fit",
+                "poisson_log_likelihood",
+                "poisson_moments",
+                "poisson_pmf",
+                "poisson_ppf",
+                "poisson_sample",
+                "uniform_cdf",
+                "uniform_fit",
+                "uniform_log_likelihood",
+                "uniform_moments",
+                "uniform_pdf",
+                "uniform_ppf",
+                "uniform_sample",
             ])
         );
-        for name in names {
+        for signature in all()
+            .iter()
+            .filter(|signature| signature.family == "distributions")
+        {
+            assert_eq!(signature.keywords, KeywordPolicy::Rejected);
+            assert_eq!(signature.availability, Availability::EquationOnly);
+            assert!(signature.effects.is_empty());
+        }
+        assert_eq!(
+            equation_member("normal_sample").unwrap().signature(),
+            "normal_sample(loc, scale, count, seed) -> Vec"
+        );
+        assert_eq!(
+            equation_member("bernoulli_sample").unwrap().signature(),
+            "bernoulli_sample(probability, count, seed) -> list[int]"
+        );
+        assert_eq!(
+            equation_member("uniform_fit").unwrap().signature(),
+            "uniform_fit(samples) -> Vec"
+        );
+        assert_eq!(
+            equation_member("poisson_ppf").unwrap().signature(),
+            "poisson_ppf(quantile, rate) -> int"
+        );
+        for name in [
+            "normal_pdf",
+            "normal_logpdf",
+            "normal_cdf",
+            "normal_sf",
+            "normal_logcdf",
+            "normal_logsf",
+            "normal_ppf",
+            "normal_logppf",
+        ] {
             let signature = equation_member(name).unwrap();
             assert_eq!(
                 signature.arity,
@@ -4054,42 +4692,8 @@ mod tests {
                     max: Some(3)
                 }
             );
-            if matches!(name, "normal_ppf" | "normal_logppf") {
-                let (probability, domain) = if name == "normal_ppf" {
-                    (
-                        "p",
-                        "finite real p, loc, and scale with 0 < p < 1 and scale > 0; scalar only; unrepresentable results fail typed",
-                    )
-                } else {
-                    (
-                        "log_p",
-                        "finite real log_p, loc, and scale with log_p < 0 and scale > 0; scalar only; unrepresentable results fail typed",
-                    )
-                };
-                assert_eq!(
-                    signature.params,
-                    &[
-                        (probability, ArgDomain::Number),
-                        ("loc", ArgDomain::Number),
-                        ("scale", ArgDomain::Number),
-                    ]
-                );
-                assert_eq!(signature.domain, domain);
-            } else {
-                assert_eq!(
-                    signature.params,
-                    &[
-                        ("x", ArgDomain::Number),
-                        ("loc", ArgDomain::Number),
-                        ("scale", ArgDomain::Number),
-                    ]
-                );
-            }
-            assert_eq!(signature.keywords, KeywordPolicy::Rejected);
-            assert_eq!(signature.availability, Availability::EquationOnly);
             assert_eq!(signature.returns, ReturnKind::Float);
             assert_eq!(signature.shape, ShapeBehavior::ScalarOnly);
-            assert!(signature.effects.is_empty());
         }
     }
 

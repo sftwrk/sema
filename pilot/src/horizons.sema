@@ -1,0 +1,54 @@
+"""Independent residual-growth and perturbation-divergence horizon estimators."""
+
+from pilot.domain import LorenzParameters, LorenzState, Observation, benchmark_assumption, observation_state, shifted_uncertainty, stable_uncertainty
+from pilot.equations import integrate_state, state_distance
+from std.epistemic import CompositionRule, Horizon, compose_uncertainty, merge_assumptions
+
+
+def residual_horizon(residual: f64, dt: f64, error_threshold: f64, max_steps: int, observed_at: f64) -> Horizon !{}:
+    require residual >= 0.0 and dt > 0.0 and error_threshold > 0.0 and max_steps > 0
+    steps = min(max_steps, int(error_threshold / max(0.0005, residual)))
+    valid = steps > 0 and residual <= error_threshold
+    uncertainty = stable_uncertainty(0.0) if valid else shifted_uncertainty(0.0)
+    assumption = benchmark_assumption("residual-growth", "recent one-step residual bounds near-term model error growth", observed_at, valid)
+    return Horizon(steps=steps, duration=f64(steps) * dt, error_threshold=error_threshold, coverage=0.95 if valid else 0.5, method="residual-growth", uncertainty=uncertainty, assumptions=[assumption], valid=valid)
+
+
+def perturbation_horizon(observation: Observation, parameters: LorenzParameters, dt: f64, perturbation: f64, divergence_threshold: f64, max_steps: int) -> Horizon !{}:
+    require dt > 0.0 and perturbation > 0.0 and divergence_threshold > perturbation and max_steps > 0
+    mut reference = observation_state(observation)
+    mut perturbed = observation_state(observation)
+    perturbed = LorenzState(x=perturbed.x + perturbation, y=perturbed.y, z=perturbed.z, t=perturbed.t, step=perturbed.step)
+    mut numerical = 0.0
+    for step in range(1, max_steps + 1):
+        reference_forecast = integrate_state(reference, dt, parameters)
+        perturbed_forecast = integrate_state(perturbed, dt, parameters)
+        reference = reference_forecast.state
+        perturbed = perturbed_forecast.state
+        numerical = max(numerical, max(reference_forecast.numerical_error, perturbed_forecast.numerical_error))
+        if state_distance(reference, perturbed) > divergence_threshold:
+            supported = step - 1
+            assumption = benchmark_assumption("local-divergence", "paired trajectories remain within the divergence threshold over the reported horizon", observation.t, true)
+            return Horizon(steps=supported, duration=f64(supported) * dt, error_threshold=divergence_threshold, coverage=0.95, method="perturbation-divergence", uncertainty=stable_uncertainty(numerical), assumptions=[assumption], valid=supported > 0)
+    assumption = benchmark_assumption("local-divergence", "paired trajectories remain within the divergence threshold over the reported horizon", observation.t, true)
+    return Horizon(steps=max_steps, duration=f64(max_steps) * dt, error_threshold=divergence_threshold, coverage=0.95, method="perturbation-divergence", uncertainty=stable_uncertainty(numerical), assumptions=[assumption], valid=true)
+
+
+def combine_horizons(left: Horizon, right: Horizon) -> Horizon !{}:
+    steps = min(left.steps, right.steps)
+    return Horizon(
+        steps=steps,
+        duration=min(left.duration, right.duration),
+        error_threshold=min(left.error_threshold, right.error_threshold),
+        coverage=min(left.coverage, right.coverage),
+        method=left.method + "+" + right.method,
+        uncertainty=compose_uncertainty(left.uncertainty, right.uncertainty, CompositionRule.conservative),
+        assumptions=merge_assumptions(left.assumptions, right.assumptions),
+        valid=left.valid and right.valid and steps > 0,
+    )
+
+
+def estimate_horizon(observation: Observation, parameters: LorenzParameters, residual: f64, dt: f64, error_threshold: f64, max_steps: int) -> Horizon !{}:
+    residual_estimate = residual_horizon(residual, dt, error_threshold, max_steps, observation.t)
+    perturbation_estimate = perturbation_horizon(observation, parameters, dt, 0.001, 0.05, max_steps)
+    return combine_horizons(residual_estimate, perturbation_estimate)

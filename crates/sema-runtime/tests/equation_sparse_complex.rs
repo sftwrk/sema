@@ -93,27 +93,40 @@ fn complex_dense_products_and_solve_cross_the_boundary() {
 #[test]
 fn complex_decompositions_and_principal_matrix_functions_cross_both_engines() {
     let source = r#"def main() -> any !{}:
-    a = tensor([[complex(2.0, 1.0), complex(0.0, 0.0)], [complex(0.0, 0.0), complex(1.0, -1.0)]])
-    positive = [[4.0, 0.0], [0.0, 9.0]]
+    a = tensor([[complex(2.0, 0.0), complex(1.0, 1.0)], [complex(1.0, -1.0), complex(3.0, 0.0)]])
+    rhs = tensor([complex(1.0, 1.0), complex(2.0, -1.0)])
+    positive = tensor([[complex(4.0, 0.0), complex(2.0, -2.0)], [complex(2.0, 2.0), complex(11.0, 0.0)]])
     equation:
         determinant := det(a)
         traced := trace(a)
         inverse := inv(a)
-        factors := qr(a)
+        qr_factors := qr(a)
+        lu_factors := lu(a)
+        lower := cholesky(positive)
+        singular := svd(a)
+        eigen := eigh(a)
+        ranked := rank(a)
+        pseudo := pinv(a)
+        conditioned := cond(a)
+        fitted := lstsq(a, rhs)
         exponential := matrix_exp(a)
-        root := matrix_sqrt(positive)
-        logarithm := matrix_log(positive)
-    return (determinant, traced, inverse, factors, exponential, root, logarithm)
+        root := matrix_sqrt([[4.0, 0.0], [0.0, 9.0]])
+        logarithm := matrix_log([[4.0, 0.0], [0.0, 9.0]])
+    return (determinant, traced, inverse, qr_factors, lu_factors, lower, singular, eigen, ranked, pseudo, conditioned, fitted, exponential, root, logarithm)
 "#;
     let tree = run(source, false).unwrap();
     let vm = run(source, true).unwrap();
     assert_eq!(tree, vm);
     assert!(
-        tree.starts_with("(complex(3.0, -1.0), complex(3.0, 0.0)"),
+        tree.starts_with("(complex(4.0, 0.0), complex(5.0, 0.0)"),
         "{tree}"
     );
-    assert!(tree.contains("complex(0.4, -0.2)"), "{tree}");
+    assert!(tree.contains("complex(0.75, 0)"), "{tree}");
     assert!(tree.contains("Tensor[complex; 2, 2]"), "{tree}");
+    assert!(tree.contains(", [0, 1]), Tensor[complex; 2, 2]"), "{tree}");
+    assert!(tree.contains("Tensor[2]([4, 1.000000"), "{tree}");
+    assert!(tree.contains("Tensor[2]([0.9999999999999997"), "{tree}");
+    assert!(tree.contains(", 2, Tensor[complex; 2, 2]"), "{tree}");
     assert!(tree.contains("Tensor[2, 2]([2, 0, 0, 3])"), "{tree}");
     assert!(tree.contains("1.386294361"), "{tree}");
     assert!(tree.contains("2.197224577"), "{tree}");
@@ -181,23 +194,7 @@ fn typed_sparse_and_complex_failures_survive_both_engines() {
 }
 
 #[test]
-fn remaining_complex_real_only_kernels_are_typed_refusals() {
-    for (call, fragment) in [
-        ("svd(c)", "complex SVD"),
-        ("eigh(c)", "complex symmetric eigen decomposition"),
-        ("rank(c)", "complex matrix rank"),
-    ] {
-        let source = format!(
-            "def main() -> any !{{}}:\n    c = tensor([[complex(1.0, 2.0)]])\n    equation:\n        result := {call}\n    return result\n"
-        );
-        for vm in [false, true] {
-            let error = run(&source, vm).unwrap_err();
-            assert!(
-                error.starts_with("NotImplemented:") && error.contains(fragment),
-                "{call}, vm={vm}: {error}"
-            );
-        }
-    }
+fn sparse_specific_dense_dispatch_failures_survive_both_engines() {
     // solve on a sparse value directs to the sparse spelling.
     let source = top_level_equation("solve(sparse(1, 1, [0], [0], [1.0]), [1.0])");
     for vm in [false, true] {

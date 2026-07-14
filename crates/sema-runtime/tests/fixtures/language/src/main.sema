@@ -4,6 +4,12 @@
 struct Box[T]:
     value: T
 
+def boxed[T](value: T) -> Box[T] !{}:
+    return Box(value=value)
+
+def boxed_int(value: int) -> Box[int] !{}:
+    return Box(value=value)
+
 def total(*nums) -> int !{}:
     mut acc = 0
     for n in nums:
@@ -23,8 +29,9 @@ def main() -> None !{observe.record}:
     log.info("kwargs", count=option_count(a=1, b=2, c=3))
     base = [2, 3]
     log.info("spread", list=[1, ...base, 4])
-    b = Box(value=42)
-    log.info("generic", boxed=b.value)
+    b = boxed(42)
+    exact = boxed_int(7)
+    log.info("generic", boxed=b.value, exact=exact.value)
     # Python-style builtins (§5.29 ergonomics + prelude).
     xs = [10, 20, 30]
     log.info("enumerate", pairs=enumerate(xs))

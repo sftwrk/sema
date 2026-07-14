@@ -1747,6 +1747,23 @@ fn native_return_from_input(returns: crate::native_registry::ReturnKind, input: 
         ReturnKind::ComplexAwareMatrixPair => {
             Base::TupleOf(vec![complex_tensor(Some(2)), complex_tensor(Some(2))])
         }
+        ReturnKind::ComplexAwareLu => Base::TupleOf(vec![
+            complex_tensor(Some(2)),
+            complex_tensor(Some(2)),
+            Base::ListOf(Box::new(Base::Int)),
+        ]),
+        ReturnKind::ComplexAwareEigenPair => Base::TupleOf(vec![vector(), complex_tensor(Some(2))]),
+        ReturnKind::ComplexAwareSvdTriple => Base::TupleOf(vec![
+            complex_tensor(Some(2)),
+            vector(),
+            complex_tensor(Some(2)),
+        ]),
+        ReturnKind::ComplexAwareLeastSquares => Base::TupleOf(vec![
+            complex_tensor(Some(1)),
+            Base::Float,
+            Base::Int,
+            vector(),
+        ]),
         ReturnKind::SymmetricEigenPair => Base::TupleOf(vec![vector(), matrix()]),
         ReturnKind::NumberPair => Base::TupleOf(vec![Base::Any, Base::Any]),
         ReturnKind::ExactIntPair => Base::TupleOf(vec![Base::Int, Base::Int]),
@@ -2169,7 +2186,9 @@ fn equation_literal_outside_domain(
     }
     if matches!(
         domain,
-        ArgDomain::NumericIterable | ArgDomain::ExactIntIterable
+        ArgDomain::NumericIterable
+            | ArgDomain::ComplexNumericIterable
+            | ArgDomain::ExactIntIterable
     ) {
         if let MathKind::List(items) | MathKind::Tuple(items) = &expression.kind {
             return items.iter().any(|item| {
@@ -2205,6 +2224,7 @@ fn equation_literal_outside_domain(
         ArgDomain::Int => !matches!(known, "int" | "number"),
         ArgDomain::Shape => !matches!(known, "int" | "list" | "tuple"),
         ArgDomain::NumericIterable => !matches!(known, "list" | "tuple"),
+        ArgDomain::ComplexNumericIterable => !matches!(known, "list" | "tuple"),
         ArgDomain::ExactIntIterable => !matches!(known, "list" | "tuple"),
         ArgDomain::FiniteSet => known != "set",
         ArgDomain::FiniteSetFamily => !matches!(known, "list" | "tuple" | "set"),
@@ -3559,6 +3579,10 @@ fn literal_outside_domain(domain: crate::native_registry::ArgDomain, base: &Base
             base,
             Base::List | Base::ListOf(_) | Base::Tuple | Base::TupleOf(_) | Base::Tensor { .. }
         ),
+        ArgDomain::ComplexNumericIterable => !matches!(
+            base,
+            Base::List | Base::ListOf(_) | Base::Tuple | Base::TupleOf(_) | Base::Tensor { .. }
+        ),
         ArgDomain::ExactIntIterable => !matches!(
             base,
             Base::List | Base::ListOf(_) | Base::Tuple | Base::TupleOf(_)
@@ -3597,6 +3621,7 @@ fn domain_expectation(domain: crate::native_registry::ArgDomain) -> &'static str
         ArgDomain::TensorLike => "a tensor, numeric list, or number",
         ArgDomain::Shape => "an exact int or list of ints",
         ArgDomain::NumericIterable => "an iterable of numbers",
+        ArgDomain::ComplexNumericIterable => "an iterable of real or complex numbers",
         ArgDomain::ExactIntIterable => "a list or tuple of exact integers",
         ArgDomain::Text => "`str`",
         ArgDomain::StrictText => "`str`",
@@ -3863,17 +3888,19 @@ mod tests {
 
     #[test]
     fn equation_ode_calls_are_checked_from_registry_metadata() {
-        let valid = "equation rhs(t, y) -> any:\n    return [0 - y[0]]\n\nequation solve() -> any:\n    return ode_rk45(rhs, 0.0, [1.0], 1.0, 1e-9, 1e-12, 10000)\n";
+        let valid = "equation rhs(t, y) -> any:\n    return [0 - y[0]]\n\nequation rhs_parameterized(t, y, rate) -> any:\n    return [rate * y[0]]\n\nequation solve() -> any:\n    a := ode(rhs, 0.0, [1.0], 1.0, 1e-9, 1e-12, 10000, [], \"rk45\")\n    return ode(rhs_parameterized, 0.0, [1.0], 1.0, 1e-9, 1e-12, 10000, [-1.0], \"rk45\")\n";
         assert!(messages(valid).is_empty());
 
         let findings = messages(
-            "equation bad() -> any:\n    a := ode_rk45(3, 0.0, [1.0], 1.0, 1e-9, 1e-12, 10000)\n    b := ode_rk45(rhs, 0.0, [true], 1.0, 1e-9, 1e-12, true)\n    return ode_rk45(rhs, 0.0)\n",
+            "equation bad() -> any:\n    a := ode(3, 0.0, [1.0], 1.0, 1e-9, 1e-12, 10000, [], \"rk45\")\n    b := ode(rhs, 0.0, [true], 1.0, 1e-9, 1e-12, true, [], \"rk45\")\n    c := ode(rhs, 0.0, [1.0], 1.0, 1e-9, 1e-12, 10000, [true], \"rk45\")\n    d := ode(rhs, 0.0, [1.0], 1.0, 1e-9, 1e-12, 10000, [], 45)\n    return ode(rhs, 0.0)\n",
         );
         for expected in [
-            "argument 1 of `ode_rk45` expects callable, got `int`",
-            "argument 3 of `ode_rk45` expects iterable[number], got `list`",
-            "argument 7 of `ode_rk45` expects int, got `bool`",
-            "`ode_rk45` expects exactly 7 arguments, got 2",
+            "argument 1 of `ode` expects callable, got `int`",
+            "argument 3 of `ode` expects iterable[number], got `list`",
+            "argument 7 of `ode` expects int, got `bool`",
+            "argument 8 of `ode` expects iterable[number], got `list`",
+            "argument 9 of `ode` expects str, got `int`",
+            "`ode` expects exactly 9 arguments, got 2",
         ] {
             assert!(
                 findings.iter().any(|message| message.contains(expected)),
@@ -3913,14 +3940,38 @@ mod tests {
             "equation bad() -> any:\n    a := svd([])\n    b := rank([1.0, 2.0])\n    c := inv([[true]])\n    d := qr([[1.0], [2.0, 3.0]])\n    e := pinv([[true]])\n    f := cond([1.0])\n    g := lstsq([[1.0]], true)\n    return svd([[1.0]], [[2.0]])\n",
         );
         for expected in [
-            "argument 1 of `svd` expects Matrix[float], got `list`",
-            "argument 1 of `rank` expects Matrix[float], got `list`",
-            "argument 1 of `inv` expects Matrix[float], got `list`",
-            "argument 1 of `qr` expects Matrix[float], got `list`",
-            "argument 1 of `pinv` expects Matrix[float], got `list`",
-            "argument 1 of `cond` expects Matrix[float], got `list`",
-            "argument 2 of `lstsq` expects iterable[number], got `bool`",
+            "argument 1 of `svd` expects Matrix[float | complex], got `list`",
+            "argument 1 of `rank` expects Matrix[float | complex], got `list`",
+            "argument 1 of `inv` expects Matrix[float | complex], got `list`",
+            "argument 1 of `qr` expects Matrix[float | complex], got `list`",
+            "argument 1 of `pinv` expects Matrix[float | complex], got `list`",
+            "argument 1 of `cond` expects Matrix[float | complex], got `list`",
+            "argument 2 of `lstsq` expects iterable[number | complex], got `bool`",
             "`svd` expects exactly one argument, got 2",
+        ] {
+            assert!(
+                findings.iter().any(|message| message.contains(expected)),
+                "missing {expected:?} in {findings:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn equation_complex_decompositions_are_checked_from_registry_metadata() {
+        assert!(messages(
+            "equation good(a: any, b: any) -> any:\n    return (det(a), trace(a), inv(a), qr(a), lu(a), cholesky(a), svd(a), eigh(a), rank(a), pinv(a), cond(a), lstsq(a, b), matrix_exp(a), matrix_sqrt(a), matrix_log(a))\n"
+        )
+        .is_empty());
+        let findings = messages(
+            "equation bad() -> any:\n    a := lu([1.0])\n    b := cholesky(true)\n    c := eigh([[1.0]], [[2.0]])\n    d := matrix_exp(\"bad\")\n    e := matrix_sqrt([])\n    return matrix_log([[true]])\n",
+        );
+        for expected in [
+            "argument 1 of `lu` expects Matrix[float | complex], got `list`",
+            "argument 1 of `cholesky` expects Matrix[float | complex], got `bool`",
+            "`eigh` expects exactly one argument, got 2",
+            "argument 1 of `matrix_exp` expects Matrix[float | complex], got `str`",
+            "argument 1 of `matrix_sqrt` expects Matrix[float | complex], got `list`",
+            "argument 1 of `matrix_log` expects Matrix[float | complex], got `list`",
         ] {
             assert!(
                 findings.iter().any(|message| message.contains(expected)),
@@ -4110,6 +4161,30 @@ mod tests {
     }
 
     #[test]
+    fn equation_transform_calls_are_checked_from_registry_metadata() {
+        assert!(messages(
+            "equation good() -> any:\n    return (dft([1, 0]), FFT((1, 0)), IFFT(fft([1, 2])), autocorrelation([1, 2]), stft([1, 2, 3, 4], 2, 1), wavelet([1, 1, -1, -1], 2), hilbert_transform([1, 0, -1, 0]), radon_transform([[1, 0], [0, 1]], [0, 1]))\n"
+        )
+        .is_empty());
+        let findings = messages(
+            "equation bad() -> any:\n    a := dft([true])\n    b := fft([[1]])\n    c := stft([1, 2], false, 1)\n    d := wavelet([1, 2], false)\n    e := radon_transform([[true]], [0])\n    return hilbert_transform([1], 2)\n",
+        );
+        for expected in [
+            "argument 1 of `dft` expects iterable[number | complex], got `list`",
+            "argument 1 of `fft` expects iterable[number | complex], got `list`",
+            "argument 2 of `stft` expects int, got `bool`",
+            "argument 2 of `wavelet` expects int, got `bool`",
+            "argument 1 of `radon_transform` expects Matrix[float], got `list`",
+            "`hilbert_transform` expects exactly one argument, got 2",
+        ] {
+            assert!(
+                findings.iter().any(|message| message.contains(expected)),
+                "missing {expected:?} in {findings:?}"
+            );
+        }
+    }
+
+    #[test]
     fn equation_normal_functions_are_checked_from_registry_metadata() {
         assert!(messages(
             "equation good() -> any:\n    return (normal_pdf(0, 0, 1), normal_logpdf(0, 0, 1), normal_cdf(0, 0, 1), normal_sf(0, 0, 1), normal_logcdf(0, 0, 1), normal_logsf(0, 0, 1), normal_ppf(0.5, 0, 1), normal_logppf(-1, 0, 1))\n"
@@ -4128,6 +4203,59 @@ mod tests {
             "argument 1 of `normal_logppf` expects number, got `list`",
             "`normal_logppf` expects exactly 3 arguments, got 2",
             "`normal_ppf` expects exactly 3 arguments, got 2",
+        ] {
+            assert!(
+                findings.iter().any(|message| message.contains(expected)),
+                "missing {expected:?} in {findings:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn equation_distribution_inference_calls_are_checked_from_registry_metadata() {
+        assert!(messages(
+            "equation good() -> any:\n    return (normal_sample(0, 1, 4, 42), normal_fit([-1, 1]), normal_moments(0, 1), normal_log_likelihood([-1, 1], 0, 1), bernoulli_sample(0.25, 4, 42), bernoulli_fit([0, 1]), uniform_sample(-1, 1, 4, 42), uniform_fit([-1, 1]), exponential_sample(2, 4, 42), exponential_fit([0.25, 0.75]), poisson_sample(4, 4, 42), poisson_fit([2, 4, 6]))\n"
+        )
+        .is_empty());
+        let findings = messages(
+            "equation bad() -> any:\n    a := normal_sample(true, 1, 4, 42)\n    b := normal_sample(0, 1, false, 42)\n    c := normal_fit([false])\n    d := bernoulli_fit([false])\n    e := poisson_fit([false])\n    f := exponential_sample(2, 4, [])\n    return uniform_sample(-1, 1, 4)\n",
+        );
+        for expected in [
+            "argument 1 of `normal_sample` expects number, got `bool`",
+            "argument 3 of `normal_sample` expects int, got `bool`",
+            "argument 1 of `normal_fit` expects iterable[number], got `list`",
+            "argument 1 of `bernoulli_fit` expects list[int] | tuple[int], got `list`",
+            "argument 1 of `poisson_fit` expects list[int] | tuple[int], got `list`",
+            "argument 3 of `exponential_sample` expects int, got `list`",
+            "`uniform_sample` expects exactly 4 arguments, got 3",
+        ] {
+            assert!(
+                findings.iter().any(|message| message.contains(expected)),
+                "missing {expected:?} in {findings:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn equation_statistical_inference_calls_are_checked_from_registry_metadata() {
+        assert!(messages(
+            "equation good() -> any:\n    return (linear_regression([1, 2, 3], [2, 4, 5]), pearson_test([1, 2, 3], [1, 2, 4]), spearman_test([1, 2, 2], [3, 1, 2]), t_test_1samp([1, 2, 4], 2), t_test_ind([1, 2], [3, 4]), t_test_rel([1, 2], [2, 4]), chi_square_test([10, 20], [15, 15]), anova_oneway([[1, 2], [3, 4]]), mann_whitney_u([1, 2], [3, 4]), ks_normal_test([-1, 0, 1], 0, 1))\n"
+        )
+        .is_empty());
+        let findings = messages(
+            "equation bad() -> any:\n    a := linear_regression(true, [1, 2, 3])\n    b := pearson_test([1, 2, 3], false)\n    c := spearman_test([1, false], [1, 2])\n    d := t_test_1samp([1, 2], false)\n    e := t_test_ind(false, [1, 2])\n    f := t_test_rel([1, 2], false)\n    g := chi_square_test(false, [1, 2])\n    h := mann_whitney_u([1, 2], false)\n    i := ks_normal_test([1, 2], false, 1)\n    return linear_regression([1, 2, 3])\n",
+        );
+        for expected in [
+            "argument 1 of `linear_regression` expects iterable[number], got `bool`",
+            "argument 2 of `pearson_test` expects iterable[number], got `bool`",
+            "argument 1 of `spearman_test` expects iterable[number], got `list`",
+            "argument 2 of `t_test_1samp` expects number, got `bool`",
+            "argument 1 of `t_test_ind` expects iterable[number], got `bool`",
+            "argument 2 of `t_test_rel` expects iterable[number], got `bool`",
+            "argument 1 of `chi_square_test` expects iterable[number], got `bool`",
+            "argument 2 of `mann_whitney_u` expects iterable[number], got `bool`",
+            "argument 2 of `ks_normal_test` expects number, got `bool`",
+            "`linear_regression` expects exactly two arguments, got 1",
         ] {
             assert!(
                 findings.iter().any(|message| message.contains(expected)),

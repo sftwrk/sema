@@ -2,9 +2,10 @@
 //! validation, sparse products/factorization/solvers, and explicit ceilings.
 
 use sema_math::{
-    complex_determinant, complex_inverse, complex_matmul, complex_matrix_exponential,
-    complex_matrix_logarithm, complex_matrix_sqrt, complex_matvec, complex_qr, complex_solve,
-    Complex64, CsrMatrix, LinalgError, MAX_SPARSE_NNZ,
+    complex_cholesky, complex_determinant, complex_hermitian_eigen, complex_inverse,
+    complex_lu_decomposition, complex_matmul, complex_matrix_exponential, complex_matrix_logarithm,
+    complex_matrix_sqrt, complex_matvec, complex_qr, complex_solve, complex_svd, Complex64,
+    CsrMatrix, LinalgError, MAX_SPARSE_NNZ,
 };
 
 fn z(real: f64, imag: f64) -> Complex64 {
@@ -314,6 +315,74 @@ fn complex_determinant_inverse_and_qr_are_checked() {
     let reconstructed = complex_matmul(3, 3, &factor.q, 3, 2, &factor.r).unwrap();
     for (actual, expected) in reconstructed.into_iter().zip(rectangular) {
         close(actual, expected, 1e-10);
+    }
+}
+
+#[test]
+fn complex_lu_cholesky_and_hermitian_eigen_cover_nondiagonal_and_repeated_spectra() {
+    let matrix = vec![z(2.0, 0.0), z(1.0, 1.0), z(1.0, -1.0), z(3.0, 0.0)];
+    let factor = complex_lu_decomposition(2, &matrix).unwrap();
+    assert_eq!(factor.permutation.len(), 2);
+    let eigen = complex_hermitian_eigen(2, &matrix).unwrap();
+    assert!((eigen.values[0] - 1.0).abs() < 1e-10);
+    assert!((eigen.values[1] - 4.0).abs() < 1e-10);
+
+    let repeated = vec![
+        z(2.0, 0.0),
+        z(0.0, 0.0),
+        z(0.0, 0.0),
+        z(0.0, 0.0),
+        z(2.0, 0.0),
+        z(0.0, 0.0),
+        z(0.0, 0.0),
+        z(0.0, 0.0),
+        z(2.0, 0.0),
+    ];
+    let repeated_eigen = complex_hermitian_eigen(3, &repeated).unwrap();
+    assert_eq!(repeated_eigen.values, vec![2.0; 3]);
+    assert_eq!(repeated_eigen.vectors.len(), 9);
+
+    let positive = vec![z(4.0, 0.0), z(2.0, -2.0), z(2.0, 2.0), z(11.0, 0.0)];
+    let lower = complex_cholesky(2, &positive).unwrap();
+    close(lower[0], z(2.0, 0.0), 1e-12);
+    close(lower[2], z(1.0, 1.0), 1e-12);
+    close(lower[3], z(3.0, 0.0), 1e-12);
+}
+
+#[test]
+fn rank_deficient_rectangular_complex_svd_completes_zero_singular_lane() {
+    let first = [z(1.0, 1.0), z(2.0, -1.0), z(-1.0, 0.5)];
+    let matrix = vec![
+        first[0],
+        z(2.0, 2.0),
+        first[1],
+        z(4.0, -2.0),
+        first[2],
+        z(-2.0, 1.0),
+    ];
+    let factor = complex_svd(3, 2, &matrix).unwrap();
+    assert_eq!((factor.rows, factor.cols, factor.rank), (3, 2, 2));
+    assert!(factor.singular_values[0] > 0.0);
+    assert!(factor.singular_values[1] < 1e-10);
+    let mut scaled_u = factor.u.clone();
+    for row in 0..factor.rows {
+        for column in 0..factor.rank {
+            scaled_u[row * factor.rank + column] = scaled_u[row * factor.rank + column]
+                .checked_mul(z(factor.singular_values[column], 0.0))
+                .unwrap();
+        }
+    }
+    let reconstructed = complex_matmul(
+        factor.rows,
+        factor.rank,
+        &scaled_u,
+        factor.rank,
+        factor.cols,
+        &factor.vh,
+    )
+    .unwrap();
+    for (actual, expected) in reconstructed.into_iter().zip(matrix) {
+        close(actual, expected, 1e-9);
     }
 }
 

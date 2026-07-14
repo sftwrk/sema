@@ -413,7 +413,7 @@ fn solve_ode(case: &OdeCase) -> Result<OdeSolution, String> {
         .collect::<Vec<_>>()
         .join(", ");
     let source = format!(
-        "equation rhs(t, y) -> any:\n    return {rhs}\n\nequation probe() -> any:\n    return ode_rk45(rhs, 0.0, [{initial}], {}, {RTOL}, {ATOL}, 100000)\n",
+        "equation rhs(t, y) -> any:\n    return {rhs}\n\nequation probe() -> any:\n    return ode(rhs, 0.0, [{initial}], {}, {RTOL}, {ATOL}, 100000, [], \"rk45\")\n",
         number(case.t1)
     );
     let definitions = equations(&source);
@@ -425,13 +425,10 @@ fn solve_ode(case: &OdeCase) -> Result<OdeSolution, String> {
         .call("probe", vec![])
         .map_err(|error| error.to_string())?;
     let MathValue::Tuple(mut evidence) = value else {
-        return Err("ode_rk45 did not return its evidence tuple".into());
+        return Err("ode did not return its evidence tuple".into());
     };
     if evidence.len() != 3 {
-        return Err(format!(
-            "ode_rk45 returned {} evidence fields",
-            evidence.len()
-        ));
+        return Err(format!("ode returned {} evidence fields", evidence.len()));
     }
     let rejected = match evidence.pop().unwrap() {
         MathValue::Int(value) => value as u32,
@@ -449,15 +446,15 @@ fn solve_ode(case: &OdeCase) -> Result<OdeSolution, String> {
         iterations,
     } = evidence.pop().unwrap()
     else {
-        return Err("ode_rk45 solution did not carry Approx evidence".into());
+        return Err("ode solution did not carry Approx evidence".into());
     };
-    if !converged || method != "dormand-prince-rk45" || iterations != accepted + rejected {
-        return Err("ode_rk45 Approx evidence is inconsistent".into());
+    if !converged || method != "ode:rk45:dormand-prince-5(4)" || iterations != accepted + rejected {
+        return Err("ode Approx evidence is inconsistent".into());
     }
     Ok(OdeSolution {
         y: value
             .as_vector()
-            .ok_or_else(|| "ode_rk45 Approx value was not a vector".to_string())?,
+            .ok_or_else(|| "ode Approx value was not a vector".to_string())?,
         steps_accepted: accepted,
         steps_rejected: rejected,
         max_error_estimate: residual,

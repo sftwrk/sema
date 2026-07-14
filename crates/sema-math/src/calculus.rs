@@ -9,7 +9,7 @@ use num_traits::{One, Signed, ToPrimitive, Zero};
 
 use crate::symbolic::{
     checked_exact_add, checked_exact_div, checked_exact_mul, exact_integer, structural_key,
-    validate_runtime_sym,
+    validate_exact, validate_runtime_sym,
 };
 use crate::{MathError, Sym};
 
@@ -18,6 +18,7 @@ const MAX_DEPTH: usize = 64;
 const MAX_WORK: usize = 32_768;
 const MAX_RATIONAL_DEGREE: usize = 64;
 pub const MAX_SERIES_ORDER: usize = 12;
+pub const MAX_SYMBOLIC_FOLD_TERMS: usize = 1_024;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum CalcError {
@@ -202,6 +203,70 @@ pub fn integrate_definite(
         conditions: Vec::new(),
     })
 }
+/// Exact bounded inclusive symbolic summation over an integer index.
+pub fn symbolic_sum(
+    value: &Sym,
+    variable: &str,
+    lower: &BigInt,
+    upper: &BigInt,
+) -> Result<Sym, CalcError> {
+    symbolic_fold(value, variable, lower, upper, false)
+}
+
+/// Exact bounded inclusive symbolic product over an integer index.
+pub fn symbolic_product(
+    value: &Sym,
+    variable: &str,
+    lower: &BigInt,
+    upper: &BigInt,
+) -> Result<Sym, CalcError> {
+    symbolic_fold(value, variable, lower, upper, true)
+}
+
+fn symbolic_fold(
+    value: &Sym,
+    variable: &str,
+    lower: &BigInt,
+    upper: &BigInt,
+    product: bool,
+) -> Result<Sym, CalcError> {
+    validate_calc(value)?;
+    let lower = lower.to_i64().ok_or_else(|| CalcError::Resource {
+        msg: "symbolic fold lower bound does not fit i64".into(),
+    })?;
+    let upper = upper.to_i64().ok_or_else(|| CalcError::Resource {
+        msg: "symbolic fold upper bound does not fit i64".into(),
+    })?;
+    let count = if upper < lower {
+        0
+    } else {
+        i128::from(upper) - i128::from(lower) + 1
+    };
+    if count > MAX_SYMBOLIC_FOLD_TERMS as i128 {
+        return Err(CalcError::Resource {
+            msg: format!("symbolic fold has {count} terms, exceeding {MAX_SYMBOLIC_FOLD_TERMS}"),
+        });
+    }
+    let mut result = if product { Sym::int(1) } else { Sym::int(0) };
+    for offset in 0..count {
+        let index = lower
+            .checked_add(offset as i64)
+            .ok_or_else(|| CalcError::Resource {
+                msg: "symbolic fold index overflow".into(),
+            })?;
+        let term = value
+            .checked_subst(variable, &Sym::int(index))
+            .map_err(|msg| CalcError::Domain { msg })?;
+        result = if product {
+            Sym::checked_mul(result, term)
+        } else {
+            Sym::checked_add(result, term)
+        }
+        .map_err(calc_math_error)?;
+    }
+    validate_calc(&result)?;
+    Ok(result)
+}
 
 pub fn limit_rational(
     value: &Sym,
@@ -214,10 +279,7 @@ pub fn limit_rational(
     let (numerator, denominator) = match rational_polynomial(value, variable, 0, &mut work) {
         Ok(value) => value,
         Err(CalcError::Unsupported { reason, .. }) => {
-            return Ok(LimitResult {
-                verdict: LimitVerdict::Unknown { reason },
-                conditions: Vec::new(),
-            })
+            return continuous_limit(value, variable, point, reason)
         }
         Err(error) => return Err(error),
     };
@@ -303,7 +365,13 @@ pub fn taylor_series_rational(
     }
     validate_calc(&Sym::Exact(point.clone()))?;
     let mut work = 0;
-    let (numerator, denominator) = rational_polynomial(value, variable, 0, &mut work)?;
+    let (numerator, denominator) = match rational_polynomial(value, variable, 0, &mut work) {
+        Ok(value) => value,
+        Err(CalcError::Unsupported { .. }) => {
+            return derivative_taylor_series(value, variable, point, order)
+        }
+        Err(error) => return Err(error),
+    };
     let mut conditions = Vec::new();
     if !definedness(value, &mut conditions) {
         return Err(CalcError::Unsupported {
@@ -782,7 +850,321 @@ fn conditional_mul(factors: &[Sym], depth: usize, work: &mut usize) -> Result<Co
     })
 }
 
+fn continuous_limit(
+    value: &Sym,
+    variable: &str,
+    point: &BigRational,
+    unsupported_reason: String,
+) -> Result<LimitResult, CalcError> {
+    if !continuous_fragment(value) {
+        return Ok(LimitResult {
+            verdict: LimitVerdict::Unknown {
+                reason: unsupported_reason,
+            },
+            conditions: Vec::new(),
+        });
+    }
+    let mut conditions = Vec::new();
+    if !definedness(value, &mut conditions) {
+        return Ok(LimitResult {
+            verdict: LimitVerdict::Unknown {
+                reason: "continuous limit has an unrepresentable real domain".into(),
+            },
+            conditions: Vec::new(),
+        });
+    }
+    let point_symbol = Sym::Exact(point.clone());
+    for condition in &conditions {
+        let at_point = substitute_condition(condition, variable, &point_symbol);
+        if at_point.check(&BTreeMap::new()) == Some(false) {
+            return Ok(LimitResult {
+                verdict: LimitVerdict::DoesNotExist {
+                    reason: format!(
+                        "function is outside its real domain at {} ({})",
+                        point_symbol.render(),
+                        at_point.render()
+                    ),
+                },
+                conditions: normalize_conditions(conditions)?,
+            });
+        }
+    }
+    let result = value
+        .checked_subst(variable, &point_symbol)
+        .map_err(|msg| CalcError::Domain { msg })?;
+    if depends_on(&result, variable) {
+        return Ok(LimitResult {
+            verdict: LimitVerdict::Unknown {
+                reason: "substitution did not eliminate the limit variable".into(),
+            },
+            conditions: normalize_conditions(conditions)?,
+        });
+    }
+    validate_calc(&result)?;
+    Ok(LimitResult {
+        verdict: LimitVerdict::Finite(result),
+        conditions: normalize_conditions(conditions)?,
+    })
+}
+
+fn continuous_fragment(value: &Sym) -> bool {
+    match value {
+        Sym::Exact(_) | Sym::Approx(_) | Sym::Var(_) => true,
+        Sym::Add(values) | Sym::Mul(values) => values.iter().all(continuous_fragment),
+        Sym::Pow(base, exponent) => {
+            continuous_fragment(base) && matches!(&**exponent, Sym::Exact(_))
+        }
+        Sym::Fun(name, argument) => {
+            continuous_fragment(argument)
+                && matches!(
+                    name.as_str(),
+                    "sin"
+                        | "cos"
+                        | "atan"
+                        | "sinh"
+                        | "cosh"
+                        | "tanh"
+                        | "asinh"
+                        | "exp"
+                        | "exp2"
+                        | "expm1"
+                        | "cbrt"
+                        | "abs"
+                        | "degrees"
+                        | "radians"
+                        | "erf"
+                        | "erfc"
+                        | "ln"
+                        | "log2"
+                        | "log10"
+                        | "sqrt"
+                        | "recip"
+                )
+        }
+    }
+}
+
+fn substitute_condition(condition: &Condition, variable: &str, value: &Sym) -> Condition {
+    match condition {
+        Condition::NonZero(expression) => Condition::NonZero(expression.subst(variable, value)),
+        Condition::NonNegative(expression) => {
+            Condition::NonNegative(expression.subst(variable, value))
+        }
+        Condition::Positive(expression) => Condition::Positive(expression.subst(variable, value)),
+    }
+}
+
+fn derivative_taylor_series(
+    value: &Sym,
+    variable: &str,
+    point: &BigRational,
+    order: usize,
+) -> Result<CondSym, CalcError> {
+    validate_calc(value)?;
+    let mut conditions = Vec::new();
+    if !definedness(value, &mut conditions) {
+        return Err(CalcError::Unsupported {
+            op: "series",
+            reason: "source domain is outside the representable real-condition fragment".into(),
+        });
+    }
+    let point_symbol = Sym::Exact(point.clone());
+    for condition in &conditions {
+        let at_point = substitute_condition(condition, variable, &point_symbol);
+        if at_point.check(&BTreeMap::new()) == Some(false) {
+            return Err(CalcError::Domain {
+                msg: format!(
+                    "series point {} violates {}",
+                    point_symbol.render(),
+                    at_point.render()
+                ),
+            });
+        }
+    }
+    let offset = Sym::sub(Sym::var(variable), point_symbol.clone());
+    let mut derivative = value.clone();
+    let mut factorial = BigInt::one();
+    let mut terms = Vec::with_capacity(order + 1);
+    for degree in 0..=order {
+        let coefficient = derivative
+            .checked_subst(variable, &point_symbol)
+            .map_err(|msg| CalcError::Domain { msg })?;
+        if depends_on(&coefficient, variable) {
+            return Err(CalcError::Unsupported {
+                op: "series",
+                reason: "derivative substitution retained the expansion variable".into(),
+            });
+        }
+        let scale = BigRational::new(BigInt::one(), factorial.clone());
+        validate_exact(&scale, "Taylor factorial scale").map_err(calc_math_error)?;
+        let coefficient = if scale.is_one() {
+            coefficient
+        } else {
+            Sym::checked_mul(Sym::Exact(scale), coefficient).map_err(calc_math_error)?
+        };
+        let term = if degree == 0 {
+            coefficient
+        } else {
+            let power = checked_pow(offset.clone(), Sym::int(degree as i64))?;
+            Sym::checked_mul(coefficient, power).map_err(calc_math_error)?
+        };
+        terms.push(term);
+        if degree < order {
+            derivative = derivative
+                .diff(variable)
+                .map_err(|reason| CalcError::Unsupported {
+                    op: "series",
+                    reason,
+                })?;
+            factorial *= BigInt::from(degree + 1);
+        }
+    }
+    let result = Sym::Add(terms).simplify();
+    validate_calc(&result)?;
+    Ok(CondSym {
+        expr: result,
+        conditions: normalize_conditions(conditions)?,
+    })
+}
+
+fn integrate_elementary(term: &Sym, variable: &str) -> Result<Option<CondSym>, CalcError> {
+    let factors = match term {
+        Sym::Mul(factors) => factors.as_slice(),
+        _ => std::slice::from_ref(term),
+    };
+    let mut independent = Vec::new();
+    let mut dependent = None;
+    for factor in factors {
+        if depends_on(factor, variable) {
+            if dependent.is_some() {
+                return Ok(None);
+            }
+            dependent = Some(factor);
+        } else {
+            independent.push(factor.clone());
+        }
+    }
+    let Some(dependent) = dependent else {
+        return Ok(None);
+    };
+    let primitive = match dependent {
+        Sym::Pow(base, exponent) => {
+            let Sym::Exact(exponent) = &**exponent else {
+                return Ok(None);
+            };
+            let Some(slope) = affine_slope(base, variable) else {
+                return Ok(None);
+            };
+            if exponent == &-BigRational::one() {
+                scale_by_exact(
+                    Sym::func("ln", Sym::func("abs", (**base).clone())),
+                    &slope,
+                    "affine reciprocal integration",
+                )?
+            } else {
+                let raised =
+                    checked_exact_add(exponent, &BigRational::one(), "affine power integration")
+                        .map_err(calc_math_error)?;
+                let denominator = checked_exact_mul(&slope, &raised, "affine power integration")
+                    .map_err(calc_math_error)?;
+                scale_by_exact(
+                    checked_pow((**base).clone(), Sym::Exact(raised))?,
+                    &denominator,
+                    "affine power integration",
+                )?
+            }
+        }
+        Sym::Fun(name, argument) => {
+            let Some(slope) = affine_slope(argument, variable) else {
+                return Ok(None);
+            };
+            match name.as_str() {
+                "exp" => scale_by_exact(
+                    Sym::func("exp", (**argument).clone()),
+                    &slope,
+                    "exponential integration",
+                )?,
+                "sin" => scale_by_exact(
+                    Sym::func("cos", (**argument).clone()),
+                    &-slope,
+                    "sine integration",
+                )?,
+                "cos" => scale_by_exact(
+                    Sym::func("sin", (**argument).clone()),
+                    &slope,
+                    "cosine integration",
+                )?,
+                "sinh" => scale_by_exact(
+                    Sym::func("cosh", (**argument).clone()),
+                    &slope,
+                    "hyperbolic-sine integration",
+                )?,
+                "cosh" => scale_by_exact(
+                    Sym::func("sinh", (**argument).clone()),
+                    &slope,
+                    "hyperbolic-cosine integration",
+                )?,
+                "ln" => {
+                    let argument = (**argument).clone();
+                    let body = Sym::checked_sub(
+                        Sym::checked_mul(argument.clone(), Sym::func("ln", argument.clone()))
+                            .map_err(calc_math_error)?,
+                        argument,
+                    )
+                    .map_err(calc_math_error)?;
+                    scale_by_exact(body, &slope, "logarithm integration")?
+                }
+                "sqrt" => {
+                    let denominator = checked_exact_mul(
+                        &slope,
+                        &BigRational::new(BigInt::from(3), BigInt::from(2)),
+                        "square-root integration",
+                    )
+                    .map_err(calc_math_error)?;
+                    scale_by_exact(
+                        checked_pow(
+                            (**argument).clone(),
+                            Sym::Exact(BigRational::new(BigInt::from(3), BigInt::from(2))),
+                        )?,
+                        &denominator,
+                        "square-root integration",
+                    )?
+                }
+                "recip" => scale_by_exact(
+                    Sym::func("ln", Sym::func("abs", (**argument).clone())),
+                    &slope,
+                    "reciprocal integration",
+                )?,
+                _ => return Ok(None),
+            }
+        }
+        _ => return Ok(None),
+    };
+    independent.push(primitive);
+    Ok(Some(CondSym {
+        expr: Sym::Mul(independent).simplify(),
+        conditions: Vec::new(),
+    }))
+}
+
+fn affine_slope(value: &Sym, variable: &str) -> Option<BigRational> {
+    let coefficients = value.exact_poly_coeffs(variable).ok()?;
+    if coefficients.len() != 2 || coefficients[1].is_zero() {
+        return None;
+    }
+    Some(coefficients[1].clone())
+}
+
+fn scale_by_exact(value: Sym, denominator: &BigRational, context: &str) -> Result<Sym, CalcError> {
+    let scale =
+        checked_exact_div(&BigRational::one(), denominator, context).map_err(calc_math_error)?;
+    Sym::checked_mul(Sym::Exact(scale), value).map_err(calc_math_error)
+}
+
 fn integrate_term(term: &Sym, variable: &str) -> Result<CondSym, CalcError> {
+    if let Some(result) = integrate_elementary(term, variable)? {
+        return Ok(result);
+    }
     let factors = match term {
         Sym::Mul(factors) => factors.as_slice(),
         _ => std::slice::from_ref(term),

@@ -1,0 +1,258 @@
+"""std.adaptive_dynamics - bounded adaptive-model lifecycle primitives.
+
+The module separates state updates, parameter refits, structural switching, and
+safe unknown outcomes. Proposed models cannot become active without held-out
+validation, invariant evidence, dwell time, hysteresis, and an audit record.
+Numerical fitting and domain equations remain application responsibilities.
+"""
+
+from std.epistemic import Assumption, Evidence, ValidityRegion
+
+
+enum ModelLifecycle:
+    proposed | validated | active | retired | rejected
+
+enum AdaptationMode:
+    retain | state_update | parameter_refit | structural_switch | ensemble | safe_unknown
+
+enum RegimeStatus:
+    stable | suspected | shifted | unknown
+
+enum ValidationStatus:
+    passed | failed | inconclusive
+
+enum TransitionKind:
+    observation | regime_suspected | regime_shifted | parameter_refit | candidate_proposed | candidate_validated | candidate_rejected | model_activated | horizon_contracted | horizon_restored | action_abstained | action_executed
+
+
+struct ModelDescriptor:
+    id: str
+    family: str
+    version: int
+    lifecycle: ModelLifecycle
+    parameter_names: list[str]
+    parameters: list[f64]
+    structure_signature: str
+    assumptions: list[Assumption]
+    validity: ValidityRegion
+    fit_error: f64
+    validation_error: f64
+    created_at: f64
+    activated_step: int
+    invariant len(id) > 0
+    invariant len(family) > 0
+    invariant version >= 1
+    invariant len(parameter_names) == len(parameters)
+    invariant len(parameters) <= 64
+    invariant len(structure_signature) > 0
+    invariant len(assumptions) <= 256
+    invariant fit_error >= 0.0
+    invariant validation_error >= 0.0
+    invariant created_at >= 0.0
+    invariant activated_step >= 0
+
+
+struct SelectionPolicy:
+    min_validation_improvement: f64
+    max_validation_error: f64
+    max_invariant_violations: int
+    min_dwell_steps: int
+    hysteresis_margin: f64
+    required_horizon_steps: int
+    invariant min_validation_improvement >= 0.0 and min_validation_improvement <= 1.0
+    invariant max_validation_error >= 0.0
+    invariant max_invariant_violations >= 0
+    invariant min_dwell_steps >= 0
+    invariant hysteresis_margin >= 0.0
+    invariant required_horizon_steps >= 0
+
+
+struct CandidateValidation:
+    model: ModelDescriptor
+    status: ValidationStatus
+    training_error: f64
+    validation_error: f64
+    relative_improvement: f64
+    invariant_violations: int
+    evidence: list[Evidence]
+    evaluated_at: f64
+    invariant training_error >= 0.0
+    invariant validation_error >= 0.0
+    invariant relative_improvement <= 1.0
+    invariant invariant_violations >= 0
+    invariant len(evidence) <= 256
+    invariant evaluated_at >= 0.0
+
+
+struct ResidualDetector:
+    window_size: int
+    min_samples: int
+    score_threshold: f64
+    required_consecutive: int
+    baseline_mean: f64
+    baseline_scale: f64
+    history: list[f64]
+    consecutive_high: int
+    score: f64
+    status: RegimeStatus
+    updated_at: f64
+    invariant window_size > 0 and window_size <= 1024
+    invariant min_samples > 0 and min_samples <= window_size
+    invariant score_threshold > 0.0
+    invariant required_consecutive > 0 and required_consecutive <= window_size
+    invariant baseline_mean >= 0.0
+    invariant baseline_scale > 0.0
+    invariant len(history) <= window_size
+    invariant consecutive_high >= 0 and consecutive_high <= required_consecutive
+    invariant score >= 0.0
+    invariant updated_at >= 0.0
+
+
+struct ModelTransition:
+    sequence: int
+    kind: TransitionKind
+    from_model_id: str
+    to_model_id: str
+    regime: RegimeStatus
+    adaptation: AdaptationMode
+    reason: str
+    evidence: list[Evidence]
+    occurred_at: f64
+    invariant sequence >= 0
+    invariant len(reason) > 0
+    invariant len(evidence) <= 256
+    invariant occurred_at >= 0.0
+
+
+enum AdaptationDecision:
+    selected(mode: AdaptationMode, model: ModelDescriptor, reason: str)
+    abstained(mode: AdaptationMode, reason: str)
+
+
+enum ActivationDecision:
+    activated(previous: ModelDescriptor, current: ModelDescriptor, transition: ModelTransition)
+    blocked(reason: str, transition: ModelTransition)
+
+
+def model_with_lifecycle(model: ModelDescriptor, lifecycle: ModelLifecycle, fit_error: f64, validation_error: f64, activated_step: int) -> ModelDescriptor !{}:
+    return ModelDescriptor(
+        id=model.id,
+        family=model.family,
+        version=model.version,
+        lifecycle=lifecycle,
+        parameter_names=model.parameter_names,
+        parameters=model.parameters,
+        structure_signature=model.structure_signature,
+        assumptions=model.assumptions,
+        validity=model.validity,
+        fit_error=fit_error,
+        validation_error=validation_error,
+        created_at=model.created_at,
+        activated_step=activated_step,
+    )
+
+
+def make_detector(window_size: int, min_samples: int, score_threshold: f64, required_consecutive: int, baseline_mean: f64, baseline_scale: f64) -> ResidualDetector !{}:
+    require window_size > 0 and window_size <= 1024
+    require min_samples > 0 and min_samples <= window_size
+    require baseline_mean >= 0.0 and baseline_scale > 0.0
+    return ResidualDetector(window_size=window_size, min_samples=min_samples, score_threshold=score_threshold, required_consecutive=required_consecutive, baseline_mean=baseline_mean, baseline_scale=baseline_scale, history=[], consecutive_high=0, score=0.0, status=RegimeStatus.unknown, updated_at=0.0)
+
+
+def append_bounded(values: list[f64], value: f64, limit: int) -> list[f64] !{}:
+    require limit > 0 and limit <= 1024
+    mut bounded = []
+    start = max(0, len(values) + 1 - limit)
+    mut index = 0
+    for item in values:
+        if index >= start:
+            bounded.append(item)
+        index = index + 1
+    bounded.append(value)
+    return bounded
+
+
+def update_detector(detector: ResidualDetector, residual: f64, observed_at: f64) -> ResidualDetector !{}:
+    require residual >= 0.0 and observed_at >= detector.updated_at
+    history = append_bounded(detector.history, residual, detector.window_size)
+    score = abs(residual - detector.baseline_mean) / detector.baseline_scale
+    mut consecutive = 0
+    if score >= detector.score_threshold:
+        consecutive = min(detector.required_consecutive, detector.consecutive_high + 1)
+    mut status = RegimeStatus.unknown
+    if len(history) >= detector.min_samples:
+        status = RegimeStatus.stable
+        if consecutive > 0:
+            status = RegimeStatus.suspected
+        if consecutive >= detector.required_consecutive:
+            status = RegimeStatus.shifted
+    return ResidualDetector(
+        window_size=detector.window_size,
+        min_samples=detector.min_samples,
+        score_threshold=detector.score_threshold,
+        required_consecutive=detector.required_consecutive,
+        baseline_mean=detector.baseline_mean,
+        baseline_scale=detector.baseline_scale,
+        history=history,
+        consecutive_high=consecutive,
+        score=score,
+        status=status,
+        updated_at=observed_at,
+    )
+
+
+def relative_improvement(reference_error: f64, candidate_error: f64) -> f64 !{}:
+    require reference_error >= 0.0 and candidate_error >= 0.0
+    if reference_error == 0.0:
+        return 0.0
+    return (reference_error - candidate_error) / reference_error
+
+
+def validate_candidate(active: ModelDescriptor, candidate: ModelDescriptor, training_error: f64, validation_error: f64, invariant_violations: int, evidence: list[Evidence], evaluated_at: f64, policy: SelectionPolicy) -> CandidateValidation !{}:
+    require active.lifecycle == ModelLifecycle.active
+    require candidate.lifecycle == ModelLifecycle.proposed
+    improvement = relative_improvement(active.validation_error, validation_error)
+    mut status = ValidationStatus.failed
+    if len(evidence) == 0:
+        status = ValidationStatus.inconclusive
+    elif validation_error <= policy.max_validation_error and improvement >= policy.min_validation_improvement and invariant_violations <= policy.max_invariant_violations:
+        status = ValidationStatus.passed
+    validated = model_with_lifecycle(candidate, ModelLifecycle.validated if status == ValidationStatus.passed else ModelLifecycle.rejected, training_error, validation_error, candidate.activated_step)
+    return CandidateValidation(model=validated, status=status, training_error=training_error, validation_error=validation_error, relative_improvement=improvement, invariant_violations=invariant_violations, evidence=evidence, evaluated_at=evaluated_at)
+
+
+def choose_adaptation(regime: RegimeStatus, parameter_fit: CandidateValidation, structural_fit: CandidateValidation) -> AdaptationDecision !{}:
+    if regime == RegimeStatus.stable:
+        return AdaptationDecision.selected(AdaptationMode.retain, parameter_fit.model, "residual regime remains stable")
+    if regime == RegimeStatus.unknown or regime == RegimeStatus.suspected:
+        return AdaptationDecision.abstained(AdaptationMode.safe_unknown, "regime evidence is not decisive")
+    if parameter_fit.status == ValidationStatus.passed:
+        return AdaptationDecision.selected(AdaptationMode.parameter_refit, parameter_fit.model, "parameter refit passed held-out validation")
+    if structural_fit.status == ValidationStatus.passed:
+        return AdaptationDecision.selected(AdaptationMode.structural_switch, structural_fit.model, "parameter refit failed and structural candidate passed")
+    return AdaptationDecision.abstained(AdaptationMode.safe_unknown, "no candidate passed held-out validation")
+
+
+def transition(sequence: int, kind: TransitionKind, from_model_id: str, to_model_id: str, regime: RegimeStatus, adaptation: AdaptationMode, reason: str, evidence: list[Evidence], occurred_at: f64) -> ModelTransition !{}:
+    return ModelTransition(sequence=sequence, kind=kind, from_model_id=from_model_id, to_model_id=to_model_id, regime=regime, adaptation=adaptation, reason=reason, evidence=evidence, occurred_at=occurred_at)
+
+
+def blocked_activation(active: ModelDescriptor, candidate: ModelDescriptor, step: int, sequence: int, reason: str, evidence: list[Evidence]) -> ActivationDecision !{}:
+    record = transition(sequence, TransitionKind.candidate_rejected, active.id, candidate.id, RegimeStatus.shifted, AdaptationMode.safe_unknown, reason, evidence, f64(step))
+    return ActivationDecision.blocked(reason, record)
+
+
+def activate_validated(active: ModelDescriptor, candidate: ModelDescriptor, step: int, sequence: int, evidence: list[Evidence], policy: SelectionPolicy) -> ActivationDecision !{}:
+    require step >= 0 and sequence >= 0
+    if active.lifecycle != ModelLifecycle.active:
+        return blocked_activation(active, candidate, step, sequence, "current model is not active", evidence)
+    if candidate.lifecycle != ModelLifecycle.validated:
+        return blocked_activation(active, candidate, step, sequence, "candidate is not validated", evidence)
+    if step - active.activated_step < policy.min_dwell_steps:
+        return blocked_activation(active, candidate, step, sequence, "minimum dwell time has not elapsed", evidence)
+    if candidate.validation_error + policy.hysteresis_margin >= active.validation_error:
+        return blocked_activation(active, candidate, step, sequence, "candidate does not clear hysteresis margin", evidence)
+    retired = model_with_lifecycle(active, ModelLifecycle.retired, active.fit_error, active.validation_error, active.activated_step)
+    activated = model_with_lifecycle(candidate, ModelLifecycle.active, candidate.fit_error, candidate.validation_error, step)
+    record = transition(sequence, TransitionKind.model_activated, active.id, candidate.id, RegimeStatus.shifted, AdaptationMode.structural_switch, "validated structural candidate activated", evidence, f64(step))
+    return ActivationDecision.activated(retired, activated, record)

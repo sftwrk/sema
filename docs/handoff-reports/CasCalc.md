@@ -1,7 +1,7 @@
 # CasCalc — W3/W5/W6 CAS/AD/numerics lane (handoff report)
 
 Status: **D104 conditional calculus plus bounded public `limit`, `series`,
-`jvp`, and `ode_rk45` vertical slices are green across tree/VM and static
+`jvp`, and generic `ode(..., method)` vertical slices are green across tree/VM and static
 metadata. Required SymPy/PyTorch/SciPy volume gates are green; number theory,
 interpolation/Lean, wider AD/ODE, and general CAS remain open.** The original design map below is retained as
 historical successor context.
@@ -47,7 +47,7 @@ historical successor context.
   200 tightly converged and 50 honestly non-converged singular cases) plus 60
   non-stiff RK45 systems / 90 components. It found and fixed false Simpson
   convergence caused by oscillatory sample aliasing. Public equation
-  `ode_rk45` now crosses tree/VM/checker/docs/LSP through pure equation callbacks.
+  `ode(..., "rk45")` now crosses tree/VM/checker/docs/LSP through pure equation callbacks.
 - All three workers have hard kill+wait deadlines and exact version headers.
   `scripts/run_scientific_release_gates.sh` forces required mode; its final run
   passes CAS, derivative AD, public JVP, SciPy, dense-linalg, and public
@@ -202,10 +202,10 @@ small n) and ≤ 128 points; rho budget ~2e6 iters → Resource; ODE max_steps c
    and mirrored at the right end; dense Gaussian solve (n≤128, local 20-line solver — do NOT reach into
    matrix.rs, TensorLinalg lane); coefficients b_i=Δ_i-h_i(2M_i+M_{i+1})/6, c_i=M_i/2, d_i=(M_{i+1}-M_i)/(6h_i);
    eval via binary search, clamp to end intervals (matches scipy extrapolate=True; test inside hull anyway).
-7. **ODE** `ode_rk45(f, t0, y0, t1, rtol, atol, max_steps)`: Dormand-Prince 5(4) tableau; err norm =
+7. **ODE** `ode(f, t0, y0, t1, rtol, atol, max_steps, params, method)`: method `"rk45"` selects the Dormand-Prince 5(4) tableau; err norm =
    RMS(e_i/(atol+rtol·max(|y_i|,|y_new_i|))); accept ≤ 1; step factor 0.9·err^(-1/5) clamped [0.2, 5];
    non-finite f output → Domain. **Classification (keep these two verdicts distinct):**
-   - `Unsupported{op:"ode_rk45", reason:"stiff: …"}` ONLY on a justified stiffness criterion:
+   - `Unsupported{op:"ode", reason:"method=rk45; stiff: …"}` ONLY on a justified stiffness criterion:
      (i) error control forces h to the step floor (h ≤ 4·h_floor with err > 1 for ≥ 25 consecutive
      attempts, h_floor = 16·eps·max(|t|, |span|)), or (ii) after a 200-accepted-step warm-up the
      projected remaining cost `(t1 - t)/h` exceeds 10× the remaining step budget while steps stay

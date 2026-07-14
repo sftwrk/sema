@@ -203,6 +203,33 @@ fn math_completions_come_from_the_registry() {
             "fract",
             "fract(value) -> int | rational | float | list | tuple | Tensor | Sym | Approx",
         ),
+        ("dft", "dft(signal) -> Vec[float | complex]"),
+        ("DFT", "DFT(signal) -> Vec[float | complex]"),
+        ("fft", "fft(signal) -> Vec[float | complex]"),
+        ("FFT", "FFT(signal) -> Vec[float | complex]"),
+        ("ifft", "ifft(signal) -> Vec[float | complex]"),
+        ("IFFT", "IFFT(signal) -> Vec[float | complex]"),
+        (
+            "autocorrelation",
+            "autocorrelation(signal) -> Vec[float | complex]",
+        ),
+        (
+            "stft",
+            "stft(signal, window_size, hop_size) -> Matrix[float | complex]",
+        ),
+        (
+            "STFT",
+            "STFT(signal, window_size, hop_size) -> Matrix[float | complex]",
+        ),
+        ("wavelet", "wavelet(signal, levels) -> Vec[float | complex]"),
+        (
+            "hilbert_transform",
+            "hilbert_transform(signal) -> Vec[float | complex]",
+        ),
+        (
+            "radon_transform",
+            "radon_transform(image, angles) -> Matrix",
+        ),
         ("convolution", "convolution(left, right) -> Vec"),
         ("convolve", "convolve(left, right) -> Vec"),
         ("cross_correlation", "cross_correlation(left, right) -> Vec"),
@@ -215,6 +242,102 @@ fn math_completions_come_from_the_registry() {
         ("normal_logsf", "normal_logsf(x, loc, scale) -> float"),
         ("normal_ppf", "normal_ppf(p, loc, scale) -> float"),
         ("normal_logppf", "normal_logppf(log_p, loc, scale) -> float"),
+        (
+            "normal_sample",
+            "normal_sample(loc, scale, count, seed) -> Vec",
+        ),
+        ("normal_moments", "normal_moments(loc, scale) -> Vec"),
+        ("normal_fit", "normal_fit(samples) -> Vec"),
+        (
+            "normal_log_likelihood",
+            "normal_log_likelihood(samples, loc, scale) -> float",
+        ),
+        (
+            "bernoulli_pmf",
+            "bernoulli_pmf(outcome, probability) -> float",
+        ),
+        (
+            "bernoulli_cdf",
+            "bernoulli_cdf(outcome, probability) -> float",
+        ),
+        (
+            "bernoulli_ppf",
+            "bernoulli_ppf(quantile, probability) -> int",
+        ),
+        (
+            "bernoulli_sample",
+            "bernoulli_sample(probability, count, seed) -> list[int]",
+        ),
+        ("bernoulli_moments", "bernoulli_moments(probability) -> Vec"),
+        ("bernoulli_fit", "bernoulli_fit(samples) -> float"),
+        (
+            "bernoulli_log_likelihood",
+            "bernoulli_log_likelihood(samples, probability) -> float",
+        ),
+        ("uniform_pdf", "uniform_pdf(value, low, high) -> float"),
+        ("uniform_cdf", "uniform_cdf(value, low, high) -> float"),
+        ("uniform_ppf", "uniform_ppf(quantile, low, high) -> float"),
+        (
+            "uniform_sample",
+            "uniform_sample(low, high, count, seed) -> Vec",
+        ),
+        ("uniform_moments", "uniform_moments(low, high) -> Vec"),
+        ("uniform_fit", "uniform_fit(samples) -> Vec"),
+        (
+            "uniform_log_likelihood",
+            "uniform_log_likelihood(samples, low, high) -> float",
+        ),
+        ("exponential_pdf", "exponential_pdf(value, rate) -> float"),
+        ("exponential_cdf", "exponential_cdf(value, rate) -> float"),
+        (
+            "exponential_ppf",
+            "exponential_ppf(quantile, rate) -> float",
+        ),
+        (
+            "exponential_sample",
+            "exponential_sample(rate, count, seed) -> Vec",
+        ),
+        ("exponential_moments", "exponential_moments(rate) -> Vec"),
+        ("exponential_fit", "exponential_fit(samples) -> float"),
+        (
+            "exponential_log_likelihood",
+            "exponential_log_likelihood(samples, rate) -> float",
+        ),
+        ("poisson_pmf", "poisson_pmf(outcome, rate) -> float"),
+        ("poisson_cdf", "poisson_cdf(outcome, rate) -> float"),
+        ("poisson_ppf", "poisson_ppf(quantile, rate) -> int"),
+        (
+            "poisson_sample",
+            "poisson_sample(rate, count, seed) -> list[int]",
+        ),
+        ("poisson_moments", "poisson_moments(rate) -> Vec"),
+        ("poisson_fit", "poisson_fit(samples) -> float"),
+        (
+            "poisson_log_likelihood",
+            "poisson_log_likelihood(samples, rate) -> float",
+        ),
+        (
+            "linear_regression",
+            "linear_regression(xs, ys) -> Vec",
+        ),
+        ("pearson_test", "pearson_test(left, right) -> Vec"),
+        ("spearman_test", "spearman_test(left, right) -> Vec"),
+        (
+            "t_test_1samp",
+            "t_test_1samp(samples, expected_mean) -> Vec",
+        ),
+        ("t_test_ind", "t_test_ind(left, right) -> Vec"),
+        ("t_test_rel", "t_test_rel(left, right) -> Vec"),
+        (
+            "chi_square_test",
+            "chi_square_test(observed, expected) -> Vec",
+        ),
+        ("anova_oneway", "anova_oneway(groups) -> Vec"),
+        ("mann_whitney_u", "mann_whitney_u(left, right) -> Vec"),
+        (
+            "ks_normal_test",
+            "ks_normal_test(samples, loc, scale) -> Vec",
+        ),
         ("prime_nth", "prime_nth(index) -> int"),
         ("prime", "prime(index) -> int"),
         ("prime_count", "prime_count(value) -> int"),
@@ -227,14 +350,42 @@ fn math_completions_come_from_the_registry() {
             "polynomial_interpolate",
             "polynomial_interpolate(xs, ys) -> list[int | rational | float]",
         ),
-        ("svd", "svd(matrix) -> tuple[Matrix, Vec, Matrix]"),
+        (
+            "svd",
+            "svd(matrix) -> tuple[Matrix[float | complex], Vec[float], Matrix[float | complex]]",
+        ),
         ("rank", "rank(matrix) -> int"),
-        ("pinv", "pinv(matrix) -> Matrix"),
+        ("pinv", "pinv(matrix) -> Matrix[float | complex]"),
         (
             "least_squares",
-            "least_squares(matrix, rhs) -> tuple[Vec, float, int, Vec]",
+            "least_squares(matrix, rhs) -> tuple[Vec[float | complex], float, int, Vec[float]]",
         ),
         ("cond", "cond(matrix) -> float"),
+        (
+            "eigh",
+            "eigh(matrix) -> tuple[Vec[float], Matrix[float | complex]]",
+        ),
+        (
+            "qr",
+            "qr(matrix) -> tuple[Matrix[float | complex], Matrix[float | complex]]",
+        ),
+        (
+            "lu",
+            "lu(matrix) -> tuple[Matrix[float | complex], Matrix[float | complex], list[int]]",
+        ),
+        ("cholesky", "cholesky(matrix) -> Matrix[float | complex]"),
+        (
+            "matrix_exp",
+            "matrix_exp(matrix) -> Matrix[float | complex]",
+        ),
+        (
+            "matrix_sqrt",
+            "matrix_sqrt(matrix) -> Matrix[float | complex]",
+        ),
+        (
+            "matrix_log",
+            "matrix_log(matrix) -> Matrix[float | complex]",
+        ),
         ("solve", "solve(matrix, rhs) -> Vec[float | complex]"),
         ("matmul", "matmul(a, b) -> Matrix[float | complex]"),
         ("matvec", "matvec(a, x) -> Vec[float | complex]"),
@@ -244,7 +395,7 @@ fn math_completions_come_from_the_registry() {
         ),
         (
             "sparse.matmul",
-            "sparse.matmul(matrix, operand) -> Vec | Matrix",
+            "sparse.matmul(matrix, operand) -> SparseMatrix | Vec | Matrix",
         ),
         ("sparse.solve", "sparse.solve(matrix, rhs) -> Vec"),
     ] {
@@ -257,11 +408,11 @@ fn math_completions_come_from_the_registry() {
     }
     assert!(
         fallback.iter().any(|item| {
-            item["label"] == "ode_rk45"
+            item["label"] == "ode"
                 && item["detail"]
-                    == "ode_rk45(rhs, t0, y0, t1, rtol, atol, max_steps) -> tuple[Approx[Vec], int, int]"
+                    == "ode(rhs, t0, y0, t1, rtol, atol, max_steps, params, method) -> tuple[Approx[Vec], int, int]"
         }),
-        "RK45 equation operator missing from registry-backed general completions"
+        "parameterized ODE operator missing from registry-backed general completions"
     );
     assert!(
         fallback.iter().any(|item| {

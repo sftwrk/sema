@@ -13,6 +13,7 @@ SIZE_LIMITS_BYTES = {
     "debug-ui/styles.css": 32 * 1024,
     "debug-ui/dist/app.js": 128 * 1024,
     "stdlib/sema/agent_loop.sema": 16 * 1024,
+    "stdlib/sema/adaptive_dynamics.sema": 16 * 1024,
     "stdlib/sema/agents.sema": 16 * 1024,
     "stdlib/sema/belief.sema": 16 * 1024,
     "stdlib/sema/cache.sema": 16 * 1024,
@@ -20,13 +21,15 @@ SIZE_LIMITS_BYTES = {
     "stdlib/sema/collections.sema": 16 * 1024,
     "stdlib/sema/completion.sema": 16 * 1024,
     "stdlib/sema/document.sema": 16 * 1024,
+    "stdlib/sema/epistemic.sema": 16 * 1024,
     "stdlib/sema/provenance.sema": 16 * 1024,
+    "stdlib/sema/quantities.sema": 16 * 1024,
     "stdlib/sema/usage.sema": 16 * 1024,
     "stdlib/sema/web.sema": 16 * 1024,
     "stdlib/sema/world_model.sema": 16 * 1024,
 }
 ASSETS = tuple(SIZE_LIMITS_BYTES)
-TOTAL_LIMIT_BYTES = 192 * 1024
+TOTAL_LIMIT_BYTES = 224 * 1024
 
 
 def fail(message: str) -> None:
