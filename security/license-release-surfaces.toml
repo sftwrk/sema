@@ -11,6 +11,7 @@ excluded_locks = [
   ".github/science-oracles/uv.lock",
   "crates/sema-py/uv.lock",
   "packaging/pypi/uv.lock",
+  "pilot/showcase/uv.lock",
   "sdk/python/uv.lock",
   "debug-ui/package-lock.json",
   "docs-site/package-lock.json",
@@ -37,6 +38,10 @@ hosted_support_files = [
   "domain_ops.construct_modular-machine-evidence-v2.macos-arm64.report.json",
   "domain_ops.construct_modular-machine-evidence-v2.linux-x86_64.report.json",
   "domain_ops.construct_modular-machine-evidence-v2.windows-x86_64.report.json",
+  "sema-release.spdx.json",
+  "sema-release-subjects.sha256",
+  "sema-release-sbom.sigstore.json",
+  "sema-build-provenance.sigstore.json",
 ]
 
 [[surfaces.github-cargo-dist.applications]]

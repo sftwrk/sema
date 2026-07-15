@@ -17,4 +17,4 @@ registry_trust = "threshold+transparency"
 default_python = "isolated"
 
 [notes]
-status = "illustrative source; not executable"
+status = "bounded executable example; not production-qualified"

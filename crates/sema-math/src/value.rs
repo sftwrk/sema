@@ -66,6 +66,9 @@ pub enum MathValue {
     /// Bounded dense-real LP verdict. Non-optimal statuses keep absent fields
     /// absent instead of using NaN or a fabricated optimum.
     LinearProgram(crate::optimization::LpSolution),
+    /// Bounded QP/NLP/MIP verdict with explicit global/local scope and
+    /// optional incumbent, residual, bound, and gap evidence.
+    OptimizationProgram(crate::mathematical_programming::ProgramSolution),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -329,6 +332,7 @@ impl MathValue {
             MathValue::Func(_) => "func",
             MathValue::Approx { .. } => "approx",
             MathValue::LinearProgram(_) => "LinearProgramResult",
+            MathValue::OptimizationProgram(_) => "OptimizationResult",
             MathValue::Sym(_) => "sym",
             MathValue::Proof(_) => "proof",
         }
@@ -464,6 +468,33 @@ impl MathValue {
                 result.iterations,
                 result.method,
             ),
+            MathValue::OptimizationProgram(result) => format!(
+                "OptimizationResult(status={}, solution={}, objective={}, primal_residual={}, optimality_residual={}, bound={}, relative_gap={}, iterations={}, nodes={}, method={}, scope={})",
+                result.status.as_str(),
+                result
+                    .solution
+                    .as_ref()
+                    .map(|values| MathValue::Vector(values.clone()).display())
+                    .unwrap_or_else(|| "none".into()),
+                result.objective.map(fmt_num).unwrap_or_else(|| "none".into()),
+                result
+                    .primal_residual
+                    .map(fmt_num)
+                    .unwrap_or_else(|| "none".into()),
+                result
+                    .optimality_residual
+                    .map(fmt_num)
+                    .unwrap_or_else(|| "none".into()),
+                result.bound.map(fmt_num).unwrap_or_else(|| "none".into()),
+                result
+                    .relative_gap
+                    .map(fmt_num)
+                    .unwrap_or_else(|| "none".into()),
+                result.iterations,
+                result.nodes,
+                result.method,
+                result.scope,
+            ),
         }
     }
 
@@ -532,6 +563,7 @@ impl MathValue {
             (MathValue::Proof(a), MathValue::Proof(b)) => a == b,
             (MathValue::Approx { value: a, .. }, MathValue::Approx { value: b, .. }) => a.eq_val(b),
             (MathValue::LinearProgram(a), MathValue::LinearProgram(b)) => a == b,
+            (MathValue::OptimizationProgram(a), MathValue::OptimizationProgram(b)) => a == b,
             _ => false,
         }
     }

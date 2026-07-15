@@ -11,6 +11,7 @@
 //! explicit `SEMA_QUARKS_PARITY_ALLOW_MISSING_UPSTREAM=1` developer override is
 //! the only skip path and is never set in CI for this wave.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -265,7 +266,7 @@ fn strict_profile_fails_closed_where_upstream_settles_best_effort() {
 }
 
 #[test]
-fn durable_resume_replays_the_whole_suite_from_memos_without_reexecution() {
+fn durable_checkpoint_fork_replays_the_whole_suite_without_reexecution() {
     let root = project(SOURCE);
     let first = sema_runtime::run_project(&root).unwrap();
     let baseline = first.main_result.display();
@@ -281,16 +282,34 @@ fn durable_resume_replays_the_whole_suite_from_memos_without_reexecution() {
     );
     assert_eq!(count(&journal, "\"kind\":\"work.memo_hit\""), 0);
 
-    // Process-restart analog: resuming the durable circuit run replays every
-    // committed phase execution from its content-keyed memo — byte-identical
-    // output, ZERO re-executed leaves.
-    let resumed = sema_runtime::resume_circuit_project(&root, &run_id).unwrap();
-    assert_eq!(resumed.main_result.display(), baseline);
-    let journal = circuit_journal(&root, &run_id);
+    // Process-restart analog: fork the immutable terminal run from its final
+    // checkpoint. The new run replays every committed phase from its
+    // content-keyed memo — byte-identical output, ZERO re-executed leaves.
+    let before = sema_runtime::list_circuit_runs(&root)
+        .unwrap()
+        .into_iter()
+        .collect::<BTreeSet<_>>();
+    let checkpoint = sema_runtime::list_circuit_checkpoints(&root, &run_id)
+        .unwrap()
+        .pop()
+        .expect("completed suite publishes a checkpoint");
+    let forked = sema_runtime::fork_circuit_project(&root, &run_id, &checkpoint.key).unwrap();
+    assert_eq!(forked.main_result.display(), baseline);
+    let after = sema_runtime::list_circuit_runs(&root)
+        .unwrap()
+        .into_iter()
+        .collect::<BTreeSet<_>>();
+    let mut added = after.difference(&before);
+    let forked_run_id = added.next().expect("fork publishes one circuit run");
+    assert!(
+        added.next().is_none(),
+        "fork publishes exactly one circuit run"
+    );
+    let journal = circuit_journal(&root, forked_run_id);
     assert_eq!(
         count(&journal, "\"kind\":\"work.started\""),
-        TOTAL_AGENT_CALLS,
-        "resume must not re-execute any committed phase"
+        0,
+        "fork must not re-execute any committed phase"
     );
     assert_eq!(
         count(&journal, "\"kind\":\"work.memo_hit\""),

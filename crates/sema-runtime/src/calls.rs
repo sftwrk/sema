@@ -28,6 +28,22 @@ fn decorated_base_fn(value: &Value) -> Option<Rc<FnVal>> {
     }
 }
 
+fn tensor_method_builtin(name: &str) -> Option<&str> {
+    match name {
+        "map" => Some("map"),
+        "sum" => Some("sum"),
+        "mean" => Some("mean"),
+        "product" | "prod" => Some("prod"),
+        "min" => Some("min"),
+        "max" => Some("max"),
+        "argmin" => Some("argmin"),
+        "argmax" => Some("argmax"),
+        "all" => Some("all"),
+        "any" => Some("any"),
+        _ => None,
+    }
+}
+
 impl Interp {
     // ------------------------------------------------------------------
     // Calls
@@ -1526,6 +1542,33 @@ impl Interp {
             Value::Suite(service) if service.kw == "service" => {
                 self.call_service(ctx, &service.name, m, args, kwargs, span)
             }
+            Value::Tensor(_) => {
+                let Some(builtin) = tensor_method_builtin(m) else {
+                    return self.err_at(
+                        ctx,
+                        span,
+                        "AttributeError",
+                        &format!("Tensor has no method '{m}'"),
+                    );
+                };
+                let mut positional = Vec::with_capacity(args.len() + 1);
+                if builtin == "map" {
+                    if args.len() != 1 || !kwargs.is_empty() {
+                        return self.err_at(
+                            ctx,
+                            span,
+                            "TypeError",
+                            "Tensor.map expects one callback argument",
+                        );
+                    }
+                    positional.extend(args);
+                    positional.push(recv.clone());
+                } else {
+                    positional.push(recv.clone());
+                    positional.extend(args);
+                }
+                crate::prelude::call_builtin(self, ctx, builtin, positional, kwargs, span)
+            }
             Value::List(items) => match m {
                 "append" => {
                     let value = args.into_iter().next().unwrap_or(Value::None);
@@ -2436,6 +2479,18 @@ impl Interp {
                     &format!("SparseMatrix has no attribute '{name}'"),
                 ),
             },
+            Value::Tensor(_) => match tensor_method_builtin(name) {
+                Some(_) => Ok(Value::Bound(Rc::new(BoundVal {
+                    recv: base.clone(),
+                    method: name.to_string(),
+                }))),
+                None => self.err_at(
+                    ctx,
+                    span,
+                    "AttributeError",
+                    &format!("Tensor has no attribute '{name}'"),
+                ),
+            },
             Value::List(_) | Value::Dict(_) | Value::Task(_) | Value::Code(_) => {
                 Ok(Value::Bound(Rc::new(BoundVal {
                     recv: base.clone(),
@@ -2597,16 +2652,6 @@ impl Interp {
         self.check_effect_op_inner(ctx, span, path, "", true)
     }
 
-    pub(crate) fn check_effect_op_resource(
-        &mut self,
-        ctx: &Ctx,
-        span: Span,
-        path: &str,
-        resource: &str,
-    ) -> ExecResult<()> {
-        self.check_effect_op_inner(ctx, span, path, resource, true)
-    }
-
     pub(crate) fn check_effect_op_scoped_resource(
         &mut self,
         ctx: &Ctx,
@@ -2721,6 +2766,34 @@ impl Interp {
         Ok(())
     }
 
+    pub(crate) fn effect_op_is_resource_constrained(&self, path: &str) -> bool {
+        let row_constrained = self.effect_scope_stack.last().is_some_and(|row| {
+            let scoped = row
+                .iter()
+                .any(|(declared_path, args)| declared_path == path && !args.is_empty());
+            let unscoped = row.iter().any(|(declared_path, args)| {
+                declared_path == "*" || (declared_path == path && args.is_empty())
+            });
+            scoped && !unscoped
+        });
+        row_constrained
+            || self.policies.iter().any(|policy| {
+                let scoped_allow = policy
+                    .allow
+                    .iter()
+                    .any(|pattern| pattern.path == path && !pattern.args.is_empty());
+                let unscoped_allow = policy
+                    .allow
+                    .iter()
+                    .any(|pattern| pattern.path == path && pattern.args.is_empty());
+                scoped_allow && !unscoped_allow
+                    || policy.forbid.iter().any(|pattern| {
+                        pattern.path == path
+                            && (!pattern.args.is_empty() || !pattern.excepts.is_empty())
+                    })
+            })
+    }
+
     pub(crate) fn check_effect_op_scoped(
         &mut self,
         ctx: &Ctx,
@@ -2739,6 +2812,25 @@ impl Interp {
         scope: &str,
         resource: &str,
     ) -> ExecResult<()> {
+        if scope == UNRESOLVED_EFFECT_SCOPE && self.effect_op_is_resource_constrained(path) {
+            self.journal.decision(
+                "effect",
+                &[
+                    ("verdict", "deny".to_string()),
+                    ("effect", path.to_string()),
+                    ("resource", resource.to_string()),
+                    ("reason", "unresolved-scoped-resource".to_string()),
+                ],
+            );
+            return self.err_at(
+                ctx,
+                span,
+                "Denied",
+                &format!(
+                    "effect {path} cannot resolve every resource required by scoped authority"
+                ),
+            );
+        }
         if let Some(row) = self.effect_scope_stack.last() {
             let declared = row.iter().any(|(declared_path, args)| {
                 declared_path == "*"
@@ -4845,7 +4937,15 @@ fn row_declares(row: &[String], path: &str) -> bool {
         .any(|p| p == "*" || p == path || path.starts_with(&format!("{p}.")))
 }
 
+pub(crate) const UNRESOLVED_EFFECT_SCOPE: &str = "\0unresolved-effect-resource";
+
 pub(crate) fn scope_matches(path: &str, declared: &str, actual: &str) -> bool {
+    if actual == UNRESOLVED_EFFECT_SCOPE {
+        return false;
+    }
+    if path.starts_with("fs.") {
+        return filesystem_scope_matches(declared, actual);
+    }
     if path != "ffi.call" {
         return declared == actual;
     }
@@ -4861,6 +4961,63 @@ pub(crate) fn scope_matches(path: &str, declared: &str, actual: &str) -> bool {
         return actual == "c" || actual.starts_with("c:");
     }
     declared == actual
+}
+
+fn filesystem_scope_segments(scope: &str, pattern: bool) -> Option<Vec<&str>> {
+    if scope.is_empty() || scope.starts_with('/') || scope.contains('\\') {
+        return None;
+    }
+    let segments = scope.split('/').collect::<Vec<_>>();
+    if segments.iter().any(|segment| {
+        segment.is_empty()
+            || matches!(*segment, "." | "..")
+            || !pattern && segment.contains('*')
+            || pattern && segment.contains('*') && !matches!(*segment, "*" | "**")
+    }) {
+        return None;
+    }
+    Some(segments)
+}
+
+fn filesystem_scope_matches(declared: &str, actual: &str) -> bool {
+    if declared == actual {
+        return true;
+    }
+    let pattern = match filesystem_scope_segments(declared, true) {
+        Some(segments) => segments,
+        None => return false,
+    };
+    if actual == "." {
+        return pattern.iter().all(|segment| *segment == "**");
+    }
+    let resource = match filesystem_scope_segments(actual, false) {
+        Some(segments) => segments,
+        None => return false,
+    };
+    let (mut pattern_index, mut resource_index) = (0, 0);
+    let (mut recursive, mut retry_resource) = (None, 0);
+    while resource_index < resource.len() {
+        if pattern_index < pattern.len()
+            && (pattern[pattern_index] == "*" || pattern[pattern_index] == resource[resource_index])
+        {
+            pattern_index += 1;
+            resource_index += 1;
+        } else if pattern_index < pattern.len() && pattern[pattern_index] == "**" {
+            recursive = Some(pattern_index);
+            pattern_index += 1;
+            retry_resource = resource_index;
+        } else if let Some(recursive_index) = recursive {
+            retry_resource += 1;
+            resource_index = retry_resource;
+            pattern_index = recursive_index + 1;
+        } else {
+            return false;
+        }
+    }
+    while pattern_index < pattern.len() && pattern[pattern_index] == "**" {
+        pattern_index += 1;
+    }
+    pattern_index == pattern.len()
 }
 
 #[cfg(test)]
@@ -4886,6 +5043,20 @@ mod effect_scope_tests {
         ));
         assert!(!scope_matches("ffi.call", "python", "js"));
         assert!(!scope_matches("fs.read", "allowed.md", "allowed.md.secret"));
+        assert!(scope_matches("fs.read", "data/**", "data/nested/item.json"));
+        assert!(scope_matches(
+            "fs.write",
+            "data/*/result.json",
+            "data/run/result.json"
+        ));
+        assert!(!scope_matches("fs.read", "data/*", "data/nested/item.json"));
+        assert!(scope_matches("fs.read", "**", "."));
+        assert!(!scope_matches("fs.read", "*", "."));
+        assert!(!scope_matches(
+            "fs.read",
+            "data/**",
+            "data-adjacent/item.json"
+        ));
     }
 }
 

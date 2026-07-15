@@ -389,26 +389,18 @@ jobs:
     if: ${{ always() && needs.plan.result == 'success' && needs.plan.outputs.publishing == 'true' && needs.scientific-machine-evidence.result == 'success' && (needs.build-global-artifacts.result == 'skipped' || needs.build-global-artifacts.result == 'success') && (needs.build-local-artifacts.result == 'skipped' || needs.build-local-artifacts.result == 'success') }}
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      DIST_TAG: ${{ needs.plan.outputs.tag }}
     permissions:
       contents: write
+      id-token: write
+      attestations: write
+      artifact-metadata: write
     runs-on: "ubuntu-22.04"
     timeout-minutes: 30
-    outputs:
-      val: ${{ steps.host.outputs.manifest }}
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
         with:
           persist-credentials: false
           submodules: recursive
-      - name: Install cached dist
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
-        with:
-          name: cargo-dist-cache
-          path: ~/.cargo/bin/
-      - run: chmod +x ~/.cargo/bin/dist
-      - name: Assert cached dist version
-        run: ~/.cargo/bin/dist --version | grep -Fx 'cargo-dist 0.32.0'
       # Fetch artifacts from scratch-storage
       - name: Fetch artifacts
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
@@ -421,7 +413,7 @@ jobs:
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
           python-version: 3.12.12
-      - id: host
+      - name: Validate and stage immutable release artifacts
         shell: bash
         run: |
           "${{ steps.release-python.outputs.python-path }}" \
@@ -436,11 +428,7 @@ jobs:
             --root . \
             --evidence target/distrib/domain_ops.construct_modular-machine-evidence-v2.json \
             --artifacts-dir target/distrib
-          dist host --tag="$DIST_TAG" --steps=upload --steps=release \
-            --output-format=json --no-local-paths > dist-manifest.json
-          echo "artifacts uploaded and released successfully"
-          cat dist-manifest.json
-          echo "manifest=$(jq -c "." dist-manifest.json)" >> "$GITHUB_OUTPUT"
+          cp target/distrib/plan-dist-manifest.json dist-manifest.json
       - name: "Upload dist-manifest.json"
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
@@ -449,7 +437,7 @@ jobs:
           path: |
             dist-manifest.json
             target/distrib/sema-installers.sha256
-      # Create a GitHub Release while uploading all files to it
+      # Assemble and validate the complete hosted surface before the sole publication step.
       - name: "Download GitHub Artifacts"
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
@@ -460,11 +448,46 @@ jobs:
         run: |
           # Remove the granular manifests
           rm -f artifacts/*-dist-manifest.json
+      - name: Generate release SBOM and attestation subjects
+        shell: bash
+        env:
+          RELEASE_COMMIT: "${{ github.sha }}"
+          RELEASE_TAG: "${{ needs.plan.outputs.tag }}"
+        run: |
+          source_date_epoch="$(git show -s --format=%ct "$RELEASE_COMMIT")"
+          "${{ steps.release-python.outputs.python-path }}" \
+            scripts/release_sbom.py \
+            --root . \
+            --artifacts-dir artifacts \
+            --sbom artifacts/sema-release.spdx.json \
+            --subjects artifacts/sema-release-subjects.sha256 \
+            --tag "$RELEASE_TAG" \
+            --commit "$RELEASE_COMMIT" \
+            --epoch "$source_date_epoch"
+      - name: Attest immutable release artifacts
+        id: attest-release
+        uses: actions/attest@c32b4b8b198b65d0bd9d63490e847ff7b53989d4
+        with:
+          subject-checksums: artifacts/sema-release-subjects.sha256
+      - name: Attest release SBOM
+        id: attest-sbom
+        uses: actions/attest@c32b4b8b198b65d0bd9d63490e847ff7b53989d4
+        with:
+          subject-checksums: artifacts/sema-release-subjects.sha256
+          sbom-path: artifacts/sema-release.spdx.json
+      - name: Include attestation evidence in release assets
+        shell: bash
+        env:
+          PROVENANCE_BUNDLE: ${{ steps.attest-release.outputs.bundle-path }}
+          SBOM_BUNDLE: ${{ steps.attest-sbom.outputs.bundle-path }}
+        run: |
+          cp "$PROVENANCE_BUNDLE" artifacts/sema-build-provenance.sigstore.json
+          cp "$SBOM_BUNDLE" artifacts/sema-release-sbom.sigstore.json
       - name: Create GitHub Release
         env:
-          PRERELEASE_FLAG: "${{ fromJson(steps.host.outputs.manifest).announcement_is_prerelease && '--prerelease' || '' }}"
-          ANNOUNCEMENT_TITLE: "${{ fromJson(steps.host.outputs.manifest).announcement_title }}"
-          ANNOUNCEMENT_BODY: "${{ fromJson(steps.host.outputs.manifest).announcement_github_body }}"
+          PRERELEASE_FLAG: "${{ fromJson(needs.plan.outputs.val).announcement_is_prerelease && '--prerelease' || '' }}"
+          ANNOUNCEMENT_TITLE: "${{ fromJson(needs.plan.outputs.val).announcement_title }}"
+          ANNOUNCEMENT_BODY: "${{ fromJson(needs.plan.outputs.val).announcement_github_body }}"
           RELEASE_COMMIT: "${{ github.sha }}"
           RELEASE_TAG: "${{ needs.plan.outputs.tag }}"
         run: |
@@ -486,6 +509,6 @@ jobs:
           if [ -n "$PRERELEASE_FLAG" ]; then
             prerelease_args+=("$PRERELEASE_FLAG")
           fi
-          gh release create --target "$RELEASE_COMMIT" \
+          gh release create --verify-tag --target "$RELEASE_COMMIT" \
             "${prerelease_args[@]}" --title "$ANNOUNCEMENT_TITLE" \
             --notes-file "$RUNNER_TEMP/notes.txt" -- "$RELEASE_TAG" artifacts/*

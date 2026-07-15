@@ -257,6 +257,22 @@ def main() -> any !{}:
 }
 
 #[test]
+fn tensor_to_list_annotations_reject_rank_and_dtype_mismatches() {
+    for vm in [false, true] {
+        for expression in ["tensor(1.0)", "tensor([[1.0]])", "tensor([true])"] {
+            let source = format!(
+                "def bad() -> list[f64] !{{}}:\n    return {expression}\n\ndef main() -> any !{{}}:\n    return bad()\n"
+            );
+            let error = run_source(&source, vm).unwrap_err();
+            assert!(
+                error.contains("TypeError"),
+                "vm={vm}: {expression}: {error}"
+            );
+        }
+    }
+}
+
+#[test]
 fn ordinary_annotations_preserve_struct_lists_through_native_sort() {
     let source = r#"struct Scored:
     id: int

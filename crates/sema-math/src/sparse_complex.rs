@@ -492,6 +492,126 @@ pub(crate) fn svd_dispatch(value: &MathValue) -> R<MathValue> {
         .map_err(|error| linalg_error("complex SVD", DENSE_ATLAS, error))
 }
 
+fn svd_subspace_parts(value: &MathValue) -> R<(MathValue, Vec<f64>, MathValue, usize, usize)> {
+    let MathValue::Tuple(mut parts) = svd_dispatch(value)? else {
+        unreachable!("SVD dispatch returns a tuple")
+    };
+    let right = parts.pop().expect("SVD has a right factor");
+    let MathValue::Vector(singular_values) = parts.pop().expect("SVD has singular values") else {
+        unreachable!("SVD singular values are a real vector")
+    };
+    let left = parts.pop().expect("SVD has a left factor");
+    let rows = match &left {
+        MathValue::Matrix { rows, .. } | MathValue::ComplexMatrix { rows, .. } => *rows,
+        _ => unreachable!("SVD left factor is a matrix"),
+    };
+    let cols = match &right {
+        MathValue::Matrix { cols, .. } | MathValue::ComplexMatrix { cols, .. } => *cols,
+        _ => unreachable!("SVD right factor is a matrix"),
+    };
+    Ok((left, singular_values, right, rows, cols))
+}
+
+fn subspace_threshold(rows: usize, cols: usize, singular_values: &[f64]) -> f64 {
+    singular_values[0] * rows.max(cols) as f64 * f64::EPSILON
+}
+
+/// Orthonormal column-space basis from the checked reduced real/complex SVD.
+pub(crate) fn image_dispatch(value: &MathValue) -> R<MathValue> {
+    let (left, singular_values, _, rows, cols) = svd_subspace_parts(value)?;
+    let threshold = subspace_threshold(rows, cols, &singular_values);
+    let retained = singular_values
+        .iter()
+        .enumerate()
+        .filter_map(|(index, value)| (*value > threshold).then_some(index))
+        .collect::<Vec<_>>();
+    match left {
+        MathValue::Matrix {
+            cols: source_cols,
+            data,
+            ..
+        } => {
+            let mut basis = Vec::with_capacity(rows * retained.len());
+            for row in 0..rows {
+                for column in &retained {
+                    basis.push(data[row * source_cols + column]);
+                }
+            }
+            Ok(MathValue::Matrix {
+                rows,
+                cols: retained.len(),
+                data: basis,
+            })
+        }
+        MathValue::ComplexMatrix {
+            cols: source_cols,
+            data,
+            ..
+        } => {
+            let mut basis = Vec::with_capacity(rows * retained.len());
+            for row in 0..rows {
+                for column in &retained {
+                    basis.push(data[row * source_cols + column]);
+                }
+            }
+            Ok(MathValue::ComplexMatrix {
+                rows,
+                cols: retained.len(),
+                data: basis,
+            })
+        }
+        _ => unreachable!("SVD left factor is a matrix"),
+    }
+}
+
+/// Orthonormal null-space basis for square/tall matrices. Reduced SVD cannot
+/// recover the structural null directions of wide matrices, so those fail
+/// explicitly instead of returning an incomplete basis.
+pub(crate) fn nullspace_dispatch(value: &MathValue) -> R<MathValue> {
+    let (_, singular_values, right, rows, cols) = svd_subspace_parts(value)?;
+    if rows < cols {
+        return Err(MathError::NotImplemented {
+            atlas: DENSE_ATLAS.into(),
+            symbol: "nullspace of a wide matrix requires a full-SVD kernel".into(),
+        });
+    }
+    let threshold = subspace_threshold(rows, cols, &singular_values);
+    let retained = singular_values
+        .iter()
+        .enumerate()
+        .filter_map(|(index, value)| (*value <= threshold).then_some(index))
+        .collect::<Vec<_>>();
+    match right {
+        MathValue::Matrix { data, .. } => {
+            let mut basis = Vec::with_capacity(cols * retained.len());
+            for row in 0..cols {
+                for vector in &retained {
+                    basis.push(data[vector * cols + row]);
+                }
+            }
+            Ok(MathValue::Matrix {
+                rows: cols,
+                cols: retained.len(),
+                data: basis,
+            })
+        }
+        MathValue::ComplexMatrix { data, .. } => {
+            let mut basis = Vec::with_capacity(cols * retained.len());
+            for row in 0..cols {
+                for vector in &retained {
+                    basis.push(data[vector * cols + row].conjugate());
+                }
+            }
+            Ok(MathValue::ComplexMatrix {
+                rows: cols,
+                cols: retained.len(),
+                data: basis,
+            })
+        }
+        _ => unreachable!("SVD right factor is a matrix"),
+    }
+}
+
 fn complex_svd_threshold(factor: &ComplexSvdFactor) -> f64 {
     factor.singular_values[0] * factor.rows.max(factor.cols) as f64 * f64::EPSILON
 }

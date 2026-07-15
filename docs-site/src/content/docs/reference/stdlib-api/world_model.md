@@ -846,5 +846,3 @@ def project_shrink(item: ShrinkResult) -> None !{observe.record}
 **Returns** `None`
 
 **Effects** `!{observe.record}`
-
-

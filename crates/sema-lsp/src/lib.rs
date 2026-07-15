@@ -281,15 +281,13 @@ impl Server {
                 }
             }
         }
-        // Registry-backed ambient constructors. Keep this list deliberately
-        // bounded to the statically-routed exact rational, modular, and set
-        // surfaces rather than exposing unvalidated builtin rows.
+        // Registry-backed ambient builtins. The runtime-owned routing predicate
+        // keeps completion exactly aligned with static checking.
         for signature in sema_runtime::native_registry::members(
             sema_runtime::native_registry::NativeModule::Builtin,
         )
         .filter(|signature| {
-            matches!(signature.family, "rational" | "sets_logic")
-                || matches!(signature.name, "modint" | "Modular")
+            sema_runtime::native_registry::is_statically_routed_builtin(signature.name)
         }) {
             items.push(json!({
                 "label": signature.name,
@@ -314,10 +312,9 @@ impl Server {
         json!(items)
     }
 
-    /// `math.` / `lean.` member completion: items come from the native signature
-    /// registry — the same authoritative table `sema check` validates against
-    /// and `sema doc` renders — when the document imports `math` and the
-    /// cursor follows a `math.` prefix.
+    /// Native-module member completion comes from the authoritative signature
+    /// registry when the document imports the namespace unaliased and the
+    /// cursor follows its top-level member prefix.
     fn native_member_completion(&self, params: &Value) -> Option<Vec<Value>> {
         use sema_runtime::native_registry::{self, MemberKind, NativeModule};
         let uri = params["textDocument"]["uri"].as_str()?;
@@ -327,6 +324,8 @@ impl Server {
         let module = match head.as_str() {
             "math" => NativeModule::Math,
             "lean" => NativeModule::Lean,
+            "smt" => NativeModule::Smt,
+            "cas" => NativeModule::Cas,
             "latex" => NativeModule::Latex,
             _ => return None,
         };

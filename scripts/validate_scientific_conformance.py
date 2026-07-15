@@ -562,6 +562,18 @@ REQUIRED_CATALOG = {
         "affine_hull",
         "volume",
     ),
+    "manifolds": (
+        "sphere_project",
+        "sphere_tangent",
+        "sphere_exp",
+        "sphere_log",
+        "sphere_distance",
+    ),
+    "topology": (
+        "betti_numbers",
+        "euler_characteristic",
+        "simplicial_topology",
+    ),
     "units": (
         "define_unit",
         "quantity",
@@ -633,6 +645,19 @@ REQUIRED_CATALOG = {
         "matching",
         "coloring",
         "graph_laplacian",
+        "orbit",
+    ),
+    "category_type": (
+        "category_validate",
+        "category_compose",
+        "category_hom",
+        "category_isomorphisms",
+        "functor_validate",
+        "natural_transformation_validate",
+        "stlc_type",
+        "stlc_check",
+        "stlc_normalize",
+        "stlc_definitional_equal",
     ),
     "formal": (
         "proposition",

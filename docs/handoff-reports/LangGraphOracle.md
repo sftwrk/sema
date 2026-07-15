@@ -40,9 +40,9 @@ Side effect: pip downgraded `websockets` 16.0 → 15.0.1 (langgraph-sdk constrai
 |---|---|---|---|
 | fanout 1/3/16/64 | `Send` fan-out, reducer merge | `parallel` comprehension, ordered merge | final, counters, events |
 | retry_rollback | node `RetryPolicy`; failed write never checkpointed (history-scan asserted) | `ensure` contract failure → `Err` via `spawn`/`join()`; failed leaf commits no memo (asserted) | final, counters, events (failed att1 → executed att2) |
-| approval request/resume | `interrupt()` payload; `Command(resume={approved,note})`; 0 worker re-runs | typed `awaiting_approval` outcome; durable resume with decision input; 3 memo hits, 0 calls | final, counters, events, interrupt payload |
-| replay | invoke from post-plan checkpoint; all workers node-cache hits | `resume_circuit_project`; all leaves memo-hit, calls=0 | final (==fresh), counters, events |
-| fork_selective | `update_state(as_node="plan")` fork; 1 cache miss | span-stable `Methods:`→`Results:` edit + resume; exactly 1 leaf re-executes | final, counters, events |
+| approval request/resume | `interrupt()` payload; `Command(resume={approved,note})`; 0 worker re-runs | typed `awaiting_approval` outcome; final-checkpoint fork with decision input; 3 memo hits, 0 calls | final, counters, events, interrupt payload |
+| replay | invoke from post-plan checkpoint; all workers node-cache hits | final-checkpoint `fork_circuit_project`; all leaves memo-hit in a new run, calls=0 | final (==fresh), counters, events |
+| fork_selective | `update_state(as_node="plan")` fork; 1 cache miss | span-stable `Methods:`→`Results:` edit + checkpoint fork; exactly 1 leaf re-executes | final, counters, events |
 
 Canonical vocabulary: worker outcomes `executed | failed | reused` sorted by
 (section, attempt); `reused` covers LangGraph node-cache/checkpoint reuse and
@@ -91,11 +91,10 @@ sessions + journal I/O vs. in-memory threads).
 
 | gap | class |
 |---|---|
-| No durable typed interrupt/resume value (`Signal[T]`): circuits cannot park in `awaiting_signal` on a typed approval request and resume with the decision injected; fixture models approval as typed input + durable resume (status constant exists, nothing sets it) | **runtime** |
-| Replay/fork require one process per resume; `RESUME_RUN_ID` binds the first circuit started in the process (single resumable root per process), vs LangGraph in-process fork/replay from any checkpoint config | **runtime** |
+| No durable typed interrupt/resume value (`Signal[T]`): circuits cannot park in `awaiting_signal` on a typed approval request and resume with the decision injected; fixture models approval as typed input on a final-checkpoint fork | **runtime** |
+| Replay/fork creates a new durable run from an explicit completed checkpoint, vs LangGraph in-process replay/fork from any checkpoint config | **runtime** |
 | Retry orchestration is hand-written (`spawn`/`join()` + `match`); a bounded `retry(...)` pattern in `std.agents` would match LangGraph's declarative node `RetryPolicy` | **stdlib** |
 | `work.started` journal events omit leaf input identity; section attribution goes through durable memo values (test reads `memos/<key>.json`) — a serialized-input digest field would make event parity direct | **runtime (observability)** |
-| `sema circuit resume` echoes the main result while `sema run` does not → printing `main()` duplicates stdout on resumed lanes | **tooling** |
 | No new-syntax need found: `parallel`/`spawn`/`join`/`match`/budgets/memos covered the whole matrix (consistent with W5's "no graph DSL" stance) | **none (language)** |
 
 ## Honest gaps

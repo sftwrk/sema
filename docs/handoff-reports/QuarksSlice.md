@@ -23,7 +23,7 @@ Parity tests (all executing the pinned upstream oracle unless noted):
 1. `default_profile_matches_the_executed_pinned_upstream_engine` — Sema lines 1–5 byte-equal oracle lines 1–5.
 2. `snapshot_restart_rehydrates_without_duplicating_committed_phases` — segment split 7/8, checkpoint `7@derive_math_methodology` rehydrates segment 2, every phase executes exactly once; Sema line byte-equal.
 3. `strict_profile_fails_closed_where_upstream_settles_best_effort` — Sema-only divergence profile.
-4. `durable_resume_replays_the_whole_suite_from_memos_without_reexecution` — circuit resume: 133 `work.started` stay 133, 133 `work.memo_hit`, byte-identical output.
+4. `durable_checkpoint_fork_replays_the_whole_suite_without_reexecution` — final-checkpoint fork: the source has 133 `work.started`; the new run has 133 `work.memo_hit`, zero `work.started`, and byte-identical output.
 
 Missing upstream/interpreter FAILS the test; only `SEMA_QUARKS_PARITY_ALLOW_MISSING_UPSTREAM=1` (never set in CI) downgrades to skip-with-cause.
 
@@ -60,6 +60,6 @@ Scenario matrix (default profile = byte-equal to executed upstream): happy_path 
 ## Notable findings / honest gaps
 - **Upstream's own `test_macro_loop.py` is stale-red at the pinned SHA** (`pytest tests/application/runs/test_macro_loop.py` ⇒ 1 failed: its iterate fixture omits the now-required `review_report` artifact + met expectation, so the review verdict is repairable, not passing). The oracle therefore scripts a contract-passing iterate body (base `passing_message_for("review_feedback")` + iterate payload). Engine semantics themselves match the docstrings.
 - Oracle venv lives at `~/.cache/sema-quarks-oracle/venv` (outside repo); `QUARKS_ORACLE_PYTHON` / `QUARKS_UPSTREAM_DIR` override discovery. Recreation commands in README.
-- The Sema-side snapshot/restart boundary is modeled inside the workflow state machine (workspace death + checkpoint rehydration + fail-closed materials gate); the PROCESS-level durability is proven separately via native circuit resume (memo replay, 0 re-executions). Upstream's mid-run `max_phases=7` restart is exercised for real in the oracle (fresh RunService over the same stores).
+- The Sema-side snapshot/restart boundary is modeled inside the workflow state machine (workspace death + checkpoint rehydration + fail-closed materials gate); PROCESS-level durability is proven separately by forking the immutable terminal circuit from its final checkpoint (memo replay in a new run, 0 re-executions). Upstream's mid-run `max_phases=7` restart is exercised for real in the oracle (fresh RunService over the same stores).
 - Not ported (declared non-goals): prompt rendering, contract validators/floors, quality scoring, publishing, parallel driver, control-plane verbs, real providers.
 - Scratch artifacts (oracle goldens) under `sema/.sema/wave1-reports/` (gitignored). Nothing committed; upstream checkout untouched.

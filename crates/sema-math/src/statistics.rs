@@ -321,6 +321,194 @@ pub fn js_divergence(left: &[f64], right: &[f64]) -> Result<f64, MathError> {
     )
 }
 
+/// Empirical probability of a finite indicator sample containing only 0 and 1.
+pub fn probability(indicators: &[f64]) -> Result<f64, MathError> {
+    let indicators = checked_series("probability", indicators)?;
+    if indicators
+        .iter()
+        .any(|indicator| !matches!(*indicator, 0.0 | 1.0))
+    {
+        return Err(MathError::DomainError {
+            msg: "probability expects a finite indicator sample containing only 0 or 1".into(),
+        });
+    }
+    mean(indicators)
+}
+
+/// Empirical P(event | condition) over paired finite indicator samples.
+pub fn conditional_probability(event: &[f64], condition: &[f64]) -> Result<f64, MathError> {
+    let (event, condition) = checked_pair("conditional_probability", event, condition)?;
+    if event
+        .iter()
+        .chain(condition)
+        .any(|indicator| !matches!(*indicator, 0.0 | 1.0))
+    {
+        return Err(MathError::DomainError {
+            msg: "conditional_probability expects paired 0/1 indicator samples".into(),
+        });
+    }
+    let condition_count = condition
+        .iter()
+        .filter(|indicator| **indicator == 1.0)
+        .count();
+    if condition_count == 0 {
+        return Err(MathError::DomainError {
+            msg: "conditional_probability is undefined when the condition never occurs".into(),
+        });
+    }
+    let joint_count = event
+        .iter()
+        .zip(condition)
+        .filter(|(event, condition)| **event == 1.0 && **condition == 1.0)
+        .count();
+    Ok(joint_count as f64 / condition_count as f64)
+}
+
+/// Raw empirical moment E[X^order] for an explicit bounded integer order.
+pub fn moment(values: &[f64], order: i64) -> Result<f64, MathError> {
+    let values = checked_series("moment", values)?;
+    let order = i32::try_from(order)
+        .ok()
+        .filter(|order| (0..=64).contains(order))
+        .ok_or_else(|| MathError::ResourceLimit {
+            msg: "moment order must be in 0..=64".into(),
+        })?;
+    checked_result(
+        "moment",
+        compensated_sum(values.iter().map(|value| value.powi(order))) / values.len() as f64,
+    )
+}
+
+/// Linear empirical quantile over sorted finite observations.
+pub fn quantile(values: &[f64], probability: f64) -> Result<f64, MathError> {
+    let values = checked_series("quantile", values)?;
+    if !probability.is_finite() || !(0.0..=1.0).contains(&probability) {
+        return Err(MathError::DomainError {
+            msg: "quantile probability must be finite and in [0, 1]".into(),
+        });
+    }
+    let mut sorted = values.to_vec();
+    sorted.sort_by(f64::total_cmp);
+    let position = probability * (sorted.len() - 1) as f64;
+    let lower = position.floor() as usize;
+    let upper = position.ceil() as usize;
+    checked_result(
+        "quantile",
+        sorted[lower] + (position - lower as f64) * (sorted[upper] - sorted[lower]),
+    )
+}
+
+/// Equal-width histogram with an automatic finite data range.
+pub fn histogram(values: &[f64], bins: i64) -> Result<(Vec<i64>, Vec<f64>), MathError> {
+    let values = checked_series("histogram", values)?;
+    let bins = usize::try_from(bins)
+        .ok()
+        .filter(|bins| (1..=65_536).contains(bins))
+        .ok_or_else(|| MathError::ResourceLimit {
+            msg: "histogram bin count must be in 1..=65,536".into(),
+        })?;
+    let minimum = values
+        .iter()
+        .copied()
+        .reduce(f64::min)
+        .expect("checked nonempty");
+    let maximum = values
+        .iter()
+        .copied()
+        .reduce(f64::max)
+        .expect("checked nonempty");
+    let (lower, upper) = if minimum == maximum {
+        let padding = minimum.abs().max(1.0) * 0.5;
+        (minimum - padding, maximum + padding)
+    } else {
+        (minimum, maximum)
+    };
+    let width = checked_result("histogram", (upper - lower) / bins as f64)?;
+    let edges = (0..=bins)
+        .map(|index| {
+            if index == bins {
+                upper
+            } else {
+                lower + index as f64 * width
+            }
+        })
+        .collect::<Vec<_>>();
+    let mut counts = vec![0_i64; bins];
+    for value in values {
+        let index = if *value == upper {
+            bins - 1
+        } else {
+            ((*value - lower) / width).floor() as usize
+        };
+        counts[index] += 1;
+    }
+    Ok((counts, edges))
+}
+
+/// Mutual information in nats for one explicit row-major joint simplex.
+pub fn mutual_information(rows: usize, cols: usize, joint: &[f64]) -> Result<f64, MathError> {
+    if rows == 0 || cols == 0 || rows.checked_mul(cols) != Some(joint.len()) {
+        return Err(MathError::ShapeError {
+            expected: "nonempty rank-2 joint-probability matrix".into(),
+            got: format!("{rows}x{cols} with {} values", joint.len()),
+        });
+    }
+    let joint = checked_simplex("mutual_information", joint)?;
+    let mut row_marginals = vec![0.0; rows];
+    let mut column_marginals = vec![0.0; cols];
+    for row in 0..rows {
+        for column in 0..cols {
+            let probability = joint[row * cols + column];
+            row_marginals[row] += probability;
+            column_marginals[column] += probability;
+        }
+    }
+    checked_result(
+        "mutual_information",
+        compensated_sum((0..rows).flat_map(|row| {
+            (0..cols).filter_map({
+                let row_marginals = &row_marginals;
+                let column_marginals = &column_marginals;
+                move |column| {
+                    let probability = joint[row * cols + column];
+                    (probability > 0.0).then(|| {
+                        probability
+                            * (probability / (row_marginals[row] * column_marginals[column])).ln()
+                    })
+                }
+            })
+        }))
+        .max(0.0),
+    )
+}
+
+/// Categorical Bayes update from a prior simplex and nonnegative likelihoods.
+pub fn bayes_update(prior: &[f64], likelihood: &[f64]) -> Result<Vec<f64>, MathError> {
+    let (prior, likelihood) = checked_pair("bayes_update", prior, likelihood)?;
+    let prior = checked_simplex("bayes_update prior", prior)?;
+    if likelihood.iter().any(|likelihood| *likelihood < 0.0) {
+        return Err(MathError::DomainError {
+            msg: "bayes_update likelihoods must be nonnegative".into(),
+        });
+    }
+    let evidence = compensated_sum(
+        prior
+            .iter()
+            .zip(likelihood)
+            .map(|(prior, likelihood)| prior * likelihood),
+    );
+    if !evidence.is_finite() || evidence <= 0.0 {
+        return Err(MathError::DomainError {
+            msg: "bayes_update requires finite positive evidence".into(),
+        });
+    }
+    prior
+        .iter()
+        .zip(likelihood)
+        .map(|(prior, likelihood)| checked_result("bayes_update", prior * likelihood / evidence))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

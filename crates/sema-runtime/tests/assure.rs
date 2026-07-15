@@ -67,9 +67,27 @@ fn runtime_errors_cannot_silently_pass_a_property() {
 }
 
 #[test]
-fn unsupported_property_domains_cannot_silently_skip_assurance() {
+fn generates_bounded_dictionary_inputs_and_membership_preconditions() {
     let root = project(
-        "def identity(values: dict[str, int]) -> dict[str, int] !{}:\n    ensure true\n    return values\n\ndef main() -> None !{}:\n    pass\n",
+        "def size(values: dict[str, int]) -> int !{}:\n    ensure result == len(values)\n    return len(values)\n\ndef selected(values: dict[str, int], key: str) -> int !{}:\n    require key in values\n    ensure result == values[key]\n    return values[key]\n\ndef main() -> None !{}:\n    pass\n",
+    );
+    let report = sema_runtime::run_assure(&root, "silver").unwrap();
+    assert!(report.pass, "inadequacies: {:?}", report.inadequacies);
+    for name in ["size", "selected"] {
+        let property = report
+            .properties
+            .iter()
+            .find(|(function, _, _)| function == name)
+            .expect("property present");
+        assert_eq!(property.1, 64);
+        assert_eq!(property.2, None);
+    }
+}
+
+#[test]
+fn unsupported_dictionary_key_domains_remain_amber() {
+    let root = project(
+        "def identity(values: dict[list[int], int]) -> dict[list[int], int] !{}:\n    ensure true\n    return values\n\ndef main() -> None !{}:\n    pass\n",
     );
     let report = sema_runtime::run_assure(&root, "silver").unwrap();
     let inadequacy = report
@@ -78,7 +96,7 @@ fn unsupported_property_domains_cannot_silently_skip_assurance() {
         .find(|(function, _)| function == "identity")
         .expect("inadequate evidence present");
     assert!(
-        inadequacy.1.contains("cannot generate inputs"),
+        inadequacy.1.contains("unsupported dictionary key domain"),
         "{inadequacy:?}"
     );
     assert_eq!(report.status, "amber");

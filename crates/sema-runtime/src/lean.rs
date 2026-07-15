@@ -786,7 +786,13 @@ impl Interp {
         let discovery_resource = selection.discovery_resource(&digest, source_bytes);
         self.journal
             .record("lean.discover", &[("resource", discovery_resource.clone())]);
-        self.check_effect_op_resource(ctx, span, "proc.run", &discovery_resource)?;
+        self.check_effect_op_scoped_resource(
+            ctx,
+            span,
+            "proc.run",
+            &discovery_resource,
+            &discovery_resource,
+        )?;
         let kernel = selection.resolve(&deadline);
         let finish = |mut result: CheckEvidence| {
             kernel.attach(&mut result);
@@ -856,7 +862,13 @@ impl Interp {
         };
         self.journal
             .record("lean.execute", &[("resource", execution_resource.clone())]);
-        self.check_effect_op_resource(ctx, span, "proc.run", &execution_resource)?;
+        self.check_effect_op_scoped_resource(
+            ctx,
+            span,
+            "proc.run",
+            &execution_resource,
+            &execution_resource,
+        )?;
         if let Err(reason) = kernel.revalidate() {
             return Ok(finish(evidence(
                 "Unavailable",
@@ -911,27 +923,31 @@ impl Interp {
             }
         };
 
-        let (version_program, version_args) =
-            match self.sandbox_command(binary_text.clone(), version_args) {
-                Ok(command) => command,
-                Err(reason) => return self.err_at(ctx, span, "Denied", &reason),
-            };
-        let mut version_command = std::process::Command::new(version_program);
-        version_command.args(version_args).current_dir(temp.root());
-        let (check_program, check_args) = match self.sandbox_command(binary_text, check_args) {
+        let version = match self.sandbox_command(binary_text.clone(), version_args) {
             Ok(command) => command,
             Err(reason) => return self.err_at(ctx, span, "Denied", &reason),
         };
-        let mut check_command = std::process::Command::new(check_program);
-        check_command.args(check_args).current_dir(temp.root());
-        Ok(finish(runner::untrusted_check(
+        let mut version_command = std::process::Command::new(&version.program);
+        version_command.args(&version.argv).current_dir(temp.root());
+        let check = match self.sandbox_command(binary_text, check_args) {
+            Ok(command) => command,
+            Err(reason) => return self.err_at(ctx, span, "Denied", &reason),
+        };
+        let mut check_command = std::process::Command::new(&check.program);
+        check_command.args(&check.argv).current_dir(temp.root());
+        let checked = runner::untrusted_check(
             &kernel,
             &digest,
             source_bytes,
             version_command,
+            version.scratch.as_deref(),
             check_command,
+            check.scratch.as_deref(),
             &deadline,
-        )))
+        );
+        self.release_sandbox_scratch(version.scratch.as_deref());
+        self.release_sandbox_scratch(check.scratch.as_deref());
+        Ok(finish(checked))
     }
 }
 
@@ -1003,6 +1019,7 @@ fn child_reason(kind: ChildErrorKind) -> &'static str {
         ChildErrorKind::Spawn => "lean-spawn-failed",
         ChildErrorKind::Timeout => "lean-timeout",
         ChildErrorKind::MemoryTooLarge => "lean-memory-too-large",
+        ChildErrorKind::ScratchTooLarge => "lean-scratch-too-large",
         ChildErrorKind::OutputTooLarge(OutputStream::Stdout) => "lean-stdout-too-large",
         ChildErrorKind::OutputTooLarge(OutputStream::Stderr) => "lean-stderr-too-large",
         ChildErrorKind::RequestTooLarge => "lean-input-too-large",

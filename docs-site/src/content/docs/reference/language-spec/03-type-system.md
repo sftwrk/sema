@@ -318,6 +318,14 @@ human-approval effect that endorsement to `trusted` requires (§3.5); `policy.ch
 distinguished policy-mutation effect (§5.8); `event.emit`/`event.subscribe` belong to the
 event system (§5.19; `event.subscribe` is reserved for dynamic subscription, Q12).
 
+Filesystem instances are matched only after the runtime resolves the actual
+project-relative path through the path jail and symlink boundary. A literal
+segment is exact, `*` matches one complete path segment, and `**` matches zero or
+more complete segments; neither wildcard is a substring match. `path.exists`,
+`io` file operations, and the file-backed `csv`/`json`/`yaml` readers use the
+same gate as `fs.*`. `fs.copy` requires source `fs.read` plus destination
+`fs.write`; `fs.move`/`rename` check both mutated names as `fs.write`.
+
 - A function typed `def f(x: int) -> int !{}` provably performs no model calls, no I/O —
   the deterministic core is a type-enforced sublanguage, not a convention.
 - `policy` (§5.8) grants and confines capabilities; capture checking
@@ -431,14 +439,14 @@ writes, appends, lists, copies, and removes real files under the project root;
 `env.*` reads/writes the real process environment; `memory.*` is a real
 per-run key/value store; `proc.*` and `code.exec` run real subprocesses and
 return `{stdout, stderr, code}`; `code.patch` edits files; `net.*` performs real
-HTTP over the standard library (plain `http://`; `https://` needs a TLS build and
-errors clearly otherwise); `db.*` is a real in-process table store
-(`insert`/`query`/`count`); `ui.*` is real terminal I/O. Two operations are
-deliberate rather than stubbed: `observe.*` records to the run journal (that *is*
-the telemetry sink), and `clock.now` returns a fixed epoch so runs are
-reproducible and the VM and interpreter agree — real wall time is `clock.wall_ms`/
-`clock.wall_s`/`clock.mono_ms`. Every effect is still journaled, and policy gating
-(`§5.8`) applies at the function's effect row plus, for `net`, per endpoint.
+HTTP and HTTPS through the bundled rustls stack; `db.*` uses embedded SQLite or
+an explicit provider; `ui.*` is real terminal I/O. Two operations are deliberate
+rather than stubbed: `observe.*` records to the run journal (that *is* the
+telemetry sink), and `clock.now` returns a fixed epoch so runs are reproducible
+and the VM and interpreter agree — real wall time is `clock.wall_ms`/
+`clock.wall_s`/`clock.mono_ms`. Every effect is journaled. Policy gating (§5.8)
+applies at function entry and again to concrete network, filesystem, database,
+and foreign resources before the operation starts.
 
 `net.*` performs real HTTP **and HTTPS** (a bundled rustls TLS stack — no system
 library to install). `net.get`/`post`/`put`/`patch`/`delete` return the response
@@ -468,6 +476,31 @@ server): `db.exec(sql[, params])` runs statements, `db.query`/`db.read(sql[,
 params])` return rows as dicts, `db.insert(table, row)` and `db.count(table)` are
 conveniences, with `?` placeholders bound from a list. The database lives at
 `<project>/.sema/db.sqlite` — or wherever `[db] path` in `sema.toml` points.
+
+A scoped `db.read("ledger_entries")` or `db.write("ledger_entries")` names an
+exact, unquoted SQL table identifier, including a schema qualifier when one is
+used; it is not a freely asserted logical alias. Convenience calls expose their
+table argument directly. Raw SQL is conservatively tokenized before either
+SQLite or `@provides("db")` dispatch. Statement semantics, not the API verb,
+define authority: direct mutation/DDL targets use `db.write`, while every
+`FROM`/`JOIN` source and `DELETE ... USING` source uses `db.read`. Consequently
+`db.query("UPDATE ...")` cannot mutate under read authority, and
+`db.exec("SELECT ...")` does not require write authority.
+
+Comments, quoted targets, CTEs, derived-table targets, comma joins, multiple
+statements, unsupported statement kinds, and malformed syntax are intentionally
+resource-unresolved. A resource-unresolved `SELECT` still requires `db.read`;
+known index/drop/alter DDL requires `db.write`; unresolved DML or table creation,
+and statements whose role is itself unknown, require both. Any unresolved
+resource fails `Denied` when that effect is scoped by the active row or policy.
+The runtime SQL gate is authoritative because static checking cannot classify a
+dynamic SQL value. Registering a provider never bypasses the pre-dispatch gate.
+SQLite additionally installs a per-statement authorizer, so a scoped call cannot
+reach a different table through a view, trigger, schema object, or other SQLite
+indirection. An external provider has no equivalent runtime-controlled database
+authorizer. If the active function row or policy constrains a required
+`db.read`/`db.write` role to named tables, the provider is rejected before it is
+called; external providers require an unscoped grant for each required role.
 
 **The SQL backend is replaceable — by config or by a provider.** A DSN in
 `sema.toml` selects the built-in SQLite location: `[db] url = "sqlite:///data/app.db"`,

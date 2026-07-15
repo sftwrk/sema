@@ -17,8 +17,12 @@ const require = createRequire(import.meta.url);
 const { chromium } = require("playwright-core");
 
 const SEMA_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
-const SEMA_BINARY = join(SEMA_ROOT, "target", "debug", "sema");
-const WORK_ROOT = join(SEMA_ROOT, "target", "tmp", "debug-ui-e2e");
+const CARGO_TARGET_DIR = resolve(SEMA_ROOT, process.env.CARGO_TARGET_DIR ?? "target");
+const EXPLICIT_SEMA_BINARY = process.env.SEMA_E2E_BINARY;
+const SEMA_BINARY = EXPLICIT_SEMA_BINARY
+  ? resolve(SEMA_ROOT, EXPLICIT_SEMA_BINARY)
+  : join(CARGO_TARGET_DIR, "debug", "sema");
+const WORK_ROOT = join(CARGO_TARGET_DIR, "tmp", "debug-ui-e2e");
 
 // The fixture mirrors `parallel_read_only_agents_run_in_isolated_child_sessions`
 // (crates/sema-runtime/tests/agent_circuit.rs): same executor provider, agent,
@@ -45,8 +49,19 @@ const FIXTURE_SOURCE = [
   "",
 ].join("\n");
 
-const EXPECTED_NODES = 11; // 1 circuit + 2 fork + 2 merge + 6 agents
-const EXPECTED_EDGES = { ownership: 4, merge_target: 2, fork_member: 6, merge_member: 6, dependency: 9 };
+// Parent graph: one circuit + one function + two forks + two merges + six
+// agents. Each isolated child contributes its agent root plus `worker` and
+// provider-function nodes, with three dependency edges: 12 + 6×3 = 30 nodes.
+const EXPECTED_PARENT_NODES = 12;
+const EXPECTED_GRAPH_NODES = 30;
+const EXPECTED_PARENT_EDGES = {
+  ownership: 4,
+  merge_target: 2,
+  fork_member: 6,
+  merge_member: 6,
+  dependency: 10, // circuit→fan_out plus the 3×3 second-stage input fan-in
+};
+const EXPECTED_GRAPH_EDGES = { ...EXPECTED_PARENT_EDGES, dependency: 28 };
 const EXPECTED_AGENTS = 6;
 
 function discoverBrowser() {
@@ -72,9 +87,16 @@ const skipReason = browserPath
     "install Chrome or set SEMA_E2E_CHROME=<path-to-binary> — this gate never substitutes a fake pass";
 
 function ensureSemaBinary() {
-  if (existsSync(SEMA_BINARY)) return;
+  if (EXPLICIT_SEMA_BINARY) {
+    assert.ok(existsSync(SEMA_BINARY), `SEMA_E2E_BINARY does not exist: ${SEMA_BINARY}`);
+    return;
+  }
   const cargo = existsSync("/opt/homebrew/bin/cargo") ? "/opt/homebrew/bin/cargo" : "cargo";
-  const build = spawnSync(cargo, ["build", "-q", "-p", "sema-cli"], { cwd: SEMA_ROOT, encoding: "utf8" });
+  const build = spawnSync(cargo, ["build", "-q", "-p", "sema-cli"], {
+    cwd: SEMA_ROOT,
+    encoding: "utf8",
+    env: { ...process.env, CARGO_TARGET_DIR },
+  });
   assert.equal(build.status, 0, `cargo build -q -p sema-cli failed:\n${build.stderr}`);
   assert.ok(existsSync(SEMA_BINARY), "sema binary missing after cargo build");
 }
@@ -264,7 +286,8 @@ test("sema debug serve browser E2E", { skip: skipReason }, async (t) => {
   assert.ok(existsSync(join(runDir, "completion.json")), "fixture run must be atomically sealed");
   const journalText = readFileSync(join(runDir, "journal.jsonl"), "utf8");
   const journalEvents = journalText.split("\n").filter((line) => line !== "").length;
-  for (const [kind, expected] of Object.entries(EXPECTED_EDGES)) {
+  assert.equal(countRecordMarker(journalText, "\"type\":\"node\""), EXPECTED_PARENT_NODES);
+  for (const [kind, expected] of Object.entries(EXPECTED_PARENT_EDGES)) {
     assert.equal(countRecordMarker(journalText, `"edge_kind":"${kind}"`), expected, `journal ${kind} edges`);
   }
   const artifactDigests = journalArtifactDigests(journalText);
@@ -292,16 +315,16 @@ test("sema debug serve browser E2E", { skip: skipReason }, async (t) => {
         // Computation graph: exact node count and per-kind edge classes,
         // dependency edges rendered dashed.
         await waitFor("graph nodes", async () =>
-          (await count(page, "#transition-graph circle.graph-node")) === EXPECTED_NODES || undefined);
-        const edgeTotal = Object.values(EXPECTED_EDGES).reduce((sum, value) => sum + value, 0);
+          (await count(page, "#transition-graph circle.graph-node")) === EXPECTED_GRAPH_NODES || undefined);
+        const edgeTotal = Object.values(EXPECTED_GRAPH_EDGES).reduce((sum, value) => sum + value, 0);
         assert.equal(await count(page, "#transition-graph line.graph-edge"), edgeTotal);
-        for (const [kind, expected] of Object.entries(EXPECTED_EDGES)) {
+        for (const [kind, expected] of Object.entries(EXPECTED_GRAPH_EDGES)) {
           assert.equal(await count(page, `#transition-graph line.graph-edge.${kind}`), expected, `rendered ${kind} edges`);
         }
         const dashed = await page.evaluate(() =>
           [...document.querySelectorAll("#transition-graph line.graph-edge.dependency")]
             .map((line) => line.getAttribute("stroke-dasharray")));
-        assert.deepEqual(dashed, Array(EXPECTED_EDGES.dependency).fill("6 4"), "dependency edges are dashed");
+        assert.deepEqual(dashed, Array(EXPECTED_GRAPH_EDGES.dependency).fill("6 4"), "dependency edges are dashed");
 
         // Per-node sha256 digests in the graph match the run journal exactly.
         const renderedDigests = await page.evaluate(() =>
@@ -318,7 +341,7 @@ test("sema debug serve browser E2E", { skip: skipReason }, async (t) => {
         // Timeline spans.
         const timelineNote = await waitFor("timeline spans", async () => {
           const note = await text(page, "#timeline-note");
-          return /Showing last \d+ of [\d,]+ typed spans/.test(note) ? note : undefined;
+          return /Showing last \d+ of [\d,]+ closed spans/.test(note) ? note : undefined;
         });
         assert.ok((await count(page, "#timeline rect.event-bar")) > 0, `closed span bars rendered (${timelineNote})`);
 
@@ -395,7 +418,7 @@ test("sema debug serve browser E2E", { skip: skipReason }, async (t) => {
         await page.goto(url, { waitUntil: "domcontentloaded" });
 
         await waitFor("fail-closed rejection notice", async () =>
-          (await text(page, "#notice")).includes("Typed observations rejected fail-closed") || undefined);
+          (await text(page, "#notice")).includes("Cross-process observation graph rejected fail-closed") || undefined);
         assert.match(await text(page, "#notice"), /dangling/, "rejection names the dangling dependency edge");
         assert.equal(await text(page, "#integrity-badge"), "Unsealed run · verified prefix only");
 
@@ -407,11 +430,11 @@ test("sema debug serve browser E2E", { skip: skipReason }, async (t) => {
         // Typed panes freeze: no accepted topology, no spans — and the state
         // stays frozen across further poll cycles (sticky rejection).
         assert.match(await text(page, "#transition-graph"), /No typed topology observations yet/);
-        assert.equal(await text(page, "#timeline-note"), "Waiting for typed spans");
+        assert.equal(await text(page, "#timeline-note"), "Waiting for closed typed spans");
         await new Promise((tick) => setTimeout(tick, 2_600));
         assert.match(await text(page, "#transition-graph"), /No typed topology observations yet/, "graph stays frozen");
-        assert.equal(await text(page, "#timeline-note"), "Waiting for typed spans", "timeline stays frozen");
-        assert.ok((await text(page, "#notice")).includes("Typed observations rejected fail-closed"), "rejection is sticky");
+        assert.equal(await text(page, "#timeline-note"), "Waiting for closed typed spans", "timeline stays frozen");
+        assert.ok((await text(page, "#notice")).includes("Cross-process observation graph rejected fail-closed"), "rejection is sticky");
         assert.equal(
           Number((await text(page, "#stat-events")).replaceAll(",", "")),
           journalEvents,

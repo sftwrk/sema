@@ -72,6 +72,7 @@ pub(crate) const JOURNAL_COMPILED_IN: bool = !cfg!(feature = "no-journal");
 const RUN_MANIFEST_SCHEMA: &str = "sema.run-manifest/v1";
 pub(crate) const RUN_COMPLETION_SCHEMA: &str = "sema.run-completion/v1";
 pub(crate) const RUN_COMPLETION_PATH: &str = "completion.json";
+pub(crate) const RUN_WRITER_LEASE_PATH: &str = ".writer.lock";
 const EVENT_SCHEMA: &str = "sema.journal-event/v0";
 pub(crate) const JOURNAL_INTEGRITY_SCHEMA: &str = "sema.journal-integrity/v1";
 pub(crate) const JOURNAL_CHAIN_DOMAIN: &str = "sema.journal-chain/v1";
@@ -415,6 +416,7 @@ struct WriterState {
 #[cfg(not(feature = "no-journal"))]
 pub struct Journal {
     file: Option<File>,
+    writer_lease: Option<File>,
     pub path: PathBuf,
     staging_dir: Option<PathBuf>,
     final_dir: PathBuf,
@@ -682,10 +684,19 @@ impl Journal {
                 Ok(file) => file,
                 Err(error) => return cleanup_failed_stage(&placement.staging_dir, error),
             };
+            let lease_path = placement.staging_dir.join(RUN_WRITER_LEASE_PATH);
+            let writer_lease = match create_writer_lease(&lease_path) {
+                Ok(lease) => lease,
+                Err(error) => {
+                    drop(file);
+                    return cleanup_failed_stage(&placement.staging_dir, error);
+                }
+            };
             let prev_hash = journal_chain_seed();
             let observation_link = context.observation_link_json();
             Ok(Journal {
                 file: Some(file),
+                writer_lease: Some(writer_lease),
                 path,
                 staging_dir: Some(placement.staging_dir),
                 final_dir: placement.final_dir,
@@ -1948,10 +1959,30 @@ impl Journal {
                 }
             }
             self.file.take();
+            if let Err(error) = self.release_writer_lease() {
+                if let Some(first) = first_error.as_mut() {
+                    first.push_str("; ");
+                    first.push_str(&error);
+                } else {
+                    first_error = Some(error);
+                }
+            }
             self.finalized = true;
             self.final_error = first_error.clone();
             first_error.map_or(Ok(()), Err)
         }
+    }
+
+    fn release_writer_lease(&mut self) -> Result<(), String> {
+        let Some(lease) = self.writer_lease.take() else {
+            return Ok(());
+        };
+        let path = self.final_dir.join(RUN_WRITER_LEASE_PATH);
+        fs::remove_file(&path).map_err(|error| {
+            format!("cannot remove run writer lease {}: {error}", path.display())
+        })?;
+        drop(lease);
+        sync_directory(&self.final_dir, "writer lease directory")
     }
 
     fn verify_and_write_completion(&mut self, outcome: &str) -> Result<(), String> {
@@ -2882,6 +2913,7 @@ impl Drop for Journal {
     fn drop(&mut self) {
         if !self.published {
             self.file.take();
+            self.writer_lease.take();
             if let Some(path) = self.staging_dir.take() {
                 if let Err(error) = fs::remove_dir_all(&path) {
                     eprintln!(
@@ -3196,6 +3228,30 @@ fn create_private_file(path: &Path, label: &str) -> Result<File, String> {
         .map_err(|error| format!("cannot create {label} {}: {error}", path.display()))?;
     secure_file(&file, path)?;
     Ok(file)
+}
+
+#[cfg(unix)]
+fn create_writer_lease(path: &Path) -> Result<File, String> {
+    use std::os::fd::AsRawFd;
+
+    let file = create_private_file(path, "run writer lease")?;
+    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+        Ok(file)
+    } else {
+        let error = std::io::Error::last_os_error();
+        drop(file);
+        let _ = fs::remove_file(path);
+        Err(format!(
+            "cannot lock run writer lease {}: {error}",
+            path.display()
+        ))
+    }
+}
+
+#[cfg(not(unix))]
+fn create_writer_lease(path: &Path) -> Result<File, String> {
+    let _ = path;
+    Err("run writer leases are unavailable on this platform".into())
 }
 
 #[cfg(not(feature = "no-journal"))]

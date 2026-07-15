@@ -36,6 +36,24 @@ fn jvp_gradient_and_jacobian_are_public_and_engine_equivalent() {
 }
 
 #[test]
+fn hessian_is_public_and_engine_equivalent() {
+    let tree = run("hessian(x^2 + x*y + y^2)", false).unwrap();
+    let vm = run("hessian(x^2 + x*y + y^2)", true).unwrap();
+    assert_eq!(tree, vm);
+    let values = tree
+        .strip_prefix("Tensor[2, 2]([")
+        .and_then(|body| body.strip_suffix("])"))
+        .unwrap()
+        .split(", ")
+        .map(|value| value.parse::<f64>().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(values.len(), 4);
+    for (actual, expected) in values.iter().zip([2.0, 1.0, 1.0, 2.0]) {
+        assert!((actual - expected).abs() < 1e-9, "{tree}");
+    }
+}
+
+#[test]
 fn jvp_failures_are_typed_and_arity_is_preflighted() {
     for vm in [false, true] {
         let error = run("jvp(missing)", vm).unwrap_err();

@@ -51,7 +51,7 @@ const OK_PROJECT: &str =
     "def main() -> int !{}:\n    return 42\n\ntest \"answer\":\n    assert main() == 42\n";
 const WARN_PROJECT: &str = "def main() -> int !{*}:\n    return 7\n";
 
-const USAGE: &str = "usage: sema <tokens|parse|check|run|circuit|debug|lean|infer|doc|assure|repl|dap|add|remove|list|lsp> <args>\n";
+const USAGE: &str = "usage: sema <tokens|parse|check|run|vm|circuit|debug|lean|infer|doc|assure|repl|dap|add|remove|list|lsp> <args>\n";
 
 fn assert_no_sgr(stream: &str, bytes: &[u8]) {
     assert!(
@@ -213,7 +213,7 @@ fn forced_style_usage_shows_the_mascot_and_keeps_the_exit_code() {
     assert_eq!(out.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains('█'), "mascot pixels expected: {stderr}");
-    assert!(stderr.contains("sema <tokens|parse|check|run|circuit|debug|lean|infer|doc|assure|repl|dap|add|remove|list|lsp> <args>"));
+    assert!(stderr.contains("sema <tokens|parse|check|run|vm|circuit|debug|lean|infer|doc|assure|repl|dap|add|remove|list|lsp> <args>"));
 }
 
 #[test]

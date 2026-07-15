@@ -45,6 +45,9 @@ def main() -> None !{fs.read, fs.write, ffi.call, model.invoke, model.embed, net
             continue
         summary = run_reconciliation_batch(statement_path, runtime.cfg.paths.ledger_snapshot)
         log.info("reconciliation batch complete", lines=summary.statement_lines, drafts=summary.drafts)
+
+test "entrypoint preflight validates certified control totals":
+    main()
 ```
 
 ### `src/assurance.sema`
@@ -55,7 +58,8 @@ from finops_ledger.ingest import parse_statement_file
 from finops_ledger.policies import redact_account_number, replace_digits_after_prefix
 from finops_ledger.reconcile import candidate_score, decide_match, exact_amount_match, propose_candidates
 from finops_ledger.reporting import needs_activity_review, sanitize_draft
-from finops_ledger.supervision import run_reconciliation_batch
+from finops_ledger.supervision import degraded_summary_is_safe, failed_batch_replays_fixed, run_reconciliation_batch
+from finops_ledger.totals import escalation_threshold, fee_estimate, mean_amount_floor, net_position
 
 assure gold
 
@@ -168,6 +172,18 @@ test "typed snapshot rejection returns an explicit degraded batch summary":
     ensure fallback.decisions == 0
     ensure fallback.drafts == 0
     ensure fallback.degraded
+
+test "certified control kernels preserve exact neutral and signed results":
+    totals = [125000, -30450, 4750]
+    ensure net_position([]) == 0
+    ensure net_position(totals) == 99300
+    ensure mean_amount_floor(totals) == 33100
+    ensure fee_estimate(net_position(totals), 25) == 248
+    ensure escalation_threshold({"high": 250000, "severe": 50000}, "severe") == 50000
+
+test "supervision gates stay fail closed":
+    ensure degraded_summary_is_safe()
+    ensure not failed_batch_replays_fixed()
 ```
 
 ### `src/config.sema`
@@ -519,7 +535,7 @@ policy LedgerOps:
     allow:
         fs.read("inbound/**"), fs.read("state/**"), fs.write("state/**"), fs.write("out/metrics/**")
         env.read                       # FINOPS_-prefixed config overrides (config `source env`)
-        db.read("ledger")
+        db.read("ledger_entries")
         model.invoke, model.embed
         ffi.call
         observe.record, observe.export
@@ -531,7 +547,7 @@ policy LedgerOps:
     examples:
         allow:
             fetch("https://bank-gateway.internal:443/statements")
-            db.read("ledger")          # typed-SQL reads (storage.sema) route through db.read
+            db.read("ledger_entries")  # exact table resource used by storage.sema
             propose_patch("src/reconcile.sema")
         deny:
             code.exec(BankLine.raw_description)
@@ -1248,76 +1264,6 @@ def main() -> None !{fs.read, fs.write, ffi.call, model.invoke, model.embed, net
 
 
 # `models`
-
-
-
-# python (native adapter)
-
-Governed persistent Python worker — bring it in with `import python`; calls require their declared process effects.
-
-# interop
-
-## `python.import(module) -> any`
-
-Import a Python module through the governed persistent worker and return an authenticated immutable object handle.
-
-- domain: one nonempty dotted ASCII module name, at most 512 UTF-8 bytes
-- shape: scalar
-- returns: `any`
-- effects: `ffi.call`
-- example: `python.import("builtins")`
-
-## `python.call(module, member, args) -> any`
-
-Call one Python module member with explicit positional arguments and forwarded unique keyword arguments.
-
-- domain: bounded dotted ASCII module, one ASCII member, explicit positional-argument list, and unique forwarded keywords
-- shape: scalar
-- returns: `any`
-- keywords: any unique names
-- effects: `ffi.call`
-- example: `python.call("builtins", "len", [[1, 2]])`
-
-## `python.method(object, member, args) -> any`
-
-Resolve and call one exact member on an authenticated Python object handle.
-
-- domain: authenticated Python handle, one ASCII member, explicit positional-argument list, and unique forwarded keywords
-- shape: scalar
-- returns: `any`
-- keywords: any unique names
-- effects: `ffi.call`
-- example: `python.method(python.import("builtins"), "dict", [])`
-
-## `python.attr(object, member) -> any`
-
-Resolve one exact member on an authenticated Python object handle.
-
-- domain: authenticated Python handle and one ASCII member at most 256 UTF-8 bytes
-- shape: scalar
-- returns: `any`
-- effects: `ffi.call`
-- example: `python.attr(python.import("builtins"), "len")`
-
-## `python.str(object) -> str`
-
-Return Python's bounded string representation of an authenticated handle.
-
-- domain: authenticated Python object handle
-- shape: scalar
-- returns: `str`
-- effects: `ffi.call`
-- example: `python.str(python.import("builtins"))`
-
-## `python.free(object) -> any`
-
-Release an authenticated Python object handle and propagate worker failures.
-
-- domain: authenticated Python object handle
-- shape: scalar
-- returns: `any`
-- effects: `ffi.call`
-- example: `python.free(python.import("builtins"))`
 
 
 

@@ -22,9 +22,9 @@ range_expr      = set_expr [ ".." set_expr ] ;
 set_expr        = add_expr { ("∪" | "union" | "∩" | "intersect" | "intersection"
                             | "∖" | "setminus" | "set_difference"
                             | "△" | "symmetric_difference") add_expr } ;
-add_expr        = mul_expr { ("+" | "-") mul_expr } ;
-mul_expr        = unary_expr { ("*" | "/" | "//" | "%" | "⊙" | "⊗" | "×" | "∘") unary_expr } ;
-unary_expr      = "-" unary_expr | "√" unary_expr | pow_expr ;
+add_expr        = mul_expr { ("+" | "＋" | "-") mul_expr } ;
+mul_expr        = unary_expr { ("*" | "/" | "÷" | "//" | "%" | "⊙" | "⊗" | "×" | "∘") unary_expr } ;
+unary_expr      = "-" unary_expr | ("√" | "∛") unary_expr | pow_expr ;
 pow_expr        = postfix_expr [ "^" ( "T" | unary_expr ) ] ;   (* ^T = transpose *)
 postfix_expr    = atom { "." IDENT | "(" [ call_args ] ")" | "[" math_expr "]" | "!" } ;
 call_args       = math_expr { ("," | "‖") math_expr } ;         (* ‖ for D_KL(p ‖ q) *)

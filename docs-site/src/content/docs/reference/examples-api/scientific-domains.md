@@ -41,6 +41,20 @@ equation bounded_number_theory() -> any:
 equation bounded_prime_sequence() -> any:
     return (prime_nth(25), prime(1), prime_count(100), primepi(541))
 
+equation bounded_category_type() -> any:
+    category := [2, [0, 1, 0], [0, 1, 1], [0, 1], [[0, -1, -1], [-1, 1, 2], [2, -1, -1]]]
+    return (category_validate(category), category_compose(category, 1, 2), category_hom(category, 0, 1), category_isomorphisms(category), functor_validate(category, category, [0, 1], [0, 1, 2]), natural_transformation_validate(category, category, [0, 1], [0, 1, 2], [0, 1], [0, 1, 2], [0, 1]), stlc_type(["lam", "Nat", ["var", 0]], []), stlc_normalize(["app", ["lam", "Nat", ["var", 0]], ["nat", 7]], 1), stlc_definitional_equal(["app", ["lam", "Nat", ["var", 0]], ["nat", 7]], ["nat", 7], 1), category_validate([1, [0], [0], [0], [[-1]]]))
+
+equation bounded_constraints() -> any:
+    domains := [[0, 1, 2], [0, 1, 2]]
+    relations := [[[0, 1], [[0, 2], [1, 1], [2, 0]]]]
+    return (csp(domains, relations, 8), solve_constraints(domains, relations, 8), sat(domains, relations), sat([[0, 1]], [[[0], []]]))
+
+def bounded_units() -> any !{}:
+    energy = quantity(2.0, "N") * quantity(3.0, "m")
+    bounds = quantity_uncertainty(quantity(10.0, "m"), quantity(0.1, "m"))
+    return (dimension(energy), dimension_check(energy, "J"), equivalent_unit("J", "N*m"), simplify_unit(physical_constant("c")), unit_prefix("k"), convert_unit(physical_constant("c"), "m*s^-1"), convert_unit(bounds[0], "m"), convert_unit(bounds[1], "m"), len(base_units()), len(derived_units()))
+
 equation bounded_interpolation() -> any:
     return (interpolate([0, 1, 2], [1, 3, 7], 1 / 2), polynomial_interpolate([0, 1, 2], [1, 3, 7]), polynomial_interpolate([0, 1, 2], [1, 2, 3]))
 
@@ -143,6 +157,31 @@ test "bounded prime indexing and counting are exact and one based":
     check evidence[1] == 2
     check evidence[2] == 25
     check evidence[3] == 100
+
+test "bounded categories and STLC preserve exact laws and normal forms":
+    evidence = bounded_category_type()
+    check evidence[0] and evidence[4] and evidence[5]
+    check evidence[1] == 2 and evidence[2] == [2]
+    check evidence[3] == [[0, 0], [1, 1]]
+    check evidence[6] == ["->", "Nat", "Nat"]
+    check evidence[7] == ["nat", 7]
+    check evidence[8] and not evidence[9]
+
+test "bounded pure table constraints enumerate exact models":
+    evidence = bounded_constraints()
+    check evidence[0] == [[0, 2], [1, 1], [2, 0]]
+    check evidence[0] == evidence[1]
+    check evidence[2] and not evidence[3]
+
+test "bounded SI units expose dimensions conversion and explicit uncertainty":
+    evidence = bounded_units()
+    check evidence[0] == [2, 1, -2, 0, 0, 0, 0]
+    check evidence[1] and evidence[2]
+    check evidence[3] == "m*s^-1"
+    check evidence[4] == 1000.0 and evidence[5] == 299792458.0
+    check abs(evidence[6] - 9.9) < 0.000000000000001
+    check abs(evidence[7] - 10.1) < 0.000000000000001
+    check evidence[8] == 7 and evidence[9] == 9
 
 test "bounded interpolation keeps exact lanes exact":
     evidence = bounded_interpolation()
@@ -269,6 +308,9 @@ def main() -> dict !{observe.record}:
         "decimal": amount,
         "number_theory": bounded_number_theory(),
         "prime_sequence": bounded_prime_sequence(),
+        "category_type": bounded_category_type(),
+        "constraints": bounded_constraints(),
+        "units": bounded_units(),
         "interpolation": bounded_interpolation(),
         "statistics": bounded_statistics(),
         "convolution": bounded_convolution(),
@@ -292,6 +334,16 @@ Public scalar scientific domains with explicit, checked semantics.
 These values are native Sema domains rather than opaque Python handles. Their
 operations therefore have the same typed failures, tagged interchange, and
 tree-walker/VM behavior as the rest of the language.
+
+# `def bounded_units`
+
+```sema
+def bounded_units() -> any !{}
+```
+
+**Returns** `any`
+
+**Effects** `!{}`
 
 # `def bounded_sparse`
 
@@ -322,75 +374,5 @@ def main() -> dict !{observe.record}
 **Returns** `dict`
 
 **Effects** `!{observe.record}`
-
-
-
-# python (native adapter)
-
-Governed persistent Python worker — bring it in with `import python`; calls require their declared process effects.
-
-# interop
-
-## `python.import(module) -> any`
-
-Import a Python module through the governed persistent worker and return an authenticated immutable object handle.
-
-- domain: one nonempty dotted ASCII module name, at most 512 UTF-8 bytes
-- shape: scalar
-- returns: `any`
-- effects: `ffi.call`
-- example: `python.import("builtins")`
-
-## `python.call(module, member, args) -> any`
-
-Call one Python module member with explicit positional arguments and forwarded unique keyword arguments.
-
-- domain: bounded dotted ASCII module, one ASCII member, explicit positional-argument list, and unique forwarded keywords
-- shape: scalar
-- returns: `any`
-- keywords: any unique names
-- effects: `ffi.call`
-- example: `python.call("builtins", "len", [[1, 2]])`
-
-## `python.method(object, member, args) -> any`
-
-Resolve and call one exact member on an authenticated Python object handle.
-
-- domain: authenticated Python handle, one ASCII member, explicit positional-argument list, and unique forwarded keywords
-- shape: scalar
-- returns: `any`
-- keywords: any unique names
-- effects: `ffi.call`
-- example: `python.method(python.import("builtins"), "dict", [])`
-
-## `python.attr(object, member) -> any`
-
-Resolve one exact member on an authenticated Python object handle.
-
-- domain: authenticated Python handle and one ASCII member at most 256 UTF-8 bytes
-- shape: scalar
-- returns: `any`
-- effects: `ffi.call`
-- example: `python.attr(python.import("builtins"), "len")`
-
-## `python.str(object) -> str`
-
-Return Python's bounded string representation of an authenticated handle.
-
-- domain: authenticated Python object handle
-- shape: scalar
-- returns: `str`
-- effects: `ffi.call`
-- example: `python.str(python.import("builtins"))`
-
-## `python.free(object) -> any`
-
-Release an authenticated Python object handle and propagate worker failures.
-
-- domain: authenticated Python object handle
-- shape: scalar
-- returns: `any`
-- effects: `ffi.call`
-- example: `python.free(python.import("builtins"))`
 
 

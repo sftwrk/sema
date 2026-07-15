@@ -424,6 +424,7 @@ fn math_kind(value: &MathValue) -> &'static str {
         MathValue::Proof(_) => "proof",
         MathValue::Approx { .. } => "approximation evidence",
         MathValue::LinearProgram(_) => "linear-program evidence",
+        MathValue::OptimizationProgram(_) => "optimization-program evidence",
     }
 }
 

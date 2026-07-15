@@ -46,23 +46,29 @@ stage_artifact() {
 
 stage_bundle() {
   local project="$1"
-  local generation
-  generation="$(PYTHONPATH=scripts python3 -c \
-    'import install_models as m,sys; print(m.generation_name(m.load_manifest(sys.argv[1])))' \
-    "$MANIFEST")"
-  local destination="$project/models/bundles/$generation"
-  mkdir -p "$destination"
-  stage_artifact "$GGUF_ABS" "$destination/$(basename "$GGUF")"
-  stage_artifact "$TOKENIZER_ABS" "$destination/$(basename "$TOKENIZER")"
-  PYTHONPATH=scripts python3 -c \
-    'import install_models as m,sys; from pathlib import Path; Path(sys.argv[2]).write_bytes(m.canonical_manifest(m.load_manifest(sys.argv[1])))' \
-    "$MANIFEST" "$destination/manifest.json"
-  python3 scripts/install_models.py --manifest "$MANIFEST" --root "$project" \
-    --offline --write-config
+  python3 scripts/install_models.py \
+    --manifest "$MANIFEST" \
+    --root "$project" \
+    --offline \
+    --source-dir "$MODEL_SOURCE_DIR" \
+    --write-config
 }
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/sema-real-model-e2e.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
+MODEL_SOURCE_DIR="$WORK/release-media"
+mkdir "$MODEL_SOURCE_DIR"
+GGUF_TARGET="$(PYTHONPATH=scripts python3 -c \
+  'import install_models as m,sys; d=m.load_manifest(sys.argv[1]); print(next(a["target"] for a in d["artifacts"] if a["config_key"]=="generate"))' \
+  "$MANIFEST")"
+TOKENIZER_TARGET="$(PYTHONPATH=scripts python3 -c \
+  'import install_models as m,sys; d=m.load_manifest(sys.argv[1]); print(next(a["target"] for a in d["artifacts"] if a["config_key"]=="tokenizer"))' \
+  "$MANIFEST")"
+GGUF_ABS="$(cd "$(dirname "$GGUF")" && pwd)/$(basename "$GGUF")"
+TOKENIZER_ABS="$(cd "$(dirname "$TOKENIZER")" && pwd)/$(basename "$TOKENIZER")"
+stage_artifact "$GGUF_ABS" "$MODEL_SOURCE_DIR/$GGUF_TARGET"
+stage_artifact "$TOKENIZER_ABS" "$MODEL_SOURCE_DIR/$TOKENIZER_TARGET"
+
 
 echo "[real-model-e2e] sema=$($BINARY --version)"
 echo "[real-model-e2e] binary=$(file "$BINARY")"
@@ -86,8 +92,6 @@ done
 cmp "$WORK/infer-1.out" "$WORK/infer-2.out"
 
 mkdir -p "$WORK/project/src"
-GGUF_ABS="$(cd "$(dirname "$GGUF")" && pwd)/$(basename "$GGUF")"
-TOKENIZER_ABS="$(cd "$(dirname "$TOKENIZER")" && pwd)/$(basename "$TOKENIZER")"
 stage_bundle "$WORK/project"
 printf 'def main() -> None !{model.invoke, model.load}:\n    print(generate("The capital of France is", 8))\n' \
   >"$WORK/project/src/main.sema"

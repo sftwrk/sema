@@ -167,6 +167,7 @@ pub enum MathUnary {
     Neg,
     Not,
     Sqrt,
+    Cbrt,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

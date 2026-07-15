@@ -4,7 +4,7 @@ policy LedgerOps:
     allow:
         fs.read("inbound/**"), fs.read("state/**"), fs.write("state/**"), fs.write("out/metrics/**")
         env.read                       # FINOPS_-prefixed config overrides (config `source env`)
-        db.read("ledger")
+        db.read("ledger_entries")
         model.invoke, model.embed
         ffi.call
         observe.record, observe.export
@@ -16,7 +16,7 @@ policy LedgerOps:
     examples:
         allow:
             fetch("https://bank-gateway.internal:443/statements")
-            db.read("ledger")          # typed-SQL reads (storage.sema) route through db.read
+            db.read("ledger_entries")  # exact table resource used by storage.sema
             propose_patch("src/reconcile.sema")
         deny:
             code.exec(BankLine.raw_description)

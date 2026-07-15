@@ -406,17 +406,24 @@ engine today:
 
 - **Tests** — every `test "name":` block executes; a block that finishes without a contract
   violation or error passes.
-- **Properties** — every function with an `ensure` postcondition is *fuzzed*: inputs are
-  generated from the parameter types (int/float/bool/str/list[int]) and the function is
-  called many times; a violated `ensure` is reported with the concrete counterexample. A
-  self-referential property (`ensure add(a,b) == add(b,a)`) works because contracts are
-  enforced only at the outermost call — a function invoked *inside* a contract's evaluation
-  runs its body but skips its own contracts (a `contract_depth` guard), so properties neither
-  recurse nor re-check.
-- **Mutation adequacy** (grade `gold`) — the program is systematically mutated (binary
-  operators flipped, int/bool literals nudged) and the tests + properties are re-run against
-  each mutant; a mutant that still passes everything *survived*, exposing a gap. The score is
-  killed / total, gated at ≥50% for gold.
+- **Properties** — every function with an `ensure` postcondition is *fuzzed*:
+  bounded inputs are generated from scalar, list, tuple, option, union,
+  payload-free enum, nonrecursive struct, embedding, and dictionary types.
+  Dictionary keys must come from a generated domain the runtime can hash;
+  unsupported domains produce an amber inadequacy before execution. Direct
+  parameter requirements such as `key in mapping` are constructed before the
+  unchanged runtime `require` is evaluated, so a zero-measure valid domain does
+  not masquerade as coverage. A violated `ensure` reports its concrete
+  counterexample. A self-referential property
+  (`ensure add(a,b) == add(b,a)`) works because contracts are enforced only at
+  the outermost call — a function invoked *inside* contract evaluation runs its
+  body but skips its own contracts (a `contract_depth` guard), so properties
+  neither recurse nor re-check.
+- **Mutation adequacy** (grade `gold`) — the program is systematically mutated
+  (binary operators flipped, int/bool literals nudged) and the tests +
+  properties are re-run against each mutant. A surviving mutant exposes a gap;
+  both the sampled program score and every sampled Gold callable are gated at
+  ≥50%.
 
 Grades gate the exit code: `bronze` needs tests to pass; `silver` adds properties; `gold`
 adds the mutation threshold. (`--materialize` — writing counterexamples back as `test`
@@ -3011,6 +3018,22 @@ libraries under namespaces, adapted to its syntax:
   currently fails closed on every platform. Governed runs cannot execute pinned
   checks until a qualified runner exists; the best-effort development path is
   never promoted into a governance guarantee.
+- **`smt`** — `smt.solve(claim, logic)` and `smt.check(claim, logic)` are the
+  same explicitly imported, effectful bounded decision adapter requiring
+  `!{proc.run}`. `claim` is parsed as one complete equation-language expression;
+  `logic` is exactly `QF_LIA` or `QF_LRA`. The supported quantifier-free fragment
+  is exact integer/rational linear arithmetic with `= != < <= > >=` and
+  `and`/`or`/`not`/`implies`; nonlinear products, functions, quantifiers, and
+  unsupported connectives return typed `Unknown`. Bounds cover expression
+  nodes/depth/variables, canonical SMT-LIB bytes, solver output, and wall time.
+  A `sat` model becomes `Disproved` only after independent exact rational
+  substitution falsifies the original claim. External `unsat` is always
+  `UnverifiedUnsat`: its digest-bound script and solver identity are replayable
+  provenance, not theorem truth, so `accepted`/`verified` remain false and no
+  proof reference or proof object is fabricated. Missing or failed Z3 execution
+  returns typed `Unknown`. The configured executable path is resolved without
+  I/O before the path-bound `proc.run` gate; only then may solver resolution or
+  process execution occur.
 - **Collections** — `list`/`dict`/`set` are native with the expected method set
   (list: `append`/`extend`/`insert`/`pop`/`sort`/`reverse`/`index`/`count`/
   `slice`/`first`/`last`/`contains`/`join`; dict: `get`/`set`/`keys`/`values`/
@@ -3123,6 +3146,7 @@ Sema draws a clean line between two orthogonal axes:
 ```sema
 import math                 # numeric functions + constants
 import lean                 # bounded Lean 4 kernel adapter
+import smt                  # bounded QF_LIA/QF_LRA decision adapter
 import io                   # files + stdio
 import http                 # the HTTP server
 import latex                # console math rendering (latex.render / latex.of)

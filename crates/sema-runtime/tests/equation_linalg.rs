@@ -68,6 +68,38 @@ def main() -> any !{}:
 }
 
 #[test]
+fn descriptive_and_symbolic_linalg_spellings_cross_both_engines() {
+    let source = r#"equation spellings() -> any:
+    a := [[1.0, 2.0], [3.0, 4.0]]
+    b := [[2.0, 0.0], [1.0, 2.0]]
+    return (
+        determinant(a) == -2.0,
+        inverse([[2.0, 0.0], [0.0, 4.0]]) == inv([[2.0, 0.0], [0.0, 4.0]]),
+        linalg.solve([[2.0, 0.0], [0.0, 4.0]], [2.0, 8.0]) == solve([[2.0, 0.0], [0.0, 4.0]], [2.0, 8.0]),
+        trace(a) == 5.0,
+        transpose(a) == a^T,
+        adjoint(a) == a^T,
+        norm([3.0, 4.0]) == 5.0,
+        norm([3.0, -4.0], 1) == 7.0,
+        inner([1.0, 2.0], [3.0, 4.0]) == 11.0,
+        outer([1.0, 2.0], [3.0, 4.0])[0][0] == 3.0,
+        outer([1.0, 2.0], [3.0, 4.0])[1][1] == 8.0,
+        kron([[1.0, 2.0]], [[3.0], [4.0]]) == [[1.0, 2.0]] ⊗ [[3.0], [4.0]],
+        hadamard(a, b) == a ⊙ b,
+        ‖[3.0, 4.0]‖_2 == 5.0,
+        ⟨[1.0, 2.0], [3.0, 4.0]⟩ == 11.0,
+    )
+
+def main() -> any !{}:
+    return spellings()
+"#;
+    let tree = run(source, false).unwrap();
+    let vm = run(source, true).unwrap();
+    assert_eq!(tree, vm);
+    assert_eq!(tree, format!("({})", ["true"; 15].join(", ")));
+}
+
+#[test]
 fn typed_linalg_failures_survive_top_level_equation_calls() {
     for (expression, kind) in [
         ("det([[true]])", "DTypeError:"),
@@ -115,20 +147,6 @@ fn empty_dense_tensor_matrices_fail_in_both_engines() {
         for vm in [false, true] {
             let error = run(&source, vm).unwrap_err();
             assert!(error.starts_with("ShapeError:"), "{name}, vm={vm}: {error}");
-        }
-    }
-}
-
-#[test]
-fn general_eigen_api_is_honestly_unsupported() {
-    for name in ["eig", "eigenvalues", "eigenvectors"] {
-        let source = top_level_equation(&format!("{name}([[1.0]])"));
-        for vm in [false, true] {
-            let error = run(&source, vm).unwrap_err();
-            assert!(
-                error.contains(&format!("NotImplemented: {name}")),
-                "vm={vm}: {error}"
-            );
         }
     }
 }
@@ -236,5 +254,30 @@ def main() -> any !{}:
             "(true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true)",
             "vm={vm}"
         );
+    }
+}
+
+#[test]
+fn subspace_and_hermitian_eigen_spellings_cross_both_engines() {
+    let source = r#"equation subspaces() -> any:
+    singular := [[1.0, 2.0], [2.0, 4.0]]
+    diagonal := [[2.0, 0.0], [0.0, 3.0]]
+    return (rank(image(singular)), rank(im(singular)), rank(span(singular)), rank(nullspace(singular)), rank(ker(singular)), eigenvalues(diagonal), spectrum(diagonal), spec(diagonal), eig(diagonal)[0], rank(eigenvectors(diagonal)))
+
+def main() -> any !{}:
+    return subspaces()
+"#;
+    for vm in [false, true] {
+        assert_eq!(
+            run(source, vm).unwrap(),
+            "(1, 1, 1, 1, 1, Tensor[2]([2, 3]), Tensor[2]([2, 3]), Tensor[2]([2, 3]), Tensor[2]([2, 3]), 2)",
+            "vm={vm}"
+        );
+    }
+
+    let wide = top_level_equation("nullspace([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])");
+    for vm in [false, true] {
+        let error = run(&wide, vm).unwrap_err();
+        assert!(error.contains("full-SVD"), "vm={vm}: {error}");
     }
 }

@@ -1,4 +1,4 @@
-//! Bounded exact number theory across the tree-walker and bytecode VM.
+//! Bounded exact number theory and scalar special functions across both engines.
 
 use std::fs;
 use std::path::PathBuf;
@@ -146,5 +146,44 @@ fn crt_rejects_lossy_tensor_inputs_in_both_engines() {
         };
         assert!(error.starts_with("DTypeError:"), "vm={vm}: {error}");
         assert!(error.contains("list of exact integers"), "vm={vm}: {error}");
+    }
+}
+
+#[test]
+fn discrete_and_diophantine_number_theory_crosses_both_engines() {
+    let expression = "(integer_nth_root(28, 3), integer_nth_root(27, 3), continued_fraction(415 / 93), diophantine(15, 21, 6), quadratic_residues(11), discrete_log(2, 8, 13), primitive_root(17))";
+    for vm in [false, true] {
+        assert_eq!(
+            run(expression, vm).unwrap(),
+            "(3, 3, [4, 2, 6, 7], (6, -4), [0, 1, 3, 4, 5, 9], 3, 3)",
+            "vm={vm}"
+        );
+    }
+}
+
+#[test]
+fn bounded_special_functions_and_unicode_aliases_cross_both_engines() {
+    let expression = "(1 ＋ 2 == 3, 8 ÷ 4 == 2, √9 == 3, ∛(-8) == -2, mod(7, 3) == 1, choose(5, 2) == 10, π == pi, τ == tau, ℯ == e, imaginary_unit == ⅈ, infinity == ∞, abs(Γ(5.0) - 24.0) < 1e-13, erf(0.0) == 0.0, erfc(0.0) == 1.0, abs(exp(lgamma(5.0)) - 24.0) < 1e-12, abs(beta(2.0, 3.0) - 1.0 / 12.0) < 1e-15, Β(2.0, 3.0) == beta(2.0, 3.0), bessel_j(0, 0.0) == 1.0, Jν(0, 0.0) == bessel_j(0, 0.0), Yν(0, 1.0) == bessel_y(0, 1.0), abs(zeta(2.0) - 1.6449340668482264) < 1e-12, ζ(2.0) == zeta(2.0), abs(polylog(1.0, 0.5) - 0.6931471805599453) < 1e-12, legendre(3, 1.0) == 1.0, hermite(3, 0.0) == 0.0)";
+    for vm in [false, true] {
+        assert_eq!(
+            run(expression, vm).unwrap(),
+            "(true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true)",
+            "vm={vm}"
+        );
+    }
+}
+
+#[test]
+fn elementary_real_functions_are_typed_and_cross_both_engines() {
+    let expression = "(exp(0) == 1, expm1(0) == 0, abs(log(e) - 1) < 1e-15, abs(ln(e) - 1) < 1e-15, log1p(0) == 0, log2(8) == 3, log10(100) == 2, sin(0) == 0, cos(0) == 1, tan(0) == 0, asin(0) == 0, acos(1) == 0, atan(0) == 0, atan2(0, 1) == 0, sinh(0) == 0, cosh(0) == 1, tanh(0) == 0, asinh(0) == 0, acosh(1) == 0, atanh(0) == 0, hypot(3, 4) == 5, degrees(pi) == 180, abs(radians(180) - pi) < 1e-15)";
+    let expected = format!("({})", vec!["true"; 23].join(", "));
+    for vm in [false, true] {
+        assert_eq!(run(expression, vm).unwrap(), expected, "vm={vm}");
+        assert!(run("atanh(1)", vm).unwrap_err().starts_with("DomainError:"));
+        assert!(
+            run("hypot(1.7976931348623157e308, 1.7976931348623157e308)", vm)
+                .unwrap_err()
+                .starts_with("DomainError:")
+        );
     }
 }

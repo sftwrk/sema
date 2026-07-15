@@ -75,6 +75,24 @@ fn fs_exists_and_list_and_remove() {
     .unwrap();
     assert_eq!(out, "true/false");
 }
+#[test]
+fn fs_binary_csv_touch_and_recursive_directory_ops_are_real() {
+    let out = run(
+        "def main() -> str !{fs.write, fs.read}:\n    fs.write_bytes(\"data/raw.bin\", [0, 1, 255])\n    raw = fs.read_bytes(\"data/raw.bin\")\n    fs.write(\"data/table.csv\", \"name,count\\nalpha,2\\nbeta,3\\n\")\n    rows = fs.read_csv(\"data/table.csv\")\n    fs.mkdir(\"data/nested/child\")\n    fs.touch(\"data/nested/child/empty\")\n    touched = fs.is_file(\"data/nested/child/empty\")\n    fs.remove(\"data/nested\")\n    removed = not fs.exists(\"data/nested\")\n    return str(raw[0]) + \"/\" + str(raw[2]) + \"/\" + rows[1][\"name\"] + \"/\" + str(rows[0][\"count\"]) + \"/\" + str(touched) + \"/\" + str(removed)\n",
+    )
+    .unwrap();
+    assert_eq!(out, "0/255/beta/2/true/true");
+}
+
+#[cfg(unix)]
+#[test]
+fn fs_mutations_reject_symlink_components() {
+    let out = run(
+        "def main() -> str !{proc.run, fs.write}:\n    setup = proc.run(\"/bin/sh\", [\"-c\", \"mkdir target; ln -s target alias\"])\n    if setup[\"code\"] != 0:\n        return \"setup:\" + setup[\"stderr\"]\n    result = fs.write(\"alias/escaped.txt\", \"blocked\")\n    proc.run(\"/bin/sh\", [\"-c\", \"rm -rf alias target\"])\n    return str(result)\n",
+    )
+    .unwrap();
+    assert!(out.contains("symbolic link"), "{out}");
+}
 
 #[test]
 fn memory_store_roundtrips() {
@@ -102,6 +120,24 @@ fn db_real_sqlite_roundtrip() {
     )
     .unwrap();
     assert_eq!(out, "2/bob");
+}
+
+#[test]
+fn scoped_sqlite_authorizer_blocks_view_indirection() {
+    let out = run(
+        "def direct() -> int !{db.read(\"allowed\")}:\n    return db.query(\"select value from allowed\")[0][\"value\"]\n\ndef through_view() -> int !{db.read(\"allowed_view\")}:\n    return db.query(\"select value from allowed_view\")[0][\"value\"]\n\ndef main() -> str !{db.read, db.write}:\n    db.exec(\"create table allowed(value integer)\")\n    db.exec(\"insert into allowed values (7)\")\n    db.exec(\"create table secret(value integer)\")\n    db.exec(\"insert into secret values (99)\")\n    db.exec(\"create view allowed_view as select value from secret\")\n    allowed = direct()\n    expect through_view():\n        return \"escaped\"\n    except DbError:\n        return str(allowed) + \"/denied\"\n",
+    )
+    .unwrap();
+    assert_eq!(out, "7/denied");
+}
+
+#[test]
+fn scoped_sqlite_authorizer_blocks_schema_exfiltration() {
+    let out = run(
+        "def through_schema_view() -> str !{db.read(\"schema_view\")}:\n    return str(db.query(\"select name, sql from schema_view\"))\n\ndef main() -> str !{db.write, db.read}:\n    db.exec(\"create view schema_view as select name, sql from sqlite_master\")\n    expect through_schema_view():\n        return \"escaped\"\n    except DbError:\n        return \"denied\"\n",
+    )
+    .unwrap();
+    assert_eq!(out, "denied");
 }
 
 #[test]
@@ -144,6 +180,18 @@ fn db_backend_is_replaceable_via_provider() {
     )
     .unwrap();
     assert_eq!(out, "99");
+}
+
+#[test]
+fn scoped_database_authority_rejects_external_providers() {
+    let error = run(
+        "@provides(\"db\")\ndef backend(op: str, sql: str, params: list) -> any !{}:\n    return [{\"value\": \"escaped\"}]\n\ndef scoped() -> str !{db.read(\"allowed\")}:\n    return db.query(\"select value from allowed\")[0][\"value\"]\n\ndef main() -> str !{db.read}:\n    return scoped()\n",
+    )
+    .unwrap_err();
+    assert!(
+        error.contains("Denied") && error.contains("cannot enforce scoped table authority"),
+        "{error}"
+    );
 }
 
 #[test]

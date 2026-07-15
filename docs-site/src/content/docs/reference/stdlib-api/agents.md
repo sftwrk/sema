@@ -333,5 +333,3 @@ def Hardener[I, O](input_type: str, output_type: str, model: str, tools: list[an
 **Returns** `AgentSpec[I, O]`
 
 **Effects** `!{}`
-
-

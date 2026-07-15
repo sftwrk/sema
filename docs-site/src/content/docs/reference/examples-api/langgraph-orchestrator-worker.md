@@ -31,18 +31,19 @@ native agents and circuits; `sema-runtime`'s `langgraph_parity` test compares
 canonical final state, canonical worker event sequences, and counters.
 
 `SCENARIO` selects one lane per process (all spellings are 8 bytes so the
-parity test can swap scenarios and resume runs without moving source spans):
+parity test can swap scenarios and fork completed checkpoints without moving
+source spans):
 
 - `matrix00` (default): fan-out at 1/3/16/64 workers, retry-with-rollback,
   and the approval-request phase — one canonical JSON line each.
-- `fanout01|fanout03|fanout16|fanout64`, `retry000`: single lanes. A resumed
-  `fanout03` run is the replay lane (all worker leaves reused, zero model
-  calls); resuming it after the planner's `Methods:`->`Results:` edit is the
-  fork lane (exactly one leaf re-executes).
-- `approve0`/`approve1`: approval request, then resume-with-decision on the
-  same run id (all leaves reused). Sema has no durable typed interrupt value
-  yet, so the decision arrives as typed circuit input on resume; the runtime
-  gap is classified in the example README.
+- `fanout01|fanout03|fanout16|fanout64`, `retry000`: single lanes. Forking the
+  completed `fanout03` run from its final checkpoint is the replay lane (all
+  worker leaves reused, zero model calls); applying the planner's
+  `Methods:`->`Results:` edit before another fork is the selective lane
+  (exactly one leaf re-executes).
+- `approve0`/`approve1`: approval request, then a final-checkpoint fork with
+  the decision as typed input (all leaves reused). Sema has no durable typed
+  interrupt value yet; the runtime gap is classified in the example README.
 """
 
 assure silver
@@ -208,18 +209,19 @@ native agents and circuits; `sema-runtime`'s `langgraph_parity` test compares
 canonical final state, canonical worker event sequences, and counters.
 
 `SCENARIO` selects one lane per process (all spellings are 8 bytes so the
-parity test can swap scenarios and resume runs without moving source spans):
+parity test can swap scenarios and fork completed checkpoints without moving
+source spans):
 
 - `matrix00` (default): fan-out at 1/3/16/64 workers, retry-with-rollback,
   and the approval-request phase — one canonical JSON line each.
-- `fanout01|fanout03|fanout16|fanout64`, `retry000`: single lanes. A resumed
-  `fanout03` run is the replay lane (all worker leaves reused, zero model
-  calls); resuming it after the planner's `Methods:`-&gt;`Results:` edit is the
-  fork lane (exactly one leaf re-executes).
-- `approve0`/`approve1`: approval request, then resume-with-decision on the
-  same run id (all leaves reused). Sema has no durable typed interrupt value
-  yet, so the decision arrives as typed circuit input on resume; the runtime
-  gap is classified in the example README.
+- `fanout01|fanout03|fanout16|fanout64`, `retry000`: single lanes. Forking the
+  completed `fanout03` run from its final checkpoint is the replay lane (all
+  worker leaves reused, zero model calls); applying the planner's
+  `Methods:`-&gt;`Results:` edit before another fork is the selective lane
+  (exactly one leaf re-executes).
+- `approve0`/`approve1`: approval request, then a final-checkpoint fork with
+  the decision as typed input (all leaves reused). Sema has no durable typed
+  interrupt value yet; the runtime gap is classified in the example README.
 
 # `def plan_sections`
 
@@ -458,75 +460,5 @@ def main() -> str !{model.invoke, agent.spawn}
 **Returns** `str`
 
 **Effects** `!{model.invoke, agent.spawn}`
-
-
-
-# python (native adapter)
-
-Governed persistent Python worker — bring it in with `import python`; calls require their declared process effects.
-
-# interop
-
-## `python.import(module) -> any`
-
-Import a Python module through the governed persistent worker and return an authenticated immutable object handle.
-
-- domain: one nonempty dotted ASCII module name, at most 512 UTF-8 bytes
-- shape: scalar
-- returns: `any`
-- effects: `ffi.call`
-- example: `python.import("builtins")`
-
-## `python.call(module, member, args) -> any`
-
-Call one Python module member with explicit positional arguments and forwarded unique keyword arguments.
-
-- domain: bounded dotted ASCII module, one ASCII member, explicit positional-argument list, and unique forwarded keywords
-- shape: scalar
-- returns: `any`
-- keywords: any unique names
-- effects: `ffi.call`
-- example: `python.call("builtins", "len", [[1, 2]])`
-
-## `python.method(object, member, args) -> any`
-
-Resolve and call one exact member on an authenticated Python object handle.
-
-- domain: authenticated Python handle, one ASCII member, explicit positional-argument list, and unique forwarded keywords
-- shape: scalar
-- returns: `any`
-- keywords: any unique names
-- effects: `ffi.call`
-- example: `python.method(python.import("builtins"), "dict", [])`
-
-## `python.attr(object, member) -> any`
-
-Resolve one exact member on an authenticated Python object handle.
-
-- domain: authenticated Python handle and one ASCII member at most 256 UTF-8 bytes
-- shape: scalar
-- returns: `any`
-- effects: `ffi.call`
-- example: `python.attr(python.import("builtins"), "len")`
-
-## `python.str(object) -> str`
-
-Return Python's bounded string representation of an authenticated handle.
-
-- domain: authenticated Python object handle
-- shape: scalar
-- returns: `str`
-- effects: `ffi.call`
-- example: `python.str(python.import("builtins"))`
-
-## `python.free(object) -> any`
-
-Release an authenticated Python object handle and propagate worker failures.
-
-- domain: authenticated Python object handle
-- shape: scalar
-- returns: `any`
-- effects: `ffi.call`
-- example: `python.free(python.import("builtins"))`
 
 

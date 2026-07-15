@@ -12,7 +12,7 @@ use sema_math::Complex64;
 use crate::tensor::{
     checked_numel, MAX_TENSOR_ELEMENTS, MAX_TENSOR_RANK, MAX_TENSOR_REDUCTION_WORK,
 };
-use crate::value::{TensorDType, TensorData, TensorVal, Value};
+use crate::value::{TensorDType, TensorData, TensorVal, Value, MAX_TENSOR_INDEX_COPY_ELEMENTS};
 
 const MAX_TENSOR_SPLITS: usize = 4_096;
 
@@ -181,6 +181,11 @@ pub(crate) fn index(tensor: &TensorVal, indices: &[i64]) -> Result<Value, Tensor
     }
     let shape = tensor.shape[indices.len()..].to_vec();
     let elements = checked_numel(&shape).map_err(TensorTransformError::Resource)?;
+    if elements > MAX_TENSOR_INDEX_COPY_ELEMENTS {
+        return Err(TensorTransformError::Resource(format!(
+            "tensor index copies {elements} elements, exceeding the {MAX_TENSOR_INDEX_COPY_ELEMENTS}-element limit"
+        )));
+    }
     if shape.is_empty() {
         return scalar_at(&tensor.data, start);
     }

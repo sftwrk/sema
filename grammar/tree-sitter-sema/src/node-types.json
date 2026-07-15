@@ -529,6 +529,14 @@
           {
             "type": "//",
             "named": false
+          },
+          {
+            "type": "÷",
+            "named": false
+          },
+          {
+            "type": "＋",
+            "named": false
           }
         ]
       }
@@ -7844,6 +7852,10 @@
           {
             "type": "-",
             "named": false
+          },
+          {
+            "type": "＋",
+            "named": false
           }
         ]
       }
@@ -9403,6 +9415,10 @@
     "named": false
   },
   {
+    "type": "÷",
+    "named": false
+  },
+  {
     "type": "Δ",
     "named": false
   },
@@ -9464,6 +9480,10 @@
   },
   {
     "type": "√",
+    "named": false
+  },
+  {
+    "type": "∛",
     "named": false
   },
   {
@@ -9548,6 +9568,10 @@
   },
   {
     "type": "⟩",
+    "named": false
+  },
+  {
+    "type": "＋",
     "named": false
   }
 ]

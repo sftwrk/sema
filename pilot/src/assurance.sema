@@ -1,7 +1,8 @@
 """Behavioral assurance gates for the adaptive-differential-dynamics pilot."""
 
-from pilot.domain import PilotReport
+from pilot.domain import ControlAction, PilotReport
 from pilot.main import run_pilot
+from pilot.live import advance_state, analyze, complete, default_config, initial_state
 from std.adaptive_dynamics import TransitionKind
 
 assure silver
@@ -84,3 +85,26 @@ test "consequential transitions are ordered typed and evidence-bearing":
     ensure saw_activation
     ensure saw_abstention
     ensure saw_restoration
+
+
+test "live showcase admits only causal prefixes and post-activation evidence":
+    mut state = initial_state(default_config())
+    for expected_step in range(41):
+        analysis = analyze(state)
+        ensure state.truth.step == expected_step
+        ensure len(state.observations) == expected_step + 1
+        if expected_step < 26:
+            ensure analysis.candidates.parameter == None
+            ensure analysis.candidates.structural == None
+        elif expected_step == 26:
+            ensure analysis.candidates.structural_active
+            ensure analysis.phase == "adapting"
+            ensure analysis.decision.action == ControlAction.abstain
+            ensure analysis.recovery_step == 0
+        elif expected_step == 27:
+            ensure analysis.phase == "recovered"
+            ensure analysis.decision.action == ControlAction.execute
+            ensure analysis.recovery_step == 27
+        if expected_step < 40:
+            state = advance_state(state)
+    ensure complete(state)

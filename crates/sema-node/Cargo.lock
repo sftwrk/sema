@@ -706,6 +706,9 @@ dependencies = [
 [[package]]
 name = "sema-core"
 version = "0.1.0"
+dependencies = [
+ "unicode-ident",
+]
 
 [[package]]
 name = "sema-math"

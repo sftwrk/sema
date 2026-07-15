@@ -98,5 +98,3 @@ def dense_renumber(used_ids: list[int]) -> dict !{}
 **Returns** `dict`
 
 **Effects** `!{}`
-
-

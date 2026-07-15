@@ -31,8 +31,9 @@ use crate::debug_snapshot::{
 #[cfg(test)]
 use crate::journal::journal_chain_hash;
 use crate::journal::{
-    journal_chain_hash_reuse, journal_chain_seed, JOURNAL_CHAIN_DOMAIN, JOURNAL_INTEGRITY_SCHEMA,
-    MAX_EVENT_LINE_BYTES, MAX_RUN_COMPLETION_BYTES, RUN_COMPLETION_PATH, RUN_COMPLETION_SCHEMA,
+    journal_chain_hash_reuse, journal_chain_seed, DEFAULT_RETENTION_DAYS, JOURNAL_CHAIN_DOMAIN,
+    JOURNAL_INTEGRITY_SCHEMA, MAX_EVENT_LINE_BYTES, MAX_RUN_COMPLETION_BYTES, RUN_COMPLETION_PATH,
+    RUN_COMPLETION_SCHEMA,
 };
 use crate::json;
 use crate::observation::{
@@ -386,6 +387,7 @@ struct RunCompletion {
     finished_at: Option<String>,
     journal_level: String,
     replayable: bool,
+    retention_days: u32,
     journal_bytes: u64,
     journal_sha256: String,
     journal_events: u64,
@@ -394,8 +396,62 @@ struct RunCompletion {
     completion_sha256: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct JournalAnchorMaterial {
+    pub(crate) run_id: String,
+    pub(crate) project: String,
+    pub(crate) started_at: String,
+    pub(crate) status: String,
+    pub(crate) outcome: Option<String>,
+    pub(crate) finished_at: Option<String>,
+    pub(crate) journal_level: String,
+    pub(crate) retention_days: u32,
+    pub(crate) manifest_bytes: u64,
+    pub(crate) manifest_sha256: String,
+    pub(crate) journal_bytes: u64,
+    pub(crate) journal_sha256: String,
+    pub(crate) journal_events: u64,
+    pub(crate) journal_final_hash: String,
+    pub(crate) completion_bytes: u64,
+    pub(crate) completion_sha256: String,
+}
+
+pub(crate) fn validated_journal_anchor_material(
+    run_dir: &Path,
+) -> Result<JournalAnchorMaterial, String> {
+    let run = DebugRun::open(run_dir)?;
+    let Some((completion, _summary)) = run.load_completion_with_scan(|_, _| Ok(()))? else {
+        return Err("journal.incomplete: run has no verified terminal completion seal".to_string());
+    };
+    run.verify_completion_artifact(&completion)?;
+    let manifest = json::parse(
+        std::str::from_utf8(&run.manifest)
+            .map_err(|_| "run manifest is not valid UTF-8".to_string())?,
+    )
+    .map_err(|error| format!("invalid run manifest JSON: {error}"))?;
+    Ok(JournalAnchorMaterial {
+        run_id: run.run_id.clone(),
+        project: bounded_string(&manifest, "project", 512)?,
+        started_at: bounded_string(&manifest, "started_at", 512)?,
+        status: completion.status,
+        outcome: completion.outcome,
+        finished_at: completion.finished_at,
+        journal_level: completion.journal_level,
+        retention_days: completion.retention_days,
+        manifest_bytes: run.manifest.len() as u64,
+        manifest_sha256: hex_sha256(&Sha256::digest(&run.manifest)),
+        journal_bytes: completion.journal_bytes,
+        journal_sha256: completion.journal_sha256,
+        journal_events: completion.journal_events,
+        journal_final_hash: completion.journal_final_hash,
+        completion_bytes: completion.completion_bytes,
+        completion_sha256: completion.completion_sha256,
+    })
+}
+
 pub(crate) struct JournalSummary {
     pub(crate) events: u64,
+    pub(crate) retention_days: u32,
     pub(crate) bytes: u64,
     pub(crate) sha256: String,
     pub(crate) final_hash: [u8; 32],
@@ -981,12 +1037,13 @@ impl DebugRun {
         let expected_events = unsigned_field(&journal_pin, "events")?;
         let expected_hash = digest_field(&journal_pin, "final_hash")?;
         let replayable = matches!(journal_level.as_str(), "standard" | "audit");
-        let completion = RunCompletion {
+        let mut completion = RunCompletion {
             status: status.clone(),
             outcome: outcome.clone(),
             finished_at: finished_at.clone(),
             journal_level: journal_level.clone(),
             replayable,
+            retention_days: DEFAULT_RETENTION_DAYS,
             journal_bytes: expected_bytes,
             journal_sha256: expected_sha.clone(),
             journal_events: expected_events,
@@ -997,6 +1054,7 @@ impl DebugRun {
         let summary = self
             .scan_events_with_completion(visit, Some(&completion))
             .map_err(|error| error.to_string())?;
+        completion.retention_days = summary.retention_days;
         if replayable {
             let outcome = outcome
                 .as_deref()
@@ -1172,6 +1230,7 @@ impl DebugRun {
         let mut sealed_checkpoints = vec![JournalCursor::default()];
         let mut first_kind = None;
         let mut first_level = None;
+        let mut retention_days = DEFAULT_RETENTION_DAYS;
         let mut last_event = None;
         let mut line_bytes = Vec::with_capacity(512);
         let mut chain_scratch = Vec::with_capacity(512);
@@ -1214,7 +1273,20 @@ impl DebugRun {
                 });
             }
             if first_kind.is_none() {
-                first_kind = Some(event_string(&event.fields, "kind")?);
+                let kind = event_string(&event.fields, "kind")?;
+                if kind == "run.start" {
+                    retention_days = match optional_event_u64(&event.fields, "retention_days")? {
+                        Some(days @ 1..=36_500) => days as u32,
+                        Some(_) => {
+                            return Err(JournalReadError::new(
+                                "journal.invalid_event",
+                                "run retention must be between 1 and 36500 days",
+                            ))
+                        }
+                        None => DEFAULT_RETENTION_DAYS,
+                    };
+                }
+                first_kind = Some(kind);
                 first_level = optional_event_string(&event.fields, "level")?;
             }
             self.validate_event_node_link(&event.fields)?;
@@ -1237,6 +1309,7 @@ impl DebugRun {
             };
         let summary = JournalSummary {
             events: seq,
+            retention_days,
             bytes,
             sha256: hex_sha256(digest.clone().finalize().as_slice()),
             final_hash: chain,

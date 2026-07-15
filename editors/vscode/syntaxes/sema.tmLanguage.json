@@ -801,7 +801,7 @@
         {
           "comment": "equation math operators (§5.28)",
           "name": "keyword.operator.math.sema",
-          "match": ":=|\\.\\.|[¬²×ΔΠΣ⇒⇔∀∂∃∇∈∉∘√∞∧∨∩∪∖△∫∮≠≤≥⊂⊆⊇⊕⊗⊙⋂⋃⟨⟩‖→]"
+          "match": ":=|\\.\\.|[¬²×＋÷ΔΠΣ⇒⇔∀∂∃∇∈∉∘√∛∞∧∨∩∪∖△∫∮≠≤≥⊂⊆⊇⊕⊗⊙⋂⋃⟨⟩‖→]"
         },
         {
           "name": "keyword.operator.pipeline.sema",

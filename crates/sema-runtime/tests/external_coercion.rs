@@ -106,14 +106,14 @@ fn session_accepts_v2_typed_maps_and_rejects_enum_forgery_or_collisions() {
         Value::Int(1),
     )]);
     let error = call("enum_dict_value", &invalid_variant).unwrap_err();
-    assert!(error.contains("valid nullary Color variant"), "{error}");
+    assert!(error.contains("expected a valid Color variant"), "{error}");
 
     let invalid_payload = typed_map(vec![(
         Value::enum_val("Color", "red", vec![Value::Int(1)]),
         Value::Int(1),
     )]);
     let error = call("enum_dict_value", &invalid_payload).unwrap_err();
-    assert!(error.contains("valid nullary Color variant"), "{error}");
+    assert!(error.contains("expected a valid Color variant"), "{error}");
 
     let collision = typed_map(vec![
         (Value::str("red"), Value::Int(1)),

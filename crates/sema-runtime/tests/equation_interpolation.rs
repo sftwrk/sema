@@ -57,6 +57,23 @@ fn float_arguments_select_the_strict_finite_real_lane_in_both_engines() {
 }
 
 #[test]
+fn piecewise_spline_resample_and_rbf_surfaces_cross_both_engines() {
+    let expression = "(linear_interpolate([0.0, 1.0], [1.0, 3.0], 0.5) == 2.0, nearest_interpolate([0.0, 1.0], [1.0, 3.0], 0.5) == 1.0, spline([0.0, 1.0], [1.0, 3.0], 0.5) == 2.0, cubic_spline([0.0, 1.0], [1.0, 3.0], 0.5) == 2.0, abs(bspline([0.0, 1.0, 2.0], 1, 0.5) - 1.0) < 1e-15, mean(resample([0.0, 2.0], 5)) == 1.0, rbf_interpolate([[0.0], [1.0]], [0.0, 1.0], [0.5], 1.0) > 0.0, rbf_interpolate([[0.0], [1.0]], [0.0, 1.0], [0.5], 1.0) < 1.0)";
+    for vm in [false, true] {
+        assert_eq!(
+            run(expression, vm).unwrap(),
+            "(true, true, true, true, true, true, true, true)",
+            "vm={vm}"
+        );
+        assert_eq!(
+            run("resample([0.0, 2.0], 5)", vm).unwrap(),
+            "Tensor[5]([0, 0.5, 1, 1.5, 2])",
+            "vm={vm}"
+        );
+    }
+}
+
+#[test]
 fn interpolation_failures_are_typed_and_preflighted() {
     for vm in [false, true] {
         for (expression, kind) in [

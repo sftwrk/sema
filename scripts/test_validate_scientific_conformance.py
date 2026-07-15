@@ -260,12 +260,12 @@ class ScientificConformanceValidatorTest(unittest.TestCase):
     def test_repository_matrix_expands_every_spelling_conservatively(self) -> None:
         errors, rows = load_and_validate(INVENTORY_PATH, SEMA_ROOT)
         self.assertEqual(errors, [])
-        self.assertEqual(len(REQUIRED_CATALOG), 30)
-        self.assertEqual(sum(map(len, REQUIRED_CATALOG.values())), 464)
-        self.assertEqual(len(rows), 651)
+        self.assertEqual(len(REQUIRED_CATALOG), 33)
+        self.assertEqual(sum(map(len, REQUIRED_CATALOG.values())), 483)
+        self.assertEqual(len(rows), 718)
         self.assertEqual({domain for row in rows for domain in row["domains"]}, set(DOMAINS))
         self.assertEqual({row["status"] for row in rows}, {"partial", "planned"})
-        self.assertEqual(Counter(row["status"] for row in rows), {"partial": 234, "planned": 417})
+        self.assertEqual(Counter(row["status"] for row in rows), {"partial": 381, "planned": 337})
         self.assertFalse(any(row["shipping"] for row in rows))
         for row in rows:
             self.assertEqual(set(row["evidence_class"]), set(row["domains"]))
@@ -374,7 +374,19 @@ class ScientificConformanceValidatorTest(unittest.TestCase):
             {"normal_ppf": "partial", "normal_logppf": "partial", "dist.ppf": "planned"},
         )
         self.assertEqual(normal_rows["sample"], {"dist.sample": "planned"})
-        normal_flat_rows = [row for row in rows if row["spelling"].startswith("normal_")]
+        normal_flat_rows = [
+            row
+            for row in rows
+            if row["operation_id"]
+            in {
+                "distributions.pdf",
+                "distributions.log_prob",
+                "distributions.cdf",
+                "distributions.survival",
+                "distributions.ppf",
+            }
+            and row["spelling"].startswith("normal_")
+        ]
         self.assertEqual(len(normal_flat_rows), 8)
         for row in normal_flat_rows:
             self.assertEqual(row["domains"], ["real"])
@@ -389,7 +401,6 @@ class ScientificConformanceValidatorTest(unittest.TestCase):
             "arithmetic.interval_construct",
             "arithmetic.interval_hull",
             "constants.imaginary_unit",
-            "qp.quadratic_program",
         }
         for row in rows:
             if row["operation_id"] in planned_operations:

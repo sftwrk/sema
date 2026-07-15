@@ -1,12 +1,12 @@
 //! Real implementations of the effect namespaces (§3.6) — `path`, `fs`, `env`,
 //! `memory`, `proc`, `net`, `code`, `ui`. These replace the tier-0 stubs that
 //! journaled an effect and returned a default; each now performs the actual
-//! operation with the Rust standard library (zero external deps). The effect is
-//! still journaled for observability, and policy gating happens at the function
-//! entry (`check_effects`) plus, for `net`, per-endpoint (`check_endpoint`).
+//! operation with the Rust standard library. Effects remain journaled for
+//! observability; function rows are checked at entry, and network, filesystem,
+//! database, and foreign resources receive a second scope-aware gate.
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 
@@ -16,7 +16,7 @@ use crate::dict::DictVal;
 use crate::errors::ExecResult;
 use crate::interp::{Ctx, Interp};
 use crate::pybridge::process_limits::{
-    run_bounded, ChildError, ChildErrorKind, DEFAULT_COMMAND_LIMITS,
+    run_bounded, run_bounded_sandboxed, ChildError, ChildErrorKind, DEFAULT_COMMAND_LIMITS,
 };
 use crate::value::Value;
 
@@ -31,13 +31,102 @@ fn dict(pairs: Vec<(&str, Value)>) -> Value {
     }
     Value::dict(m)
 }
+const MAX_BYTE_VALUE_BYTES: usize = 1024 * 1024;
+const MAX_CSV_ROWS: usize = 100_000;
+const MAX_CSV_COLUMNS: usize = 1024;
+
+fn bytes_value(bytes: Vec<u8>) -> Result<Value, String> {
+    if bytes.len() > MAX_BYTE_VALUE_BYTES {
+        return Err(format!("byte value exceeds {MAX_BYTE_VALUE_BYTES} bytes"));
+    }
+    Ok(Value::list(
+        bytes
+            .into_iter()
+            .map(|byte| Value::Int(i64::from(byte)))
+            .collect(),
+    ))
+}
+
+fn value_bytes(value: &Value) -> Result<Vec<u8>, String> {
+    match value {
+        Value::Str(text) => Ok(text.as_bytes().to_vec()),
+        Value::List(items) => {
+            let items = items.borrow();
+            if items.len() > MAX_BYTE_VALUE_BYTES {
+                return Err(format!("byte value exceeds {MAX_BYTE_VALUE_BYTES} bytes"));
+            }
+            items
+                .iter()
+                .map(|item| match item {
+                    Value::Int(byte) => u8::try_from(*byte)
+                        .map_err(|_| "byte list entries must be integers in 0..255".to_string()),
+                    _ => Err("byte value must be str or list[int]".to_string()),
+                })
+                .collect()
+        }
+        _ => Err("byte value must be str or list[int]".into()),
+    }
+}
+
+fn csv_rows(text: &str) -> Result<Value, String> {
+    let mut rows = text
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| line.split(',').map(str::trim).collect::<Vec<_>>());
+    let Some(header) = rows.next() else {
+        return Ok(Value::list(Vec::new()));
+    };
+    if header.is_empty()
+        || header.len() > MAX_CSV_COLUMNS
+        || header.iter().any(|name| name.is_empty())
+    {
+        return Err(format!(
+            "CSV header must contain 1..{MAX_CSV_COLUMNS} non-empty columns"
+        ));
+    }
+    let mut output = Vec::new();
+    for cells in rows {
+        if output.len() == MAX_CSV_ROWS {
+            return Err(format!("CSV input exceeds {MAX_CSV_ROWS} rows"));
+        }
+        if cells.len() > MAX_CSV_COLUMNS {
+            return Err(format!("CSV row exceeds {MAX_CSV_COLUMNS} columns"));
+        }
+        let mut row = BTreeMap::new();
+        for (index, name) in header.iter().enumerate() {
+            let value = cells.get(index).copied().unwrap_or("");
+            let value = value
+                .parse::<i64>()
+                .map(Value::Int)
+                .or_else(|_| value.parse::<f64>().map(Value::Float))
+                .unwrap_or_else(|_| Value::str(value.to_string()));
+            row.insert((*name).to_string(), value);
+        }
+        output.push(Value::dict(row));
+    }
+    Ok(Value::list(output))
+}
+fn io_error_value(operation: &str, error: impl std::fmt::Display) -> Value {
+    Value::err(Value::error("IoError", format!("{operation}: {error}")))
+}
+
+fn io_unit_value(operation: &str, result: std::io::Result<()>) -> Value {
+    match result {
+        Ok(()) => Value::ok(Value::None),
+        Err(error) => io_error_value(operation, error),
+    }
+}
 
 fn subprocess_error_class(error: &ChildError, proc_namespace: bool) -> &'static str {
     match (proc_namespace, error.kind) {
         (true, ChildErrorKind::Timeout) => "ProcTimeout",
         (false, ChildErrorKind::Timeout) => "CodeTimeout",
-        (true, ChildErrorKind::MemoryTooLarge) => "ProcMemoryLimit",
-        (false, ChildErrorKind::MemoryTooLarge) => "CodeMemoryLimit",
+        (true, ChildErrorKind::MemoryTooLarge | ChildErrorKind::ScratchTooLarge) => {
+            "ProcMemoryLimit"
+        }
+        (false, ChildErrorKind::MemoryTooLarge | ChildErrorKind::ScratchTooLarge) => {
+            "CodeMemoryLimit"
+        }
         (true, ChildErrorKind::OutputTooLarge(_)) => "ProcOutputTooLarge",
         (false, ChildErrorKind::OutputTooLarge(_)) => "CodeOutputTooLarge",
         (true, _) => "ProcError",
@@ -118,6 +207,376 @@ fn query_rows(
     Ok(Value::list(out))
 }
 
+#[derive(Clone, Copy)]
+enum SqlToken<'a> {
+    Word(&'a str),
+    LeftParen,
+    RightParen,
+    Comma,
+    Semicolon,
+    Other,
+}
+
+const SQL_RESOURCE_KEYWORDS: &[&str] = &[
+    "ALTER",
+    "AS",
+    "CREATE",
+    "DELETE",
+    "DROP",
+    "EXISTS",
+    "FROM",
+    "IF",
+    "IGNORE",
+    "INDEX",
+    "INSERT",
+    "INTO",
+    "JOIN",
+    "LATERAL",
+    "LOW_PRIORITY",
+    "NOT",
+    "ON",
+    "ONLY",
+    "OR",
+    "SELECT",
+    "SET",
+    "TABLE",
+    "UPDATE",
+    "USING",
+    "VALUES",
+    "VIEW",
+    "WHERE",
+    "WITH",
+];
+
+#[derive(Debug, Default, PartialEq, Eq)]
+struct SqlScopes {
+    reads: Vec<String>,
+    writes: Vec<String>,
+}
+
+impl SqlScopes {
+    fn push_read(&mut self, scope: String) {
+        if !self.reads.contains(&scope) {
+            self.reads.push(scope);
+        }
+    }
+
+    fn push_write(&mut self, scope: String) {
+        if !self.writes.contains(&scope) {
+            self.writes.push(scope);
+        }
+    }
+}
+fn authorize_sqlite_resource(
+    context: rusqlite::hooks::AuthContext<'_>,
+    reads: &BTreeSet<String>,
+    writes: &BTreeSet<String>,
+) -> rusqlite::hooks::Authorization {
+    use rusqlite::hooks::{AuthAction, Authorization};
+
+    fn contains(resources: &BTreeSet<String>, database: Option<&str>, table: &str) -> bool {
+        resources.contains("*")
+            || resources.contains(table)
+            || database.is_some_and(|database| resources.contains(&format!("{database}.{table}")))
+    }
+
+    let schema = |table: &str| table.starts_with("sqlite_");
+    let readable = |table: &str| {
+        contains(reads, context.database_name, table)
+            || contains(writes, context.database_name, table)
+    };
+    let writable = |table: &str| schema(table) || contains(writes, context.database_name, table);
+    let allowed = match context.action {
+        AuthAction::Read { table_name, .. } => {
+            readable(table_name) || (schema(table_name) && !writes.is_empty())
+        }
+        AuthAction::Insert { table_name }
+        | AuthAction::Delete { table_name }
+        | AuthAction::Update { table_name, .. }
+        | AuthAction::CreateTable { table_name }
+        | AuthAction::CreateTempTable { table_name }
+        | AuthAction::DropTable { table_name }
+        | AuthAction::DropTempTable { table_name } => writable(table_name),
+        AuthAction::CreateIndex { table_name, .. }
+        | AuthAction::CreateTempIndex { table_name, .. }
+        | AuthAction::DropIndex { table_name, .. }
+        | AuthAction::DropTempIndex { table_name, .. }
+        | AuthAction::CreateTrigger { table_name, .. }
+        | AuthAction::CreateTempTrigger { table_name, .. }
+        | AuthAction::DropTrigger { table_name, .. }
+        | AuthAction::DropTempTrigger { table_name, .. } => writable(table_name),
+        AuthAction::CreateView { view_name }
+        | AuthAction::CreateTempView { view_name }
+        | AuthAction::DropView { view_name }
+        | AuthAction::DropTempView { view_name } => writable(view_name),
+        AuthAction::AlterTable {
+            database_name,
+            table_name,
+        } => contains(writes, Some(database_name), table_name),
+        AuthAction::Analyze { table_name } => readable(table_name),
+        AuthAction::Select
+        | AuthAction::Transaction { .. }
+        | AuthAction::Savepoint { .. }
+        | AuthAction::Function { .. }
+        | AuthAction::Recursive => true,
+        AuthAction::Attach { .. }
+        | AuthAction::Detach { .. }
+        | AuthAction::Pragma { .. }
+        | AuthAction::Reindex { .. }
+        | AuthAction::CreateVtable { .. }
+        | AuthAction::DropVtable { .. }
+        | AuthAction::Unknown { .. } => false,
+        _ => false,
+    };
+    if allowed {
+        Authorization::Allow
+    } else {
+        Authorization::Deny
+    }
+}
+
+/// A deliberately small SQL lexer for policy resources. Comments, quoted
+/// identifiers, non-ASCII syntax, and malformed strings return `None`; scoped
+/// authority then fails closed instead of guessing what a provider or SQLite
+/// will access.
+fn sql_tokens(sql: &str) -> Option<Vec<SqlToken<'_>>> {
+    let bytes = sql.as_bytes();
+    let mut tokens = Vec::new();
+    let mut index = 0;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if byte.is_ascii_whitespace() {
+            index += 1;
+            continue;
+        }
+        if byte == b'\'' {
+            index += 1;
+            loop {
+                let quoted = *bytes.get(index)?;
+                index += 1;
+                if quoted == b'\'' {
+                    if bytes.get(index) == Some(&b'\'') {
+                        index += 1;
+                    } else {
+                        break;
+                    }
+                }
+            }
+            tokens.push(SqlToken::Other);
+            continue;
+        }
+        if matches!(byte, b'"' | b'`' | b'[')
+            || byte == b'-' && bytes.get(index + 1) == Some(&b'-')
+            || byte == b'/' && bytes.get(index + 1) == Some(&b'*')
+            || !byte.is_ascii()
+        {
+            return None;
+        }
+        if byte.is_ascii_alphabetic() || byte == b'_' {
+            let start = index;
+            index += 1;
+            while bytes.get(index).is_some_and(|next| {
+                next.is_ascii_alphanumeric() || matches!(*next, b'_' | b'$' | b'.')
+            }) {
+                index += 1;
+            }
+            tokens.push(SqlToken::Word(&sql[start..index]));
+            continue;
+        }
+        tokens.push(match byte {
+            b'(' => SqlToken::LeftParen,
+            b')' => SqlToken::RightParen,
+            b',' => SqlToken::Comma,
+            b';' => SqlToken::Semicolon,
+            // A separated dot could change `main . table` into a resource that
+            // differs from the first token. Reject the whole derivation.
+            b'.' => return None,
+            _ => SqlToken::Other,
+        });
+        index += 1;
+    }
+    Some(tokens)
+}
+
+fn sql_identifier(token: SqlToken<'_>) -> Option<String> {
+    let SqlToken::Word(identifier) = token else {
+        return None;
+    };
+    if identifier.split('.').any(|segment| {
+        let mut bytes = segment.bytes();
+        !bytes
+            .next()
+            .is_some_and(|byte| byte.is_ascii_alphabetic() || byte == b'_')
+            || bytes.any(|byte| !byte.is_ascii_alphanumeric() && !matches!(byte, b'_' | b'$'))
+            || SQL_RESOURCE_KEYWORDS
+                .iter()
+                .any(|keyword| segment.eq_ignore_ascii_case(keyword))
+    }) {
+        return None;
+    }
+    Some(identifier.to_string())
+}
+
+fn sql_scope_after(
+    tokens: &[SqlToken<'_>],
+    keyword_index: usize,
+    conditional_table: bool,
+) -> Option<String> {
+    let mut index = keyword_index + 1;
+    if conditional_table {
+        for keyword in ["IF", "NOT", "EXISTS"] {
+            if tokens.get(index).is_some_and(
+                |token| matches!(token, SqlToken::Word(word) if word.eq_ignore_ascii_case(keyword)),
+            ) {
+                index += 1;
+            }
+        }
+    }
+    sql_identifier(*tokens.get(index)?)
+}
+
+/// Derive every exact table resource touched by the conservative SQL slice.
+/// Ambiguous syntax returns `None`; callers feed a non-matchable sentinel to the
+/// scoped checker, so unscoped code keeps SQLite breadth while scoped code must
+/// use a statement whose complete resource set can be established.
+fn db_sql_scopes(sql: &str) -> Option<SqlScopes> {
+    let mut tokens = sql_tokens(sql)?;
+    if matches!(tokens.last(), Some(SqlToken::Semicolon)) {
+        tokens.pop();
+    }
+    if tokens
+        .iter()
+        .any(|token| matches!(token, SqlToken::Semicolon))
+    {
+        return None;
+    }
+    let SqlToken::Word(first) = *tokens.first()? else {
+        return None;
+    };
+    let statement = first.to_ascii_uppercase();
+    let mut scopes = SqlScopes::default();
+    let mut write_from_index = None;
+    match statement.as_str() {
+        "SELECT" => {}
+        "DELETE" => {
+            let SqlToken::Word(from) = *tokens.get(1)? else {
+                return None;
+            };
+            if !from.eq_ignore_ascii_case("FROM") {
+                return None;
+            }
+            scopes.push_write(sql_scope_after(&tokens, 1, false)?);
+            write_from_index = Some(1);
+        }
+        "INSERT" | "REPLACE" => {
+            let into = tokens.iter().position(
+                |token| matches!(token, SqlToken::Word(word) if word.eq_ignore_ascii_case("INTO")),
+            )?;
+            scopes.push_write(sql_scope_after(&tokens, into, false)?);
+        }
+        "UPDATE" => {
+            scopes.push_write(sql_scope_after(&tokens, 0, false)?);
+            let set = tokens.iter().position(
+                |token| matches!(token, SqlToken::Word(word) if word.eq_ignore_ascii_case("SET")),
+            )?;
+            if tokens[1..set].iter().any(|token| {
+                matches!(token, SqlToken::Comma)
+                    || matches!(token, SqlToken::Word(word) if word.eq_ignore_ascii_case("JOIN"))
+            }) {
+                return None;
+            }
+        }
+        "CREATE" | "DROP" => {
+            let table = tokens.iter().position(
+                |token| matches!(token, SqlToken::Word(word) if word.eq_ignore_ascii_case("TABLE")),
+            )?;
+            scopes.push_write(sql_scope_after(&tokens, table, true)?);
+        }
+        _ => return None,
+    }
+    let mut depth = 0;
+    let mut source_depths = Vec::new();
+    for (index, token) in tokens.iter().enumerate() {
+        match token {
+            SqlToken::LeftParen => depth += 1,
+            SqlToken::RightParen => {
+                if depth == 0 {
+                    return None;
+                }
+                source_depths.retain(|source_depth| *source_depth != depth);
+                depth -= 1;
+            }
+            SqlToken::Comma if source_depths.contains(&depth) => return None,
+            SqlToken::Word(word)
+                if [
+                    "WHERE",
+                    "GROUP",
+                    "ORDER",
+                    "HAVING",
+                    "LIMIT",
+                    "UNION",
+                    "EXCEPT",
+                    "INTERSECT",
+                    "RETURNING",
+                    "WINDOW",
+                    "SET",
+                    "VALUES",
+                ]
+                .iter()
+                .any(|clause| word.eq_ignore_ascii_case(clause)) =>
+            {
+                source_depths.retain(|source_depth| *source_depth != depth);
+            }
+            SqlToken::Word(word)
+                if word.eq_ignore_ascii_case("FROM")
+                    || word.eq_ignore_ascii_case("JOIN")
+                    || statement == "DELETE"
+                        && word.eq_ignore_ascii_case("USING")
+                        && matches!(tokens.get(index + 1), Some(SqlToken::Word(_))) =>
+            {
+                let scope = sql_scope_after(&tokens, index, false)?;
+                if matches!(tokens.get(index + 2), Some(SqlToken::LeftParen)) {
+                    return None;
+                }
+                if write_from_index != Some(index) {
+                    scopes.push_read(scope);
+                }
+                if (word.eq_ignore_ascii_case("FROM") || word.eq_ignore_ascii_case("USING"))
+                    && !source_depths.contains(&depth)
+                {
+                    source_depths.push(depth);
+                }
+            }
+            _ => {}
+        }
+    }
+    if depth == 0 && (!scopes.reads.is_empty() || !scopes.writes.is_empty()) {
+        Some(scopes)
+    } else {
+        None
+    }
+}
+
+fn unresolved_sql_effects(sql: &str) -> (bool, bool) {
+    let trimmed = sql.trim_start();
+    let keyword_len = trimmed.bytes().take_while(u8::is_ascii_alphabetic).count();
+    let keyword = &trimmed[..keyword_len];
+    if keyword.eq_ignore_ascii_case("SELECT") {
+        return (true, false);
+    }
+    if keyword.eq_ignore_ascii_case("DROP") || keyword.eq_ignore_ascii_case("ALTER") {
+        return (false, true);
+    }
+    if keyword.eq_ignore_ascii_case("CREATE") {
+        let creates_table = trimmed
+            .split_ascii_whitespace()
+            .take(4)
+            .any(|word| word.eq_ignore_ascii_case("TABLE"));
+        return (creates_table, true);
+    }
+    (true, true)
+}
+
 /// Lexically normalize a path (resolve `.` and `..` without touching the disk).
 fn normalize(p: &Path) -> PathBuf {
     let mut out = PathBuf::new();
@@ -178,6 +637,22 @@ fn jail_path(root: &Path, rel: &str) -> Result<PathBuf, String> {
     Ok(resolved)
 }
 
+fn project_relative_scope(root: &Path, path: &Path) -> Result<String, String> {
+    let root = std::fs::canonicalize(root)
+        .map_err(|error| format!("cannot resolve project root {}: {error}", root.display()))?;
+    let relative = path.strip_prefix(&root).map_err(|_| {
+        format!(
+            "resolved path is outside the project root: {}",
+            path.display()
+        )
+    })?;
+    let scope = relative
+        .to_str()
+        .ok_or_else(|| "resolved project path is not valid UTF-8".to_string())?
+        .replace('\\', "/");
+    Ok(if scope.is_empty() { ".".into() } else { scope })
+}
+
 /// Last path segment of a command / executable path (both separators).
 fn cmd_basename(s: &str) -> String {
     s.rsplit(['/', '\\']).next().unwrap_or(s).to_string()
@@ -229,33 +704,76 @@ impl Interp {
         jail_path(&self.root, rel)
     }
 
+    pub(crate) fn check_project_path_scope(
+        &mut self,
+        ctx: &Ctx,
+        span: Span,
+        effect: &str,
+        path: &Path,
+    ) -> ExecResult<()> {
+        let scope = match project_relative_scope(&self.root, path) {
+            Ok(scope) => scope,
+            Err(error) => return self.err_at(ctx, span, "Denied", &error),
+        };
+        self.check_effect_op_scoped_resource(ctx, span, effect, &scope, &scope)
+    }
+
     pub(crate) fn protected_write_reason(&self, path: &Path) -> Option<String> {
         protected_write_reason(&self.root, path)
     }
 
-    /// Deny a subprocess whose program (or `sh -c` first token) is on the active
-    /// posture's command denylist. Empty denylist (ungoverned) => always None.
+    /// Enforce the active posture's command denylist across the direct program,
+    /// launcher arguments, and simple shell command words. Shell syntax that can
+    /// transform or synthesize a command fails closed when a denylist is active.
     pub(crate) fn denied_command_reason(&self, program: &str, argv: &[String]) -> Option<String> {
         if self.root_denied_commands.is_empty() {
             return None;
         }
-        let mut candidates = vec![cmd_basename(program)];
-        if matches!(
-            cmd_basename(program).as_str(),
-            "sh" | "bash" | "zsh" | "dash"
-        ) {
-            if let Some(pos) = argv.iter().position(|a| a == "-c") {
-                if let Some(cmd) = argv.get(pos + 1) {
-                    if let Some(tok) = cmd.split_whitespace().next() {
-                        candidates.push(cmd_basename(tok));
-                    }
-                }
+        let program_name = cmd_basename(program);
+        let shell = matches!(program_name.as_str(), "sh" | "bash" | "zsh" | "dash");
+        let mut candidates = vec![program_name];
+        for (index, argument) in argv.iter().enumerate() {
+            let shell_command =
+                shell && index > 0 && argv.get(index - 1).is_some_and(|arg| arg == "-c");
+            if shell_command
+                && argument.bytes().any(|byte| {
+                    matches!(
+                        byte,
+                        b'\''
+                            | b'"'
+                            | b'\\'
+                            | b'$'
+                            | b'`'
+                            | b'('
+                            | b')'
+                            | b'{'
+                            | b'}'
+                            | b';'
+                            | b'|'
+                            | b'&'
+                            | b'<'
+                            | b'>'
+                            | b'!'
+                            | b'\n'
+                            | b'\r'
+                    )
+                })
+            {
+                return Some(
+                    "shell command uses syntax that cannot be reconciled with the active Cortex command denylist"
+                        .to_string(),
+                );
             }
+            candidates.extend(argument.split_whitespace().map(cmd_basename));
         }
-        for c in &candidates {
-            if self.root_denied_commands.iter().any(|d| d == c) {
+        for candidate in candidates {
+            if self
+                .root_denied_commands
+                .iter()
+                .any(|denied| denied == &candidate)
+            {
                 return Some(format!(
-                    "command '{c}' is denied by the active Cortex posture"
+                    "command '{candidate}' is denied by the active Cortex posture"
                 ));
             }
         }
@@ -345,6 +863,7 @@ impl Interp {
                     Ok(path) => path,
                     Err(e) => return self.err_at(ctx, span, "Denied", &e),
                 };
+                self.check_project_path_scope(ctx, span, "fs.read", &full)?;
                 Ok(Value::Bool(full.exists()))
             }
             // Security predicates kept from the original surface.
@@ -380,145 +899,196 @@ impl Interp {
             Ok(path) => path,
             Err(e) => return self.err_at(ctx, span, "Denied", &e),
         };
+        let destination = if matches!(op, "copy" | "move" | "rename") {
+            let rel = s(&args, 1);
+            let path = match self.project_path(&rel) {
+                Ok(path) => path,
+                Err(error) => return self.err_at(ctx, span, "Denied", &error),
+            };
+            Some((rel, path))
+        } else {
+            None
+        };
+        match op {
+            "read" | "read_text" | "read_bytes" | "read_json" | "read_csv" | "list" | "exists"
+            | "is_dir" | "is_file" => {
+                self.check_project_path_scope(ctx, span, "fs.read", &full)?;
+            }
+            "write" | "write_text" | "write_bytes" | "append" | "remove" | "delete" | "mkdir"
+            | "touch" => {
+                self.check_project_path_scope(ctx, span, "fs.write", &full)?;
+            }
+            "copy" => {
+                self.check_project_path_scope(ctx, span, "fs.read", &full)?;
+                self.check_project_path_scope(
+                    ctx,
+                    span,
+                    "fs.write",
+                    &destination.as_ref().unwrap().1,
+                )?;
+            }
+            "move" | "rename" => {
+                self.check_project_path_scope(ctx, span, "fs.write", &full)?;
+                self.check_project_path_scope(
+                    ctx,
+                    span,
+                    "fs.write",
+                    &destination.as_ref().unwrap().1,
+                )?;
+            }
+            _ => {}
+        }
         let protected_paths = match op {
             "write" | "write_text" | "write_bytes" | "append" | "remove" | "delete" | "mkdir"
-            | "touch" => vec![full.clone()],
-            "copy" => match self.project_path(&s(&args, 1)) {
-                Ok(path) => vec![path],
-                Err(error) => return self.err_at(ctx, span, "Denied", &error),
-            },
-            "move" | "rename" => match self.project_path(&s(&args, 1)) {
-                Ok(path) => vec![full.clone(), path],
-                Err(error) => return self.err_at(ctx, span, "Denied", &error),
-            },
+            | "touch" => vec![&full],
+            "copy" => vec![&destination.as_ref().unwrap().1],
+            "move" | "rename" => vec![&full, &destination.as_ref().unwrap().1],
             _ => Vec::new(),
         };
         for path in protected_paths {
-            if let Some(reason) = protected_write_reason(&self.root, &path) {
+            if let Some(reason) = protected_write_reason(&self.root, path) {
                 return self.err_at(ctx, span, "Denied", &reason);
             }
         }
         match op {
-            "read" | "read_text" => match std::fs::read_to_string(&full) {
-                Ok(t) => Ok(Value::str(t)),
-                Err(e) => Ok(Value::err(Value::error(
-                    "IoError",
-                    format!("fs.read {rel}: {e}"),
-                ))),
-            },
+            "read" | "read_text" => {
+                let result =
+                    crate::confined_fs::read(&self.root, Path::new(&rel)).and_then(|bytes| {
+                        String::from_utf8(bytes).map_err(|error| {
+                            std::io::Error::new(std::io::ErrorKind::InvalidData, error)
+                        })
+                    });
+                Ok(match result {
+                    Ok(text) => Value::str(text),
+                    Err(error) => io_error_value(&format!("fs.read {rel}"), error),
+                })
+            }
+            "read_bytes" => {
+                let result = crate::confined_fs::read(&self.root, Path::new(&rel))
+                    .map_err(|error| error.to_string())
+                    .and_then(bytes_value);
+                Ok(match result {
+                    Ok(value) => value,
+                    Err(error) => io_error_value(&format!("fs.read_bytes {rel}"), error),
+                })
+            }
+            "read_json" => {
+                let result = crate::confined_fs::read(&self.root, Path::new(&rel))
+                    .map_err(|error| error.to_string())
+                    .and_then(|bytes| String::from_utf8(bytes).map_err(|error| error.to_string()));
+                Ok(match result {
+                    Ok(text) => match crate::json::parse(&text) {
+                        Ok(value) => value,
+                        Err(error) => Value::err(Value::error(
+                            "JsonError",
+                            format!("fs.read_json {rel}: {error}"),
+                        )),
+                    },
+                    Err(error) => io_error_value(&format!("fs.read_json {rel}"), error),
+                })
+            }
+            "read_csv" => {
+                let result = crate::confined_fs::read(&self.root, Path::new(&rel))
+                    .map_err(|error| error.to_string())
+                    .and_then(|bytes| String::from_utf8(bytes).map_err(|error| error.to_string()))
+                    .and_then(|text| csv_rows(&text));
+                Ok(match result {
+                    Ok(value) => value,
+                    Err(error) => Value::err(Value::error(
+                        "CsvError",
+                        format!("fs.read_csv {rel}: {error}"),
+                    )),
+                })
+            }
             "write" | "write_text" => {
                 let content = s(&args, 1);
-                if let Some(p) = full.parent() {
-                    let _ = std::fs::create_dir_all(p);
-                }
-                match std::fs::write(&full, content) {
-                    Ok(()) => Ok(Value::ok(Value::None)),
-                    Err(e) => Ok(Value::err(Value::error(
-                        "IoError",
-                        format!("fs.write {rel}: {e}"),
-                    ))),
-                }
+                Ok(io_unit_value(
+                    &format!("fs.write {rel}"),
+                    crate::confined_fs::write(&self.root, Path::new(&rel), content.as_bytes()),
+                ))
+            }
+            "write_bytes" => {
+                let Some(value) = args.get(1) else {
+                    return self.err_at(
+                        ctx,
+                        span,
+                        "ShapeError",
+                        "fs.write_bytes requires a path and byte value",
+                    );
+                };
+                let bytes = match value_bytes(value) {
+                    Ok(bytes) => bytes,
+                    Err(error) => return self.err_at(ctx, span, "DTypeError", &error),
+                };
+                Ok(io_unit_value(
+                    &format!("fs.write_bytes {rel}"),
+                    crate::confined_fs::write(&self.root, Path::new(&rel), &bytes),
+                ))
             }
             "append" => {
-                use std::io::Write as _;
-                if let Some(p) = full.parent() {
-                    let _ = std::fs::create_dir_all(p);
-                }
-                let r = std::fs::OpenOptions::new()
-                    .create(true)
-                    .append(true)
-                    .open(&full)
-                    .and_then(|mut f| f.write_all(s(&args, 1).as_bytes()));
-                match r {
-                    Ok(()) => Ok(Value::ok(Value::None)),
-                    Err(e) => Ok(Value::err(Value::error(
-                        "IoError",
-                        format!("fs.append {rel}: {e}"),
-                    ))),
-                }
+                let content = s(&args, 1);
+                Ok(io_unit_value(
+                    &format!("fs.append {rel}"),
+                    crate::confined_fs::append(&self.root, Path::new(&rel), content.as_bytes()),
+                ))
             }
-            "exists" => Ok(Value::Bool(full.exists())),
-            "is_dir" => Ok(Value::Bool(full.is_dir())),
-            "is_file" => Ok(Value::Bool(full.is_file())),
-            "list" => match std::fs::read_dir(&full) {
-                Ok(rd) => Ok(Value::list(
-                    rd.flatten()
-                        .map(|e| Value::str(e.file_name().to_string_lossy().to_string()))
-                        .collect(),
-                )),
-                Err(e) => Ok(Value::err(Value::error(
-                    "IoError",
-                    format!("fs.list {rel}: {e}"),
-                ))),
-            },
-            "remove" | "delete" => {
-                let r = if full.is_dir() {
-                    std::fs::remove_dir_all(&full)
-                } else {
-                    std::fs::remove_file(&full)
-                };
-                match r {
-                    Ok(()) => Ok(Value::ok(Value::None)),
-                    Err(e) => Ok(Value::err(Value::error(
-                        "IoError",
-                        format!("fs.remove {rel}: {e}"),
-                    ))),
-                }
+            "touch" => Ok(io_unit_value(
+                &format!("fs.touch {rel}"),
+                crate::confined_fs::touch(&self.root, Path::new(&rel)),
+            )),
+            "exists" | "is_dir" | "is_file" => {
+                let result = crate::confined_fs::entry_kind(&self.root, Path::new(&rel));
+                Ok(match result {
+                    Ok(kind) => Value::Bool(match op {
+                        "exists" => kind.is_some(),
+                        "is_dir" => kind == Some(crate::confined_fs::EntryKind::Directory),
+                        "is_file" => kind == Some(crate::confined_fs::EntryKind::File),
+                        _ => unreachable!(),
+                    }),
+                    Err(error) => io_error_value(&format!("fs.{op} {rel}"), error),
+                })
             }
-            "mkdir" => match std::fs::create_dir_all(&full) {
-                Ok(()) => Ok(Value::ok(Value::None)),
-                Err(e) => Ok(Value::err(Value::error(
-                    "IoError",
-                    format!("fs.mkdir {rel}: {e}"),
-                ))),
-            },
+            "list" => Ok(
+                match crate::confined_fs::list(&self.root, Path::new(&rel)) {
+                    Ok(names) => Value::list(
+                        names
+                            .into_iter()
+                            .map(|name| Value::str(name.to_string_lossy().into_owned()))
+                            .collect(),
+                    ),
+                    Err(error) => io_error_value(&format!("fs.list {rel}"), error),
+                },
+            ),
+            "remove" | "delete" => Ok(io_unit_value(
+                &format!("fs.remove {rel}"),
+                crate::confined_fs::remove(&self.root, Path::new(&rel)),
+            )),
+            "mkdir" => Ok(io_unit_value(
+                &format!("fs.mkdir {rel}"),
+                crate::confined_fs::create_dir_all(&self.root, Path::new(&rel)),
+            )),
             "copy" => {
-                let dst_rel = s(&args, 1);
-                let dst = match self.project_path(&dst_rel) {
-                    Ok(path) => path,
-                    Err(e) => return self.err_at(ctx, span, "Denied", &e),
-                };
-                if let Some(p) = dst.parent() {
-                    let _ = std::fs::create_dir_all(p);
-                }
-                match std::fs::copy(&full, &dst) {
-                    Ok(_) => Ok(Value::ok(Value::None)),
-                    Err(e) => Ok(Value::err(Value::error(
-                        "IoError",
-                        format!("fs.copy {rel}: {e}"),
-                    ))),
-                }
+                let (destination_rel, _) = destination.as_ref().unwrap();
+                Ok(io_unit_value(
+                    &format!("fs.copy {rel} -> {destination_rel}"),
+                    crate::confined_fs::copy(
+                        &self.root,
+                        Path::new(&rel),
+                        Path::new(destination_rel),
+                    ),
+                ))
             }
             "move" | "rename" => {
-                let dst_rel = s(&args, 1);
-                let dst = match self.project_path(&dst_rel) {
-                    Ok(path) => path,
-                    Err(e) => return self.err_at(ctx, span, "Denied", &e),
-                };
-                if let Some(p) = dst.parent() {
-                    let _ = std::fs::create_dir_all(p);
-                }
-                match std::fs::rename(&full, &dst) {
-                    Ok(()) => Ok(Value::ok(Value::None)),
-                    Err(e) => Ok(Value::err(Value::error(
-                        "IoError",
-                        format!("fs.move {rel}: {e}"),
-                    ))),
-                }
+                let (destination_rel, _) = destination.as_ref().unwrap();
+                Ok(io_unit_value(
+                    &format!("fs.move {rel} -> {destination_rel}"),
+                    crate::confined_fs::rename(
+                        &self.root,
+                        Path::new(&rel),
+                        Path::new(destination_rel),
+                    ),
+                ))
             }
-            "read_json" => match std::fs::read_to_string(&full) {
-                Ok(text) => match crate::json::parse(&text) {
-                    Ok(value) => Ok(value),
-                    Err(error) => Ok(Value::err(Value::error(
-                        "JsonError",
-                        format!("fs.read_json {rel}: {error}"),
-                    ))),
-                },
-                Err(e) => Ok(Value::err(Value::error(
-                    "IoError",
-                    format!("fs.read_json {rel}: {e}"),
-                ))),
-            },
             _ => self.err_at(
                 ctx,
                 span,
@@ -643,7 +1213,7 @@ impl Interp {
                 };
                 (prog, argv)
             }
-            "shell" => ("sh".to_string(), vec!["-c".to_string(), s(&args, 0)]),
+            "shell" => ("/bin/sh".to_string(), vec!["-c".to_string(), s(&args, 0)]),
             _ => {
                 return self.err_at(
                     ctx,
@@ -653,20 +1223,32 @@ impl Interp {
                 )
             }
         };
+        self.check_effect_op_scoped_resource(ctx, span, "proc.run", &program, &program)?;
         if let Some(reason) = self.denied_command_reason(&program, &argv) {
             return self.err_at(ctx, span, "Denied", &reason);
         }
-        let (program, argv) = match self.sandbox_command(program, argv) {
+        let prepared = match self.sandbox_command(program, argv) {
             Ok(command) => command,
             Err(reason) => return self.err_at(ctx, span, "Denied", &reason),
         };
-        let mut command = std::process::Command::new(&program);
-        command.args(&argv);
-        match run_bounded(
-            &mut command,
-            &format!("proc.{op} '{program}'"),
-            DEFAULT_COMMAND_LIMITS,
-        ) {
+        let mut command = std::process::Command::new(&prepared.program);
+        command.args(&prepared.argv).current_dir(&self.root);
+        let result = match prepared.scratch.as_deref() {
+            Some(scratch) => run_bounded_sandboxed(
+                &mut command,
+                &format!("proc.{op} '{}'", prepared.program),
+                DEFAULT_COMMAND_LIMITS,
+                None,
+                Some(scratch),
+            ),
+            None => run_bounded(
+                &mut command,
+                &format!("proc.{op} '{}'", prepared.program),
+                DEFAULT_COMMAND_LIMITS,
+            ),
+        };
+        self.release_sandbox_scratch(prepared.scratch.as_deref());
+        match result {
             Ok(out) => Ok(dict(vec![
                 (
                     "stdout",
@@ -682,7 +1264,7 @@ impl Interp {
                 ctx,
                 span,
                 subprocess_error_class(&error, true),
-                &format!("proc.{op} '{program}': {error}"),
+                &format!("proc.{op} '{}': {error}", prepared.program),
             ),
         }
     }
@@ -959,20 +1541,33 @@ impl Interp {
             // Execute a shell command line (the `code.exec` capability).
             "exec" => {
                 let cmdline = s(&args, 0);
+                let shell = "/bin/sh";
+                self.check_effect_op_scoped_resource(ctx, span, "code.exec", &cmdline, &cmdline)?;
                 if let Some(reason) =
-                    self.denied_command_reason("sh", &["-c".to_string(), cmdline.clone()])
+                    self.denied_command_reason(shell, &["-c".to_string(), cmdline.clone()])
                 {
                     return self.err_at(ctx, span, "Denied", &reason);
                 }
-                let (shprog, shargv) = match self
-                    .sandbox_command("sh".to_string(), vec!["-c".to_string(), cmdline.clone()])
+                let prepared = match self
+                    .sandbox_command(shell.to_string(), vec!["-c".to_string(), cmdline.clone()])
                 {
                     Ok(command) => command,
                     Err(reason) => return self.err_at(ctx, span, "Denied", &reason),
                 };
-                let mut command = std::process::Command::new(&shprog);
-                command.args(&shargv);
-                match run_bounded(&mut command, "code.exec", DEFAULT_COMMAND_LIMITS) {
+                let mut command = std::process::Command::new(&prepared.program);
+                command.args(&prepared.argv).current_dir(&self.root);
+                let result = match prepared.scratch.as_deref() {
+                    Some(scratch) => run_bounded_sandboxed(
+                        &mut command,
+                        "code.exec",
+                        DEFAULT_COMMAND_LIMITS,
+                        None,
+                        Some(scratch),
+                    ),
+                    None => run_bounded(&mut command, "code.exec", DEFAULT_COMMAND_LIMITS),
+                };
+                self.release_sandbox_scratch(prepared.scratch.as_deref());
+                match result {
                     Ok(out) => Ok(dict(vec![
                         (
                             "stdout",
@@ -999,29 +1594,64 @@ impl Interp {
                 let replace = s(&args, 2);
                 let full = match self.project_path(&rel) {
                     Ok(path) => path,
-                    Err(e) => return self.err_at(ctx, span, "Denied", &e),
+                    Err(error) => return self.err_at(ctx, span, "Denied", &error),
                 };
+                self.check_project_path_scope(ctx, span, "code.patch", &full)?;
                 if let Some(reason) = protected_write_reason(&self.root, &full) {
                     return self.err_at(ctx, span, "Denied", &reason);
                 }
-                match std::fs::read_to_string(&full) {
-                    Ok(text) => {
-                        let n = text.matches(&find).count();
-                        let patched = text.replace(&find, &replace);
-                        match std::fs::write(&full, patched) {
-                            Ok(()) => Ok(Value::Int(n as i64)),
-                            Err(e) => self.err_at(
-                                ctx,
-                                span,
-                                "IoError",
-                                &format!("code.patch write {rel}: {e}"),
-                            ),
-                        }
+                let bytes = match crate::confined_fs::read(&self.root, Path::new(&rel)) {
+                    Ok(bytes) => bytes,
+                    Err(error) => {
+                        return self.err_at(
+                            ctx,
+                            span,
+                            "IoError",
+                            &format!("code.patch read {rel}: {error}"),
+                        );
                     }
-                    Err(e) => {
-                        self.err_at(ctx, span, "IoError", &format!("code.patch read {rel}: {e}"))
+                };
+                let text = match String::from_utf8(bytes) {
+                    Ok(text) => text,
+                    Err(error) => {
+                        return self.err_at(
+                            ctx,
+                            span,
+                            "DTypeError",
+                            &format!("code.patch source is not UTF-8: {error}"),
+                        );
                     }
+                };
+                if find.is_empty() {
+                    return self.err_at(
+                        ctx,
+                        span,
+                        "DomainError",
+                        "code.patch find text must not be empty",
+                    );
                 }
+                let count = text.matches(&find).count();
+                let patched = text.replace(&find, &replace);
+                if let Err(error) =
+                    crate::confined_fs::write(&self.root, Path::new(&rel), patched.as_bytes())
+                {
+                    return self.err_at(
+                        ctx,
+                        span,
+                        "IoError",
+                        &format!("code.patch write {rel}: {error}"),
+                    );
+                }
+                let count = i64::try_from(count).map_err(|_| {
+                    crate::errors::Flow::Error(crate::errors::RtError::new(
+                        "ResourceLimit",
+                        format!(
+                            "code.patch replacement count exceeds i64 [{}]",
+                            self.locate(&ctx.module, span)
+                        ),
+                    ))
+                })?;
+                Ok(Value::Int(count))
             }
             // Model-backed code generation routes through the generate seam (§5.43).
             "gen" => {
@@ -1219,6 +1849,74 @@ impl Interp {
             }
         };
 
+        let convenience = matches!(op, "count" | "clear" | "drop" | "insert");
+        let scopes = if convenience {
+            sql_identifier(SqlToken::Word(&s(&args, 0))).map(|scope| {
+                let mut scopes = SqlScopes::default();
+                if op == "count" {
+                    scopes.push_read(scope);
+                } else {
+                    scopes.push_write(scope);
+                }
+                scopes
+            })
+        } else {
+            db_sql_scopes(&sql)
+        };
+        if let Some(scopes) = &scopes {
+            for (effect, resources) in [
+                ("db.read", scopes.reads.as_slice()),
+                ("db.write", scopes.writes.as_slice()),
+            ] {
+                for scope in resources {
+                    self.check_effect_op_scoped_resource(
+                        ctx,
+                        span,
+                        effect,
+                        scope,
+                        &format!("table:{scope}"),
+                    )?;
+                }
+            }
+        } else {
+            let (reads, writes) = if convenience {
+                (op == "count", op != "count")
+            } else {
+                unresolved_sql_effects(&sql)
+            };
+            for (effect, required) in [("db.read", reads), ("db.write", writes)] {
+                if required {
+                    self.check_effect_op_scoped_resource(
+                        ctx,
+                        span,
+                        effect,
+                        crate::calls::UNRESOLVED_EFFECT_SCOPE,
+                        "ambiguous SQL resource",
+                    )?;
+                }
+            }
+        }
+
+        let provider_is_registered =
+            self.capability_providers.contains_key("db") && !self.active_providers.contains("db");
+        if provider_is_registered {
+            let (reads, writes) = match &scopes {
+                Some(scopes) => (!scopes.reads.is_empty(), !scopes.writes.is_empty()),
+                None if convenience => (op == "count", op != "count"),
+                None => unresolved_sql_effects(&sql),
+            };
+            let constrained = reads && self.effect_op_is_resource_constrained("db.read")
+                || writes && self.effect_op_is_resource_constrained("db.write");
+            if constrained {
+                return self.err_at(
+                    ctx,
+                    span,
+                    "Denied",
+                    "external database providers cannot enforce scoped table authority; use embedded SQLite or an unscoped db.read/db.write grant",
+                );
+            }
+        }
+
         // A registered backend (§5.52) handles it: `def backend(op, sql, params)`.
         match self.dispatch_provider(
             "db",
@@ -1242,6 +1940,25 @@ impl Interp {
             Err(error) => return self.err_at(ctx, span, "DbError", &error),
         };
         let conn = self.db_conn.as_ref().unwrap();
+        let (reads, writes) = match &scopes {
+            Some(scopes) => (
+                scopes.reads.iter().cloned().collect::<BTreeSet<_>>(),
+                scopes.writes.iter().cloned().collect::<BTreeSet<_>>(),
+            ),
+            None => {
+                let (read, write) = unresolved_sql_effects(&sql);
+                let reads = read
+                    .then(|| BTreeSet::from(["*".to_string()]))
+                    .unwrap_or_default();
+                let writes = write
+                    .then(|| BTreeSet::from(["*".to_string()]))
+                    .unwrap_or_default();
+                (reads, writes)
+            }
+        };
+        conn.authorizer(Some(move |context: rusqlite::hooks::AuthContext<'_>| {
+            authorize_sqlite_resource(context, &reads, &writes)
+        }));
         let out: Result<Value, String> = match op {
             "query" | "read" | "select" => query_rows(conn, &sql, &binds),
             "count" => conn
@@ -1257,6 +1974,11 @@ impl Interp {
                 .map(|n| Value::Int(n as i64))
                 .map_err(|e| e.to_string()),
         };
+        if scopes.is_some() {
+            conn.authorizer(
+                None::<fn(rusqlite::hooks::AuthContext<'_>) -> rusqlite::hooks::Authorization>,
+            );
+        }
         out.or_else(|e| self.err_at(ctx, span, "DbError", &e))
     }
 
@@ -1403,6 +2125,76 @@ mod tests {
         let value = Value::rational(1.into(), 3.into()).unwrap();
         let error = to_sql(&value).unwrap_err();
         assert!(error.contains("no exact rational storage class"), "{error}");
+    }
+
+    #[test]
+    fn scoped_sql_resources_preserve_read_and_write_roles_or_fail_closed() {
+        assert_eq!(
+            db_sql_scopes("SELECT l.id FROM ledger_entries l JOIN tenants t ON t.id = l.tenant_id"),
+            Some(SqlScopes {
+                reads: vec!["ledger_entries".into(), "tenants".into()],
+                writes: Vec::new(),
+            })
+        );
+        assert_eq!(
+            db_sql_scopes("INSERT INTO reports SELECT * FROM ledger_entries"),
+            Some(SqlScopes {
+                reads: vec!["ledger_entries".into()],
+                writes: vec!["reports".into()],
+            })
+        );
+        assert_eq!(
+            db_sql_scopes("UPDATE ledger_entries SET amount = 0 FROM rates"),
+            Some(SqlScopes {
+                reads: vec!["rates".into()],
+                writes: vec!["ledger_entries".into()],
+            })
+        );
+        assert_eq!(
+            db_sql_scopes("DELETE FROM ledger_entries USING tenants WHERE tenant_id = tenants.id"),
+            Some(SqlScopes {
+                reads: vec!["tenants".into()],
+                writes: vec!["ledger_entries".into()],
+            })
+        );
+        assert_eq!(
+            db_sql_scopes("CREATE TABLE IF NOT EXISTS ledger_entries(id INTEGER)"),
+            Some(SqlScopes {
+                reads: Vec::new(),
+                writes: vec!["ledger_entries".into()],
+            })
+        );
+        for sql in [
+            "WITH rows AS (SELECT * FROM blocked) SELECT * FROM rows",
+            "SELECT * FROM \"quoted\"",
+            "SELECT * FROM allowed, blocked",
+            "SELECT * FROM allowed JOIN tenants ON allowed.id = tenants.id, blocked",
+            "SELECT * FROM (SELECT * FROM blocked)",
+            "SELECT * FROM allowed -- hidden target",
+            "SELECT * FROM allowed; SELECT * FROM blocked",
+            "SELECT 1",
+            "CREATE INDEX idx ON blocked(id)",
+            "ALTER TABLE allowed RENAME TO blocked",
+            "UPDATE allowed JOIN blocked ON allowed.id = blocked.id SET allowed.n = 1",
+            "SELECT * FROM ONLY blocked",
+            "DELETE FROM ONLY blocked",
+            "UPDATE OR REPLACE blocked SET n = 1",
+        ] {
+            assert_eq!(db_sql_scopes(sql), None, "{sql}");
+        }
+    }
+
+    #[test]
+    fn unresolved_sql_keeps_known_effect_roles() {
+        assert_eq!(unresolved_sql_effects("SELECT 1"), (true, false));
+        assert_eq!(
+            unresolved_sql_effects("CREATE INDEX idx ON blocked(id)"),
+            (false, true)
+        );
+        assert_eq!(
+            unresolved_sql_effects("WITH rows AS (SELECT 1) SELECT * FROM rows"),
+            (true, true)
+        );
     }
 
     #[cfg(unix)]

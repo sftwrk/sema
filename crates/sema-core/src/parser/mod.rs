@@ -13,6 +13,7 @@ use std::rc::Rc;
 
 use crate::ast::*;
 use crate::lexer;
+use crate::math_ast::MathExpr;
 use crate::span::Span;
 use crate::token::{Kw, Tok, Token};
 
@@ -43,6 +44,24 @@ pub fn parse_type(src: &str) -> Result<Type, ParseError> {
         return Err(parser.err(format!("expected end of type, found {:?}", parser.peek())));
     }
     Ok(ty)
+}
+
+/// Parse one equation-language expression and reject trailing input.
+pub fn parse_math_expression(src: &str) -> Result<MathExpr, ParseError> {
+    let tokens = lexer::lex(src).map_err(|error| ParseError {
+        message: format!("lex error: {}", error.message),
+        span: error.span,
+    })?;
+    let mut parser = Parser::new(tokens);
+    let expression = parser.math_expr()?;
+    parser.eat_newlines();
+    if !matches!(parser.peek(), Tok::Eof) {
+        return Err(parser.err(format!(
+            "expected end of equation expression, found {:?}",
+            parser.peek()
+        )));
+    }
+    Ok(expression)
 }
 
 /// Suite constructs recognized at declaration position: `kw [name] <head>:`.

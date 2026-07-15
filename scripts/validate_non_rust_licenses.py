@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 import argparse
+import base64
+import binascii
 import contextlib
 import hashlib
 import json
@@ -26,6 +28,7 @@ UV_LOCKS = (
     ".github/science-oracles/uv.lock",
     "crates/sema-py/uv.lock",
     "packaging/pypi/uv.lock",
+    "pilot/showcase/uv.lock",
     "sdk/python/uv.lock",
 )
 NPM_LOCKS = (
@@ -39,12 +42,14 @@ SCOPES = {
     ".github/science-oracles/uv.lock": "oracle-not-bundled",
     "crates/sema-py/uv.lock": "build-not-bundled",
     "packaging/pypi/uv.lock": "build-not-bundled",
+    "pilot/showcase/uv.lock": "optional-visualization-not-release-artifact",
     "sdk/python/uv.lock": "optional-model-not-bundled",
 }
 FIRST_PARTY_ROOTS = {
     ".github/science-oracles/uv.lock": ("sema-science-oracles", "virtual"),
     "crates/sema-py/uv.lock": ("sema-lang-native", "editable"),
     "packaging/pypi/uv.lock": ("sema-lang", "editable"),
+    "pilot/showcase/uv.lock": ("sema-adaptive-showcase", "virtual"),
     "sdk/python/uv.lock": ("sema-lang-sdk", "editable"),
 }
 REGISTRY_ARTIFACT_PREFIXES = {
@@ -151,6 +156,13 @@ MAX_ARCHIVE_BYTES = 512 * 1024 * 1024
 MAX_BINARY_BYTES = 256 * 1024 * 1024
 MAX_README_BYTES = 2 * 1024 * 1024
 MAX_INSTALLER_BYTES = 2 * 1024 * 1024
+MAX_SBOM_BYTES = 16 * 1024 * 1024
+MAX_ATTESTATION_BYTES = 16 * 1024 * 1024
+MAX_SUBJECT_CHECKSUM_BYTES = 512 * 1024
+RELEASE_SBOM_FILE = "sema-release.spdx.json"
+RELEASE_SUBJECTS_FILE = "sema-release-subjects.sha256"
+PROVENANCE_BUNDLE_FILE = "sema-build-provenance.sigstore.json"
+SBOM_BUNDLE_FILE = "sema-release-sbom.sigstore.json"
 INSTALLER_CHECKSUM_FILE = "sema-installers.sha256"
 INSTALLER_TARGETS = {
     "sh": [
@@ -1087,6 +1099,216 @@ def validate_build_manifests(
             os.replace(temporary, path)
 
 
+def _unique_json_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate JSON key in release evidence: {key}")
+        result[key] = value
+    return result
+
+
+def _reject_json_constant(value: str):
+    raise ValueError(f"non-finite JSON value in release evidence: {value}")
+
+
+def _bounded_json(path: Path, maximum_bytes: int) -> object:
+    with _regular_reader(path, maximum_bytes) as stream:
+        try:
+            return json.loads(
+                stream.read().decode("utf-8"),
+                object_pairs_hook=_unique_json_object,
+                parse_constant=_reject_json_constant,
+            )
+        except (UnicodeError, json.JSONDecodeError) as error:
+            raise ValueError(f"invalid JSON release evidence: {path.name}: {error}") from None
+
+
+def _file_digest(path: Path, maximum_bytes: int = MAX_ARCHIVE_BYTES) -> str:
+    with _regular_reader(path, maximum_bytes) as stream:
+        return _stream_digest(stream)
+
+
+def _release_subjects(directory: Path, actual: set[str]) -> dict[str, str]:
+    path = directory / RELEASE_SUBJECTS_FILE
+    with _regular_reader(path, MAX_SUBJECT_CHECKSUM_BYTES) as stream:
+        try:
+            lines = stream.read().decode("utf-8").splitlines()
+        except UnicodeError as error:
+            raise ValueError("release subject inventory is not UTF-8") from error
+    subjects = {}
+    for line in lines:
+        match = CHECKSUM_LINE.fullmatch(line)
+        if match is None:
+            raise ValueError("release subject inventory has a malformed checksum row")
+        digest_value, name = match.groups()
+        if name in subjects:
+            raise ValueError(f"release subject inventory duplicates {name}")
+        subjects[name] = digest_value
+    expected = actual - {
+        RELEASE_SUBJECTS_FILE,
+        PROVENANCE_BUNDLE_FILE,
+        SBOM_BUNDLE_FILE,
+    }
+    if list(subjects) != sorted(subjects) or set(subjects) != expected:
+        raise ValueError("release subject inventory differs from the exact attested surface")
+    for name, digest_value in subjects.items():
+        if _file_digest(directory / name) != digest_value:
+            raise ValueError(f"release subject digest does not bind {name}")
+    return subjects
+
+
+def _validate_release_sbom(directory: Path, actual: set[str]) -> dict[str, object]:
+    document = _bounded_json(directory / RELEASE_SBOM_FILE, MAX_SBOM_BYTES)
+    if not isinstance(document, dict):
+        raise ValueError("release SBOM must be a JSON object")
+    if (
+        document.get("spdxVersion") != "SPDX-2.3"
+        or document.get("SPDXID") != "SPDXRef-DOCUMENT"
+        or document.get("dataLicense") != "CC0-1.0"
+    ):
+        raise ValueError("release SBOM identity drifted")
+    packages = document.get("packages")
+    if not isinstance(packages, list) or not packages:
+        raise ValueError("release SBOM package inventory is empty")
+    release_packages = [
+        package
+        for package in packages
+        if isinstance(package, dict) and package.get("name") == "sema-release"
+    ]
+    if len(release_packages) != 1 or release_packages[0].get("filesAnalyzed") is not False:
+        raise ValueError("release SBOM root package is malformed")
+    lock = tomllib.loads((ROOT / "Cargo.lock").read_text(encoding="utf-8"))
+    expected_packages = Counter(
+        (package["name"], package["version"]) for package in lock.get("package", [])
+    )
+    actual_packages = Counter(
+        (package.get("name"), package.get("versionInfo"))
+        for package in packages
+        if isinstance(package, dict) and package.get("name") != "sema-release"
+    )
+    if actual_packages != expected_packages:
+        raise ValueError("release SBOM does not bind the exact Cargo.lock package inventory")
+    files = document.get("files")
+    if not isinstance(files, list):
+        raise ValueError("release SBOM file inventory is malformed")
+    sbom_files = {}
+    for item in files:
+        if not isinstance(item, dict):
+            raise ValueError("release SBOM file row is malformed")
+        name = item.get("fileName")
+        if (
+            not isinstance(name, str)
+            or not name.startswith("./")
+            or "/" in name[2:]
+            or "\\" in name
+        ):
+            raise ValueError("release SBOM file name is unsafe")
+        name = name[2:]
+        checksums = item.get("checksums")
+        if (
+            name in sbom_files
+            or not isinstance(checksums, list)
+            or len(checksums) != 1
+            or not isinstance(checksums[0], dict)
+            or checksums[0].get("algorithm") != "SHA256"
+            or not isinstance(checksums[0].get("checksumValue"), str)
+        ):
+            raise ValueError(f"release SBOM checksum row is malformed: {name}")
+        sbom_files[name] = checksums[0]["checksumValue"]
+    expected_files = actual - {
+        RELEASE_SBOM_FILE,
+        RELEASE_SUBJECTS_FILE,
+        PROVENANCE_BUNDLE_FILE,
+        SBOM_BUNDLE_FILE,
+    }
+    if set(sbom_files) != expected_files:
+        raise ValueError("release SBOM file inventory differs from the staged release surface")
+    for name, digest_value in sbom_files.items():
+        if _file_digest(directory / name) != digest_value:
+            raise ValueError(f"release SBOM digest does not bind {name}")
+    return document
+
+
+def _validate_attestation_bundle(
+    path: Path,
+    subjects: dict[str, str],
+    predicate_type: str,
+    sbom: dict[str, object] | None = None,
+) -> None:
+    bundle = _bounded_json(path, MAX_ATTESTATION_BYTES)
+    if (
+        not isinstance(bundle, dict)
+        or bundle.get("mediaType") != "application/vnd.dev.sigstore.bundle.v0.3+json"
+        or not isinstance(bundle.get("verificationMaterial"), dict)
+    ):
+        raise ValueError(f"attestation bundle identity is malformed: {path.name}")
+    envelope = bundle.get("dsseEnvelope")
+    if (
+        not isinstance(envelope, dict)
+        or envelope.get("payloadType") != "application/vnd.in-toto+json"
+        or not isinstance(envelope.get("payload"), str)
+        or not isinstance(envelope.get("signatures"), list)
+        or not envelope["signatures"]
+    ):
+        raise ValueError(f"attestation envelope is malformed: {path.name}")
+    try:
+        payload_bytes = base64.b64decode(envelope["payload"], validate=True)
+        statement = json.loads(
+            payload_bytes.decode("utf-8"),
+            object_pairs_hook=_unique_json_object,
+            parse_constant=_reject_json_constant,
+        )
+    except (binascii.Error, UnicodeError, json.JSONDecodeError) as error:
+        raise ValueError(f"attestation payload is malformed: {path.name}: {error}") from None
+    if (
+        not isinstance(statement, dict)
+        or statement.get("_type") != "https://in-toto.io/Statement/v1"
+        or statement.get("predicateType") != predicate_type
+        or not isinstance(statement.get("subject"), list)
+    ):
+        raise ValueError(f"attestation statement identity drifted: {path.name}")
+    attested = {}
+    for item in statement["subject"]:
+        if (
+            not isinstance(item, dict)
+            or not isinstance(item.get("name"), str)
+            or not isinstance(item.get("digest"), dict)
+            or set(item["digest"]) != {"sha256"}
+            or not isinstance(item["digest"]["sha256"], str)
+            or item["name"] in attested
+        ):
+            raise ValueError(f"attestation subject is malformed: {path.name}")
+        attested[item["name"]] = item["digest"]["sha256"]
+    if attested != subjects:
+        raise ValueError(f"attestation subjects differ from the release inventory: {path.name}")
+    predicate = statement.get("predicate")
+    if sbom is not None:
+        if predicate != sbom:
+            raise ValueError("SBOM attestation predicate differs from the released SBOM")
+    elif not isinstance(predicate, dict) or not {
+        "buildDefinition",
+        "runDetails",
+    }.issubset(predicate):
+        raise ValueError("provenance attestation predicate is malformed")
+
+
+def validate_release_evidence(directory: Path, actual: set[str]) -> None:
+    sbom = _validate_release_sbom(directory, actual)
+    subjects = _release_subjects(directory, actual)
+    _validate_attestation_bundle(
+        directory / PROVENANCE_BUNDLE_FILE,
+        subjects,
+        "https://slsa.dev/provenance/v1",
+    )
+    _validate_attestation_bundle(
+        directory / SBOM_BUNDLE_FILE,
+        subjects,
+        "https://spdx.dev/Document/v2.3",
+        sbom,
+    )
+
+
 def validate_dist_manifest(
     path: Path,
     surface: dict,
@@ -1162,6 +1384,8 @@ def validate_dist_manifest(
         validate_build_manifests(
             directory, surface, expected, digests, document, prepare_host
         )
+    else:
+        validate_release_evidence(directory, actual)
 
 
 def publication_blockers(review_debt: list[tuple[tuple[str, ...], str]], surface: dict | None):

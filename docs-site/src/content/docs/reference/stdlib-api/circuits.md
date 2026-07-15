@@ -151,5 +151,3 @@ def aggregate_artifacts(items: list[any]) -> dict[str, any] !{}
 **Returns** `dict[str, any]`
 
 **Effects** `!{}`
-
-

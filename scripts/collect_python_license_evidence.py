@@ -73,6 +73,7 @@ UV_LOCKS = (
     ".github/science-oracles/uv.lock",
     "crates/sema-py/uv.lock",
     "packaging/pypi/uv.lock",
+    "pilot/showcase/uv.lock",
     "sdk/python/uv.lock",
 )
 LEGACY_HEADER = (

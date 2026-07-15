@@ -50,13 +50,13 @@ def choose_assignment(incident: Incident, resources: list[Resource]) -> Option[D
         score = score_resource(incident, resource, risk)
         if score > best_score:
             best_score = score
-            best = DispatchAssignment(
+            best = Some(DispatchAssignment(
                 incident_id=incident.id,
                 resource_id=resource.id,
                 route=risk,
                 status=DispatchStatus.proposed,
                 reason="Best available resource under current route risk and semantic fit",
-            )
+            ))
     return best
 
 def sorted_by_deadline(incidents: list[Incident]) -> list[Incident] !{}:

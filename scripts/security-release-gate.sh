@@ -21,6 +21,7 @@ readonly -a EXPECTED_LOCKS=(
   editors/vscode/package-lock.json
   grammar/tree-sitter-sema/package-lock.json
   packaging/pypi/uv.lock
+  pilot/showcase/uv.lock
   sdk/python/uv.lock
 )
 
@@ -152,6 +153,7 @@ discover_surface_files() {
       || [[ "$file" = crates/sema-runtime/src/realmodel.rs ]] \
       || [[ "$file" = crates/sema-runtime/src/semantic.rs ]] \
       || [[ "$file" = security/license-release-surfaces.toml ]] \
+      || [[ "$file" = scripts/release_sbom.py ]] \
       || [[ "$file" = scripts/validate_non_rust_licenses.py ]] \
       || grep -IEq "$pattern" "$file"; then
       printf '%s\n' "$file"
@@ -199,6 +201,39 @@ verify_workflow_structure() {
     || die "release workflow must default to contents: read"
   write_count="$(grep -Fc 'contents: write' .github/workflows/release.yml)"
   [ "$write_count" -eq 1 ] || die "release workflow must have exactly one contents: write grant"
+  for permission in 'id-token: write' 'attestations: write' 'artifact-metadata: write'; do
+    permission_count="$(grep -Fc "$permission" .github/workflows/release.yml)"
+    [ "$permission_count" -eq 1 ] \
+      || die "release workflow must grant $permission exactly once"
+  done
+  attest_count="$(grep -Fc \
+    'uses: actions/attest@c32b4b8b198b65d0bd9d63490e847ff7b53989d4' \
+    .github/workflows/release.yml)"
+  [ "$attest_count" -eq 2 ] \
+    || die "release workflow must create exactly one provenance and one SBOM attestation"
+  subject_count="$(grep -Fc \
+    'subject-checksums: artifacts/sema-release-subjects.sha256' \
+    .github/workflows/release.yml)"
+  [ "$subject_count" -eq 2 ] \
+    || die "both release attestations must bind the immutable subject inventory"
+  grep -Fq 'sbom-path: artifacts/sema-release.spdx.json' .github/workflows/release.yml \
+    || die "release SBOM attestation must bind the published SPDX document"
+  for evidence in \
+    sema-build-provenance.sigstore.json \
+    sema-release-sbom.sigstore.json \
+    sema-release.spdx.json \
+    sema-release-subjects.sha256; do
+    grep -Fq "artifacts/$evidence" .github/workflows/release.yml \
+      || die "release evidence must be published: $evidence"
+    grep -Fxq "  \"$evidence\"," security/license-release-surfaces.toml \
+      || die "release evidence must be part of the exact hosted surface: $evidence"
+  done
+  if grep -Eq 'dist host .*--steps=(upload|release)' .github/workflows/release.yml; then
+    die "cargo-dist must not publish before final hosted-surface validation"
+  fi
+  release_create_count="$(grep -Fc 'gh release create --verify-tag' .github/workflows/release.yml)"
+  [ "$release_create_count" -eq 1 ] \
+    || die "release workflow must have exactly one verified publication command"
   # These expressions recognize top-level job keys and require the sole write
   # permission to occur within the host publishing job.
   awk '
@@ -222,7 +257,7 @@ verify_workflow_structure() {
   verify_release_count="$(grep -Fc 'scientific_machine_evidence.py verify-release' \
     .github/workflows/release.yml)"
   [ "$verify_release_count" -eq 2 ] \
-    || die "host must verify both dist-host and GitHub-release artifact directories"
+    || die "host must verify both staged and final GitHub-release artifact directories"
   grep -Fq -- '--evidence artifacts/domain_ops.construct_modular-machine-evidence-v2.json' \
     .github/workflows/release.yml \
     || die "GitHub Release upload directory must be revalidated immediately before publication"
@@ -234,13 +269,13 @@ verify_workflow_structure() {
     || die "cargo-dist publication must use the exact reviewed non-Rust release surface"
   dist_manifest_count="$(grep -Fc -- '--dist-manifest' .github/workflows/release.yml)"
   [ "$dist_manifest_count" -eq 2 ] \
-    || die "both cargo-dist hosting paths must validate an exact generated artifact manifest"
+    || die "both staged and hosted paths must validate an exact generated artifact manifest"
   grep -Fq -- '--artifacts-dir artifacts' .github/workflows/release.yml \
     || die "GitHub Release upload directory must match the exact artifact allowlist"
   grep -Fq -- '--artifacts-dir target/distrib' .github/workflows/release.yml \
     || die "cargo-dist prehost directory must match the exact artifact allowlist"
   grep -Fq -- '--artifact-phase prehost' .github/workflows/release.yml \
-    || die "cargo-dist hosting must validate the complete prehost artifact phase"
+    || die "release assembly must validate the complete prehost artifact phase"
   grep -Fq -- '--prepare-host' .github/workflows/release.yml \
     || die "cargo-dist build manifests must be validated and normalized before hosting"
   grep -Fq -- '--artifact-phase hosted' .github/workflows/release.yml \
@@ -252,8 +287,6 @@ verify_workflow_structure() {
   ref_name_count="$(grep -Fc 'github.ref_name' .github/workflows/release.yml)"
   [ "$ref_name_count" -eq 2 ] \
     || die "release tags may appear only in inert outputs and environment values"
-  grep -Fq 'dist host --tag="$DIST_TAG"' .github/workflows/release.yml \
-    || die "dist hosting must quote the environment-provided release tag"
   grep -Fq -- '--notes-file "$RUNNER_TEMP/notes.txt" -- "$RELEASE_TAG"' \
     .github/workflows/release.yml \
     || die "GitHub release creation must delimit the environment-provided tag"
@@ -425,14 +458,9 @@ run_osv() {
     # Offline vulnerability matching keeps dependency metadata local. Each
     # lock requests its ecosystem's public database before local matching;
     # already-cached ecosystems are reused.
-    if [ "$lock" = Cargo.lock ]; then
-      "$BIN_DIR/osv-scanner" scan source --lockfile="$lock" \
-        --config=osv-scanner.toml --offline \
-        --offline-vulnerabilities --download-offline-databases || status=1
-    else
-      "$BIN_DIR/osv-scanner" scan source --lockfile="$lock" --offline \
-        --offline-vulnerabilities --download-offline-databases || status=1
-    fi
+    "$BIN_DIR/osv-scanner" scan source --lockfile="$lock" \
+      --config=osv-scanner.toml --offline \
+      --offline-vulnerabilities --download-offline-databases || status=1
   done
   return "$status"
 }

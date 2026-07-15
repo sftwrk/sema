@@ -19,10 +19,15 @@ import {
   isObservationPage,
   isRunLifecycle,
   observationNodeLinkIsValid,
+  observationsAtCursor,
+  projectCriticalPath,
+  projectFlameLanes,
+  projectOperationalHealth,
   projectObservationArtifacts,
   projectObservationGraph,
   projectObservationSpans,
   sourceAvailability,
+  snapObservationCursor,
   validateObservationCandidate,
   validateObservationIncrement,
   validateObservationParentLinkage,
@@ -338,7 +343,7 @@ test("typed observation pages enforce exact schema, cursor, redaction, and topol
   assert.equal(advanceObservationCursor(0, page), 9);
   assert.throws(() => advanceObservationCursor(9, { ...page, next_after: 9, has_more: true }), /progress/);
   assert.equal(projectObservationGraph(records).nodes.find((node) => node.node_id === worker).status, "complete");
-  assert.deepEqual(projectObservationSpans(records), [{ span_id: span, node_id: worker, start_ns: 10, end_ns: 40 }]);
+  assert.deepEqual(projectObservationSpans(records), [{ span_id: span, run_id: "run-test", node_id: worker, start_ns: 10, end_ns: 40 }]);
   const artifactDigest = "a".repeat(64);
   const artifactObservation = {
     ...observation(10, { type: "artifact", node_id: worker, digest: artifactDigest }),
@@ -630,6 +635,110 @@ test("repeated fan-out occurrences project as one valid DAG", () => {
   assert.equal(graph.nodes.length, 7);
   assert.equal(new Set(graph.nodes.map((node) => node.node_id)).size, 7);
   assert.equal(graph.nodes.find((node) => node.node_id === fork2).attempt, 2);
+});
+
+test("critical path, flame lanes, retries, and proof trust use closed typed observations", () => {
+  const root = obsId("insight-root");
+  const taskNode = obsId("insight-task");
+  const proofNode = obsId("insight-proof");
+  const retryNode = obsId("insight-retry");
+  const taskSpan = obsId("insight-task-span");
+  const proofSpan = obsId("insight-proof-span");
+  const inputA = "a".repeat(64);
+  const inputB = "b".repeat(64);
+  const artifact = "c".repeat(64);
+  const records = [
+    observation(1, { type: "node", node_id: root, node_kind: "circuit", title: "root", parent_id: null, role: null, attempt: 1 }),
+    observation(2, { type: "node", node_id: taskNode, node_kind: "task", title: "prepare", parent_id: root, role: null, attempt: 1 }),
+    observation(3, { type: "node", node_id: proofNode, node_kind: "proof", title: "prove", parent_id: taskNode, role: null, attempt: 2 }),
+    observation(4, { type: "node", node_id: retryNode, node_kind: "retry", title: "retry", parent_id: root, role: null, attempt: 2 }),
+    observation(5, { type: "edge", from: taskNode, to: proofNode, edge_kind: "dependency" }),
+    observation(6, { type: "span", span_id: taskSpan, node_id: taskNode, phase: "start", monotonic_ns: 10 }),
+    observation(7, { type: "span", span_id: taskSpan, node_id: taskNode, phase: "end", monotonic_ns: 30 }),
+    observation(8, { type: "span", span_id: proofSpan, node_id: proofNode, phase: "start", monotonic_ns: 30 }),
+    observation(9, { type: "span", span_id: proofSpan, node_id: proofNode, phase: "end", monotonic_ns: 70 }),
+    { ...observation(10, { type: "input", node_id: proofNode, digest: inputA, complete: true }), payload: { policy: "sha256_digest", algorithm: "sha256", sha256: inputA } },
+    { ...observation(11, { type: "input", node_id: proofNode, digest: inputB, complete: false }), payload: { policy: "sha256_digest", algorithm: "sha256", sha256: inputB } },
+    { ...observation(12, { type: "artifact", node_id: proofNode, digest: artifact }), payload: { policy: "sha256_digest", algorithm: "sha256", sha256: artifact } },
+    observation(13, { type: "status", node_id: taskNode, status: "complete", reason: "" }),
+    observation(14, { type: "status", node_id: proofNode, status: "complete", reason: "" }),
+    observation(15, { type: "status", node_id: retryNode, status: "failed", reason: "redacted" }),
+    observation(16, { type: "gap", reason: "bounded loss", lost_records: 3 }),
+  ];
+
+  assert.deepEqual(projectCriticalPath(records), {
+    node_ids: [root, taskNode, proofNode],
+    duration_ns: 60,
+    closed_spans: 2,
+    complete: true,
+  });
+  const flames = projectFlameLanes(records);
+  assert.deepEqual(flames.map(({ node_id, duration_ns, depth, critical }) =>
+    ({ node_id, duration_ns, depth, critical })), [
+    { node_id: taskNode, duration_ns: 20, depth: 1, critical: true },
+    { node_id: proofNode, duration_ns: 40, depth: 2, critical: true },
+  ]);
+  assert.deepEqual(projectOperationalHealth(records), {
+    retry_nodes: 2,
+    retry_failures: 1,
+    max_attempt: 2,
+    proof_nodes: 1,
+    proof_failures: 0,
+    proof_without_artifact: 0,
+    proof_incomplete_inputs: 1,
+    proof_drift_nodes: 1,
+    gap_records: 1,
+    lost_records_lower_bound: 3,
+  });
+
+  const openSpan = obsId("insight-open-span");
+  assert.equal(projectCriticalPath([
+    ...records,
+    observation(17, { type: "span", span_id: openSpan, node_id: proofNode, phase: "start", monotonic_ns: 80 }),
+  ]).complete, false);
+
+  const externalRoot = obsId("external-root");
+  const childNode = obsId("external-child");
+  const childSpan = obsId("external-child-span");
+  const child = [
+    observation(1, { type: "node", node_id: childNode, node_kind: "tool", title: "child", parent_id: externalRoot, role: null, attempt: 1 }),
+    observation(2, { type: "span", span_id: childSpan, node_id: childNode, phase: "start", monotonic_ns: 1 }),
+    observation(3, { type: "span", span_id: childSpan, node_id: childNode, phase: "end", monotonic_ns: 2 }),
+  ];
+  assert.deepEqual(projectCriticalPath(child, externalRoot).node_ids, [externalRoot, childNode]);
+  assert.equal(projectFlameLanes(child, externalRoot)[0].depth, 1);
+  assert.equal(projectOperationalHealth(child, externalRoot).proof_nodes, 0);
+});
+
+test("read-only time travel snaps to retained cursors and prefixes every projection", () => {
+  const root = obsId("replay-root");
+  const proof = obsId("replay-proof");
+  const span = obsId("replay-span");
+  const digest = "d".repeat(64);
+  const records = [
+    observation(1, { type: "node", node_id: root, node_kind: "circuit", title: "root", parent_id: null, role: null, attempt: 1 }),
+    observation(4, { type: "node", node_id: proof, node_kind: "proof", title: "prove", parent_id: root, role: null, attempt: 1 }),
+    observation(7, { type: "span", span_id: span, node_id: proof, phase: "start", monotonic_ns: 10 }),
+    observation(10, { type: "span", span_id: span, node_id: proof, phase: "end", monotonic_ns: 30 }),
+    { ...observation(13, { type: "artifact", node_id: proof, digest }), payload: { policy: "sha256_digest", algorithm: "sha256", sha256: digest } },
+    observation(16, { type: "status", node_id: proof, status: "complete", reason: "" }),
+  ];
+
+  assert.equal(snapObservationCursor(records, 11), 10);
+  const replay = observationsAtCursor(records, 11);
+  assert.deepEqual(replay.map(({ cursor }) => cursor), [1, 4, 7, 10]);
+  assert.equal(projectObservationGraph(replay).nodes.length, 2);
+  assert.equal(projectFlameLanes(replay)[0].duration_ns, 20);
+  assert.deepEqual(projectCriticalPath(replay).node_ids, [root, proof]);
+  assert.equal(projectOperationalHealth(replay).proof_nodes, 1);
+
+  const live = observationsAtCursor(records, Number.MAX_SAFE_INTEGER);
+  assert.equal(live.length, records.length);
+  assert.equal(projectOperationalHealth(live).proof_without_artifact, 0);
+  assert.throws(
+    () => observationsAtCursor([records[1], records[0]], 4),
+    /not strictly increasing/,
+  );
 });
 
 test("work dependency edges project and fail closed on dangling, duplicate, or cyclic topology", () => {

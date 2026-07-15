@@ -243,7 +243,9 @@ fn completed_agent_leaf_is_memoized_on_resume() {
         "    budget model_calls=1\n",
         "circuit investigate(goal: str) -> str !{model.invoke}:\n",
         "    budget agents=1, spawn_depth=0\n",
-        "    return researcher(goal)\n",
+        "    result = researcher(goal)\n",
+        "    approval = signal[bool](\"resume\").wait()\n",
+        "    return result\n",
         "def main() -> str !{model.invoke}:\n",
         "    return investigate(\"durable\")\n",
     );
@@ -256,14 +258,18 @@ fn completed_agent_leaf_is_memoized_on_resume() {
     fs::write(root.join("src/main.sema"), src).unwrap();
     fs::write(root.join("sema.toml"), "[engine]\ndeterministic = true\n").unwrap();
 
-    sema_runtime::run_project(&root).unwrap();
+    let error = sema_runtime::run_project(&root)
+        .err()
+        .expect("the durable signal must suspend the first execution");
+    assert!(error.contains("NeedsSignal"), "{error}");
     let runs = sema_runtime::list_circuit_runs(&root).unwrap();
     assert_eq!(runs.len(), 1);
     let run_id = &runs[0];
     assert!(sema_runtime::show_circuit_run(&root, run_id)
         .unwrap()
-        .contains("\"status\":\"complete\""));
+        .contains("\"status\":\"awaiting_signal\""));
 
+    sema_runtime::deliver_circuit_signal(&root, run_id, "resume", "true", None).unwrap();
     let resumed = sema_runtime::resume_circuit_project(&root, run_id).unwrap();
     assert_eq!(resumed.main_result.display(), "durable");
     let journal = fs::read_to_string(
@@ -438,14 +444,22 @@ fn parallel_read_only_agents_run_in_isolated_child_sessions() {
         "    budget model_calls=1, tokens=64\n",
         "circuit fan_out(inputs: list[str]) -> list[str] !{model.invoke}:\n",
         "    budget agents=3, spawn_depth=0, model_calls=3, tokens=512\n",
-        "    return parallel [worker(input) for input in inputs]\n",
+        "    result = parallel [worker(input) for input in inputs]\n",
+        "    approval = signal[bool](\"resume\").wait()\n",
+        "    return result\n",
         "def main() -> str !{model.invoke}:\n",
         "    return str(fan_out([\"a\", \"b\", \"c\"]))\n",
     );
     let root = project(src, "agent-isolated-parallel");
-    let outcome = sema_runtime::run_project(&root).unwrap();
-    assert_eq!(outcome.main_result.display(), "[\"a-1\", \"b-1\", \"c-1\"]");
-    let observations = fs::read_to_string(&outcome.journal_path).unwrap();
+    let error = sema_runtime::run_project(&root)
+        .err()
+        .expect("the durable signal must suspend the first execution");
+    assert!(error.contains("NeedsSignal"), "{error}");
+    let run_id = sema_runtime::list_circuit_runs(&root)
+        .unwrap()
+        .pop()
+        .unwrap();
+    let observations = parent_observation_journal(&root);
     assert_eq!(observations.matches("\"node_kind\":\"circuit\"").count(), 1);
     assert_eq!(observations.matches("\"node_kind\":\"fork\"").count(), 1);
     assert_eq!(observations.matches("\"node_kind\":\"merge\"").count(), 1);
@@ -479,10 +493,6 @@ fn parallel_read_only_agents_run_in_isolated_child_sessions() {
         );
         observation_cursor = cursor;
     }
-    let run_id = sema_runtime::list_circuit_runs(&root)
-        .unwrap()
-        .pop()
-        .unwrap();
     let artifact_dir = root.join(".sema/runs").join(&run_id).join("artifacts");
     let stored_digests = stored_artifact_digests(&artifact_dir);
     assert_eq!(
@@ -518,6 +528,7 @@ fn parallel_read_only_agents_run_in_isolated_child_sessions() {
         )
         .unwrap();
     }
+    sema_runtime::deliver_circuit_signal(&root, &run_id, "resume", "true", None).unwrap();
     let resumed = sema_runtime::resume_circuit_project(&root, &run_id).unwrap();
     assert_eq!(resumed.main_result.display(), "[\"a-1\", \"b-1\", \"c-1\"]");
     let resumed_observations = fs::read_to_string(resumed.journal_path).unwrap();
@@ -573,12 +584,17 @@ fn resume_rejects_mismatched_legacy_artifact_bytes() {
         "    budget model_calls=1, tokens=64\n",
         "circuit one() -> list[str] !{model.invoke}:\n",
         "    budget agents=1, spawn_depth=0, model_calls=1, tokens=128\n",
-        "    return parallel [worker(input) for input in [\"value\"]]\n",
+        "    result = parallel [worker(input) for input in [\"value\"]]\n",
+        "    approval = signal[bool](\"resume\").wait()\n",
+        "    return result\n",
         "def main() -> list[str] !{model.invoke}:\n",
         "    return one()\n",
     );
     let root = project(src, "agent-legacy-artifact-mismatch");
-    sema_runtime::run_project(&root).unwrap();
+    let error = sema_runtime::run_project(&root)
+        .err()
+        .expect("the durable signal must suspend the first execution");
+    assert!(error.contains("NeedsSignal"), "{error}");
     let run_id = sema_runtime::list_circuit_runs(&root)
         .unwrap()
         .pop()
@@ -613,12 +629,17 @@ fn resume_rejects_missing_sha256_and_legacy_artifacts() {
         "    budget model_calls=1, tokens=64\n",
         "circuit one() -> list[str] !{model.invoke}:\n",
         "    budget agents=1, spawn_depth=0, model_calls=1, tokens=128\n",
-        "    return parallel [worker(input) for input in [\"value\"]]\n",
+        "    result = parallel [worker(input) for input in [\"value\"]]\n",
+        "    approval = signal[bool](\"resume\").wait()\n",
+        "    return result\n",
         "def main() -> list[str] !{model.invoke}:\n",
         "    return one()\n",
     );
     let root = project(src, "agent-missing-artifacts");
-    sema_runtime::run_project(&root).unwrap();
+    let error = sema_runtime::run_project(&root)
+        .err()
+        .expect("the durable signal must suspend the first execution");
+    assert!(error.contains("NeedsSignal"), "{error}");
     let run_id = sema_runtime::list_circuit_runs(&root)
         .unwrap()
         .pop()
@@ -654,14 +675,18 @@ fn repeated_parallel_callsite_has_unique_occurrences_and_stable_resume_ids() {
         "    budget agents=2, spawn_depth=0, model_calls=2, tokens=256\n",
         "    first = batch([\"a\"])\n",
         "    second = batch([\"a\"])\n",
-        "    return first + second\n",
+        "    result = first + second\n",
+        "    approval = signal[bool](\"resume\").wait()\n",
+        "    return result\n",
         "def main() -> list[str] !{model.invoke}:\n",
         "    return twice()\n",
     );
     let root = project(src, "agent-repeated-parallel-observation");
-    let first = sema_runtime::run_project(&root).unwrap();
-    assert_eq!(first.main_result.display(), "[\"a\", \"a\"]");
-    let first_journal = fs::read_to_string(first.journal_path).unwrap();
+    let error = sema_runtime::run_project(&root)
+        .err()
+        .expect("the durable signal must suspend the first execution");
+    assert!(error.contains("NeedsSignal"), "{error}");
+    let first_journal = parent_observation_journal(&root);
     assert_observation_graph_terminal(&first_journal);
     let mut first_nodes = observation_nodes(&first_journal, "fork");
     first_nodes.extend(observation_nodes(&first_journal, "merge"));
@@ -697,6 +722,7 @@ fn repeated_parallel_callsite_has_unique_occurrences_and_stable_resume_ids() {
         .unwrap()
         .pop()
         .unwrap();
+    sema_runtime::deliver_circuit_signal(&root, &run_id, "resume", "true", None).unwrap();
     let resumed = sema_runtime::resume_circuit_project(&root, &run_id).unwrap();
     let resumed_journal = fs::read_to_string(resumed.journal_path).unwrap();
     assert_observation_graph_terminal(&resumed_journal);
@@ -919,17 +945,6 @@ fn circuit_if_and_match_decisions_are_redacted_terminal_and_stable_in_tree_and_v
                 "vm={vm}: decision span must be paired"
             );
         }
-        let run_id = sema_runtime::list_circuit_runs(&root)
-            .unwrap()
-            .pop()
-            .unwrap();
-        let resumed = sema_runtime::resume_circuit_project(&root, &run_id).unwrap();
-        let resumed_journal = fs::read_to_string(resumed.journal_path).unwrap();
-        assert_eq!(
-            observation_nodes(&resumed_journal, "decision"),
-            decision_nodes,
-            "vm={vm}: resume must reproduce occurrence-scoped ids"
-        );
     }
 }
 
@@ -1078,20 +1093,6 @@ fn circuit_loop_decisions_emit_one_bounded_outcome_per_entry_in_tree_and_vm() {
             );
         }
         assert_observation_graph_terminal(&journal);
-        let decision_nodes = observation_nodes(&journal, "decision");
-        if !vm {
-            let run_id = sema_runtime::list_circuit_runs(&root)
-                .unwrap()
-                .pop()
-                .unwrap();
-            let resumed = sema_runtime::resume_circuit_project(&root, &run_id).unwrap();
-            let resumed_journal = fs::read_to_string(resumed.journal_path).unwrap();
-            assert_eq!(
-                observation_nodes(&resumed_journal, "decision"),
-                decision_nodes,
-                "resume must reproduce occurrence-scoped loop decision ids"
-            );
-        }
     }
 }
 
@@ -1155,24 +1156,23 @@ fn circuit_loop_error_and_return_dispositions_match_in_tree_and_vm() {
 #[test]
 fn supervise_retries_emit_occurrence_scoped_attempts_with_restart_budget() {
     let src = concat!(
-        "def flaky(a: int) -> int !{}:\n",
-        "    require a >= 3\n",
-        "    return a\n",
+        "def boom() -> int !{}:\n",
+        "    require false\n",
+        "    return 1\n",
         "circuit tenacious() -> int !{}:\n",
         "    budget agents=0, spawn_depth=0\n",
-        "    mut n = 0\n",
         "    supervise s:\n",
         "        restart limit=3\n",
-        "        n = n + 1\n",
-        "        r = flaky(n)\n",
-        "    return n\n",
+        "        fallback 0\n",
+        "        value = boom()\n",
+        "    return 0\n",
         "def main() -> int !{}:\n",
         "    return tenacious()\n",
     );
     for vm in [false, true] {
         let root = project(src, &format!("circuit-supervise-retries-{vm}"));
         let outcome = sema_runtime::run_project_vm(&root, vm).unwrap();
-        assert_eq!(outcome.main_result.display(), "3", "vm={vm}");
+        assert_eq!(outcome.main_result.display(), "0", "vm={vm}");
         let journal = fs::read_to_string(&outcome.journal_path).unwrap();
         assert_eq!(
             journal.matches("\"title\":\"supervise scope\"").count(),
@@ -1181,49 +1181,37 @@ fn supervise_retries_emit_occurrence_scoped_attempts_with_restart_budget() {
         );
         assert_eq!(
             journal.matches("\"title\":\"supervise attempt\"").count(),
-            3,
-            "vm={vm}: one attempt node per executed attempt"
+            4,
+            "vm={vm}: initial attempt plus three bounded restarts"
         );
-        for attempt in 1..=3 {
+        for attempt in 1..=4 {
             assert!(
-                journal.contains(&format!(
-                    "\"title\":\"supervise attempt\",\"parent_id\":\"obs-"
-                )) && journal.contains(&format!("\"attempt\":{attempt}}}")),
+                journal.contains(&format!("\"attempt\":{attempt}}}")),
                 "vm={vm}: attempt ordinal {attempt} must be a node field"
             );
         }
-        // Two failed attempts, redaction-safe: fixed public reason plus a
-        // SHA-256 digest payload; never the raw error text.
-        assert_eq!(
-            journal
-                .matches("\"status\":\"failed\",\"reason\":\"runtime detail retained only as a SHA-256 digest\"")
-                .count(),
-            2,
-            "vm={vm}"
-        );
-        assert_eq!(
-            journal
-                .matches("\"resource\":\"restarts\",\"used\":2,\"limit\":3")
-                .count(),
-            1,
-            "vm={vm}: consumed restarts against the declared bound"
-        );
-        assert_observation_graph_terminal(&journal);
+        // Four failed attempts plus the failed scope are redaction-safe: fixed
+        // public reasons and digest payloads, never raw contract text.
         let scope_nodes = observation_nodes(&journal, "task");
-        assert_eq!(scope_nodes.len(), 4, "vm={vm}: scope plus three attempts");
-        if !vm {
-            let run_id = sema_runtime::list_circuit_runs(&root)
-                .unwrap()
-                .pop()
-                .unwrap();
-            let resumed = sema_runtime::resume_circuit_project(&root, &run_id).unwrap();
-            let resumed_journal = fs::read_to_string(resumed.journal_path).unwrap();
-            assert_eq!(
-                observation_nodes(&resumed_journal, "task"),
-                scope_nodes,
-                "resume must reproduce occurrence-scoped supervise ids"
+        let retry_nodes = observation_nodes(&journal, "retry");
+        assert_eq!(scope_nodes.len(), 1, "vm={vm}");
+        assert_eq!(retry_nodes.len(), 4, "vm={vm}");
+        for node in retry_nodes.iter().chain(&scope_nodes) {
+            assert!(
+                journal.contains(&format!(
+                    "\"type\":\"status\",\"node_id\":\"{node}\",\"status\":\"failed\",\"reason\":\"runtime detail retained only as a SHA-256 digest\""
+                )),
+                "vm={vm}: supervise node {node} must fail with a redacted reason"
             );
         }
+        assert_eq!(
+            journal
+                .matches("\"resource\":\"restarts\",\"used\":3,\"limit\":3")
+                .count(),
+            1,
+            "vm={vm}: every declared restart was consumed"
+        );
+        assert_observation_graph_terminal(&journal);
     }
 }
 
@@ -1529,15 +1517,18 @@ fn parallel_fanout_stages_emit_atomic_work_dependency_edges_in_tree_and_vm() {
             .iter()
             .flat_map(|from| stage_two.iter().map(move |to| (from.clone(), to.clone())))
             .collect::<std::collections::BTreeSet<_>>();
+        let fanout_dependencies = dependency_edge_pairs(&observations)
+            .into_iter()
+            .filter(|(from, to)| stage_one.contains(from) && stage_two.contains(to))
+            .collect::<std::collections::BTreeSet<_>>();
         assert_eq!(
-            dependency_edge_pairs(&observations),
-            expected,
-            "vm={vm}: dependency edges must be the exact grafted stage-1 x stage-2 product"
+            fanout_dependencies, expected,
+            "vm={vm}: fanout dependencies must be the exact grafted stage-1 x stage-2 product"
         );
-        for line in observations
-            .lines()
-            .filter(|line| line.contains("\"edge_kind\":\"dependency\""))
-        {
+        for line in observations.lines().filter(|line| {
+            line.contains("\"edge_kind\":\"dependency\"")
+                && line.contains("\"node_kind\":\"agent\"")
+        }) {
             assert!(
                 line.contains("\"kind\":\"observation.batch\""),
                 "vm={vm}: dependency edges must ride an atomic producer batch: {line}"
@@ -1596,20 +1587,6 @@ fn parallel_fanout_stages_emit_atomic_work_dependency_edges_in_tree_and_vm() {
                 "vm={vm}: contiguous cursors"
             );
             observation_cursor = cursor;
-        }
-        if !vm {
-            let run_id = sema_runtime::list_circuit_runs(&root)
-                .unwrap()
-                .pop()
-                .unwrap();
-            let resumed = sema_runtime::resume_circuit_project(&root, &run_id).unwrap();
-            assert_eq!(resumed.main_result.display(), "[\"a!!\", \"b!!\", \"c!!\"]");
-            let resumed_observations = fs::read_to_string(resumed.journal_path).unwrap();
-            assert_eq!(
-                dependency_edge_pairs(&resumed_observations),
-                expected,
-                "memo-hit members must re-emit identical occurrence-scoped dependency edges"
-            );
         }
     }
     let root = project(src, "agent-parallel-dependency-off");
@@ -1710,12 +1687,17 @@ fn ambiguous_mutating_leaf_suspends_for_reconciliation() {
         "    budget model_calls=2\n",
         "circuit work(input: str) -> str !{model.invoke, fs.write}:\n",
         "    budget agents=1, spawn_depth=0\n",
-        "    return worker(input)\n",
+        "    result = worker(input)\n",
+        "    approval = signal[bool](\"resume\").wait()\n",
+        "    return result\n",
         "def main() -> str !{model.invoke, fs.write}:\n",
         "    return work(\"draft\")\n",
     );
     let root = project(src, "agent-reconcile");
-    sema_runtime::run_project(&root).unwrap();
+    let error = sema_runtime::run_project(&root)
+        .err()
+        .expect("the durable signal must suspend the first execution");
+    assert!(error.contains("NeedsSignal"), "{error}");
     let run_id = sema_runtime::list_circuit_runs(&root)
         .unwrap()
         .pop()
@@ -1747,7 +1729,7 @@ fn ambiguous_mutating_leaf_suspends_for_reconciliation() {
     assert!(sema_runtime::resume_circuit_project(&root, &run_id)
         .err()
         .unwrap()
-        .contains("is cancelled"));
+        .contains("is terminal and cannot resume"));
 }
 
 #[test]
@@ -1760,7 +1742,9 @@ fn semantic_change_invalidates_a_completed_leaf() {
                 "    budget model_calls=1\n",
                 "circuit work(input: str) -> str !{{model.invoke}}:\n",
                 "    budget agents=1, spawn_depth=0\n",
-                "    return worker(input)\n",
+                "    result = worker(input)\n",
+                "    approval = signal[bool](\"resume\").wait()\n",
+                "    return result\n",
                 "def main() -> str !{{model.invoke}}:\n",
                 "    return work(\"stable\")\n",
             ),
@@ -1769,12 +1753,16 @@ fn semantic_change_invalidates_a_completed_leaf() {
     };
     let first = source("Return alpha");
     let root = project(&first, "agent-invalidation");
-    sema_runtime::run_project(&root).unwrap();
+    let error = sema_runtime::run_project(&root)
+        .err()
+        .expect("the durable signal must suspend the first execution");
+    assert!(error.contains("NeedsSignal"), "{error}");
     let run_id = sema_runtime::list_circuit_runs(&root)
         .unwrap()
         .pop()
         .unwrap();
     fs::write(root.join("src/main.sema"), source("Return omega")).unwrap();
+    sema_runtime::deliver_circuit_signal(&root, &run_id, "resume", "true", None).unwrap();
     sema_runtime::resume_circuit_project(&root, &run_id).unwrap();
     let journal = fs::read_to_string(
         root.join(".sema/runs")

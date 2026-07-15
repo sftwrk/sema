@@ -24,6 +24,10 @@ use sema_core::span::Span;
 use crate::dict::DictVal;
 use crate::errors::ExecResult;
 use crate::interp::{Ctx, Interp};
+use crate::pybridge::process_limits::{
+    configure_managed_child, read_bounded_line, terminate_managed_child, ChildResourceMonitor,
+    SANDBOX_MEMORY_BYTES,
+};
 use crate::value::{ModelVal, Value};
 
 const MAX_SKILL_BYTES: u64 = 1 << 20;
@@ -32,6 +36,8 @@ const MAX_SKILL_DIRECTORY_ENTRIES: usize = 1024;
 const MAX_SKILL_DIRECTORY_FILES: usize = 256;
 const MAX_SKILL_CONTEXT_BYTES: usize = 8 << 20;
 const MAX_SKILL_FRONTMATTER_FIELDS: usize = 128;
+const MAX_MCP_RESPONSE_BYTES: usize = 8 << 20;
+const MCP_RESPONSE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
 
 struct SkillFailure {
     kind: &'static str,
@@ -752,7 +758,11 @@ impl Interp {
             return self.err_at(ctx, span, "Denied", &reason);
         }
         match self.sandbox_command(program, argv) {
-            Ok((program, argv)) => Ok(McpCommand { program, argv }),
+            Ok(command) => Ok(McpCommand {
+                program: command.program,
+                argv: command.argv,
+                scratch: command.scratch,
+            }),
             Err(reason) => self.err_at(ctx, span, "Denied", &reason),
         }
     }
@@ -782,7 +792,9 @@ impl Interp {
                 }
                 let cmd = args.first().map(Value::text).unwrap_or_default();
                 let command = self.prepare_mcp_command(ctx, span, &cmd)?;
-                match mcp_list_tools(&self.root, &command) {
+                let result = mcp_list_tools(&self.root, &command);
+                self.release_sandbox_scratch(command.scratch.as_deref());
+                match result {
                     Ok(tools) => Ok(tools),
                     Err(e) => self.err_at(ctx, span, "McpError", &e),
                 }
@@ -797,7 +809,10 @@ impl Interp {
                         self.mcp_sessions.push(Some(s));
                         Ok(Value::Int(id as i64))
                     }
-                    Err(e) => self.err_at(ctx, span, "McpError", &format!("connect {cmd}: {e}")),
+                    Err(e) => {
+                        self.release_sandbox_scratch(command.scratch.as_deref());
+                        self.err_at(ctx, span, "McpError", &format!("connect {cmd}: {e}"))
+                    }
                 }
             }
             "close" => {
@@ -805,7 +820,8 @@ impl Interp {
                     let id = *id as usize;
                     if let Some(slot) = self.mcp_sessions.get_mut(id) {
                         if let Some(s) = slot.take() {
-                            s.close();
+                            let scratch = s.close();
+                            self.release_sandbox_scratch(scratch.as_deref());
                         }
                     }
                 }
@@ -838,7 +854,9 @@ impl Interp {
                     Err(error) => return self.err_at(ctx, span, "JsonError", &error),
                 };
                 let command = self.prepare_mcp_command(ctx, span, &cmd)?;
-                match mcp_call_tool(&self.root, &command, &tool, &arg_json) {
+                let result = mcp_call_tool(&self.root, &command, &tool, &arg_json);
+                self.release_sandbox_scratch(command.scratch.as_deref());
+                match result {
                     Ok(v) => Ok(v),
                     Err(e) => self.err_at(ctx, span, "McpError", &e),
                 }
@@ -848,7 +866,9 @@ impl Interp {
                 // through the same skills.register path (uniform surface).
                 let cmd = args.first().map(Value::text).unwrap_or_default();
                 let command = self.prepare_mcp_command(ctx, span, &cmd)?;
-                let tools = mcp_list_tools(&self.root, &command).map_err(|e| {
+                let result = mcp_list_tools(&self.root, &command);
+                self.release_sandbox_scratch(command.scratch.as_deref());
+                let tools = result.map_err(|e| {
                     crate::errors::Flow::Error(crate::errors::RtError::new("McpError", &e))
                 })?;
                 let mut out = Vec::new();
@@ -893,6 +913,7 @@ fn encode_mcp_args(value: Option<&Value>) -> Result<String, String> {
 struct McpCommand {
     program: String,
     argv: Vec<String>,
+    scratch: Option<PathBuf>,
 }
 
 fn parse_mcp_command(cmd: &str) -> Result<(String, Vec<String>), String> {
@@ -903,19 +924,40 @@ fn parse_mcp_command(cmd: &str) -> Result<(String, Vec<String>), String> {
 
 struct McpChild {
     child: Option<std::process::Child>,
+    resource_monitor: Option<ChildResourceMonitor>,
+    scratch: Option<PathBuf>,
 }
 
 impl McpChild {
     fn spawn(root: &std::path::Path, command: &McpCommand) -> Result<Self, String> {
-        let child = std::process::Command::new(&command.program)
+        let mut process = std::process::Command::new(&command.program);
+        process
             .args(&command.argv)
-            .current_dir(root) // relative script paths resolve against the project
+            .current_dir(root)
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        configure_managed_child(&mut process, command.scratch.is_some());
+        let mut child = process
             .spawn()
-            .map_err(|e| format!("spawn {}: {e}", command.program))?;
-        Ok(Self { child: Some(child) })
+            .map_err(|error| format!("spawn {}: {error}", command.program))?;
+        let resource_monitor = match ChildResourceMonitor::start(
+            child.id(),
+            "MCP server",
+            command.scratch.clone(),
+            command.scratch.as_ref().map(|_| SANDBOX_MEMORY_BYTES),
+        ) {
+            Ok(monitor) => monitor,
+            Err(error) => {
+                terminate_managed_child(&mut child);
+                return Err(error.to_string());
+            }
+        };
+        Ok(Self {
+            child: Some(child),
+            resource_monitor,
+            scratch: command.scratch.clone(),
+        })
     }
 
     fn take_stdin(&mut self) -> Option<std::process::ChildStdin> {
@@ -926,10 +968,19 @@ impl McpChild {
         self.child.as_mut()?.stdout.take()
     }
 
+    fn resource_failure(&self) -> Option<String> {
+        self.resource_monitor
+            .as_ref()
+            .and_then(ChildResourceMonitor::failure)
+            .map(|error| error.to_string())
+    }
+
     fn stop(&mut self) {
+        if let Some(monitor) = &mut self.resource_monitor {
+            monitor.stop();
+        }
         if let Some(mut child) = self.child.take() {
-            let _ = child.kill();
-            let _ = child.wait();
+            terminate_managed_child(&mut child);
         }
     }
 }
@@ -947,48 +998,8 @@ fn mcp_rpc(
     method: &str,
     params: &str,
 ) -> Result<Value, String> {
-    let mut child = McpChild::spawn(root, command)?;
-    let mut stdin = child.take_stdin().ok_or("no stdin")?;
-    let stdout = child.take_stdout().ok_or("no stdout")?;
-    let mut reader = BufReader::new(stdout);
-
-    let init = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"sema","version":"0.1"}}}"#;
-    let call = format!(r#"{{"jsonrpc":"2.0","id":2,"method":"{method}","params":{params}}}"#);
-    writeln!(stdin, "{init}").map_err(|e| e.to_string())?;
-    writeln!(
-        stdin,
-        r#"{{"jsonrpc":"2.0","method":"notifications/initialized"}}"#
-    )
-    .map_err(|e| e.to_string())?;
-    writeln!(stdin, "{call}").map_err(|e| e.to_string())?;
-    stdin.flush().ok();
-
-    // Read line-delimited JSON responses until we see id==2.
-    let mut result = Value::None;
-    let mut line = String::new();
-    for _ in 0..64 {
-        line.clear();
-        if reader.read_line(&mut line).map_err(|e| e.to_string())? == 0 {
-            break;
-        }
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        if let Ok(v) = crate::json::parse(trimmed) {
-            if let Value::Dict(d) = &v {
-                let is_target = d.borrow().get("id").and_then(|i| i.as_f64()) == Some(2.0);
-                if is_target {
-                    result = d.borrow().get("result").cloned().unwrap_or(Value::None);
-                    break;
-                }
-            }
-        }
-    }
-    child.stop();
-    crate::value::reject_rational_boundary(&result, "MCP JSON-RPC")?;
-    crate::value::reject_typed_map_boundary(&result, "MCP JSON-RPC")?;
-    Ok(result)
+    let mut session = McpSession::connect(root, command)?;
+    session.rpc(method, params)
 }
 
 fn mcp_list_tools(root: &std::path::Path, command: &McpCommand) -> Result<Value, String> {
@@ -1019,7 +1030,7 @@ fn mcp_call_tool(
 pub struct McpSession {
     child: McpChild,
     stdin: std::process::ChildStdin,
-    reader: BufReader<std::process::ChildStdout>,
+    reader: Option<BufReader<std::process::ChildStdout>>,
     next_id: u64,
 }
 
@@ -1029,7 +1040,7 @@ impl McpSession {
         let mut child = McpChild::spawn(root, command)?;
         let mut stdin = child.take_stdin().ok_or("no stdin")?;
         let stdout = child.take_stdout().ok_or("no stdout")?;
-        let mut reader = BufReader::new(stdout);
+        let reader = BufReader::new(stdout);
         let init = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"sema","version":"0.1"}}}"#;
         writeln!(stdin, "{init}").map_err(|e| e.to_string())?;
         writeln!(
@@ -1038,11 +1049,11 @@ impl McpSession {
         )
         .map_err(|e| e.to_string())?;
         stdin.flush().ok();
-        read_result(&mut reader, 1)?; // consume the initialize response
+        let (reader, _) = read_result_with_deadline(&mut child, reader, 1)?;
         Ok(McpSession {
             child,
             stdin,
-            reader,
+            reader: Some(reader),
             next_id: 2,
         })
     }
@@ -1056,7 +1067,17 @@ impl McpSession {
         )
         .map_err(|e| e.to_string())?;
         self.stdin.flush().ok();
-        read_result(&mut self.reader, id)
+        let reader = self.reader.take().ok_or("mcp response reader is closed")?;
+        match read_result_with_deadline(&mut self.child, reader, id) {
+            Ok((reader, result)) => {
+                self.reader = Some(reader);
+                Ok(result)
+            }
+            Err(error) => {
+                self.child.stop();
+                Err(error)
+            }
+        }
     }
 
     pub fn tools(&mut self) -> Result<Value, String> {
@@ -1074,14 +1095,14 @@ impl McpSession {
         self.rpc("tools/call", &params)
     }
 
-    /// Stop the owned direct child exactly once. Whole-process-tree containment
-    /// belongs to the future production-confined runner, not this lifecycle guard.
+    /// Stop the owned child and its managed process group exactly once.
     pub fn stop(&mut self) {
         self.child.stop();
     }
 
-    pub fn close(mut self) {
+    pub fn close(mut self) -> Option<PathBuf> {
         self.stop();
+        self.child.scratch.take()
     }
 }
 
@@ -1091,28 +1112,87 @@ impl Drop for McpSession {
     }
 }
 
-/// Read line-delimited JSON-RPC responses until the one matching `id`.
-fn read_result<R: BufRead>(reader: &mut R, id: u64) -> Result<Value, String> {
-    let mut line = String::new();
-    for _ in 0..1024 {
-        line.clear();
-        if reader.read_line(&mut line).map_err(|e| e.to_string())? == 0 {
-            return Err("mcp server closed the stream".into());
+fn read_result_with_deadline(
+    child: &mut McpChild,
+    mut reader: BufReader<std::process::ChildStdout>,
+    id: u64,
+) -> Result<(BufReader<std::process::ChildStdout>, Value), String> {
+    let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+    let reader_thread = std::thread::Builder::new()
+        .name("sema-mcp-response".into())
+        .spawn(move || {
+            let result = read_matching_response(&mut reader, id);
+            let _ = sender.send((reader, result));
+        })
+        .map_err(|error| format!("spawn MCP response reader: {error}"))?;
+    match receiver.recv_timeout(MCP_RESPONSE_TIMEOUT) {
+        Ok((reader, result)) => {
+            reader_thread
+                .join()
+                .map_err(|_| "MCP response reader panicked".to_string())?;
+            if let Some(error) = child.resource_failure() {
+                return Err(error);
+            }
+            let line = result?;
+            Ok((reader, decode_mcp_result(&line, id)?))
         }
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+            child.stop();
+            // A descendant may still own stdout on platforms without process-group
+            // termination. Detach the reader so the response deadline stays hard.
+            Err(format!(
+                "MCP response exceeded {} ms",
+                MCP_RESPONSE_TIMEOUT.as_millis()
+            ))
+        }
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+            child.stop();
+            let _ = reader_thread.join();
+            Err("MCP response reader disconnected".into())
+        }
+    }
+}
+
+fn read_matching_response(reader: &mut impl BufRead, id: u64) -> Result<String, String> {
+    for _ in 0..1024 {
+        let line =
+            read_bounded_line(reader, MAX_MCP_RESPONSE_BYTES).map_err(|error| error.to_string())?;
         let trimmed = line.trim();
         if trimmed.is_empty() {
             continue;
         }
-        if let Ok(Value::Dict(d)) = crate::json::parse(trimmed) {
-            if d.borrow().get("id").and_then(|i| i.as_f64()) == Some(id as f64) {
-                let result = d.borrow().get("result").cloned().unwrap_or(Value::None);
-                crate::value::reject_rational_boundary(&result, "MCP JSON-RPC")?;
-                crate::value::reject_typed_map_boundary(&result, "MCP JSON-RPC")?;
-                return Ok(result);
+        if let Ok(Value::Dict(fields)) = crate::json::parse(trimmed) {
+            if fields.borrow().get("id").and_then(|value| value.as_f64()) == Some(id as f64) {
+                return Ok(line);
             }
         }
     }
     Err("no matching MCP response".into())
+}
+
+fn decode_mcp_result(line: &str, id: u64) -> Result<Value, String> {
+    let Value::Dict(fields) = crate::json::parse(line.trim()).map_err(|error| error.to_string())?
+    else {
+        return Err("matching MCP response is not an object".into());
+    };
+    if fields.borrow().get("id").and_then(|value| value.as_f64()) != Some(id as f64) {
+        return Err("MCP response id changed during decoding".into());
+    }
+    let result = fields
+        .borrow()
+        .get("result")
+        .cloned()
+        .unwrap_or(Value::None);
+    crate::value::reject_rational_boundary(&result, "MCP JSON-RPC")?;
+    crate::value::reject_typed_map_boundary(&result, "MCP JSON-RPC")?;
+    Ok(result)
+}
+
+/// Read line-delimited JSON-RPC responses until the one matching `id`.
+#[cfg(test)]
+fn read_result<R: BufRead>(reader: &mut R, id: u64) -> Result<Value, String> {
+    let line = read_matching_response(reader, id)?;
+    decode_mcp_result(&line, id)
 }
 
 #[cfg(test)]
@@ -1135,6 +1215,7 @@ mod tests {
         let command = McpCommand {
             program: "/bin/sh".to_string(),
             argv: vec!["server.sh".to_string()],
+            scratch: None,
         };
         (root, command)
     }

@@ -122,6 +122,45 @@ def main() -> any !{}:
 }
 
 #[test]
+fn indexed_quantified_and_keyword_logic_spellings_cross_both_engines() {
+    let source = r#"equation spellings() -> any:
+    return [
+        (⋃_{s ∈ {1, 2}} {s}) = {1, 2},
+        (⋂_{s ∈ {{1, 2}, {2, 3}}} s) = {2},
+        not false,
+        true and true,
+        false or true,
+        true xor false,
+        ∀ x ∈ 0..3 : x >= 0,
+        ∃ x ∈ 0..3 : x = 2,
+        ∃! x ∈ 0..3 : x = 2,
+        1 = 1,
+        1 ≠ 2,
+        1 <= 1,
+        1 ≤ 1,
+        2 > 1,
+        2 >= 2,
+        2 ≥ 2,
+        min(3, 1, 2) = 1,
+        max(3, 1, 2) = 3,
+    ]
+
+def main() -> any !{}:
+    return spellings()
+"#;
+    let tree = run(source, false).unwrap();
+    let vm = run(source, true).unwrap();
+    assert_eq!(tree.display(), vm.display());
+    for value in values(&tree) {
+        assert!(
+            value.eq_val(&Value::Bool(true)) || value.eq_val(&Value::Truth(TruthValue::True)),
+            "{}",
+            value.display()
+        );
+    }
+}
+
+#[test]
 fn coercions_nonfinite_unknown_and_resource_failures_are_typed() {
     for vm in [false, true] {
         for (source_expression, expected) in [

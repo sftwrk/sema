@@ -9,18 +9,19 @@ native agents and circuits; `sema-runtime`'s `langgraph_parity` test compares
 canonical final state, canonical worker event sequences, and counters.
 
 `SCENARIO` selects one lane per process (all spellings are 8 bytes so the
-parity test can swap scenarios and resume runs without moving source spans):
+parity test can swap scenarios and fork completed checkpoints without moving
+source spans):
 
 - `matrix00` (default): fan-out at 1/3/16/64 workers, retry-with-rollback,
   and the approval-request phase — one canonical JSON line each.
-- `fanout01|fanout03|fanout16|fanout64`, `retry000`: single lanes. A resumed
-  `fanout03` run is the replay lane (all worker leaves reused, zero model
-  calls); resuming it after the planner's `Methods:`->`Results:` edit is the
-  fork lane (exactly one leaf re-executes).
-- `approve0`/`approve1`: approval request, then resume-with-decision on the
-  same run id (all leaves reused). Sema has no durable typed interrupt value
-  yet, so the decision arrives as typed circuit input on resume; the runtime
-  gap is classified in the example README.
+- `fanout01|fanout03|fanout16|fanout64`, `retry000`: single lanes. Forking the
+  completed `fanout03` run from its final checkpoint is the replay lane (all
+  worker leaves reused, zero model calls); applying the planner's
+  `Methods:`->`Results:` edit before another fork is the selective lane
+  (exactly one leaf re-executes).
+- `approve0`/`approve1`: approval request, then a final-checkpoint fork with
+  the decision as typed input (all leaves reused). Sema has no durable typed
+  interrupt value yet; the runtime gap is classified in the example README.
 """
 
 assure silver

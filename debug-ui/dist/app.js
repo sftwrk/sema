@@ -63,6 +63,7 @@ const state = {
     mergedObservations: [],
     observationGraphRuns: [],
     observationGraphLoaded: false,
+    timeTravelCursor: null,
 };
 const sourceState = {
     phase: "unavailable",
@@ -969,6 +970,198 @@ export function projectObservationSpans(observations) {
     }
     return [...spans.values()];
 }
+export function snapObservationCursor(observations, requested) {
+    if (!Number.isSafeInteger(requested) || requested < 0) {
+        throw new Error("observation replay cursor must be a nonnegative exact integer");
+    }
+    let previous = 0;
+    for (const observation of observations) {
+        if (observation.cursor <= previous) {
+            throw new Error("observation replay cursors are not strictly increasing");
+        }
+        previous = observation.cursor;
+    }
+    let low = 0;
+    let high = observations.length;
+    while (low < high) {
+        const middle = low + Math.floor((high - low) / 2);
+        if (observations[middle].cursor <= requested)
+            low = middle + 1;
+        else
+            high = middle;
+    }
+    return low === 0 ? 0 : observations[low - 1].cursor;
+}
+export function observationsAtCursor(observations, requested) {
+    const cursor = snapObservationCursor(observations, requested);
+    return observations.filter((observation) => observation.cursor <= cursor);
+}
+function checkedNanosecondSum(left, right) {
+    const sum = left + right;
+    if (!Number.isSafeInteger(sum))
+        throw new Error("observation duration exceeds the exact integer range");
+    return sum;
+}
+export function projectCriticalPath(observations, externalRoot) {
+    const graph = projectObservationGraph(observations, externalRoot);
+    if (!graph.nodes.length)
+        return { node_ids: [], duration_ns: 0, closed_spans: 0, complete: true };
+    const spans = projectObservationSpans(observations);
+    const durationByNode = new Map(graph.nodes.map((node) => [node.node_id, 0]));
+    const closedByNode = new Map();
+    const incompleteNodes = new Set();
+    for (const span of spans) {
+        if (span.end_ns === null) {
+            incompleteNodes.add(span.node_id);
+            continue;
+        }
+        const duration = span.end_ns - span.start_ns;
+        durationByNode.set(span.node_id, checkedNanosecondSum(durationByNode.get(span.node_id) ?? 0, duration));
+        closedByNode.set(span.node_id, (closedByNode.get(span.node_id) ?? 0) + 1);
+    }
+    const adjacency = new Map(graph.nodes.map((node) => [node.node_id, new Set()]));
+    const indegree = new Map(graph.nodes.map((node) => [node.node_id, 0]));
+    const addArc = (from, to) => {
+        const targets = adjacency.get(from);
+        if (targets.has(to))
+            return;
+        targets.add(to);
+        indegree.set(to, indegree.get(to) + 1);
+    };
+    for (const node of graph.nodes)
+        if (node.parent_id)
+            addArc(node.parent_id, node.node_id);
+    for (const edge of graph.edges)
+        addArc(edge.from, edge.to);
+    const ready = [...indegree].filter(([, degree]) => degree === 0).map(([nodeId]) => nodeId);
+    const distance = new Map(graph.nodes.map((node) => [
+        node.node_id,
+        indegree.get(node.node_id) === 0
+            ? durationByNode.get(node.node_id) ?? 0
+            : Number.NEGATIVE_INFINITY,
+    ]));
+    const predecessor = new Map();
+    for (let index = 0; index < ready.length; index += 1) {
+        const nodeId = ready[index];
+        for (const target of adjacency.get(nodeId)) {
+            const candidate = checkedNanosecondSum(distance.get(nodeId), durationByNode.get(target) ?? 0);
+            if (candidate > distance.get(target)) {
+                distance.set(target, candidate);
+                predecessor.set(target, nodeId);
+            }
+            const remaining = indegree.get(target) - 1;
+            indegree.set(target, remaining);
+            if (remaining === 0)
+                ready.push(target);
+        }
+    }
+    let terminal = graph.nodes[0].node_id;
+    for (const node of graph.nodes.slice(1)) {
+        if (distance.get(node.node_id) > distance.get(terminal))
+            terminal = node.node_id;
+    }
+    const nodeIds = [terminal];
+    while (predecessor.has(nodeIds[0]))
+        nodeIds.unshift(predecessor.get(nodeIds[0]));
+    return {
+        node_ids: nodeIds,
+        duration_ns: distance.get(terminal),
+        closed_spans: nodeIds.reduce((total, nodeId) => total + (closedByNode.get(nodeId) ?? 0), 0),
+        complete: nodeIds.every((nodeId) => !incompleteNodes.has(nodeId)),
+    };
+}
+export function projectFlameLanes(observations, externalRoot) {
+    const graph = projectObservationGraph(observations, externalRoot);
+    const nodes = new Map(graph.nodes.map((node) => [node.node_id, node]));
+    const critical = new Set(projectCriticalPath(observations, externalRoot).node_ids);
+    const depth = (nodeId) => {
+        let current = nodes.get(nodeId);
+        let value = 0;
+        while (current?.parent_id) {
+            value += 1;
+            current = nodes.get(current.parent_id);
+        }
+        return value;
+    };
+    return projectObservationSpans(observations)
+        .flatMap((span) => {
+        if (span.end_ns === null)
+            return [];
+        const node = nodes.get(span.node_id);
+        if (!node)
+            throw new Error(`span ${span.span_id} references undeclared node ${span.node_id}`);
+        return [{
+                ...span,
+                end_ns: span.end_ns,
+                duration_ns: span.end_ns - span.start_ns,
+                node_kind: node.node_kind,
+                attempt: node.attempt,
+                depth: depth(node.node_id),
+                critical: critical.has(node.node_id),
+            }];
+    })
+        .sort((left, right) => left.run_id.localeCompare(right.run_id)
+        || left.start_ns - right.start_ns
+        || left.node_id.localeCompare(right.node_id));
+}
+export function projectOperationalHealth(observations, externalRoot) {
+    const graph = projectObservationGraph(observations, externalRoot);
+    const proofIds = new Set(graph.nodes.filter((node) => node.node_kind === "proof").map((node) => node.node_id));
+    const artifacts = new Map();
+    const inputs = new Map();
+    const incompleteInputs = new Set();
+    const terminalStatuses = new Map();
+    let gapRecords = 0;
+    let lostRecords = 0;
+    for (const observation of observations) {
+        const record = observation.record;
+        if (record.type === "gap") {
+            gapRecords += 1;
+            lostRecords = checkedNanosecondSum(lostRecords, record.lost_records);
+        }
+        else if ("node_id" in record && proofIds.has(record.node_id)) {
+            if (record.type === "artifact") {
+                const values = artifacts.get(record.node_id) ?? new Set();
+                values.add(record.digest);
+                artifacts.set(record.node_id, values);
+            }
+            else if (record.type === "input") {
+                const values = inputs.get(record.node_id) ?? new Set();
+                values.add(record.digest);
+                inputs.set(record.node_id, values);
+                if (!record.complete)
+                    incompleteInputs.add(record.node_id);
+            }
+            else if (record.type === "status"
+                && ["complete", "failed", "cancelled"].includes(record.status)) {
+                const values = terminalStatuses.get(record.node_id) ?? new Set();
+                values.add(record.status);
+                terminalStatuses.set(record.node_id, values);
+            }
+        }
+    }
+    const proofDrift = new Set();
+    for (const nodeId of proofIds) {
+        if ((artifacts.get(nodeId)?.size ?? 0) > 1
+            || (inputs.get(nodeId)?.size ?? 0) > 1
+            || (terminalStatuses.get(nodeId)?.size ?? 0) > 1)
+            proofDrift.add(nodeId);
+    }
+    const retryNodes = graph.nodes.filter((node) => node.node_kind === "retry" || node.attempt > 1);
+    const proofNodes = graph.nodes.filter((node) => proofIds.has(node.node_id));
+    return {
+        retry_nodes: retryNodes.length,
+        retry_failures: retryNodes.filter((node) => node.status === "failed" || node.status === "cancelled").length,
+        max_attempt: Math.max(1, ...graph.nodes.map((node) => node.attempt)),
+        proof_nodes: proofNodes.length,
+        proof_failures: proofNodes.filter((node) => node.status === "failed" || node.status === "cancelled").length,
+        proof_without_artifact: proofNodes.filter((node) => node.status === "complete" && !(artifacts.get(node.node_id)?.size)).length,
+        proof_incomplete_inputs: incompleteInputs.size,
+        proof_drift_nodes: proofDrift.size,
+        gap_records: gapRecords,
+        lost_records_lower_bound: lostRecords,
+    };
+}
 function projectObservationArtifactsForGraph(observations, graph) {
     const nodeStatuses = new Map(graph.nodes.map((node) => [node.node_id, node.status]));
     const artifacts = new Map();
@@ -1315,7 +1508,7 @@ export function deriveRunInsights(events) {
         gapEvents: kinds.filter((kind) => kind.includes("gap") || kind.includes("drop") || kind.includes("truncat")).length,
     };
 }
-function parseSourceError(text) {
+function parseResponseError(text) {
     let value;
     try {
         value = JSON.parse(text);
@@ -1325,10 +1518,12 @@ function parseSourceError(text) {
     }
     if (!isObject(value) || !hasExactKeys(value, ["error"]) || !isObject(value.error)
         || !hasExactKeys(value.error, ["kind", "message"])
-        || !isSafeLabel(value.error.kind, 64) || !value.error.kind.startsWith("source.")
+        || !isSafeLabel(value.error.kind, 64)
         || !isSafeLabel(value.error.message, 2_048))
         return null;
-    return new SourceRequestError(value.error.kind, value.error.message);
+    return value.error.kind.startsWith("source.")
+        ? new SourceRequestError(value.error.kind, value.error.message)
+        : new Error(`${value.error.kind}: ${value.error.message}`);
 }
 function parseContentLength(value, maximumBytes) {
     if (value === null)
@@ -1370,7 +1565,7 @@ async function getText(path, maximumBytes) {
         throw new Error("server response is not valid UTF-8");
     }
     if (!response.ok)
-        throw parseSourceError(text) ?? new Error(`${response.status} ${response.statusText}`);
+        throw parseResponseError(text) ?? new Error(`${response.status} ${response.statusText}`);
     return text;
 }
 function parseJson(text, label) {
@@ -1436,6 +1631,20 @@ function notice(message) {
 function shortId(value) {
     return value.length > 30 ? `${value.slice(0, 14)}…${value.slice(-11)}` : value;
 }
+function observationView() {
+    if (state.timeTravelCursor !== null) {
+        return {
+            observations: observationsAtCursor(state.observations, state.timeTravelCursor),
+            externalRoot: state.observationParentLinkage?.node_id,
+        };
+    }
+    return state.observationGraphLoaded
+        ? { observations: state.mergedObservations }
+        : {
+            observations: state.observations,
+            externalRoot: state.observationParentLinkage?.node_id,
+        };
+}
 function renderManifest(manifest) {
     element("project-name").textContent = manifest.project;
     element("run-subtitle").textContent = `${manifest.run_id} · started ${manifest.started_at}`;
@@ -1459,6 +1668,7 @@ function renderManifest(manifest) {
         ["Integrity", manifest.integrity.schema],
         ["Journal", manifest.journal_path],
         ["Sources", manifest.source_snapshot ? manifest.source_snapshot.schema : "Unavailable for this run"],
+        ["Attach", "Loopback token · read-only"],
     ];
     const provenance = manifest.execution_provenance;
     if (provenance) {
@@ -1647,6 +1857,34 @@ function renderInsights() {
         ["Declarations", sourceIndex ? String(sourceIndex.declaration_count) : "Unavailable"],
         ["Nested AST nodes", sourceIndex ? String(sourceIndex.ast_node_count) : "Unavailable"],
         ["Selected", selectedSource?.module_id ?? "No immutable source selected"],
+    ]);
+    const { observations, externalRoot } = observationView();
+    const critical = projectCriticalPath(observations, externalRoot);
+    const flames = projectFlameLanes(observations, externalRoot);
+    const health = projectOperationalHealth(observations, externalRoot);
+    renderFacts("execution-facts", [
+        ["Critical path", critical.node_ids.length
+                ? `${critical.node_ids.length} nodes · ${formatDuration(critical.duration_ns / 1_000_000_000)}`
+                : "No typed work"],
+        ["Path evidence", critical.complete
+                ? `${critical.closed_spans} closed spans`
+                : `Partial · ${critical.closed_spans} closed spans`],
+        ["Flame lanes", flames.length ? `${flames.length} closed spans · depth ${Math.max(...flames.map((lane) => lane.depth))}` : "None"],
+        ["Retry nodes", health.retry_nodes
+                ? `${health.retry_nodes} · ${health.retry_failures} failed`
+                : "None"],
+        ["Maximum attempt", String(health.max_attempt)],
+    ]);
+    renderFacts("proof-facts", [
+        ["Proof nodes", health.proof_nodes
+                ? `${health.proof_nodes} · ${health.proof_failures} failed`
+                : "None observed"],
+        ["Without artifact", String(health.proof_without_artifact)],
+        ["Incomplete inputs", String(health.proof_incomplete_inputs)],
+        ["Trust drift", health.proof_drift_nodes ? `${health.proof_drift_nodes} node(s)` : "None"],
+        ["Typed loss", health.gap_records
+                ? `${health.gap_records} gaps · ≥${health.lost_records_lower_bound} records`
+                : "None"],
     ]);
 }
 function selectedSourceSummary() {
@@ -1907,11 +2145,10 @@ export function edgePresentation(edgeKind) {
 function renderGraph() {
     const graph = element("transition-graph");
     graph.replaceChildren();
-    const observations = state.observationGraphLoaded
-        ? state.mergedObservations
-        : state.observations;
-    const projection = projectObservationGraph(observations, state.observationGraphLoaded ? undefined : state.observationParentLinkage?.node_id);
-    const artifactDigests = projectObservationArtifacts(observations, state.observationGraphLoaded ? undefined : state.observationParentLinkage?.node_id);
+    const { observations, externalRoot } = observationView();
+    const projection = projectObservationGraph(observations, externalRoot);
+    const artifactDigests = projectObservationArtifacts(observations, externalRoot);
+    const critical = new Set(projectCriticalPath(observations, externalRoot).node_ids);
     const nodes = projection.nodes.slice(0, GRAPH_NODE_LIMIT);
     if (!nodes.length) {
         const label = svg("text", { x: "450", y: "195", "text-anchor": "middle", class: "graph-label" });
@@ -1939,7 +2176,8 @@ function renderGraph() {
     nodes.forEach((node, index) => {
         const [x, y] = positions.get(node.node_id);
         const fill = node.status === "failed" ? "#ff7185" : node.status === "complete" ? "#5ee6cf" : colors[index % colors.length];
-        const circle = svg("circle", { cx: String(x), cy: String(y), r: "28", class: "graph-node", fill, tabindex: "0", role: "button" });
+        const className = critical.has(node.node_id) ? "graph-node critical-path" : "graph-node";
+        const circle = svg("circle", { cx: String(x), cy: String(y), r: "28", class: className, fill, tabindex: "0", role: "button" });
         const label = svg("text", { x: String(x), y: String(y + 3), "text-anchor": "middle", class: "graph-label" });
         label.textContent = node.title.length > 15 ? `${node.title.slice(0, 13)}…` : node.title;
         const count = svg("text", { x: String(x), y: String(y + 43), "text-anchor": "middle", class: "graph-count" });
@@ -1960,16 +2198,17 @@ function renderGraph() {
 function renderTimeline() {
     const timeline = element("timeline");
     timeline.replaceChildren();
-    const observations = state.observationGraphLoaded
-        ? state.mergedObservations
-        : state.observations;
-    const graph = projectObservationGraph(observations, state.observationGraphLoaded ? undefined : state.observationParentLinkage?.node_id);
+    const { observations, externalRoot } = observationView();
+    const graph = projectObservationGraph(observations, externalRoot);
     const nodeById = new Map(graph.nodes.map((node) => [node.node_id, node]));
-    const spans = projectObservationSpans(observations);
-    const visible = spans.slice(-TIMELINE_LIMIT);
+    const flames = projectFlameLanes(observations, externalRoot);
+    const visible = flames.slice(-TIMELINE_LIMIT);
+    const critical = projectCriticalPath(observations, externalRoot);
+    const retryCount = new Set(visible.filter((lane) => lane.attempt > 1 || lane.node_kind === "retry")
+        .map((lane) => lane.node_id)).size;
     element("timeline-note").textContent = visible.length
-        ? `Showing last ${visible.length} of ${spans.length.toLocaleString()} typed spans · process clocks normalized independently`
-        : "Waiting for typed spans";
+        ? `Showing last ${visible.length} of ${flames.length.toLocaleString()} closed spans · critical ${formatDuration(critical.duration_ns / 1_000_000_000)} · ${retryCount} retry lanes`
+        : "Waiting for closed typed spans";
     if (!visible.length)
         return;
     const laneIds = [...new Set(visible.map((span) => span.node_id))].slice(0, 10);
@@ -1978,7 +2217,7 @@ function renderTimeline() {
     for (const span of visible) {
         const range = rangeByRun.get(span.run_id) ?? { min: span.start_ns, max: span.start_ns + 1 };
         range.min = Math.min(range.min, span.start_ns);
-        range.max = Math.max(range.max, span.end_ns ?? span.start_ns, range.min + 1);
+        range.max = Math.max(range.max, span.end_ns, range.min + 1);
         rangeByRun.set(span.run_id, range);
     }
     laneIds.forEach((nodeId, index) => {
@@ -1986,7 +2225,8 @@ function renderTimeline() {
         timeline.append(svg("line", { x1: "126", y1: String(y), x2: "982", y2: String(y), class: "lane-line" }));
         const label = svg("text", { x: "116", y: String(y + 4), "text-anchor": "end", class: "lane-label" });
         const span = visible.find((candidate) => candidate.node_id === nodeId);
-        const title = `${nodeById.get(nodeId)?.title ?? nodeId} · ${shortId(span.run_id)}`;
+        const prefix = span.depth ? `${"·".repeat(Math.min(span.depth, 4))} ` : "";
+        const title = `${prefix}${nodeById.get(nodeId)?.title ?? nodeId} · a${span.attempt}`;
         label.textContent = title.length > 28 ? `${title.slice(0, 26)}…` : title;
         timeline.append(label);
     });
@@ -1998,11 +2238,22 @@ function renderTimeline() {
         const duration = Math.max(range.max - range.min, 1);
         const x = 126 + (span.start_ns - range.min) / duration * 856;
         const y = 28 + lane * 24;
-        if (span.end_ns !== null) {
-            const width = Math.max(2, (span.end_ns - span.start_ns) / duration * 856);
-            timeline.append(svg("rect", { x: String(x), y: String(y - 5), width: String(Math.min(width, 856)), height: "10", rx: "4", class: "event-bar", fill: colors[lane % colors.length] }));
-        }
-        const dot = svg("circle", { cx: String(x), cy: String(y), r: span.end_ns === null ? "5" : "3.5", class: "event-dot", fill: colors[index % colors.length], tabindex: "0", role: "button" });
+        const width = Math.max(2, span.duration_ns / duration * 856);
+        const classes = [
+            "event-bar",
+            span.critical ? "critical-path" : "",
+            span.attempt > 1 || span.node_kind === "retry" ? "retry" : "",
+        ].filter(Boolean).join(" ");
+        timeline.append(svg("rect", {
+            x: String(x),
+            y: String(y - 5),
+            width: String(Math.min(width, 856)),
+            height: "10",
+            rx: "4",
+            class: classes,
+            fill: colors[lane % colors.length],
+        }));
+        const dot = svg("circle", { cx: String(x), cy: String(y), r: "3.5", class: "event-dot", fill: colors[index % colors.length], tabindex: "0", role: "button" });
         const observation = observations.find((item) => item.record.type === "span" && item.record.span_id === span.span_id && item.record.phase === "start");
         dot.addEventListener("click", () => navigateObservation(observation));
         dot.addEventListener("keydown", (event) => {
@@ -2012,8 +2263,28 @@ function renderTimeline() {
         timeline.append(dot);
     });
 }
+function renderTimeTravelControls() {
+    const cursor = element("time-travel-cursor");
+    const label = element("time-travel-label");
+    const live = element("time-travel-live");
+    const maximum = state.observations.at(-1)?.cursor ?? 0;
+    if (state.timeTravelCursor !== null) {
+        state.timeTravelCursor = snapObservationCursor(state.observations, Math.min(state.timeTravelCursor, maximum));
+    }
+    const selected = state.timeTravelCursor ?? maximum;
+    cursor.max = String(maximum);
+    cursor.value = String(selected);
+    cursor.disabled = maximum === 0;
+    live.disabled = state.timeTravelCursor === null;
+    label.textContent = maximum === 0
+        ? "Live · no typed observations"
+        : state.timeTravelCursor === null
+            ? `Live · cursor ${maximum}`
+            : `Read-only replay · cursor ${selected}/${maximum} · local run`;
+}
 function renderAll(updateKindOptions = true) {
     renderStats();
+    renderTimeTravelControls();
     renderInsights();
     if (updateKindOptions)
         updateKinds();
@@ -2094,6 +2365,17 @@ if (typeof document !== "undefined") {
     element("source-select").addEventListener("change", (event) => {
         const selector = event.currentTarget;
         void loadSource(selector.value);
+    });
+    element("time-travel-cursor").addEventListener("input", (event) => {
+        const requested = Number(event.currentTarget.value);
+        if (!Number.isSafeInteger(requested) || requested < 0)
+            return;
+        state.timeTravelCursor = snapObservationCursor(state.observations, requested);
+        renderAll(false);
+    });
+    element("time-travel-live").addEventListener("click", () => {
+        state.timeTravelCursor = null;
+        renderAll(false);
     });
     void start();
 }

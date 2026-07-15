@@ -66,5 +66,3 @@ def estimate_cost(u: Usage, p: Pricing) -> f64 !{}
 **Returns** `f64`
 
 **Effects** `!{}`
-
-

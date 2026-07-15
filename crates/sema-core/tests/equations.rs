@@ -1,8 +1,8 @@
 //! Equation-block parsing (LANGUAGE §5.28): Unicode and ASCII forms.
 
 use sema_core::ast::{DeclKind, StmtKind};
-use sema_core::math_ast::{DiffKind, EqItemKind, MathKind};
-use sema_core::parser::parse;
+use sema_core::math_ast::{DiffKind, EqItemKind, MathBin, MathKind};
+use sema_core::parser::{parse, parse_math_expression};
 
 fn parses(src: &str) {
     if let Err(e) = parse(src) {
@@ -204,4 +204,18 @@ fn equation_literals_lower_exactly() {
         return_kind("1_000.5"),
         MathKind::Decimal(text) if text == "1000.5"
     ));
+}
+
+#[test]
+fn standalone_math_expression_parser_rejects_trailing_input() {
+    let expression =
+        parse_math_expression("x < y implies x + 1 <= y").expect("bounded SMT claim must parse");
+    assert!(matches!(
+        expression.kind,
+        MathKind::Binary {
+            op: MathBin::Implies,
+            ..
+        }
+    ));
+    assert!(parse_math_expression("x < 2\ntrailing").is_err());
 }

@@ -1400,9 +1400,9 @@ module.exports = grammar({
       '+', '-', '*', '/', '%', '^', '=', '<', '>', '!', '?', '|', '_',
       '\\', '(', ')', '[', ']', '{', '}', ',', ':', '.',
       // Unicode math operators (§5.28); codepoints match grammar/math.ebnf.
-      '¬', '²', '×', 'Δ', 'Π', 'Σ', '⇒', '⇔', '∀', '∂', '∃', '∇', '∈', '∉',
-      '∘', '√', '∞', '∧', '∨', '∩', '∪', '∫', '∮', '≠', '≤', '≥', '⊂', '⊆',
-      '⊕', '⊗', '⊙', '⊇', '∖', '△', '⋂', '⋃', '⟨', '⟩', '‖', '→',
+      '¬', '²', '×', '＋', '÷', 'Δ', 'Π', 'Σ', '⇒', '⇔', '∀', '∂', '∃', '∇', '∈',
+      '∉', '∘', '√', '∛', '∞', '∧', '∨', '∩', '∪', '∫', '∮', '≠', '≤', '≥',
+      '⊂', '⊆', '⊕', '⊗', '⊙', '⊇', '∖', '△', '⋂', '⋃', '⟨', '⟩', '‖', '→',
     ),
 
     // --- validate ---
@@ -1547,14 +1547,14 @@ module.exports = grammar({
     )),
 
     binary_operator: $ => choice(
-      prec.left(PREC.plus, seq($.expression, field('operator', choice('+', '-')), $.expression)),
-      prec.left(PREC.times, seq($.expression, field('operator', choice('*', '/', '%', '//')), $.expression)),
+      prec.left(PREC.plus, seq($.expression, field('operator', choice('+', '＋', '-')), $.expression)),
+      prec.left(PREC.times, seq($.expression, field('operator', choice('*', '/', '÷', '%', '//')), $.expression)),
       // `**` exponentiation — tighter than `*`, right-associative (§5.29).
       prec.right(PREC.power, seq($.expression, field('operator', '**'), $.expression)),
     ),
 
     unary_operator: $ => prec(PREC.unary, seq(
-      field('operator', choice('-', '+')),
+      field('operator', choice('-', '+', '＋')),
       field('argument', $.expression),
     )),
 
@@ -1793,7 +1793,7 @@ module.exports = grammar({
     // Terminals
     // ------------------------------------------------------------------
 
-    identifier: _ => /[A-Za-z_][A-Za-z0-9_]*/,
+    identifier: _ => /[_\p{XID_Start}][_\p{XID_Continue}]*/u,
 
     number: _ => token(seq(
       /[0-9][0-9_]*/,

@@ -52,5 +52,3 @@ def prior_with(alpha: f64, beta: f64) -> Belief !{}
 **Returns** `Belief`
 
 **Effects** `!{}`
-
-

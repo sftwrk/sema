@@ -8203,6 +8203,14 @@
         },
         {
           "type": "STRING",
+          "value": "＋"
+        },
+        {
+          "type": "STRING",
+          "value": "÷"
+        },
+        {
+          "type": "STRING",
           "value": "Δ"
         },
         {
@@ -8252,6 +8260,10 @@
         {
           "type": "STRING",
           "value": "√"
+        },
+        {
+          "type": "STRING",
+          "value": "∛"
         },
         {
           "type": "STRING",
@@ -9329,6 +9341,10 @@
                     },
                     {
                       "type": "STRING",
+                      "value": "＋"
+                    },
+                    {
+                      "type": "STRING",
                       "value": "-"
                     }
                   ]
@@ -9364,6 +9380,10 @@
                     {
                       "type": "STRING",
                       "value": "/"
+                    },
+                    {
+                      "type": "STRING",
+                      "value": "÷"
                     },
                     {
                       "type": "STRING",
@@ -9429,6 +9449,10 @@
                 {
                   "type": "STRING",
                   "value": "+"
+                },
+                {
+                  "type": "STRING",
+                  "value": "＋"
                 }
               ]
             }
@@ -10904,7 +10928,8 @@
     },
     "identifier": {
       "type": "PATTERN",
-      "value": "[A-Za-z_][A-Za-z0-9_]*"
+      "value": "[_\\p{XID_Start}][_\\p{XID_Continue}]*",
+      "flags": "u"
     },
     "number": {
       "type": "TOKEN",

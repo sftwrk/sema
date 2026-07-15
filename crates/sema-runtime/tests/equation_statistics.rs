@@ -42,6 +42,23 @@ fn bounded_statistics_cross_both_runtime_engines_and_aliases() {
 }
 
 #[test]
+fn probability_information_and_descriptive_extensions_cross_both_engines() {
+    let expression = "(abs(probability([1, 0, 1]) - 2.0 / 3.0) < 1e-15, P([1, 0, 1]) == probability([1, 0, 1]), conditional_probability([1, 0, 1], [1, 1, 0]) == 0.5, abs(moment([1, 2, 3], 2) - 14.0 / 3.0) < 1e-15, quantile([3, 1, 2], 0.5) == 2.0, abs(mutual_information([[0.5, 0.0], [0.0, 0.5]]) - 0.6931471805599453) < 1e-15, MI([[0.5, 0.0], [0.0, 0.5]]) == mutual_information([[0.5, 0.0], [0.0, 0.5]]), bayes_update([0.5, 0.5], [0.2, 0.8]) == [0.2, 0.8], regression([1, 2, 3], [2, 4, 5]) == linear_regression([1, 2, 3], [2, 4, 5]))";
+    for vm in [false, true] {
+        assert_eq!(
+            run(expression, vm).unwrap(),
+            "(true, true, true, true, true, true, true, true, true)",
+            "vm={vm}"
+        );
+        assert_eq!(
+            run("histogram([1, 1, 2], 2)", vm).unwrap(),
+            "([2, 1], Tensor[3]([1, 1.5, 2]))",
+            "vm={vm}"
+        );
+    }
+}
+
+#[test]
 fn statistics_failures_are_typed_and_preflighted_without_panics() {
     let unary = [
         "expectation",

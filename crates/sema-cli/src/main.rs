@@ -174,15 +174,18 @@ fn cmd_lean(args: &[String]) -> ExitCode {
     }
 }
 
-const DEBUG_USAGE: &str = "usage: sema debug serve <run-dir|project-dir> [--latest] [--port N]\n       sema debug run <project-dir> [--port N]\n       sema debug replay <project-dir> --against <run-dir>";
+const DEBUG_USAGE: &str = "usage: sema debug serve <run-dir|project-dir> [--latest] [--port N]\n       sema debug run <project-dir> [--port N]\n       sema debug replay <project-dir> --against <run-dir>\n       sema debug anchor <run-dir|project-dir> [--latest] --anchor-dir PATH --key-file PATH\n       sema debug lifecycle <project-dir> --anchor-dir PATH --key-file PATH [--apply] [--orphan-grace-seconds N] [--recovery-grace-seconds N]\n       sema debug recover <project-dir> <run-id> --key-file PATH";
 
-/// Post-mortem serving, live run + serve, and deterministic replay
-/// verification for one run store.
+/// Post-mortem serving, live run + serve, deterministic replay verification,
+/// authenticated external anchoring, and bounded run retention.
 fn cmd_debug(args: &[String]) -> ExitCode {
     match args.first().map(String::as_str) {
         Some("serve") => cmd_debug_serve(&args[1..]),
         Some("run") => cmd_debug_run(&args[1..]),
         Some("replay") => cmd_debug_replay(&args[1..]),
+        Some("anchor") => cmd_debug_anchor(&args[1..]),
+        Some("lifecycle") => cmd_debug_lifecycle(&args[1..]),
+        Some("recover") => cmd_debug_recover(&args[1..]),
         _ => {
             eprintln!("{DEBUG_USAGE}");
             ExitCode::from(2)
@@ -359,6 +362,260 @@ fn cmd_debug_replay(args: &[String]) -> ExitCode {
         Err(error) => {
             eprintln!("[sema] debug replay: {error}");
             ExitCode::from(2)
+        }
+    }
+}
+
+/// Authenticate the immutable terminal identity of one run into an
+/// operator-owned create-only anchor outside the project.
+fn cmd_debug_anchor(args: &[String]) -> ExitCode {
+    let mut target = None;
+    let mut anchor_dir = None;
+    let mut key_file = None;
+    let mut latest = false;
+    let mut index = 0;
+    while index < args.len() {
+        match args[index].as_str() {
+            "--latest" => {
+                latest = true;
+                index += 1;
+            }
+            "--anchor-dir" => {
+                let Some(value) = args.get(index + 1) else {
+                    eprintln!("[sema] debug anchor: --anchor-dir requires a path");
+                    return ExitCode::from(2);
+                };
+                anchor_dir = Some(value);
+                index += 2;
+            }
+            "--key-file" => {
+                let Some(value) = args.get(index + 1) else {
+                    eprintln!("[sema] debug anchor: --key-file requires a path");
+                    return ExitCode::from(2);
+                };
+                key_file = Some(value);
+                index += 2;
+            }
+            value if value.starts_with("--") => {
+                eprintln!("[sema] debug anchor: unsupported option {value:?}");
+                return ExitCode::from(2);
+            }
+            value if target.is_none() => {
+                target = Some(value);
+                index += 1;
+            }
+            value => {
+                eprintln!("[sema] debug anchor: unexpected argument {value:?}");
+                return ExitCode::from(2);
+            }
+        }
+    }
+    let (Some(target), Some(anchor_dir), Some(key_file)) = (target, anchor_dir, key_file) else {
+        eprintln!("{DEBUG_USAGE}");
+        return ExitCode::from(2);
+    };
+    let run_dir = if latest {
+        match sema_runtime::latest_debug_run(Path::new(target)) {
+            Ok(run_dir) => run_dir,
+            Err(error) => {
+                eprintln!("[sema] debug anchor: {error}");
+                return ExitCode::FAILURE;
+            }
+        }
+    } else {
+        Path::new(target).to_path_buf()
+    };
+    match sema_runtime::anchor_journal_run(&run_dir, Path::new(anchor_dir), Path::new(key_file)) {
+        Ok(report) => {
+            let disposition = if report.created {
+                "created"
+            } else {
+                "verified existing"
+            };
+            println!(
+                "{disposition} anchor {} for {} (sha256 {}, retain-until {})",
+                report.anchor_path.display(),
+                report.run_id,
+                report.anchor_sha256,
+                report.retention_until_epoch,
+            );
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("[sema] debug anchor: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Preview by default; `--apply` publishes authenticated recovery records and moves
+/// eligible runs into quarantine before any later purge.
+fn cmd_debug_lifecycle(args: &[String]) -> ExitCode {
+    let mut project = None;
+    let mut anchor_dir = None;
+    let mut key_file = None;
+    let mut apply = false;
+    let mut orphan_grace_seconds = None;
+    let mut recovery_grace_seconds = None;
+    let mut index = 0;
+    while index < args.len() {
+        match args[index].as_str() {
+            "--apply" => {
+                apply = true;
+                index += 1;
+            }
+            "--anchor-dir" => {
+                let Some(value) = args.get(index + 1) else {
+                    eprintln!("[sema] debug lifecycle: --anchor-dir requires a path");
+                    return ExitCode::from(2);
+                };
+                anchor_dir = Some(value);
+                index += 2;
+            }
+            "--key-file" => {
+                let Some(value) = args.get(index + 1) else {
+                    eprintln!("[sema] debug lifecycle: --key-file requires a path");
+                    return ExitCode::from(2);
+                };
+                key_file = Some(value);
+                index += 2;
+            }
+            "--orphan-grace-seconds" => {
+                let Some(value) = parse_positive_u64(args.get(index + 1), "--orphan-grace-seconds")
+                else {
+                    return ExitCode::from(2);
+                };
+                orphan_grace_seconds = Some(value);
+                index += 2;
+            }
+            "--recovery-grace-seconds" => {
+                let Some(value) =
+                    parse_positive_u64(args.get(index + 1), "--recovery-grace-seconds")
+                else {
+                    return ExitCode::from(2);
+                };
+                recovery_grace_seconds = Some(value);
+                index += 2;
+            }
+            value if value.starts_with("--") => {
+                eprintln!("[sema] debug lifecycle: unsupported option {value:?}");
+                return ExitCode::from(2);
+            }
+            value if project.is_none() => {
+                project = Some(value);
+                index += 1;
+            }
+            value => {
+                eprintln!("[sema] debug lifecycle: unexpected argument {value:?}");
+                return ExitCode::from(2);
+            }
+        }
+    }
+    let (Some(project), Some(anchor_dir), Some(key_file)) = (project, anchor_dir, key_file) else {
+        eprintln!("{DEBUG_USAGE}");
+        return ExitCode::from(2);
+    };
+    let mut options = match sema_runtime::RunLifecycleOptions::current(apply) {
+        Ok(options) => options,
+        Err(error) => {
+            eprintln!("[sema] debug lifecycle: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    if let Some(seconds) = orphan_grace_seconds {
+        options.orphan_grace_seconds = seconds;
+    }
+    if let Some(seconds) = recovery_grace_seconds {
+        options.recovery_grace_seconds = seconds;
+    }
+    match sema_runtime::maintain_journal_runs(
+        Path::new(project),
+        Path::new(anchor_dir),
+        Path::new(key_file),
+        options,
+    ) {
+        Ok(report) => {
+            for action in &report.actions {
+                println!("{action}");
+            }
+            println!(
+                "{}: retained={}, unanchored={}, quarantine-planned={}, quarantined={}, purge-planned={}, purged={}",
+                if report.apply { "applied" } else { "preview" },
+                report.retained,
+                report.unanchored,
+                report.quarantine_planned,
+                report.quarantined,
+                report.purge_planned,
+                report.purged,
+            );
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("[sema] debug lifecycle: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn cmd_debug_recover(args: &[String]) -> ExitCode {
+    let mut project = None;
+    let mut run_id = None;
+    let mut key_file = None;
+    let mut index = 0;
+    while index < args.len() {
+        match args[index].as_str() {
+            "--key-file" => {
+                let Some(value) = args.get(index + 1) else {
+                    eprintln!("[sema] debug recover: --key-file requires a path");
+                    return ExitCode::from(2);
+                };
+                key_file = Some(value);
+                index += 2;
+            }
+            value if value.starts_with("--") => {
+                eprintln!("[sema] debug recover: unsupported option {value:?}");
+                return ExitCode::from(2);
+            }
+            value if project.is_none() => {
+                project = Some(value);
+                index += 1;
+            }
+            value if run_id.is_none() => {
+                run_id = Some(value);
+                index += 1;
+            }
+            value => {
+                eprintln!("[sema] debug recover: unexpected argument {value:?}");
+                return ExitCode::from(2);
+            }
+        }
+    }
+    let (Some(project), Some(run_id), Some(key_file)) = (project, run_id, key_file) else {
+        eprintln!("{DEBUG_USAGE}");
+        return ExitCode::from(2);
+    };
+    match sema_runtime::recover_quarantined_run(Path::new(project), Path::new(key_file), run_id) {
+        Ok(path) => {
+            println!("recovered {run_id} to {}", path.display());
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("[sema] debug recover: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn parse_positive_u64(value: Option<&String>, option: &str) -> Option<u64> {
+    let Some(value) = value else {
+        eprintln!("[sema] debug: {option} requires a positive integer");
+        return None;
+    };
+    match value.parse::<u64>() {
+        Ok(value) if value > 0 => Some(value),
+        _ => {
+            eprintln!("[sema] debug: invalid {option} value {value:?}");
+            None
         }
     }
 }
@@ -1120,7 +1377,7 @@ mod tests {
     fn usage_line_is_byte_stable() {
         assert_eq!(
             USAGE,
-            "usage: sema <tokens|parse|check|run|circuit|debug|lean|infer|doc|assure|repl|dap|add|remove|list|lsp> <args>"
+            "usage: sema <tokens|parse|check|run|vm|circuit|debug|lean|infer|doc|assure|repl|dap|add|remove|list|lsp> <args>"
         );
     }
 

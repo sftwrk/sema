@@ -89,6 +89,9 @@ JavaScript `debugger;` semantics.
 sema debug run <project> [--port 0]
 sema debug serve <run-dir|project> [--latest] [--port 0]
 sema debug replay <project> --against <run-dir>
+sema debug anchor <run-dir|project> [--latest] --anchor-dir <outside-dir> --key-file <outside-key>
+sema debug lifecycle <project> --anchor-dir <outside-dir> --key-file <outside-key> [--apply] [--orphan-grace-seconds N] [--recovery-grace-seconds N]
+sema debug recover <project> <run-id> --key-file <outside-key>
 ```
 
 `run` binds a fresh-token URL on `127.0.0.1` before module top-level execution;
@@ -218,3 +221,51 @@ dependencies beyond grafted work edges, dependency projection for serially
 executed leaves, non-`require` gates, a merged cross-process view (child runs
 are join-keyed but still served one run at a time), external time anchoring,
 controlled performance, and platform qualification remain release work.
+
+### Authenticated run anchors and bounded retention
+
+The operational lifecycle is explicit and Unix-only. Create the anchor directory
+and HMAC key outside the project with owner-only permissions; the key must contain
+32–1024 bytes after its optional trailing newline is removed. For example:
+
+```bash
+umask 077
+mkdir -p /srv/sema-journal-anchors
+openssl rand -hex 32 > /srv/sema-journal.key
+chmod 700 /srv/sema-journal-anchors
+chmod 600 /srv/sema-journal.key
+
+sema debug anchor ./project --latest \
+  --anchor-dir /srv/sema-journal-anchors \
+  --key-file /srv/sema-journal.key
+sema debug lifecycle ./project \
+  --anchor-dir /srv/sema-journal-anchors \
+  --key-file /srv/sema-journal.key
+```
+
+`anchor` revalidates the exact sealed manifest, journal, and completion before
+publishing a deterministic create-only `sema.journal-anchor/v1` record. Repeating
+the command is idempotent only when the existing authenticated payload is exact;
+tampering or an identity collision fails. The anchor records the manifest's
+retention interval (180 days by default), but does not delete local evidence.
+
+`lifecycle` is a preview unless `--apply` is present. Expired anchored runs and
+unanchored runs older than the orphan grace (default one day) move atomically
+from `.sema/runs/` to `.sema/run-quarantine/` with an authenticated record.
+A locked `.writer.lock` retains an active run regardless of age. Quarantined
+runs remain recoverable for the recovery grace (default seven days); only then
+does an applied lifecycle pass purge them. `recover` authenticates the record
+before restoring the run. A store lock serializes lifecycle and recovery
+commands, and crash-left `.recovering.json` records are resumed fail-closed.
+
+Keys, anchor directories, and records reject symlinks and group/other access.
+Run counts, authenticated-record bytes, tree entries, tree depth, and all grace
+arithmetic are bounded. Purge is descriptor-relative, no-follow, same-device,
+and identity-checked; a changed directory or concurrent unlisted entry aborts
+rather than widening deletion.
+
+This is symmetric HMAC authentication, not an asymmetric signature,
+non-repudiation, trusted time, remote witness, or WORM storage. The key holder
+can produce valid records. Production deployment still needs governed key
+custody/rotation, an immutable or independently witnessed anchor store, a
+scheduled operator policy, and qualification on every supported platform.

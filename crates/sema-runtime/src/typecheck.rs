@@ -1,18 +1,17 @@
-//! A conservative static type checker for `sema check` (LANGUAGE §3.1). Sema
-//! claims static typing with local inference; this pass makes `sema check`
-//! actually catch type errors *before* running — but only the ones it is certain
-//! about, so it never false-positives on loosely-typed or generative code:
+//! Whole-project conservative static checking over the shared typed-IR vocabulary
+//! (`sema_core::typed_ir`; LANGUAGE §3.1).
 //!
-//! - **call arity** to a known local function (too many / too few args),
-//! - **struct construction** with an unknown field name,
-//! - a **literal argument whose base type clearly conflicts** with the declared
-//!   parameter type (e.g. a string passed where an `int` is required),
-//! - a **`return <literal>`** whose base type conflicts with the declared return.
+//! The pass builds one registry for functions, structs, enums, traits, native
+//! signatures, and equation declarations, then performs flow-sensitive local
+//! inference across assignments, branches, loops, destructuring, and match arms.
+//! It checks generic substitutions, collection/tuple/function/union/option/result
+//! flows, trait bounds, call and return types, effect-row containment, exhaustive
+//! finite matches, and the statically knowable equation/tensor/native domains.
 //!
-//! Anything it cannot resolve to a concrete type on *both* sides is left alone
-//! (typed `Any`), so generative outputs, `simulate`, extern helpers, and untyped
-//! locals never trip it. It is a linter for the errors a type system would catch,
-//! grown incrementally toward full inference.
+//! Analysis remains deliberately sound and conservative: `Any` means the checker
+//! could not establish a narrower type, never that runtime coercion is permitted.
+//! Generative or foreign values therefore stay unknown until a declared boundary
+//! supplies evidence, while every certain mismatch is rejected before execution.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -27,6 +26,14 @@ struct FnSig {
     params: Vec<(String, Base, bool, ParamKind)>, // (name, type, has_default, kind)
     ret: Base,
     effects: Option<std::collections::BTreeSet<String>>,
+}
+
+struct OperatorSig {
+    op: String,
+    left: Base,
+    right: Base,
+    ret: Base,
+    effects: Option<BTreeSet<String>>,
 }
 
 struct StructField {
@@ -118,11 +125,33 @@ fn check_required_effects<'a>(
         ));
     }
 }
+fn single_effect_scope(effect: &str) -> Option<(&str, &str)> {
+    let (path, argument) = effect.strip_suffix(')')?.split_once('(')?;
+    if argument.contains(',') {
+        return None;
+    }
+    let scope = match argument
+        .strip_prefix('"')
+        .and_then(|value| value.strip_suffix('"'))
+    {
+        Some(value) if !value.contains('\\') => value,
+        Some(_) => return None,
+        None => argument,
+    };
+    Some((path, scope))
+}
+
 fn effect_row_contains(allowed: &std::collections::BTreeSet<String>, required: &str) -> bool {
     let required_path = required.split_once('(').map_or(required, |(path, _)| path);
     allowed.iter().any(|declared| {
         if declared == required || declared == required_path {
             return true;
+        }
+        if let (Some((declared_path, declared_scope)), Some((required_path, required_scope))) =
+            (single_effect_scope(declared), single_effect_scope(required))
+        {
+            return declared_path == required_path
+                && crate::calls::scope_matches(required_path, declared_scope, required_scope);
         }
         if declared.contains('(') {
             return false;
@@ -136,6 +165,7 @@ fn effect_row_contains(allowed: &std::collections::BTreeSet<String>, required: &
 /// Everything the checker knows about the program's declared types.
 struct Registry {
     fns: BTreeMap<String, FnSig>,
+    operators: Vec<OperatorSig>,
     structs: BTreeMap<String, Vec<StructField>>,
     services: BTreeMap<String, BTreeMap<String, FnSig>>,
     service_infos: BTreeMap<String, crate::service::ServiceInfo>,
@@ -156,6 +186,10 @@ struct Registry {
     /// Same registry-backed checking for an explicitly imported, unshadowed
     /// `lean` adapter namespace.
     native_lean: std::cell::Cell<bool>,
+    /// Same registry-backed checking for the governed `smt` adapter namespace.
+    native_smt: std::cell::Cell<bool>,
+    /// Same registry-backed checking for the bounded external `cas` namespace.
+    native_cas: std::cell::Cell<bool>,
     /// Same registry-backed checking for an explicitly imported, unshadowed
     /// `latex` renderer namespace.
     native_latex: std::cell::Cell<bool>,
@@ -199,6 +233,8 @@ pub fn check(modules: &[&Module]) -> Vec<Vec<Finding>> {
         .map(|m| {
             reg.native_math.set(native_math_active(m));
             reg.native_lean.set(native_lean_active(m));
+            reg.native_smt.set(native_smt_active(m));
+            reg.native_cas.set(native_cas_active(m));
             reg.native_latex.set(native_latex_active(m));
             reg.native_python.set(native_python_active(m));
             let mut out = Vec::new();
@@ -214,6 +250,7 @@ pub fn check(modules: &[&Module]) -> Vec<Vec<Finding>> {
 fn build_registry(modules: &[&Module]) -> Registry {
     let wire_catalog = crate::service::WireCatalog::from_modules(modules.iter().copied());
     let mut fns = BTreeMap::new();
+    let mut operators = Vec::new();
     let mut structs = BTreeMap::new();
     let mut enums = BTreeMap::new();
     let mut services = BTreeMap::new();
@@ -326,6 +363,33 @@ fn build_registry(modules: &[&Module]) -> Registry {
                     },
                 );
                 continue;
+            }
+
+            if let DeclKind::Operator(operator) = &declaration.kind {
+                if let [left, right] = operator.params.as_slice() {
+                    operators.push(OperatorSig {
+                        op: operator.op.clone(),
+                        left: left
+                            .ty
+                            .as_ref()
+                            .map(|ty| base_of(ty, &types, &traits))
+                            .unwrap_or(Base::Any),
+                        right: right
+                            .ty
+                            .as_ref()
+                            .map(|ty| base_of(ty, &types, &traits))
+                            .unwrap_or(Base::Any),
+                        ret: operator
+                            .ret
+                            .as_ref()
+                            .map(|ty| base_of(ty, &types, &traits))
+                            .unwrap_or(Base::Any),
+                        effects: operator
+                            .effects
+                            .as_ref()
+                            .map(|effects| effects.iter().map(canonical_effect).collect()),
+                    });
+                }
             }
 
             match &declaration.kind {
@@ -494,6 +558,7 @@ fn build_registry(modules: &[&Module]) -> Registry {
 
     Registry {
         fns,
+        operators,
         structs,
         services,
         service_infos,
@@ -508,6 +573,8 @@ fn build_registry(modules: &[&Module]) -> Registry {
         conformances,
         native_math: std::cell::Cell::new(false),
         native_lean: std::cell::Cell::new(false),
+        native_smt: std::cell::Cell::new(false),
+        native_cas: std::cell::Cell::new(false),
         native_latex: std::cell::Cell::new(false),
         native_python: std::cell::Cell::new(false),
     }
@@ -763,6 +830,26 @@ fn base_of_lit(l: &Lit) -> Base {
     }
 }
 
+fn operator_fn(span: sema_core::span::Span, operator: &OperatorDecl) -> FnDef {
+    FnDef {
+        span,
+        decorators: Vec::new(),
+        type_params: Vec::new(),
+        pub_: false,
+        simulate: operator.simulate,
+        stream: false,
+        mut_: false,
+        name: format!("operator{}", operator.op),
+        params: operator.params.clone(),
+        ret: operator.ret.clone(),
+        effects: operator.effects.clone(),
+        by: operator.by.clone(),
+        from: None,
+        body: operator.body.clone(),
+        sig_only: false,
+    }
+}
+
 fn check_decl(decl: &Decl, reg: &Registry, env: &mut TypeEnv, out: &mut Vec<Finding>) {
     match &decl.kind {
         DeclKind::Def(function) => {
@@ -774,6 +861,17 @@ fn check_decl(decl: &Decl, reg: &Registry, env: &mut TypeEnv, out: &mut Vec<Find
             }
             let ret = reg.fns.get(&function.name).map(|signature| &signature.ret);
             check_fn_body(function, &function.body, reg, ret, env, out);
+        }
+        DeclKind::Operator(operator) => {
+            if operator.simulate || operator.by.is_some() {
+                return;
+            }
+            let function = operator_fn(decl.span, operator);
+            let ret = operator
+                .ret
+                .as_ref()
+                .map(|ty| base_of(ty, &reg.types, &reg.traits));
+            check_fn_body(&function, &operator.body, reg, ret.as_ref(), env, out);
         }
         DeclKind::Circuit(circuit) => {
             let ret = reg
@@ -833,6 +931,8 @@ fn check_fn_body(
 ) {
     let math_active = reg.native_math.get();
     let lean_active = reg.native_lean.get();
+    let smt_active = reg.native_smt.get();
+    let cas_active = reg.native_cas.get();
     let latex_active = reg.native_latex.get();
     let python_active = reg.native_python.get();
     if math_active && fn_binds_name(function, "math") {
@@ -840,6 +940,12 @@ fn check_fn_body(
     }
     if lean_active && fn_binds_name(function, "lean") {
         reg.native_lean.set(false);
+    }
+    if smt_active && fn_binds_name(function, "smt") {
+        reg.native_smt.set(false);
+    }
+    if cas_active && fn_binds_name(function, "cas") {
+        reg.native_cas.set(false);
     }
     if latex_active && fn_binds_name(function, "latex") {
         reg.native_latex.set(false);
@@ -871,6 +977,8 @@ fn check_fn_body(
     check_block(body, reg, ret, &mut env, out);
     reg.native_math.set(math_active);
     reg.native_lean.set(lean_active);
+    reg.native_smt.set(smt_active);
+    reg.native_cas.set(cas_active);
     reg.native_latex.set(latex_active);
     reg.native_python.set(python_active);
 }
@@ -884,6 +992,32 @@ fn check_block(
 ) {
     for statement in block {
         check_stmt(statement, reg, ret, env, out);
+    }
+}
+
+fn tensor_list_item_conflicts(element: &Base, rank: usize, expected: &Base) -> bool {
+    if rank == 1 {
+        return element.conflicts_with(expected);
+    }
+    match expected {
+        Base::List => false,
+        Base::ListOf(item) => tensor_list_item_conflicts(element, rank - 1, item),
+        _ => true,
+    }
+}
+
+fn annotation_conflicts(actual: &Base, expected: &Base) -> bool {
+    match (actual, expected) {
+        (Base::Union(actual), expected) => actual
+            .iter()
+            .any(|actual| annotation_conflicts(actual, expected)),
+        (Base::Tensor { rank, .. }, Base::List) => rank == &Some(0),
+        (Base::Tensor { element, rank }, Base::ListOf(item)) => match rank {
+            None => false,
+            Some(0) => true,
+            Some(rank) => tensor_list_item_conflicts(element, *rank, item),
+        },
+        _ => actual.conflicts_with(expected),
     }
 }
 
@@ -906,7 +1040,7 @@ fn check_stmt(
                     let expected = base_of(annotation, &reg.types, &reg.traits);
                     if has_trait_constraints(&expected) {
                         check_slot(value, &expected, reg, "the binding's type", out);
-                    } else if actual.conflicts_with(&expected) {
+                    } else if annotation_conflicts(&actual, &expected) {
                         out.push((
                             value.span,
                             format!(
@@ -934,7 +1068,7 @@ fn check_stmt(
                 if let Some(expression) = value {
                     if has_trait_constraints(expected) {
                         check_slot(expression, expected, reg, "the return type", out);
-                    } else if actual.conflicts_with(expected) {
+                    } else if annotation_conflicts(&actual, expected) {
                         out.push((
                             expression.span,
                             format!(
@@ -944,7 +1078,7 @@ fn check_stmt(
                             ),
                         ));
                     }
-                } else if actual.conflicts_with(expected) {
+                } else if annotation_conflicts(&actual, expected) {
                     out.push((
                         statement.span,
                         format!(
@@ -1067,7 +1201,11 @@ fn check_stmt(
             match head {
                 ExpectHead::Bind { name, value } => {
                     check_expr(value, reg, env, out);
-                    success.set(name.clone(), infer_expr(value, reg, env));
+                    let success_type = match infer_expr(value, reg, env) {
+                        Base::Result(value, _) => *value,
+                        value => value,
+                    };
+                    success.set(name.clone(), success_type);
                 }
                 ExpectHead::Expr(value) => check_expr(value, reg, env, out),
             }
@@ -1437,7 +1575,9 @@ fn infer_expr(expression: &Expr, reg: &Registry, env: &TypeEnv) -> Base {
             UnaryOp::Neg | UnaryOp::BitNot => infer_expr(expr, reg, env),
         },
         ExprKind::Binary { op, left, right } => {
-            binary_type(*op, infer_expr(left, reg, env), infer_expr(right, reg, env))
+            let left = infer_expr(left, reg, env);
+            let right = infer_expr(right, reg, env);
+            binary_type(*op, left, right, reg)
         }
         ExprKind::Sim { .. } | ExprKind::Is { .. } | ExprKind::Semantics(_) => Base::Bool,
         ExprKind::Tap { value, .. } => infer_expr(value, reg, env),
@@ -1485,7 +1625,13 @@ fn infer_expr(expression: &Expr, reg: &Registry, env: &TypeEnv) -> Base {
                 return Base::Named("Stream".into());
             }
             match op.as_str() {
-                "map" => Base::ListOf(Box::new(output)),
+                "map" => match input {
+                    Base::Tensor { rank, .. } => Base::Tensor {
+                        element: Box::new(output),
+                        rank,
+                    },
+                    _ => Base::ListOf(Box::new(output)),
+                },
                 "filter" => input,
                 "find" => Base::Option(Box::new(iterable_item(input))),
                 "any" | "all" => Base::Bool,
@@ -1554,6 +1700,15 @@ fn infer_collection(
 
 fn infer_call(func: &Expr, args: &CallArgs, reg: &Registry, env: &TypeEnv) -> Base {
     if let ExprKind::Name(name) = &func.kind {
+        // Runtime name lookup resolves declared callables and types before the
+        // prelude. Keep static inference aligned so user declarations may
+        // intentionally shadow constructor-like builtins such as `signal`.
+        if let Some(signature) = reg.fns.get(name) {
+            return infer_function_return(signature, args, reg, env);
+        }
+        if reg.types.contains(name) {
+            return Base::Named(name.clone());
+        }
         match name.as_str() {
             "Some" => {
                 return Base::Option(Box::new(
@@ -1585,6 +1740,23 @@ fn infer_call(func: &Expr, args: &CallArgs, reg: &Registry, env: &TypeEnv) -> Ba
                     ),
                 )
             }
+            "map" => {
+                let output = args
+                    .args
+                    .first()
+                    .map(|callback| match infer_expr(callback, reg, env) {
+                        Base::Function { ret, .. } => *ret,
+                        _ => Base::Any,
+                    })
+                    .unwrap_or(Base::Any);
+                return match args.args.get(1).map(|input| infer_expr(input, reg, env)) {
+                    Some(Base::Tensor { rank, .. }) => Base::Tensor {
+                        element: Box::new(output),
+                        rank,
+                    },
+                    _ => Base::ListOf(Box::new(output)),
+                };
+            }
             "signal" => return Base::Signal(Box::new(Base::Any)),
             "QQ" | "Rational" | "rational" => return Base::Rational,
             "FiniteSet" | "set" => {
@@ -1596,12 +1768,6 @@ fn infer_call(func: &Expr, args: &CallArgs, reg: &Registry, env: &TypeEnv) -> Ba
                 ))
             }
             _ => {}
-        }
-        if reg.types.contains(name) {
-            return Base::Named(name.clone());
-        }
-        if let Some(signature) = reg.fns.get(name) {
-            return infer_function_return(signature, args, reg, env);
         }
         if let Some(signature) = crate::native_registry::builtin_member(name) {
             return native_return_type(signature.returns, &args.args, reg, env);
@@ -1626,6 +1792,66 @@ fn infer_call(func: &Expr, args: &CallArgs, reg: &Registry, env: &TypeEnv) -> Ba
                     return Base::Named(namespace.clone());
                 }
             }
+        }
+        if let Base::Tensor { element, rank } = infer_expr(obj, reg, env) {
+            let axis_reduction = args.kwargs.iter().any(|(keyword, value)| {
+                keyword == "axis" && !matches!(value.kind, ExprKind::Lit(Lit::NoneLit))
+            });
+            let keepdims = args.kwargs.iter().any(|(keyword, value)| {
+                keyword == "keepdims" && matches!(value.kind, ExprKind::Lit(Lit::Bool(true)))
+            });
+            let reduced_rank = if keepdims {
+                rank
+            } else {
+                rank.map(|value| value.saturating_sub(1))
+            };
+            return match name.as_str() {
+                "map" => {
+                    let output = args
+                        .args
+                        .first()
+                        .map(|callback| match infer_expr(callback, reg, env) {
+                            Base::Function { ret, .. } => *ret,
+                            _ => Base::Any,
+                        })
+                        .unwrap_or(Base::Any);
+                    Base::Tensor {
+                        element: Box::new(output),
+                        rank,
+                    }
+                }
+                "sum" | "mean" | "product" | "prod" | "min" | "max" => {
+                    if axis_reduction || keepdims {
+                        Base::Tensor {
+                            element,
+                            rank: reduced_rank,
+                        }
+                    } else {
+                        *element
+                    }
+                }
+                "argmin" | "argmax" => {
+                    if axis_reduction || keepdims {
+                        Base::Tensor {
+                            element: Box::new(Base::Int),
+                            rank: reduced_rank,
+                        }
+                    } else {
+                        Base::Int
+                    }
+                }
+                "all" | "any" => {
+                    if axis_reduction || keepdims {
+                        Base::Tensor {
+                            element: Box::new(Base::Bool),
+                            rank: reduced_rank,
+                        }
+                    } else {
+                        Base::Bool
+                    }
+                }
+                _ => Base::Any,
+            };
         }
     }
     match infer_expr(func, reg, env) {
@@ -1767,11 +1993,22 @@ fn native_return_from_input(returns: crate::native_registry::ReturnKind, input: 
         ReturnKind::SymmetricEigenPair => Base::TupleOf(vec![vector(), matrix()]),
         ReturnKind::NumberPair => Base::TupleOf(vec![Base::Any, Base::Any]),
         ReturnKind::ExactIntPair => Base::TupleOf(vec![Base::Int, Base::Int]),
+        ReturnKind::TopologySummary => Base::TupleOf(vec![
+            Base::ListOf(Box::new(Base::Int)),
+            Base::ListOf(Box::new(Base::Int)),
+            Base::Int,
+        ]),
+        ReturnKind::NestedIntList => Base::ListOf(Box::new(Base::ListOf(Box::new(Base::Int)))),
+        ReturnKind::GraphPath => {
+            Base::TupleOf(vec![Base::Float, Base::ListOf(Box::new(Base::Int))])
+        }
         ReturnKind::SvdTriple => Base::TupleOf(vec![matrix(), vector(), matrix()]),
         ReturnKind::LeastSquares => Base::TupleOf(vec![vector(), Base::Float, Base::Int, vector()]),
-        ReturnKind::SymbolicConditional | ReturnKind::OdeSolution | ReturnKind::LinearProgram => {
-            Base::Named(returns.display().into())
-        }
+        ReturnKind::SymbolicConditional
+        | ReturnKind::OdeSolution
+        | ReturnKind::ApproxVector
+        | ReturnKind::LinearProgram
+        | ReturnKind::OptimizationProgram => Base::Named(returns.display().into()),
         ReturnKind::Domain(name) => Base::Named(name.into()),
         ReturnKind::FiniteSet => Base::FiniteSet,
     }
@@ -1792,7 +2029,66 @@ fn collection_rank(ty: &Base) -> Option<usize> {
     }
 }
 
-fn binary_type(op: BinOp, left: Base, right: Base) -> Base {
+fn tensor_arithmetic_type(left: &Base, right: &Base) -> Option<Base> {
+    let scalar = |ty: &Base| matches!(ty, Base::Int | Base::Rational | Base::Float);
+    match (left, right) {
+        (tensor @ Base::Tensor { .. }, scalar_ty) if scalar(scalar_ty) => Some(tensor.clone()),
+        (scalar_ty, tensor @ Base::Tensor { .. }) if scalar(scalar_ty) => Some(tensor.clone()),
+        (Base::Tensor { .. }, Base::Tensor { .. }) => Some(Base::join(left.clone(), right.clone())),
+        _ => None,
+    }
+}
+
+fn repeated_sequence_type(left: &Base, right: &Base) -> Option<Base> {
+    match (left, right) {
+        (
+            sequence @ (Base::List | Base::ListOf(_) | Base::Tuple | Base::TupleOf(_) | Base::Str),
+            Base::Int,
+        )
+        | (
+            Base::Int,
+            sequence @ (Base::List | Base::ListOf(_) | Base::Tuple | Base::TupleOf(_) | Base::Str),
+        ) => Some(sequence.clone()),
+        _ => None,
+    }
+}
+
+enum OperatorMatch<'a> {
+    None,
+    One(&'a OperatorSig),
+    Ambiguous,
+}
+
+fn operator_match<'a>(
+    reg: &'a Registry,
+    op: BinOp,
+    left: &Base,
+    right: &Base,
+) -> OperatorMatch<'a> {
+    let symbol = crate::interp::op_symbol(op);
+    let left_is_struct = matches!(left, Base::Named(name) if reg.structs.contains_key(name));
+    if symbol.is_empty() || !left_is_struct || matches!(right, Base::Any) {
+        return OperatorMatch::None;
+    }
+    let mut matches = reg.operators.iter().filter(|signature| {
+        signature.op == symbol && &signature.left == left && &signature.right == right
+    });
+    let Some(first) = matches.next() else {
+        return OperatorMatch::None;
+    };
+    if matches.next().is_some() {
+        OperatorMatch::Ambiguous
+    } else {
+        OperatorMatch::One(first)
+    }
+}
+
+fn binary_type(op: BinOp, left: Base, right: Base, reg: &Registry) -> Base {
+    match operator_match(reg, op, &left, &right) {
+        OperatorMatch::One(signature) => return signature.ret.clone(),
+        OperatorMatch::Ambiguous => return Base::Any,
+        OperatorMatch::None => {}
+    }
     match op {
         BinOp::Eq
         | BinOp::NotEq
@@ -1829,12 +2125,12 @@ fn binary_type(op: BinOp, left: Base, right: Base) -> Base {
         | BinOp::SemAdd
         | BinOp::SemSub => Base::join(left, right),
         BinOp::BitOr | BinOp::BitXor | BinOp::BitAnd | BinOp::Shl | BinOp::Shr => Base::Int,
-        BinOp::Div => match (&left, &right) {
-            (Base::Tensor { .. }, _) | (_, Base::Tensor { .. }) => Base::join(left, right),
-            _ => Base::Float,
-        },
-        BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::FloorDiv | BinOp::Mod | BinOp::Pow => {
-            Base::join(left, right)
+        BinOp::Div => tensor_arithmetic_type(&left, &right).unwrap_or(Base::Float),
+        BinOp::Mul => repeated_sequence_type(&left, &right)
+            .or_else(|| tensor_arithmetic_type(&left, &right))
+            .unwrap_or_else(|| Base::join(left, right)),
+        BinOp::Add | BinOp::Sub | BinOp::FloorDiv | BinOp::Mod | BinOp::Pow => {
+            tensor_arithmetic_type(&left, &right).unwrap_or_else(|| Base::join(left, right))
         }
     }
 }
@@ -1986,7 +2282,7 @@ fn infer_equation_expr(expression: &MathExpr, env: &TypeEnv) -> Base {
         MathKind::Unary { op, expr } => match op {
             MathUnary::Not => Base::Bool,
             MathUnary::Neg => infer_equation_expr(expr, env),
-            MathUnary::Sqrt => match infer_equation_expr(expr, env) {
+            MathUnary::Sqrt | MathUnary::Cbrt => match infer_equation_expr(expr, env) {
                 Base::Tensor { element, rank } => Base::Tensor { element, rank },
                 _ => Base::Rational,
             },
@@ -2360,6 +2656,20 @@ fn check_expr(expression: &Expr, reg: &Registry, env: &TypeEnv, out: &mut Vec<Fi
                     }
                 }
             }
+            if reg.native_smt.get() {
+                if let ExprKind::Name(namespace) = &obj.kind {
+                    if namespace == "smt" && crate::native_registry::smt_member(name).is_none() {
+                        out.push((expression.span, format!("`smt` has no member `{name}`")));
+                    }
+                }
+            }
+            if reg.native_cas.get() {
+                if let ExprKind::Name(namespace) = &obj.kind {
+                    if namespace == "cas" && crate::native_registry::cas_member(name).is_none() {
+                        out.push((expression.span, format!("`cas` has no member `{name}`")));
+                    }
+                }
+            }
             if reg.native_latex.get() {
                 if let ExprKind::Name(namespace) = &obj.kind {
                     if namespace == "latex" && crate::native_registry::latex_member(name).is_none()
@@ -2585,6 +2895,20 @@ fn check_call(func: &Expr, args: &CallArgs, env: &TypeEnv, reg: &Registry, out: 
                 }
             }
         }
+        if reg.native_smt.get() {
+            if let ExprKind::Name(namespace) = &obj.kind {
+                if namespace == "smt" {
+                    check_native_smt_call(func.span, name, args, env, reg, out);
+                }
+            }
+        }
+        if reg.native_cas.get() {
+            if let ExprKind::Name(namespace) = &obj.kind {
+                if namespace == "cas" {
+                    check_native_cas_call(func.span, name, args, env, reg, out);
+                }
+            }
+        }
         if reg.native_latex.get() {
             if let ExprKind::Name(namespace) = &obj.kind {
                 if namespace == "latex" {
@@ -2624,7 +2948,7 @@ fn check_call(func: &Expr, args: &CallArgs, env: &TypeEnv, reg: &Registry, out: 
             let accepted = if args.args.len() == 1 {
                 !actual.conflicts_with(&Base::Float)
             } else {
-                !actual.conflicts_with(&Base::Int)
+                matches!(&actual, Base::Int | Base::Any)
             };
             if !accepted {
                 out.push((
@@ -2645,7 +2969,7 @@ fn check_call(func: &Expr, args: &CallArgs, env: &TypeEnv, reg: &Registry, out: 
         return;
     }
     if let Some(row) = crate::native_registry::builtin_member(name)
-        .filter(|row| row.family == "sets_logic" || matches!(name.as_str(), "modint" | "Modular"))
+        .filter(|_| crate::native_registry::is_statically_routed_builtin(name))
     {
         check_native_registry_call(func.span, name, row, args, env, reg, out);
         return;
@@ -3009,7 +3333,7 @@ fn check_call_argument(
         return;
     }
     let expected = instantiate_type(expected, substitutions);
-    if actual.conflicts_with(&expected) {
+    if annotation_conflicts(&actual, &expected) {
         findings.push((
             argument.span,
             format!(
@@ -3176,6 +3500,34 @@ fn check_binary_operands(
 ) {
     let left_type = infer_expr(left, reg, env);
     let right_type = infer_expr(right, reg, env);
+    match operator_match(reg, operator, &left_type, &right_type) {
+        OperatorMatch::One(signature) => {
+            if let Some(effects) = &signature.effects {
+                check_required_effects(
+                    left.span.merge(right.span),
+                    &format!("operator{}", signature.op),
+                    effects.iter().map(String::as_str),
+                    env,
+                    out,
+                );
+            }
+            return;
+        }
+        OperatorMatch::Ambiguous => {
+            out.push((
+                left.span.merge(right.span),
+                format!(
+                    "ambiguous operator overload `{}` for `{}` and `{}`",
+                    crate::interp::op_symbol(operator),
+                    show(&left_type),
+                    show(&right_type)
+                ),
+            ));
+            return;
+        }
+        OperatorMatch::None => {}
+    }
+
     let invalid = match operator {
         BinOp::BitOr | BinOp::BitXor | BinOp::BitAnd | BinOp::Shl | BinOp::Shr => {
             primitive(&left_type) && left_type.conflicts_with(&Base::Int)
@@ -3269,6 +3621,13 @@ fn native_math_active(module: &Module) -> bool {
 
 fn native_lean_active(module: &Module) -> bool {
     native_module_active(module, "lean")
+}
+
+fn native_smt_active(module: &Module) -> bool {
+    native_module_active(module, "smt")
+}
+fn native_cas_active(module: &Module) -> bool {
+    native_module_active(module, "cas")
 }
 
 fn native_latex_active(module: &Module) -> bool {
@@ -3432,6 +3791,33 @@ fn check_native_lean_call(
         return;
     };
     check_native_registry_call(span, &format!("lean.{attr}"), row, args, env, reg, out);
+}
+
+fn check_native_smt_call(
+    span: sema_core::span::Span,
+    attr: &str,
+    args: &CallArgs,
+    env: &TypeEnv,
+    reg: &Registry,
+    out: &mut Vec<Finding>,
+) {
+    let Some(row) = crate::native_registry::smt_member(attr) else {
+        return;
+    };
+    check_native_registry_call(span, &format!("smt.{attr}"), row, args, env, reg, out);
+}
+fn check_native_cas_call(
+    span: sema_core::span::Span,
+    attr: &str,
+    args: &CallArgs,
+    env: &TypeEnv,
+    reg: &Registry,
+    out: &mut Vec<Finding>,
+) {
+    let Some(row) = crate::native_registry::cas_member(attr) else {
+        return;
+    };
+    check_native_registry_call(span, &format!("cas.{attr}"), row, args, env, reg, out);
 }
 
 fn check_native_latex_call(
@@ -3651,6 +4037,70 @@ mod tests {
     }
 
     #[test]
+    fn scoped_filesystem_effects_use_segment_containment() {
+        assert!(messages(
+            "def child() -> None !{fs.read(\".\")}:\n    pass\n\ndef main() -> None !{fs.read(\"**\")}:\n    child()\n"
+        )
+        .is_empty());
+        let findings = messages(
+            "def child() -> None !{fs.read(\"data-adjacent/value.txt\")}:\n    pass\n\ndef main() -> None !{fs.read(\"data/**\")}:\n    child()\n"
+        );
+        assert!(findings
+            .iter()
+            .any(|message| message.contains("requires undeclared effect")));
+    }
+
+    #[test]
+    fn declared_function_shadows_constructor_like_builtin() {
+        assert!(messages(
+            "import math\n\ndef signal() -> Tensor !{}:\n    return tensor([1.0, 2.0])\n\ndef main() -> any !{}:\n    values = signal()\n    return math.exp(values)\n"
+        )
+        .is_empty());
+    }
+
+    #[test]
+    fn user_operator_signatures_drive_return_types_and_effects() {
+        let valid = "struct Book:\n    title: str\n\nstruct Paper:\n    title: str\n\noperator +(book: Book, paper: Paper) -> Book !{model.invoke}:\n    return book\n\ndef merge(book: Book, paper: Paper) -> Book !{model.invoke}:\n    return book + paper\n";
+        assert!(messages(valid).is_empty(), "{:?}", messages(valid));
+
+        let findings = messages(
+            "struct Book:\n    title: str\n\nstruct Paper:\n    title: str\n\noperator +(book: Book, paper: Paper) -> Book !{model.invoke}:\n    return book\n\ndef merge(book: Book, paper: Paper) -> Book !{}:\n    return book + paper\n",
+        );
+        assert!(
+            findings.iter().any(|message| {
+                message.contains("call to `operator+` requires undeclared effect(s) `model.invoke`")
+            }),
+            "{findings:?}"
+        );
+
+        let simulated = "struct Book:\n    title: str\n\nstruct Paper:\n    title: str\n\nsimulate operator +(book: Book, paper: Paper) -> Book !{model.invoke} by library_editor:\n    sem \"merge the paper into the book\"\n    require true\n\ndef write_book(path: str, book: Book) -> None !{fs.write}:\n    return None\n\ndef integrate(book: Book, paper: Paper) -> Book !{model.invoke, fs.write}:\n    result = book\n    if true:\n        result = book + paper\n    write_book(\"book.json\", result)\n    return result\n";
+        assert!(messages(simulated).is_empty(), "{:?}", messages(simulated));
+    }
+
+    #[test]
+    fn sequence_repeat_and_tensor_scalar_arithmetic_preserve_container_types() {
+        assert!(messages(
+            "def normalize(values: list[f64]) -> Tensor !{}:\n    result = tensor(values)\n    return result / 2.0\n\ndef main(size: int) -> Tensor !{}:\n    values = [0.0] * size\n    return normalize(values)\n"
+        )
+        .is_empty());
+    }
+
+    #[test]
+    fn tensor_to_concrete_list_annotations_follow_runtime_materialization() {
+        assert!(messages(
+            "def consume(values: list[f64]) -> list[f64] !{}:\n    return values\n\ndef produce() -> list[f64] !{}:\n    values = tensor([1.0, 2.0])\n    return consume(values)\n"
+        )
+        .is_empty());
+        let source = "def bad() -> list[f64] !{}:\n    return tensor([[1.0]])\n";
+        assert!(
+            messages(source)
+                .iter()
+                .any(|message| message.contains("function's return type is `list[float]`")),
+            "{source}"
+        );
+    }
+
+    #[test]
     fn rational_constructor_and_annotations_are_checked() {
         assert!(messages("def f() -> QQ !{}:\n    a = QQ(0.1)\n    return QQ(1, 2)\n").is_empty());
 
@@ -3681,6 +4131,14 @@ mod tests {
         }));
         assert!(messages(
             "def identity(value: QQ) -> QQ !{}:\n    return value\n\ndef main() -> QQ !{}:\n    return identity(1)\n"
+        )
+        .is_empty());
+    }
+
+    #[test]
+    fn expect_bind_unwraps_result_success_type() {
+        assert!(messages(
+            "def load() -> Result[list[int], ContractViolation] !{}:\n    return Ok([1, 2])\n\ndef consume(values: list[int]) -> int !{}:\n    return len(values)\n\ndef main() -> int !{}:\n    expect values = load():\n        return consume(values)\n    except ContractViolation as error:\n        return 0\n"
         )
         .is_empty());
     }
@@ -3720,6 +4178,30 @@ mod tests {
             "`modint` does not accept keyword arguments",
             "`Modular` does not accept keyword arguments",
             "argument 1 of `Modular` expects `int`, got `str`",
+        ] {
+            assert!(
+                findings.iter().any(|message| message.contains(expected)),
+                "missing {expected:?} in {findings:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn unit_metadata_calls_are_checked_from_registry_metadata() {
+        assert!(messages(
+            "def main() -> any !{}:\n    return [dimension(\"m\"), dimension_check(\"J\", \"N*m\"), unit_prefix(\"k\"), physical_constant(\"c\")]\n"
+        )
+        .is_empty());
+
+        let findings = messages(
+            "def main() -> any !{}:\n    a = base_units(1)\n    b = dimension_check(\"m\")\n    c = unit_prefix(1)\n    d = physical_constant(1)\n    return simplify_unit(value=\"m\")\n",
+        );
+        for expected in [
+            "`base_units` expects no arguments, got 1",
+            "`dimension_check` expects exactly two arguments, got 1",
+            "argument 1 of `unit_prefix` expects `str`, got `int`",
+            "argument 1 of `physical_constant` expects `str`, got `int`",
+            "`simplify_unit` does not accept keyword arguments",
         ] {
             assert!(
                 findings.iter().any(|message| message.contains(expected)),
@@ -3808,6 +4290,33 @@ mod tests {
         assert!(messages("def main() -> any !{}:\n    return lean.check(\"x\")\n").is_empty());
         assert!(messages(
             "import lean\n\ndef main(lean: any) -> any !{}:\n    return lean.check(\"x\")\n"
+        )
+        .is_empty());
+    }
+
+    #[test]
+    fn native_smt_calls_are_checked_against_the_registry() {
+        assert!(messages(
+            "import smt\n\ndef main() -> any !{proc.run}:\n    external = smt.check(\"x < 2\", \"QF_LIA\")\n    proof = smt.prove(\"x = x\", \"QF_LIA\")\n    return smt.verify(\"x = x\", proof.proof_object)\n"
+        )
+        .is_empty());
+        let findings = messages(
+            "import smt\n\ndef main() -> any !{}:\n    a = smt.prove(1, \"QF_LIA\")\n    b = smt.solve(\"x < 2\")\n    c = smt.check(1, \"QF_LIA\")\n    d = smt.check(\"x < 2\", \"QF_LIA\")\n    e = smt.verify(\"x = x\")\n    return a\n",
+        );
+        for expected in [
+            "argument 1 of `smt.prove` expects `str`, got `int`",
+            "`smt.solve` expects exactly two arguments, got 1",
+            "argument 1 of `smt.check` expects `str`, got `int`",
+            "call to `smt.check` requires undeclared effect(s) `proc.run`",
+            "`smt.verify` expects exactly two arguments, got 1",
+        ] {
+            assert!(
+                findings.iter().any(|message| message.contains(expected)),
+                "missing {expected:?} in {findings:?}"
+            );
+        }
+        assert!(messages(
+            "import smt\n\ndef main(smt: any) -> any !{}:\n    return smt.check(\"x\", \"QF_LIA\")\n"
         )
         .is_empty());
     }
@@ -3910,6 +4419,132 @@ mod tests {
     }
 
     #[test]
+    fn equation_dae_and_pde_calls_are_checked_from_registry_metadata() {
+        assert!(messages(
+            "equation residual(t, y, ydot) -> any:\n    return [ydot[0] + y[0]]\n\nequation good() -> any:\n    return (dae(residual, 0.0, [1.0], [-1.0], 1.0, 0.00001, 0.00000001, 10000, [], \"backward_euler\"), poisson([2.0], 0.0, 1.0, 0.0, 0.0), heat_equation([0.0, 1.0, 0.0], 0.1, 0.5, 0.01, 2, 0.0, 0.0), wave_equation([0.0, 1.0, 0.0], [0.0, 0.0, 0.0], 1.0, 0.5, 0.01, 2, 0.0, 0.0))\n"
+        )
+        .is_empty());
+        let findings = messages(
+            "equation residual(t, y, ydot) -> any:\n    return [ydot[0] + y[0]]\n\nequation bad() -> any:\n    a := dae(1, 0.0, [1.0], [-1.0], 1.0, 0.00001, 0.00000001, 10000, [], \"backward_euler\")\n    b := dae(residual, 0.0, [1.0], false, 1.0, 0.00001, 0.00000001, 10000, [], \"backward_euler\")\n    c := dae(residual, 0.0, [1.0], [-1.0], 1.0, 0.00001, 0.00000001, false, [], 1)\n    d := poisson(false, 0.0, 1.0, 0.0, 0.0)\n    e := heat_equation([0.0, 1.0, 0.0], 0.1, 0.5, 0.01, false, 0.0, 0.0)\n    f := wave_equation([0.0, 1.0, 0.0], false, 1.0, 0.5, 0.01, 2, 0.0, 0.0)\n    return poisson([1.0])\n",
+        );
+        for expected in [
+            "argument 1 of `dae` expects callable, got `int`",
+            "argument 4 of `dae` expects iterable[number], got `bool`",
+            "argument 8 of `dae` expects int, got `bool`",
+            "argument 10 of `dae` expects str, got `int`",
+            "argument 1 of `poisson` expects iterable[number], got `bool`",
+            "argument 5 of `heat_equation` expects int, got `bool`",
+            "argument 2 of `wave_equation` expects iterable[number], got `bool`",
+            "`poisson` expects exactly 5 arguments, got 1",
+        ] {
+            assert!(
+                findings.iter().any(|message| message.contains(expected)),
+                "missing {expected:?} in {findings:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn equation_geometry_and_topology_calls_are_checked_from_registry_metadata() {
+        assert!(messages(
+            "equation scalar_field(point) -> any:\n    return point[0]^2\n\nequation vector_field(point) -> any:\n    return [point[0], point[1], point[2]]\n\nequation good() -> any:\n    return (distance([0.0, 0.0], [3.0, 4.0]), field.gradient(scalar_field, [1.0], 0.0001), curl(vector_field, [1.0, 2.0, 3.0], 0.0001), volume([[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]]), sphere.distance([1.0, 0.0], [0.0, 1.0], 1.0), betti_numbers([[0, 1], [1, 2], [0, 2]]), simplicial_topology([[0, 1, 2]]))\n"
+        )
+        .is_empty());
+        let findings = messages(
+            "equation scalar_field(point) -> any:\n    return point[0]^2\n\nequation bad() -> any:\n    a := distance(1, [1.0])\n    b := geodesic([1.0, 0.0], [0.0, 1.0], 1.0, false)\n    c := coordinate_transform(false, [1.0], [0.0])\n    d := field.gradient(1, [1.0], 0.0001)\n    e := curl(scalar_field, [1.0, 2.0, 3.0], [])\n    f := volume(false)\n    g := sphere.distance([1.0, 0.0], [0.0, 1.0], false)\n    h := betti_numbers(false)\n    return distance([1.0])\n",
+        );
+        for expected in [
+            "argument 1 of `distance` expects iterable[number], got `int`",
+            "argument 4 of `geodesic` expects int, got `bool`",
+            "argument 1 of `coordinate_transform` expects Matrix[float], got `bool`",
+            "argument 1 of `field.gradient` expects callable, got `int`",
+            "argument 3 of `curl` expects number, got `list`",
+            "argument 1 of `volume` expects Matrix[float], got `bool`",
+            "argument 3 of `sphere.distance` expects number, got `bool`",
+            "argument 1 of `betti_numbers` expects list, got `bool`",
+            "`distance` expects exactly two arguments, got 1",
+        ] {
+            assert!(
+                findings.iter().any(|message| message.contains(expected)),
+                "missing {expected:?} in {findings:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn equation_discrete_calls_are_checked_from_registry_metadata() {
+        assert!(messages(
+            "equation update(state) -> any:\n    return [state[0] + 1.0]\n\nequation good() -> any:\n    return (finite_difference([1, 4, 9], 1), recurrence([0, 1], [1, 1], 8), combinations([1, 2, 3], 2), shortest_path([[0.0, 1.0], [0.0, 0.0]], 0, 1), graph_laplacian([[0.0, 1.0], [1.0, 0.0]]), orbit(update, [0.0], 2))\n"
+        )
+        .is_empty());
+        let findings = messages(
+            "equation bad() -> any:\n    a := finite_difference(false, 1)\n    b := combinations([1, 2], false)\n    c := shortest_path(false, 0, 1)\n    d := max_flow([[0.0]], false, 0)\n    e := orbit(1, [0.0], 1)\n    f := graph_laplacian(false)\n    return recurrence([0], [1])\n",
+        );
+        for expected in [
+            "argument 1 of `finite_difference` expects list[int] | tuple[int], got `bool`",
+            "argument 2 of `combinations` expects int, got `bool`",
+            "argument 1 of `shortest_path` expects Matrix[float], got `bool`",
+            "argument 2 of `max_flow` expects int, got `bool`",
+            "argument 1 of `orbit` expects callable, got `int`",
+            "argument 1 of `graph_laplacian` expects Matrix[float], got `bool`",
+            "`recurrence` expects exactly 3 arguments, got 2",
+        ] {
+            assert!(
+                findings.iter().any(|message| message.contains(expected)),
+                "missing {expected:?} in {findings:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn equation_constraint_calls_are_checked_from_registry_metadata() {
+        assert!(messages(
+            "equation good() -> any:\n    return (csp([[0, 1]], [], 4), solve_constraints([[0, 1]], [], 4), sat([[0, 1]], []))\n"
+        )
+        .is_empty());
+        let findings = messages(
+            "equation bad() -> any:\n    a := csp(false, [], 4)\n    b := solve_constraints([], false, 4)\n    c := csp([], [], false)\n    d := sat([], false)\n    return sat([])\n",
+        );
+        for expected in [
+            "argument 1 of `csp` expects list, got `bool`",
+            "argument 2 of `solve_constraints` expects list, got `bool`",
+            "argument 3 of `csp` expects int, got `bool`",
+            "argument 2 of `sat` expects list, got `bool`",
+            "`sat` expects exactly two arguments, got 1",
+        ] {
+            assert!(
+                findings.iter().any(|message| message.contains(expected)),
+                "missing {expected:?} in {findings:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn equation_category_type_calls_are_checked_from_registry_metadata() {
+        assert!(messages(
+            "equation good() -> any:\n    category := [2, [0, 1, 0], [0, 1, 1], [0, 1], [[0, -1, -1], [-1, 1, 2], [2, -1, -1]]]\n    return (category_validate(category), category_compose(category, 1, 2), category_hom(category, 0, 1), category_isomorphisms(category), functor_validate(category, category, [0, 1], [0, 1, 2]), natural_transformation_validate(category, category, [0, 1], [0, 1, 2], [0, 1], [0, 1, 2], [0, 1]), stlc_type([\"lam\", \"Nat\", [\"var\", 0]], []), stlc_check([\"nat\", 1], [], \"Nat\"), stlc_normalize([\"nat\", 1], 0), stlc_definitional_equal([\"nat\", 1], [\"nat\", 1], 0))\n"
+        )
+        .is_empty());
+        let findings = messages(
+            "equation bad() -> any:\n    a := category_validate(false)\n    b := category_compose([], false, 0)\n    c := functor_validate([], [], false, [])\n    d := stlc_type(false, [])\n    e := stlc_check([], false, \"Nat\")\n    f := stlc_normalize([], false)\n    return stlc_definitional_equal([], [])\n",
+        );
+        for expected in [
+            "argument 1 of `category_validate` expects list, got `bool`",
+            "argument 2 of `category_compose` expects int, got `bool`",
+            "argument 3 of `functor_validate` expects list[int] | tuple[int], got `bool`",
+            "argument 1 of `stlc_type` expects list, got `bool`",
+            "argument 2 of `stlc_check` expects list, got `bool`",
+            "argument 2 of `stlc_normalize` expects int, got `bool`",
+            "`stlc_definitional_equal` expects exactly 3 arguments, got 2",
+        ] {
+            assert!(
+                findings.iter().any(|message| message.contains(expected)),
+                "missing {expected:?} in {findings:?}"
+            );
+        }
+    }
+
+    #[test]
     fn equation_lp_calls_are_checked_from_registry_metadata() {
         let valid = "equation solve() -> any:\n    return linear_program([3.0, 2.0], [[1.0, 1.0]], [4.0])\n";
         assert!(messages(valid).is_empty());
@@ -3922,6 +4557,37 @@ mod tests {
             "argument 3 of `lp` expects iterable[number], got `str`",
             "argument 4 of `lp` expects int, got `bool`",
             "`linear_program` expects 3 to 4 arguments, got 1",
+        ] {
+            assert!(
+                findings.iter().any(|message| message.contains(expected)),
+                "missing {expected:?} in {findings:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn equation_qp_nlp_mip_calls_are_checked_from_registry_metadata() {
+        assert!(messages(
+            "equation objective(point) -> any:\n    return point[0]^2\n\nequation good() -> any:\n    return (quadratic_program([[2]], [-4], [[1]], [3]), qp([[2]], [-4], [[1]], [3]), nonlinear_program(objective, [0], [-2], [2], 100, 0.000001, \"projected_gradient_fd\"), nlp(objective, [0], [-2], [2], 100, 0.000001, \"projected_gradient_fd\"), mixed_integer_program([1], [[1]], [2.5], [0]), mip([1], [[1]], [2.5], [0]))\n"
+        )
+        .is_empty());
+        let findings = messages(
+            "equation bad() -> any:\n    a := quadratic_program([[2]], false, [[1]], [3])\n    b := qp([[2]], [-4], [[1]], false)\n    c := qp([[2]], [-4], [[1]], [3], false)\n    d := nonlinear_program(1, [0], [-2], [2], 100, 0.000001, \"projected_gradient_fd\")\n    e := nlp(1, [false], [-2], [2], 100, 0.000001, \"projected_gradient_fd\")\n    f := nlp(1, [0], [-2], false, 100, 0.000001, \"projected_gradient_fd\")\n    g := nlp(1, [0], [-2], [2], false, [], 1)\n    h := mixed_integer_program(false, [[1]], [2.5], [0])\n    i := mip([1], [[1]], [2.5], [false])\n    j := mip([1], [[1]], [2.5], [0], false)\n    return quadratic_program([[2]])\n",
+        );
+        for expected in [
+            "argument 2 of `quadratic_program` expects iterable[number], got `bool`",
+            "argument 4 of `qp` expects iterable[number], got `bool`",
+            "argument 5 of `qp` expects int, got `bool`",
+            "argument 1 of `nonlinear_program` expects callable, got `int`",
+            "argument 2 of `nlp` expects iterable[number], got `list`",
+            "argument 4 of `nlp` expects iterable[number], got `bool`",
+            "argument 5 of `nlp` expects int, got `bool`",
+            "argument 6 of `nlp` expects number, got `list`",
+            "argument 7 of `nlp` expects str, got `int`",
+            "argument 1 of `mixed_integer_program` expects iterable[number], got `bool`",
+            "argument 4 of `mip` expects list[int] | tuple[int], got `list`",
+            "argument 5 of `mip` expects int, got `bool`",
+            "`quadratic_program` expects 4 to 5 arguments, got 1",
         ] {
             assert!(
                 findings.iter().any(|message| message.contains(expected)),

@@ -80,9 +80,10 @@ uv pip install --python ~/.cache/sema-quarks-oracle/venv/bin/python3 \
 
 The whole scenario suite runs inside one durable circuit (`run_suite`); every
 phase execution is an agent leaf with a content-keyed memo. The parity test
-resumes the completed circuit run (`sema circuit resume` semantics): every
-committed phase execution replays as `work.memo_hit` — byte-identical output,
-zero re-executed leaves. The in-model restart boundary additionally proves the
+forks the immutable completed run from its final checkpoint: every committed
+phase execution replays as `work.memo_hit` in a new durable run —
+byte-identical output, zero re-executed leaves. The in-model restart boundary
+additionally proves the
 engine-level semantics: live workspace materials die at the restart and come
 back ONLY from the recorded checkpoint, gated by a fail-closed dependency
 materials check before every phase execution.

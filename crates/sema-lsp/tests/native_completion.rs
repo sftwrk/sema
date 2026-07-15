@@ -183,6 +183,26 @@ fn math_completions_come_from_the_registry() {
         );
     }
     for (label, detail) in [
+        ("dimension", "dimension(value) -> list[int]"),
+        ("dimension_check", "dimension_check(left, right) -> bool"),
+        ("simplify_unit", "simplify_unit(value) -> str"),
+        ("equivalent_unit", "equivalent_unit(left, right) -> bool"),
+        ("base_units", "base_units() -> any"),
+        ("derived_units", "derived_units() -> any"),
+        ("unit_prefix", "unit_prefix(prefix) -> float"),
+        (
+            "quantity_uncertainty",
+            "quantity_uncertainty(center, uncertainty) -> any",
+        ),
+        ("physical_constant", "physical_constant(name) -> quantity"),
+    ] {
+        let item = fallback
+            .iter()
+            .find(|item| item["label"] == label)
+            .unwrap_or_else(|| panic!("{label} unit API missing from general completions"));
+        assert_eq!(item["detail"], detail);
+    }
+    for (label, detail) in [
         (
             "floor",
             "floor(value) -> int | rational | float | list | tuple | Tensor | Sym | Approx",
@@ -395,6 +415,165 @@ fn math_completions_come_from_the_registry() {
             "sparse.matmul(matrix, operand) -> SparseMatrix | Vec | Matrix",
         ),
         ("sparse.solve", "sparse.solve(matrix, rhs) -> Vec"),
+        (
+            "dae",
+            "dae(residual, t0, y0, ydot0, t1, rtol, atol, max_steps, params, method) -> tuple[Approx[Vec], int, int]",
+        ),
+        (
+            "poisson",
+            "poisson(source, x0, x1, left, right) -> Approx[Vec]",
+        ),
+        (
+            "heat_equation",
+            "heat_equation(initial, diffusivity, dx, dt, steps, left, right) -> Approx[Vec]",
+        ),
+        (
+            "wave_equation",
+            "wave_equation(initial, velocity, wave_speed, dx, dt, steps, left, right) -> Approx[Vec]",
+        ),
+        ("distance", "distance(left, right) -> float"),
+        (
+            "geodesic",
+            "geodesic(start, target, radius, segments) -> Matrix",
+        ),
+        (
+            "coordinate_transform",
+            "coordinate_transform(matrix, point, offset) -> Vec",
+        ),
+        (
+            "field.gradient",
+            "field.gradient(field, point, step) -> Vec",
+        ),
+        ("divergence", "divergence(field, point, step) -> float"),
+        ("curl", "curl(field, point, step) -> Vec"),
+        ("laplacian", "laplacian(field, point, step) -> float"),
+        ("convex_hull", "convex_hull(points) -> Matrix"),
+        ("affine_hull", "affine_hull(points) -> Matrix"),
+        ("volume", "volume(vertices) -> float"),
+        (
+            "sphere.exp",
+            "sphere.exp(point, tangent, radius) -> Vec",
+        ),
+        ("betti_numbers", "betti_numbers(facets) -> list[int]"),
+        (
+            "euler_characteristic",
+            "euler_characteristic(facets) -> int",
+        ),
+        (
+            "simplicial_topology",
+            "simplicial_topology(facets) -> tuple[list[int], list[int], int]",
+        ),
+        (
+            "finite_difference",
+            "finite_difference(values, order) -> list[int]",
+        ),
+        (
+            "recurrence",
+            "recurrence(initial, coefficients, count) -> list[int]",
+        ),
+        (
+            "combinations",
+            "combinations(values, choose) -> list[list[int]]",
+        ),
+        (
+            "permutations",
+            "permutations(values, length) -> list[list[int]]",
+        ),
+        (
+            "integer_partitions",
+            "integer_partitions(value) -> list[list[int]]",
+        ),
+        ("stirling_numbers", "stirling_numbers(n, k, kind) -> int"),
+        (
+            "mobius_inversion",
+            "mobius_inversion(values) -> list[int]",
+        ),
+        (
+            "shortest_path",
+            "shortest_path(adjacency, source, target) -> tuple[float, list[int]]",
+        ),
+        (
+            "connected_components",
+            "connected_components(adjacency) -> list[list[int]]",
+        ),
+        ("max_flow", "max_flow(capacity, source, sink) -> float"),
+        ("matching", "matching(adjacency) -> list[list[int]]"),
+        ("coloring", "coloring(adjacency) -> list[int]"),
+        (
+            "graph_laplacian",
+            "graph_laplacian(adjacency) -> Matrix",
+        ),
+        ("orbit", "orbit(update, initial, steps) -> Matrix"),
+        (
+            "csp",
+            "csp(domains, relations, max_solutions) -> list[list[int]]",
+        ),
+        (
+            "solve_constraints",
+            "solve_constraints(domains, relations, max_solutions) -> list[list[int]]",
+        ),
+        ("sat", "sat(domains, relations) -> bool"),
+        (
+            "category_validate",
+            "category_validate(category) -> bool",
+        ),
+        (
+            "category_compose",
+            "category_compose(category, after, before) -> int",
+        ),
+        (
+            "category_hom",
+            "category_hom(category, source, target) -> list[int]",
+        ),
+        (
+            "category_isomorphisms",
+            "category_isomorphisms(category) -> list[list[int]]",
+        ),
+        (
+            "functor_validate",
+            "functor_validate(source, target, object_map, morphism_map) -> bool",
+        ),
+        (
+            "natural_transformation_validate",
+            "natural_transformation_validate(source, target, left_objects, left_morphisms, right_objects, right_morphisms, components) -> bool",
+        ),
+        ("stlc_type", "stlc_type(term, context) -> any"),
+        (
+            "stlc_check",
+            "stlc_check(term, context, expected) -> bool",
+        ),
+        (
+            "stlc_normalize",
+            "stlc_normalize(term, max_steps) -> any",
+        ),
+        (
+            "stlc_definitional_equal",
+            "stlc_definitional_equal(left, right, max_steps) -> bool",
+        ),
+        (
+            "quadratic_program",
+            "quadratic_program(quadratic, linear, coefficients, rhs, max_active_sets?) -> OptimizationResult",
+        ),
+        (
+            "qp",
+            "qp(quadratic, linear, coefficients, rhs, max_active_sets?) -> OptimizationResult",
+        ),
+        (
+            "nonlinear_program",
+            "nonlinear_program(objective, initial, lower, upper, max_iterations, tolerance, method) -> OptimizationResult",
+        ),
+        (
+            "nlp",
+            "nlp(objective, initial, lower, upper, max_iterations, tolerance, method) -> OptimizationResult",
+        ),
+        (
+            "mixed_integer_program",
+            "mixed_integer_program(objective, coefficients, rhs, integer_indices, max_nodes?) -> OptimizationResult",
+        ),
+        (
+            "mip",
+            "mip(objective, coefficients, rhs, integer_indices, max_nodes?) -> OptimizationResult",
+        ),
     ] {
         assert!(
             fallback
@@ -512,12 +691,62 @@ fn math_completions_come_from_the_registry() {
     );
     assert_eq!(lean_items[1]["kind"], 3);
 
+    let smt_uri = "file:///native-completion/src/smt.sema";
+    let smt_text =
+        "import smt\n\ndef main() -> any !{proc.run}:\n    result = smt.\n    return result\n";
+    open_doc(&mut stdin, smt_uri, smt_text);
+    complete(&mut stdin, 5, smt_uri, 3, 17);
+    let smt_items = response(&receiver, 5);
+    let smt_items = smt_items.as_array().expect("SMT completion items array");
+    assert_eq!(smt_items.len(), 4, "SMT registry has four public members");
+    assert_eq!(smt_items[0]["label"], "solve");
+    assert_eq!(
+        smt_items[0]["detail"],
+        "smt.solve(claim, logic) -> SmtResult"
+    );
+    assert_eq!(smt_items[1]["label"], "check");
+    assert_eq!(
+        smt_items[1]["detail"],
+        "smt.check(claim, logic) -> SmtResult"
+    );
+    assert_eq!(smt_items[2]["label"], "prove");
+    assert_eq!(
+        smt_items[2]["detail"],
+        "smt.prove(claim, logic) -> SmtResult"
+    );
+    assert_eq!(smt_items[3]["label"], "verify");
+    assert_eq!(
+        smt_items[3]["detail"],
+        "smt.verify(claim, proof) -> SmtResult"
+    );
+
+    let cas_uri = "file:///native-completion/src/cas.sema";
+    let cas_text =
+        "import cas\n\ndef main() -> any !{proc.run}:\n    result = cas.\n    return result\n";
+    open_doc(&mut stdin, cas_uri, cas_text);
+    complete(&mut stdin, 6, cas_uri, 3, 17);
+    let cas_items = response(&receiver, 6);
+    let cas_items = cas_items.as_array().expect("CAS completion items array");
+    assert_eq!(cas_items.len(), 19, "CAS registry has 19 public members");
+    assert_eq!(cas_items[0]["label"], "simplify");
+    assert_eq!(cas_items[0]["detail"], "cas.simplify(source) -> CasResult");
+    assert_eq!(cas_items[5]["label"], "differentiate");
+    assert_eq!(
+        cas_items[5]["detail"],
+        "cas.differentiate(source, variable) -> CasResult"
+    );
+    assert_eq!(cas_items[18]["label"], "product");
+    assert_eq!(
+        cas_items[18]["detail"],
+        "cas.product(source, variable, lower, upper) -> CasResult"
+    );
+
     let latex_uri = "file:///native-completion/src/latex.sema";
     let latex_text =
         "import latex\n\ndef main() -> any !{}:\n    block = latex.\n    return block\n";
     open_doc(&mut stdin, latex_uri, latex_text);
-    complete(&mut stdin, 5, latex_uri, 3, 18);
-    let latex_items = response(&receiver, 5);
+    complete(&mut stdin, 7, latex_uri, 3, 18);
+    let latex_items = response(&receiver, 7);
     let latex_items = latex_items
         .as_array()
         .expect("latex completion items array");

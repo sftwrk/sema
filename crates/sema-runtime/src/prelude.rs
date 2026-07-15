@@ -64,7 +64,8 @@ const NAMESPACES: &[&str] = &[
 /// library dependencies are declared, and an optimized implementation can be
 /// swapped in behind the name.
 pub const STDLIB_MODULES: &[&str] = &[
-    "math", "lean", "latex", "io", "http", "stream", "skills", "mcp", "tools", "python",
+    "math", "lean", "smt", "cas", "latex", "io", "http", "stream", "skills", "mcp", "tools",
+    "python",
 ];
 
 pub fn is_stdlib_module(name: &str) -> bool {
@@ -74,7 +75,7 @@ pub fn is_stdlib_module(name: &str) -> bool {
 /// Exact rational constructor spellings (§3.1): free builtins that build the
 /// public `QQ` value. Drives the `call_builtin` dispatch arm and is mirrored
 /// row-for-row by `native_registry`.
-pub(crate) const RATIONAL_CONSTRUCTOR_NAMES: &[&str] = &["QQ", "Rational", "rational"];
+pub(crate) const RATIONAL_CONSTRUCTOR_NAMES: &[&str] = &["QQ", "Rational", "rational", "to_QQ"];
 
 /// Tensor/embedding builtins also reachable through the `math.` namespace
 /// (§5.32): `math.zeros(...)` forwards to the free builtin of the same name.
@@ -132,10 +133,53 @@ const BUILTINS: &[&str] = &[
     "to_quantity",
     "convert_unit",
     "to_unit",
+    "dimension",
+    "dimension_check",
+    "simplify_unit",
+    "equivalent_unit",
+    "base_units",
+    "derived_units",
+    "unit_prefix",
+    "quantity_uncertainty",
+    "physical_constant",
     "quaternion",
     "modint",
     "Modular",
     "decimal",
+    "machine_int",
+    "to_machine_int",
+    "BigInt",
+    "to_ZZ",
+    "to_QQ",
+    "Real",
+    "to_real",
+    "Complex",
+    "to_complex",
+    "Interval",
+    "to_interval",
+    "Quaternion",
+    "to_quaternion",
+    "to_modular",
+    "Decimal",
+    "to_decimal",
+    "DenseTensor",
+    "to_dense_tensor",
+    "SparseTensor",
+    "to_sparse_tensor",
+    "domain_of",
+    "is_integer",
+    "is_rational",
+    "is_decimal",
+    "is_algebraic",
+    "is_real",
+    "is_complex",
+    "is_finite",
+    "is_nan",
+    "is_infinite",
+    "is_exact",
+    "is_symbolic",
+    "is_tensor",
+    "is_quantity",
     "rotate",
     "slerp",
     "i64",
@@ -460,14 +504,22 @@ pub fn call_builtin(
             ),
             None => interp.err_at(ctx, span, "TypeError", "abs expects one argument"),
         },
-        "complex" => {
-            if !kwargs.is_empty() || args.len() > 2 {
+        constructor @ ("complex" | "Complex" | "to_complex") => {
+            if !kwargs.is_empty()
+                || args.len() > 2
+                || (constructor == "to_complex" && args.is_empty())
+            {
                 return interp.err_at(
                     ctx,
                     span,
                     "TypeError",
                     &format!(
-                        "complex expects zero to two positional arguments, got {}",
+                        "{constructor} expects {} positional arguments, got {}",
+                        if constructor == "to_complex" {
+                            "one or two"
+                        } else {
+                            "zero to two"
+                        },
                         args.len()
                     ),
                 );
@@ -529,7 +581,7 @@ pub fn call_builtin(
                 Err(error) => interp.err_at(ctx, span, error.kind, &error.message),
             }
         }
-        "interval" => {
+        "interval" | "Interval" | "to_interval" => {
             if !kwargs.is_empty() || !matches!(args.len(), 1 | 2) {
                 return interp.err_at(
                     ctx,
@@ -666,14 +718,107 @@ pub fn call_builtin(
                 Err(error) => interp.err_at(ctx, span, error.kind, &error.message),
             }
         }
-        "quaternion" => {
-            if !kwargs.is_empty() || args.len() > 4 {
+        inspector @ ("dimension" | "simplify_unit") => {
+            if !kwargs.is_empty() || args.len() != 1 {
+                return interp.err_at(
+                    ctx,
+                    span,
+                    "TypeError",
+                    &format!("{inspector} expects one quantity or unit name"),
+                );
+            }
+            let result = if inspector == "dimension" {
+                crate::domains::quantity_dimensions(&args[0])
+            } else {
+                crate::domains::simplify_unit(&args[0])
+            };
+            match result {
+                Ok(value) => Ok(value),
+                Err(error) => interp.err_at(ctx, span, error.kind, &error.message),
+            }
+        }
+        comparator @ ("dimension_check" | "equivalent_unit") => {
+            if !kwargs.is_empty() || args.len() != 2 {
+                return interp.err_at(
+                    ctx,
+                    span,
+                    "TypeError",
+                    &format!("{comparator} expects two quantities or unit names"),
+                );
+            }
+            match crate::domains::quantity_dimensions_match(&args[0], &args[1]) {
+                Ok(value) => Ok(value),
+                Err(error) => interp.err_at(ctx, span, error.kind, &error.message),
+            }
+        }
+        table @ ("base_units" | "derived_units") => {
+            if !kwargs.is_empty() || !args.is_empty() {
+                return interp.err_at(
+                    ctx,
+                    span,
+                    "TypeError",
+                    &format!("{table} expects no arguments"),
+                );
+            }
+            Ok(crate::domains::unit_table(table == "base_units"))
+        }
+        resolver @ ("unit_prefix" | "physical_constant") => {
+            if !kwargs.is_empty() || args.len() != 1 {
+                return interp.err_at(
+                    ctx,
+                    span,
+                    "TypeError",
+                    &format!("{resolver} expects one name"),
+                );
+            }
+            let Value::Str(name) = &args[0] else {
+                return interp.err_at(
+                    ctx,
+                    span,
+                    "TypeError",
+                    &format!("{resolver} name must be a string"),
+                );
+            };
+            let result = if resolver == "unit_prefix" {
+                crate::domains::unit_prefix(name)
+            } else {
+                crate::domains::physical_constant(name)
+            };
+            match result {
+                Ok(value) => Ok(value),
+                Err(error) => interp.err_at(ctx, span, error.kind, &error.message),
+            }
+        }
+        "quantity_uncertainty" => {
+            if !kwargs.is_empty() || args.len() != 2 {
+                return interp.err_at(
+                    ctx,
+                    span,
+                    "TypeError",
+                    "quantity_uncertainty expects a center and absolute quantity uncertainty",
+                );
+            }
+            match crate::domains::quantity_uncertainty(&args[0], &args[1]) {
+                Ok(value) => Ok(value),
+                Err(error) => interp.err_at(ctx, span, error.kind, &error.message),
+            }
+        }
+        constructor @ ("quaternion" | "Quaternion" | "to_quaternion") => {
+            if !kwargs.is_empty()
+                || args.len() > 4
+                || (constructor == "to_quaternion" && args.is_empty())
+            {
                 return interp.err_at(
                     ctx,
                     span,
                     "TypeError",
                     &format!(
-                        "quaternion expects zero to four positional arguments, got {}",
+                        "{constructor} expects {} positional arguments, got {}",
+                        if constructor == "to_quaternion" {
+                            "one to four"
+                        } else {
+                            "zero to four"
+                        },
                         args.len()
                     ),
                 );
@@ -723,7 +868,7 @@ pub fn call_builtin(
                 Err(error) => interp.err_at(ctx, span, error.kind, &error.message),
             }
         }
-        constructor @ ("modint" | "Modular") => {
+        constructor @ ("modint" | "Modular" | "to_modular") => {
             if !kwargs.is_empty() || args.len() != 2 {
                 return interp.err_at(
                     ctx,
@@ -740,7 +885,7 @@ pub fn call_builtin(
                 Err(error) => interp.err_at(ctx, span, error.kind, &error.message),
             }
         }
-        "decimal" => {
+        "decimal" | "Decimal" | "to_decimal" => {
             if args.len() != 1 {
                 return interp.err_at(
                     ctx,
@@ -796,6 +941,42 @@ pub fn call_builtin(
                 Ok(value) => Ok(value),
                 Err(error) => interp.err_at(ctx, span, error.kind, &error.message),
             }
+        }
+        "domain_of" => {
+            if !kwargs.is_empty() || args.len() != 1 {
+                return interp.err_at(
+                    ctx,
+                    span,
+                    "TypeError",
+                    "domain_of expects exactly one positional value",
+                );
+            }
+            Ok(Value::str(scientific_domain_name(&args[0])))
+        }
+        predicate
+            @ ("is_integer"
+            | "is_rational"
+            | "is_decimal"
+            | "is_algebraic"
+            | "is_real"
+            | "is_complex"
+            | "is_finite"
+            | "is_nan"
+            | "is_infinite"
+            | "is_exact"
+            | "is_symbolic"
+            | "is_tensor"
+            | "is_quantity") =>
+        {
+            if !kwargs.is_empty() || args.len() != 1 {
+                return interp.err_at(
+                    ctx,
+                    span,
+                    "TypeError",
+                    &format!("{predicate} expects exactly one positional value"),
+                );
+            }
+            Ok(Value::Bool(scientific_predicate(predicate, &args[0])))
         }
         "rotate" => {
             if !kwargs.is_empty() || args.len() != 2 {
@@ -1039,12 +1220,31 @@ pub fn call_builtin(
         }
         "map" => {
             let f = args.first().cloned().unwrap_or(Value::None);
-            let items = as_list(args.get(1));
+            let input = args.get(1);
+            let tensor_shape = match input {
+                Some(Value::Tensor(tensor)) => Some(tensor.shape.clone()),
+                _ => None,
+            };
+            let items = as_list(input);
             let mut out = Vec::with_capacity(items.len());
             for it in items {
                 out.push(interp.call_value(ctx, &f, vec![it], Vec::new(), span)?);
             }
-            Ok(Value::list(out))
+            let Some(shape) = tensor_shape else {
+                return Ok(Value::list(out));
+            };
+            let mapped = Value::list(out);
+            let tensor = match crate::tensor::from_value(&mapped) {
+                Ok(Value::Tensor(tensor)) => tensor,
+                Ok(_) => unreachable!("tensor construction returns a tensor"),
+                Err(error) => return interp.tensor_build_error(ctx, span, error),
+            };
+            tensor_transform_result(
+                interp,
+                ctx,
+                span,
+                crate::tensor_transform::reshape(&tensor, shape),
+            )
         }
         "filter" => {
             let f = args.first().cloned().unwrap_or(Value::None);
@@ -1099,7 +1299,7 @@ pub fn call_builtin(
         }
         "compile" => interp.compile_staged(ctx, args, kwargs, span),
         // Native tensors (§5.32).
-        "tensor" => {
+        "tensor" | "DenseTensor" | "to_dense_tensor" => {
             if args.len() != 1 {
                 return interp.err_at(
                     ctx,
@@ -1194,6 +1394,23 @@ pub fn call_builtin(
                     interp.err_at(ctx, span, "OverflowError", &error)
                 }
             }
+        }
+        "SparseTensor" | "to_sparse_tensor" if args.len() == 1 => match &args[0] {
+            Value::SparseMatrix(matrix) if kwargs.is_empty() => {
+                Ok(Value::SparseMatrix(matrix.clone()))
+            }
+            Value::SparseMatrix(_) => {
+                interp.err_at(ctx, span, "TypeError", "sparse conversion rejects keywords")
+            }
+            value => interp.err_at(
+                ctx,
+                span,
+                "TypeError",
+                &format!("cannot convert {} to sparse_tensor", value.type_name()),
+            ),
+        },
+        "SparseTensor" | "to_sparse_tensor" => {
+            sparse_builtin(interp, ctx, "sparse", &args, &kwargs, span)
         }
         "sparse" | "sparse_matmul" | "sparse_solve" | "sparse_transpose" | "sparse_lu"
         | "sparse_lstsq" | "sparse_eigs" => {
@@ -1610,7 +1827,46 @@ pub fn call_builtin(
             }
             Ok(Value::Dict(Rc::new(std::cell::RefCell::new(map))))
         }
-        "int" | "Int" | "ZZ" => match cast_integer(args.first())
+        constructor @ ("machine_int" | "to_machine_int") => {
+            if !kwargs.is_empty() || args.len() != 1 {
+                return interp.err_at(
+                    ctx,
+                    span,
+                    "TypeError",
+                    &format!("{constructor} expects exactly one positional value"),
+                );
+            }
+            let integer = match cast_exact_integer(args.first()) {
+                Ok(value) => value,
+                Err(error) => return interp.err_at(ctx, span, "ValueError", &error),
+            };
+            match integer.to_i64() {
+                Some(value) => Ok(Value::Int(value)),
+                None => interp.err_at(
+                    ctx,
+                    span,
+                    "OverflowError",
+                    "integer is outside the machine_int i64 domain",
+                ),
+            }
+        }
+        constructor @ ("ZZ" | "BigInt" | "to_ZZ") => {
+            if !kwargs.is_empty() || args.len() != 1 {
+                return interp.err_at(
+                    ctx,
+                    span,
+                    "TypeError",
+                    &format!("{constructor} expects exactly one positional value"),
+                );
+            }
+            match cast_exact_integer(args.first())
+                .and_then(|value| Value::integer(value).map_err(|error| error.to_string()))
+            {
+                Ok(value) => Ok(value),
+                Err(error) => interp.err_at(ctx, span, "ValueError", &error),
+            }
+        }
+        "int" | "Int" => match cast_integer(args.first())
             .and_then(|value| Value::integer(value).map_err(|error| error.to_string()))
         {
             Ok(value) => Ok(value),
@@ -1677,6 +1933,17 @@ pub fn call_builtin(
         }
         // Reduced-precision float widths (§3.1): round through the real format so
         // the width is observable (f16(0.1) != 0.1, f8 saturates at ±448).
+        "Real" | "to_real" => {
+            if !kwargs.is_empty() || args.len() != 1 {
+                return interp.err_at(
+                    ctx,
+                    span,
+                    "TypeError",
+                    &format!("{name} expects exactly one positional value"),
+                );
+            }
+            call_float_cast(interp, ctx, "f64", args.first(), span)
+        }
         "f64" | "float" | "f32" | "f16" | "bf16" | "f8" => {
             call_float_cast(interp, ctx, name, args.first(), span)
         }
@@ -1785,11 +2052,16 @@ pub(crate) fn call_namespaced(
     kwargs: Vec<(String, Value)>,
     span: Span,
 ) -> ExecResult<Value> {
-    if let Some(effect) = namespaced_effect(ns, op) {
-        if ns == "observe" && op == "record" {
-            interp.check_effect_op_deferred(ctx, span, effect)?;
-        } else {
-            interp.check_effect_op(ctx, span, effect)?;
+    // SQL and subprocess boundaries classify concrete resources themselves;
+    // checking only the API verb here would discard scoped authority.
+    let precise_resource_gate = ns == "db" || ns == "proc" || ns == "code" && op == "exec";
+    if !precise_resource_gate {
+        if let Some(effect) = namespaced_effect(ns, op) {
+            if ns == "observe" && op == "record" {
+                interp.check_effect_op_deferred(ctx, span, effect)?;
+            } else {
+                interp.check_effect_op(ctx, span, effect)?;
+            }
         }
     }
     let operation_kind =
@@ -1866,6 +2138,8 @@ pub(crate) fn call_namespaced(
             ("env", op) => interp.env_op(ctx, op, args, span),
             ("memory", op) => interp.memory_op(ctx, op, args, span),
             ("lean", op) => interp.lean_op(ctx, op, args, kwargs, span),
+            ("smt", op) => interp.smt_op(ctx, op, args, kwargs, span),
+            ("cas", op) => interp.cas_op(ctx, op, args, kwargs, span),
             ("latex", op) => interp.latex_op(ctx, op, args, kwargs, span),
             ("proc", op) => interp.proc_op(ctx, op, args, span),
             ("code", op) => interp.code_op(ctx, op, args, span),
@@ -2271,6 +2545,15 @@ pub(crate) fn call_namespaced(
                     Err(e) => return interp.err_at(ctx, span, "Denied", &e),
                 };
                 match op {
+                    "read_file" | "read" | "lines" | "exists" => {
+                        interp.check_project_path_scope(ctx, span, "fs.read", &full)?;
+                    }
+                    "write_file" | "write" => {
+                        interp.check_project_path_scope(ctx, span, "fs.write", &full)?;
+                    }
+                    _ => {}
+                }
+                match op {
                     "read_file" | "read" => match std::fs::read_to_string(&full) {
                         Ok(s) => Ok(Value::str(s)),
                         Err(e) => Ok(Value::err(Value::error(
@@ -2339,8 +2622,13 @@ pub(crate) fn call_namespaced(
             // `clock.wall_*`/`clock.mono_ms` read the real wall clock (§3.6).
             ("clock", op) => interp.clock_op(ctx, op, span),
             ("csv", "read_rows") => {
-                let p = args.first().map(Value::text).unwrap_or_default();
-                read_csv(interp, &p)
+                let rel = args.first().map(Value::text).unwrap_or_default();
+                let path = match interp.project_path(&rel) {
+                    Ok(path) => path,
+                    Err(error) => return interp.err_at(ctx, span, "Denied", &error),
+                };
+                interp.check_project_path_scope(ctx, span, "fs.read", &path)?;
+                read_csv(&path)
             }
             ("json", "parse") | ("json", "read") | ("json", "items") => {
                 let p = args.first().map(Value::text).unwrap_or_default();
@@ -2348,6 +2636,7 @@ pub(crate) fn call_namespaced(
                     Ok(path) => path,
                     Err(e) => return interp.err_at(ctx, span, "Denied", &e),
                 };
+                interp.check_project_path_scope(ctx, span, "fs.read", &path)?;
                 match std::fs::read_to_string(&path) {
                     Ok(text) => match json::parse(&text) {
                         Ok(value) => Ok(value),
@@ -2390,6 +2679,7 @@ pub(crate) fn call_namespaced(
                     Ok(path) => path,
                     Err(e) => return interp.err_at(ctx, span, "Denied", &e),
                 };
+                interp.check_project_path_scope(ctx, span, "fs.read", &path)?;
                 match std::fs::read_to_string(&path) {
                     Ok(text) => match crate::yaml::parse(&text) {
                         Ok(v) => Ok(v),
@@ -3009,11 +3299,10 @@ fn namespaced_effect(ns: &str, op: &str) -> Option<&'static str> {
             _ => None,
         },
         "fs" => match op {
-            "read" | "read_text" | "read_json" | "list" | "exists" | "is_dir" | "is_file" => {
-                Some("fs.read")
-            }
-            "write" | "write_text" | "append" | "remove" | "delete" | "mkdir" | "copy" | "move"
-            | "rename" => Some("fs.write"),
+            "read" | "read_text" | "read_bytes" | "read_json" | "read_csv" | "list" | "exists"
+            | "is_dir" | "is_file" => Some("fs.read"),
+            "write" | "write_text" | "write_bytes" | "append" | "remove" | "delete" | "mkdir"
+            | "touch" | "copy" | "move" | "rename" => Some("fs.write"),
             _ => None,
         },
         "env" => match op {
@@ -3035,6 +3324,12 @@ fn namespaced_effect(ns: &str, op: &str) -> Option<&'static str> {
         // `lean.check` owns a two-phase source/pin-bound resource gate after
         // pure arity/type/size/fragment validation and before toolchain I/O.
         "lean" => None,
+        // `smt.solve`/`smt.check` validate and parse first, then bind the
+        // configured executable spelling into their `proc.run` resource gate.
+        "smt" => None,
+        // `cas.*` validates and encodes first, then binds the configured Python
+        // spelling into its own `proc.run` resource gate before worker startup.
+        "cas" => None,
         "net" => match op {
             "connect" | "get" | "delete" | "head" | "post" | "put" | "patch" | "request"
             | "fetch" => Some("net.connect"),
@@ -3198,12 +3493,8 @@ fn effect_op_known(ns: &str, op: &str) -> bool {
     ops.contains(&op)
 }
 
-fn read_csv(interp: &Interp, rel: &str) -> ExecResult<Value> {
-    let path = match interp.project_path(rel) {
-        Ok(path) => path,
-        Err(e) => return crate::errors::rt_err("Denied", e),
-    };
-    let text = match std::fs::read_to_string(&path) {
+fn read_csv(path: &std::path::Path) -> ExecResult<Value> {
+    let text = match std::fs::read_to_string(path) {
         Ok(t) => t,
         Err(_) => return Ok(Value::list(Vec::new())),
     };
@@ -3614,6 +3905,139 @@ fn update_max_abs(best: &mut Option<Value>, candidate: Value) {
         })
     }) {
         *best = Some(candidate);
+    }
+}
+
+fn scientific_domain_name(value: &Value) -> String {
+    match value {
+        Value::Int(_) => "machine_int".into(),
+        Value::BigInt(_) => "ZZ".into(),
+        Value::Rational(_) => "QQ".into(),
+        Value::Float(_) | Value::Sim(_) => "real".into(),
+        Value::Domain(value) => crate::domains::type_name(value).into(),
+        Value::Tensor(_) => "dense_tensor".into(),
+        Value::SparseMatrix(_) => "sparse_tensor".into(),
+        Value::Equation(_) => "symbolic".into(),
+        value => value.type_name(),
+    }
+}
+
+fn algebraic_is_rational(value: &sema_math::AlgebraicReal) -> bool {
+    value.degree() == 1
+}
+
+fn algebraic_is_integer(value: &sema_math::AlgebraicReal) -> bool {
+    if value.degree() != 1 || value.coefficients()[1].is_zero() {
+        return false;
+    }
+    BigRational::new(
+        -value.coefficients()[0].clone(),
+        value.coefficients()[1].clone(),
+    )
+    .denom()
+    .is_one()
+}
+
+fn tensor_has(tensor: &TensorVal, predicate: fn(f64) -> bool) -> bool {
+    match &tensor.data {
+        TensorData::F64(values) => values.iter().copied().any(predicate),
+        TensorData::Bool(_) => false,
+        TensorData::Complex(values) => values
+            .iter()
+            .any(|value| predicate(value.real()) || predicate(value.imag())),
+    }
+}
+
+fn value_is_finite(value: &Value) -> bool {
+    match value {
+        Value::Int(_) | Value::BigInt(_) | Value::Rational(_) | Value::Domain(_) => true,
+        Value::Float(value) | Value::Sim(value) => value.is_finite(),
+        Value::Tensor(tensor) => !tensor_has(tensor, |value| !value.is_finite()),
+        Value::SparseMatrix(matrix) => matrix.values().iter().all(|value| value.is_finite()),
+        _ => false,
+    }
+}
+
+fn scientific_predicate(name: &str, value: &Value) -> bool {
+    use crate::domains::DomainVal;
+
+    match name {
+        "is_integer" => match value {
+            Value::Int(_) | Value::BigInt(_) => true,
+            Value::Rational(value) => value.denom().is_one(),
+            Value::Float(value) | Value::Sim(value) => value.is_finite() && value.fract() == 0.0,
+            Value::Domain(value) => match &**value {
+                DomainVal::Decimal(value) => value.is_integer(),
+                DomainVal::Algebraic(value) => algebraic_is_integer(value),
+                _ => false,
+            },
+            _ => false,
+        },
+        "is_rational" => match value {
+            Value::Int(_) | Value::BigInt(_) | Value::Rational(_) => true,
+            Value::Float(value) | Value::Sim(value) => value.is_finite(),
+            Value::Domain(value) => match &**value {
+                DomainVal::Decimal(_) => true,
+                DomainVal::Algebraic(value) => algebraic_is_rational(value),
+                _ => false,
+            },
+            _ => false,
+        },
+        "is_decimal" => {
+            matches!(value, Value::Domain(domain) if matches!(&**domain, DomainVal::Decimal(_)))
+        }
+        "is_algebraic" => {
+            matches!(value, Value::Domain(domain) if matches!(&**domain, DomainVal::Algebraic(_)))
+        }
+        "is_real" => match value {
+            Value::Int(_)
+            | Value::BigInt(_)
+            | Value::Rational(_)
+            | Value::Float(_)
+            | Value::Sim(_) => true,
+            Value::Domain(domain) => match &**domain {
+                DomainVal::Complex(value) => value.imag() == 0.0,
+                DomainVal::Algebraic(_)
+                | DomainVal::Decimal(_)
+                | DomainVal::Interval(_)
+                | DomainVal::RealBall(_) => true,
+                _ => false,
+            },
+            _ => false,
+        },
+        "is_complex" => {
+            matches!(value, Value::Domain(domain) if matches!(&**domain, DomainVal::Complex(_)))
+        }
+        "is_finite" => value_is_finite(value),
+        "is_nan" => match value {
+            Value::Float(value) | Value::Sim(value) => value.is_nan(),
+            Value::Tensor(tensor) => tensor_has(tensor, f64::is_nan),
+            Value::SparseMatrix(matrix) => matrix.values().iter().any(|value| value.is_nan()),
+            _ => false,
+        },
+        "is_infinite" => match value {
+            Value::Float(value) | Value::Sim(value) => value.is_infinite(),
+            Value::Tensor(tensor) => tensor_has(tensor, f64::is_infinite),
+            Value::SparseMatrix(matrix) => matrix.values().iter().any(|value| value.is_infinite()),
+            _ => false,
+        },
+        "is_exact" => match value {
+            Value::Int(_) | Value::BigInt(_) | Value::Rational(_) => true,
+            Value::Domain(domain) => matches!(
+                &**domain,
+                DomainVal::Algebraic(_)
+                    | DomainVal::Decimal(_)
+                    | DomainVal::Interval(_)
+                    | DomainVal::ModInt(_)
+            ),
+            _ => false,
+        },
+        "is_symbolic" => matches!(value, Value::Equation(_)),
+        "is_tensor" => matches!(value, Value::Tensor(_) | Value::SparseMatrix(_)),
+        "is_quantity" => {
+            matches!(value, Value::Domain(domain) if matches!(&**domain, DomainVal::Quantity(_)))
+        }
+        _ => unreachable!("domain predicate is registered"),
     }
 }
 
@@ -5846,6 +6270,28 @@ fn cast_integer(v: Option<&Value>) -> Result<BigInt, String> {
             .ok_or_else(|| "integer parser produced a non-integer".to_string()),
         Some(value) => Err(format!("cannot convert {} to int", value.type_name())),
         None => Ok(BigInt::from(0)),
+    }
+}
+
+fn cast_exact_integer(value: Option<&Value>) -> Result<BigInt, String> {
+    match value {
+        Some(Value::Int(value)) => Ok(BigInt::from(*value)),
+        Some(Value::BigInt(value)) => Ok((**value).clone()),
+        Some(Value::Rational(value)) if value.denom().is_one() => Ok(value.numer().clone()),
+        Some(Value::Rational(_)) => Err("rational value is not an integer".into()),
+        Some(Value::Float(value)) if value.is_finite() && value.fract() == 0.0 => {
+            BigInt::from_f64(*value)
+                .ok_or_else(|| "float is outside the exact-integer resource domain".to_string())
+        }
+        Some(Value::Float(_)) => Err("float value is not a finite integer".into()),
+        Some(Value::Str(value)) => Value::parse_integer(value.trim())?
+            .as_bigint()
+            .ok_or_else(|| "integer parser produced a non-integer".to_string()),
+        Some(value) => Err(format!(
+            "cannot convert {} to an exact integer",
+            value.type_name()
+        )),
+        None => Err("exact integer conversion expects one value".into()),
     }
 }
 

@@ -41,9 +41,7 @@ class Response:
 
 def manifest(payload: bytes = b"model") -> dict:
     model_source = f"https://huggingface.co/owner/model/resolve/{REVISION}/model.gguf"
-    tokenizer_source = (
-        f"https://huggingface.co/owner/tokenizer/resolve/{REVISION}/tokenizer.json"
-    )
+    tokenizer_source = f"https://huggingface.co/owner/tokenizer/resolve/{REVISION}/tokenizer.json"
     return {
         "schema": installer.SCHEMA,
         "bundle": "fixture",
@@ -120,6 +118,54 @@ class ModelInstallerTests(unittest.TestCase):
             )
             installer._open = lambda request: self.fail("offline/cache path touched network")
             installer.install(root, data, True, False)
+
+    @unittest.skipIf(os.name == "nt", "descriptor-relative import is Unix-only")
+    def test_clean_cache_offline_source_install_copies_and_reverifies(self) -> None:
+        payload, data = b"offline-release-media", manifest(b"offline-release-media")
+        installer._open = lambda request: self.fail("offline import touched network")
+        with tempfile.TemporaryDirectory() as temporary:
+            parent = Path(temporary)
+            source, root = parent / "release-media", parent / "project"
+            source.mkdir()
+            root.mkdir()
+            for artifact in data["artifacts"]:
+                (source / artifact["target"]).write_bytes(payload)
+            installed = installer.install(root, data, True, True, source)
+            self.assertEqual([path.read_bytes() for path in installed], [payload, payload])
+            self.assertNotEqual(
+                (
+                    source.joinpath(data["artifacts"][0]["target"]).stat().st_dev,
+                    source.joinpath(data["artifacts"][0]["target"]).stat().st_ino,
+                ),
+                (installed[0].stat().st_dev, installed[0].stat().st_ino),
+            )
+            for artifact in data["artifacts"]:
+                (source / artifact["target"]).write_bytes(b"mutated")
+            self.assertEqual([path.read_bytes() for path in installed], [payload, payload])
+            installer.install(root, data, True, False)
+
+    @unittest.skipIf(os.name == "nt", "descriptor-relative import is Unix-only")
+    def test_offline_source_is_strictly_local_regular_and_verified(self) -> None:
+        payload, data = b"trusted", manifest(b"trusted")
+        with tempfile.TemporaryDirectory() as temporary:
+            parent = Path(temporary)
+            source, root = parent / "source", parent / "project"
+            source.mkdir()
+            root.mkdir()
+            for artifact in data["artifacts"]:
+                (source / artifact["target"]).write_bytes(payload)
+            with self.assertRaisesRegex(installer.ModelBundleError, "requires --offline"):
+                installer.install(root, data, False, False, source)
+            (source / data["artifacts"][0]["target"]).write_bytes(b"corrupt")
+            with self.assertRaisesRegex(installer.ModelBundleError, "size|SHA-256"):
+                installer.install(root, data, True, False, source)
+            self.assertEqual(list((root / "models/bundles").glob(".*.stage.*")), [])
+            (source / data["artifacts"][0]["target"]).unlink()
+            outside = parent / "outside.gguf"
+            outside.write_bytes(payload)
+            (source / data["artifacts"][0]["target"]).symlink_to(outside)
+            with self.assertRaisesRegex(installer.ModelBundleError, "non-symlink file"):
+                installer.install(root, data, True, False, source)
 
     def test_existing_config_is_never_overwritten(self) -> None:
         payload, data = b"x", manifest(b"x")
@@ -390,17 +436,11 @@ class ModelInstallerTests(unittest.TestCase):
         with self.assertRaisesRegex(installer.ModelBundleError, "not an approved"):
             handler.redirect_request(request, None, 302, "", {}, "https://example.com/x")
         with self.assertRaisesRegex(installer.ModelBundleError, "credential-free"):
-            handler.redirect_request(
-                request, None, 302, "", {}, "https://user@huggingface.co/x"
-            )
+            handler.redirect_request(request, None, 302, "", {}, "https://user@huggingface.co/x")
         with self.assertRaisesRegex(installer.ModelBundleError, "port 443"):
-            handler.redirect_request(
-                request, None, 302, "", {}, "https://huggingface.co:444/x"
-            )
+            handler.redirect_request(request, None, 302, "", {}, "https://huggingface.co:444/x")
         with self.assertRaisesRegex(installer.ModelBundleError, "invalid port"):
-            handler.redirect_request(
-                request, None, 302, "", {}, "https://huggingface.co:99999/x"
-            )
+            handler.redirect_request(request, None, 302, "", {}, "https://huggingface.co:99999/x")
         request.redirect_count = installer.REDIRECT_LIMIT
         with self.assertRaisesRegex(installer.ModelBundleError, "redirect count"):
             handler.redirect_request(request, None, 302, "", {}, "https://us.aws.cdn.hf.co/x")

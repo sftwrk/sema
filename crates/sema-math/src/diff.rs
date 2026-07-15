@@ -647,6 +647,7 @@ impl EvalCtx {
                 match op {
                     MathUnary::Neg => Ok(DVal::S(x.neg())),
                     MathUnary::Sqrt => Ok(DVal::S(dual_scientific(&x, "sqrt")?)),
+                    MathUnary::Cbrt => Ok(DVal::S(dual_scientific(&x, "cbrt")?)),
                     MathUnary::Not => Err(nd("logical not is not differentiable")),
                 }
             }

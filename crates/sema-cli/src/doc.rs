@@ -468,6 +468,18 @@ fn render_native_pages() -> Vec<(String, String, String)> {
             "Bounded Lean 4.10.0 kernel adapter — bring it in with `import lean`; calls require `proc.run` (LANGUAGE D109).",
         ),
         (
+            NativeModule::Smt,
+            "native-smt",
+            "smt (native adapter)",
+            "Governed bounded QF_LIA/QF_LRA decision adapter — bring it in with `import smt`; calls require `proc.run`, checked counterexamples disprove, and external unsat remains unverified.",
+        ),
+        (
+            NativeModule::Cas,
+            "native-cas",
+            "cas (native adapter)",
+            "Pinned CPython 3.12.12 / SymPy 1.14.0 symbolic producer — bring it in with `import cas`; calls require `proc.run` and use a safe non-evaluating expression grammar. External CAS output is unverified immutable evidence.",
+        ),
+        (
             NativeModule::Latex,
             "native-latex",
             "latex (native)",

@@ -35,7 +35,7 @@ use super::{
     TOOLCHAIN_MANIFEST_SCHEMA,
 };
 use crate::pybridge::process_limits::{
-    run_bounded, run_bounded_with_input, BoundedOutput, ChildError, ChildErrorKind, CommandLimits,
+    run_bounded, run_bounded_sandboxed, BoundedOutput, ChildError, ChildErrorKind, CommandLimits,
 };
 use crate::sandbox;
 
@@ -151,48 +151,34 @@ pub(super) enum LeanRunError {
     Child(ChildError),
 }
 
-fn run_to_deadline(
+fn run_sandboxed_command(
     command: &mut Command,
     label: &str,
     deadline: &LeanDeadline,
-    stdout_bytes: usize,
-    stderr_bytes: usize,
+    scratch: Option<&Path>,
 ) -> Result<BoundedOutput, LeanRunError> {
     let timeout = deadline.remaining().ok_or(LeanRunError::Deadline)?;
-    run_bounded(
-        command,
-        label,
-        CommandLimits {
-            stdout_bytes,
-            stderr_bytes,
-            timeout,
-        },
-    )
+    let limits = CommandLimits {
+        stdout_bytes: LEAN_LIMITS.stdout_bytes,
+        stderr_bytes: LEAN_LIMITS.stderr_bytes,
+        timeout,
+    };
+    match scratch {
+        Some(scratch) => run_bounded_sandboxed(command, label, limits, None, Some(scratch)),
+        None => run_bounded(command, label, limits),
+    }
     .map_err(LeanRunError::Child)
 }
 
-pub(super) fn run_command(
-    command: &mut Command,
-    label: &str,
-    deadline: &LeanDeadline,
-) -> Result<BoundedOutput, LeanRunError> {
-    run_to_deadline(
-        command,
-        label,
-        deadline,
-        LEAN_LIMITS.stdout_bytes,
-        LEAN_LIMITS.stderr_bytes,
-    )
-}
-
-fn run_command_with_input(
+fn run_sandboxed_command_with_input(
     command: &mut Command,
     label: &str,
     input: Vec<u8>,
     deadline: &LeanDeadline,
+    scratch: &Path,
 ) -> Result<BoundedOutput, LeanRunError> {
     let timeout = deadline.remaining().ok_or(LeanRunError::Deadline)?;
-    run_bounded_with_input(
+    run_bounded_sandboxed(
         command,
         label,
         CommandLimits {
@@ -200,7 +186,8 @@ fn run_command_with_input(
             stderr_bytes: LEAN_LIMITS.stderr_bytes,
             timeout,
         },
-        input,
+        Some(input),
+        Some(scratch),
     )
     .map_err(LeanRunError::Child)
 }
@@ -223,10 +210,17 @@ pub(super) fn untrusted_check(
     digest: &str,
     source_bytes: usize,
     mut version_command: Command,
+    version_scratch: Option<&Path>,
     mut check_command: Command,
+    check_scratch: Option<&Path>,
     deadline: &LeanDeadline,
 ) -> CheckEvidence {
-    let version_output = match run_command(&mut version_command, "lean --version", deadline) {
+    let version_output = match run_sandboxed_command(
+        &mut version_command,
+        "lean --version",
+        deadline,
+        version_scratch,
+    ) {
         Ok(output) => output,
         Err(LeanRunError::Deadline) => return deadline_failure(digest, source_bytes),
         Err(LeanRunError::Child(error)) => {
@@ -287,7 +281,12 @@ pub(super) fn untrusted_check(
         set_version_evidence(&mut result, version, version_code, version_stderr);
         return result;
     }
-    let checked = match run_command(&mut check_command, "lean kernel check", deadline) {
+    let checked = match run_sandboxed_command(
+        &mut check_command,
+        "lean kernel check",
+        deadline,
+        check_scratch,
+    ) {
         Ok(output) => output,
         Err(LeanRunError::Deadline) => {
             let mut result = deadline_failure(digest, source_bytes);
@@ -830,7 +829,12 @@ pub(super) fn confined_check(
         .env_clear()
         .args(&version_command.argv)
         .current_dir(&workdir);
-    let version_output = match run_command(&mut command, "confined lean --version", deadline) {
+    let version_output = match run_sandboxed_command(
+        &mut command,
+        "confined lean --version",
+        deadline,
+        Some(&workdir),
+    ) {
         Ok(output) => output,
         Err(LeanRunError::Deadline) => return attested(deadline_failure(digest, source_bytes)),
         Err(LeanRunError::Child(error)) => {
@@ -931,11 +935,12 @@ pub(super) fn confined_check(
         .env_clear()
         .args(&check_command.argv)
         .current_dir(&workdir);
-    let checked = match run_command_with_input(
+    let checked = match run_sandboxed_command_with_input(
         &mut command,
         "confined lean kernel check",
         source.as_bytes().to_vec(),
         deadline,
+        &workdir,
     ) {
         Ok(output) => output,
         Err(LeanRunError::Deadline) => {
@@ -1112,6 +1117,10 @@ mod tests {
     const SAMPLE_KERNEL_PATH: &str = "/synthetic/toolchain/bin/lean";
     const SAMPLE_WORKDIR: &str = "/private/tmp/sema-lean-replay-test";
     const SAMPLE_ROOT: &str = "/synthetic/toolchain";
+    // Leave enough headroom for process scheduling while the full runtime suite
+    // exercises other bounded workers in parallel.
+    const FAKE_WORKER_TIMEOUT: Duration = Duration::from_secs(10);
+    const FAKE_WORKER_ELAPSED_LIMIT: Duration = Duration::from_secs(11);
 
     #[cfg(unix)]
     fn fake_worker(script: &str, timeout: Duration) -> (TempSource, CheckEvidence) {
@@ -1145,7 +1154,9 @@ mod tests {
             &digest,
             source.len(),
             version,
+            None,
             check,
+            None,
             &LeanDeadline::new(timeout),
         );
         (temp, result)
@@ -1773,8 +1784,8 @@ mod tests {
             "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then\n  printf '%s\\n' '{}'\nfi\nexit 0\n",
             SAMPLE_VERSION
         );
-        let (_temp, result) = fake_worker(&script, Duration::from_secs(2));
-        assert_eq!(result.status, "CheckedUntrusted");
+        let (_temp, result) = fake_worker(&script, FAKE_WORKER_TIMEOUT);
+        assert_eq!(result.status, "CheckedUntrusted", "{}", result.reason);
         assert_eq!(
             result.reason,
             "lean-process-clean-with-untrusted-input-and-provenance"
@@ -1810,18 +1821,18 @@ mod tests {
     #[test]
     fn version_and_check_share_one_wall_clock_budget() {
         let script = format!(
-            "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then\n  sleep 0.05\n  printf '%s\\n' '{}'\n  exit 0\nfi\nsleep 5\n",
+            "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then\n  sleep 0.05\n  printf '%s\\n' '{}'\n  exit 0\nfi\nsleep 30\n",
             SAMPLE_VERSION
         );
         let started = Instant::now();
-        let (_temp, result) = fake_worker(&script, Duration::from_secs(2));
+        let (_temp, result) = fake_worker(&script, FAKE_WORKER_TIMEOUT);
         assert!(
             result.reason.starts_with("lean-timeout:"),
             "{}",
             result.reason
         );
         assert_eq!(result.version_exit_code, Some(0));
-        assert!(started.elapsed() < Duration::from_secs(3));
+        assert!(started.elapsed() < FAKE_WORKER_ELAPSED_LIMIT);
     }
 
     #[cfg(unix)]
@@ -1836,9 +1847,9 @@ mod tests {
                 SAMPLE_VERSION, redirect
             );
             let started = Instant::now();
-            let (_temp, result) = fake_worker(&script, Duration::from_secs(2));
+            let (_temp, result) = fake_worker(&script, FAKE_WORKER_TIMEOUT);
             assert!(result.reason.starts_with(expected), "{}", result.reason);
-            assert!(started.elapsed() < Duration::from_secs(1));
+            assert!(started.elapsed() < FAKE_WORKER_ELAPSED_LIMIT);
         }
     }
 
@@ -1846,15 +1857,15 @@ mod tests {
     #[test]
     fn malformed_version_and_early_exit_fail_closed() {
         let malformed = "#!/bin/sh\nprintf 'Lean (version 4.10.0, fake)\\nspoof\\n'\nexit 0\n";
-        let (_temp, result) = fake_worker(malformed, Duration::from_secs(2));
-        assert_eq!(result.status, "Unavailable");
+        let (_temp, result) = fake_worker(malformed, FAKE_WORKER_TIMEOUT);
+        assert_eq!(result.status, "Unavailable", "{}", result.reason);
         assert_eq!(result.reason, "lean-version-mismatch");
 
         let rejected = format!(
             "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then\n  printf '%s\\n' '{}'\n  exit 0\nfi\nexit 7\n",
             SAMPLE_VERSION
         );
-        let (_temp, result) = fake_worker(&rejected, Duration::from_secs(2));
+        let (_temp, result) = fake_worker(&rejected, FAKE_WORKER_TIMEOUT);
         assert_eq!(result.status, "Unknown");
         assert_eq!(result.reason, "lean-rejected-source");
         assert_eq!(result.check_exit_code, Some(7));

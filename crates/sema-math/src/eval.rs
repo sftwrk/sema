@@ -32,9 +32,17 @@ impl EvalCtx {
     pub fn new() -> EvalCtx {
         let mut vars = BTreeMap::new();
         vars.insert("pi".into(), MathValue::Num(std::f64::consts::PI));
+        vars.insert("π".into(), MathValue::Num(std::f64::consts::PI));
         vars.insert("e".into(), MathValue::Num(std::f64::consts::E));
+        vars.insert("ℯ".into(), MathValue::Num(std::f64::consts::E));
         vars.insert("tau".into(), MathValue::Num(std::f64::consts::TAU));
+        vars.insert("τ".into(), MathValue::Num(std::f64::consts::TAU));
         vars.insert("inf".into(), MathValue::Num(f64::INFINITY));
+        vars.insert("infinity".into(), MathValue::Num(f64::INFINITY));
+        let imaginary_unit =
+            MathValue::Complex(crate::Complex64::new(0.0, 1.0).expect("i is finite"));
+        vars.insert("imaginary_unit".into(), imaginary_unit.clone());
+        vars.insert("ⅈ".into(), imaginary_unit);
         EvalCtx {
             vars,
             funcs: BTreeMap::new(),
@@ -374,6 +382,7 @@ impl EvalCtx {
             }
             MathUnary::Not => Ok(MathValue::Truth(explicit_truth(&self.eval(e)?)?.not())),
             MathUnary::Sqrt => map_scientific_unary("sqrt", f64::sqrt, self.eval(e)?),
+            MathUnary::Cbrt => map_scientific_unary("cbrt", f64::cbrt, self.eval(e)?),
         }
     }
 
@@ -851,7 +860,14 @@ impl EvalCtx {
         match name {
             "Fix" => return self.kernel_fix(args),
             "ode" => return self.kernel_ode(args),
+            "dae" => return self.kernel_dae(args),
+            "poisson" => return self.kernel_poisson(args),
+            "heat_equation" => return self.kernel_heat_equation(args),
+            "wave_equation" => return self.kernel_wave_equation(args),
             "linear_program" | "lp" => return self.kernel_linear_program(args),
+            "quadratic_program" | "qp" => return self.kernel_quadratic_program(args),
+            "nonlinear_program" | "nlp" => return self.kernel_nonlinear_program(args),
+            "mixed_integer_program" | "mip" => return self.kernel_mixed_integer_program(args),
             "prove_identity" | "rewrite" => {
                 if args.len() != 2 {
                     return Err(MathError::ShapeError {
@@ -895,6 +911,21 @@ impl EvalCtx {
                     msg: "Reals(n) is a domain marker, valid only in an optimization binder".into(),
                 })
             }
+            _ if crate::category_type::is_category_type_builtin(name) => {
+                return self.kernel_category_type(name, args);
+            }
+            _ if crate::constraints::is_constraint_builtin(name) => {
+                return self.kernel_constraints(name, args);
+            }
+            _ if crate::discrete::is_discrete_builtin(name) => {
+                return self.kernel_discrete(name, args);
+            }
+            _ if crate::geometry::is_geometry_builtin(name) => {
+                return self.kernel_geometry(name, args);
+            }
+            _ if crate::topology::is_topology_builtin(name) => {
+                return self.kernel_topology(name, args);
+            }
             _ => {}
         }
         if let Some((canonical, function)) = scientific_unary(name) {
@@ -903,14 +934,29 @@ impl EvalCtx {
             }
             return map_scientific_unary(canonical, function, self.eval(&args[0])?);
         }
+        if name == "norm" && !matches!(args.len(), 1 | 2) {
+            return Err(MathError::ShapeError {
+                expected: "1 or 2 arguments for norm".into(),
+                got: format!("{} arguments", args.len()),
+            });
+        }
         let numeric_arity = match name {
-            "floor" | "ceil" | "round" | "trunc" | "fract" => Some(1),
+            "floor" | "ceil" | "round" | "trunc" | "fract" | "supremum" | "sup" | "infimum"
+            | "inf" => Some(1),
+            "atan2" | "hypot" => Some(2),
+            "conjugate" | "conj" | "overbar" | "real_part" | "Re" | "imag_part" | "Im"
+            | "polar" => Some(1),
+            "nullspace" | "ker" | "image" | "im" | "span" => Some(1),
             "det"
+            | "determinant"
             | "tr"
             | "trace"
             | "rank"
             | "dim"
             | "inv"
+            | "inverse"
+            | "transpose"
+            | "adjoint"
             | "qr"
             | "eigh"
             | "eig"
@@ -945,9 +991,19 @@ impl EvalCtx {
             | "exponential_fit"
             | "poisson_moments"
             | "poisson_fit"
-            | "anova_oneway" => Some(1),
+            | "probability"
+            | "P"
+            | "mutual_information"
+            | "MI"
+            | "anova_oneway"
+            | "zeta"
+            | "ζ" => Some(1),
             "solve"
+            | "linalg.solve"
             | "outer"
+            | "inner"
+            | "kron"
+            | "hadamard"
             | "proj"
             | "convolution"
             | "convolve"
@@ -983,7 +1039,26 @@ impl EvalCtx {
             | "t_test_ind"
             | "t_test_rel"
             | "chi_square_test"
-            | "mann_whitney_u" => Some(2),
+            | "mann_whitney_u"
+            | "conditional_probability"
+            | "moment"
+            | "quantile"
+            | "histogram"
+            | "bayes_update"
+            | "regression"
+            | "mod"
+            | "greater"
+            | "C"
+            | "choose"
+            | "beta"
+            | "Β"
+            | "bessel_j"
+            | "Jν"
+            | "bessel_y"
+            | "Yν"
+            | "polylog"
+            | "legendre"
+            | "hermite" => Some(2),
             "sparse" => Some(5),
             "sparse.transpose" | "sparse.lu" | "sparse.eigs" => Some(1),
             "normal_pdf"
@@ -1076,6 +1151,7 @@ impl EvalCtx {
             }
             "is_prime" | "factorint" | "next_prime" | "prev_prime" | "prime_nth" | "prime"
             | "prime_count" | "primepi" | "totient" | "divisors" | "divisor_count" | "mobius"
+            | "continued_fraction" | "quadratic_residues" | "primitive_root"
                 if args.len() != 1 =>
             {
                 return Err(MathError::ShapeError {
@@ -1088,10 +1164,32 @@ impl EvalCtx {
             | "chinese_remainder"
             | "prove_bezout"
             | "polynomial_interpolate"
+            | "resample"
+            | "integer_nth_root"
                 if args.len() != 2 =>
             {
                 return Err(MathError::ShapeError {
                     expected: format!("2 arguments for {name}"),
+                    got: format!("{} arguments", args.len()),
+                })
+            }
+            "linear_interpolate"
+            | "nearest_interpolate"
+            | "spline"
+            | "cubic_spline"
+            | "bspline"
+            | "discrete_log"
+            | "diophantine"
+                if args.len() != 3 =>
+            {
+                return Err(MathError::ShapeError {
+                    expected: format!("3 arguments for {name}"),
+                    got: format!("{} arguments", args.len()),
+                })
+            }
+            "rbf_interpolate" if args.len() != 4 => {
+                return Err(MathError::ShapeError {
+                    expected: "4 arguments for rbf_interpolate".into(),
                     got: format!("{} arguments", args.len()),
                 })
             }
@@ -1129,6 +1227,28 @@ impl EvalCtx {
         let a = self.eval_all(args)?;
         let s = |i: usize| a.get(i).and_then(|v| v.as_f64());
         match name {
+            "conjugate" | "conj" | "overbar" => equation_conjugate(&a[0]),
+            "real_part" | "Re" => equation_real_part(&a[0]),
+            "imag_part" | "Im" => equation_imag_part(&a[0]),
+            "polar" => equation_polar(&a[0]),
+            "atan2" => equation_real_binary("atan2", f64::atan2, &a),
+            "hypot" => equation_real_binary("hypot", f64::hypot, &a),
+            "supremum" | "sup" => Ok(MathValue::Num(fold_args(&a, f64::max)?)),
+            "infimum" | "inf" => Ok(MathValue::Num(fold_args(&a, f64::min)?)),
+            "greater" => Ok(MathValue::Bool(
+                a[0].numeric_cmp(&a[1])
+                    .ok_or_else(|| MathError::DTypeError {
+                        expected: "two ordered finite real scalars for greater".into(),
+                        got: format!("{} and {}", a[0].type_name(), a[1].type_name()),
+                    })?
+                    == std::cmp::Ordering::Greater,
+            )),
+            "mod" => self
+                .numeric_binop(MathBin::Mod, &a[0], &a[1])?
+                .ok_or_else(|| MathError::DTypeError {
+                    expected: "two compatible numeric operands for mod".into(),
+                    got: format!("{} and {}", a[0].type_name(), a[1].type_name()),
+                }),
             "min" => Ok(MathValue::Num(fold_args(&a, f64::min)?)),
             "max" => Ok(MathValue::Num(fold_args(&a, f64::max)?)),
             "floor" => exact_rounding("floor", RoundMode::Floor, &a),
@@ -1137,7 +1257,36 @@ impl EvalCtx {
             "trunc" => exact_rounding("trunc", RoundMode::Trunc, &a),
             "fract" => exact_rounding("fract", RoundMode::Fract, &a),
             "sgn" => Ok(MathValue::Int(s(0).ok_or(argerr("sgn"))?.signum() as i64)),
-            "C" => checked_binomial(exact_i64_arg("C", &a, 0)?, exact_i64_arg("C", &a, 1)?),
+            "C" | "choose" => {
+                checked_binomial(exact_i64_arg(name, &a, 0)?, exact_i64_arg(name, &a, 1)?)
+            }
+            "beta" | "Β" => Ok(MathValue::Num(crate::special::beta(
+                s(0).ok_or(argerr("beta"))?,
+                s(1).ok_or(argerr("beta"))?,
+            )?)),
+            "bessel_j" | "Jν" => Ok(MathValue::Num(crate::special::bessel_j(
+                exact_i64_arg("bessel_j", &a, 0)?,
+                s(1).ok_or(argerr("bessel_j"))?,
+            )?)),
+            "bessel_y" | "Yν" => Ok(MathValue::Num(crate::special::bessel_y(
+                exact_i64_arg("bessel_y", &a, 0)?,
+                s(1).ok_or(argerr("bessel_y"))?,
+            )?)),
+            "zeta" | "ζ" => Ok(MathValue::Num(crate::special::riemann_zeta(
+                s(0).ok_or(argerr("zeta"))?,
+            )?)),
+            "polylog" => Ok(MathValue::Num(crate::special::polylog(
+                s(0).ok_or(argerr("polylog"))?,
+                s(1).ok_or(argerr("polylog"))?,
+            )?)),
+            "legendre" => Ok(MathValue::Num(crate::special::legendre(
+                exact_i64_arg("legendre", &a, 0)?,
+                s(1).ok_or(argerr("legendre"))?,
+            )?)),
+            "hermite" => Ok(MathValue::Num(crate::special::hermite(
+                exact_i64_arg("hermite", &a, 0)?,
+                s(1).ok_or(argerr("hermite"))?,
+            )?)),
             "is_prime" => Ok(MathValue::Bool(crate::is_prime(&exact_integer_arg(
                 "is_prime", &a, 0,
             )?)?)),
@@ -1179,6 +1328,51 @@ impl EvalCtx {
             "mobius" => Ok(MathValue::Int(
                 crate::mobius(&exact_integer_arg("mobius", &a, 0)?)? as i64,
             )),
+            "integer_nth_root" => Ok(MathValue::exact(BigRational::from_integer(
+                crate::integer_nth_root(
+                    &exact_integer_arg("integer_nth_root", &a, 0)?,
+                    &exact_integer_arg("integer_nth_root", &a, 1)?,
+                )?,
+            ))),
+            "continued_fraction" => {
+                let value = a[0].exact_rational().ok_or_else(|| MathError::DTypeError {
+                    expected: "exact rational argument to continued_fraction".into(),
+                    got: a[0].type_name().into(),
+                })?;
+                Ok(MathValue::List(
+                    crate::continued_fraction(value.numer(), value.denom())?
+                        .into_iter()
+                        .map(|term| MathValue::exact(BigRational::from_integer(term)))
+                        .collect(),
+                ))
+            }
+            "quadratic_residues" => Ok(MathValue::List(
+                crate::quadratic_residues(&exact_integer_arg("quadratic_residues", &a, 0)?)?
+                    .into_iter()
+                    .map(|value| MathValue::Int(value as i64))
+                    .collect(),
+            )),
+            "discrete_log" => Ok(MathValue::exact(BigRational::from_integer(
+                crate::discrete_log(
+                    &exact_integer_arg("discrete_log", &a, 0)?,
+                    &exact_integer_arg("discrete_log", &a, 1)?,
+                    &exact_integer_arg("discrete_log", &a, 2)?,
+                )?,
+            ))),
+            "primitive_root" => Ok(MathValue::exact(BigRational::from_integer(
+                crate::primitive_root(&exact_integer_arg("primitive_root", &a, 0)?)?,
+            ))),
+            "diophantine" => {
+                let (left, right) = crate::diophantine(
+                    &exact_integer_arg("diophantine", &a, 0)?,
+                    &exact_integer_arg("diophantine", &a, 1)?,
+                    &exact_integer_arg("diophantine", &a, 2)?,
+                )?;
+                Ok(MathValue::Tuple(vec![
+                    MathValue::exact(BigRational::from_integer(left)),
+                    MathValue::exact(BigRational::from_integer(right)),
+                ]))
+            }
             "prove_bezout" => Ok(MathValue::Proof(crate::prove_bezout(
                 &exact_integer_arg("prove_bezout", &a, 0)?,
                 &exact_integer_arg("prove_bezout", &a, 1)?,
@@ -1208,14 +1402,20 @@ impl EvalCtx {
             // Interpolation (bounded Newton form, exact and finite-real lanes).
             "interpolate" => equation_interpolate(&a),
             "polynomial_interpolate" => equation_polynomial_interpolate(&a),
+            "linear_interpolate" | "nearest_interpolate" | "spline" | "cubic_spline" => {
+                equation_piecewise_interpolate(name, &a)
+            }
+            "bspline" => equation_bspline(&a),
+            "resample" => equation_resample(&a),
+            "rbf_interpolate" => equation_rbf_interpolate(&a),
             // Linear algebra.
-            "det" => crate::sparse_complex::determinant_dispatch(&a[0]),
+            "det" | "determinant" => crate::sparse_complex::determinant_dispatch(&a[0]),
             "tr" | "trace" => crate::sparse_complex::trace_dispatch(&a[0]),
             "rank" => Ok(MathValue::Int(
                 crate::sparse_complex::rank_dispatch(&a[0])? as i64
             )),
             "dim" => Ok(MathValue::Int(dim_of(&a[0]) as i64)),
-            "inv" => crate::sparse_complex::inverse_dispatch(&a[0]),
+            "inv" | "inverse" => crate::sparse_complex::inverse_dispatch(&a[0]),
             "pseudoinverse" | "pinv" => crate::sparse_complex::pseudoinverse_dispatch(&a[0]),
             "condition_number" | "cond" => Ok(MathValue::Num(
                 crate::sparse_complex::condition_number_dispatch(&a[0])?,
@@ -1230,10 +1430,14 @@ impl EvalCtx {
             "matrix_exp" => crate::sparse_complex::matrix_exponential_dispatch(&a[0]),
             "matrix_sqrt" => crate::sparse_complex::matrix_sqrt_dispatch(&a[0]),
             "matrix_log" => crate::sparse_complex::matrix_logarithm_dispatch(&a[0]),
-            "eigh" => crate::sparse_complex::eigh_dispatch(&a[0]),
+            "eigh" | "eig" => crate::sparse_complex::eigh_dispatch(&a[0]),
+            "eigenvalues" | "spectrum" | "spec" => equation_eigen_component(&a[0], 0),
+            "eigenvectors" => equation_eigen_component(&a[0], 1),
+            "image" | "im" | "span" => crate::sparse_complex::image_dispatch(&a[0]),
+            "nullspace" | "ker" => crate::sparse_complex::nullspace_dispatch(&a[0]),
             // Linear-algebra solve `A x = b`; symbolic `solve(expr, var)` is
             // routed to the CAS arm below when the first arg is symbolic.
-            "solve" if !matches!(a.first(), Some(MathValue::Sym(_))) => {
+            "solve" | "linalg.solve" if !matches!(a.first(), Some(MathValue::Sym(_))) => {
                 crate::sparse_complex::solve_dispatch(&a[0], &a[1])
             }
             // Bounded dense real/complex products and the CSR sparse slice.
@@ -1247,6 +1451,38 @@ impl EvalCtx {
             "sparse.lu" => crate::sparse_complex::sparse_lu(&a[0]),
             "sparse.eigs" => crate::sparse_complex::sparse_eigs(&a[0], 1_000, 1e-10),
             "outer" => outer(&a[0], &a[1]),
+            "transpose" | "adjoint" => transpose(&a[0]),
+            "norm" => {
+                let values = a[0].as_vector().ok_or(MathError::ShapeError {
+                    expected: "vector".into(),
+                    got: a[0].type_name().into(),
+                })?;
+                let p = a.get(1).cloned().unwrap_or(MathValue::Int(2));
+                Ok(MathValue::Num(norm_p(&values, &p)))
+            }
+            "inner" => {
+                let (left, right) = (
+                    a[0].as_vector().ok_or(MathError::ShapeError {
+                        expected: "vector".into(),
+                        got: a[0].type_name().into(),
+                    })?,
+                    a[1].as_vector().ok_or(MathError::ShapeError {
+                        expected: "vector".into(),
+                        got: a[1].type_name().into(),
+                    })?,
+                );
+                if left.len() != right.len() {
+                    return Err(MathError::ShapeError {
+                        expected: format!("vectors of equal length ({})", left.len()),
+                        got: right.len().to_string(),
+                    });
+                }
+                Ok(MathValue::Num(
+                    left.iter().zip(&right).map(|(x, y)| x * y).sum(),
+                ))
+            }
+            "kron" => matrix_binop(MathBin::Kron, &a[0], &a[1]),
+            "hadamard" => matrix_binop(MathBin::Hadamard, &a[0], &a[1]),
             "proj" => projection(&a[0], &a[1]),
             "convolution" | "convolve" => convolution(&a[0], &a[1]),
             "cross_correlation" | "correlate" => cross_correlation(&a[0], &a[1]),
@@ -1454,7 +1690,7 @@ impl EvalCtx {
                 &integer_data(name, &a, 0)?,
                 distribution_scalar(&a[1], name, "rate")?,
             )?)),
-            "linear_regression" => Ok(MathValue::Vector(
+            "linear_regression" | "regression" => Ok(MathValue::Vector(
                 crate::linear_regression(&data_vec(&a[0])?, &data_vec(&a[1])?)?.to_vec(),
             )),
             "pearson_test" => Ok(MathValue::Vector(
@@ -1494,6 +1730,42 @@ impl EvalCtx {
                 .to_vec(),
             )),
             // Probability / information (over concrete lists).
+            "probability" | "P" => Ok(MathValue::Num(crate::probability(&data_vec(&a[0])?)?)),
+            "conditional_probability" => Ok(MathValue::Num(crate::conditional_probability(
+                &data_vec(&a[0])?,
+                &data_vec(&a[1])?,
+            )?)),
+            "moment" => Ok(MathValue::Num(crate::moment(
+                &data_vec(&a[0])?,
+                exact_i64_arg("moment", &a, 1)?,
+            )?)),
+            "quantile" => Ok(MathValue::Num(crate::quantile(
+                &data_vec(&a[0])?,
+                s(1).ok_or(argerr("quantile"))?,
+            )?)),
+            "histogram" => {
+                let (counts, edges) =
+                    crate::histogram(&data_vec(&a[0])?, exact_i64_arg("histogram", &a, 1)?)?;
+                Ok(MathValue::Tuple(vec![
+                    MathValue::List(counts.into_iter().map(MathValue::Int).collect()),
+                    MathValue::Vector(edges),
+                ]))
+            }
+            "mutual_information" | "MI" => {
+                let MathValue::Matrix { rows, cols, data } = &a[0] else {
+                    return Err(MathError::ShapeError {
+                        expected: "rank-2 finite joint-probability matrix".into(),
+                        got: a[0].type_name().into(),
+                    });
+                };
+                Ok(MathValue::Num(crate::mutual_information(
+                    *rows, *cols, data,
+                )?))
+            }
+            "bayes_update" => Ok(MathValue::Vector(crate::bayes_update(
+                &data_vec(&a[0])?,
+                &data_vec(&a[1])?,
+            )?)),
             "expectation" | "E" | "mean" => Ok(MathValue::Num(crate::mean(&data_vec(&a[0])?)?)),
             "variance" | "Var" => Ok(MathValue::Num(crate::variance(&data_vec(&a[0])?)?)),
             "std" => Ok(MathValue::Num(crate::standard_deviation(&data_vec(
@@ -1667,14 +1939,7 @@ impl EvalCtx {
                         .collect(),
                 ))
             }
-            // Deliberately unimplemented atlas kernels — notation-complete,
-            // honestly partial (§5.28 rejected: symbolic/exotic-by-default).
-            "eig" | "eigenvalues" | "eigenvectors" | "spectrum" | "spec" => {
-                Err(MathError::NotImplemented {
-                    atlas: "§6".into(),
-                    symbol: name.into(),
-                })
-            }
+            // Deliberately unimplemented transform kernels remain loud.
             "laplace" | "laplace_transform" | "inverse_laplace" | "z_transform" | "inverse_z" => {
                 Err(MathError::NotImplemented {
                     atlas: "§13".into(),
@@ -1775,7 +2040,7 @@ pub(crate) fn scientific_unary(name: &str) -> Option<(&'static str, fn(f64) -> f
         "radians" | "deg2rad" => ("radians", f64::to_radians),
         "erf" => ("erf", libm::erf),
         "erfc" => ("erfc", libm::erfc),
-        "gamma" => ("gamma", libm::tgamma),
+        "gamma" | "Γ" => ("gamma", libm::tgamma),
         "lgamma" => ("lgamma", libm::lgamma),
         _ => return None,
     })
@@ -1797,6 +2062,22 @@ pub(crate) fn checked_scientific_unary(
         });
     }
     Ok(output)
+}
+
+fn equation_real_binary(
+    name: &str,
+    function: fn(f64, f64) -> f64,
+    args: &[MathValue],
+) -> R<MathValue> {
+    let left = distribution_scalar(&args[0], name, "left")?;
+    let right = distribution_scalar(&args[1], name, "right")?;
+    let output = function(left, right);
+    if !output.is_finite() {
+        return Err(MathError::DomainError {
+            msg: format!("{name} result is outside the finite real domain"),
+        });
+    }
+    Ok(MathValue::Num(output))
 }
 
 fn map_scientific_unary(name: &str, function: fn(f64) -> f64, value: MathValue) -> R<MathValue> {
@@ -1859,6 +2140,123 @@ fn map_scientific_unary(name: &str, function: fn(f64) -> f64, value: MathValue) 
             got: other.type_name().into(),
         }),
     }
+}
+
+fn equation_conjugate(value: &MathValue) -> R<MathValue> {
+    match value {
+        MathValue::Complex(value) => Ok(MathValue::Complex(value.conjugate())),
+        MathValue::ComplexVector(values) => Ok(MathValue::ComplexVector(
+            values.iter().map(|value| value.conjugate()).collect(),
+        )),
+        MathValue::ComplexMatrix { rows, cols, data } => Ok(MathValue::ComplexMatrix {
+            rows: *rows,
+            cols: *cols,
+            data: data.iter().map(|value| value.conjugate()).collect(),
+        }),
+        MathValue::Int(_)
+        | MathValue::Exact(_)
+        | MathValue::Num(_)
+        | MathValue::Vector(_)
+        | MathValue::Matrix { .. } => Ok(value.clone()),
+        MathValue::Sym(value) => Ok(MathValue::Sym(Rc::new(crate::symbolic::Sym::func(
+            "conjugate",
+            (**value).clone(),
+        )))),
+        other => Err(MathError::ShapeError {
+            expected: "real, complex, symbolic, vector, or matrix argument to conjugate".into(),
+            got: other.type_name().into(),
+        }),
+    }
+}
+
+fn equation_real_part(value: &MathValue) -> R<MathValue> {
+    match value {
+        MathValue::Complex(value) => Ok(MathValue::Num(value.real())),
+        MathValue::ComplexVector(values) => Ok(MathValue::Vector(
+            values.iter().map(|value| value.real()).collect(),
+        )),
+        MathValue::ComplexMatrix { rows, cols, data } => Ok(MathValue::Matrix {
+            rows: *rows,
+            cols: *cols,
+            data: data.iter().map(|value| value.real()).collect(),
+        }),
+        MathValue::Int(_)
+        | MathValue::Exact(_)
+        | MathValue::Num(_)
+        | MathValue::Vector(_)
+        | MathValue::Matrix { .. } => Ok(value.clone()),
+        MathValue::Sym(value) => Ok(MathValue::Sym(Rc::new(crate::symbolic::Sym::func(
+            "real_part",
+            (**value).clone(),
+        )))),
+        other => Err(MathError::ShapeError {
+            expected: "real, complex, symbolic, vector, or matrix argument to real_part".into(),
+            got: other.type_name().into(),
+        }),
+    }
+}
+
+fn equation_imag_part(value: &MathValue) -> R<MathValue> {
+    match value {
+        MathValue::Complex(value) => Ok(MathValue::Num(value.imag())),
+        MathValue::ComplexVector(values) => Ok(MathValue::Vector(
+            values.iter().map(|value| value.imag()).collect(),
+        )),
+        MathValue::ComplexMatrix { rows, cols, data } => Ok(MathValue::Matrix {
+            rows: *rows,
+            cols: *cols,
+            data: data.iter().map(|value| value.imag()).collect(),
+        }),
+        MathValue::Int(_) | MathValue::Exact(_) | MathValue::Num(_) => Ok(MathValue::Int(0)),
+        MathValue::Vector(values) => Ok(MathValue::Vector(vec![0.0; values.len()])),
+        MathValue::Matrix { rows, cols, .. } => Ok(MathValue::Matrix {
+            rows: *rows,
+            cols: *cols,
+            data: vec![0.0; *rows * *cols],
+        }),
+        MathValue::Sym(value) => Ok(MathValue::Sym(Rc::new(crate::symbolic::Sym::func(
+            "imag_part",
+            (**value).clone(),
+        )))),
+        other => Err(MathError::ShapeError {
+            expected: "real, complex, symbolic, vector, or matrix argument to imag_part".into(),
+            got: other.type_name().into(),
+        }),
+    }
+}
+
+fn equation_polar(value: &MathValue) -> R<MathValue> {
+    let complex = match value {
+        MathValue::Complex(value) => *value,
+        value => {
+            let value = value
+                .as_f64()
+                .filter(|value| value.is_finite())
+                .ok_or_else(|| MathError::ShapeError {
+                    expected: "finite real or complex scalar argument to polar".into(),
+                    got: value.type_name().into(),
+                })?;
+            crate::Complex64::from_real(value).map_err(|error| MathError::DomainError {
+                msg: error.to_string(),
+            })?
+        }
+    };
+    Ok(MathValue::Tuple(vec![
+        MathValue::Num(complex.abs().map_err(|error| MathError::DomainError {
+            msg: error.to_string(),
+        })?),
+        MathValue::Num(complex.arg()),
+    ]))
+}
+
+fn equation_eigen_component(value: &MathValue, index: usize) -> R<MathValue> {
+    let MathValue::Tuple(parts) = crate::sparse_complex::eigh_dispatch(value)? else {
+        unreachable!("Hermitian eigen dispatch returns a pair")
+    };
+    Ok(parts
+        .into_iter()
+        .nth(index)
+        .expect("Hermitian eigen pair has two components"))
 }
 
 fn unary_arity_error(name: &str, actual: usize) -> MathError {
@@ -2548,6 +2946,83 @@ fn equation_polynomial_interpolate(args: &[MathValue]) -> R<MathValue> {
     ))
 }
 
+fn equation_piecewise_interpolate(name: &str, args: &[MathValue]) -> R<MathValue> {
+    let knots = interpolation_axis(name, "knot", &args[0])?;
+    let values = interpolation_axis(name, "value", &args[1])?;
+    let query = interpolation_scalar(name, "query", &args[2])?;
+    let knots = interpolation_real_axis(name, "knot", knots)?;
+    let values = interpolation_real_axis(name, "value", values)?;
+    let query = interpolation_real_scalar(name, "query", query)?;
+    let result = match name {
+        "linear_interpolate" => crate::interpolation::linear_interpolate(&knots, &values, query),
+        "nearest_interpolate" => crate::interpolation::nearest_interpolate(&knots, &values, query),
+        "spline" | "cubic_spline" => crate::interpolation::cubic_spline(&knots, &values, query),
+        _ => unreachable!("piecewise interpolation name is prefiltered"),
+    }?;
+    Ok(MathValue::Num(result))
+}
+
+fn equation_bspline(args: &[MathValue]) -> R<MathValue> {
+    let values = interpolation_axis("bspline", "control-point", &args[0])?;
+    let values = interpolation_real_axis("bspline", "control-point", values)?;
+    Ok(MathValue::Num(crate::interpolation::bspline(
+        &values,
+        exact_i64_arg("bspline", args, 1)?,
+        interpolation_real_scalar(
+            "bspline",
+            "parameter",
+            interpolation_scalar("bspline", "parameter", &args[2])?,
+        )?,
+    )?))
+}
+
+fn equation_resample(args: &[MathValue]) -> R<MathValue> {
+    let values = interpolation_axis("resample", "value", &args[0])?;
+    let values = interpolation_real_axis("resample", "value", values)?;
+    Ok(MathValue::Vector(crate::interpolation::resample(
+        &values,
+        exact_i64_arg("resample", args, 1)?,
+    )?))
+}
+
+fn interpolation_points(name: &str, value: &MathValue) -> R<Vec<Vec<f64>>> {
+    match value {
+        MathValue::Matrix { rows, cols, data } => {
+            let cols = *cols;
+            Ok((0..*rows)
+                .map(|row| data[row * cols..(row + 1) * cols].to_vec())
+                .collect())
+        }
+        MathValue::List(rows) | MathValue::Tuple(rows) => rows
+            .iter()
+            .map(|row| {
+                let values = interpolation_axis(name, "point", row)?;
+                interpolation_real_axis(name, "point", values)
+            })
+            .collect(),
+        other => Err(MathError::ShapeError {
+            expected: format!("rank-2 finite-real point matrix for {name}"),
+            got: other.type_name().into(),
+        }),
+    }
+}
+
+fn equation_rbf_interpolate(args: &[MathValue]) -> R<MathValue> {
+    let points = interpolation_points("rbf_interpolate", &args[0])?;
+    let values = interpolation_axis("rbf_interpolate", "value", &args[1])?;
+    let values = interpolation_real_axis("rbf_interpolate", "value", values)?;
+    let query = interpolation_axis("rbf_interpolate", "query", &args[2])?;
+    let query = interpolation_real_axis("rbf_interpolate", "query", query)?;
+    let epsilon = interpolation_real_scalar(
+        "rbf_interpolate",
+        "epsilon",
+        interpolation_scalar("rbf_interpolate", "epsilon", &args[3])?,
+    )?;
+    Ok(MathValue::Num(crate::interpolation::rbf_interpolate(
+        &points, &values, &query, epsilon,
+    )?))
+}
+
 /// Exact binomial coefficient under the shared bit ceiling. The running
 /// value is the exact `C(n, i+1)` prefix, monotone over the loop, so the
 /// per-step check bounds the work for every admissible result.
@@ -2584,15 +3059,57 @@ fn explicit_truth(v: &MathValue) -> R<crate::MathTruth> {
     }
 }
 
-fn fold_args(a: &[MathValue], f: fn(f64, f64) -> f64) -> R<f64> {
-    let items: Vec<f64> = if a.len() == 1 {
-        a[0].as_vector().unwrap_or_default()
+fn fold_args(a: &[MathValue], function: fn(f64, f64) -> f64) -> R<f64> {
+    let items = if a.len() == 1 {
+        match &a[0] {
+            MathValue::Vector(values) => values.clone(),
+            MathValue::List(values) | MathValue::Tuple(values) => values
+                .iter()
+                .map(|value| {
+                    value
+                        .as_f64()
+                        .filter(|value| value.is_finite())
+                        .ok_or_else(|| MathError::DTypeError {
+                            expected: "finite numeric min/max item".into(),
+                            got: value.type_name().into(),
+                        })
+                })
+                .collect::<R<Vec<_>>>()?,
+            value => vec![value
+                .as_f64()
+                .filter(|value| value.is_finite())
+                .ok_or_else(|| MathError::DTypeError {
+                    expected: "finite numeric min/max argument".into(),
+                    got: value.type_name().into(),
+                })?],
+        }
     } else {
-        a.iter().filter_map(|v| v.as_f64()).collect()
+        a.iter()
+            .map(|value| {
+                value
+                    .as_f64()
+                    .filter(|value| value.is_finite())
+                    .ok_or_else(|| MathError::DTypeError {
+                        expected: "finite numeric min/max argument".into(),
+                        got: value.type_name().into(),
+                    })
+            })
+            .collect::<R<Vec<_>>>()?
     };
-    items.into_iter().reduce(f).ok_or(MathError::DomainError {
-        msg: "min/max of empty".into(),
-    })
+    if items.len() > MAX_DOMAIN_ELEMENTS as usize {
+        return Err(MathError::ResourceLimit {
+            msg: format!(
+                "min/max received {} values, exceeding the {MAX_DOMAIN_ELEMENTS}-value limit",
+                items.len()
+            ),
+        });
+    }
+    items
+        .into_iter()
+        .reduce(function)
+        .ok_or(MathError::DomainError {
+            msg: "min/max of empty".into(),
+        })
 }
 
 fn index_value(base: &MathValue, i: usize) -> R<MathValue> {

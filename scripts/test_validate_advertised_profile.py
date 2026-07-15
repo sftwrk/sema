@@ -37,7 +37,12 @@ class AdvertisedProfileValidatorTest(unittest.TestCase):
         scientific = json.loads((SEMA_ROOT / SCIENTIFIC_LEDGER).read_text(encoding="utf-8"))
         cls.anchors = scientific["anchors"]
         cls.planned_language_id = min(
-            row_id for row_id, row in cls.language_rows.items() if row["status"] == "planned"
+            (
+                row_id
+                for row_id, row in cls.language_rows.items()
+                if row["status"] == "planned"
+            ),
+            default=None,
         )
         cls.planned_scientific_id = min(
             row_id for row_id, row in cls.resolved.items() if row["status"] == "planned"
@@ -126,12 +131,16 @@ class AdvertisedProfileValidatorTest(unittest.TestCase):
         )
 
     def test_in_profile_planned_rows_are_rejected(self) -> None:
-        planned_language = self.language_entry(self.planned_language_id)
+        planned_language_rows = [self.language_entry(min(self.language_rows))]
+        rejected_ids = [self.planned_scientific_id]
+        if self.planned_language_id is not None:
+            planned_language_rows = [self.language_entry(self.planned_language_id)]
+            rejected_ids.append(self.planned_language_id)
         planned_scientific = self.scientific_entry(self.planned_scientific_id)
-        profile = self.profile([planned_language], [planned_scientific])
+        profile = self.profile(planned_language_rows, [planned_scientific])
         errors, summary = validate_profile(profile, SEMA_ROOT)
         self.assertIsNone(summary)
-        for row_id in (self.planned_language_id, self.planned_scientific_id):
+        for row_id in rejected_ids:
             self.assertTrue(
                 any(
                     error.startswith(f"{row_id}: in-profile rows must be implemented or partial")
@@ -256,9 +265,13 @@ class AdvertisedProfileValidatorTest(unittest.TestCase):
         statuses = {entry["status"] for entry in proposal["language_rows"]}
         statuses |= {entry["status"] for entry in proposal["scientific_rows"]}
         self.assertLessEqual(statuses, {"implemented", "partial"})
-        self.assertNotIn(
-            self.planned_language_id, {entry["id"] for entry in proposal["language_rows"]}
-        )
+        if self.planned_language_id is None:
+            self.assertEqual(len(proposal["language_rows"]), len(self.language_rows))
+        else:
+            self.assertNotIn(
+                self.planned_language_id,
+                {entry["id"] for entry in proposal["language_rows"]},
+            )
         self.assertNotIn(
             self.planned_scientific_id, {entry["id"] for entry in proposal["scientific_rows"]}
         )

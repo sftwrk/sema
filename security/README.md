@@ -4,10 +4,9 @@ Run `bash scripts/security-release-gate.sh` from the repository root. The gate
 checks the exact 11-lock inventory, reviewed source surfaces, Rust policy,
 non-Rust provenance/licenses, and offline OSV databases. It fails closed.
 
-As of 2026-07-11, cargo-deny passes all three Rust graphs and OSV reports no
-unignored findings in all 11 locks. As of 2026-07-13, the full non-Rust audit
-has zero review-debt occurrences across 598 exact dependency occurrences
-(down from 102/596 on 2026-07-11; two approved dev-tooling rows were added):
+As of 2026-07-16, cargo-deny passes all three Rust graphs and OSV reports no
+unignored findings in all 11 locks. The full non-Rust audit has zero
+review-debt occurrences across 607 exact dependency occurrences:
 
 - All 64 wheel-backed Python release identities are now `approved`: 32 bind a
   cached wheel by its verified hash, 10 bind the exact immutable locked URL,
@@ -50,9 +49,12 @@ expiry, and rejects any expired attestation or obligations decision. A review
 row cannot be changed to `approved` or `reviewed-not-redistributed` unless the
 validator independently derives that state.
 
-The exact `paste` unmaintained advisory exception is shared by cargo-deny and
-OSV, recorded in `security/advisory-exceptions.tsv`, and expires after
-2026-10-11. The gate prints its UTC review date and rejects duplicate, altered,
-or expired exceptions.
+Two exact, time-bounded advisory exceptions are shared by cargo-deny and OSV
+and recorded in `security/advisory-exceptions.tsv`: the unmaintained `paste`
+build dependency must be revisited by 2026-10-11; `setuptools 81.0.0`, which
+PyTorch 2.12.1 constrains below the fixed major version in non-bundled
+oracle/optional-model environments, must be revisited by 2026-08-16. The gate
+applies the OSV configuration to every lock, prints its UTC review date, and
+rejects duplicate, altered, or expired exceptions.
 
 These files provide technical evidence only, not legal advice or clearance.

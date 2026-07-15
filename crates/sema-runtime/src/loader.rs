@@ -1346,6 +1346,8 @@ impl Interp {
             config,
             lean_selection,
             lean_evidence: BTreeMap::new(),
+            smt_evidence: BTreeMap::new(),
+            cas_evidence: BTreeMap::new(),
             // Strict mode surfaces recoverable degradations as errors (§5.40).
             strict: std::env::var("SEMA_STRICT").ok().as_deref() == Some("1"),
             suppress_program_output: false,
@@ -1369,11 +1371,13 @@ impl Interp {
             mcp_sessions: Vec::new(),
             real: crate::realmodel::RealBackend::new(),
             py: None,
+            cas: None,
             py_objects: BTreeMap::new(),
             bridge_loaded: std::collections::BTreeSet::new(),
             js: None,
             c_libs: BTreeMap::new(),
             c_compilers: BTreeMap::new(),
+            sandbox_scratch: Vec::new(),
             last_error: None,
             dbg: None,
             debug_bootstrap,
@@ -1689,11 +1693,14 @@ impl Interp {
                     );
                 }
                 DeclKind::Struct(s) => {
-                    if s.name == "LeanCheckResult" {
-                        return Err(
-                            "struct name 'LeanCheckResult' is reserved for authenticated Lean evidence"
-                                .into(),
-                        );
+                    let reserved = match s.name.as_str() {
+                        "LeanCheckResult" => Some("authenticated Lean evidence"),
+                        "SmtResult" | "SmtProofObject" => Some("checked SMT evidence"),
+                        "CasResult" => Some("immutable external CAS evidence"),
+                        _ => None,
+                    };
+                    if let Some(kind) = reserved {
+                        return Err(format!("struct name '{}' is reserved for {kind}", s.name));
                     }
                     self.structs.insert(
                         s.name.clone(),

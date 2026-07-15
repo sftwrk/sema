@@ -397,9 +397,14 @@ impl JsWorker {
         root: &std::path::Path,
         program: &str,
         args: &[String],
+        scratch: Option<std::path::PathBuf>,
     ) -> Result<JsWorker, ChildError> {
-        FramedChild::spawn(root, program, args, "node", DEFAULT_WORKER_LIMITS)
+        FramedChild::spawn(root, program, args, "node", DEFAULT_WORKER_LIMITS, scratch)
             .map(|worker| JsWorker { worker })
+    }
+
+    fn scratch_path(&self) -> Option<&std::path::Path> {
+        self.worker.scratch_path()
     }
 
     fn request(&mut self, json: &str) -> Result<Value, ChildError> {
@@ -440,7 +445,7 @@ impl Interp {
             .cloned()
             .or_else(|| std::env::var("SEMA_NODE").ok())
             .unwrap_or_else(|| "node".to_string());
-        let (program, args) = self.sandbox_command(
+        let command = self.sandbox_command(
             bin,
             vec![
                 "--no-warnings".to_string(),
@@ -450,8 +455,16 @@ impl Interp {
                 DRIVER_SRC.to_string(),
             ],
         )?;
-        let w = JsWorker::start(&self.root, &program, &args).map_err(|error| error.to_string())?;
-        self.js = Some(w);
+        let scratch = command.scratch.clone();
+        let worker = JsWorker::start(&self.root, &command.program, &command.argv, command.scratch);
+        let worker = match worker {
+            Ok(worker) => worker,
+            Err(error) => {
+                self.release_sandbox_scratch(scratch.as_deref());
+                return Err(error.to_string());
+            }
+        };
+        self.js = Some(worker);
         Ok(())
     }
 
@@ -463,7 +476,13 @@ impl Interp {
                 let terminal = error.is_terminal();
                 let class = error.bridge_class("JsError");
                 if terminal {
+                    let scratch = self
+                        .js
+                        .as_ref()
+                        .and_then(JsWorker::scratch_path)
+                        .map(std::path::Path::to_path_buf);
                     self.js.take();
+                    self.release_sandbox_scratch(scratch.as_deref());
                     self.bridge_loaded.clear();
                 }
                 self.err_at(ctx, span, class, &error.to_string())
@@ -556,8 +575,9 @@ mod codec_limit_tests {
             "-e".to_string(),
             DRIVER_SRC.to_string(),
         ];
-        let mut worker = JsWorker::start(Path::new(env!("CARGO_MANIFEST_DIR")), "node", &args)
-            .expect("start JavaScript codec worker");
+        let mut worker =
+            JsWorker::start(Path::new(env!("CARGO_MANIFEST_DIR")), "node", &args, None)
+                .expect("start JavaScript codec worker");
         let mut allowed_nested = "null".to_string();
         for _ in 0..127 {
             allowed_nested = format!("[{allowed_nested}]");
@@ -645,7 +665,8 @@ mod codec_limit_tests {
             ),
         )
         .unwrap();
-        let mut worker = JsWorker::start(&root, "node", &args).expect("start JavaScript worker");
+        let mut worker =
+            JsWorker::start(&root, "node", &args, None).expect("start JavaScript worker");
         let source = format!(
             "import 'file://{}'; export const value = 1;",
             dependency.display()

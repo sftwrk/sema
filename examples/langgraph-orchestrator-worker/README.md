@@ -3,7 +3,7 @@
 Deterministic orchestrator-worker program expressed twice:
 
 - `src/main.sema` — native Sema agents + durable circuits (fan-out via
-  `parallel`, bounded budgets, content-keyed leaf memos, durable resume).
+  `parallel`, bounded budgets, content-keyed leaf memos, checkpoint forks).
 - `reference/oracle.py` — a **pinned oracle that imports and executes
   LangGraph** (`langgraph==1.2.9`, `langchain-core==1.4.9`; transitively
   `langgraph-checkpoint==4.1.1`): reducer-backed state
@@ -21,9 +21,9 @@ compares canonical final state, canonical worker event sequences
 |---|---|---|
 | fan-out 1 / 3 / 16 / 64 | `Send` dispatch, reducer merge | `parallel` comprehension, ordered merge |
 | retry with rollback | node `RetryPolicy`, failed write never checkpointed | typed `ensure` failure via `spawn`/`join()` `Result`, failed leaf commits no memo |
-| approval interrupt / resume | `interrupt()` payload, `Command(resume=...)` | typed pending outcome, durable resume with the decision as typed input |
-| replay | invoke from historical checkpoint, all workers cache-hit | `sema circuit resume`, all leaves memo-hit (0 model calls) |
-| fork / selective invalidation | `update_state(as_node="plan")` fork, one cache miss | edit one planned section, resume re-executes exactly that leaf |
+| approval interrupt / resume | `interrupt()` payload, `Command(resume=...)` | typed pending outcome, final-checkpoint fork with the decision as typed input |
+| replay | invoke from historical checkpoint, all workers cache-hit | fork the immutable terminal run from its final checkpoint; all leaves memo-hit (0 model calls) |
+| fork / selective invalidation | `update_state(as_node="plan")` fork, one cache miss | edit one planned section, then checkpoint-fork; exactly that leaf re-executes |
 
 The oracle has **no skip path**: if the pinned upstream cannot be imported the
 parity test fails. Point `SEMA_LANGGRAPH_PYTHON` at an interpreter with the
@@ -41,20 +41,18 @@ cargo test -q -p sema-runtime --test langgraph_parity
 `SCENARIO` in `src/main.sema` selects one lane per process (`matrix00`
 default; `fanout01|fanout03|fanout16|fanout64`, `retry000`,
 `approve0`/`approve1`). All spellings are 8 bytes so the parity test can swap
-lanes and resume durable runs without moving source spans. `main()` prints one
-canonical JSON line per scenario; `sema circuit resume` additionally echoes
-the run result, so resumed lanes show the line twice on stdout.
+lanes and fork terminal checkpoints without moving source spans. `main()`
+prints one canonical JSON line per scenario.
 
 ## Known debt (classified per W5)
 
 - **runtime** — no durable typed interrupt/resume value (`Signal[T]`): a
   circuit cannot park in `awaiting_signal` on a typed approval request and be
   resumed with the decision injected. The fixture models approval as a typed
-  circuit input plus durable resume (all worker leaves reused); the pending
-  phase completes with a typed `awaiting_approval` outcome instead of parking.
-- **runtime** — replay/fork require a new process per resume
-  (`resume_circuit_project`), and the resume run id binds the first circuit
-  started in that process; LangGraph forks/replays in-process from any
+  pending outcome followed by a final-checkpoint fork with the decision as
+  typed input (all worker leaves reused).
+- **runtime** — replay/fork creates a new durable run from an explicit
+  completed checkpoint; LangGraph can replay or fork in-process from any
   historical checkpoint config.
 - **stdlib** — retry orchestration is hand-written (`spawn`/`join()` +
   `match` on the typed failure); a bounded `retry(...)` pattern in
@@ -63,6 +61,3 @@ the run result, so resumed lanes show the line twice on stdout.
 - **runtime (observability)** — `work.started` journal events do not record
   the leaf input identity, so section attribution goes through durable memo
   values; a serialized-input digest field would make event parity direct.
-- **tooling** — `sema circuit resume` echoes the main result while
-  `sema run` does not; a printing `main()` therefore duplicates output on
-  resumed lanes.

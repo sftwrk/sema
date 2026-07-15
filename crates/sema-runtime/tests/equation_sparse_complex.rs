@@ -299,6 +299,25 @@ fn sparse_factorization_iterative_and_least_squares_routes_execute() {
 }
 
 #[test]
+fn complex_elementary_projection_and_polar_spellings_cross_both_engines() {
+    let source = r#"def main() -> any !{}:
+    z = complex(3.0, 4.0)
+    equation:
+        projected := (conjugate(z), conj(z), overbar(z), real_part(z), Re(z), imag_part(z), Im(z), polar(z))
+    return projected
+"#;
+    let tree = run(source, false).unwrap();
+    let vm = run(source, true).unwrap();
+    assert_eq!(tree, vm);
+    assert!(
+        tree.starts_with("(complex(3, -4), complex(3, -4), complex(3, -4), 3"),
+        "{tree}"
+    );
+    assert!(tree.contains(", 4, 4, (5"), "{tree}");
+    assert!(tree.contains("0.927295"), "{tree}");
+}
+
+#[test]
 fn dotted_arity_fails_before_argument_evaluation() {
     for (expression, expected) in [
         (
@@ -332,7 +351,7 @@ fn dotted_arity_fails_before_argument_evaluation() {
 
 #[test]
 fn unknown_namespaced_equation_calls_fail_typed() {
-    for expression in ["sparse.qr([[1.0]])", "linalg.solve([[1.0]], [1.0])"] {
+    for expression in ["sparse.qr([[1.0]])", "linalg.inverse([[1.0]])"] {
         let source = top_level_equation(expression);
         for vm in [false, true] {
             let error = run(&source, vm).unwrap_err();

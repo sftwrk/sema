@@ -57,6 +57,6 @@ fn scientific_domains_runs_and_passes_silver_assurance() {
     assert_eq!(outcome.project, "scientific_domains");
     let report = sema_runtime::run_assure(&dir, "silver").expect("scientific-domains assure");
     assert_eq!(report.grade, "silver");
-    assert_eq!(report.tests.len(), 18);
+    assert_eq!(report.tests.len(), 21);
     assert!(report.pass, "tests: {:?}", report.tests);
 }

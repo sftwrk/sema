@@ -432,3 +432,136 @@ fn python_calls_reject_duplicate_keywords_instead_of_overwriting() {
         );
     }
 }
+
+#[test]
+fn native_filesystem_calls_enforce_normalized_segment_scopes() {
+    let allowed = concat!(
+        "policy Data:\n",
+        "    allow:\n",
+        "        fs.read(\"data/**\")\n\n",
+        "@Data\n",
+        "def main() -> str !{fs.read(\"data/**\")}:\n",
+        "    return fs.read(\"./data/nested/value.txt\")\n",
+    );
+    assert_eq!(
+        run(
+            "native-fs-glob",
+            allowed,
+            &[("data/nested/value.txt", "allowed")]
+        )
+        .unwrap(),
+        "allowed"
+    );
+
+    let adjacent = concat!(
+        "policy Data:\n",
+        "    allow:\n",
+        "        fs.read(\"data/**\")\n\n",
+        "@Data\n",
+        "def main() -> str !{fs.read}:\n",
+        "    return fs.read(\"data-adjacent/value.txt\")\n",
+    );
+    let error = run(
+        "native-fs-adjacent",
+        adjacent,
+        &[("data-adjacent/value.txt", "blocked")],
+    )
+    .unwrap_err();
+    assert!(
+        error.contains("Denied") && error.contains("data-adjacent/value.txt"),
+        "adjacent path escaped a segment scope: {error}"
+    );
+}
+
+#[test]
+fn filesystem_aliases_cannot_bypass_scoped_authority() {
+    for (name, call, fixture) in [
+        ("io", "io.read(\"blocked.txt\")", "blocked.txt"),
+        ("csv", "csv.read_rows(\"blocked.csv\")", "blocked.csv"),
+        ("json", "json.read(\"blocked.json\")", "blocked.json"),
+        ("yaml", "yaml.read(\"blocked.yaml\")", "blocked.yaml"),
+        ("path", "path.exists(\"blocked.txt\")", "blocked.txt"),
+    ] {
+        let source = format!(
+            "import {name}\n\npolicy Data:\n    allow:\n        fs.read(\"data/**\")\n\n@Data\ndef main() -> any !{{fs.read}}:\n    return {call}\n"
+        );
+        let error = run(
+            &format!("scoped-fs-alias-{name}"),
+            &source,
+            &[(fixture, "value")],
+        )
+        .unwrap_err();
+        assert!(
+            error.contains("Denied") && error.contains(fixture),
+            "{name} bypassed scoped fs.read: {error}"
+        );
+    }
+}
+
+#[test]
+fn copy_checks_source_read_and_destination_write_before_mutation() {
+    let source = |source: &str, destination: &str| {
+        format!(
+            "policy Copy:\n    allow:\n        fs.read(\"in/**\"), fs.write(\"out/**\")\n\n@Copy\ndef main() -> None !{{fs.read, fs.write}}:\n    fs.copy(\"{source}\", \"{destination}\")\n"
+        )
+    };
+    let source_error = run(
+        "copy-source-scope",
+        &source("secret.txt", "out/leak.txt"),
+        &[("secret.txt", "secret")],
+    )
+    .unwrap_err();
+    assert!(
+        source_error.contains("Denied") && source_error.contains("secret.txt"),
+        "copy read outside its source scope: {source_error}"
+    );
+    let destination_error = run(
+        "copy-destination-scope",
+        &source("in/value.txt", "other/leak.txt"),
+        &[("in/value.txt", "secret")],
+    )
+    .unwrap_err();
+    assert!(
+        destination_error.contains("Denied") && destination_error.contains("other/leak.txt"),
+        "copy wrote outside its destination scope: {destination_error}"
+    );
+}
+
+#[test]
+fn database_scopes_fail_closed_for_external_providers_before_dispatch() {
+    let source = |query: &str| {
+        format!(
+            "@provides(\"db\")\ndef backend(op: str, sql: str, params: list) -> any !{{}}:\n    return [{{\"n\": 1}}]\n\npolicy Ledger:\n    allow:\n        db.read(\"ledger_entries\")\n\n@Ledger\ndef main() -> int !{{db.read}}:\n    rows = db.query(\"{query}\")\n    return rows[0][\"n\"]\n"
+        )
+    };
+    let provider = run(
+        "db-table-scope-provider",
+        &source("SELECT 1 AS n FROM ledger_entries"),
+        &[],
+    )
+    .unwrap_err();
+    assert!(
+        provider.contains("external database providers cannot enforce scoped table authority"),
+        "scoped query reached a provider that cannot enforce table authority: {provider}"
+    );
+    let blocked = run(
+        "db-table-scope-blocked",
+        &source("SELECT 1 AS n FROM ledger_archive"),
+        &[],
+    )
+    .unwrap_err();
+    assert!(
+        blocked.contains("Denied") && blocked.contains("ledger_archive"),
+        "provider dispatch bypassed the table scope: {blocked}"
+    );
+    let ambiguous = run(
+        "db-table-scope-ambiguous",
+        &source("WITH rows AS (SELECT 1 AS n FROM ledger_entries) SELECT n FROM rows"),
+        &[],
+    )
+    .unwrap_err();
+    assert!(
+        ambiguous.contains("Denied") && ambiguous.contains("cannot resolve every resource"),
+        "ambiguous SQL executed under scoped authority: {ambiguous}"
+    );
+}

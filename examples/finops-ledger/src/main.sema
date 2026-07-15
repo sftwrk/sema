@@ -23,3 +23,6 @@ def main() -> None !{fs.read, fs.write, ffi.call, model.invoke, model.embed, net
             continue
         summary = run_reconciliation_batch(statement_path, runtime.cfg.paths.ledger_snapshot)
         log.info("reconciliation batch complete", lines=summary.statement_lines, drafts=summary.drafts)
+
+test "entrypoint preflight validates certified control totals":
+    main()

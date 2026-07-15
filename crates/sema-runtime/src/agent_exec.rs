@@ -133,7 +133,13 @@ impl Interp {
                         &work_parent,
                         None,
                     )
-                    .map_err(|message| Flow::Error(RtError::new("CircuitError", message)))?,
+                    .map_err(|message| {
+                        if let Some(detail) = message.strip_prefix("NeedsReconciliation: ") {
+                            Flow::Error(RtError::new("NeedsReconciliation", detail))
+                        } else {
+                            Flow::Error(RtError::new("CircuitError", message))
+                        }
+                    })?,
             ),
             None => None,
         };

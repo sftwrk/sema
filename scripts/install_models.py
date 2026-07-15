@@ -31,9 +31,7 @@ CONFIG_KEYS = frozenset({"generate", "tokenizer"})
 CAPABILITIES = frozenset({"embed", "generate", "ocr", "stt", "tts", "vision", "vqa"})
 LICENSES = frozenset({"Apache-2.0", "BSD-3-Clause", "MIT"})
 SERIALIZATIONS = {"gguf": ".gguf", "json": ".json", "safetensors": ".safetensors"}
-MANIFEST_KEYS = frozenset(
-    {"schema", "bundle", "version", "release_complete", "gaps", "artifacts"}
-)
+MANIFEST_KEYS = frozenset({"schema", "bundle", "version", "release_complete", "gaps", "artifacts"})
 ARTIFACT_KEYS = frozenset(
     {
         "id",
@@ -64,8 +62,14 @@ class HttpsRedirectHandler(urllib.request.HTTPRedirectHandler):
         parsed = urllib.parse.urlsplit(new_url)
         if parsed.scheme != "https":
             raise ModelBundleError(f"redirect is not HTTPS: {new_url}")
-        if parsed.username or parsed.password or checked_port(parsed, "redirect") not in (None, 443):
-            raise ModelBundleError(f"redirect must use credential-free HTTPS on port 443: {new_url}")
+        if (
+            parsed.username
+            or parsed.password
+            or checked_port(parsed, "redirect") not in (None, 443)
+        ):
+            raise ModelBundleError(
+                f"redirect must use credential-free HTTPS on port 443: {new_url}"
+            )
         if not allowed_download_host(parsed.hostname):
             raise ModelBundleError(f"redirect host is not an approved Hugging Face host: {new_url}")
         count = getattr(request, "redirect_count", 0) + 1
@@ -166,7 +170,9 @@ def open_regular(path: Path, label: str) -> tuple[BinaryIO, os.stat_result]:
     except FileNotFoundError:
         raise
     except OSError as error:
-        raise ModelBundleError(f"cannot open {label} as a regular non-symlink file: {path}") from error
+        raise ModelBundleError(
+            f"cannot open {label} as a regular non-symlink file: {path}"
+        ) from error
     try:
         opened = os.fstat(descriptor)
         named = os.stat(path, follow_symlinks=False)
@@ -247,7 +253,9 @@ def validate_manifest(manifest: object) -> None:
         if config_key is not None and config_key not in CONFIG_KEYS:
             raise ModelBundleError(f"artifact {artifact_id} has unknown config_key")
         if config_key is not None and capability != "generate":
-            raise ModelBundleError(f"artifact {artifact_id} config_key requires generate capability")
+            raise ModelBundleError(
+                f"artifact {artifact_id} config_key requires generate capability"
+            )
         safe_component(artifact["backend"], f"artifact {artifact_id} backend")
         serialization = artifact["serialization"]
         if serialization not in SERIALIZATIONS:
@@ -276,9 +284,7 @@ def validate_manifest(manifest: object) -> None:
         if not filename.endswith(SERIALIZATIONS[serialization]) or not target.endswith(
             SERIALIZATIONS[serialization]
         ):
-            raise ModelBundleError(
-                f"artifact {artifact_id} filename/target/serialization mismatch"
-            )
+            raise ModelBundleError(f"artifact {artifact_id} filename/target/serialization mismatch")
         safe_source(artifact["source"], repository, revision, filename)
         provenance = safe_https(artifact["provenance"], f"artifact {artifact_id} provenance")
         expected_provenance = f"https://huggingface.co/{repository}/blob/{revision}/{filename}"
@@ -310,7 +316,9 @@ def validate_manifest(manifest: object) -> None:
             )
         folded_target = target.casefold()
         if artifact_id in ids or folded_target in targets or config_key in config_keys:
-            raise ModelBundleError(f"artifact {artifact_id} duplicates an id, target, or config key")
+            raise ModelBundleError(
+                f"artifact {artifact_id} duplicates an id, target, or config key"
+            )
         ids.add(artifact_id)
         targets.add(folded_target)
         if config_key is not None:
@@ -464,7 +472,9 @@ def download_artifact_at(parent: int, artifact: dict) -> None:
     )
     published = False
     try:
-        request = urllib.request.Request(artifact["source"], headers={"User-Agent": "sema-models/1"})
+        request = urllib.request.Request(
+            artifact["source"], headers={"User-Agent": "sema-models/1"}
+        )
         with os.fdopen(descriptor, "wb") as output, _open(request) as response:
             descriptor = -1
             final_url = response.geturl()
@@ -495,6 +505,60 @@ def download_artifact_at(parent: int, artifact: dict) -> None:
                 pass
 
 
+def import_artifact_at(source: int, parent: int, artifact: dict) -> None:
+    stream, metadata = open_regular_at(
+        source, artifact["target"], f"offline source artifact {artifact['id']}"
+    )
+    temporary = f".{artifact['target']}.part.{secrets.token_hex(12)}"
+    try:
+        descriptor = os.open(
+            temporary,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC | os.O_NOFOLLOW,
+            0o600,
+            dir_fd=parent,
+        )
+    except OSError:
+        stream.close()
+        raise
+    published = False
+    try:
+        with stream, os.fdopen(descriptor, "wb") as output:
+            descriptor = -1
+            if metadata.st_size != artifact["size"]:
+                raise ModelBundleError(
+                    f"offline source artifact {artifact['id']} has size "
+                    f"{metadata.st_size}, expected {artifact['size']}"
+                )
+            digest, received = hashlib.sha256(), 0
+            while chunk := stream.read(CHUNK_BYTES):
+                received += len(chunk)
+                if received > artifact["size"]:
+                    raise ModelBundleError(
+                        f"offline source artifact {artifact['id']} exceeds its byte bound"
+                    )
+                digest.update(chunk)
+                output.write(chunk)
+            if received != artifact["size"] or digest.hexdigest() != artifact["sha256"]:
+                raise ModelBundleError(
+                    f"offline source artifact {artifact['id']} failed size/SHA-256 verification"
+                )
+            output.flush()
+            os.fsync(output.fileno())
+        os.rename(temporary, artifact["target"], src_dir_fd=parent, dst_dir_fd=parent)
+        published = True
+        os.fsync(parent)
+        if not verify_file_at(parent, artifact["target"], artifact):
+            raise ModelBundleError(f"imported artifact failed verification: {artifact['target']}")
+    finally:
+        if descriptor >= 0:
+            os.close(descriptor)
+        if not published:
+            try:
+                os.unlink(temporary, dir_fd=parent)
+            except FileNotFoundError:
+                pass
+
+
 def write_generation_manifest_at(parent: int, manifest: dict) -> None:
     descriptor = os.open(
         "manifest.json",
@@ -509,19 +573,27 @@ def write_generation_manifest_at(parent: int, manifest: dict) -> None:
         os.close(descriptor)
 
 
-def stage_generation_at(parent: int, manifest: dict) -> str:
+def stage_generation_at(parent: int, manifest: dict, source: int | None = None) -> str:
     name, directory = unique_directory_at(parent, f".{generation_name(manifest)}.stage.")
     complete = False
     try:
         for artifact in manifest["artifacts"]:
-            print(f"fetching {artifact['id']} ({artifact['size']} bytes)")
-            download_artifact_at(directory, artifact)
+            if source is None:
+                print(f"fetching {artifact['id']} ({artifact['size']} bytes)")
+                download_artifact_at(directory, artifact)
+            else:
+                print(f"importing {artifact['id']} ({artifact['size']} bytes)")
+                import_artifact_at(source, directory, artifact)
         write_generation_manifest_at(directory, manifest)
         os.fsync(directory)
-        complete = verify_file_at(directory, "manifest.json", {
-            "size": len(canonical_manifest(manifest)),
-            "sha256": hashlib.sha256(canonical_manifest(manifest)).hexdigest(),
-        }) and all(
+        complete = verify_file_at(
+            directory,
+            "manifest.json",
+            {
+                "size": len(canonical_manifest(manifest)),
+                "sha256": hashlib.sha256(canonical_manifest(manifest)).hexdigest(),
+            },
+        ) and all(
             verify_file_at(directory, artifact["target"], artifact)
             for artifact in manifest["artifacts"]
         )
@@ -624,6 +696,7 @@ def install_at(
     manifest: dict,
     offline: bool,
     configure: bool,
+    source: int | None = None,
 ) -> list[Path]:
     flags = os.O_RDONLY | os.O_CLOEXEC | os.O_DIRECTORY | os.O_NOFOLLOW
     try:
@@ -648,12 +721,12 @@ def install_at(
         generation = generation_name(manifest)
         if verify_generation_at(bundles, generation, manifest):
             print(f"verified model generation: {root / 'models/bundles' / generation}")
-        elif offline:
+        elif offline and source is None:
             raise ModelBundleError(
                 f"offline model generation is missing or corrupt: {root / 'models/bundles' / generation}"
             )
         else:
-            stage = stage_generation_at(bundles, manifest)
+            stage = stage_generation_at(bundles, manifest, source)
             publish_generation_at(bundles, stage, generation)
             if not verify_generation_at(bundles, generation, manifest):
                 raise ModelBundleError("published generation failed descriptor verification")
@@ -713,20 +786,78 @@ def write_all(descriptor: int, payload: bytes) -> None:
         remaining = remaining[written:]
 
 
-def install(root: Path, manifest: dict, offline: bool, configure: bool) -> list[Path]:
+def open_external_directory(path: Path, label: str) -> tuple[Path, int, os.stat_result]:
+    path = Path(os.path.abspath(path))
+    try:
+        identity = path.lstat()
+    except OSError as error:
+        raise ModelBundleError(f"{label} is unavailable: {path}") from error
+    if stat.S_ISLNK(identity.st_mode) or not stat.S_ISDIR(identity.st_mode):
+        raise ModelBundleError(f"{label} must be a non-symlink directory: {path}")
+    flags = os.O_RDONLY | os.O_CLOEXEC | os.O_DIRECTORY | os.O_NOFOLLOW
+    try:
+        descriptor = os.open(path, flags)
+    except OSError as error:
+        raise ModelBundleError(f"{label} changed before it could be opened") from error
+    try:
+        opened = os.fstat(descriptor)
+        named = os.stat(path, follow_symlinks=False)
+        expected = (identity.st_dev, identity.st_ino)
+        if (
+            not stat.S_ISDIR(opened.st_mode)
+            or (opened.st_dev, opened.st_ino) != expected
+            or (named.st_dev, named.st_ino) != expected
+        ):
+            raise ModelBundleError(f"{label} changed while it was opened")
+        return path, descriptor, opened
+    except (ModelBundleError, OSError):
+        os.close(descriptor)
+        raise
+
+
+def revalidate_external_directory(
+    path: Path, descriptor: int, identity: os.stat_result, label: str
+) -> None:
+    opened = os.fstat(descriptor)
+    named = os.stat(path, follow_symlinks=False)
+    expected = (identity.st_dev, identity.st_ino)
+    if (
+        not stat.S_ISDIR(opened.st_mode)
+        or (opened.st_dev, opened.st_ino) != expected
+        or (named.st_dev, named.st_ino) != expected
+    ):
+        raise ModelBundleError(f"{label} changed while installation was active")
+
+
+def install(
+    root: Path,
+    manifest: dict,
+    offline: bool,
+    configure: bool,
+    source: Path | None = None,
+) -> list[Path]:
     validate_manifest(manifest)
     if os.name == "nt":
         raise ModelBundleError(
             "Windows model installation is unqualified until handle, reparse-point, and durability gates pass"
         )
-    root = Path(os.path.abspath(root))
+    if source is not None and not offline:
+        raise ModelBundleError("offline source requires --offline")
+    root, root_descriptor, root_identity = open_external_directory(root, "project root")
+    os.close(root_descriptor)
+    if source is None:
+        return install_at(root, root_identity, manifest, offline, configure)
+    source, source_descriptor, source_identity = open_external_directory(
+        source, "offline source directory"
+    )
     try:
-        root_identity = root.lstat()
-    except OSError as error:
-        raise ModelBundleError(f"project root is unavailable: {root}") from error
-    if stat.S_ISLNK(root_identity.st_mode) or not stat.S_ISDIR(root_identity.st_mode):
-        raise ModelBundleError(f"project root must be a non-symlink directory: {root}")
-    return install_at(root, root_identity, manifest, offline, configure)
+        installed = install_at(root, root_identity, manifest, offline, configure, source_descriptor)
+        revalidate_external_directory(
+            source, source_descriptor, source_identity, "offline source directory"
+        )
+        return installed
+    finally:
+        os.close(source_descriptor)
 
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
@@ -734,6 +865,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--manifest", type=Path, default=DEFAULT_MANIFEST)
     parser.add_argument("--root", type=Path, default=ROOT)
     parser.add_argument("--offline", action="store_true")
+    parser.add_argument("--source-dir", type=Path)
     parser.add_argument("--write-config", action="store_true")
     parser.add_argument("--validate-only", action="store_true")
     return parser.parse_args(argv)
@@ -744,7 +876,13 @@ def main(argv: list[str] | None = None) -> int:
     try:
         manifest = load_manifest(args.manifest)
         if not args.validate_only:
-            install(args.root, manifest, args.offline, args.write_config)
+            install(
+                args.root,
+                manifest,
+                args.offline,
+                args.write_config,
+                args.source_dir,
+            )
     except (ModelBundleError, OSError) as error:
         print(f"model bundle error: {error}", file=sys.stderr)
         return 2

@@ -383,5 +383,3 @@ def serve_on(app: Router, host: str, port: int) -> None !{net.listen, net.connec
 **Returns** `None`
 
 **Effects** `!{net.listen, net.connect, model.invoke, model.embed, fs.read, clock, observe.record, ffi.call, env.read}`
-
-

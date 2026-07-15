@@ -355,11 +355,11 @@ def build_nominal_plan(order: WorkOrder, pick: Pose, place: Pose) -> MotionPlan 
 
 def detect_fault(order: WorkOrder, frame: TelemetryFrame) -> Option[FaultEvent] !{}:
     if frame.vibration_rms > 2.4:
-        return FaultEvent(order_id=order.id, kind=FaultKind.vision_drift, observed=frame, message="Vibration exceeded calibrated operating envelope")
+        return Some(FaultEvent(order_id=order.id, kind=FaultKind.vision_drift, observed=frame, message="Vibration exceeded calibrated operating envelope"))
     if frame.gripper_force_n < 1.0 and frame.state == RobotState.gripping:
-        return FaultEvent(order_id=order.id, kind=FaultKind.slip, observed=frame, message="Gripper force dropped during carry")
+        return Some(FaultEvent(order_id=order.id, kind=FaultKind.slip, observed=frame, message="Gripper force dropped during carry"))
     if not within_cell_bounds(frame.pose):
-        return FaultEvent(order_id=order.id, kind=FaultKind.collision_risk, observed=frame, message="Observed pose outside verified cell bounds")
+        return Some(FaultEvent(order_id=order.id, kind=FaultKind.collision_risk, observed=frame, message="Observed pose outside verified cell bounds"))
     return None
 
 test "fault detection is deterministic and priority ordered":
@@ -557,11 +557,18 @@ struct CellRunSummary:
     faulted: bool
     recovery_ticket: Option[RecoveryPlan]
 
-def cell_recovery_invariants_hold() -> bool !{}:
+def cell_recovery_invariants_hold(summary: CellRunSummary) -> bool !{}:
     # Real pre-acceptance obligation: a completed summary must never carry a
     # fault or a recovery ticket before any patch is trusted.
-    probe = completed_summary("gate-probe")
-    return probe.completed and not probe.faulted
+    if not summary.completed:
+        return false
+    if summary.faulted:
+        return false
+    match summary.recovery_ticket:
+        case Some(_):
+            return false
+        case None:
+            return true
 
 def failed_order_replays_fixed() -> bool !{}:
     # Gate closed until a real replay harness exists — the patch stays
@@ -576,7 +583,7 @@ def run_supervised_order(order: WorkOrder, pick: Pose, place: Pose) -> CellRunSu
         heal budget=1:
             # Acceptance gates are ordinary user predicates (LANGUAGE §5.11):
             # each is evaluated and journaled as decision:heal.gate.
-            require cell_recovery_invariants_hold()
+            require cell_recovery_invariants_hold(completed_summary("gate-probe"))
             require failed_order_replays_fixed()
             rollout shadow -> canary -> full
         execute_order(order, pick, place)
@@ -591,7 +598,7 @@ def completed_summary(order_id: str) -> CellRunSummary !{}:
     return CellRunSummary(order_id=order_id, completed=true, faulted=false, recovery_ticket=None)
 
 def fault_summary(order_id: str, ticket: RecoveryPlan) -> CellRunSummary !{}:
-    return CellRunSummary(order_id=order_id, completed=false, faulted=true, recovery_ticket=ticket)
+    return CellRunSummary(order_id=order_id, completed=false, faulted=true, recovery_ticket=Some(ticket))
 
 test "supervision summaries distinguish completion from operator recovery":
     ticket = RecoveryPlan(summary="inspect gripper", safe_steps=["safe stop", "inspect"], requires_operator=true, affected_order_id="order-9")
@@ -614,6 +621,18 @@ test "supervision summaries distinguish completion from operator recovery":
             ensure recovery.affected_order_id == "order-9"
         case None:
             ensure false
+
+test "healing gates preserve the evidence boundary":
+    ticket = RecoveryPlan(summary="inspect", safe_steps=["safe stop"], requires_operator=true, affected_order_id="gate")
+    valid = completed_summary("gate")
+    contradictory = CellRunSummary(order_id="gate", completed=true, faulted=true, recovery_ticket=None)
+    ticketed = CellRunSummary(order_id="gate", completed=true, faulted=false, recovery_ticket=Some(ticket))
+    incomplete = CellRunSummary(order_id="gate", completed=false, faulted=false, recovery_ticket=None)
+    ensure cell_recovery_invariants_hold(valid)
+    ensure not cell_recovery_invariants_hold(contradictory)
+    ensure not cell_recovery_invariants_hold(ticketed)
+    ensure not cell_recovery_invariants_hold(incomplete)
+    ensure not failed_order_replays_fixed()
 ```
 
 ## Reflected API
@@ -936,76 +955,6 @@ def main() -> None !{fs.read, fs.write, ffi.call, net.connect, model.invoke, mod
 
 
 
-# python (native adapter)
-
-Governed persistent Python worker — bring it in with `import python`; calls require their declared process effects.
-
-# interop
-
-## `python.import(module) -> any`
-
-Import a Python module through the governed persistent worker and return an authenticated immutable object handle.
-
-- domain: one nonempty dotted ASCII module name, at most 512 UTF-8 bytes
-- shape: scalar
-- returns: `any`
-- effects: `ffi.call`
-- example: `python.import("builtins")`
-
-## `python.call(module, member, args) -> any`
-
-Call one Python module member with explicit positional arguments and forwarded unique keyword arguments.
-
-- domain: bounded dotted ASCII module, one ASCII member, explicit positional-argument list, and unique forwarded keywords
-- shape: scalar
-- returns: `any`
-- keywords: any unique names
-- effects: `ffi.call`
-- example: `python.call("builtins", "len", [[1, 2]])`
-
-## `python.method(object, member, args) -> any`
-
-Resolve and call one exact member on an authenticated Python object handle.
-
-- domain: authenticated Python handle, one ASCII member, explicit positional-argument list, and unique forwarded keywords
-- shape: scalar
-- returns: `any`
-- keywords: any unique names
-- effects: `ffi.call`
-- example: `python.method(python.import("builtins"), "dict", [])`
-
-## `python.attr(object, member) -> any`
-
-Resolve one exact member on an authenticated Python object handle.
-
-- domain: authenticated Python handle and one ASCII member at most 256 UTF-8 bytes
-- shape: scalar
-- returns: `any`
-- effects: `ffi.call`
-- example: `python.attr(python.import("builtins"), "len")`
-
-## `python.str(object) -> str`
-
-Return Python's bounded string representation of an authenticated handle.
-
-- domain: authenticated Python object handle
-- shape: scalar
-- returns: `str`
-- effects: `ffi.call`
-- example: `python.str(python.import("builtins"))`
-
-## `python.free(object) -> any`
-
-Release an authenticated Python object handle and propagate worker failures.
-
-- domain: authenticated Python object handle
-- shape: scalar
-- returns: `any`
-- effects: `ffi.call`
-- example: `python.free(python.import("builtins"))`
-
-
-
 # `planner`
 
 # `def distance_between`
@@ -1136,8 +1085,14 @@ def draft_recovery_ticket(fault: FaultEvent, frames: list[TelemetryFrame]) -> Re
 # `def cell_recovery_invariants_hold`
 
 ```sema
-def cell_recovery_invariants_hold() -> bool !{}
+def cell_recovery_invariants_hold(summary: CellRunSummary) -> bool !{}
 ```
+
+**Parameters**
+
+| name | type |
+|---|---|
+| `summary` | `CellRunSummary` |
 
 **Returns** `bool`
 

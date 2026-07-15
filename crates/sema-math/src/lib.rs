@@ -10,19 +10,25 @@
 
 mod approx_domains;
 mod calculus;
+mod category_type;
 mod complex_linalg;
+mod constraints;
 mod diff;
+mod discrete;
 mod distribution_inference;
 mod distributions;
 mod eval;
+mod geometry;
 mod interpolation;
 mod interval;
 mod linalg;
+mod mathematical_programming;
 mod matrix;
 mod multivariate;
 mod number_theory;
 mod numerics;
 mod optimization;
+mod pde;
 mod proof;
 mod proof_checker;
 mod proof_producer;
@@ -31,10 +37,12 @@ mod smt;
 mod solvers;
 mod sparse;
 mod sparse_complex;
+mod special;
 mod statistical_inference;
 mod statistics;
 mod svd;
 mod symbolic;
+mod topology;
 mod transforms;
 mod value;
 
@@ -44,12 +52,32 @@ pub use calculus::{
     symbolic_sum, taylor_series_rational, CalcError, CondSym, Condition, LimitResult, LimitSide,
     LimitVerdict, MAX_SERIES_ORDER, MAX_SYMBOLIC_FOLD_TERMS,
 };
+pub use category_type::{
+    functor_laws_hold, infer_stlc_type, natural_transformation_laws_hold, normalize_stlc,
+    CategoryTypeError, FiniteCategory, SimpleType, StlcTerm, MAX_CATEGORY_MORPHISMS,
+    MAX_CATEGORY_OBJECTS, MAX_STLC_CONTEXT, MAX_STLC_DEPTH, MAX_STLC_NODES, MAX_STLC_NORMAL_NODES,
+    MAX_STLC_REDUCTIONS,
+};
 pub use complex_linalg::{
     complex_cholesky, complex_determinant, complex_hermitian_eigen, complex_inverse,
     complex_lu_decomposition, complex_matmul, complex_matrix_exponential, complex_matrix_logarithm,
     complex_matrix_sqrt, complex_matvec, complex_qr, complex_solve, complex_svd,
     ComplexHermitianEigen, ComplexLuDecomposition, ComplexQrFactor, ComplexSvdFactor,
     MAX_COMPLEX_ELEMENTS, MAX_COMPLEX_WORK,
+};
+pub use constraints::{
+    solve_table_constraints, table_constraints_satisfiable, ConstraintError,
+    MAX_CONSTRAINT_ALLOWED_TUPLES, MAX_CONSTRAINT_DOMAIN_VALUES, MAX_CONSTRAINT_RELATIONS,
+    MAX_CONSTRAINT_SEARCH_SPACE, MAX_CONSTRAINT_SOLUTIONS, MAX_CONSTRAINT_VARIABLES,
+    MAX_CONSTRAINT_WORK,
+};
+pub use discrete::{
+    bipartite_matching, combinations, connected_components, finite_difference, graph_laplacian,
+    greedy_coloring, integer_partitions, linear_recurrence, max_flow, mobius_inversion, orbit,
+    permutations, shortest_path, stirling_number, DiscreteError, ShortestPath,
+    MAX_COMBINATORIAL_INPUT, MAX_COMBINATORIAL_RESULTS, MAX_DISCRETE_ITEMS, MAX_EXACT_BITS,
+    MAX_FLOW_VERTICES, MAX_GRAPH_VERTICES, MAX_GRAPH_WORK, MAX_ORBIT_DIMENSION, MAX_ORBIT_STEPS,
+    MAX_RECURRENCE_ORDER, MAX_RECURRENCE_TERMS,
 };
 pub use distribution_inference::{
     bernoulli_cdf, bernoulli_fit, bernoulli_log_likelihood, bernoulli_moments, bernoulli_pmf,
@@ -64,6 +92,12 @@ pub use distributions::{
     normal_sf,
 };
 pub use eval::{EvalCtx, ItemOutcome};
+pub use geometry::{
+    affine_hull, angle, convex_hull_2d, coordinate_transform, curl, distance, divergence, gradient,
+    laplacian, simplex_volume, sphere_distance, sphere_exp, sphere_geodesic, sphere_log,
+    sphere_project, sphere_tangent, GeometryError, MAX_FIELD_EVALUATIONS, MAX_GEOMETRY_DIMENSION,
+    MAX_GEOMETRY_POINTS, MAX_SIMPLEX_DIMENSION,
+};
 pub use interpolation::{
     interpolate_exact, interpolate_real, polynomial_interpolate_exact, polynomial_interpolate_real,
     MAX_INTERPOLATION_POINTS,
@@ -74,20 +108,32 @@ pub use linalg::{
     matrix_exponential as dense_matrix_exponential, qr as dense_qr, solve as dense_solve,
     LinalgError, QrFactor, SymmetricEigen,
 };
+pub use mathematical_programming::{
+    mixed_integer_program, nonlinear_program, quadratic_program, ProgramError, ProgramSolution,
+    ProgramStatus, MAX_MIP_INTEGER_VARIABLES, MAX_MIP_NODES, MAX_NLP_EVALUATIONS,
+    MAX_NLP_ITERATIONS, MAX_NLP_VARIABLES, MAX_QP_ACTIVE_SETS, MAX_QP_CONSTRAINTS,
+    MAX_QP_VARIABLES,
+};
 pub use matrix::{convolution, cross_correlation};
 pub use multivariate::{
     collect as polynomial_collect, groebner, normal_form, normalize as polynomial_normalize,
     resultant,
 };
 pub use number_theory::{
-    crt, divisor_count, divisors, factorint, is_prime, mobius, mod_inverse, next_prime, prev_prime,
-    prime_count, prime_nth, totient, MAX_CRT_CONGRUENCES, MAX_FACTOR_INPUT, MAX_PRIME_COUNT_INPUT,
-    MAX_PRIME_INDEX,
+    continued_fraction, crt, diophantine, discrete_log, divisor_count, divisors, factorint,
+    integer_nth_root, is_prime, mobius, mod_inverse, next_prime, prev_prime, prime_count,
+    prime_nth, primitive_root, quadratic_residues, totient, MAX_CRT_CONGRUENCES, MAX_FACTOR_INPUT,
+    MAX_PRIME_COUNT_INPUT, MAX_PRIME_INDEX,
 };
+pub use numerics::{dae_backward_euler, ode_backward_euler};
 pub use numerics::{ode_rk45, NumericsError, OdeSolution};
 pub use optimization::{
     linear_program, LpError, LpSolution, LpStatus, MAX_LP_CONSTRAINTS, MAX_LP_ITERATIONS,
     MAX_LP_VARIABLES,
+};
+pub use pde::{
+    heat_crank_nicolson, poisson_dirichlet, wave_leapfrog, PdeError, PdeSolution, MAX_PDE_POINTS,
+    MAX_PDE_STEPS, MAX_PDE_WORK,
 };
 pub use proof::{
     BezoutCertificate, PolynomialCertificate, PolynomialTerm, ProofResult, MAX_BEZOUT_INPUT_BITS,
@@ -96,13 +142,17 @@ pub use proof::{
 pub use proof_checker::{check_bezout_certificate, check_polynomial_certificate};
 pub use proof_producer::{produce_bezout_certificate, produce_polynomial_certificate};
 pub use scientific_domains::{
-    AlgebraicReal, Quantity64, RealBall64, ScientificDomainError, MAX_ALGEBRAIC_COEFFICIENT_BITS,
-    MAX_ALGEBRAIC_DEGREE, MAX_ALGEBRAIC_REFINEMENT_STEPS,
+    canonical_unit, physical_constant, si_prefix_scale, AlgebraicReal, Quantity64, RealBall64,
+    ScientificDomainError, MAX_ALGEBRAIC_COEFFICIENT_BITS, MAX_ALGEBRAIC_DEGREE,
+    MAX_ALGEBRAIC_REFINEMENT_STEPS, SI_BASE_UNITS, SI_DERIVED_UNITS,
 };
 pub use smt::{
-    csp_z3_completeness, csp_z3_model_set, eval_claim_exact, prove_claim, prove_claim_with,
-    solve_finite_csp, verify_csp_certificate, verify_smt_solver_evidence, CspCertificate, CspVar,
-    FiniteCsp, SmtLogic, SmtProofResult, SmtSolverEvidence, Z3Solver,
+    csp_z3_completeness, csp_z3_model_set, eval_claim_exact, prove_checked_smt_claim, prove_claim,
+    prove_claim_with, prove_claim_with_executor, solve_finite_csp, verify_checked_smt_proof,
+    verify_csp_certificate, verify_smt_solver_evidence, CspCertificate, CspVar, FiniteCsp,
+    SmtCheckedProof, SmtLogic, SmtProofResult, SmtSolverEvidence, Z3ProcessExecutor,
+    Z3ProcessLimits, Z3ProcessOutput, Z3Solver, MAX_NATIVE_PROOF_ATOMS, MAX_NATIVE_PROOF_NODES,
+    NATIVE_PROOF_KERNEL,
 };
 pub use sparse::{
     CsrMatrix, SparseEigen, SparseLuFactor, MAX_SPARSE_DIMENSION, MAX_SPARSE_FACTOR_NNZ,
@@ -117,8 +167,9 @@ pub use statistical_inference::{
     spearman_test, t_test_1samp, t_test_ind, t_test_rel,
 };
 pub use statistics::{
-    correlation, covariance, cross_entropy, entropy, js_divergence, kl_divergence, mean,
-    standard_deviation, variance, MAX_STATISTIC_SAMPLES,
+    bayes_update, conditional_probability, correlation, covariance, cross_entropy, entropy,
+    histogram, js_divergence, kl_divergence, mean, moment, mutual_information, probability,
+    quantile, standard_deviation, variance, MAX_STATISTIC_SAMPLES,
 };
 pub use svd::{
     condition_number as dense_condition_number, least_squares as dense_least_squares,
@@ -126,6 +177,11 @@ pub use svd::{
 };
 pub use svd::{rank as dense_rank, svd as dense_svd, SvdFactor};
 pub use symbolic::Sym;
+pub use topology::{
+    betti_numbers, euler_characteristic, simplicial_topology, TopologyError, TopologySummary,
+    MAX_TOPOLOGY_BOUNDARY_WORDS, MAX_TOPOLOGY_FACETS, MAX_TOPOLOGY_SIMPLEX_VERTICES,
+    MAX_TOPOLOGY_SIMPLICES, MAX_TOPOLOGY_VERTICES, MAX_TOPOLOGY_XOR_WORK,
+};
 pub use transforms::{
     autocorrelation_value, dft_value, fft_value, haar_wavelet_value, hilbert_transform_value,
     ifft_value, radon_transform_value, stft_value, MAX_DIRECT_TRANSFORM_WORK, MAX_RADON_ANGLES,

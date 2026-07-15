@@ -18,6 +18,8 @@ node_modules/
 # Python experiment env + caches
 .venv/
 __pycache__/
+.ruff_cache/
+/.scratch-effects/
 *.pyc
 *.egg-info/
 

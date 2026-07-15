@@ -2,8 +2,11 @@
 
 use std::collections::VecDeque;
 use std::fmt;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::fs;
+use std::io::{self, BufRead, BufReader, Read, Write};
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -16,6 +19,7 @@ pub(crate) const DEFAULT_WORKER_LIMITS: WorkerLimits = WorkerLimits {
     response_bytes: 8 * 1024 * 1024,
     stderr_bytes: 64 * 1024,
     timeout: Duration::from_secs(120),
+    memory_bytes: None,
 };
 
 pub(crate) const DEFAULT_COMMAND_LIMITS: CommandLimits = CommandLimits {
@@ -24,12 +28,25 @@ pub(crate) const DEFAULT_COMMAND_LIMITS: CommandLimits = CommandLimits {
     timeout: Duration::from_secs(30),
 };
 
+/// Aggregate bytes available to one governed child scratch directory.
+pub(crate) const SANDBOX_SCRATCH_BYTES: u64 = 64 * 1024 * 1024;
+/// Aggregate resident-memory ceiling for governed native process groups.
+pub(crate) const SANDBOX_MEMORY_BYTES: u64 = 512 * 1024 * 1024;
+const SANDBOX_FILE_BYTES: u64 = 16 * 1024 * 1024;
+const SANDBOX_OPEN_FILES: u64 = 64;
+const SANDBOX_PROCESSES: u64 = 64;
+const SANDBOX_CPU_SECONDS: u64 = 125;
+const MAX_SCRATCH_ENTRIES: usize = 8_192;
+
 #[derive(Clone, Copy)]
 pub(crate) struct WorkerLimits {
     pub request_bytes: usize,
     pub response_bytes: usize,
     pub stderr_bytes: usize,
     pub timeout: Duration,
+    /// Aggregate resident memory for the isolated worker process group.
+    /// Unsupported hosts retain the existing wall/output confinement.
+    pub memory_bytes: Option<u64>,
 }
 
 #[derive(Clone, Copy)]
@@ -62,6 +79,7 @@ pub(crate) enum ChildErrorKind {
     MissingNewline,
     Timeout,
     MemoryTooLarge,
+    ScratchTooLarge,
     OutputTooLarge(OutputStream),
     Closed,
     Io,
@@ -97,6 +115,7 @@ impl ChildError {
             ChildErrorKind::ResponseTooLarge => "BridgeResponseTooLarge",
             ChildErrorKind::Timeout => "BridgeTimeout",
             ChildErrorKind::MemoryTooLarge => "BridgeMemoryLimit",
+            ChildErrorKind::ScratchTooLarge => "BridgeScratchLimit",
             ChildErrorKind::MissingNewline | ChildErrorKind::Protocol => "BridgeProtocolError",
             ChildErrorKind::Closed => "BridgeClosed",
             ChildErrorKind::Remote => remote_class,
@@ -173,8 +192,99 @@ impl CappedLog {
     }
 }
 
-/// A persistent child that exchanges exactly one bounded newline-delimited frame
-/// per request while stderr is drained concurrently into a capped diagnostic tail.
+/// Idle and in-flight watchdog for aggregate process-group memory and scratch.
+pub(crate) struct ChildResourceMonitor {
+    stop: Arc<AtomicBool>,
+    failure: Arc<Mutex<Option<ChildError>>>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl ChildResourceMonitor {
+    pub(crate) fn start(
+        pid: u32,
+        label: &str,
+        scratch: Option<PathBuf>,
+        memory_bytes: Option<u64>,
+    ) -> Result<Option<Self>, ChildError> {
+        if scratch.is_none() && memory_bytes.is_none() {
+            return Ok(None);
+        }
+        let stop = Arc::new(AtomicBool::new(false));
+        let failure = Arc::new(Mutex::new(None));
+        let thread_stop = stop.clone();
+        let thread_failure = failure.clone();
+        let spawn_label = label.to_string();
+        let label = spawn_label.clone();
+        let thread = thread::Builder::new()
+            .name("sema-child-resource-monitor".into())
+            .spawn(move || {
+                while !thread_stop.load(Ordering::Acquire) {
+                    let error = if let Some(limit) = memory_bytes {
+                        child_group_resident_bytes(pid)
+                            .filter(|bytes| *bytes > limit)
+                            .map(|_| {
+                                ChildError::new(
+                                    ChildErrorKind::MemoryTooLarge,
+                                    format!(
+                                        "{label} exceeded the {limit}-byte resident-memory limit"
+                                    ),
+                                )
+                            })
+                    } else {
+                        None
+                    }
+                    .or_else(|| {
+                        scratch
+                            .as_deref()
+                            .and_then(|path| check_scratch_quota(path, &label).err())
+                    });
+                    if let Some(error) = error {
+                        match thread_failure.lock() {
+                            Ok(mut failure) => *failure = Some(error),
+                            Err(poisoned) => *poisoned.into_inner() = Some(error),
+                        }
+                        kill_process_group_id(pid);
+                        return;
+                    }
+                    thread::sleep(Duration::from_millis(5));
+                }
+            })
+            .map_err(|error| {
+                ChildError::new(
+                    ChildErrorKind::Spawn,
+                    format!("spawn {spawn_label} resource monitor: {error}"),
+                )
+            })?;
+        Ok(Some(Self {
+            stop,
+            failure,
+            thread: Some(thread),
+        }))
+    }
+
+    pub(crate) fn failure(&self) -> Option<ChildError> {
+        match self.failure.lock() {
+            Ok(failure) => failure.clone(),
+            Err(poisoned) => poisoned.into_inner().clone(),
+        }
+    }
+
+    pub(crate) fn stop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+impl Drop for ChildResourceMonitor {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+/// A persistent child that exchanges one bounded newline-delimited frame per
+/// request while stderr is drained concurrently into a capped diagnostic tail.
 pub(crate) struct FramedChild {
     child: Child,
     write_requests: Option<SyncSender<Vec<u8>>>,
@@ -187,17 +297,31 @@ pub(crate) struct FramedChild {
     stderr: Arc<Mutex<CappedLog>>,
     limits: WorkerLimits,
     label: String,
+    scratch: Option<PathBuf>,
+    resource_monitor: Option<ChildResourceMonitor>,
     stopped: bool,
 }
 
 impl FramedChild {
     pub(crate) fn spawn(
-        root: &std::path::Path,
+        root: &Path,
         program: &str,
         args: &[String],
         label: &str,
         limits: WorkerLimits,
+        scratch: Option<PathBuf>,
     ) -> Result<Self, ChildError> {
+        if scratch.is_some() || limits.memory_bytes.is_some() {
+            ensure_native_resource_confinement(label)?;
+        }
+        let limits = if scratch.is_some() && limits.memory_bytes.is_none() {
+            WorkerLimits {
+                memory_bytes: Some(SANDBOX_MEMORY_BYTES),
+                ..limits
+            }
+        } else {
+            limits
+        };
         let mut command = Command::new(program);
         command
             .args(args)
@@ -205,7 +329,7 @@ impl FramedChild {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        isolate_process_group(&mut command);
+        configure_managed_child(&mut command, scratch.is_some());
         let mut child = command.spawn().map_err(|error| {
             ChildError::new(
                 ChildErrorKind::Spawn,
@@ -306,6 +430,23 @@ impl FramedChild {
             }
         };
 
+        let resource_monitor = match ChildResourceMonitor::start(
+            child.id(),
+            label,
+            scratch.clone(),
+            limits.memory_bytes,
+        ) {
+            Ok(monitor) => monitor,
+            Err(error) => {
+                drop(write_request_tx);
+                drop(read_request_tx);
+                terminate(&mut child);
+                let _ = stdin_thread.join();
+                let _ = stdout_thread.join();
+                let _ = stderr_thread.join();
+                return Err(error);
+            }
+        };
         Ok(Self {
             child,
             write_requests: Some(write_request_tx),
@@ -318,6 +459,8 @@ impl FramedChild {
             stderr: stderr_log,
             limits,
             label: label.to_string(),
+            scratch,
+            resource_monitor,
             stopped: false,
         })
     }
@@ -346,6 +489,13 @@ impl FramedChild {
                 format!("{} worker is closed", self.label),
             ));
         }
+        if let Some(error) = self
+            .resource_monitor
+            .as_ref()
+            .and_then(ChildResourceMonitor::failure)
+        {
+            return Err(self.abort(error));
+        }
         let deadline = Instant::now()
             .checked_add(self.limits.timeout)
             .unwrap_or_else(Instant::now);
@@ -361,22 +511,11 @@ impl FramedChild {
                 format!("{} request writer is unavailable", self.label),
             )));
         }
-        match self
-            .write_results
-            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-        {
+        let write_result = self.recv_until(&self.write_results, deadline, "request writer");
+        match write_result {
             Ok(Ok(())) => {}
             Ok(Err(error)) => return Err(self.abort(error)),
-            Err(mpsc::RecvTimeoutError::Timeout) => {
-                let error = self.request_timeout();
-                return Err(self.abort(error));
-            }
-            Err(mpsc::RecvTimeoutError::Disconnected) => {
-                return Err(self.abort(ChildError::new(
-                    ChildErrorKind::Closed,
-                    format!("{} request writer disconnected", self.label),
-                )))
-            }
+            Err(error) => return Err(self.abort(error)),
         }
         if self
             .read_requests
@@ -390,23 +529,60 @@ impl FramedChild {
                 format!("{} response reader closed", self.label),
             )));
         }
-        match self
-            .responses
-            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-        {
+        let response = self.recv_until(&self.responses, deadline, "response reader");
+        match response {
             Ok(Ok(response)) => Ok(response),
-            Ok(Err(error)) => Err(self.abort(error)),
-            Err(mpsc::RecvTimeoutError::Timeout) => {
-                let error = self.request_timeout();
-                Err(self.abort(error))
-            }
-            Err(mpsc::RecvTimeoutError::Disconnected) => Err(self.abort(ChildError::new(
-                ChildErrorKind::Closed,
-                format!("{} response reader disconnected", self.label),
-            ))),
+            Ok(Err(error)) | Err(error) => Err(self.abort(error)),
         }
     }
 
+    /// Wait in short bounded intervals so a worker cannot hide excess process-
+    /// group RSS inside either the write or response phase of one request.
+    fn recv_until<T>(
+        &self,
+        receiver: &Receiver<T>,
+        deadline: Instant,
+        channel: &str,
+    ) -> Result<T, ChildError> {
+        const POLL: Duration = Duration::from_millis(5);
+        loop {
+            if let Some(error) = self
+                .resource_monitor
+                .as_ref()
+                .and_then(ChildResourceMonitor::failure)
+            {
+                return Err(error);
+            }
+            if let Some(limit) = self.limits.memory_bytes {
+                if child_group_resident_bytes(self.child.id()).is_some_and(|bytes| bytes > limit) {
+                    return Err(ChildError::new(
+                        ChildErrorKind::MemoryTooLarge,
+                        format!(
+                            "{} exceeded the {limit}-byte resident-memory limit",
+                            self.label
+                        ),
+                    ));
+                }
+            }
+            if let Some(scratch) = &self.scratch {
+                check_scratch_quota(scratch, &self.label)?;
+            }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(self.request_timeout());
+            }
+            match receiver.recv_timeout(remaining.min(POLL)) {
+                Ok(value) => return Ok(value),
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    return Err(ChildError::new(
+                        ChildErrorKind::Closed,
+                        format!("{} {channel} disconnected", self.label),
+                    ))
+                }
+            }
+        }
+    }
     pub(crate) fn abort(&mut self, error: ChildError) -> ChildError {
         self.stop();
         let stderr = lock_log(&self.stderr);
@@ -424,6 +600,10 @@ impl FramedChild {
         )
     }
 
+    pub(crate) fn scratch_path(&self) -> Option<&Path> {
+        self.scratch.as_deref()
+    }
+
     fn stop(&mut self) {
         if self.stopped {
             return;
@@ -431,6 +611,9 @@ impl FramedChild {
         self.stopped = true;
         self.write_requests.take();
         self.read_requests.take();
+        if let Some(monitor) = &mut self.resource_monitor {
+            monitor.stop();
+        }
         terminate(&mut self.child);
         if let Some(handle) = self.stdin_thread.take() {
             let _ = handle.join();
@@ -463,7 +646,7 @@ pub(crate) fn run_bounded(
     label: &str,
     limits: CommandLimits,
 ) -> Result<BoundedOutput, ChildError> {
-    run_bounded_inner(command, label, limits, None, true, None)
+    run_bounded_inner(command, label, limits, None, true, None, None)
 }
 
 /// Run a one-shot child with one exact bounded stdin payload, independent
@@ -474,7 +657,7 @@ pub(crate) fn run_bounded_with_input(
     limits: CommandLimits,
     input: Vec<u8>,
 ) -> Result<BoundedOutput, ChildError> {
-    run_bounded_inner(command, label, limits, Some(input), true, None)
+    run_bounded_inner(command, label, limits, Some(input), true, None, None)
 }
 
 /// Run a child whose caller-provided `pre_exec` installs its process group.
@@ -485,7 +668,31 @@ pub(crate) fn run_bounded_preconfigured(
     input: Option<Vec<u8>>,
     memory_bytes: Option<u64>,
 ) -> Result<BoundedOutput, ChildError> {
-    run_bounded_inner(command, label, limits, input, false, memory_bytes)
+    run_bounded_inner(command, label, limits, input, false, memory_bytes, None)
+}
+
+/// Run one governed sandbox command with the same process-group, memory, output,
+/// wall-time, and aggregate scratch limits used by persistent foreign workers.
+pub(crate) fn run_bounded_sandboxed(
+    command: &mut Command,
+    label: &str,
+    limits: CommandLimits,
+    input: Option<Vec<u8>>,
+    scratch: Option<&Path>,
+) -> Result<BoundedOutput, ChildError> {
+    ensure_native_resource_confinement(label)?;
+    if scratch.is_some() {
+        install_sandbox_resource_limits(command);
+    }
+    run_bounded_inner(
+        command,
+        label,
+        limits,
+        input,
+        true,
+        Some(SANDBOX_MEMORY_BYTES),
+        scratch,
+    )
 }
 
 fn run_bounded_inner(
@@ -495,7 +702,11 @@ fn run_bounded_inner(
     input: Option<Vec<u8>>,
     configure_process_group: bool,
     memory_bytes: Option<u64>,
+    scratch: Option<&Path>,
 ) -> Result<BoundedOutput, ChildError> {
+    if memory_bytes.is_some() {
+        ensure_native_resource_confinement(label)?;
+    }
     if configure_process_group {
         isolate_process_group(command);
     }
@@ -600,6 +811,15 @@ fn run_bounded_inner(
                 ));
             }
         }
+        if let Some(scratch) = scratch {
+            if let Err(error) = check_scratch_quota(scratch, label) {
+                terminate(&mut child);
+                let _ = join_input(&mut stdin_thread, label);
+                let _ = stdout_thread.join();
+                let _ = stderr_thread.join();
+                return Err(error);
+            }
+        }
         match child.try_wait() {
             Ok(Some(status)) => break status,
             Ok(None) => {}
@@ -631,6 +851,9 @@ fn run_bounded_inner(
     let stdout = join_capture(stdout_thread, label, OutputStream::Stdout);
     let stderr = join_capture(stderr_thread, label, OutputStream::Stderr);
     input?;
+    if let Some(scratch) = scratch {
+        check_scratch_quota(scratch, label)?;
+    }
     Ok(BoundedOutput {
         status,
         stdout: stdout?,
@@ -673,9 +896,113 @@ fn process_resident_bytes(pid: libc::pid_t) -> Option<u64> {
     (result == 0).then_some(usage.ri_phys_footprint.max(usage.ri_resident_size))
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
+fn child_group_resident_bytes(group: u32) -> Option<u64> {
+    let page_bytes = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+    if page_bytes <= 0 {
+        return None;
+    }
+    let mut processes = 0_usize;
+    let mut total = 0_u64;
+    for entry in fs::read_dir("/proc").ok()?.flatten() {
+        let name = entry.file_name();
+        let Some(pid) = name.to_str().and_then(|name| name.parse::<u32>().ok()) else {
+            continue;
+        };
+        let Ok(stat) = fs::read_to_string(format!("/proc/{pid}/stat")) else {
+            continue;
+        };
+        let Some(fields) = stat
+            .rfind(')')
+            .and_then(|end| stat.get(end + 1..))
+            .map(str::split_whitespace)
+        else {
+            continue;
+        };
+        let mut fields = fields;
+        let Some((_state, _parent, process_group)) = fields
+            .next()
+            .zip(fields.next())
+            .zip(fields.next())
+            .map(|((state, parent), process_group)| (state, parent, process_group))
+        else {
+            continue;
+        };
+        if process_group.parse::<u32>().ok() != Some(group) {
+            continue;
+        }
+        processes += 1;
+        if processes >= SANDBOX_PROCESSES as usize {
+            return Some(u64::MAX);
+        }
+        let Ok(statm) = fs::read_to_string(format!("/proc/{pid}/statm")) else {
+            continue;
+        };
+        let Some(pages) = statm
+            .split_whitespace()
+            .nth(1)
+            .and_then(|pages| pages.parse::<u64>().ok())
+        else {
+            continue;
+        };
+        total = total.saturating_add(pages.saturating_mul(page_bytes as u64));
+    }
+    Some(total)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn child_group_resident_bytes(_pid: u32) -> Option<u64> {
     None
+}
+
+fn check_scratch_quota(root: &Path, label: &str) -> Result<(), ChildError> {
+    let mut pending = vec![root.to_path_buf()];
+    let mut entries = 0_usize;
+    let mut bytes = 0_u64;
+    while let Some(directory) = pending.pop() {
+        let children = fs::read_dir(&directory).map_err(|error| {
+            ChildError::new(
+                ChildErrorKind::Io,
+                format!(
+                    "cannot account {label} scratch `{}`: {error}",
+                    directory.display()
+                ),
+            )
+        })?;
+        for child in children {
+            let child = child.map_err(|error| {
+                ChildError::new(
+                    ChildErrorKind::Io,
+                    format!("cannot enumerate {label} scratch: {error}"),
+                )
+            })?;
+            entries += 1;
+            if entries > MAX_SCRATCH_ENTRIES {
+                return Err(ChildError::new(
+                    ChildErrorKind::ScratchTooLarge,
+                    format!("{label} scratch exceeds the {MAX_SCRATCH_ENTRIES}-entry limit"),
+                ));
+            }
+            let metadata = fs::symlink_metadata(child.path()).map_err(|error| {
+                ChildError::new(
+                    ChildErrorKind::Io,
+                    format!("cannot inspect {label} scratch entry: {error}"),
+                )
+            })?;
+            if metadata.is_dir() {
+                pending.push(child.path());
+            } else {
+                bytes = bytes.saturating_add(metadata.len());
+                if bytes > SANDBOX_SCRATCH_BYTES {
+                    return Err(ChildError::new(
+                        ChildErrorKind::ScratchTooLarge,
+                        format!("{label} scratch exceeded the {SANDBOX_SCRATCH_BYTES}-byte limit"),
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 fn capture_input_thread(
@@ -721,7 +1048,10 @@ fn join_input(
     }
 }
 
-fn read_bounded_line(reader: &mut impl BufRead, limit: usize) -> Result<String, ChildError> {
+pub(crate) fn read_bounded_line(
+    reader: &mut impl BufRead,
+    limit: usize,
+) -> Result<String, ChildError> {
     let mut response = Vec::new();
     loop {
         let available = reader.fill_buf().map_err(|error| {
@@ -861,6 +1191,31 @@ fn cleanup_spawn(child: &mut Child, label: &str, pipe: &str) -> ChildError {
         format!("{label} did not expose piped {pipe}"),
     )
 }
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn ensure_native_resource_confinement(_label: &str) -> Result<(), ChildError> {
+    Ok(())
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+fn ensure_native_resource_confinement(label: &str) -> Result<(), ChildError> {
+    Err(ChildError::new(
+        ChildErrorKind::Spawn,
+        format!(
+            "{label} native resource confinement is unavailable on this platform; governed subprocess execution fails closed"
+        ),
+    ))
+}
+
+pub(crate) fn configure_managed_child(command: &mut Command, sandboxed: bool) {
+    isolate_process_group(command);
+    if sandboxed {
+        install_sandbox_resource_limits(command);
+    }
+}
+
+pub(crate) fn terminate_managed_child(child: &mut Child) {
+    terminate(child);
+}
 
 fn terminate(child: &mut Child) {
     kill_process_group(child);
@@ -879,16 +1234,73 @@ fn isolate_process_group(command: &mut Command) {
 fn isolate_process_group(_command: &mut Command) {}
 
 #[cfg(unix)]
-fn kill_process_group(child: &Child) {
+fn install_sandbox_resource_limits(command: &mut Command) {
+    use std::os::unix::process::CommandExt;
+
+    // SAFETY: only async-signal-safe setrlimit calls and OS error capture run
+    // after fork. Every value is copied into the closure before spawning.
+    unsafe {
+        command.pre_exec(|| {
+            let open_files = libc::rlimit {
+                rlim_cur: SANDBOX_OPEN_FILES as libc::rlim_t,
+                rlim_max: SANDBOX_OPEN_FILES as libc::rlim_t,
+            };
+            if libc::setrlimit(libc::RLIMIT_NOFILE, &open_files) != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            let processes = libc::rlimit {
+                rlim_cur: SANDBOX_PROCESSES as libc::rlim_t,
+                rlim_max: SANDBOX_PROCESSES as libc::rlim_t,
+            };
+            if libc::setrlimit(libc::RLIMIT_NPROC, &processes) != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            let file_bytes = libc::rlimit {
+                rlim_cur: SANDBOX_FILE_BYTES as libc::rlim_t,
+                rlim_max: SANDBOX_FILE_BYTES as libc::rlim_t,
+            };
+            if libc::setrlimit(libc::RLIMIT_FSIZE, &file_bytes) != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            let cpu_seconds = libc::rlimit {
+                rlim_cur: SANDBOX_CPU_SECONDS as libc::rlim_t,
+                rlim_max: SANDBOX_CPU_SECONDS as libc::rlim_t,
+            };
+            if libc::setrlimit(libc::RLIMIT_CPU, &cpu_seconds) != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            let core_bytes = libc::rlimit {
+                rlim_cur: 0,
+                rlim_max: 0,
+            };
+            if libc::setrlimit(libc::RLIMIT_CORE, &core_bytes) != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+}
+
+#[cfg(not(unix))]
+fn install_sandbox_resource_limits(_command: &mut Command) {}
+
+#[cfg(unix)]
+fn kill_process_group_id(pid: u32) {
     extern "C" {
         fn kill(pid: i32, signal: i32) -> i32;
     }
 
-    // SAFETY: the child PID is an OS-issued positive process-group id created
-    // above; a negative id targets only that group, and SIGKILL has no payload.
     unsafe {
-        let _ = kill(-(child.id() as i32), 9);
+        let _ = kill(-(pid as i32), 9);
     }
+}
+
+#[cfg(not(unix))]
+fn kill_process_group_id(_pid: u32) {}
+
+#[cfg(unix)]
+fn kill_process_group(child: &Child) {
+    kill_process_group_id(child.id());
 }
 
 #[cfg(not(unix))]
@@ -915,6 +1327,7 @@ mod tests {
             &["-c".to_string(), script.to_string()],
             "test-python",
             limits,
+            None,
         )
         .unwrap()
     }
@@ -925,6 +1338,7 @@ mod tests {
             response_bytes,
             stderr_bytes: 1024,
             timeout: Duration::from_millis(timeout_ms),
+            memory_bytes: None,
         }
     }
 
@@ -1079,6 +1493,7 @@ mod tests {
             Some(input),
             true,
             None,
+            None,
         )
         .unwrap();
         assert!(output.status.success());
@@ -1102,6 +1517,7 @@ mod tests {
             },
             Some(vec![b'x'; 2 * 1024 * 1024]),
             true,
+            None,
             None,
         )
         .unwrap_err();
@@ -1129,6 +1545,7 @@ mod tests {
             None,
             true,
             Some(64 * 1024 * 1024),
+            None,
         )
         .unwrap_err();
         assert_eq!(error.kind, ChildErrorKind::MemoryTooLarge);

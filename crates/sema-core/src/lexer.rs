@@ -2,6 +2,8 @@
 //! joining inside brackets, `#` comments, f-/sql-string prefixes, `_` numeric
 //! separators, and the full Sema operator set.
 
+use unicode_ident::{is_xid_continue, is_xid_start};
+
 use crate::span::Span;
 use crate::token::{Kw, Tok, Token};
 
@@ -303,22 +305,28 @@ impl<'a> Lexer<'a> {
             b'0'..=b'9' => self.lex_number(start)?,
             b'A'..=b'Z' | b'a'..=b'z' | b'_' => self.lex_word(start)?,
             _ if b >= 0x80 => {
-                // Unicode math symbols (LANGUAGE §5.28); other non-ASCII
-                // outside strings is an error.
+                // Unicode XID identifiers coexist with the mathematical
+                // symbol tokens below. Byte spans remain UTF-8 offsets.
                 let ch = self.src[self.pos..]
                     .chars()
                     .next()
                     .ok_or_else(|| self.err("invalid UTF-8", start))?;
+                if is_xid_start(ch) {
+                    self.lex_word(start)?;
+                    return Ok(());
+                }
                 self.pos += ch.len_utf8();
                 let tok = match ch {
+                    '＋' => Tok::Plus,
+                    '÷' => Tok::Slash,
                     '≤' => Tok::LtEq,
                     '≥' => Tok::GtEq,
                     '≠' => Tok::NotEq,
                     '∑' => Tok::Math('Σ'),
                     '∏' => Tok::Math('Π'),
-                    '∀' | '∃' | 'Σ' | 'Π' | '∫' | '∮' | '⋃' | '⋂' | '∇' | '∂' | 'Δ' | '√' | '∈'
-                    | '∉' | '⊆' | '⊂' | '⊇' | '∪' | '∩' | '∖' | '△' | '∧' | '∨' | '¬' | '⊕'
-                    | '⇒' | '⇔' | '⟨' | '⟩' | '‖' | '⊗' | '⊙' | '∘' | '×' | '∞' => {
+                    '∀' | '∃' | 'Σ' | 'Π' | '∫' | '∮' | '⋃' | '⋂' | '∇' | '∂' | 'Δ' | '√' | '∛'
+                    | '∈' | '∉' | '⊆' | '⊂' | '⊇' | '∪' | '∩' | '∖' | '△' | '∧' | '∨' | '¬'
+                    | '⊕' | '⇒' | '⇔' | '⟨' | '⟩' | '‖' | '⊗' | '⊙' | '∘' | '×' | '∞' => {
                         Tok::Math(ch)
                     }
                     _ => {
@@ -336,12 +344,20 @@ impl<'a> Lexer<'a> {
     }
 
     fn lex_word(&mut self, start: usize) -> Result<(), LexError> {
-        while let Some(b) = self.peek() {
-            if b.is_ascii_alphanumeric() || b == b'_' {
-                self.pos += 1;
+        while self.pos < self.src.len() {
+            let ch = self.src[self.pos..]
+                .chars()
+                .next()
+                .expect("position remains on a UTF-8 boundary");
+            let accepted = if self.pos == start {
+                ch == '_' || is_xid_start(ch)
             } else {
+                ch == '_' || is_xid_continue(ch)
+            };
+            if !accepted {
                 break;
             }
+            self.pos += ch.len_utf8();
         }
         let word = &self.src[start..self.pos];
         // String-prefix forms bind only when the quote is immediately adjacent

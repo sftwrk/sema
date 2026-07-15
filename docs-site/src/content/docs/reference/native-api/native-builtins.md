@@ -39,6 +39,15 @@ Exact rational constructor: canonical coprime form, positive denominator.
 - returns: `rational`
 - example: `rational(0.5)`
 
+## `to_QQ(value, denominator?) -> rational`
+
+Exact rational constructor: canonical coprime form, positive denominator.
+
+- domain: one finite number (exact binary-rational conversion for floats), or int numerator and nonzero int denominator
+- shape: constructor
+- returns: `rational`
+- example: `to_QQ(0.5)`
+
 # sets_logic
 
 ## `FiniteSet(items...) -> FiniteSet`
@@ -340,6 +349,87 @@ Alias for convert_unit.
 - returns: `float`
 - example: `to_unit(quantity(1.0, "km"), "m")`
 
+## `dimension(value) -> list[int]`
+
+Return SI exponents in length, mass, time, current, temperature, amount, luminous-intensity order.
+
+- domain: physical quantity or supported SI unit spelling
+- shape: bounded discrete / graph
+- returns: `list[int]`
+- example: `dimension(quantity(2.0, "N"))`
+
+## `dimension_check(left, right) -> bool`
+
+Decide exact equality of two seven-axis SI dimension vectors.
+
+- domain: two physical quantities or supported SI unit spellings
+- shape: bounded discrete / graph
+- returns: `bool`
+- example: `dimension_check("J", quantity(1.0, "N") * quantity(1.0, "m"))`
+
+## `simplify_unit(value) -> str`
+
+Return a deterministic coherent SI spelling accepted by the quantity constructor.
+
+- domain: physical quantity or supported SI unit spelling
+- shape: bounded discrete / graph
+- returns: `str`
+- example: `simplify_unit(quantity(1.0, "N") * quantity(1.0, "m"))`
+
+## `equivalent_unit(left, right) -> bool`
+
+Alias for exact SI dimension equality; scale and magnitude do not affect equivalence.
+
+- domain: two physical quantities or supported SI unit spellings
+- shape: bounded discrete / graph
+- returns: `bool`
+- example: `equivalent_unit("J", "N*m")`
+
+## `base_units() -> any`
+
+Return the seven supported SI base-unit dimension vectors.
+
+- domain: no arguments
+- shape: bounded discrete / graph
+- returns: `any`
+- example: `base_units()`
+
+## `derived_units() -> any`
+
+Return the curated coherent SI derived-unit dimension vectors.
+
+- domain: no arguments
+- shape: bounded discrete / graph
+- returns: `any`
+- example: `derived_units()`
+
+## `unit_prefix(prefix) -> float`
+
+Return the finite f64 decimal scale for an SI prefix.
+
+- domain: one explicit SI decimal prefix from quecto through quetta
+- shape: scalar
+- returns: `float`
+- example: `unit_prefix("k")`
+
+## `quantity_uncertainty(center, uncertainty) -> any`
+
+Return closed lower and upper quantity bounds without inventing a distribution.
+
+- domain: two dimension-compatible finite quantities; uncertainty magnitude is interpreted as absolute
+- shape: bounded discrete / graph
+- returns: `any`
+- example: `quantity_uncertainty(quantity(10.0, "m"), quantity(0.1, "m"))`
+
+## `physical_constant(name) -> quantity`
+
+Return a pinned finite-f64 SI nominal value and dimensions; this is not exact, proved, or uncertainty-bearing evidence.
+
+- domain: one curated SI constant name: c, h, G, e, k_B, or N_A (or its descriptive alias)
+- shape: constructor
+- returns: `quantity`
+- example: `physical_constant("speed_of_light")`
+
 ## `quaternion(w?, x?, y?, z?) -> quaternion`
 
 Finite approximate Hamilton quaternion with checked algebra and rotation operations.
@@ -376,6 +466,316 @@ Exact decimal input with an explicit bounded significant-digit arithmetic contex
 - returns: `decimal`
 - keywords: `precision`, `rounding`
 - example: `decimal("1.25", precision=28, rounding="half_even")`
+
+## `machine_int(value) -> int`
+
+Explicit checked conversion to the bounded machine-integer lane.
+
+- domain: exact integral value representable by signed i64; fractional and out-of-range inputs fail typed
+- shape: constructor
+- returns: `int`
+- example: `machine_int(42)`
+
+## `to_machine_int(value) -> int`
+
+Explicit checked conversion to the bounded machine-integer lane.
+
+- domain: exact integral value representable by signed i64; fractional and out-of-range inputs fail typed
+- shape: constructor
+- returns: `int`
+- example: `to_machine_int(QQ(42, 1))`
+
+## `ZZ(value) -> int`
+
+Construct Sema's canonical arbitrary-precision integer lane.
+
+- domain: exact integral number or integer text under the 16,384-bit value ceiling; no truncation
+- shape: constructor
+- returns: `int`
+- example: `ZZ("12345678901234567890")`
+
+## `BigInt(value) -> int`
+
+Alias for the checked ZZ constructor.
+
+- domain: exact integral number or integer text under the 16,384-bit value ceiling; no truncation
+- shape: constructor
+- returns: `int`
+- example: `BigInt("12345678901234567890")`
+
+## `to_ZZ(value) -> int`
+
+Explicit lossless conversion to the canonical exact-integer lane.
+
+- domain: exact integral number or integer text under the 16,384-bit value ceiling; no truncation
+- shape: constructor
+- returns: `int`
+- example: `to_ZZ(QQ(9, 1))`
+
+## `Real(value) -> float`
+
+Explicit finite-f64 real constructor.
+
+- domain: value explicitly convertible to a finite IEEE-754 f64
+- shape: constructor
+- returns: `float`
+- example: `Real(QQ(1, 2))`
+
+## `to_real(value) -> float`
+
+Explicit finite-f64 conversion; overflow and non-finite results fail typed.
+
+- domain: value explicitly convertible to a finite IEEE-754 f64
+- shape: constructor
+- returns: `float`
+- example: `to_real(QQ(1, 2))`
+
+## `Complex(real?, imag?) -> complex`
+
+Uppercase alias for the checked complex constructor.
+
+- domain: zero to two finite f64-representable real components, or one complex value
+- shape: constructor
+- returns: `complex`
+- example: `Complex(1.0, -2.0)`
+
+## `to_complex(real, imag?) -> complex`
+
+Explicit conversion to the checked complex domain.
+
+- domain: one finite numeric/complex value or two finite f64-representable components
+- shape: constructor
+- returns: `complex`
+- example: `to_complex(1.0, -2.0)`
+
+## `Interval(lower, upper?) -> interval`
+
+Uppercase alias for the outward-rounded interval constructor.
+
+- domain: one finite real point or two ordered finite f64-representable endpoints
+- shape: constructor
+- returns: `interval`
+- example: `Interval(-0.1, 0.1)`
+
+## `to_interval(lower, upper?) -> interval`
+
+Explicit conversion to a checked closed interval.
+
+- domain: one finite real point or two ordered finite f64-representable endpoints
+- shape: constructor
+- returns: `interval`
+- example: `to_interval(1.0)`
+
+## `Quaternion(w?, x?, y?, z?) -> quaternion`
+
+Uppercase alias for the checked Hamilton quaternion constructor.
+
+- domain: zero to four finite f64-representable Hamilton components, or one quaternion
+- shape: constructor
+- returns: `quaternion`
+- example: `Quaternion(1.0, 0.0, 0.0, 0.0)`
+
+## `to_quaternion(w, x?, y?, z?) -> quaternion`
+
+Explicit conversion to the checked quaternion domain.
+
+- domain: one quaternion or one to four finite f64-representable Hamilton components
+- shape: constructor
+- returns: `quaternion`
+- example: `to_quaternion(1.0)`
+
+## `to_modular(value, modulus) -> modint`
+
+Explicit conversion to the canonical modular-integer domain.
+
+- domain: exact integer value and modulus in 2..=2^63
+- shape: constructor
+- returns: `modint`
+- example: `to_modular(10, 7)`
+
+## `Decimal(value) -> decimal`
+
+Uppercase alias for the exact decimal constructor.
+
+- domain: decimal string or exact integer; precision 1..=4933; half_even or half_up
+- shape: constructor
+- returns: `decimal`
+- keywords: `precision`, `rounding`
+- example: `Decimal("1.25", precision=28)`
+
+## `to_decimal(value) -> decimal`
+
+Explicit conversion to the bounded exact-decimal domain.
+
+- domain: decimal string, exact integer, or decimal value with an explicit bounded arithmetic context
+- shape: constructor
+- returns: `decimal`
+- keywords: `precision`, `rounding`
+- example: `to_decimal("1.25", precision=28)`
+
+## `DenseTensor(data) -> Tensor`
+
+Explicit dense-tensor constructor.
+
+- domain: uniform bounded rectangular nested numeric/bool data or an existing dense Tensor
+- shape: constructor
+- returns: `Tensor`
+- keywords: `dtype`
+- example: `DenseTensor([[1.0, 2.0]])`
+
+## `to_dense_tensor(data) -> Tensor`
+
+Explicit checked conversion to a dense Tensor.
+
+- domain: uniform bounded rectangular nested numeric/bool data or an existing dense Tensor
+- shape: constructor
+- returns: `Tensor`
+- keywords: `dtype`
+- example: `to_dense_tensor([1.0, 2.0])`
+
+## `SparseTensor(value_or_rows, cols?, row_indices?, col_indices?, values?) -> SparseMatrix`
+
+Explicit sparse-tensor constructor retaining canonical CSR storage.
+
+- domain: one existing SparseMatrix, or five validated finite COO constructor arguments
+- shape: constructor
+- returns: `SparseMatrix`
+- example: `SparseTensor(2, 2, [0, 1], [0, 1], [1.0, 2.0])`
+
+## `to_sparse_tensor(value_or_rows, cols?, row_indices?, col_indices?, values?) -> SparseMatrix`
+
+Explicit sparse conversion; no implicit dense-to-sparse threshold is guessed.
+
+- domain: one existing SparseMatrix, or five validated finite COO constructor arguments
+- shape: constructor
+- returns: `SparseMatrix`
+- example: `to_sparse_tensor(sparse(1, 1, [0], [0], [1.0]))`
+
+## `domain_of(value) -> str`
+
+Return the canonical observable scientific domain name.
+
+- domain: one runtime value
+- shape: scalar
+- returns: `str`
+- example: `domain_of(QQ(1, 3))`
+
+## `is_integer(value) -> bool`
+
+Decide exact mathematical integrality without truncation.
+
+- domain: one runtime value; values outside the predicate's scientific domain return false
+- shape: scalar
+- returns: `bool`
+- example: `is_integer(QQ(4, 2))`
+
+## `is_rational(value) -> bool`
+
+Decide whether a bounded scalar has an exact rational value.
+
+- domain: one runtime value; values outside the predicate's scientific domain return false
+- shape: scalar
+- returns: `bool`
+- example: `is_rational(0.5)`
+
+## `is_decimal(value) -> bool`
+
+Test membership in the exact-decimal runtime domain.
+
+- domain: one runtime value; values outside the predicate's scientific domain return false
+- shape: scalar
+- returns: `bool`
+- example: `is_decimal(decimal("1.25"))`
+
+## `is_algebraic(value) -> bool`
+
+Test membership in the certified algebraic-real runtime domain.
+
+- domain: one runtime value; values outside the predicate's scientific domain return false
+- shape: scalar
+- returns: `bool`
+- example: `is_algebraic(Algebraic([-2, 0, 1], 1, 2))`
+
+## `is_real(value) -> bool`
+
+Decide whether a scalar value lies on the real axis.
+
+- domain: one runtime value; values outside the predicate's scientific domain return false
+- shape: scalar
+- returns: `bool`
+- example: `is_real(complex(1.0, 0.0))`
+
+## `is_complex(value) -> bool`
+
+Test membership in the explicit complex runtime domain.
+
+- domain: one runtime value; values outside the predicate's scientific domain return false
+- shape: scalar
+- returns: `bool`
+- example: `is_complex(complex(1.0, 2.0))`
+
+## `is_finite(value) -> bool`
+
+Decide whether every represented numeric component is finite.
+
+- domain: one runtime value; values outside the predicate's scientific domain return false
+- shape: scalar
+- returns: `bool`
+- example: `is_finite(tensor([1.0, 2.0]))`
+
+## `is_nan(value) -> bool`
+
+Detect NaN in a scalar or dense/sparse tensor payload.
+
+- domain: one runtime value; values outside the predicate's scientific domain return false
+- shape: scalar
+- returns: `bool`
+- example: `is_nan(math.nan)`
+
+## `is_infinite(value) -> bool`
+
+Detect infinity in a scalar or dense/sparse tensor payload.
+
+- domain: one runtime value; values outside the predicate's scientific domain return false
+- shape: scalar
+- returns: `bool`
+- example: `is_infinite(math.inf)`
+
+## `is_exact(value) -> bool`
+
+Test membership in an exact or explicit enclosure domain.
+
+- domain: one runtime value; values outside the predicate's scientific domain return false
+- shape: scalar
+- returns: `bool`
+- example: `is_exact(QQ(1, 3))`
+
+## `is_symbolic(value) -> bool`
+
+Test whether a runtime value is a symbolic equation object.
+
+- domain: one runtime value; values outside the predicate's scientific domain return false
+- shape: scalar
+- returns: `bool`
+- example: `is_symbolic(None)`
+
+## `is_tensor(value) -> bool`
+
+Test dense or sparse tensor membership.
+
+- domain: one runtime value; values outside the predicate's scientific domain return false
+- shape: scalar
+- returns: `bool`
+- example: `is_tensor(tensor([1.0]))`
+
+## `is_quantity(value) -> bool`
+
+Test physical-quantity domain membership.
+
+- domain: one runtime value; values outside the predicate's scientific domain return false
+- shape: scalar
+- returns: `bool`
+- example: `is_quantity(quantity(1.0, "m"))`
 
 ## `rotate(rotation, vector) -> list[float]`
 
@@ -623,7 +1023,7 @@ Return an immutable tensor with indexed updates applied.
 - keywords: `axis`
 - example: `scatter(arange(4), [1, 3], tensor([9.0, 8.0]))`
 
-## `einsum(specification, operands) -> Tensor`
+## `einsum(specification, left, right?) -> Tensor`
 
 Bounded Einstein summation with exact shape validation.
 

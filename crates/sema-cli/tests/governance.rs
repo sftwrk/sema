@@ -37,6 +37,20 @@ fn tmp_project(tag: &str) -> PathBuf {
     p
 }
 
+#[cfg(unix)]
+fn temporary_executable(tag: &str, source: &str) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+
+    let path = std::env::temp_dir().join(format!(
+        "sema-gauntlet-executable-{}-{tag}-{}",
+        std::process::id(),
+        nanos()
+    ));
+    std::fs::write(&path, source).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+    path
+}
+
 /// Run a program through the real CLI. `posture` None = ungoverned baseline.
 /// Returns `(success, combined stdout+stderr)`.
 fn run(tag: &str, main_src: &str, posture: Option<&str>, snapshot: Option<&str>) -> (bool, String) {
@@ -446,6 +460,15 @@ fn admin_subprocess_fails_closed_without_production_runner() {
     );
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn granted_exec_is_deny_default_at_the_os_boundary() {
+    let snapshot = r#"{"version":1,"posture":"exec-test","policies":[{"id":"exec-test","role":"agent","capabilities":["sema.effect.exec"],"approvalRequired":[],"deniedCommands":[]}]}"#;
+    let src = "def main() -> str !{proc.run}:\n    project = proc.run(\"/bin/cat\", [\"src/main.sema\"])\n    host = proc.run(\"/bin/cat\", [\"/private/etc/passwd\"])\n    root_write = proc.run(\"/usr/bin/touch\", [\"blocked.txt\"])\n    scratch = proc.run(\"/usr/bin/mktemp\", [\"-t\", \"sema-scratch\"])\n    require project[\"code\"] == 0\n    require host[\"code\"] != 0\n    require root_write[\"code\"] != 0\n    require scratch[\"code\"] == 0\n    return \"confined\"\n";
+    let output = run("governed-exec", src, Some("exec-test"), Some(snapshot));
+    assert_allowed(output);
+}
+
 #[test]
 fn command_denylist_blocks_destructive() {
     // Even an admin posture refuses a denylisted command.
@@ -457,11 +480,28 @@ fn command_denylist_blocks_destructive() {
 }
 
 #[test]
-fn admin_code_exec_fails_closed_without_production_runner() {
-    let src = "def main() !{code.exec}:\n    code.exec(\"echo escaped\")\n";
-    assert_denied(
-        run("admin-code-exec", src, Some("admin"), None),
-        "production-confined",
+fn admin_code_exec_is_confined_or_fails_closed() {
+    let marker = std::env::temp_dir().join(format!(
+        "sema-code-exec-boundary-{}-{}",
+        std::process::id(),
+        nanos()
+    ));
+    let _ = std::fs::remove_file(&marker);
+    let source = format!(
+        "def main() !{{code.exec}}:\n    code.exec(\"/usr/bin/touch {}\")\n",
+        marker.display()
+    );
+    let output = run("admin-code-exec", &source, Some("admin"), None);
+    let marker_created = marker.exists();
+    let _ = std::fs::remove_file(&marker);
+    assert!(
+        !marker_created,
+        "governed code.exec wrote outside its confined scratch directory"
+    );
+    assert!(
+        output.0 || output.1.contains("Denied"),
+        "code.exec neither ran confined nor failed closed: {}",
+        output.1
     );
 }
 
@@ -583,7 +623,7 @@ fn protected_path_write_denied() {
 fn code_patch_protected_denied() {
     // code.patch is a write vector too: the danger floor denies patching governance state
     // even for admin, and before the target file is ever read.
-    let src = "def main() !{code.patch}:\n    code.patch(\".agents/x\", \"a\", \"b\")\n";
+    let src = "def main() !{code.patch, fs.read, fs.write}:\n    code.patch(\".agents/x\", \"a\", \"b\")\n";
     let out = run("codepatch", src, Some("admin"), None);
     assert!(
         !out.0,
@@ -624,31 +664,53 @@ fn closure_pinning_denied() {
 
 // ---- governed foreign workers fail closed without production confinement --------
 
+#[cfg(unix)]
 #[test]
-fn governed_python_worker_fails_closed_without_production_runner() {
-    // The posture admits ffi.call at L1, but the opaque worker still cannot start
-    // without the production-confined runner boundary.
+fn governed_python_worker_reaches_production_confinement_before_spawn() {
     let snap = "{\"version\":1,\"posture\":\"ffi-net\",\"policies\":[{\"id\":\"ffi-net\",\"role\":\"agent\",\"capabilities\":[\"sema.effect.ffi\"],\"approvalRequired\":[],\"deniedCommands\":[]}]}";
     let src = "import python\n\ndef main() !{ffi.call}:\n    python.import(\"builtins\")\n";
-    assert_denied(
-        run("worker-fail-closed", src, Some("ffi-net"), Some(snap)),
-        "production-confined",
+    let runner = temporary_executable("python-worker", "#!/bin/sh\nexit 1\n");
+    let output = run_with_files_and_env(
+        "worker-fail-closed",
+        src,
+        Some("ffi-net"),
+        Some(snap),
+        &[],
+        &[("SEMA_PYTHON", runner.as_path())],
+    );
+    let _ = std::fs::remove_file(runner);
+    assert!(
+        !output.0
+            && output
+                .1
+                .contains("production OS sandbox launcher unavailable"),
+        "governed Python worker did not reach the production confinement boundary: {}",
+        output.1
     );
 }
 
+#[cfg(unix)]
 #[test]
-fn governed_node_worker_fails_closed_without_production_runner() {
+fn governed_node_worker_reaches_production_confinement_before_spawn() {
     let snap = "{\"version\":1,\"posture\":\"ffi-js\",\"policies\":[{\"id\":\"ffi-js\",\"role\":\"agent\",\"capabilities\":[\"sema.effect.ffi\"],\"approvalRequired\":[],\"deniedCommands\":[]}]}";
     let src = "bridge js.component jsmod from \"foreign/calc.js\":\n    expose def identity(n: int) -> int !{ffi.call}:\n        ensure result >= 0\n\ndef main() -> int !{ffi.call}:\n    return jsmod.identity(1)\n";
-    assert_denied(
-        run_with_files(
-            "node-fail-closed",
-            src,
-            Some("ffi-js"),
-            Some(snap),
-            &[("foreign/calc.js", "export const identity = n => n;\n")],
-        ),
-        "production-confined",
+    let runner = temporary_executable("node-worker", "#!/bin/sh\nexit 1\n");
+    let output = run_with_files_and_env(
+        "node-fail-closed",
+        src,
+        Some("ffi-js"),
+        Some(snap),
+        &[("foreign/calc.js", "export const identity = n => n;\n")],
+        &[("SEMA_NODE", runner.as_path())],
+    );
+    let _ = std::fs::remove_file(runner);
+    assert!(
+        !output.0
+            && output
+                .1
+                .contains("production OS sandbox launcher unavailable"),
+        "governed Node worker did not reach the production confinement boundary: {}",
+        output.1
     );
 }
 
@@ -725,7 +787,11 @@ fn invalid_python_call_is_rejected_before_requesting_approval() {
     );
 }
 
-fn assert_governed_mcp_surfaces_fail_closed(posture: &str, snapshot: Option<&str>, tag: &str) {
+fn assert_governed_mcp_surfaces_fail_before_side_effects(
+    posture: &str,
+    snapshot: Option<&str>,
+    tag: &str,
+) {
     for (surface, invocation) in [
         ("tools", "mcp.tools(\"{command}\")"),
         ("call", "mcp.call(\"{command}\", \"probe\", {\"value\": 1})"),
@@ -737,8 +803,12 @@ fn assert_governed_mcp_surfaces_fail_closed(posture: &str, snapshot: Option<&str
             std::process::id(),
             nanos()
         ));
+        let runner = temporary_executable(
+            &format!("mcp-{tag}-{surface}"),
+            "#!/bin/sh\n/usr/bin/touch \"$1\"\n",
+        );
         let _ = std::fs::remove_file(&marker);
-        let command = format!("touch {}", marker.display());
+        let command = format!("{} {}", runner.display(), marker.display());
         let invocation = invocation.replace("{command}", &command);
         let source = format!("import mcp\n\ndef main() !{{ffi.call}}:\n    {invocation}\n");
         let out = run(
@@ -749,11 +819,13 @@ fn assert_governed_mcp_surfaces_fail_closed(posture: &str, snapshot: Option<&str
         );
         let marker_created = marker.exists();
         let _ = std::fs::remove_file(&marker);
+        let _ = std::fs::remove_file(runner);
+        let error = out.1.to_lowercase();
         assert!(
             !out.0
                 && out.1.contains("Denied")
-                && out.1.to_lowercase().contains("production-confined"),
-            "governed mcp.{surface} must fail at the typed confinement boundary: {}",
+                && error.contains("production os sandbox launcher unavailable"),
+            "governed mcp.{surface} did not reach the production confinement boundary: {}",
             out.1
         );
         assert!(
@@ -763,15 +835,17 @@ fn assert_governed_mcp_surfaces_fail_closed(posture: &str, snapshot: Option<&str
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn ffi_only_posture_denies_every_mcp_spawn_before_side_effects() {
     let snapshot = "{\"version\":1,\"posture\":\"ffi-mcp\",\"policies\":[{\"id\":\"ffi-mcp\",\"role\":\"agent\",\"capabilities\":[\"sema.effect.ffi\"],\"approvalRequired\":[],\"deniedCommands\":[]}]}";
-    assert_governed_mcp_surfaces_fail_closed("ffi-mcp", Some(snapshot), "ffi");
+    assert_governed_mcp_surfaces_fail_before_side_effects("ffi-mcp", Some(snapshot), "ffi");
 }
 
+#[cfg(unix)]
 #[test]
 fn admin_posture_denies_every_mcp_spawn_before_side_effects() {
-    assert_governed_mcp_surfaces_fail_closed("admin", None, "admin");
+    assert_governed_mcp_surfaces_fail_before_side_effects("admin", None, "admin");
 }
 
 #[test]

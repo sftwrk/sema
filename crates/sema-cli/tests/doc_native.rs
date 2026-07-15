@@ -57,6 +57,15 @@ fn doc_emits_native_registry_pages() {
         "### `embed(text) -> Tensor`",
         "- effects: `model.embed`",
         "### `shape(value) -> list[int]`",
+        "### `dimension(value) -> list[int]`",
+        "### `dimension_check(left, right) -> bool`",
+        "### `simplify_unit(value) -> str`",
+        "### `equivalent_unit(left, right) -> bool`",
+        "### `base_units() -> any`",
+        "### `derived_units() -> any`",
+        "### `unit_prefix(prefix) -> float`",
+        "### `quantity_uncertainty(center, uncertainty) -> any`",
+        "### `physical_constant(name) -> quantity`",
     ] {
         assert!(
             builtins.contains(expected),
@@ -74,6 +83,34 @@ fn doc_emits_native_registry_pages() {
             lean.contains(expected),
             "native-lean.md missing {expected:?}"
         );
+    }
+
+    let smt = fs::read_to_string(out.join("native-smt.md")).unwrap();
+    for expected in [
+        "### `smt.solve(claim, logic) -> SmtResult`",
+        "### `smt.check(claim, logic) -> SmtResult`",
+        "### `smt.prove(claim, logic) -> SmtResult`",
+        "### `smt.verify(claim, proof) -> SmtResult`",
+        "solver-independent exhaustive native replay",
+        "- effects: `proc.run`",
+        "external unsat is explicitly unverified",
+    ] {
+        assert!(smt.contains(expected), "native-smt.md missing {expected:?}");
+    }
+
+    let cas = fs::read_to_string(out.join("native-cas.md")).unwrap();
+    for expected in [
+        "### `cas.simplify(source) -> CasResult`",
+        "### `cas.differentiate(source, variable) -> CasResult`",
+        "### `cas.integrate(source, variable) -> CasResult`",
+        "### `cas.limit(source, variable, point) -> CasResult`",
+        "### `cas.series(source, variable, point, order) -> CasResult`",
+        "### `cas.laplace_transform(source, variable, target) -> CasResult`",
+        "- effects: `proc.run`",
+        "External CAS output is unverified",
+        "SymPy 1.14.0",
+    ] {
+        assert!(cas.contains(expected), "native-cas.md missing {expected:?}");
     }
 
     let latex = fs::read_to_string(out.join("native-latex.md")).unwrap();
@@ -99,6 +136,57 @@ fn doc_emits_native_registry_pages() {
         "### `jacobian(target) -> Matrix`",
         "### `hessian(target) -> Matrix`",
         "### `ode(rhs, t0, y0, t1, rtol, atol, max_steps, params, method) -> tuple[Approx[Vec], int, int]`",
+        "### `dae(residual, t0, y0, ydot0, t1, rtol, atol, max_steps, params, method) -> tuple[Approx[Vec], int, int]`",
+        "### `poisson(source, x0, x1, left, right) -> Approx[Vec]`",
+        "### `heat_equation(initial, diffusivity, dx, dt, steps, left, right) -> Approx[Vec]`",
+        "### `wave_equation(initial, velocity, wave_speed, dx, dt, steps, left, right) -> Approx[Vec]`",
+        "### `distance(left, right) -> float`",
+        "### `geodesic(start, target, radius, segments) -> Matrix`",
+        "### `coordinate_transform(matrix, point, offset) -> Vec`",
+        "### `field.gradient(field, point, step) -> Vec`",
+        "### `divergence(field, point, step) -> float`",
+        "### `curl(field, point, step) -> Vec`",
+        "### `laplacian(field, point, step) -> float`",
+        "### `convex_hull(points) -> Matrix`",
+        "### `affine_hull(points) -> Matrix`",
+        "### `volume(vertices) -> float`",
+        "### `sphere.exp(point, tangent, radius) -> Vec`",
+        "### `betti_numbers(facets) -> list[int]`",
+        "### `euler_characteristic(facets) -> int`",
+        "### `simplicial_topology(facets) -> tuple[list[int], list[int], int]`",
+        "### `finite_difference(values, order) -> list[int]`",
+        "### `recurrence(initial, coefficients, count) -> list[int]`",
+        "### `combinations(values, choose) -> list[list[int]]`",
+        "### `permutations(values, length) -> list[list[int]]`",
+        "### `integer_partitions(value) -> list[list[int]]`",
+        "### `stirling_numbers(n, k, kind) -> int`",
+        "### `mobius_inversion(values) -> list[int]`",
+        "### `shortest_path(adjacency, source, target) -> tuple[float, list[int]]`",
+        "### `connected_components(adjacency) -> list[list[int]]`",
+        "### `max_flow(capacity, source, sink) -> float`",
+        "### `matching(adjacency) -> list[list[int]]`",
+        "### `coloring(adjacency) -> list[int]`",
+        "### `graph_laplacian(adjacency) -> Matrix`",
+        "### `orbit(update, initial, steps) -> Matrix`",
+        "### `csp(domains, relations, max_solutions) -> list[list[int]]`",
+        "### `solve_constraints(domains, relations, max_solutions) -> list[list[int]]`",
+        "### `sat(domains, relations) -> bool`",
+        "### `category_validate(category) -> bool`",
+        "### `category_compose(category, after, before) -> int`",
+        "### `category_hom(category, source, target) -> list[int]`",
+        "### `category_isomorphisms(category) -> list[list[int]]`",
+        "### `functor_validate(source, target, object_map, morphism_map) -> bool`",
+        "### `natural_transformation_validate(source, target, left_objects, left_morphisms, right_objects, right_morphisms, components) -> bool`",
+        "### `stlc_type(term, context) -> any`",
+        "### `stlc_check(term, context, expected) -> bool`",
+        "### `stlc_normalize(term, max_steps) -> any`",
+        "### `stlc_definitional_equal(left, right, max_steps) -> bool`",
+        "### `quadratic_program(quadratic, linear, coefficients, rhs, max_active_sets?) -> OptimizationResult`",
+        "### `qp(quadratic, linear, coefficients, rhs, max_active_sets?) -> OptimizationResult`",
+        "### `nonlinear_program(objective, initial, lower, upper, max_iterations, tolerance, method) -> OptimizationResult`",
+        "### `nlp(objective, initial, lower, upper, max_iterations, tolerance, method) -> OptimizationResult`",
+        "### `mixed_integer_program(objective, coefficients, rhs, integer_indices, max_nodes?) -> OptimizationResult`",
+        "### `mip(objective, coefficients, rhs, integer_indices, max_nodes?) -> OptimizationResult`",
         "### `mod_inverse(value, modulus) -> int`",
         "### `crt(moduli, residues) -> tuple[int, int]`",
         "### `totient(value) -> int`",
@@ -228,6 +316,7 @@ fn doc_emits_native_registry_pages() {
         index.contains("## Native modules")
             && index.contains("(native-math.md)")
             && index.contains("(native-lean.md)")
+            && index.contains("(native-smt.md)")
             && index.contains("(native-latex.md)"),
         "index missing native section: {index}"
     );

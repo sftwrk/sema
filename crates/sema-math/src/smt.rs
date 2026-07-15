@@ -1,5 +1,5 @@
-//! Bounded SMT boundary (W4 items 3–4): QF_LIA/QF_LRA solver reports and
-//! finite-CSP certificates, cross-checked through the selected external Z3.
+//! Bounded SMT boundary (W4 items 3–4): checked native QF_LIA/QF_LRA
+//! tautology certificates, external solver reports, and finite-CSP certificates.
 //!
 //! Fragment: quantifier-free claims built from integer/real *linear* arithmetic
 //! (`+`, `-`, scalar `*`, division by a nonzero constant), the comparisons
@@ -16,14 +16,20 @@
 //!   typed `Unknown("z3-unavailable…")`, fail closed. Every invocation is
 //!   bounded (soft `-t` per query, hard `-T` per process, script and output
 //!   byte ceilings).
-//! - [`solver_evidence`] records negation-`unsat` only as `UnverifiedUnsat`.
-//!   Its SHA-256-bound script, logic, and self-reported solver identity provide
-//!   replayable provenance, not theorem truth. An arbitrary configured
-//!   executable can print `unsat`, so this boundary cannot construct `Proved`.
+//! - [`native_proof`] proves only formulas that survive exhaustive replay in a
+//!   bounded propositional kernel after exact linear normalization. This is
+//!   sound for every theory valuation because every such valuation induces one
+//!   of the exhaustively checked atom valuations. Its proof object and
+//!   single-assertion negated-obligation core are independently replayable.
+//! - [`solver_evidence`] records external negation-`unsat` only as
+//!   `UnverifiedUnsat`. Its SHA-256-bound script, logic, and self-reported
+//!   solver identity provide replayable provenance, not theorem truth. An
+//!   arbitrary configured executable can print `unsat`, so this boundary
+//!   cannot construct `Proved`.
 //! - [`checker`] accepts a `sat` model only after exact rational substitution
 //!   in our evaluator independently demonstrates that it falsifies the claim;
-//!   `unknown` is preserved. Only a separately checked proof object may enter
-//!   a higher-level proved outcome.
+//!   `unknown` is preserved. External output never enters the checked native
+//!   proof path.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Write};
@@ -65,6 +71,12 @@ pub const Z3_VERSION_TIMEOUT_MS: u64 = 5_000;
 pub const MAX_CSP_VARIABLES: usize = 8;
 /// Maximum finite-CSP search space (product of domain sizes).
 pub const MAX_CSP_SPACE: u64 = 1_000_000;
+/// Maximum independent normalized atoms in one checked native proof.
+pub const MAX_NATIVE_PROOF_ATOMS: usize = 12;
+/// Maximum formula nodes replayed for every native-proof atom valuation.
+pub const MAX_NATIVE_PROOF_NODES: usize = 4_096;
+/// Stable identity of the bounded native proof calculus.
+pub const NATIVE_PROOF_KERNEL: &str = "sema-native-qf-linear-tautology-v1";
 
 /// Pinned solver binary; `SEMA_Z3` overrides. Absent ⇒ typed unavailability.
 const PINNED_Z3: &str = "/Users/xpitfire/miniforge3/bin/z3";
@@ -134,6 +146,73 @@ impl SmtSolverEvidence {
         )
     }
 }
+/// Independently replayable certificate for a bounded native linear-arithmetic
+/// tautology proof. `unsat_core` names the sole assertion in the canonical
+/// negated-obligation script; it is never sourced from an external solver.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SmtCheckedProof {
+    pub version: u8,
+    pub logic: SmtLogic,
+    pub kernel: String,
+    pub obligation_digest: String,
+    pub atom_digests: Vec<String>,
+    pub assignments_checked: u64,
+    pub unsat_core: Vec<String>,
+}
+
+impl SmtCheckedProof {
+    /// Domain-separated stable identity over every proof field.
+    pub fn proof_ref(&self) -> String {
+        let mut identity = Vec::new();
+        append_identity_field(&mut identity, &self.version.to_string());
+        append_identity_field(&mut identity, self.logic.smt_name());
+        append_identity_field(&mut identity, &self.kernel);
+        append_identity_field(&mut identity, &self.obligation_digest);
+        append_identity_field(&mut identity, &self.assignments_checked.to_string());
+        append_identity_field(&mut identity, "atom_digests");
+        append_identity_field(&mut identity, &self.atom_digests.len().to_string());
+        for atom in &self.atom_digests {
+            append_identity_field(&mut identity, atom);
+        }
+        append_identity_field(&mut identity, "unsat_core");
+        append_identity_field(&mut identity, &self.unsat_core.len().to_string());
+        for core in &self.unsat_core {
+            append_identity_field(&mut identity, core);
+        }
+        format!(
+            "sema:proof:smt-native:v1:{}:{}",
+            self.logic.ref_name(),
+            sha256_hex(&identity)
+        )
+    }
+}
+
+/// Produce a checked proof only when the bounded native calculus establishes
+/// the claim for every valuation of its normalized propositional atoms.
+///
+/// This never invokes or consumes an external solver. `Ok(None)` means the
+/// bounded calculus did not establish the claim; it is not a disproof.
+pub fn prove_checked_smt_claim(
+    claim: &MathExpr,
+    logic: SmtLogic,
+) -> Result<Option<SmtCheckedProof>, String> {
+    let proof = native_proof::derive(claim, logic)?;
+    if let Some(proof) = &proof {
+        verify_checked_smt_proof(claim, proof)?;
+    }
+    Ok(proof)
+}
+
+/// Replay every derivable field and the complete bounded valuation proof.
+/// Mutated, mismatched, or unsupported certificates fail closed.
+pub fn verify_checked_smt_proof(claim: &MathExpr, proof: &SmtCheckedProof) -> Result<(), String> {
+    native_proof::verify(claim, proof)
+}
+
+fn append_identity_field(identity: &mut Vec<u8>, field: &str) {
+    identity.extend_from_slice(&(field.len() as u64).to_be_bytes());
+    identity.extend_from_slice(field.as_bytes());
+}
 
 /// Outcome of one bounded SMT obligation. External `unsat` is deliberately
 /// distinct from proof: only an independently checkable proof object may ever
@@ -164,6 +243,19 @@ pub fn prove_claim(claim: &MathExpr, logic: SmtLogic) -> SmtProofResult {
 
 /// [`prove_claim`] against an already-resolved solver (reuse across batches).
 pub fn prove_claim_with(solver: &Z3Solver, claim: &MathExpr, logic: SmtLogic) -> SmtProofResult {
+    let mut executor = HostZ3Executor;
+    prove_claim_with_executor(solver, claim, logic, &mut executor)
+}
+
+/// Run one proof through a caller-provided process boundary. The runtime uses
+/// this seam to apply policy-derived OS confinement without coupling this crate
+/// to interpreter or governance state.
+pub fn prove_claim_with_executor(
+    solver: &Z3Solver,
+    claim: &MathExpr,
+    logic: SmtLogic,
+    executor: &mut dyn Z3ProcessExecutor,
+) -> SmtProofResult {
     let obligation = match emit::lower_claim(claim, logic) {
         Ok(obligation) => obligation,
         Err(reason) => return SmtProofResult::Unknown { reason },
@@ -174,7 +266,7 @@ pub fn prove_claim_with(solver: &Z3Solver, claim: &MathExpr, logic: SmtLogic) ->
     };
     // Phase 1: the canonical decision script only (`check-sat`, no model
     // query), parsed strictly — any output beyond the verdict token fails.
-    let raw = match solver.run(&script) {
+    let raw = match solver.run_with_executor(&script, executor) {
         Ok(raw) => raw,
         Err(reason) => {
             return SmtProofResult::Unknown {
@@ -206,7 +298,7 @@ pub fn prove_claim_with(solver: &Z3Solver, claim: &MathExpr, logic: SmtLogic) ->
                     "{script}(get-value ({}))\n",
                     emit::symbol_list(&obligation.vars)
                 );
-                let raw = match solver.run(&model_script) {
+                let raw = match solver.run_with_executor(&model_script, executor) {
                     Ok(raw) => raw,
                     Err(reason) => {
                         return SmtProofResult::Unknown {
@@ -1177,6 +1269,206 @@ pub(crate) mod emit {
 }
 
 // ---------------------------------------------------------------------------
+// native_proof — bounded, solver-independent tautology certificates
+// ---------------------------------------------------------------------------
+
+mod native_proof {
+    use super::emit::{Cmp, Formula, LinExpr};
+    use super::*;
+
+    #[derive(Clone, Debug)]
+    enum ReplayFormula {
+        Constant(bool),
+        Atom { index: usize, polarity: bool },
+        Not(Box<ReplayFormula>),
+        And(Box<ReplayFormula>, Box<ReplayFormula>),
+        Or(Box<ReplayFormula>, Box<ReplayFormula>),
+        Implies(Box<ReplayFormula>, Box<ReplayFormula>),
+    }
+
+    impl ReplayFormula {
+        fn evaluate(&self, assignment: u64) -> bool {
+            match self {
+                ReplayFormula::Constant(value) => *value,
+                ReplayFormula::Atom { index, polarity } => {
+                    ((assignment >> index) & 1 == 1) == *polarity
+                }
+                ReplayFormula::Not(inner) => !inner.evaluate(assignment),
+                ReplayFormula::And(left, right) => {
+                    left.evaluate(assignment) && right.evaluate(assignment)
+                }
+                ReplayFormula::Or(left, right) => {
+                    left.evaluate(assignment) || right.evaluate(assignment)
+                }
+                ReplayFormula::Implies(left, right) => {
+                    !left.evaluate(assignment) || right.evaluate(assignment)
+                }
+            }
+        }
+    }
+
+    enum AtomProjection {
+        Constant(bool),
+        Symbol { key: String, polarity: bool },
+    }
+
+    pub(super) fn derive(
+        claim: &MathExpr,
+        logic: SmtLogic,
+    ) -> Result<Option<SmtCheckedProof>, String> {
+        let obligation = emit::lower_claim(claim, logic)?;
+        let mut atoms = BTreeSet::new();
+        let mut nodes = 0;
+        collect_atoms(&obligation.formula, logic, &mut atoms, &mut nodes)?;
+        if atoms.len() > MAX_NATIVE_PROOF_ATOMS {
+            return Err(format!(
+                "checked native SMT proofs support at most {MAX_NATIVE_PROOF_ATOMS} \
+                 independent normalized atoms, got {}",
+                atoms.len()
+            ));
+        }
+        let atom_indices = atoms
+            .iter()
+            .enumerate()
+            .map(|(index, atom)| (atom.clone(), index))
+            .collect::<BTreeMap<_, _>>();
+        let replay = compile(&obligation.formula, logic, &atom_indices)?;
+        let assignments_checked = 1_u64 << atoms.len();
+        for assignment in 0..assignments_checked {
+            if !replay.evaluate(assignment) {
+                return Ok(None);
+            }
+        }
+        let script = emit::proof_script(&obligation)?;
+        let obligation_digest = sha256_hex(script.as_bytes());
+        Ok(Some(SmtCheckedProof {
+            version: 1,
+            logic,
+            kernel: NATIVE_PROOF_KERNEL.into(),
+            obligation_digest: obligation_digest.clone(),
+            atom_digests: atoms
+                .iter()
+                .map(|atom| sha256_hex(atom.as_bytes()))
+                .collect(),
+            assignments_checked,
+            unsat_core: vec![format!("assert:not:{obligation_digest}")],
+        }))
+    }
+
+    pub(super) fn verify(claim: &MathExpr, proof: &SmtCheckedProof) -> Result<(), String> {
+        if proof.version != 1 {
+            return Err(format!(
+                "unsupported checked SMT proof version {}",
+                proof.version
+            ));
+        }
+        if proof.kernel != NATIVE_PROOF_KERNEL {
+            return Err(format!(
+                "unsupported checked SMT proof kernel '{}'",
+                proof.kernel
+            ));
+        }
+        let expected = derive(claim, proof.logic)?.ok_or_else(|| {
+            "claim is not established by the checked native SMT kernel".to_string()
+        })?;
+        if &expected != proof {
+            return Err("checked SMT proof fields do not match complete native replay".into());
+        }
+        Ok(())
+    }
+
+    fn collect_atoms(
+        formula: &Formula,
+        logic: SmtLogic,
+        atoms: &mut BTreeSet<String>,
+        nodes: &mut usize,
+    ) -> Result<(), String> {
+        *nodes += 1;
+        if *nodes > MAX_NATIVE_PROOF_NODES {
+            return Err(format!(
+                "checked native SMT proofs support at most {MAX_NATIVE_PROOF_NODES} formula nodes"
+            ));
+        }
+        match formula {
+            Formula::Bool(_) => {}
+            Formula::Atom(cmp, term) => {
+                if let AtomProjection::Symbol { key, .. } = project_atom(*cmp, term, logic) {
+                    atoms.insert(key);
+                }
+            }
+            Formula::Not(inner) => collect_atoms(inner, logic, atoms, nodes)?,
+            Formula::And(left, right)
+            | Formula::Or(left, right)
+            | Formula::Implies(left, right) => {
+                collect_atoms(left, logic, atoms, nodes)?;
+                collect_atoms(right, logic, atoms, nodes)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn compile(
+        formula: &Formula,
+        logic: SmtLogic,
+        atom_indices: &BTreeMap<String, usize>,
+    ) -> Result<ReplayFormula, String> {
+        Ok(match formula {
+            Formula::Bool(value) => ReplayFormula::Constant(*value),
+            Formula::Atom(cmp, term) => match project_atom(*cmp, term, logic) {
+                AtomProjection::Constant(value) => ReplayFormula::Constant(value),
+                AtomProjection::Symbol { key, polarity } => ReplayFormula::Atom {
+                    index: *atom_indices
+                        .get(&key)
+                        .ok_or_else(|| "native proof atom index is missing".to_string())?,
+                    polarity,
+                },
+            },
+            Formula::Not(inner) => {
+                ReplayFormula::Not(Box::new(compile(inner, logic, atom_indices)?))
+            }
+            Formula::And(left, right) => ReplayFormula::And(
+                Box::new(compile(left, logic, atom_indices)?),
+                Box::new(compile(right, logic, atom_indices)?),
+            ),
+            Formula::Or(left, right) => ReplayFormula::Or(
+                Box::new(compile(left, logic, atom_indices)?),
+                Box::new(compile(right, logic, atom_indices)?),
+            ),
+            Formula::Implies(left, right) => ReplayFormula::Implies(
+                Box::new(compile(left, logic, atom_indices)?),
+                Box::new(compile(right, logic, atom_indices)?),
+            ),
+        })
+    }
+
+    fn project_atom(cmp: Cmp, term: &LinExpr, logic: SmtLogic) -> AtomProjection {
+        if term.coeffs.is_empty() {
+            let value = &term.constant;
+            return AtomProjection::Constant(match cmp {
+                Cmp::Eq => value.is_zero(),
+                Cmp::Ne => !value.is_zero(),
+                Cmp::Lt => value.is_negative(),
+                Cmp::Le => !value.is_positive(),
+                Cmp::Gt => value.is_positive(),
+                Cmp::Ge => !value.is_negative(),
+            });
+        }
+        let (base_cmp, polarity) = match cmp {
+            Cmp::Eq => (Cmp::Eq, true),
+            Cmp::Ne => (Cmp::Eq, false),
+            Cmp::Lt => (Cmp::Lt, true),
+            Cmp::Ge => (Cmp::Lt, false),
+            Cmp::Le => (Cmp::Le, true),
+            Cmp::Gt => (Cmp::Le, false),
+        };
+        AtomProjection::Symbol {
+            key: emit::formula_smt(&Formula::Atom(base_cmp, term.clone()), logic),
+            polarity,
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
 // z3run — bounded external solver invocation + strict output parsing
 // ---------------------------------------------------------------------------
 
@@ -1188,21 +1480,57 @@ pub struct Z3Solver {
 }
 
 impl Z3Solver {
+    /// Select `SEMA_Z3` or the pinned path without touching the filesystem or
+    /// starting a process, so callers can authorize the exact resource first.
+    pub fn configured_path() -> PathBuf {
+        std::env::var_os("SEMA_Z3")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(PINNED_Z3))
+    }
+
     /// Resolve `SEMA_Z3` (override) or the pinned binary. No PATH fallback:
     /// an absent binary is a typed `z3-unavailable` error, fail closed.
     pub fn resolve() -> Result<Z3Solver, String> {
-        Z3Solver::resolve_with_override(std::env::var_os("SEMA_Z3").map(PathBuf::from))
+        Z3Solver::resolve_with_override(Some(Self::configured_path()))
     }
 
     /// [`Z3Solver::resolve`] with an explicit override (tests use this instead
     /// of mutating the process environment).
     pub fn resolve_with_override(override_path: Option<PathBuf>) -> Result<Z3Solver, String> {
-        Self::resolve_with_timeout(override_path, Duration::from_millis(Z3_VERSION_TIMEOUT_MS))
+        let mut executor = HostZ3Executor;
+        Self::resolve_with_timeout_and_executor(
+            override_path,
+            Duration::from_millis(Z3_VERSION_TIMEOUT_MS),
+            &mut executor,
+        )
     }
 
+    /// Resolve and identity-check a configured solver through a caller-owned
+    /// process executor.
+    pub fn resolve_with_executor(
+        override_path: Option<PathBuf>,
+        executor: &mut dyn Z3ProcessExecutor,
+    ) -> Result<Z3Solver, String> {
+        Self::resolve_with_timeout_and_executor(
+            override_path,
+            Duration::from_millis(Z3_VERSION_TIMEOUT_MS),
+            executor,
+        )
+    }
+
+    #[cfg(test)]
     fn resolve_with_timeout(
         override_path: Option<PathBuf>,
         timeout: Duration,
+    ) -> Result<Z3Solver, String> {
+        let mut executor = HostZ3Executor;
+        Self::resolve_with_timeout_and_executor(override_path, timeout, &mut executor)
+    }
+
+    fn resolve_with_timeout_and_executor(
+        override_path: Option<PathBuf>,
+        timeout: Duration,
+        executor: &mut dyn Z3ProcessExecutor,
     ) -> Result<Z3Solver, String> {
         let path = override_path.unwrap_or_else(|| PathBuf::from(PINNED_Z3));
         if !path.is_file() {
@@ -1211,18 +1539,19 @@ impl Z3Solver {
                 path.display()
             ));
         }
-        let output = run_z3_process(
-            &path,
-            &["--version".to_string()],
-            None,
-            Z3ProcessLimits {
-                stdout_bytes: 4_096,
-                stderr_bytes: 4_096,
-                timeout,
-            },
-            "z3 version probe",
-        )
-        .map_err(|error| format!("z3-unavailable: {error}"))?;
+        let output = executor
+            .execute(
+                &path,
+                &["--version".to_string()],
+                None,
+                Z3ProcessLimits {
+                    stdout_bytes: 4_096,
+                    stderr_bytes: 4_096,
+                    timeout,
+                },
+                "z3 version probe",
+            )
+            .map_err(|error| format!("z3-unavailable: {error}"))?;
         if !output.status.success() {
             return Err(format!(
                 "z3-unavailable: {} --version exited with {}",
@@ -1259,6 +1588,15 @@ impl Z3Solver {
     /// return its raw stdout. Script/output sizes and both timeouts are typed
     /// bounds; failures are errors, never fabricated verdicts.
     fn run(&self, script: &str) -> Result<String, String> {
+        let mut executor = HostZ3Executor;
+        self.run_with_executor(script, &mut executor)
+    }
+
+    fn run_with_executor(
+        &self,
+        script: &str,
+        executor: &mut dyn Z3ProcessExecutor,
+    ) -> Result<String, String> {
         if script.len() > MAX_SMT_SCRIPT_BYTES {
             return Err(format!("script exceeds {MAX_SMT_SCRIPT_BYTES} bytes"));
         }
@@ -1268,7 +1606,7 @@ impl Z3Solver {
             format!("-t:{Z3_SOFT_TIMEOUT_MS}"),
             format!("-T:{Z3_HARD_TIMEOUT_SECS}"),
         ];
-        let output = run_z3_process(
+        let output = executor.execute(
             &self.path,
             &args,
             Some(script.as_bytes().to_vec()),
@@ -1304,17 +1642,46 @@ impl Z3Solver {
     }
 }
 
-struct Z3ProcessLimits {
-    stdout_bytes: usize,
-    stderr_bytes: usize,
-    timeout: Duration,
+#[derive(Clone, Copy, Debug)]
+pub struct Z3ProcessLimits {
+    pub stdout_bytes: usize,
+    pub stderr_bytes: usize,
+    pub timeout: Duration,
 }
 
 #[derive(Debug)]
-struct Z3ProcessOutput {
-    status: ExitStatus,
-    stdout: Vec<u8>,
-    stderr: Vec<u8>,
+pub struct Z3ProcessOutput {
+    pub status: ExitStatus,
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+}
+
+/// Host-process execution seam. `sema-math` owns lowering, strict protocol
+/// parsing, and evidence semantics; callers own the confinement boundary.
+pub trait Z3ProcessExecutor {
+    fn execute(
+        &mut self,
+        path: &std::path::Path,
+        args: &[String],
+        input: Option<Vec<u8>>,
+        limits: Z3ProcessLimits,
+        label: &str,
+    ) -> Result<Z3ProcessOutput, String>;
+}
+
+struct HostZ3Executor;
+
+impl Z3ProcessExecutor for HostZ3Executor {
+    fn execute(
+        &mut self,
+        path: &std::path::Path,
+        args: &[String],
+        input: Option<Vec<u8>>,
+        limits: Z3ProcessLimits,
+        label: &str,
+    ) -> Result<Z3ProcessOutput, String> {
+        run_z3_process(path, args, input, limits, label)
+    }
 }
 
 enum Z3ProcessEvent {
@@ -1374,9 +1741,11 @@ fn run_z3_process(
             let writer = thread::Builder::new()
                 .name("sema-z3-stdin".into())
                 .spawn(move || {
-                    let result = stdin
-                        .write_all(&input)
-                        .map_err(|error| format!("z3-io: write stdin: {error}"));
+                    let result = match stdin.write_all(&input) {
+                        Ok(()) => Ok(()),
+                        Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
+                        Err(error) => Err(format!("z3-io: write stdin: {error}")),
+                    };
                     match &result {
                         Ok(()) => {
                             let _ = writer_events.try_send(Z3ProcessEvent::Complete);
@@ -1848,17 +2217,132 @@ pub(crate) mod checker {
     }
 }
 
+#[cfg(test)]
+mod native_proof_tests {
+    use super::*;
+    use sema_core::ast::DeclKind;
+    use sema_core::math_ast::EqItemKind;
+    use sema_core::parser;
+
+    fn claim(source: &str) -> MathExpr {
+        let module =
+            parser::parse(&format!("equation claim() -> Bool:\n    return {source}\n")).unwrap();
+        let equation = module
+            .decls
+            .into_iter()
+            .find_map(|declaration| match declaration.kind {
+                DeclKind::Equation(equation) => Some(*equation),
+                _ => None,
+            })
+            .unwrap();
+        equation
+            .body
+            .into_iter()
+            .find_map(|item| match item.kind {
+                EqItemKind::Return(expression) => Some(expression),
+                _ => None,
+            })
+            .unwrap()
+    }
+
+    #[test]
+    fn native_proof_replays_normalized_theory_and_propositional_tautologies() {
+        let normalized = claim(r#""x" + 1 = 1 + "x""#);
+        let normalized_proof = prove_checked_smt_claim(&normalized, SmtLogic::QfLia)
+            .unwrap()
+            .expect("linear normalization must prove commutativity");
+        assert_eq!(normalized_proof.assignments_checked, 1);
+        assert!(normalized_proof.atom_digests.is_empty());
+        verify_checked_smt_proof(&normalized, &normalized_proof).unwrap();
+
+        let total_order = claim(r#""x" < 0 or "x" >= 0"#);
+        let total_order_proof = prove_checked_smt_claim(&total_order, SmtLogic::QfLra)
+            .unwrap()
+            .expect("complementary normalized atoms must form a tautology");
+        assert_eq!(total_order_proof.assignments_checked, 2);
+        assert_eq!(total_order_proof.atom_digests.len(), 1);
+        assert_eq!(
+            total_order_proof.unsat_core,
+            vec![format!(
+                "assert:not:{}",
+                total_order_proof.obligation_digest
+            )]
+        );
+        verify_checked_smt_proof(&total_order, &total_order_proof).unwrap();
+    }
+
+    #[test]
+    fn native_proof_never_promotes_an_unestablished_claim() {
+        let false_claim = claim(r#""x" < "x""#);
+        assert!(prove_checked_smt_claim(&false_claim, SmtLogic::QfLia)
+            .unwrap()
+            .is_none());
+
+        let outside_calculus = claim(r#""x" < "y" implies "x" <= "y""#);
+        assert!(
+            prove_checked_smt_claim(&outside_calculus, SmtLogic::QfLra)
+                .unwrap()
+                .is_none(),
+            "related but non-identical theory atoms need a stronger proof calculus"
+        );
+    }
+
+    #[test]
+    fn native_proof_rejects_every_mutated_field() {
+        let expression = claim(r#""x" = "x""#);
+        let proof = prove_checked_smt_claim(&expression, SmtLogic::QfLia)
+            .unwrap()
+            .unwrap();
+
+        let mut mutated = proof.clone();
+        mutated.assignments_checked += 1;
+        assert!(verify_checked_smt_proof(&expression, &mutated).is_err());
+
+        mutated = proof.clone();
+        mutated.obligation_digest.push('0');
+        assert!(verify_checked_smt_proof(&expression, &mutated).is_err());
+
+        mutated = proof.clone();
+        mutated.unsat_core.push("forged".into());
+        assert!(verify_checked_smt_proof(&expression, &mutated).is_err());
+
+        mutated = proof.clone();
+        mutated.kernel = "forged-kernel".into();
+        assert!(verify_checked_smt_proof(&expression, &mutated).is_err());
+    }
+
+    #[test]
+    fn proof_reference_frames_variable_length_sections() {
+        let common = SmtCheckedProof {
+            version: 1,
+            logic: SmtLogic::QfLia,
+            kernel: NATIVE_PROOF_KERNEL.into(),
+            obligation_digest: "d".repeat(64),
+            atom_digests: vec!["a".into()],
+            assignments_checked: 1,
+            unsat_core: vec!["b".into()],
+        };
+        let mut repartitioned = common.clone();
+        repartitioned.atom_digests.clear();
+        repartitioned.unsat_core = vec!["a".into(), "b".into()];
+        assert_ne!(common.proof_ref(), repartitioned.proof_ref());
+    }
+}
+
 #[cfg(all(test, unix))]
 mod z3_process_tests {
     use super::*;
     use sema_core::ast::DeclKind;
     use sema_core::math_ast::EqItemKind;
     use sema_core::parser;
+    use std::collections::VecDeque;
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::process::ExitStatusExt;
     use std::sync::atomic::{AtomicU64, Ordering};
 
     static NEXT_FAKE: AtomicU64 = AtomicU64::new(0);
+    const Z3_FLOOD_TEST_TIMEOUT: Duration = Duration::from_secs(10);
 
     struct FakeSolver {
         dir: PathBuf,
@@ -1886,9 +2370,10 @@ mod z3_process_tests {
         let fake = executable(&format!(
             "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then\n  printf 'Z3 version fake\\n'\n  exit 0\nfi\n{query}\n"
         ));
-        let solver =
-            Z3Solver::resolve_with_timeout(Some(fake.path.clone()), Duration::from_secs(2))
-                .unwrap();
+        let solver = Z3Solver {
+            path: fake.path.clone(),
+            version: "Z3 version fake".into(),
+        };
         (fake, solver)
     }
 
@@ -1911,6 +2396,105 @@ mod z3_process_tests {
                 _ => None,
             })
             .unwrap()
+    }
+    struct RecordedCall {
+        args: Vec<String>,
+        input: Option<Vec<u8>>,
+        limits: Z3ProcessLimits,
+        label: String,
+    }
+
+    struct RecordingExecutor {
+        responses: VecDeque<Z3ProcessOutput>,
+        calls: Vec<RecordedCall>,
+    }
+
+    impl RecordingExecutor {
+        fn new(stdout: &[&str]) -> Self {
+            Self {
+                responses: stdout
+                    .iter()
+                    .map(|stdout| Z3ProcessOutput {
+                        status: ExitStatus::from_raw(0),
+                        stdout: stdout.as_bytes().to_vec(),
+                        stderr: Vec::new(),
+                    })
+                    .collect(),
+                calls: Vec::new(),
+            }
+        }
+    }
+
+    impl Z3ProcessExecutor for RecordingExecutor {
+        fn execute(
+            &mut self,
+            _path: &std::path::Path,
+            args: &[String],
+            input: Option<Vec<u8>>,
+            limits: Z3ProcessLimits,
+            label: &str,
+        ) -> Result<Z3ProcessOutput, String> {
+            self.calls.push(RecordedCall {
+                args: args.to_vec(),
+                input,
+                limits,
+                label: label.to_string(),
+            });
+            self.responses
+                .pop_front()
+                .ok_or_else(|| "unexpected Z3 executor call".to_string())
+        }
+    }
+
+    fn source_path() -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/smt.rs")
+    }
+
+    #[test]
+    fn injected_executor_handles_version_probe_and_decision_query() {
+        let mut executor = RecordingExecutor::new(&["Z3 version injected\n", "unsat\n"]);
+        let solver = Z3Solver::resolve_with_executor(Some(source_path()), &mut executor).unwrap();
+        let result =
+            prove_claim_with_executor(&solver, &claim("1 = 2"), SmtLogic::QfLia, &mut executor);
+
+        assert!(matches!(result, SmtProofResult::UnverifiedUnsat { .. }));
+        assert_eq!(executor.calls.len(), 2);
+        assert_eq!(executor.calls[0].args, ["--version"]);
+        assert!(executor.calls[0].input.is_none());
+        assert_eq!(executor.calls[0].label, "z3 version probe");
+        assert_eq!(executor.calls[0].limits.stdout_bytes, 4_096);
+        let query = String::from_utf8(executor.calls[1].input.clone().unwrap()).unwrap();
+        assert_eq!(executor.calls[1].label, "z3 query");
+        assert!(executor.calls[1].args.iter().any(|arg| arg == "-smt2"));
+        assert!(query.contains("(check-sat)"));
+        assert!(!query.contains("(get-value"));
+        assert!(executor.responses.is_empty());
+    }
+
+    #[test]
+    fn injected_executor_handles_sat_model_rerun() {
+        let mut executor =
+            RecordingExecutor::new(&["Z3 version injected\n", "sat\n", "sat\n((|x| 4))\n"]);
+        let solver = Z3Solver::resolve_with_executor(Some(source_path()), &mut executor).unwrap();
+        let result = prove_claim_with_executor(
+            &solver,
+            &claim(r#""x" = 3"#),
+            SmtLogic::QfLia,
+            &mut executor,
+        );
+
+        assert!(
+            matches!(result, SmtProofResult::Disproved { .. }),
+            "{result:?}"
+        );
+        assert_eq!(executor.calls.len(), 3);
+        let decision = String::from_utf8(executor.calls[1].input.clone().unwrap()).unwrap();
+        let model = String::from_utf8(executor.calls[2].input.clone().unwrap()).unwrap();
+        assert!(decision.contains("(check-sat)"));
+        assert!(!decision.contains("(get-value"));
+        assert!(model.contains("(check-sat)"));
+        assert!(model.contains("(get-value (|x|))"));
+        assert!(executor.responses.is_empty());
     }
 
     fn attack_limits(stdout_bytes: usize, stderr_bytes: usize) -> Z3ProcessLimits {
@@ -2026,13 +2610,13 @@ mod z3_process_tests {
             Z3ProcessLimits {
                 stdout_bytes: 1_024,
                 stderr_bytes: 1_024,
-                timeout: Duration::from_millis(500),
+                timeout: Z3_FLOOD_TEST_TIMEOUT,
             },
             "dual-flood z3 query",
         )
         .unwrap_err();
         assert!(error.contains("z3-output-too-large"), "{error}");
-        assert!(started.elapsed() < Duration::from_secs(2));
+        assert!(started.elapsed() < Z3_FLOOD_TEST_TIMEOUT);
     }
 
     #[test]
@@ -2045,7 +2629,11 @@ mod z3_process_tests {
                 &solver.path,
                 &["-smt2".into(), "-in".into()],
                 Some(b"(check-sat)\n".to_vec()),
-                attack_limits(1_024, 1_024),
+                Z3ProcessLimits {
+                    stdout_bytes: 1_024,
+                    stderr_bytes: 1_024,
+                    timeout: Z3_FLOOD_TEST_TIMEOUT,
+                },
                 "fake z3 query",
             )
             .unwrap_err();

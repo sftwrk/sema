@@ -1,0 +1,290 @@
+"""Transport-neutral JSON API for the live adaptive-dynamics showcase."""
+
+from pilot.domain import ControlAction, LorenzParameters, LorenzState, Observation, family_name
+from pilot.live import CandidateSnapshot, DetectionSnapshot, LiveAnalysis, LiveConfig, LiveEvent, LiveState, advance_state, analyze, complete, initial_state
+from pilot.estimation import parameters_from_model
+from std.adaptive_dynamics import CandidateValidation, RegimeStatus, ValidationStatus
+
+
+STATE_SCHEMA = "sema.adaptive-showcase/state-v1"
+FRAME_SCHEMA = "sema.adaptive-showcase/frame-v1"
+ENVELOPE_SCHEMA = "sema.adaptive-showcase/v1"
+
+
+def config_from(raw: any) -> LiveConfig !{}:
+    return LiveConfig(
+        steps=raw["steps"],
+        shift_step=raw["shift_step"],
+        calibration_count=raw["calibration_count"],
+        dt=raw["dt"],
+        forcing=raw["forcing"],
+        error_limit=raw["error_limit"],
+        playback_hz=raw["playback_hz"],
+    )
+
+
+def config_payload(config: LiveConfig) -> dict[str, any] !{}:
+    return {
+        "steps": config.steps,
+        "shift_step": config.shift_step,
+        "calibration_count": config.calibration_count,
+        "dt": config.dt,
+        "forcing": config.forcing,
+        "error_limit": config.error_limit,
+        "playback_hz": config.playback_hz,
+    }
+
+
+def state_point_payload(state: LorenzState) -> dict[str, any] !{}:
+    return {"x": state.x, "y": state.y, "z": state.z, "t": state.t, "step": state.step}
+
+
+def observation_payload(observation: Observation) -> dict[str, any] !{}:
+    return {"x": observation.x, "y": observation.y, "z": observation.z, "t": observation.t, "step": observation.step}
+
+
+def observation_from(raw: any) -> Observation !{}:
+    return Observation(x=raw["x"], y=raw["y"], z=raw["z"], t=raw["t"], step=raw["step"])
+
+
+def state_payload(state: LiveState) -> dict[str, any] !{}:
+    mut observations = []
+    for item in state.observations:
+        observations.append(observation_payload(item))
+    return {
+        "schema": STATE_SCHEMA,
+        "config": config_payload(state.config),
+        "truth": state_point_payload(state.truth),
+        "observations": observations,
+        "numerical_error": state.numerical_error,
+    }
+
+
+def state_from(encoded: str) -> LiveState !{}:
+    raw = json.loads(encoded)
+    ensure raw["schema"] == STATE_SCHEMA
+    truth_raw = raw["truth"]
+    truth = LorenzState(x=truth_raw["x"], y=truth_raw["y"], z=truth_raw["z"], t=truth_raw["t"], step=truth_raw["step"])
+    mut observations = []
+    for item in raw["observations"]:
+        observations.append(observation_from(item))
+    return LiveState(config=config_from(raw["config"]), truth=truth, observations=observations, numerical_error=raw["numerical_error"])
+
+
+def regime_name(status: RegimeStatus) -> str !{}:
+    if status == RegimeStatus.stable:
+        return "stable"
+    if status == RegimeStatus.suspected:
+        return "suspected"
+    if status == RegimeStatus.shifted:
+        return "shifted"
+    return "unknown"
+
+
+def validation_name(status: ValidationStatus) -> str !{}:
+    if status == ValidationStatus.passed:
+        return "passed"
+    if status == ValidationStatus.failed:
+        return "failed"
+    return "inconclusive"
+
+
+def action_name(action: ControlAction) -> str !{}:
+    if action == ControlAction.execute:
+        return "execute"
+    if action == ControlAction.observe:
+        return "observe"
+    if action == ControlAction.adapt:
+        return "adapt"
+    if action == ControlAction.safe_stop:
+        return "safe_stop"
+    return "abstain"
+
+
+def parameter_payload(parameters: LorenzParameters) -> dict[str, any] !{}:
+    return {
+        "sigma": parameters.sigma,
+        "rho": parameters.rho,
+        "beta": parameters.beta,
+        "forcing": parameters.forcing,
+        "family": family_name(parameters.family),
+    }
+
+
+def validation_payload(validation: CandidateValidation) -> dict[str, any] !{}:
+    return {
+        "id": validation.model.id,
+        "family": validation.model.family,
+        "status": validation_name(validation.status),
+        "training_error": validation.training_error,
+        "validation_error": validation.validation_error,
+        "relative_improvement": validation.relative_improvement,
+        "invariant_violations": validation.invariant_violations,
+        "parameters": parameter_payload(parameters_from_model(validation.model)),
+    }
+
+
+def optional_validation_payload(value: Option[CandidateValidation]) -> any !{}:
+    match value:
+        case Some(validation):
+            return validation_payload(validation)
+        case None:
+            return None
+
+
+def candidates_payload(candidates: CandidateSnapshot) -> dict[str, any] !{}:
+    return {
+        "adaptation_step": candidates.adaptation_step,
+        "ready": candidates.parameter != None and candidates.structural != None,
+        "structural_active": candidates.structural_active,
+        "parameter": optional_validation_payload(candidates.parameter),
+        "structural": optional_validation_payload(candidates.structural),
+    }
+
+
+def detector_payload(detection: DetectionSnapshot) -> dict[str, any] !{}:
+    return {
+        "status": regime_name(detection.status),
+        "detected_step": detection.detected_step,
+        "standardized_score": detection.score,
+        "baseline_mean": detection.baseline_mean,
+        "baseline_scale": detection.baseline_scale,
+    }
+
+
+def uncertainty_payload(analysis: LiveAnalysis) -> dict[str, any] !{}:
+    uncertainty = analysis.horizon.uncertainty
+    return {
+        "aleatoric": uncertainty.aleatoric,
+        "epistemic": uncertainty.epistemic,
+        "parameter": uncertainty.parameter,
+        "structural": uncertainty.structural,
+        "distributional": uncertainty.distributional,
+        "numerical": uncertainty.numerical,
+        "evidence": uncertainty.evidence,
+        "agent": uncertainty.agent,
+        "dominant": uncertainty.dominant(),
+        "total": uncertainty.total(),
+    }
+
+
+def assumption_payload(analysis: LiveAnalysis) -> list[dict[str, any]] !{}:
+    mut assumptions = []
+    for item in analysis.horizon.assumptions:
+        assumptions.append({"id": item.id, "statement": item.statement, "active": item.active})
+    return assumptions
+
+
+def horizon_payload(analysis: LiveAnalysis) -> dict[str, any] !{}:
+    supported = analysis.decision.action == ControlAction.execute
+    return {
+        "steps": analysis.horizon.steps if supported else 0,
+        "computed_steps": analysis.horizon.steps,
+        "duration": analysis.horizon.duration if supported else 0.0,
+        "coverage": analysis.horizon.coverage if supported else 0.0,
+        "error_threshold": analysis.horizon.error_threshold,
+        "evidence_residual": analysis.horizon_residual,
+        "method": analysis.horizon.method,
+        "valid": analysis.horizon.valid and supported,
+        "restored": analysis.recovery_step > 0,
+        "recovery_step": analysis.recovery_step,
+        "uncertainty": uncertainty_payload(analysis),
+        "assumptions": assumption_payload(analysis),
+    }
+
+
+def path_payload(path: list[LorenzState]) -> list[dict[str, any]] !{}:
+    mut points = []
+    for item in path:
+        points.append(state_point_payload(item))
+    return points
+
+
+def events_payload(events: list[LiveEvent]) -> list[dict[str, any]] !{}:
+    mut payload = []
+    for item in events:
+        payload.append({
+            "sequence": item.sequence,
+            "kind": item.kind,
+            "visibility": item.visibility,
+            "severity": item.severity,
+            "reason": item.reason,
+        })
+    return payload
+
+
+def residual_model_id(state: LiveState, analysis: LiveAnalysis) -> str !{}:
+    candidates = analysis.candidates
+    if candidates.structural_active and state.truth.step > candidates.adaptation_step:
+        return candidates.active_model_id
+    return "nominal-v1"
+
+
+def frame_payload(state: LiveState, analysis: LiveAnalysis) -> dict[str, any] !{}:
+    observation = state.observations[len(state.observations) - 1]
+    return {
+        "schema": FRAME_SCHEMA,
+        "step": state.truth.step,
+        "time": state.truth.t,
+        "done": complete(state),
+        "phase": analysis.phase,
+        "truth": state_point_payload(state.truth),
+        "observation": observation_payload(observation),
+        "active_model": {
+            "id": analysis.candidates.active_model_id,
+            "family": family_name(analysis.candidates.active_parameters.family),
+            "parameters": parameter_payload(analysis.candidates.active_parameters),
+        },
+        "residuals": {
+            "static_model": analysis.residuals.static_model,
+            "parameter_only": analysis.residuals.parameter_only,
+            "adaptive_runtime": analysis.residuals.adaptive_runtime,
+            "horizon_evidence": analysis.horizon_residual,
+        },
+        "detector": detector_payload(analysis.detection),
+        "horizon": horizon_payload(analysis),
+        "decision": {
+            "action": action_name(analysis.decision.action),
+            "reason": analysis.decision.reason,
+            "supported": analysis.decision.action == ControlAction.execute,
+        },
+        "candidates": candidates_payload(analysis.candidates),
+        "forecast_path": path_payload(analysis.forecast_path),
+        "events": events_payload(analysis.events),
+        "oracle": {
+            "shift_step": state.config.shift_step,
+            "hidden_forcing": state.config.forcing,
+            "truth_label": "ground truth only; unavailable to the runtime policy",
+        },
+        "model_context": {
+            "residual_model_id": residual_model_id(state, analysis),
+            "forecast_model_id": analysis.candidates.active_model_id,
+            "activation_boundary": analysis.candidates.structural_active and state.truth.step == analysis.candidates.adaptation_step,
+        },
+        "semantics": {
+            "equation_family": "Lorenz-63 with an undisclosed additive forcing after the regime shift",
+            "guarantee": "conditional one-step error bound over the reported reliable horizon",
+            "causal_prefix_samples": len(state.observations),
+        },
+    }
+
+
+def envelope(state: LiveState) -> str !{}:
+    analysis = analyze(state)
+    return json.dumps({
+        "schema": ENVELOPE_SCHEMA,
+        "state": state_payload(state),
+        "frame": frame_payload(state, analysis),
+        "done": complete(state),
+    })
+
+
+def initialize(config_json: str) -> str !{}:
+    return envelope(initial_state(config_from(json.loads(config_json))))
+
+
+def advance(state_json: str) -> str !{}:
+    state = state_from(state_json)
+    if complete(state):
+        return envelope(state)
+    return envelope(advance_state(state))

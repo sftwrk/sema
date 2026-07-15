@@ -22,6 +22,7 @@ repository = "https://github.com/Xpitfire/sema"
 [workspace.dependencies]
 sema-core = { path = "crates/sema-core" }
 sema-runtime = { path = "crates/sema-runtime" }
+unicode-ident = "1.0.24"
 
 # Optimized artifacts built by cargo-dist.
 [profile.dist]

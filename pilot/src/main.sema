@@ -48,7 +48,8 @@ def run_pilot() -> Result[PilotReport, str] !{}:
             ))
 
 
-def main() -> Result[PilotReport, str] !{observe.record}:
+circuit execute_pilot() -> Result[PilotReport, str] !{observe.record}:
+    budget agents=1, spawn_depth=0, model_calls=1, tokens=1
     outcome = run_pilot()
     match outcome:
         case Err(reason):
@@ -80,3 +81,7 @@ def main() -> Result[PilotReport, str] !{observe.record}:
                 final_z=report.final_z,
             )
             return Ok(report)
+
+
+def main() -> Result[PilotReport, str] !{observe.record}:
+    return execute_pilot()

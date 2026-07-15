@@ -1086,13 +1086,21 @@ fn effect_row_typos(file: &str, src: &str, module: &Module, diags: &mut Vec<Diag
 fn duplicate_defs(file: &str, src: &str, module: &Module, diags: &mut Vec<Diagnostic>) {
     let mut seen: BTreeMap<String, Span> = BTreeMap::new();
     for decl in &module.decls {
-        if matches!(&decl.kind, DeclKind::Struct(value) if value.name == "LeanCheckResult") {
-            diags.push(Diagnostic::new(
-                file,
-                src,
-                decl.span,
-                "`LeanCheckResult` is reserved for authenticated Lean evidence".into(),
-            ));
+        if let DeclKind::Struct(value) = &decl.kind {
+            let evidence = match value.name.as_str() {
+                "LeanCheckResult" => Some("authenticated Lean evidence"),
+                "SmtResult" | "SmtProofObject" => Some("checked SMT evidence"),
+                "CasResult" => Some("immutable external CAS evidence"),
+                _ => None,
+            };
+            if let Some(kind) = evidence {
+                diags.push(Diagnostic::new(
+                    file,
+                    src,
+                    decl.span,
+                    format!("`{}` is reserved for {kind}", value.name),
+                ));
+            }
         }
         if let Some((name, span)) = decl_name_span(decl) {
             if seen.contains_key(&name) {
@@ -1863,12 +1871,15 @@ fn has_budget(def: &FnDef, key: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT_DIAGNOSTIC_FILE_ID: AtomicU64 = AtomicU64::new(0);
 
     fn diagnostics(source: &str) -> Vec<Diagnostic> {
+        let id = NEXT_DIAGNOSTIC_FILE_ID.fetch_add(1, Ordering::Relaxed);
         let path = std::env::temp_dir().join(format!(
-            "sema-decorator-check-{}-{}.sema",
-            std::process::id(),
-            source.len()
+            "sema-decorator-check-{}-{id}.sema",
+            std::process::id()
         ));
         std::fs::write(&path, source).unwrap();
         let diagnostics = check_file(&path);
@@ -1913,6 +1924,24 @@ mod tests {
         assert!(diagnostics(source).iter().any(|diagnostic| diagnostic
             .message
             .contains("reserved for authenticated Lean evidence")));
+    }
+
+    #[test]
+    fn checked_smt_evidence_names_are_reserved_statically() {
+        for name in ["SmtResult", "SmtProofObject"] {
+            let source = format!("struct {name}:\n    accepted: bool\n");
+            assert!(diagnostics(&source).iter().any(|diagnostic| diagnostic
+                .message
+                .contains("reserved for checked SMT evidence")));
+        }
+    }
+
+    #[test]
+    fn external_cas_evidence_name_is_reserved_statically() {
+        let source = "struct CasResult:\n    verified: bool\n";
+        assert!(diagnostics(source).iter().any(|diagnostic| diagnostic
+            .message
+            .contains("reserved for immutable external CAS evidence")));
     }
 
     #[test]

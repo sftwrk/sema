@@ -90,27 +90,27 @@ def similarity(a: str, b: str) -> f64 !{model.embed}:
 
 # ---- vision (reuses a small HF caption/vision model) ---------------------
 
-def caption(image_path: str) -> str !{proc.run, fs.read}:
+def caption(image_path: str) -> str !{proc.run, fs.read, ffi.call}:
     sem "Describe an image in natural language"
     return python.call("sema_lang_sdk.vision", "caption", [image_path])
 
-def vqa(image_path: str, question: str) -> str !{proc.run, fs.read}:
+def vqa(image_path: str, question: str) -> str !{proc.run, fs.read, ffi.call}:
     sem "Answer a question about an image"
     return python.call("sema_lang_sdk.vision", "vqa", [image_path, question])
 
 # ---- OCR -----------------------------------------------------------------
 
-def ocr(image_path: str) -> str !{proc.run, fs.read}:
+def ocr(image_path: str) -> str !{proc.run, fs.read, ffi.call}:
     sem "Extract text from an image (OCR)"
     return python.call("sema_lang_sdk.ocr", "read", [image_path])
 
 # ---- speech --------------------------------------------------------------
 
-def transcribe(audio_path: str) -> str !{proc.run, fs.read}:
+def transcribe(audio_path: str) -> str !{proc.run, fs.read, ffi.call}:
     sem "Transcribe speech from an audio file to text (STT)"
     return python.call("sema_lang_sdk.stt", "transcribe", [audio_path])
 
-def speak(text: str, out_path: str) -> str !{proc.run, fs.write}:
+def speak(text: str, out_path: str) -> str !{proc.run, fs.write, ffi.call}:
     sem "Synthesize speech audio from text (TTS); returns the output path"
     return python.call("sema_lang_sdk.tts", "speak", [text, out_path])
 ```
@@ -188,7 +188,7 @@ def similarity(a: str, b: str) -> f64 !{model.embed}
 # `def caption`
 
 ```sema
-def caption(image_path: str) -> str !{proc.run, fs.read}
+def caption(image_path: str) -> str !{proc.run, fs.read, ffi.call}
 ```
 
 **Parameters**
@@ -199,12 +199,12 @@ def caption(image_path: str) -> str !{proc.run, fs.read}
 
 **Returns** `str`
 
-**Effects** `!{proc.run, fs.read}`
+**Effects** `!{proc.run, fs.read, ffi.call}`
 
 # `def vqa`
 
 ```sema
-def vqa(image_path: str, question: str) -> str !{proc.run, fs.read}
+def vqa(image_path: str, question: str) -> str !{proc.run, fs.read, ffi.call}
 ```
 
 **Parameters**
@@ -216,12 +216,12 @@ def vqa(image_path: str, question: str) -> str !{proc.run, fs.read}
 
 **Returns** `str`
 
-**Effects** `!{proc.run, fs.read}`
+**Effects** `!{proc.run, fs.read, ffi.call}`
 
 # `def ocr`
 
 ```sema
-def ocr(image_path: str) -> str !{proc.run, fs.read}
+def ocr(image_path: str) -> str !{proc.run, fs.read, ffi.call}
 ```
 
 **Parameters**
@@ -232,12 +232,12 @@ def ocr(image_path: str) -> str !{proc.run, fs.read}
 
 **Returns** `str`
 
-**Effects** `!{proc.run, fs.read}`
+**Effects** `!{proc.run, fs.read, ffi.call}`
 
 # `def transcribe`
 
 ```sema
-def transcribe(audio_path: str) -> str !{proc.run, fs.read}
+def transcribe(audio_path: str) -> str !{proc.run, fs.read, ffi.call}
 ```
 
 **Parameters**
@@ -248,12 +248,12 @@ def transcribe(audio_path: str) -> str !{proc.run, fs.read}
 
 **Returns** `str`
 
-**Effects** `!{proc.run, fs.read}`
+**Effects** `!{proc.run, fs.read, ffi.call}`
 
 # `def speak`
 
 ```sema
-def speak(text: str, out_path: str) -> str !{proc.run, fs.write}
+def speak(text: str, out_path: str) -> str !{proc.run, fs.write, ffi.call}
 ```
 
 **Parameters**
@@ -265,7 +265,7 @@ def speak(text: str, out_path: str) -> str !{proc.run, fs.write}
 
 **Returns** `str`
 
-**Effects** `!{proc.run, fs.write}`
+**Effects** `!{proc.run, fs.write, ffi.call}`
 
 
 
@@ -296,75 +296,5 @@ def main() -> None !{model.invoke, model.embed, ffi.call, observe.record}
 **Returns** `None`
 
 **Effects** `!{model.invoke, model.embed, ffi.call, observe.record}`
-
-
-
-# python (native adapter)
-
-Governed persistent Python worker — bring it in with `import python`; calls require their declared process effects.
-
-# interop
-
-## `python.import(module) -> any`
-
-Import a Python module through the governed persistent worker and return an authenticated immutable object handle.
-
-- domain: one nonempty dotted ASCII module name, at most 512 UTF-8 bytes
-- shape: scalar
-- returns: `any`
-- effects: `ffi.call`
-- example: `python.import("builtins")`
-
-## `python.call(module, member, args) -> any`
-
-Call one Python module member with explicit positional arguments and forwarded unique keyword arguments.
-
-- domain: bounded dotted ASCII module, one ASCII member, explicit positional-argument list, and unique forwarded keywords
-- shape: scalar
-- returns: `any`
-- keywords: any unique names
-- effects: `ffi.call`
-- example: `python.call("builtins", "len", [[1, 2]])`
-
-## `python.method(object, member, args) -> any`
-
-Resolve and call one exact member on an authenticated Python object handle.
-
-- domain: authenticated Python handle, one ASCII member, explicit positional-argument list, and unique forwarded keywords
-- shape: scalar
-- returns: `any`
-- keywords: any unique names
-- effects: `ffi.call`
-- example: `python.method(python.import("builtins"), "dict", [])`
-
-## `python.attr(object, member) -> any`
-
-Resolve one exact member on an authenticated Python object handle.
-
-- domain: authenticated Python handle and one ASCII member at most 256 UTF-8 bytes
-- shape: scalar
-- returns: `any`
-- effects: `ffi.call`
-- example: `python.attr(python.import("builtins"), "len")`
-
-## `python.str(object) -> str`
-
-Return Python's bounded string representation of an authenticated handle.
-
-- domain: authenticated Python object handle
-- shape: scalar
-- returns: `str`
-- effects: `ffi.call`
-- example: `python.str(python.import("builtins"))`
-
-## `python.free(object) -> any`
-
-Release an authenticated Python object handle and propagate worker failures.
-
-- domain: authenticated Python object handle
-- shape: scalar
-- returns: `any`
-- effects: `ffi.call`
-- example: `python.free(python.import("builtins"))`
 
 

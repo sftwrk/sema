@@ -837,6 +837,7 @@ fn math_value_is_finite(value: &MathValue) -> bool {
         MathValue::Sym(_)
         | MathValue::Proof(_)
         | MathValue::Func(_)
-        | MathValue::LinearProgram(_) => false,
+        | MathValue::LinearProgram(_)
+        | MathValue::OptimizationProgram(_) => false,
     }
 }

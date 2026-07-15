@@ -61,8 +61,8 @@ evidence.
 | Surface | Current evidence | Release status |
 |---|---|---|
 | Parser/runtime/toolchain | Rust reference parser, tree-walker, opt-in VM, LSP, tree-sitter, VS Code, `check`/`run`/`assure` | **Partial** — status/spec/tooling drift exists |
-| Conformance ledger | Schema-v1 `impl/conformance.json` maps 59 feature families across lexer/parser/AST/runtime/checker/grammar/tree-sitter/TextMate/LSP/tests/release evidence; the fail-closed validator and ten focused negative/positive tests pass | **Truth baseline** — 2 rows are implemented/shipping, 55 are partial, and 2 are planned; catalog growth is review-enforced and every incomplete row remains a release blocker |
-| Scientific operation matrix | Schema-v1 `impl/scientific-conformance.json` expands 464 required operations into 651 public-spelling rows across 30 families and all 15 required domains; the fail-closed validator and 29 adversarial tests pass. Shipping benchmark/platform anchors require exact bounded `sema.scientific-machine-evidence/v2` artifacts bound to operation, source/tree/commit/protocol/test, replayed raw report, package archive, and exact runner/target/binary identities | **Target baseline only** — 234 rows are partial, 417 are planned, and zero are shipping. Established rounding, dense-real SVD solvers, D124 sparse/complex, number-theory, statistics/Normal, and convolution slices retain their pinned external gates; D130's extended sparse routes currently have focused kernel/runtime/registry evidence but no operation-exclusive oracle, benchmark, or platform qualification. The native macOS-arm64 qualifying shard and packaged-binary evidence tooling are green locally; hosted macOS/Linux/Windows shards, exact final-v2 evidence, Linux/Windows benchmark shards, and a green enclosing runtime performance suite remain open |
+| Conformance ledger | Schema-v1 `impl/conformance.json` maps 59 feature families across lexer/parser/AST/runtime/checker/grammar/tree-sitter/TextMate/LSP/tests/release evidence; the fail-closed validator and 11 focused negative/positive tests pass | **Truth baseline** — 2 rows are implemented/shipping and 57 are partial; every family has a bounded executable profile, while catalog growth is review-enforced and every incomplete row remains a release blocker |
+| Scientific operation matrix | Schema-v1 `impl/scientific-conformance.json` expands 483 canonical required operations and 530 total operation rows into 718 public-spelling rows across 33 families and all 15 required domains; the fail-closed validator and 29 adversarial tests pass. Shipping benchmark/platform anchors require exact bounded `sema.scientific-machine-evidence/v2` artifacts bound to operation, source/tree/commit/protocol/test, replayed raw report, package archive, and exact runner/target/binary identities | **Target baseline only** — 381 rows are partial, 337 are planned, and zero are shipping. Established rounding, dense-real SVD solvers, sparse/complex linear algebra, number theory, statistics/distributions, bounded optimization, differential equations, geometry/manifold, simplicial topology, discrete mathematics, finite category/STLC, simply typed lambda calculus, SI units, pure finite table constraints, and bounded QF_LIA/QF_LRA decisions retain focused runtime/static and pinned external evidence where named; none has complete operation-exclusive benchmark and multi-platform qualification. The native macOS-arm64 qualifying shard and packaged-binary evidence tooling are green locally; hosted macOS/Linux/Windows shards, exact final-v2 evidence, Linux/Windows benchmark shards, and a green enclosing runtime performance suite remain open. |
 | Documentation site | Astro 7 + Starlight 0.41 migration, new sidebar schema, `npm audit` 0, native-arm64 build and Pagefind green | **Current dependency slice green** — this closes the known high-severity docs dependency finding, not the full package/install/upgrade/rollback or multi-platform gate |
 | Release/package lifecycle | The package-manager lifecycle passes 9/9, including hash-locked exact PyPI state, native add/upgrade/remove/rollback, and rejection of `.sema`/`.sema/packages` symlink-root escapes. The three proprietary candidates (`sema-lang`, `sema-lang-sdk`, `sema-lang-native`) pass local sdist safe-extraction/rebuild parity and isolated-install smoke tests on macOS arm64 with CPython 3.12.12; the native extension is CPython-3.12-only and GIL-bound. The Unix source installer passes atomic install/replace/rollback/recovery fault injection; the packaged validator passes 4/4 process-tree tests and a real strict-run/sealed-replay smoke. Windows PowerShell 5.1/7 lifecycle and validator jobs are wired on `windows-2025` but unexecuted | **Release blocker** — none of the three PyPI names is reserved or published; owner reservation, Trusted Publisher, publish/fetch-by-digest, hosted CI/tag release, signing/notarization/Authenticode, hosted PowerShell, Linux/Windows, and Intel-macOS lifecycle evidence remain missing. GitHub attestations are unavailable for this private personal repository |
 | Ordinary arithmetic | Public `int`/`Int`/`ZZ` uses an `i64` fast path with bounded arbitrary-precision promotion; exact arithmetic, signed `//`/`%`, `divmod`, shifts/bitwise/powers, exact mixed comparison/hash, exact-ratio true division, equation BigInt/exact-decimal/QQ paths, 50,000 Python differential cases, and 100k-key identity evidence are green | **Bounded W2 contract green** — broader scientific-domain operations and fixed-width type identities remain separate W3-W4 work |
@@ -88,6 +88,21 @@ evidence.
 | Security | The parent Cortex audit is green at 0 critical, 1 warning, and 1 informational finding. Independent review approved the current sensitive source inventory. The complete local gate passes cargo-deny on all 3 Rust graphs, OSV with no unignored finding across 11 locks, and the 598-row non-Rust audit with zero review debt and zero blockers. Wheel/sdist evidence is hash/reviewer/expiry bound, and SentencePiece 0.2.1 uses exact official-release sdist evidence while notice-free wheel redistribution remains fail-closed. The cargo-dist surface separately enforces exact prehost/hosted sets, safe normalized manifests, bounded tar.xz/zip members, Mach-O/ELF/PE identities, archive/installer checksums, and symlink/traversal rejection | **Local release-security gate accepted; production security still incomplete** — authorized proprietary-redistribution sign-off, unsupported launchers, ungoverned development execution, the missing isolated governed native worker, external anchoring, signing/notarization/Authenticode, and hosted multi-platform evidence remain open |
 | Performance | The recorder retains an 8 MiB pipeline-wide owned-body ceiling, compact mixed static/dynamic FIFO batches, per-event producer timestamps, exact chained records, live barriers, deterministic joins, adjacent-identical observation timestamp runs, checkpoint/completion finalization overlap, bounded replay hash scratch/map parsing, and a bounded DAP pending-control fast path. Repeated semantic-operation text is interned only inside one 256-event batch and expands through the unchanged public encoder; oversized text and rounds fall back exactly. Sealed debugger pages retain one full semantic validation, then revalidate every bounded page read by exact Ring SHA-256, byte/event counts, opened/named identity, metadata, and completion pins. On Apple, one joined background raw `fsync` may checkpoint a 3 MiB prefix; finalization joins it inside the authoritative verifier while hidden-completion staging proceeds independently, then physically syncs and publishes the completion only after verified journal readback. The v2 harness builds, creates a sealed content-addressed private copy of every reviewed producer/workload and both binaries, re-executes all lanes plus consolidation from that copy, and revalidates the frozen original source and private guards afterward; it then binds the nine-lane manifest, toolchain/protocol/workload identity, raw timings, recomputed metrics, host health, and every expected event/kind/effect/output. All lanes require exactly 60 retained pairs after three warmups; the 14 historical numeric ceilings and complete fixed-gate policy are immutable digest-pinned inputs that candidate runs cannot create, loosen, or repoint. The ninth lane compares same-source default journal-off and compile-time no-journal releases with distinct artifacts/equal stdout/zero journal and strict `<1%` median/p95; 59 adversarial tests pass | **Release blocker** — `benchmarks/runtime-tracing/results/summary.md` is the sole complete-suite verdict. The fourth complete repaired-source matrix (`1296e936…`) passes all 5 fixed gates but only 11/14 preserved budgets: DAP p95 is +7.93% against 1.7%, debug-web +4.24% against 1.8%, and model-seam +17.59% against 13.3%. Candidate repairs remove a redundant DAP-only watchdog, bound its transcript and exactly-once cleanup, execute from the private evidence snapshot, reduce sealed-page validation from repeated JSON/chain parsing to exact bounded digest verification, and intern bounded semantic-operation batch strings while preserving bytes, timestamps, FIFO, chain, quota, and fallback behavior. Focused 38/38 journal, 9/9 audit, 5/5 no-journal, 37/37 debug-web, 19/19 runtime DAP, and 7/7 DAP protocol gates pass with independent no-P0/P1/P2 runtime review; one new complete exact-source matrix remains required. Controlled-host repeatability and multi-platform matrices remain open |
 
+**D147 Unix journal-lifecycle addendum (bounded, not a release waiver).**
+`sema debug anchor` now revalidates a terminal run and publishes a deterministic,
+create-only HMAC-SHA-256 identity into an owner-only directory outside the
+project. `sema debug lifecycle` previews by default and, only with `--apply`,
+uses an exclusive store lock plus per-run writer leases to move expired anchored
+runs and aged unanchored orphans into an authenticated recoverable quarantine;
+`sema debug recover` verifies before restoration, and purge waits for a bounded
+grace. Descriptor-relative no-follow deletion is entry/depth bounded, rejects
+cross-device or changed directory identities, and does not follow leaf symlinks.
+Six focused lifecycle/security tests and a real CLI anchor/preview smoke are
+green on native macOS arm64. This is symmetric authentication, not an
+asymmetric signature, trusted timestamp, non-repudiation, WORM storage,
+automatic scheduler, key-custody qualification, Windows ACL evidence, or
+multi-platform release evidence.
+
 Current evidence overrides the historical table details where they conflict: the
 fifth v2 matrix is retained `FAIL` at 4/5 fixed gates and 12/14 budgets; active
 v3 is integrated but has no qualifying matrix because its first controlled-host
@@ -108,10 +123,11 @@ Known contradictions are release blockers, not documentation polish:
 - debugger and post-mortem features described in LANGUAGE §5.26 still exceed
   the implemented post-mortem MVP;
 - live journals detect same-length in-place mutation by comparing an in-memory
-  SHA-256 of exact appended bytes with a final re-read, but the per-record audit
-  SHA-256 chain is self-contained after process exit and can be rewritten
-  together with the file; durable post-process tamper evidence still needs an
-  external immutable/signing anchor;
+  SHA-256 of exact appended bytes with a final re-read. The self-contained
+  per-record chain now has an explicit external HMAC anchor and recoverable
+  retention lifecycle on supported Unix, but durable production authenticity
+  still requires qualified key custody plus an immutable/independently
+  witnessed store or asymmetric signature/trusted timestamp;
 - governed subprocesses now fail closed when no supported OS sandbox launcher
   exists, but ungoverned development execution remains explicitly journaled
   best-effort;
@@ -418,8 +434,9 @@ Known contradictions are release blockers, not documentation polish:
   killed-process integration test proves an unsealed
   valid journal prefix remains directly inspectable but is excluded from
   `--latest` and rejected before replay executes fresh code; corrupt seals are
-  typed failures. General retention/orphan reclamation remains separate open
-  operational work.
+  typed failures. D147 supplies bounded Unix retention, orphan quarantine,
+  recovery, and delayed purge; production scheduling, key custody, WORM/witness
+  integration, Windows semantics, and wider platform qualification remain open.
 
 ## 3. Invariants
 
@@ -761,8 +778,8 @@ Release blockers:
   kernel unless explicitly classified as non-production;
 - unbounded memory/search/trace growth;
 - sanitizer/fuzz/panic failures;
-- no external immutable/signing anchor for durable post-process journal
-  authenticity;
+- no qualified immutable/witnessed or asymmetric-signature anchor for durable
+  post-process journal authenticity beyond D147's explicit external HMAC record;
 - native artifacts reused across incompatible architecture/source identities;
 - no isolated worker for governed native code, or a governed platform without a
   supported fail-closed subprocess launcher;

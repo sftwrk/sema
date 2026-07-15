@@ -87,14 +87,29 @@ The native RK45 slice returns only the final state. The pilot can construct a bo
 
 **Decision:** use the Sema-level fixed-grid integrator for this pilot. Add a native dense-output/event API only after a separate solver contract defines interpolation, event ordering, and resource evidence; do not improvise those semantics here.
 
+### G9 — Live 3D presentation without a second scientific runtime
+
+A custom WebGL application could render the trajectory, but it would make this project own synchronized plots, event logs, playback, recording, camera controls, and browser/native packaging. A robotics simulator would add a false physical-plant claim to a state-space benchmark.
+
+**Decision:** use the open-source Rerun viewer as a projection of canonical Sema frames. Sema is called in-process once per tick and remains solely responsible for dynamics, evidence, fitting, horizons, and decisions. Python performs transport validation and visual mapping only. Native, web, and `.rrd` modes share the same frame stream; visual uncertainty envelopes are explicitly non-statistical. Pure-state and autonomous-vehicle tabs reuse that stream, and the asset-free vehicle is an illustrative projection rather than a second simulator.
+
+
 ## Architecture
 
 ```text
 pilot/
 ├── sema.toml
 ├── IMPLEMENTATION.md
+├── SHOWCASE.md
 ├── SPECIFICATION.md
 ├── oracle.py
+├── showcase/
+│   ├── embodiment.py        # procedural vehicle geometry and display-only pose
+│   ├── pyproject.toml        # exact Rerun/Maturin environment
+│   ├── uv.lock               # cross-platform dependency lock
+│   ├── run.py                # CLI and real-time tick pacing
+│   ├── sema_runtime.py       # in-process PyO3 bridge and schema validation
+│   └── visualization.py      # Rerun scene, plots, status, and audit projection
 ├── src/
 │   ├── domain.sema          # benchmark and report types
 │   ├── equations.sema       # Lorenz families and generic parameterized ODE seam
@@ -102,9 +117,11 @@ pilot/
 │   ├── estimation.sema      # residuals, parameter fit, model validation
 │   ├── horizons.sema        # perturbation and residual-growth horizons
 │   ├── policy.sema          # accept/observe/switch/stop decisions
-│   ├── runtime.sema         # bounded epistemic update cycle
+│   ├── runtime.sema         # bounded batch epistemic update cycle
+│   ├── live.sema            # causal prefix state and per-tick analysis
+│   ├── showcase.sema        # versioned transport-neutral JSON projection
 │   ├── baselines.sema       # static and adaptation-only comparisons
-│   ├── main.sema            # thin executable and audit projection
+│   ├── main.sema            # pure report builder plus durable executable circuit
 │   └── assurance.sema       # cross-module observable contracts
 ```
 
@@ -117,13 +134,14 @@ domain <- equations <- simulation
    |                 |
    +-- horizons <----+
    +-- policy <------+
-   +-- runtime <-----+
+   +-- runtime <-----+-- main
    +-- baselines <---+
-          ^
-         main
+   +-- live <--------+
+          |
+       showcase.sema -> PyO3 bridge -> Rerun projection
 ```
 
-Pure equations and estimators stay effect-free. Only the thin executable/circuit emits observations and logs.
+Pure scientific equations and estimators stay effect-free. Execution and presentation side effects remain in thin circuit and Python/Rerun shells.
 
 ## Demonstration scenario
 
@@ -167,8 +185,20 @@ Pure equations and estimators stay effect-free. Only the thin executable/circuit
 - The SciPy 1.17.1 oracle agrees within declared tolerances on trajectories, residual ordering, detection, selected model family, and horizon-policy outcomes.
 - Compiler/runtime changes pass their focused Rust tests, build without warnings, and keep grammar drift clean.
 
+### M4 — Live showcase
+
+- Each visual frame is produced by one in-process Sema call from an opaque causal prefix; `causal_prefix_samples == step + 1`.
+- Candidate fitting remains absent until its training and held-out validation transitions have arrived.
+- The activation tick stays abstained until the first post-activation residual restores policy support.
+- Native, local-web, and `.rrd` modes consume the same versioned frame schema.
+- Oracle-only truth, runtime-visible evidence, guaranteed and speculative forecast segments, and non-statistical visual uncertainty are labeled separately.
+- Pure-dynamics and autonomous-vehicle tabs switch presentation without changing or recomputing the canonical frame.
+- The live assurance gate reproduces detection 20, adaptation 26, recovery 27, parameter rejection, structural activation, and final eight-step reliable horizon.
+
+
 ## Change log
 
 - 2026-07-14: specification audited against the current Sema language, scientific conformance matrix, RK45 implementation, standard library, and worked examples. Decisions G1–G8 recorded before implementation.
 - 2026-07-14: public `ode_rk45` spelling removed after API review. D134 records the generic `ode(..., params, method)` cutover; the method selector is final, `"rk45"` is the first supported implementation, and unsupported methods fail typed.
-- 2026-07-14: modular pilot, silver behavioral assurance, and pinned NumPy 2.4.6/SciPy 1.17.1 end-to-end differential oracle implemented.
+- 2026-07-14: modular pilot, bounded durable `execute_pilot` circuit, silver behavioral assurance, and pinned NumPy 2.4.6/SciPy 1.17.1 end-to-end differential oracle implemented.
+- 2026-07-14: added a causal per-tick Sema API plus an in-process, cross-platform Rerun showcase. Recorded mode emitted 41 canonical frames into a portable `.rrd`; native launch exited successfully; and the local web viewer rendered toggleable pure-dynamics and procedural-vehicle modes beside synchronized residual, horizon/policy, epistemic-status, and audit views. Silver assurance passes 4/4 behavioral tests.

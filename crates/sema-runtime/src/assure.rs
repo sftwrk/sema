@@ -23,6 +23,7 @@ use sema_core::ast::*;
 use sema_core::parser;
 
 use crate::check::{check_project, Severity};
+use crate::dict::DictVal;
 use crate::interp::Interp;
 use crate::value::{FnVal, Value};
 
@@ -1456,6 +1457,15 @@ fn fuzz_fn(
                 Err(detail) => return Err(detail),
             }
         }
+        satisfy_generated_membership_preconditions(
+            interp,
+            &ctx,
+            def,
+            gens,
+            &args,
+            rng,
+            &mut gen_budget,
+        )?;
         let arg_show: Vec<String> = args.iter().map(|a| a.display()).collect();
         if decorated {
             match decorated_preconditions_hold(interp, module, def, &args) {
@@ -1525,6 +1535,75 @@ fn fuzz_fn(
     Err(format!(
         "assurance generated only {cases}/{PROPERTY_CASES} inputs satisfying the function preconditions after {MAX_PROPERTY_ATTEMPTS} bounded attempts"
     ))
+}
+
+fn satisfy_generated_membership_preconditions(
+    interp: &mut Interp,
+    ctx: &crate::interp::Ctx,
+    def: &FnDef,
+    gens: &[Gen],
+    args: &[Value],
+    rng: &mut Rng,
+    budget: &mut GenBudget,
+) -> Result<(), String> {
+    if def.params.len() != args.len() || gens.len() != args.len() {
+        return Ok(());
+    }
+    let mut requirements = callable_signature_preamble(&def.body)
+        .iter()
+        .filter_map(|statement| match &statement.kind {
+            StmtKind::Require(expression) => Some(expression),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    while let Some(expression) = requirements.pop() {
+        let ExprKind::Binary { op, left, right } = &expression.kind else {
+            continue;
+        };
+        if *op == BinOp::And {
+            requirements.push(right);
+            requirements.push(left);
+            continue;
+        }
+        if *op != BinOp::In {
+            continue;
+        }
+        let (ExprKind::Name(item), ExprKind::Name(container)) = (&left.kind, &right.kind) else {
+            continue;
+        };
+        let Some(item_index) = def
+            .params
+            .iter()
+            .position(|parameter| parameter.name == *item)
+        else {
+            continue;
+        };
+        let Some(container_index) = def
+            .params
+            .iter()
+            .position(|parameter| parameter.name == *container)
+        else {
+            continue;
+        };
+        let (Gen::Dict { value, .. }, Value::Dict(entries)) =
+            (&gens[container_index], &args[container_index])
+        else {
+            continue;
+        };
+        let key = args[item_index].clone();
+        let present = entries
+            .borrow()
+            .contains_value(&key)
+            .map_err(|error| format!("assurance membership key is invalid: {error}"))?;
+        if !present {
+            let value = value.gen(interp, ctx, rng, budget)?;
+            entries
+                .borrow_mut()
+                .try_insert(key, value)
+                .map_err(|error| format!("assurance membership key is invalid: {error}"))?;
+        }
+    }
+    Ok(())
 }
 
 fn decorated_preconditions_hold(
@@ -2118,6 +2197,12 @@ enum Gen {
         min_len: Option<usize>,
         max_len: Option<usize>,
     },
+    Dict {
+        key: Box<Gen>,
+        value: Box<Gen>,
+        min_len: Option<usize>,
+        max_len: Option<usize>,
+    },
     Tuple(Vec<Gen>),
     Option(Box<Gen>),
     Union(Vec<Gen>),
@@ -2135,6 +2220,21 @@ enum Gen {
 }
 
 impl Gen {
+    fn generates_hashable_values(&self) -> bool {
+        match self {
+            Gen::Int { .. }
+            | Gen::Float { .. }
+            | Gen::Bool
+            | Gen::Str { .. }
+            | Gen::Enum { .. } => true,
+            Gen::Tuple(items) | Gen::Union(items) => {
+                !items.is_empty() && items.iter().all(Self::generates_hashable_values)
+            }
+            Gen::Option(item) => item.generates_hashable_values(),
+            Gen::List { .. } | Gen::Dict { .. } | Gen::Embedding | Gen::Struct { .. } => false,
+        }
+    }
+
     fn gen(
         &self,
         interp: &mut Interp,
@@ -2198,6 +2298,34 @@ impl Gen {
                     items.push(item.gen(interp, ctx, rng, budget)?);
                 }
                 Ok(Value::list(items))
+            }
+            Gen::Dict {
+                key,
+                value,
+                min_len,
+                max_len,
+            } => {
+                let target = generated_len(*min_len, *max_len, rng)?;
+                let mut entries = DictVal::new();
+                let attempts = target.saturating_mul(4).saturating_add(8);
+                for _ in 0..attempts {
+                    if entries.len() == target {
+                        break;
+                    }
+                    let key = key.gen(interp, ctx, rng, budget)?;
+                    let value = value.gen(interp, ctx, rng, budget)?;
+                    entries
+                        .try_insert(key, value)
+                        .map_err(|error| format!("assurance dictionary key is invalid: {error}"))?;
+                }
+                let minimum = min_len.unwrap_or(0);
+                if entries.len() < minimum {
+                    return Err(format!(
+                        "assurance dictionary generator produced {} unique keys; required at least {minimum}",
+                        entries.len()
+                    ));
+                }
+                Ok(Value::Dict(Rc::new(std::cell::RefCell::new(entries))))
             }
             Gen::Tuple(items) => Ok(Value::tuple(
                 items
@@ -2373,6 +2501,9 @@ fn apply_constraint(
                     min_len, max_len, ..
                 }
                 | Gen::List {
+                    min_len, max_len, ..
+                }
+                | Gen::Dict {
                     min_len, max_len, ..
                 } => (min_len, max_len),
                 _ => return Ok(()),
@@ -2645,6 +2776,28 @@ fn gen_for_type(
                     min_len: None,
                     max_len: None,
                 }),
+                "dict" | "Dict" | "Map" if args.len() == 2 => {
+                    let key = gen_for_type(&args[0], module, parsed, stack, nodes, depth + 1)?;
+                    if !key.generates_hashable_values() {
+                        return Err(
+                            "unsupported dictionary key domain; assurance supports scalar, tuple, option, union, and payload-free enum keys"
+                                .to_string(),
+                        );
+                    }
+                    Ok(Gen::Dict {
+                        key: Box::new(key),
+                        value: Box::new(gen_for_type(
+                            &args[1],
+                            module,
+                            parsed,
+                            stack,
+                            nodes,
+                            depth + 1,
+                        )?),
+                        min_len: None,
+                        max_len: None,
+                    })
+                }
                 "Option" if args.len() == 1 => Ok(Gen::Option(Box::new(gen_for_type(
                     &args[0],
                     module,

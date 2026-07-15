@@ -391,6 +391,216 @@ pub fn crt(moduli: &[BigInt], residues: &[BigInt]) -> Result<(BigInt, BigInt), M
     Ok((solution, combined_modulus))
 }
 
+const MAX_DISCRETE_MODULUS: u64 = 65_536;
+
+/// Floor integer root of a nonnegative value in the bounded exact-u32 profile.
+pub fn integer_nth_root(value: &BigInt, degree: &BigInt) -> Result<BigInt, MathError> {
+    let degree = positive_bounded_u64("integer_nth_root degree", degree)?;
+    if degree > 64 {
+        return Err(MathError::ResourceLimit {
+            msg: "integer_nth_root degree exceeds 64".into(),
+        });
+    }
+    if value.is_negative() {
+        return Err(MathError::DomainError {
+            msg: "integer_nth_root requires a nonnegative integer".into(),
+        });
+    }
+    let magnitude = bounded_u64("integer_nth_root", value)?;
+    let mut low = 0_u64;
+    let mut high = magnitude.saturating_add(1);
+    while low + 1 < high {
+        let candidate = low + (high - low) / 2;
+        let mut power = 1_u64;
+        for _ in 0..degree {
+            power = match power.checked_mul(candidate) {
+                Some(power) if power <= magnitude => power,
+                _ => magnitude.saturating_add(1),
+            };
+        }
+        if power <= magnitude {
+            low = candidate;
+        } else {
+            high = candidate;
+        }
+    }
+    Ok(BigInt::from(low))
+}
+
+/// Canonical finite simple continued fraction of one exact rational.
+pub fn continued_fraction(
+    numerator: &BigInt,
+    denominator: &BigInt,
+) -> Result<Vec<BigInt>, MathError> {
+    validate_modular_input("continued_fraction", numerator)?;
+    validate_modular_input("continued_fraction", denominator)?;
+    if denominator.is_zero() {
+        return Err(MathError::DomainError {
+            msg: "continued_fraction denominator must be nonzero".into(),
+        });
+    }
+    let (mut numerator, mut denominator) = if denominator.is_negative() {
+        (-numerator, -denominator)
+    } else {
+        (numerator.clone(), denominator.clone())
+    };
+    let mut terms = Vec::new();
+    while !denominator.is_zero() {
+        if terms.len() >= 4_096 {
+            return Err(MathError::ResourceLimit {
+                msg: "continued_fraction exceeds 4,096 Euclidean terms".into(),
+            });
+        }
+        let mut quotient = &numerator / &denominator;
+        let mut remainder = &numerator % &denominator;
+        if remainder.is_negative() {
+            quotient -= 1;
+            remainder += &denominator;
+        }
+        terms.push(quotient);
+        numerator = denominator;
+        denominator = remainder;
+    }
+    Ok(terms)
+}
+
+/// One exact solution to `a*x + b*y = c`, chosen by extended Euclid.
+pub fn diophantine(
+    left: &BigInt,
+    right: &BigInt,
+    target: &BigInt,
+) -> Result<(BigInt, BigInt), MathError> {
+    for value in [left, right, target] {
+        validate_modular_input("diophantine", value)?;
+    }
+    if left.is_zero() && right.is_zero() {
+        return if target.is_zero() {
+            Ok((BigInt::zero(), BigInt::zero()))
+        } else {
+            Err(MathError::DomainError {
+                msg: "diophantine equation 0*x + 0*y cannot equal a nonzero target".into(),
+            })
+        };
+    }
+    let mut work = 0;
+    let (gcd, left_coefficient) = extended_gcd(left, right, &mut work)?;
+    if target % &gcd != BigInt::zero() {
+        return Err(MathError::DomainError {
+            msg: format!("diophantine target is not divisible by gcd {gcd}"),
+        });
+    }
+    let right_coefficient = if right.is_zero() {
+        BigInt::zero()
+    } else {
+        (&gcd - left * &left_coefficient) / right
+    };
+    let scale = target / gcd;
+    Ok((left_coefficient * &scale, right_coefficient * scale))
+}
+
+/// Sorted quadratic residues modulo one bounded positive modulus.
+pub fn quadratic_residues(modulus: &BigInt) -> Result<Vec<u64>, MathError> {
+    let modulus = positive_bounded_u64("quadratic_residues", modulus)?;
+    if modulus > MAX_DISCRETE_MODULUS {
+        return Err(MathError::ResourceLimit {
+            msg: format!(
+                "quadratic_residues modulus exceeds the {MAX_DISCRETE_MODULUS} enumeration ceiling"
+            ),
+        });
+    }
+    let mut present = vec![false; modulus as usize];
+    for value in 0..modulus {
+        present[(value * value % modulus) as usize] = true;
+    }
+    Ok(present
+        .into_iter()
+        .enumerate()
+        .filter_map(|(value, present)| present.then_some(value as u64))
+        .collect())
+}
+
+fn bounded_discrete_operand(
+    operation: &str,
+    value: &BigInt,
+    modulus: &BigInt,
+) -> Result<u64, MathError> {
+    normalize_mod(value.clone(), modulus)
+        .to_u64()
+        .ok_or_else(|| MathError::ResourceLimit {
+            msg: format!("{operation} residue does not fit the bounded u64 profile"),
+        })
+}
+
+fn mod_pow(mut base: u64, mut exponent: u64, modulus: u64) -> u64 {
+    let mut result = 1 % modulus;
+    while exponent > 0 {
+        if exponent & 1 == 1 {
+            result = result * base % modulus;
+        }
+        base = base * base % modulus;
+        exponent >>= 1;
+    }
+    result
+}
+
+/// Least nonnegative exponent `x` with `base^x = target (mod modulus)`.
+pub fn discrete_log(base: &BigInt, target: &BigInt, modulus: &BigInt) -> Result<BigInt, MathError> {
+    validate_modulus("discrete_log", modulus, false)?;
+    let modulus_u64 = positive_bounded_u64("discrete_log", modulus)?;
+    if modulus_u64 > MAX_DISCRETE_MODULUS {
+        return Err(MathError::ResourceLimit {
+            msg: format!(
+                "discrete_log modulus exceeds the {MAX_DISCRETE_MODULUS} exhaustive-search ceiling"
+            ),
+        });
+    }
+    let base = bounded_discrete_operand("discrete_log", base, modulus)?;
+    let target = bounded_discrete_operand("discrete_log", target, modulus)?;
+    let mut value = 1 % modulus_u64;
+    for exponent in 0..=modulus_u64 {
+        if value == target {
+            return Ok(BigInt::from(exponent));
+        }
+        value = value * base % modulus_u64;
+    }
+    Err(MathError::DomainError {
+        msg: "discrete_log target is not in the generated modular orbit".into(),
+    })
+}
+
+/// Least primitive root modulo one bounded prime.
+pub fn primitive_root(modulus: &BigInt) -> Result<BigInt, MathError> {
+    let modulus = positive_bounded_u64("primitive_root", modulus)?;
+    if modulus > MAX_DISCRETE_MODULUS {
+        return Err(MathError::ResourceLimit {
+            msg: format!(
+                "primitive_root modulus exceeds the {MAX_DISCRETE_MODULUS} search ceiling"
+            ),
+        });
+    }
+    if modulus == 2 {
+        return Ok(BigInt::one());
+    }
+    if !is_prime(&BigInt::from(modulus))? {
+        return Err(MathError::DomainError {
+            msg: "primitive_root currently requires a prime modulus".into(),
+        });
+    }
+    let order = modulus - 1;
+    let prime_factors = factor_u64("primitive_root", order)?;
+    for candidate in 2..modulus {
+        if prime_factors
+            .iter()
+            .all(|(prime, _)| mod_pow(candidate, order / prime, modulus) != 1)
+        {
+            return Ok(BigInt::from(candidate));
+        }
+    }
+    Err(MathError::DomainError {
+        msg: "primitive_root found no generator for the supplied modulus".into(),
+    })
+}
+
 fn validate_modular_input(operation: &str, value: &BigInt) -> Result<(), MathError> {
     if value.bits() > crate::symbolic::MAX_EXACT_SCALAR_BITS as u64 {
         return Err(MathError::ResourceLimit {

@@ -169,6 +169,10 @@ impl DecimalVal {
         self.value.is_zero()
     }
 
+    pub(crate) fn is_integer(&self) -> bool {
+        self.value.denom().is_one()
+    }
+
     pub(crate) const fn precision(&self) -> u32 {
         self.precision
     }

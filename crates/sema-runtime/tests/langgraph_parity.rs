@@ -328,9 +328,33 @@ fn run_record(root: &Path) -> Value {
     parse_json(&outcome.main_result.display()).expect("fixture emits canonical JSON")
 }
 
-fn resume_record(root: &Path, run_id: &str) -> Value {
-    let outcome = sema_runtime::resume_circuit_project(root, run_id).unwrap();
-    parse_json(&outcome.main_result.display()).expect("fixture emits canonical JSON")
+fn fork_record(root: &Path, run_id: &str) -> (Value, String) {
+    let before = sema_runtime::list_circuit_runs(root)
+        .unwrap()
+        .into_iter()
+        .collect::<BTreeSet<_>>();
+    let checkpoint = sema_runtime::list_circuit_checkpoints(root, run_id)
+        .unwrap()
+        .pop()
+        .expect("completed circuit publishes a checkpoint");
+    let outcome = sema_runtime::fork_circuit_project(root, run_id, &checkpoint.key).unwrap();
+    let after = sema_runtime::list_circuit_runs(root)
+        .unwrap()
+        .into_iter()
+        .collect::<BTreeSet<_>>();
+    let mut added = after.difference(&before);
+    let forked_run_id = added
+        .next()
+        .expect("fork publishes one circuit run")
+        .clone();
+    assert!(
+        added.next().is_none(),
+        "fork publishes exactly one circuit run"
+    );
+    (
+        parse_json(&outcome.main_result.display()).expect("fixture emits canonical JSON"),
+        forked_run_id,
+    )
 }
 
 fn only_run(root: &Path) -> String {
@@ -440,8 +464,9 @@ fn pinned_langgraph_oracle_and_sema_circuits_agree() {
         None,
     );
 
-    // Replay and fork share the fanout03 run (Sema: durable resume + memo
-    // invalidation; LangGraph: checkpoint history + node cache).
+    // Replay and selective fork use the immutable terminal run's final
+    // checkpoint. Each replay gets a fresh durable identity while seeding the
+    // completed source memos.
     let root = project("fanout03");
     let fresh = run_record(&root);
     let run_id = only_run(&root);
@@ -470,56 +495,56 @@ fn pinned_langgraph_oracle_and_sema_circuits_agree() {
         "parallel workers keep distinct durable identities"
     );
 
-    let replay = resume_record(&root, &run_id);
+    let (replay, replay_run_id) = fork_record(&root, &run_id);
     {
-        let segments = journal_segments(&root, &run_id);
-        assert_eq!(segments.len(), 2);
+        let segments = journal_segments(&root, &replay_run_id);
+        assert_eq!(segments.len(), 1);
         assert!(
-            segments[1].executed.is_empty(),
+            segments[0].executed.is_empty(),
             "replay executes no workers"
         );
-        assert_eq!(segments[1].reused.len(), 3);
+        assert_eq!(segments[0].reused.len(), 3);
         assert_parity(
             "replay",
             &oracle,
             "replay",
             &replay,
             &root,
-            &run_id,
-            &segments[1],
+            &replay_run_id,
+            &segments[0],
             &plan,
             None,
         );
     }
 
     fork_plan(&root);
-    let forked = resume_record(&root, &run_id);
+    let (forked, forked_run_id) = fork_record(&root, &run_id);
     {
         let plan = plan_sections(3, true);
-        let segments = journal_segments(&root, &run_id);
-        assert_eq!(segments.len(), 3);
+        let segments = journal_segments(&root, &forked_run_id);
+        assert_eq!(segments.len(), 1);
         assert_eq!(
-            segments[2].executed.len(),
+            segments[0].executed.len(),
             1,
             "only the modified section re-executes"
         );
-        assert_eq!(segments[2].reused.len(), 2);
+        assert_eq!(segments[0].reused.len(), 2);
         assert_parity(
             "fork",
             &oracle,
             "fork_selective",
             &forked,
             &root,
-            &run_id,
-            &segments[2],
+            &forked_run_id,
+            &segments[0],
             &plan,
             None,
         );
     }
 
-    // Typed approval interrupt/resume: phase one parks with a typed pending
-    // outcome, phase two resumes the same durable run with the decision and
-    // re-executes no workers.
+    // Typed approval parity: phase one returns a typed pending outcome. Phase
+    // two forks the immutable terminal checkpoint with the decision as typed
+    // input and reuses every worker leaf.
     let root = project("approve0");
     let request = run_record(&root);
     let run_id = only_run(&root);
@@ -549,22 +574,23 @@ fn pinned_langgraph_oracle_and_sema_circuits_agree() {
         );
     }
     swap_scenario(&root, "approve0", "approve1");
-    let resumed = resume_record(&root, &run_id);
+    let (resumed, resumed_run_id) = fork_record(&root, &run_id);
     {
-        let segments = journal_segments(&root, &run_id);
-        assert_eq!(segments.len(), 2);
+        let segments = journal_segments(&root, &resumed_run_id);
+        assert_eq!(segments.len(), 1);
         assert!(
-            segments[1].executed.is_empty(),
-            "resume executes no workers"
+            segments[0].executed.is_empty(),
+            "approval fork executes no workers"
         );
+        assert_eq!(segments[0].reused.len(), 3);
         assert_parity(
             "approval/resume",
             &oracle,
             "approval_resume",
             &resumed,
             &root,
-            &run_id,
-            &segments[1],
+            &resumed_run_id,
+            &segments[0],
             &plan,
             Some(("resumed", &summary)),
         );

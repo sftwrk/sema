@@ -64,11 +64,13 @@ support.
 
 The fail-closed source is `impl/scientific-conformance.json`; run
 `python3 scripts/validate_scientific_conformance.py` to validate and expand it.
-The 2026-07-13 baseline has 30 required families, 464 canonical operations, and
-651 per-spelling rows across all 15 required domains: 234 rows are partial, 417
-are planned, and none is implemented/shipping. It explicitly includes domain
-construction/conversion/predicates/interchange, core tensor semantics, number
-theory, distributions, units, sets/logic, and interpolation/approximation.
+The 2026-07-13 baseline has 33 required families, 483 canonical required
+operations, 530 total operation rows, and 718 per-spelling rows across all 15
+required domains: 381 rows are partial, 337 are planned, and none is
+implemented/shipping. It explicitly includes domain construction/conversion/
+predicates/interchange, core tensor semantics, number theory, distributions,
+geometry, manifolds, topology, bounded discrete algorithms, units, sets/logic,
+and interpolation/approximation.
 `Partial` runtime/VM/test cells require evidence bound to that canonical
 operation; future aliases may remain planned beside an exercised spelling.
 Shipping requires exclusive operation-bound evidence for every implementation,
@@ -96,11 +98,41 @@ gaps, not broad-CAS completion.
 | Transforms/signals | FFT, convolution, correlation, Laplace/Z transforms, filtering, spectral analysis | Partial equation-only finite-real rank-1 full `convolution`/`convolve` and full ascending-lag `cross_correlation`/`correlate`; separate kernel oracles match 512 NumPy 2.4.6 pairs per operation (32,768 convolution and 32,552 correlation coefficients) under coefficient-wise forward-error bounds, while focused smoke corpora cross tree/VM. Empty/nonfinite/oversized/overflow inputs fail typed; Unicode, modes/axes/batches, normalization, complex/symbolic/sparse/device semantics, FFT/filtering, benchmarks, and platforms remain open |
 | Differential equations | ODE, stiff ODE, DAE, PDE, events, sensitivity, residuals | Partial public equation `ode(rhs,t0,y0,t1,rtol,atol,max_steps,params,method)` over pure equation callbacks, with the solver method deliberately last. `"rk45"` has tree/VM/checker/docs/LSP coverage and 60-system SciPy parity; additional methods, ordinary callbacks, stiffness diagnosis, events/dense trajectories, batching/GPU, DAE/PDE remain open |
 | Geometry | vectors, rotations, quaternions, manifolds, coordinate transforms | Minimal vector kernels / domain-specific references |
-| Discrete mathematics | combinatorics, graph algorithms, recurrences, finite sums/products | Partial / Python and exact reference algorithms |
+| Discrete mathematics | combinatorics, graph algorithms, recurrences, finite sums/products, discrete dynamics | Partial bounded exact-integer/dense-real slice: 14 canonical equation spellings cover finite differences, constant-coefficient recurrences, finite enumeration, Stirling numbers, divisor-poset inversion, Dijkstra paths, weak components, Edmonds–Karp flow, bipartite matching, greedy proper coloring, unnormalized graph Laplacians, and callback orbits. Tree/VM/checker/docs/LSP and pinned NumPy 2.4.6/SciPy 1.17.1 evidence are green; generating functions, symbolic/general graph domains, stronger algorithms, benchmarks, and platforms remain open |
+| Category/type theory | finite categories, functors, natural transformations, typed lambda terms, normalization/equality | Partial bounded exact slice: explicit finite categories validate composition, identities, associativity, functors, naturality, hom-sets, and isomorphisms; tagged de Bruijn STLC terms support Unit/Bool/Nat, functions, products, sums, inference/checking, closed normalization, and definitional equality. Tree/VM/checker/docs/LSP evidence is green. General/universal/higher categories, monads, polymorphic/dependent/recursive types, proof terms, independent mechanized comparison, benchmarks, and platforms remain open |
 | Formal mathematics | propositions, quantifiers, proof terms/certificates, trusted checker boundary | Bounded independently checked `ZZ` polynomial/Bézout kernels; Z3 QF_LIA/QF_LRA reports remain explicitly unverified and Lean 4.10.0 checking remains development-only/untrusted. Checked external proof objects, dependent types as Sema types, quantified/nonlinear native fragments, benchmarks, and platforms remain open |
 | Sets and logic | exact finite sets, membership/algebra, bounded quantifiers, explicit Unknown | Partial bounded `FiniteSet`/strong-Kleene `Truth` slice with tree/VM-safe evidence and pinned Python/SymPy/PyTorch comparisons; tensor/symbolic/infinite sets, interchange, complements/quotients/partitions/suprema/infima, benchmarks, and platforms remain open |
 
 ### 3.1 Implemented scientific slices (2026-07-11)
+
+- Bounded equation discrete mathematics exposes 14 canonical operations over
+  exact integers or finite dense-real graph/state values. Enumeration,
+  recurrence, graph, and callback routes preflight dimensions, output counts,
+  exact-value bit growth, and algorithmic work; invalid shapes/domains,
+  unreachable paths, nonfinite arithmetic, and exhausted bounds fail typed.
+  Coloring is explicitly deterministic greedy coloring, not an optimal-color
+  claim. A three-case cross-engine corpus proves tree/VM result re-entry and
+  typed-error parity; registry/checker/reflected-doc/LSP gates are green; 36
+  focused kernel cases pass; and one pinned NumPy 2.4.6/SciPy 1.17.1 process
+  checks 32 independent outcomes with zero divergence. General generating
+  functions, symbolic/sparse/wider graph models, stronger algorithms,
+  operation-exclusive benchmarks, and platform qualification remain unclaimed.
+
+- Bounded category/type kernels accept explicit finite categories with at most 64
+  objects and 128 morphisms. `category_validate`, `category_compose`,
+  `category_hom`, `category_isomorphisms`, `functor_validate`, and
+  `natural_transformation_validate` exhaustively enforce endpoint,
+  identity, composition, associativity, functor, and naturality laws.
+  Tagged de Bruijn STLC terms cover Unit, Bool, Nat, function, product, and
+  sum types through `stlc_type`, `stlc_check`, closed `stlc_normalize`, and
+  closed same-typed `stlc_definitional_equal`. Term depth, node count,
+  context length, reduction steps, and normalized output are bounded;
+  malformed, ill-typed, open-normalization, and exhausted-budget cases fail
+  typed. Focused kernel and tree/VM tests cover capture avoidance, products,
+  sums, invalid laws, and result re-entry. General categories, universal
+  constructions, polymorphism, recursion, dependent types, proof terms,
+  independent mechanized comparison, operation-exclusive benchmarks, and
+  platform qualification remain unclaimed.
 
 - Bounded finite sets retain at most 4,096 canonical finite elements; power-set
   inputs stop at 12, indexed families stop at 4,096 sets plus explicit retained
@@ -464,6 +496,17 @@ Primary oracle lanes are Python `math`/`cmath`/`fractions`/`decimal`, SymPy,
 NumPy/SciPy, PyTorch, the landed bounded Z3 SMT adapter, and the landed bounded
 Lean 4.10.0 source-check adapter, with an optional/future lane for Wolfram. A release profile names which lanes
 are mandatory on each platform.
+
+The public bounded SMT slice is `import smt` followed by
+`smt.solve(claim, "QF_LIA" | "QF_LRA")` or the equivalent `smt.check`.
+Claims are complete equation expressions in the bounded quantifier-free linear
+fragment. Both members require `proc.run`. Checked exact-rational models may
+emit `Disproved`; solver `unsat` emits only digest-bound `UnverifiedUnsat` with
+no accepted/verified/proof claim, and unavailable or unsupported work remains
+typed `Unknown`. This is a partial, non-shipping decision adapter—not a public
+proof-producing SMT claim. Proof objects/cores, broader theories, independent
+unsat replay, qualifying benchmarks, and supported-platform evidence remain
+open.
 Release and CI evidence must invoke `scripts/run_scientific_release_gates.sh`;
 it exports `SEMA_REQUIRE_PYTHON_PARITY=1` and runs the pinned SymPy, PyTorch,
 SciPy/NumPy, and dense-linalg targets with visible evidence. Individual tests
@@ -538,6 +581,17 @@ adapter-only feature still needs deterministic serialization, domain and
 assumption preservation, bounded execution, checked or explicitly approximate
 evidence, provenance, differential tests, and a useful unavailable verdict.
 
+The D146 proof-of-concept now supplies that producer seam for a bounded subset:
+`import cas` routes 19 public operations for algebra/calculus, rational
+decomposition, Fourier/Laplace transforms, and finite symbolic folds to a pinned
+CPython 3.12.12 / SymPy 1.14.0 worker. The source grammar cannot express
+Python execution, the worker and protocol are resource-bounded, and every
+immutable `CasResult` is provenance-bound and explicitly unverified. This closes
+the missing typed broad-adapter implementation slice, but does not promote any
+scientific ledger row: assumption/domain preservation, independent result
+checking, operation-bound differential evidence, benchmarks, and platform
+qualification still gate the production profile.
+
 This profile remains stop-ship until the generated matrix covers, at minimum:
 
 - checked machine, arbitrary integer, rational, decimal, algebraic, real,
@@ -591,9 +645,9 @@ sufficient: the shipping flip itself still requires the ledger's exact
 
 At the current proposal baseline (2026-07-13), the conservative boundary
 advertises every ledger row with status `implemented` or `partial` backed by
-live fail-closed evidence anchors and excludes every `planned` row: 234 of 651
-spelling rows across 182 of 464 operations and 24 families, plus 57 of 59
-language-ledger rows.
+live fail-closed evidence anchors and excludes every `planned` row. The
+validator output, rather than a copied count here, is authoritative for the
+current proposed-profile numerator and full-ledger denominator.
 Review must prune or extend that boundary before approval; the validator
 output, not this paragraph, is authoritative for current numbers.
 

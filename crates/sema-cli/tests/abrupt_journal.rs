@@ -23,7 +23,8 @@ fn run_dirs(root: &Path) -> Vec<PathBuf> {
 
 #[test]
 fn abruptly_terminated_run_is_inspectable_but_never_replay_evidence() {
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("abrupt-journal");
+    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("abrupt-journal-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(
@@ -49,10 +50,11 @@ fn abruptly_terminated_run_is_inspectable_but_never_replay_evidence() {
                 break run_dir;
             }
         }
-        assert!(
-            Instant::now() < deadline,
-            "run was not published before timeout"
-        );
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("run was not published before timeout");
+        }
         thread::sleep(Duration::from_millis(10));
     };
     child.kill().unwrap();

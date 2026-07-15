@@ -65,5 +65,3 @@ def contract_belief_complete(hard_contracts_passed: bool, evidence: list[Complet
 **Returns** `bool`
 
 **Effects** `!{}`
-
-

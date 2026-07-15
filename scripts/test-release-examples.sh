@@ -21,7 +21,7 @@ find examples -type f -path '*/src/main.sema' -print \
   | sed 's#/src/main.sema$##' \
   | LC_ALL=C sort >"$projects"
 
-expected=35
+expected=36
 count="$(wc -l <"$projects" | tr -d ' ')"
 [ "$count" -eq "$expected" ] || {
   echo "release-example gate: expected $expected runnable examples, found $count" >&2

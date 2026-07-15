@@ -785,6 +785,20 @@ These describe compositional structure at a very abstract level.
 - Monads model sequencing, effects, optionality, state, IO, parsing, and async-like computations.
 - Products and coproducts correspond roughly to records/tuples and variants/sums in type theory.
 
+### Current bounded Sema surface
+
+Equation blocks admit one explicit finite representation:
+`[object_count, sources, targets, identities, composition]`, with zero-based
+morphism indices and `-1` only for non-composable table entries.
+`category_validate`, `category_compose`, `category_hom`, and
+`category_isomorphisms` cover laws and finite queries;
+`functor_validate` checks total object/morphism maps; and
+`natural_transformation_validate` checks component endpoints and every
+naturality square. The implementation exhaustively validates categories with
+at most 64 objects and 128 morphisms. Products, coproducts, limits, colimits,
+adjunctions, monads, enriched/higher categories, and proof certificates remain
+outside this bounded slice.
+
 ---
 
 ## 23. Type-Theoretic and Formal-System Operators
@@ -816,6 +830,20 @@ These are important in programming languages, proof assistants, formal verificat
 - Dependent types allow values to appear in types.
 - `Π` generalizes `forall`; `Σ` generalizes `exists`.
 - Formal proof systems rely heavily on judgments, contexts, reductions, and equivalences.
+
+### Current bounded Sema surface
+
+Equation blocks represent simply typed lambda terms as tagged lists using
+zero-based de Bruijn indices. Types are `Unit`, `Bool`, `Nat`,
+`["->", A, B]`, `["*", A, B]`, and `["+", A, B]`; terms include variables,
+lambdas, application, pairs/projections, injections/case, booleans/conditionals,
+natural literals, and successor. `stlc_type` infers under an explicit context,
+`stlc_check` compares an expected type, and closed well-typed terms support
+bounded capture-avoiding `stlc_normalize` and
+`stlc_definitional_equal`. Context, depth, node, reduction, and normalized
+output ceilings fail typed. Polymorphism, recursive and inductive definitions,
+effects, dependent products/sums, proof terms, eta equality, and
+normalization-by-evaluation are not claimed.
 
 ---
 

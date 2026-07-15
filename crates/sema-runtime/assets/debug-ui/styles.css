@@ -131,13 +131,33 @@ h2 { font-size: 17px; font-weight: 650; }
 .graph-edge { stroke: #42516a; stroke-opacity: .7; fill: none; }
 .graph-edge.dependency { stroke: #6ca6ff; stroke-opacity: .55; }
 .graph-node { stroke: rgba(255,255,255,.4); stroke-width: 1; fill: #172235; }
+.graph-node.critical-path { stroke: #ffca68; stroke-width: 3; filter: drop-shadow(0 0 5px rgba(255,202,104,.35)); }
 .graph-label, .lane-label { fill: #c6d1df; font: 10px ui-monospace, SFMono-Regular, Menlo, monospace; }
 .graph-count { fill: var(--muted); font: 9px ui-monospace, SFMono-Regular, Menlo, monospace; }
 .timeline-panel { margin-top: 14px; }
+.time-travel-controls {
+  display: grid;
+  grid-template-columns: max-content minmax(220px, 1fr) max-content max-content;
+  align-items: center;
+  gap: 12px;
+  margin: -2px 0 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: rgba(8, 13, 20, .45);
+  font: 10px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.time-travel-controls label { color: var(--muted); text-transform: uppercase; letter-spacing: .07em; }
+.time-travel-controls input { width: 100%; accent-color: var(--cyan); }
+.time-travel-controls output { min-width: 205px; color: var(--cyan); text-align: right; }
+.time-travel-controls button { padding: 6px 9px; border: 1px solid rgba(94,230,207,.28); border-radius: 7px; color: var(--cyan); background: rgba(94,230,207,.06); cursor: pointer; font: inherit; }
+.time-travel-controls button:disabled { color: var(--muted); border-color: var(--line); background: transparent; cursor: default; }
 .svg-scroll { overflow-x: auto; }
 .lane-line { stroke: #253044; stroke-width: 1; }
 .event-dot { stroke: #091018; stroke-width: 1.5; }
 .event-bar { opacity: .72; }
+.event-bar.critical-path { opacity: 1; stroke: #ffca68; stroke-width: 1.5; }
+.event-bar.retry { stroke-dasharray: 3 2; }
 
 .insight-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
 .insight-panel { min-width: 0; padding: 18px; }

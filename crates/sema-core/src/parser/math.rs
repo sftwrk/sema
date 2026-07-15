@@ -291,21 +291,21 @@ impl Parser {
                 },
             });
         }
-        if self.at(&Tok::Math('√'))
-            || self.at_ident("sqrt") && matches!(self.peek_at(1), Tok::Math(_))
-        {
-            // `sqrt(x)` parses as an ordinary call; `√x` as prefix.
-            if self.at(&Tok::Math('√')) {
-                self.bump();
-                let e = self.m_unary()?;
-                return Ok(MathExpr {
-                    span: start.merge(e.span),
-                    kind: MathKind::Unary {
-                        op: MathUnary::Sqrt,
-                        expr: Box::new(e),
-                    },
-                });
-            }
+        if self.at(&Tok::Math('√')) || self.at(&Tok::Math('∛')) {
+            let op = if self.at(&Tok::Math('√')) {
+                MathUnary::Sqrt
+            } else {
+                MathUnary::Cbrt
+            };
+            self.bump();
+            let e = self.m_unary()?;
+            return Ok(MathExpr {
+                span: start.merge(e.span),
+                kind: MathKind::Unary {
+                    op,
+                    expr: Box::new(e),
+                },
+            });
         }
         self.m_pow()
     }

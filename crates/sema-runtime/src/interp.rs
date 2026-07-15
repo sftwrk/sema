@@ -180,6 +180,12 @@ pub struct Interp {
     /// Authenticated in-process Lean evidence identities. Weak references avoid
     /// treating an allocator-reused address as proof-origin metadata.
     pub(crate) lean_evidence: BTreeMap<usize, std::rc::Weak<StructVal>>,
+    /// Authenticated in-process checked SMT result/proof identities. Weak
+    /// references prevent allocator-address reuse from authenticating a forgery.
+    pub(crate) smt_evidence: BTreeMap<usize, std::rc::Weak<StructVal>>,
+    /// Authenticated in-process CAS result identities. These results remain
+    /// explicitly unverified, but cannot be mutated into stronger evidence.
+    pub(crate) cas_evidence: BTreeMap<usize, std::rc::Weak<StructVal>>,
     /// Strict mode (`SEMA_STRICT=1`): recoverable degradations (a mis-estimated
     /// budget, a failed stream window) become hard errors instead of logged
     /// warnings. Off in production so the system self-heals; on in test/debug so
@@ -207,6 +213,9 @@ pub struct Interp {
     /// `python.*` calls; holds object handles so Python classes are usable
     /// natively. Started lazily; killed on drop.
     pub py: Option<crate::pybridge::PyWorker>,
+    /// Persistent pinned SymPy CAS worker, started lazily after `proc.run`
+    /// authorization and terminated with the interpreter.
+    pub(crate) cas: Option<crate::cas_adapter::CasWorker>,
     /// Unforgeable in-process identities and scopes for live Python handles.
     pub(crate) py_objects: BTreeMap<usize, crate::pybridge::PyObjectAuthority>,
     /// Declarative `bridge` modules already loaded into a foreign worker
@@ -219,6 +228,8 @@ pub struct Interp {
     /// Approval-bound C toolchain identities, cached only within this immutable
     /// project session so repeat calls perform no compiler discovery or hashing.
     pub(crate) c_compilers: BTreeMap<String, crate::cabi::CCompilerIdentity>,
+    /// Private writable directories retained until every foreign worker drops.
+    pub(crate) sandbox_scratch: Vec<crate::sandbox::SandboxScratch>,
     /// The most recent caught/propagated error, with its call frames (§5.48).
     /// Backs the `trace` keyword: the LLM-ready self-repair packet.
     pub last_error: Option<crate::trace::CapturedError>,
@@ -378,6 +389,18 @@ impl Interp {
                 "TypeError",
                 "LeanCheckResult has no implicit truth value; inspect .accepted explicitly",
             ),
+            Value::Struct(value) if self.is_smt_evidence(value) => self.err_at(
+                ctx,
+                span,
+                "TypeError",
+                "SMT evidence has no implicit truth value; inspect .accepted explicitly",
+            ),
+            Value::Struct(value) if self.is_cas_evidence(value) => self.err_at(
+                ctx,
+                span,
+                "TypeError",
+                "CAS evidence has no implicit truth value; inspect .verified explicitly",
+            ),
             Value::Tensor(tensor) if tensor.dtype() == TensorDType::Bool => self.err_at(
                 ctx,
                 span,
@@ -434,6 +457,22 @@ impl Interp {
                 span,
                 "TypeError",
                 "LeanCheckResult is immutable proof evidence",
+            );
+        }
+        if self.is_smt_evidence(value) {
+            return self.err_at(
+                ctx,
+                span,
+                "TypeError",
+                "SMT results and proof objects are immutable proof evidence",
+            );
+        }
+        if self.is_cas_evidence(value) {
+            return self.err_at(
+                ctx,
+                span,
+                "TypeError",
+                "CasResult is immutable external evidence",
             );
         }
         if value.ty == "PyObject" {
@@ -2482,15 +2521,32 @@ impl Interp {
         lambda: &Expr,
         span: Span,
     ) -> ExecResult<Value> {
-        let items = self.iter_values(ctx, iterable, span)?;
+        let iterable_value = self.eval(ctx, iterable)?;
+        let tensor_shape = match &iterable_value {
+            Value::Tensor(tensor) => Some(tensor.shape.clone()),
+            _ => None,
+        };
+        let items = self.iter_value(ctx, &iterable_value, span)?;
         let lam = self.eval(ctx, lambda)?;
         match op {
             "map" => {
-                let mut out = Vec::new();
+                let mut out = Vec::with_capacity(items.len());
                 for it in items {
                     out.push(self.call_value(ctx, &lam, vec![it], Vec::new(), span)?);
                 }
-                Ok(Value::list(out))
+                let Some(shape) = tensor_shape else {
+                    return Ok(Value::list(out));
+                };
+                let mapped = Value::list(out);
+                let tensor = match crate::tensor::from_value(&mapped) {
+                    Ok(Value::Tensor(tensor)) => tensor,
+                    Ok(_) => unreachable!("tensor construction returns a tensor"),
+                    Err(error) => return self.tensor_build_error(ctx, span, error),
+                };
+                Ok(Value::Tensor(Rc::new(TensorVal {
+                    shape,
+                    data: tensor.data.clone(),
+                })))
             }
             "filter" => {
                 let mut out = Vec::new();
@@ -2619,20 +2675,27 @@ impl Interp {
     }
 
     pub fn iter_values(&mut self, ctx: &Ctx, e: &Expr, span: Span) -> ExecResult<Vec<Value>> {
-        let v = self.eval(ctx, e)?;
-        match &v {
+        let value = self.eval(ctx, e)?;
+        self.iter_value(ctx, &value, span)
+    }
+
+    fn iter_value(&self, ctx: &Ctx, value: &Value, span: Span) -> ExecResult<Vec<Value>> {
+        match value {
             Value::List(items) => Ok(items.borrow().clone()),
             Value::Tuple(items) => Ok(items.to_vec()),
             Value::Dict(map) => Ok(map.borrow().keys().cloned().collect()),
-            Value::Str(s) => Ok(s.chars().map(|c| Value::str(c.to_string())).collect()),
+            Value::Str(text) => Ok(text
+                .chars()
+                .map(|character| Value::str(character.to_string()))
+                .collect()),
             // A tensor iterates over its flattened, dtype-preserving elements.
-            Value::Tensor(t) => Ok(t.flat_values()),
+            Value::Tensor(tensor) => Ok(tensor.flat_values()),
             Value::FiniteSet(set) => Ok(set.values().cloned().collect()),
             _ => self.err_at(
                 ctx,
                 span,
                 "TypeError",
-                &format!("{} is not iterable", v.type_name()),
+                &format!("{} is not iterable", value.type_name()),
             ),
         }
     }

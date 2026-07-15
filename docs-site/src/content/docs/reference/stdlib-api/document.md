@@ -63,5 +63,3 @@ def render(r: Report, nl: str) -> str !{}
 **Returns** `str`
 
 **Effects** `!{}`
-
-

@@ -189,6 +189,57 @@ pub fn from_math(v: MathValue) -> Result<Value, String> {
                 fields: RefCell::new(fields),
             }))
         }
+        MathValue::OptimizationProgram(result) => {
+            let fields = BTreeMap::from([
+                ("status".into(), Value::str(result.status.as_str())),
+                (
+                    "solution".into(),
+                    result
+                        .solution
+                        .map(|values| crate::tensor::try_tensor(vec![values.len()], values))
+                        .transpose()
+                        .map_err(|error| format!("optimization solution is invalid: {error:?}"))?
+                        .unwrap_or(Value::None),
+                ),
+                (
+                    "objective".into(),
+                    result.objective.map(Value::Float).unwrap_or(Value::None),
+                ),
+                (
+                    "primal_residual".into(),
+                    result
+                        .primal_residual
+                        .map(Value::Float)
+                        .unwrap_or(Value::None),
+                ),
+                (
+                    "optimality_residual".into(),
+                    result
+                        .optimality_residual
+                        .map(Value::Float)
+                        .unwrap_or(Value::None),
+                ),
+                (
+                    "bound".into(),
+                    result.bound.map(Value::Float).unwrap_or(Value::None),
+                ),
+                (
+                    "relative_gap".into(),
+                    result.relative_gap.map(Value::Float).unwrap_or(Value::None),
+                ),
+                (
+                    "iterations".into(),
+                    Value::Int(i64::from(result.iterations)),
+                ),
+                ("nodes".into(), Value::Int(i64::from(result.nodes))),
+                ("method".into(), Value::str(result.method)),
+                ("scope".into(), Value::str(result.scope)),
+            ]);
+            Value::Struct(Rc::new(StructVal {
+                ty: "OptimizationResult".into(),
+                fields: RefCell::new(fields),
+            }))
+        }
         MathValue::Proof(result) => proof_value(result)?,
         MathValue::Sym(value) => match &*value {
             Sym::Exact(exact) => exact_exit(exact)?,

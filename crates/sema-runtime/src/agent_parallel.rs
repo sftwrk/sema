@@ -938,7 +938,7 @@ mod tests {
     }
 
     #[test]
-    fn memoized_parallel_resume_encodes_no_transport_inputs() {
+    fn memoized_parallel_fork_encodes_no_transport_inputs() {
         let root = parallel_project("sema-agent-memo-transport");
         PARALLEL_INPUT_ENCODINGS.with(|count| count.set(0));
         crate::loader::run_project(&root).unwrap();
@@ -947,8 +947,12 @@ mod tests {
             .unwrap()
             .pop()
             .unwrap();
+        let checkpoint = crate::circuit::list_checkpoints(&root, &run_id)
+            .unwrap()
+            .pop()
+            .unwrap();
         PARALLEL_INPUT_ENCODINGS.with(|count| count.set(0));
-        crate::circuit::resume_project(&root, &run_id).unwrap();
+        crate::circuit::fork_project(&root, &run_id, &checkpoint.key).unwrap();
         assert_eq!(PARALLEL_INPUT_ENCODINGS.with(std::cell::Cell::get), 0);
         fs::remove_dir_all(root).unwrap();
     }

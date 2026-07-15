@@ -190,7 +190,7 @@ fn runtime_fs_and_code_patch_cannot_modify_config() {
         ),
         (
             "code-patch",
-            "def main() -> None !{code.patch}:\n    code.patch(\"sema.toml\", \"audit\", \"off\")\n",
+            "def main() -> None !{code.patch, fs.read, fs.write}:\n    code.patch(\"sema.toml\", \"audit\", \"off\")\n",
         ),
     ] {
         let root = project(name, body);
@@ -200,4 +200,19 @@ fn runtime_fs_and_code_patch_cannot_modify_config() {
         assert!(error.contains("danger floor"), "{name}: {error}");
         assert_eq!(fs::read_to_string(root.join("sema.toml")).unwrap(), original);
     }
+}
+
+#[test]
+fn code_patch_uses_its_declared_resource_scope() {
+    let root = project(
+        "code-patch-scope",
+        "def main() -> None !{code.patch(\"allowed.txt\")}:\n    code.patch(\"allowed.txt\", \"old\", \"new\")\n    code.patch(\"blocked.txt\", \"old\", \"new\")\n",
+    );
+    fs::write(root.join("allowed.txt"), "old").unwrap();
+    fs::write(root.join("blocked.txt"), "old").unwrap();
+
+    let error = load_error(&root);
+    assert!(error.contains("code.patch(\"blocked.txt\")"), "{error}");
+    assert_eq!(fs::read_to_string(root.join("allowed.txt")).unwrap(), "new");
+    assert_eq!(fs::read_to_string(root.join("blocked.txt")).unwrap(), "old");
 }

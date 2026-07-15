@@ -3,7 +3,8 @@ from finops_ledger.ingest import parse_statement_file
 from finops_ledger.policies import redact_account_number, replace_digits_after_prefix
 from finops_ledger.reconcile import candidate_score, decide_match, exact_amount_match, propose_candidates
 from finops_ledger.reporting import needs_activity_review, sanitize_draft
-from finops_ledger.supervision import run_reconciliation_batch
+from finops_ledger.supervision import degraded_summary_is_safe, failed_batch_replays_fixed, run_reconciliation_batch
+from finops_ledger.totals import escalation_threshold, fee_estimate, mean_amount_floor, net_position
 
 assure gold
 
@@ -116,3 +117,15 @@ test "typed snapshot rejection returns an explicit degraded batch summary":
     ensure fallback.decisions == 0
     ensure fallback.drafts == 0
     ensure fallback.degraded
+
+test "certified control kernels preserve exact neutral and signed results":
+    totals = [125000, -30450, 4750]
+    ensure net_position([]) == 0
+    ensure net_position(totals) == 99300
+    ensure mean_amount_floor(totals) == 33100
+    ensure fee_estimate(net_position(totals), 25) == 248
+    ensure escalation_threshold({"high": 250000, "severe": 50000}, "severe") == 50000
+
+test "supervision gates stay fail closed":
+    ensure degraded_summary_is_safe()
+    ensure not failed_batch_replays_fixed()

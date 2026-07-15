@@ -1,12 +1,14 @@
 use std::cmp::Ordering;
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use num_bigint::BigInt;
 use num_traits::{ToPrimitive, Zero};
 use sema_core::ast::BinOp;
 use sema_math::{
-    AlgebraicReal, ApproxDomainError, Complex64, Interval64, IntervalError, Quantity64,
-    Quaternion64, RealBall64, ScientificDomainError,
+    canonical_unit, physical_constant as resolve_physical_constant, si_prefix_scale, AlgebraicReal,
+    ApproxDomainError, Complex64, Interval64, IntervalError, Quantity64, Quaternion64, RealBall64,
+    ScientificDomainError, SI_BASE_UNITS, SI_DERIVED_UNITS,
 };
 
 use crate::decimal::{DecimalRounding, DecimalVal};
@@ -122,6 +124,90 @@ pub(crate) fn convert_quantity(value: &Value, unit: &str) -> Result<Value, Domai
         .converted(unit)
         .map(Value::Float)
         .map_err(map_scientific_error)
+}
+
+pub(crate) fn quantity_dimensions(value: &Value) -> Result<Value, DomainOpError> {
+    Ok(Value::list(
+        dimensions(value)?
+            .into_iter()
+            .map(|exponent| Value::Int(i64::from(exponent)))
+            .collect(),
+    ))
+}
+
+pub(crate) fn quantity_dimensions_match(
+    left: &Value,
+    right: &Value,
+) -> Result<Value, DomainOpError> {
+    Ok(Value::Bool(dimensions(left)? == dimensions(right)?))
+}
+
+pub(crate) fn simplify_unit(value: &Value) -> Result<Value, DomainOpError> {
+    Ok(Value::str(canonical_unit(dimensions(value)?)))
+}
+
+pub(crate) fn unit_table(base: bool) -> Value {
+    let definitions = if base {
+        SI_BASE_UNITS
+    } else {
+        SI_DERIVED_UNITS
+    };
+    let values = definitions
+        .iter()
+        .map(|(name, dimensions)| {
+            (
+                (*name).to_string(),
+                Value::list(
+                    dimensions
+                        .iter()
+                        .map(|exponent| Value::Int(i64::from(*exponent)))
+                        .collect(),
+                ),
+            )
+        })
+        .collect::<BTreeMap<_, _>>();
+    Value::dict(values)
+}
+
+pub(crate) fn unit_prefix(prefix: &str) -> Result<Value, DomainOpError> {
+    si_prefix_scale(prefix)
+        .map(Value::Float)
+        .map_err(map_scientific_error)
+}
+
+pub(crate) fn physical_constant(name: &str) -> Result<Value, DomainOpError> {
+    resolve_physical_constant(name)
+        .map(quantity_value)
+        .map_err(map_scientific_error)
+}
+
+pub(crate) fn quantity_uncertainty(
+    center: &Value,
+    uncertainty: &Value,
+) -> Result<Value, DomainOpError> {
+    let center = as_quantity(center)?;
+    let uncertainty = as_quantity(uncertainty)?
+        .absolute()
+        .map_err(map_scientific_error)?;
+    let lower = center
+        .checked_sub(uncertainty)
+        .map_err(map_scientific_error)?;
+    let upper = center
+        .checked_add(uncertainty)
+        .map_err(map_scientific_error)?;
+    Ok(Value::tuple(vec![
+        quantity_value(lower),
+        quantity_value(upper),
+    ]))
+}
+
+fn dimensions(value: &Value) -> Result<[i16; 7], DomainOpError> {
+    match value {
+        Value::Str(unit) => Quantity64::new(1.0, unit)
+            .map(|quantity| quantity.dimensions())
+            .map_err(map_scientific_error),
+        _ => as_quantity(value).map(Quantity64::dimensions),
+    }
 }
 
 pub(crate) fn quaternion(w: f64, x: f64, y: f64, z: f64) -> Result<Value, DomainOpError> {

@@ -58,6 +58,12 @@
           <div><p class="eyebrow">PAIRED MONOTONIC SPANS</p><h2>Timeline</h2></div>
           <span id="timeline-note" class="muted">Waiting for events</span>
         </div>
+        <div class="time-travel-controls" aria-label="Read-only observation time travel">
+          <label for="time-travel-cursor">Observation cursor</label>
+          <input id="time-travel-cursor" type="range" min="0" max="0" step="1" value="0" disabled>
+          <output id="time-travel-label" for="time-travel-cursor">Live · no typed observations</output>
+          <button id="time-travel-live" type="button" disabled>Return live</button>
+        </div>
         <div class="svg-scroll"><svg id="timeline" role="img" aria-label="Event timeline" viewBox="0 0 1000 280"></svg></div>
       </section>
 
@@ -77,6 +83,14 @@
         <article class="panel insight-panel">
           <div class="panel-heading"><div><p class="eyebrow">PROGRAM</p><h2>Source snapshot</h2></div><span class="muted">Immutable only</span></div>
           <div id="source-facts" class="insight-facts"></div>
+        </article>
+        <article class="panel insight-panel">
+          <div class="panel-heading"><div><p class="eyebrow">EXECUTION</p><h2>Critical path &amp; retries</h2></div><span class="muted">Closed spans only</span></div>
+          <div id="execution-facts" class="insight-facts"></div>
+        </article>
+        <article class="panel insight-panel">
+          <div class="panel-heading"><div><p class="eyebrow">PROOF</p><h2>Trust drift &amp; loss</h2></div><span class="muted">Typed evidence only</span></div>
+          <div id="proof-facts" class="insight-facts"></div>
         </article>
       </section>
 

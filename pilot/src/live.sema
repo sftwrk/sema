@@ -1,0 +1,314 @@
+"""Causal per-tick analysis for the adaptive-dynamics showcase.
+
+Every analysis is derived only from the observation prefix carried by LiveState.
+Candidate fitting remains unavailable until its training and held-out validation
+transitions have arrived.
+"""
+
+from pilot.domain import ControlAction, ControlDecision, LorenzParameters, LorenzState, Observation, StepForecast, family_name, nominal_parameters, observation_state
+from pilot.equations import forecast_residual, integrate_state, predict_observation
+from pilot.estimation import active_nominal, fit_candidates, parameters_from_model, window_error
+from pilot.horizons import estimate_horizon
+from pilot.policy import forecast_decision
+from pilot.runtime import calibrated_detector, selection_policy
+from pilot.simulation import hidden_parameters, observe
+from std.adaptive_dynamics import CandidateValidation, RegimeStatus, ResidualDetector, ValidationStatus, update_detector
+from std.epistemic import Horizon
+
+
+struct LiveConfig:
+    steps: int
+    shift_step: int
+    calibration_count: int
+    dt: f64
+    forcing: f64
+    error_limit: f64
+    playback_hz: f64
+    invariant steps > 16 and steps <= 256
+    invariant shift_step > calibration_count and shift_step + 12 <= steps
+    invariant calibration_count >= 4
+    invariant dt > 0.0
+    invariant abs(forcing) <= 64.0
+    invariant error_limit > 0.0
+    invariant playback_hz > 0.0 and playback_hz <= 120.0
+
+
+struct LiveState:
+    config: LiveConfig
+    truth: LorenzState
+    observations: list[Observation]
+    numerical_error: f64
+    invariant len(observations) > 0 and len(observations) <= 257
+    invariant len(observations) == truth.step + 1
+    invariant observations[len(observations) - 1].step == truth.step
+    invariant numerical_error >= 0.0
+
+
+struct DetectionSnapshot:
+    detected_step: int
+    baseline_mean: f64
+    baseline_scale: f64
+    score: f64
+    status: RegimeStatus
+    invariant detected_step >= 0
+    invariant baseline_mean >= 0.0
+    invariant baseline_scale > 0.0
+    invariant score >= 0.0
+
+
+struct CandidateSnapshot:
+    adaptation_step: int
+    parameter: Option[CandidateValidation]
+    structural: Option[CandidateValidation]
+    active_parameters: LorenzParameters
+    active_model_id: str
+    structural_active: bool
+    invariant adaptation_step >= 0
+    invariant len(active_model_id) > 0
+
+
+struct LiveResiduals:
+    static_model: f64
+    parameter_only: f64
+    adaptive_runtime: f64
+    invariant static_model >= 0.0
+    invariant parameter_only >= 0.0
+    invariant adaptive_runtime >= 0.0
+
+
+struct LiveEvent:
+    sequence: int
+    kind: str
+    visibility: str
+    severity: str
+    reason: str
+    invariant sequence >= 0
+    invariant len(kind) > 0
+    invariant visibility == "runtime" or visibility == "oracle"
+    invariant len(severity) > 0
+    invariant len(reason) > 0
+
+
+struct LiveAnalysis:
+    detection: DetectionSnapshot
+    candidates: CandidateSnapshot
+    residuals: LiveResiduals
+    horizon_residual: f64
+    horizon: Horizon
+    decision: ControlDecision
+    forecast_path: list[LorenzState]
+    recovery_step: int
+    phase: str
+    events: list[LiveEvent]
+    invariant horizon_residual >= 0.0
+    invariant len(forecast_path) == 9
+    invariant recovery_step >= 0
+    invariant len(phase) > 0
+    invariant len(events) <= 8
+
+
+def default_config() -> LiveConfig !{}:
+    return LiveConfig(steps=40, shift_step=18, calibration_count=8, dt=0.02, forcing=8.0, error_limit=0.05, playback_hz=4.0)
+
+
+def initial_state(config: LiveConfig) -> LiveState !{}:
+    truth = LorenzState(x=1.0, y=1.0, z=1.0, t=0.0, step=0)
+    return LiveState(config=config, truth=truth, observations=[observe(truth)], numerical_error=0.0)
+
+
+def complete(state: LiveState) -> bool !{}:
+    return state.truth.step >= state.config.steps
+
+
+def advance_state(state: LiveState) -> LiveState !{}:
+    require not complete(state)
+    next_step = state.truth.step + 1
+    integrated = integrate_state(state.truth, state.config.dt, hidden_parameters(next_step, state.config.shift_step, state.config.forcing))
+    mut observations = []
+    for item in state.observations:
+        observations.append(item)
+    observations.append(observe(integrated.state))
+    return LiveState(config=state.config, truth=integrated.state, observations=observations, numerical_error=integrated.numerical_error)
+
+
+def prefix_detection(stream: list[Observation], config: LiveConfig) -> DetectionSnapshot !{}:
+    if len(stream) <= config.calibration_count:
+        return DetectionSnapshot(detected_step=0, baseline_mean=0.0, baseline_scale=1.0, score=0.0, status=RegimeStatus.unknown)
+    mut detector = calibrated_detector(stream, config.calibration_count, config.dt, nominal_parameters())
+    mut detected_step = 0
+    for index in range(config.calibration_count + 1, len(stream)):
+        residual = forecast_residual(stream[index - 1], stream[index], config.dt, nominal_parameters())
+        detector = update_detector(detector, residual, stream[index].t)
+        if detected_step == 0 and detector.status == RegimeStatus.shifted:
+            detected_step = index
+    return DetectionSnapshot(
+        detected_step=detected_step,
+        baseline_mean=detector.baseline_mean,
+        baseline_scale=detector.baseline_scale,
+        score=detector.score,
+        status=detector.status,
+    )
+
+
+def candidate_snapshot(stream: list[Observation], detection: DetectionSnapshot, config: LiveConfig) -> CandidateSnapshot !{}:
+    adaptation_step = detection.detected_step + 6 if detection.detected_step > 0 else 0
+    if adaptation_step == 0 or len(stream) <= adaptation_step:
+        return CandidateSnapshot(
+            adaptation_step=adaptation_step,
+            parameter=None,
+            structural=None,
+            active_parameters=nominal_parameters(),
+            active_model_id="nominal-v1",
+            structural_active=false,
+        )
+    training_start = adaptation_step - 8
+    reference_validation = window_error(stream, training_start + 4, 4, config.dt, nominal_parameters())
+    initial = active_nominal(reference_validation)
+    fits = fit_candidates(stream, training_start, 4, training_start + 4, 4, config.dt, initial, selection_policy())
+    structural_active = fits.parameter.status == ValidationStatus.failed and fits.structural.status == ValidationStatus.passed
+    if structural_active:
+        return CandidateSnapshot(
+            adaptation_step=adaptation_step,
+            parameter=Some(fits.parameter),
+            structural=Some(fits.structural),
+            active_parameters=parameters_from_model(fits.structural.model),
+            active_model_id=fits.structural.model.id,
+            structural_active=true,
+        )
+    return CandidateSnapshot(
+        adaptation_step=adaptation_step,
+        parameter=Some(fits.parameter),
+        structural=Some(fits.structural),
+        active_parameters=nominal_parameters(),
+        active_model_id="nominal-v1",
+        structural_active=false,
+    )
+
+
+def parameter_candidate_parameters(candidates: CandidateSnapshot) -> LorenzParameters !{}:
+    match candidates.parameter:
+        case Some(validation):
+            return parameters_from_model(validation.model)
+        case None:
+            return nominal_parameters()
+
+
+def transition_parameters(step: int, candidates: CandidateSnapshot) -> LorenzParameters !{}:
+    if candidates.structural_active and step > candidates.adaptation_step:
+        return candidates.active_parameters
+    return nominal_parameters()
+
+
+def current_residuals(stream: list[Observation], candidates: CandidateSnapshot, config: LiveConfig) -> LiveResiduals !{}:
+    if len(stream) == 1:
+        return LiveResiduals(static_model=0.0, parameter_only=0.0, adaptive_runtime=0.0)
+    current = len(stream) - 1
+    static_residual = forecast_residual(stream[current - 1], stream[current], config.dt, nominal_parameters())
+    parameter_residual = forecast_residual(stream[current - 1], stream[current], config.dt, parameter_candidate_parameters(candidates))
+    adaptive_residual = forecast_residual(stream[current - 1], stream[current], config.dt, transition_parameters(current, candidates))
+    return LiveResiduals(static_model=static_residual, parameter_only=parameter_residual, adaptive_runtime=adaptive_residual)
+
+
+def horizon_residual(state: LiveState, candidates: CandidateSnapshot, residuals: LiveResiduals) -> f64 !{}:
+    step = state.truth.step
+    if candidates.structural_active and step == candidates.adaptation_step:
+        current = len(state.observations) - 1
+        return forecast_residual(state.observations[current - 1], state.observations[current], state.config.dt, candidates.active_parameters)
+    return residuals.adaptive_runtime
+
+
+def forecast_path(observation: Observation, parameters: LorenzParameters, dt: f64) -> list[LorenzState] !{}:
+    mut path = [observation_state(observation)]
+    mut state = path[0]
+    for _ in range(8):
+        state = integrate_state(state, dt, parameters).state
+        path.append(state)
+    return path
+
+
+def first_recovery_step(stream: list[Observation], candidates: CandidateSnapshot, config: LiveConfig) -> int !{}:
+    if not candidates.structural_active:
+        return 0
+    required_steps = selection_policy().required_horizon_steps
+    for index in range(candidates.adaptation_step + 1, len(stream)):
+        residual = forecast_residual(stream[index - 1], stream[index], config.dt, candidates.active_parameters)
+        horizon = estimate_horizon(stream[index], candidates.active_parameters, residual, config.dt, config.error_limit, 8)
+        if horizon.valid and horizon.steps >= required_steps and residual <= config.error_limit:
+            return index
+    return 0
+
+
+def phase_name(state: LiveState, detection: DetectionSnapshot, candidates: CandidateSnapshot, recovery_step: int) -> str !{}:
+    step = state.truth.step
+    if complete(state):
+        return "complete"
+    if step < state.config.calibration_count:
+        return "calibrating"
+    if detection.detected_step == 0:
+        return "nominal"
+    if step < candidates.adaptation_step:
+        return "shifted"
+    if recovery_step == 0:
+        return "adapting"
+    return "recovered"
+
+
+def decision_for(state: LiveState, detection: DetectionSnapshot, candidates: CandidateSnapshot, residuals: LiveResiduals, horizon: Horizon, recovery_step: int) -> ControlDecision !{}:
+    step = state.truth.step
+    if step < state.config.calibration_count:
+        return ControlDecision(action=ControlAction.observe, reason="calibrating bounded residual evidence", horizon_steps=0, residual=residuals.adaptive_runtime)
+    if candidates.structural_active and step == candidates.adaptation_step:
+        return ControlDecision(action=ControlAction.abstain, reason="activated structural model awaits its first post-activation residual", horizon_steps=0, residual=residuals.adaptive_runtime)
+    regime = RegimeStatus.stable
+    if detection.detected_step > 0 and recovery_step == 0:
+        regime = RegimeStatus.shifted
+    previous = state.observations[max(0, len(state.observations) - 2)]
+    forecast = predict_observation(previous, state.config.dt, transition_parameters(step, candidates))
+    return forecast_decision(forecast, residuals.adaptive_runtime, horizon, regime, selection_policy().required_horizon_steps, state.config.error_limit)
+
+
+def event(sequence: int, kind: str, visibility: str, severity: str, reason: str) -> LiveEvent !{}:
+    return LiveEvent(sequence=sequence, kind=kind, visibility=visibility, severity=severity, reason=reason)
+
+
+def current_events(state: LiveState, detection: DetectionSnapshot, candidates: CandidateSnapshot, decision: ControlDecision, recovery_step: int) -> list[LiveEvent] !{}:
+    step = state.truth.step
+    base = step * 10
+    mut events = []
+    if step == state.config.shift_step:
+        events.append(event(base, "latent_regime_shift", "oracle", "warning", "hidden forcing entered the physical dynamics; the runtime has not been told"))
+    if step == detection.detected_step and detection.detected_step > 0:
+        events.append(event(base + 1, "regime_shifted", "runtime", "critical", "three consecutive standardized residual excursions confirmed a structural shift"))
+        events.append(event(base + 2, "horizon_contracted", "runtime", "critical", "the combined reliable forecast horizon fell below policy requirements"))
+    if step == candidates.adaptation_step and candidates.structural_active:
+        events.append(event(base + 3, "candidate_rejected", "runtime", "warning", "parameter-only refitting failed held-out validation"))
+        events.append(event(base + 4, "candidate_validated", "runtime", "success", "the forced equation family passed held-out validation and invariants"))
+        events.append(event(base + 5, "model_activated", "runtime", "success", "the validated structural model became active after the dwell and hysteresis gates"))
+    if decision.action == ControlAction.abstain:
+        events.append(event(base + 6, "action_abstained", "runtime", "warning", decision.reason))
+    if step == recovery_step and recovery_step > 0:
+        events.append(event(base + 7, "horizon_restored", "runtime", "success", "the validated model restored the required conditional forecast horizon"))
+    return events
+
+
+def analyze(state: LiveState) -> LiveAnalysis !{}:
+    detection = prefix_detection(state.observations, state.config)
+    candidates = candidate_snapshot(state.observations, detection, state.config)
+    residuals = current_residuals(state.observations, candidates, state.config)
+    current = state.observations[len(state.observations) - 1]
+    current_horizon_residual = horizon_residual(state, candidates, residuals)
+    horizon = estimate_horizon(current, candidates.active_parameters, current_horizon_residual, state.config.dt, state.config.error_limit, 8)
+    recovery_step = first_recovery_step(state.observations, candidates, state.config)
+    decision = decision_for(state, detection, candidates, residuals, horizon, recovery_step)
+    return LiveAnalysis(
+        detection=detection,
+        candidates=candidates,
+        residuals=residuals,
+        horizon_residual=current_horizon_residual,
+        horizon=horizon,
+        decision=decision,
+        forecast_path=forecast_path(current, candidates.active_parameters, state.config.dt),
+        recovery_step=recovery_step,
+        phase=phase_name(state, detection, candidates, recovery_step),
+        events=current_events(state, detection, candidates, decision, recovery_step),
+    )

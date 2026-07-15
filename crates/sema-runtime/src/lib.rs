@@ -10,6 +10,7 @@ mod bytecode;
 mod cabi;
 mod calls;
 mod capability;
+mod cas_adapter;
 mod circuit;
 mod circuit_exec;
 mod circuit_store;
@@ -18,6 +19,7 @@ mod circuit_store;
     allow(dead_code)
 )]
 mod config;
+mod confined_fs;
 mod construct;
 mod dap;
 #[cfg_attr(feature = "no-journal", allow(dead_code))]
@@ -55,11 +57,13 @@ mod realmodel;
 mod repl;
 mod replay;
 mod rex;
+mod run_lifecycle;
 mod sandbox;
 mod scheduler;
 mod semantic;
 mod service;
 mod skills;
+mod smt_adapter;
 mod solver;
 mod staged;
 mod stdlib;
@@ -112,6 +116,11 @@ pub use lean::{inspect_lean_toolchain, LeanToolchainManifestReport};
 pub use loader::{run_project, run_project_vm, RunOutcome, Session, SessionCall};
 pub use repl::run_repl;
 pub use replay::{replay_project_against, run_evidence_digest, ReplayComparison, ReplayDigest};
+pub use run_lifecycle::{
+    anchor_journal_run, maintain_journal_runs, recover_quarantined_run, JournalAnchorReport,
+    RunLifecycleOptions, RunLifecycleReport, DEFAULT_ORPHAN_GRACE_SECONDS,
+    DEFAULT_RECOVERY_GRACE_SECONDS,
+};
 pub use value::{
     IntegerLimitError, RationalError, Value, MAX_EXACT_INTEGER_BITS,
     MAX_EXACT_INTEGER_DECIMAL_DIGITS,
