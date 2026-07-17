@@ -1,0 +1,111 @@
+"""Executable OpenMM vertical with a synchronized non-authoritative Rerun projection."""
+
+from biological_computer.openmm import openmm_adapter, openmm_backend
+from biological_computer.coarse import coarse_backend
+from biological_computer.ensemble import ensemble_backend
+from biological_computer.rare_event import rare_event_backend
+from biological_computer.mace import mace_backend
+from biological_computer.rerun import rerun_projection
+from biological_computer.viewer import viewer_backend
+
+assure silver
+
+
+
+def main() -> None !{ffi.call}:
+    probe = openmm_adapter.backend_probe()
+    if probe.available:
+        result = openmm_backend.run_openmm_cpu()
+        coarse_result = coarse_backend.analyze_coarse_state(
+            "coarse.toml",
+            result.frames_path,
+            "runs/cpu/" + result.benchmark_id + "-coarse.json",
+            result.frames_sha256,
+        )
+        ensure coarse_result.source_frames_sha256 == result.frames_sha256
+        ensure coarse_result.source_model_sha256 == result.system_sha256
+        ensure coarse_result.source_parameter_sha256 == result.config_sha256
+        ensemble_result = ensemble_backend.run_ensemble(
+            "ensemble.toml",
+            "coarse.toml",
+            "runs/ensemble/" + result.benchmark_id + "-ensemble.json",
+        )
+        ensure ensemble_result.benchmark_config_sha256 == result.config_sha256
+        ensure ensemble_result.coarse_config_sha256 == coarse_result.config_sha256
+        ensure ensemble_result.source_model_sha256 == result.system_sha256
+        rare_event_result = rare_event_backend.run_metadynamics(
+            "rare_event.toml",
+            "runs/rare-event/symmetric-double-well.json",
+        )
+        mace_result = mace_backend.run_profile(
+            "mace.toml",
+            "runs/mace/direct.json",
+            "runs/mace/mace_mp_0a_small_si_v1.json",
+        )
+        ensure mace_result.direct_parity_pass
+        ensure mace_result.technical_pass
+        ensure mace_result.uncertainty_available == false
+        ensure mace_result.molecular_validated == false
+        recording = rerun_projection.record_run(
+            result.frames_path,
+            coarse_result.result_path,
+            ensemble_result.result_path,
+            rare_event_result.result_path,
+            mace_result.result_path,
+            ".sema/cache/inputs/" + result.input_sha256 + ".pdb",
+            "runs/cpu/" + result.benchmark_id + ".rrd",
+            result.result_sha256,
+        )
+        ensure recording.source_frames_sha256 == result.frames_sha256
+        ensure recording.source_result_sha256 == result.result_sha256
+        ensure recording.coarse_result_sha256 == coarse_result.result_sha256
+        ensure recording.ensemble_result_sha256 == ensemble_result.result_sha256
+        ensure recording.ensemble_sampling_converged == ensemble_result.converged
+        ensure recording.rare_event_result_sha256 == rare_event_result.result_sha256
+        ensure recording.rare_event_technical_converged == rare_event_result.converged
+        ensure recording.mace_result_sha256 == mace_result.result_sha256
+        ensure recording.mace_technical_pass == mace_result.technical_pass
+        ensure recording.mace_uncertainty_available == mace_result.uncertainty_available
+        ensure recording.mace_molecular_validated == mace_result.molecular_validated
+        ensure recording.model_sha256 == result.system_sha256
+        ensure recording.parameter_sha256 == result.config_sha256
+        viewer_scene = viewer_backend.prepare()
+        ensure viewer_scene.source_result_sha256 == result.result_sha256
+        ensure viewer_scene.source_frames_sha256 == result.frames_sha256
+        print("backend=" + probe.engine + " version=" + probe.version)
+        print("benchmark=" + result.benchmark_id + " platform=" + result.platform)
+        print("frames=" + str(result.frames) + " result_sha256=" + result.result_sha256)
+        print("recording=" + recording.path + " sha256=" + recording.sha256)
+        print("viewer_scene=" + viewer_scene.path + " sha256=" + viewer_scene.file_sha256)
+        print("equation_terms=" + str(recording.equation_terms))
+        print(
+            "coarse_samples=" + str(coarse_result.samples)
+            + " transitions=" + str(coarse_result.transitions)
+            + " effective_samples=" + str(coarse_result.effective_samples)
+            + " converged=" + str(coarse_result.sampling_converged)
+        )
+        print(
+            "ensemble_replicas=" + str(ensemble_result.replicas)
+            + " transitions=" + str(ensemble_result.transitions)
+            + " effective_samples=" + str(ensemble_result.effective_samples)
+            + " rhat=" + str(ensemble_result.rhat_max)
+            + " converged=" + str(ensemble_result.converged)
+        )
+        print(
+            "rare_event=" + rare_event_result.benchmark_id
+            + " replicas=" + str(rare_event_result.replicas)
+            + " min_transitions=" + str(rare_event_result.min_transitions)
+            + " left_population=" + str(rare_event_result.left_population_mean)
+            + " delta_f_kj_mol="
+            + str(rare_event_result.free_energy_difference_mean_kj_mol)
+            + " converged=" + str(rare_event_result.converged)
+        )
+        print(
+            "mace_profile=" + mace_result.profile_id
+            + " checkpoint_sha256=" + mace_result.checkpoint_sha256
+            + " direct_parity=" + str(mace_result.direct_parity_pass)
+            + " technical_pass=" + str(mace_result.technical_pass)
+            + " molecular_validated=" + str(mace_result.molecular_validated)
+        )
+    else:
+        print("phase=2 state=blocked reason=" + probe.detail)

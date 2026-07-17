@@ -1,0 +1,34 @@
+schema = "sema.coarse-state/v1"
+id = "ala2_phi_psi_nearest_v1"
+temperature_k = 300.0
+lag_frames = 1
+pseudocount = 0.5
+max_frames = 101
+max_output_bytes = 1048576
+
+[validation]
+max_periodic_distance_rad = 3.141592653589793
+min_samples = 100
+min_observed_basins = 2
+min_transitions = 1
+min_effective_samples = 5.0
+
+[[basins]]
+id = "c7eq"
+phi_rad = -1.3962634015954636
+psi_rad = 1.3962634015954636
+
+[[basins]]
+id = "alpha_r"
+phi_rad = -1.0471975511965976
+psi_rad = -0.7853981633974483
+
+[[basins]]
+id = "alpha_l"
+phi_rad = 1.0471975511965976
+psi_rad = 0.7853981633974483
+
+[[basins]]
+id = "c7ax"
+phi_rad = 1.0471975511965976
+psi_rad = -1.3962634015954636

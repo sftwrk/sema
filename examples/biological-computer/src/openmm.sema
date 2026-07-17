@@ -1,0 +1,78 @@
+"""Pinned OpenMM bridge contracts for the first scientific vertical."""
+
+assure silver
+
+
+struct BackendProbe:
+    available: bool
+    engine: str
+    version: str
+    platforms: list[str]
+    detail: str
+    invariant len(engine) > 0
+    invariant len(version) > 0
+    invariant len(detail) > 0
+
+
+struct OpenMMRun:
+    schema: str
+    benchmark_id: str
+    profile_id: str
+    engine_version: str
+    platform: str
+    platform_properties: list[str]
+    config_sha256: str
+    input_sha256: str
+    system_sha256: str
+    atom_count: int
+    bond_count: int
+    steps: int
+    frames: int
+    initial_potential_energy_kj_mol: f64
+    initial_max_force_kj_mol_nm: f64
+    initial_force_sha256: str
+    minimized_potential_energy_kj_mol: f64
+    minimized_max_force_kj_mol_nm: f64
+    minimized_force_sha256: str
+    nve_initial_total_energy_kj_mol: f64
+    nve_final_total_energy_kj_mol: f64
+    nve_drift_kj_mol: f64
+    frames_sha256: str
+    state_arrays_sha256: str
+    frames_path: str
+    initial_forces_path: str
+    minimized_forces_path: str
+    result_sha256: str
+    invariant schema == "sema.openmm-benchmark/v1"
+    invariant platform == "CPU" or platform == "Reference"
+    invariant atom_count > 0
+    invariant bond_count > 0
+    invariant steps >= 0
+    invariant frames > 0
+    invariant len(config_sha256) == 64
+    invariant len(input_sha256) == 64
+    invariant len(system_sha256) == 64
+    invariant len(initial_force_sha256) == 64
+    invariant len(minimized_force_sha256) == 64
+    invariant len(frames_sha256) == 64
+    invariant len(state_arrays_sha256) == 64
+    invariant len(result_sha256) == 64
+
+
+bridge python.inline openmm_adapter from "foreign/python/openmm_adapter.py":
+    deps "python>=3.12,<3.13"
+    expose:
+        def backend_probe() -> BackendProbe !{ffi.call}:
+            sem "Import pinned OpenMM and enumerate real runtime platforms"
+            ensure len(result.detail) > 0
+            ensure result.engine == "OpenMM"
+
+
+bridge python.inline openmm_backend from "foreign/python/scientific_backend.py":
+    deps "python>=3.12,<3.13"
+    expose:
+        def run_openmm_cpu() -> OpenMMRun !{ffi.call}:
+            sem "Run the fixed bounded benchmark on the qualified CPU platform"
+            ensure result.platform == "CPU"
+            ensure result.frames > 0
+            ensure len(result.result_sha256) == 64

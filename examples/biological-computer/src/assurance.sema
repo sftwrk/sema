@@ -1,0 +1,325 @@
+"""Behavioral assurance gates for the multiscale biological-computer contracts."""
+
+from biological_computer.discovery import CandidateClaim, CandidateEvidence, CandidateHypothesis, CandidateKind, CandidateStatus, DiscoveryBatch, SearchBoundary, admit_candidate, may_report_claim, validate_discovery_batch
+from biological_computer.domain import Atom, Bond, EvidenceKind, EvidenceRecord, InteractionTerm, MolecularTopology, PeriodicBox, PhaseEvidence, PhaseState, Vector3, interaction_ownership_valid, phase_validated, topology_valid
+from biological_computer.models import ApplicabilityDecision, EquationTermDescriptor, HybridPrediction, LearnedModelManifest, LearnedRole, PredictionStatus, PredictionUncertainty, TermImplementation, assess_hybrid_prediction, prediction_admissible
+from biological_computer.profiles import AcceleratorKind, KernelDemand, NativeAccelerationProfile, NativeKernelKind, ParameterizationEdge, PlatformBenchmark, QmMmPartition, benchmark_comparable, parameterization_valid, qmmm_partition_valid, select_native_acceleration
+from biological_computer.resolution import ApproximationContract, EdgeKind, ResolutionEdge, TransitionState, commit_transition, prepare_transition, validate_transition
+from biological_computer.statistics import BasinPopulations, PmfCorrections, basin_populations, compare_populations, corrected_pmf, diagnose_ensemble
+from biological_computer.visualization import EquationStateSample, EquationTermSample, EquationUpdateKind, FidelityClass, GeometryOrigin, SemanticScaleSource, SemanticZoomDecision, ViewportQuery, VisualObservationEnvelope, VisualPrimitiveBinding, VisualRepresentation, VisualScale, decide_semantic_zoom, validate_visual_observation
+
+assure silver
+
+
+def digest() -> str !{}:
+    return "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+
+def evidence(id: str, accepted: bool) -> EvidenceRecord !{}:
+    return EvidenceRecord(
+        id=id,
+        kind=EvidenceKind.computational,
+        source="bounded assurance fixture",
+        summary="condition-matched deterministic evidence",
+        artifact_sha256=digest(),
+        observed_at_s=1.0,
+        accepted=accepted,
+    )
+
+
+def alanine_topology() -> MolecularTopology !{}:
+    atoms = [
+        Atom(id="atom:N", index=0, element="N", residue="ALA", mass_da=14.0, charge_e=-0.3, position_nm=Vector3(x=0.0, y=0.0, z=0.0)),
+        Atom(id="atom:CA", index=1, element="C", residue="ALA", mass_da=12.0, charge_e=0.1, position_nm=Vector3(x=0.1, y=0.0, z=0.0)),
+        Atom(id="atom:C", index=2, element="C", residue="ALA", mass_da=12.0, charge_e=0.2, position_nm=Vector3(x=0.2, y=0.0, z=0.0)),
+    ]
+    bonds = [Bond(left_index=0, right_index=1, order=1), Bond(left_index=1, right_index=2, order=1)]
+    return MolecularTopology(
+        id="ala-fragment",
+        atoms=atoms,
+        bonds=bonds,
+        box=PeriodicBox(x_nm=1.0, y_nm=1.0, z_nm=1.0),
+        source_sha256=digest(),
+    )
+
+
+def approximation(valid: bool, maximum_error: f64) -> ApproximationContract !{}:
+    return ApproximationContract(
+        id="ala2-aa-to-phi-psi-v1",
+        source_model_id="ala2-aa-v1",
+        target_model_id="ala2-phi-psi-v1",
+        transform="periodic phi/psi restriction",
+        preserved_observables=["phi", "psi", "basin_population"],
+        marginalized_degrees=["solvent", "bond_vibration"],
+        calibration_domain="aqueous alanine dipeptide at 300 K",
+        maximum_error=maximum_error,
+        refine_threshold=0.1,
+        evidence_ids=["held-out-aa-ensemble"],
+        valid=valid,
+    )
+
+
+def coarse_edge(contract: ApproximationContract) -> ResolutionEdge !{}:
+    return ResolutionEdge(
+        id="edge:ala2-aa-to-phi-psi-v1",
+        kind=EdgeKind.coarsen,
+        source_node_id="ala2-aa-v1",
+        target_node_id="ala2-phi-psi-v1",
+        approximation=contract,
+        restriction="extract periodic phi and psi",
+        prolongation="sample conditional atomistic microstate ensemble",
+        checkpoint_only=true,
+    )
+
+
+def learned_manifest(output_unit: str) -> LearnedModelManifest !{}:
+    return LearnedModelManifest(
+        id="ala2-hybrid-residual-v1",
+        family="periodic residual potential",
+        version="1.0.0",
+        role=LearnedRole.energy,
+        architecture_sha256=digest(),
+        weights_sha256=digest(),
+        training_data_sha256=digest(),
+        validation_data_sha256=digest(),
+        license_id="MIT",
+        preprocessing="wrapped phi/psi radians",
+        input_units=["rad", "rad"],
+        output_unit=output_unit,
+        chemical_domain="aqueous alanine dipeptide",
+        thermodynamic_domain="300 K NVT",
+        symmetry_contract="2pi periodic in both coordinates",
+        calibration_method="held-out conformal interval",
+        uncertainty_method="deep ensemble",
+        ood_method="training-support distance",
+        backend_profile_id="cpu-f64-v1",
+        evidence_ids=["held-out-model-report"],
+        validated=true,
+    )
+
+
+def hybrid_term() -> EquationTermDescriptor !{}:
+    return EquationTermDescriptor(
+        id="term:ala2-free-energy",
+        owner_model_id="ala2-phi-psi-v1",
+        implementation=TermImplementation.hybrid,
+        role=LearnedRole.energy,
+        input_units=["rad", "rad"],
+        output_unit="kJ/mol",
+        symbolic_expression="fourier(phi, psi)",
+        learned_model_id="ala2-hybrid-residual-v1",
+        combination_rule="symbolic_plus_gated_residual",
+        authoritative_outputs=["free_energy"],
+    )
+
+
+def calibrated_uncertainty() -> PredictionUncertainty !{}:
+    return PredictionUncertainty(
+        aleatoric=0.02,
+        epistemic=0.03,
+        lower=-0.1,
+        upper=0.1,
+        coverage=0.95,
+        calibrated=true,
+    )
+
+
+def assess(
+    manifest: LearnedModelManifest,
+    applicability: ApplicabilityDecision,
+    gate: f64,
+    uncertainty: PredictionUncertainty,
+) -> HybridPrediction !{}:
+    return assess_hybrid_prediction(
+        hybrid_term(),
+        manifest,
+        2.0,
+        -0.25,
+        gate,
+        uncertainty,
+        applicability,
+        0.01,
+        0.02,
+        0.2,
+        0.1,
+        ["prediction-observation-1"],
+    )
+
+
+def search_boundary() -> SearchBoundary !{}:
+    return SearchBoundary(
+        id="search:interaction-v1",
+        description="bounded interaction proposals for alanine fixtures",
+        allowed_kinds=[CandidateKind.interaction],
+        max_candidates=4,
+        max_rounds=2,
+        max_compute_units=100,
+        prior_art_sources=["Crossref", "PDB"],
+        safety_policy_id="research-only-v1",
+    )
+
+
+def interaction_candidate(compute_units: int) -> CandidateHypothesis !{}:
+    return CandidateHypothesis(
+        id="candidate:interaction-1",
+        parent_ids=[],
+        kind=CandidateKind.interaction,
+        representation_digest=digest(),
+        rationale="rank a bounded model-proposed interaction",
+        provenance_ids=["model-run-1"],
+        prior_art_scope_id="search:interaction-v1",
+        model_id="ala2-hybrid-residual-v1",
+        model_version=1,
+        equation_graph_id="ala2-phi-psi-v1",
+        equation_version=1,
+        uncertainty=0.05,
+        requested_compute_units=compute_units,
+        status=CandidateStatus.proposed,
+        rejection_reasons=[],
+    )
+
+
+test "canonical topology and interaction ownership reject inconsistent state":
+    topology = alanine_topology()
+    ensure topology_valid(topology)
+    invalid_topology = MolecularTopology(
+        id=topology.id,
+        atoms=topology.atoms,
+        bonds=[Bond(left_index=0, right_index=4, order=1)],
+        box=topology.box,
+        source_sha256=topology.source_sha256,
+    )
+    ensure not topology_valid(invalid_topology)
+    term = InteractionTerm(id="bond:0-1", family="bond", owner_model_id="ff-v1", active=true, target_observable="energy", evidence_ids=["ff-source"])
+    duplicate = InteractionTerm(id="bond:0-1", family="bond", owner_model_id="other-v1", active=true, target_observable="energy", evidence_ids=["other-source"])
+    ensure not interaction_ownership_valid([term, duplicate])
+
+
+test "phase validation needs positive and negative evidence":
+    complete = PhaseEvidence(phase=1, state=PhaseState.validated, profile_id="domain-v1", positive_evidence=["valid-topology"], negative_evidence=["invalid-topology-rejected"], blockers=[])
+    incomplete = PhaseEvidence(phase=1, state=PhaseState.validated, profile_id="domain-v1", positive_evidence=["valid-topology"], negative_evidence=[], blockers=[])
+    ensure phase_validated(complete)
+    ensure not phase_validated(incomplete)
+
+
+test "resolution transition is prepare validate commit and preserves active state on failure":
+    prepared = prepare_transition(0, coarse_edge(approximation(true, 0.05)), 7, 1.0)
+    ensure prepared.state == TransitionState.prepared
+    ensure prepared.from_state_version == 7
+    ensure prepared.to_state_version == 8
+    rejected = validate_transition(prepared, [evidence("rejected", false)], 0.2, 0.1)
+    ensure rejected.state == TransitionState.blocked
+    ensure rejected.to_state_version == rejected.from_state_version
+    validated = validate_transition(prepared, [evidence("accepted", true)], 0.05, 0.1)
+    committed = commit_transition(validated)
+    ensure committed.state == TransitionState.committed
+    ensure committed.to_state_version == 8
+    blocked = prepare_transition(1, coarse_edge(approximation(false, 0.05)), 8, 2.0)
+    ensure blocked.state == TransitionState.blocked
+    ensure commit_transition(blocked).to_state_version == 8
+
+
+test "hybrid prediction is admitted only inside manifest units calibration and domain":
+    accepted = assess(learned_manifest("kJ/mol"), ApplicabilityDecision.applicable, 0.5, calibrated_uncertainty())
+    ensure prediction_admissible(accepted)
+    ensure accepted.combined_value == 1.875
+    wrong_units = assess(learned_manifest("eV"), ApplicabilityDecision.applicable, 0.5, calibrated_uncertainty())
+    ensure wrong_units.status == PredictionStatus.blocked
+    ensure not prediction_admissible(wrong_units)
+    ood = assess(learned_manifest("kJ/mol"), ApplicabilityDecision.out_of_domain, 0.5, calibrated_uncertainty())
+    ensure ood.status == PredictionStatus.blocked
+    invalid_gate = assess(learned_manifest("kJ/mol"), ApplicabilityDecision.applicable, 1.5, calibrated_uncertainty())
+    ensure invalid_gate.status == PredictionStatus.blocked
+    ensure not prediction_admissible(invalid_gate)
+
+
+test "uncalibrated learned uncertainty fails closed":
+    uncalibrated = PredictionUncertainty(
+        aleatoric=0.01,
+        epistemic=0.01,
+        lower=-0.1,
+        upper=0.1,
+        coverage=0.95,
+        calibrated=false,
+    )
+    prediction = assess(learned_manifest("kJ/mol"), ApplicabilityDecision.applicable, 0.5, uncalibrated)
+    ensure prediction.status == PredictionStatus.blocked
+
+
+test "ensemble and coarse observables remain statistical":
+    fine = basin_populations([-1.0, -2.0, -1.5, -2.8], [-0.5, 2.0, 1.5, -2.8])
+    coarse = BasinPopulations(alpha=0.25, beta=0.5, other=0.25, samples=400)
+    comparison = compare_populations(fine, coarse, 0.26)
+    ensure comparison.passed
+    diagnostics = diagnose_ensemble([1.0, 1.2, 0.8, 1.1, 0.9, 1.0], 3, 3.0)
+    ensure diagnostics.replicas == 3
+    pmf = corrected_pmf(-7.0, PmfCorrections(restraint_kj_mol=0.5, jacobian_kj_mol=0.2, finite_box_kj_mol=0.1, standard_state_kj_mol=1.0), 0.05, 200.0, 4, true)
+    ensure pmf.corrected_delta_g_kj_mol == -5.2
+    ensure pmf.validated
+
+
+test "bounded discovery rejects excess compute and keeps predictions provisional":
+    boundary = search_boundary()
+    candidate = interaction_candidate(40)
+    batch = DiscoveryBatch(boundary_id=boundary.id, round_index=1, candidate_ids=[candidate.id], requested_compute_units=40)
+    ensure validate_discovery_batch(batch, [candidate], boundary)
+    admitted = admit_candidate(candidate, boundary, true, true, true, true, true)
+    ensure admitted.status == CandidateStatus.admitted
+    excessive = admit_candidate(interaction_candidate(101), boundary, true, true, true, true, true)
+    ensure excessive.status == CandidateStatus.rejected
+    proposed_evidence = CandidateEvidence(candidate_id=candidate.id, observation_ids=[], oracle_evidence_ids=[], prior_art_evidence_ids=[], objective_names=["affinity"], objective_values=[0.5], uncertainty=0.1, information_gain=0.2, claim=CandidateClaim.predicted_interaction, status=CandidateStatus.ranked)
+    ensure not may_report_claim(proposed_evidence)
+    ranked_evidence = CandidateEvidence(candidate_id=candidate.id, observation_ids=["prediction-observation-1"], oracle_evidence_ids=[], prior_art_evidence_ids=[], objective_names=["affinity"], objective_values=[0.5], uncertainty=0.1, information_gain=0.2, claim=CandidateClaim.predicted_interaction, status=CandidateStatus.ranked)
+    ensure may_report_claim(ranked_evidence)
+
+
+test "canonical visual geometry is synchronized with its equation state":
+    term = EquationTermSample(term_id="bond-energy", symbol="E_bond", value=1.2, unit_symbol="kJ/mol", owner_model_id="ff-v1")
+    equation = EquationStateSample(entity_id="atom:CA", model_id="ff-v1", model_version=1, equation_id="bonded-v1", equation_version=1, parameter_version=1, update_kind=EquationUpdateKind.state_step, terms=[term], residuals=[], active_constraints=["bond-length"], transition_id="step:1", cause="backend state step")
+    binding = VisualPrimitiveBinding(primitive_id="sphere:CA", entity_id="atom:CA", observation_id="observation:1", source_state_version=1, scale=VisualScale.atomic, fidelity=FidelityClass.canonical, origin=GeometryOrigin.simulated, source_algorithm="OpenMM position", source_parameters=[])
+    frame = VisualObservationEnvelope(schema="sema.biological-visual-observation/v1", scenario_id="ala2", run_id="run:1", observation_id="observation:1", physical_time_s=0.001, scheduler_tick=1, state_version=1, resolution_version=1, model_version=1, equation_version=1, parameter_version=1, source_frame_age_ms=10.0, bindings=[binding], equation_states=[equation], dropped_frames=0, interpolation_ratio=0.0)
+    ensure validate_visual_observation(frame)
+    stale = VisualPrimitiveBinding(primitive_id="sphere:CA", entity_id="atom:CA", observation_id="observation:1", source_state_version=2, scale=VisualScale.atomic, fidelity=FidelityClass.canonical, origin=GeometryOrigin.simulated, source_algorithm="stale position", source_parameters=[])
+    stale_frame = VisualObservationEnvelope(schema=frame.schema, scenario_id=frame.scenario_id, run_id=frame.run_id, observation_id=frame.observation_id, physical_time_s=frame.physical_time_s, scheduler_tick=frame.scheduler_tick, state_version=frame.state_version, resolution_version=frame.resolution_version, model_version=frame.model_version, equation_version=frame.equation_version, parameter_version=frame.parameter_version, source_frame_age_ms=frame.source_frame_age_ms, bindings=[stale], equation_states=[equation], dropped_frames=0, interpolation_ratio=0.0)
+    ensure not validate_visual_observation(stale_frame)
+
+
+test "semantic zoom renders only evidence-bound scale sources":
+    query = ViewportQuery(query_id="viewport:1", requested_scale=VisualScale.atomic, field_of_view_m=0.0000000005, observation_id="observation:1", state_version=1, resolution_version=1)
+    atomic = SemanticScaleSource(source_id="ala2-atoms", scale=VisualScale.atomic, minimum_length_m=0.0000000001, maximum_length_m=0.000000001, available=true, fidelity=FidelityClass.canonical, origin=GeometryOrigin.simulated, observation_id="observation:1", representation_ids=[VisualRepresentation.particles, VisualRepresentation.topology_bonds], source_algorithm="OpenMM recorded positions and topology",)
+    decision = decide_semantic_zoom(query, [atomic])
+    ensure decision.renderable
+    ensure decision.fidelity == FidelityClass.canonical
+    ensure decision.source_observation_id == query.observation_id
+    unavailable = SemanticScaleSource(source_id="cell-volume", scale=VisualScale.cellular, minimum_length_m=0.000001, maximum_length_m=0.0001, available=false, fidelity=FidelityClass.unknown, origin=GeometryOrigin.unknown, observation_id="", representation_ids=[], source_algorithm="registered scalar or segmented volume required")
+    cellular_query = ViewportQuery(query_id="viewport:2", requested_scale=VisualScale.cellular, field_of_view_m=0.00005, observation_id="observation:1", state_version=1, resolution_version=1)
+    blocked = decide_semantic_zoom(cellular_query, [atomic, unavailable])
+    ensure not blocked.renderable
+    ensure blocked.fidelity == FidelityClass.unknown
+    outside_atomic_range = ViewportQuery(query_id="viewport:3", requested_scale=VisualScale.atomic, field_of_view_m=0.00000001, observation_id="observation:1", state_version=1, resolution_version=1)
+    range_blocked = decide_semantic_zoom(outside_atomic_range, [atomic])
+    ensure not range_blocked.renderable
+
+
+test "native acceleration selects measured evidence rather than backend labels":
+    demand = KernelDemand(operation="surface-projection", precision="f32", tolerance_profile="visual-proxy-v1", minimum_throughput_per_s=30.0, maximum_p95_ms=8.0, maximum_observable_error=0.1, maximum_resident_memory_bytes=100000000)
+    cpu = NativeAccelerationProfile(profile_id="fixture-cpu", kernel_id="surface-v1", native_kind=NativeKernelKind.sema_aot, accelerator=AcceleratorKind.cpu, device_name="fixture CPU", precision="f32", tolerance_profile="visual-proxy-v1", available=true, qualified=true, zero_copy=true, unified_memory=true, supported_operations=["surface-projection"], measured_throughput_per_s=60.0, measured_p95_ms=2.5, observable_error=0.01, resident_memory_bytes=1000000, host_device_transfer_bytes=0, artifact_sha256=digest(), model_sha256=digest(), oracle_evidence_ids=["fixture-oracle"], benchmark_evidence_ids=["fixture-benchmark"])
+    cuda = NativeAccelerationProfile(profile_id="fixture-cuda", kernel_id="surface-v1", native_kind=NativeKernelKind.cpp_abi, accelerator=AcceleratorKind.cuda, device_name="fixture CUDA", precision="f32", tolerance_profile="visual-proxy-v1", available=true, qualified=true, zero_copy=false, unified_memory=false, supported_operations=["surface-projection"], measured_throughput_per_s=90.0, measured_p95_ms=1.5, observable_error=0.01, resident_memory_bytes=2000000, host_device_transfer_bytes=4000000, artifact_sha256=digest(), model_sha256=digest(), oracle_evidence_ids=["fixture-oracle"], benchmark_evidence_ids=["fixture-benchmark"])
+    mlx = NativeAccelerationProfile(profile_id="fixture-mlx", kernel_id="surface-v1", native_kind=NativeKernelKind.cpp_abi, accelerator=AcceleratorKind.mlx, device_name="fixture unified GPU", precision="f32", tolerance_profile="visual-proxy-v1", available=true, qualified=true, zero_copy=true, unified_memory=true, supported_operations=["surface-projection"], measured_throughput_per_s=80.0, measured_p95_ms=0.9, observable_error=0.01, resident_memory_bytes=1500000, host_device_transfer_bytes=0, artifact_sha256=digest(), model_sha256=digest(), oracle_evidence_ids=["fixture-oracle"], benchmark_evidence_ids=["fixture-benchmark"])
+    declared_only = NativeAccelerationProfile(profile_id="fixture-unqualified", kernel_id="surface-v1", native_kind=NativeKernelKind.cpp_abi, accelerator=AcceleratorKind.cuda, device_name="fixture unavailable evidence", precision="f32", tolerance_profile="visual-proxy-v1", available=true, qualified=false, zero_copy=true, unified_memory=false, supported_operations=["surface-projection"], measured_throughput_per_s=1000.0, measured_p95_ms=0.1, observable_error=0.0, resident_memory_bytes=1000, host_device_transfer_bytes=0, artifact_sha256=digest(), model_sha256=digest(), oracle_evidence_ids=[], benchmark_evidence_ids=[])
+    selected = select_native_acceleration(demand, [cpu, cuda, mlx, declared_only])
+    ensure selected.selected
+    ensure selected.profile_id == "fixture-mlx"
+    ensure selected.zero_copy
+
+
+test "advanced phase profiles fail closed without complete evidence":
+    partition = QmMmPartition(id="qmmm:1", qm_atom_indices=[0], mm_atom_indices=[1, 2], boundary_atom_indices=[1], total_charge_e=0, spin_multiplicity=1, embedding="electrostatic", backend_profile_id="qmmm-backend-v1")
+    ensure qmmm_partition_valid(partition, 3)
+    invalid_partition = QmMmPartition(id="qmmm:bad", qm_atom_indices=[0, 1], mm_atom_indices=[1, 2], boundary_atom_indices=[1], total_charge_e=0, spin_multiplicity=1, embedding="electrostatic", backend_profile_id="qmmm-backend-v1")
+    ensure not qmmm_partition_valid(invalid_partition, 3)
+    parameters = ParameterizationEdge(id="edge:qmmm-to-mm", source_model_id="qmmm-v1", target_model_id="ff-v2", parameter_names=["charge"], values=[-0.2], uncertainties=[0.01], units=["e"], evidence_ids=["fit-report"])
+    ensure parameterization_valid(parameters)
+    reference = PlatformBenchmark(profile_id="cpu-ref", hardware="Apple Silicon", operating_system="Darwin", backend="OpenMM", precision="mixed", model_digest=digest(), tolerance_profile="ala2-v1", simulated_ns_per_day=1.0, p50_step_ms=1.0, p95_step_ms=2.0, resident_memory_bytes=1000, transfer_bytes=0, observable_error=0.01, evidence_ids=["benchmark-ref"])
+    candidate = PlatformBenchmark(profile_id="cpu-candidate", hardware="Apple Silicon", operating_system="Darwin", backend="OpenMM", precision="mixed", model_digest=digest(), tolerance_profile="ala2-v1", simulated_ns_per_day=1.1, p50_step_ms=0.9, p95_step_ms=1.8, resident_memory_bytes=1000, transfer_bytes=0, observable_error=0.01, evidence_ids=["benchmark-candidate"])
+    ensure benchmark_comparable(reference, candidate)

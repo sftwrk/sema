@@ -1,0 +1,202 @@
+"""Bounded computational-discovery lineage, gates, and honest result classes."""
+
+assure silver
+
+
+enum CandidateKind:
+    molecule | bond | interaction | circuit | equation_change | experiment
+
+
+enum CandidateStatus:
+    proposed | rejected | admitted | simulated | ranked | blocked
+
+
+enum CandidateClaim:
+    unseen_in_bounded_search | predicted_interaction | simulated_association | experimentally_supported | clinical
+
+
+struct SearchBoundary:
+    id: str
+    description: str
+    allowed_kinds: list[CandidateKind]
+    max_candidates: int
+    max_rounds: int
+    max_compute_units: int
+    prior_art_sources: list[str]
+    safety_policy_id: str
+    invariant len(id) > 0
+    invariant len(description) > 0
+    invariant max_candidates > 0
+    invariant max_rounds > 0
+    invariant max_compute_units > 0
+    invariant len(prior_art_sources) > 0
+    invariant len(safety_policy_id) > 0
+
+
+struct DiscoveryBatch:
+    boundary_id: str
+    round_index: int
+    candidate_ids: list[str]
+    requested_compute_units: int
+    invariant len(boundary_id) > 0
+    invariant round_index > 0
+    invariant len(candidate_ids) > 0
+    invariant requested_compute_units > 0
+
+
+struct CandidateHypothesis:
+    id: str
+    parent_ids: list[str]
+    kind: CandidateKind
+    representation_digest: str
+    rationale: str
+    provenance_ids: list[str]
+    prior_art_scope_id: str
+    model_id: str
+    model_version: int
+    equation_graph_id: str
+    equation_version: int
+    uncertainty: f64
+    requested_compute_units: int
+    status: CandidateStatus
+    rejection_reasons: list[str]
+    invariant len(id) > 0
+    invariant len(representation_digest) == 64
+    invariant len(rationale) > 0
+    invariant len(provenance_ids) > 0
+    invariant len(prior_art_scope_id) > 0
+    invariant len(model_id) > 0
+    invariant model_version > 0
+    invariant len(equation_graph_id) > 0
+    invariant equation_version > 0
+    invariant uncertainty >= 0.0
+    invariant requested_compute_units > 0
+
+
+struct CandidateEvidence:
+    candidate_id: str
+    observation_ids: list[str]
+    oracle_evidence_ids: list[str]
+    prior_art_evidence_ids: list[str]
+    objective_names: list[str]
+    objective_values: list[f64]
+    uncertainty: f64
+    information_gain: f64
+    claim: CandidateClaim
+    status: CandidateStatus
+    invariant len(candidate_id) > 0
+    invariant len(objective_names) == len(objective_values)
+    invariant uncertainty >= 0.0
+    invariant information_gain >= 0.0
+
+
+def within_boundary(candidate: CandidateHypothesis, boundary: SearchBoundary) -> bool !{}:
+    if candidate.requested_compute_units > boundary.max_compute_units:
+        return false
+    if candidate.prior_art_scope_id != boundary.id:
+        return false
+    return candidate.kind in boundary.allowed_kinds
+
+
+def validate_discovery_batch(
+    batch: DiscoveryBatch,
+    candidates: list[CandidateHypothesis],
+    boundary: SearchBoundary,
+) -> bool !{}:
+    if batch.boundary_id != boundary.id:
+        return false
+    if batch.round_index > boundary.max_rounds:
+        return false
+    if len(candidates) == 0 or len(candidates) > boundary.max_candidates:
+        return false
+    if len(batch.candidate_ids) != len(candidates):
+        return false
+    mut compute_units = 0
+    mut seen_ids: list[str] = []
+    for candidate in candidates:
+        if not within_boundary(candidate, boundary):
+            return false
+        if candidate.id not in batch.candidate_ids or candidate.id in seen_ids:
+            return false
+        seen_ids.append(candidate.id)
+        compute_units = compute_units + candidate.requested_compute_units
+        if compute_units > boundary.max_compute_units:
+            return false
+    return compute_units == batch.requested_compute_units
+
+
+def reject_candidate(candidate: CandidateHypothesis, reason: str) -> CandidateHypothesis !{}:
+    require len(reason) > 0
+    mut reasons = candidate.rejection_reasons
+    reasons.append(reason)
+    return CandidateHypothesis(
+        id=candidate.id,
+        parent_ids=candidate.parent_ids,
+        kind=candidate.kind,
+        representation_digest=candidate.representation_digest,
+        rationale=candidate.rationale,
+        provenance_ids=candidate.provenance_ids,
+        prior_art_scope_id=candidate.prior_art_scope_id,
+        model_id=candidate.model_id,
+        model_version=candidate.model_version,
+        equation_graph_id=candidate.equation_graph_id,
+        equation_version=candidate.equation_version,
+        uncertainty=candidate.uncertainty,
+        requested_compute_units=candidate.requested_compute_units,
+        status=CandidateStatus.rejected,
+        rejection_reasons=reasons,
+    )
+
+
+def admit_candidate(
+    candidate: CandidateHypothesis,
+    boundary: SearchBoundary,
+    chemistry_valid: bool,
+    topology_valid: bool,
+    applicability_valid: bool,
+    evidence_valid: bool,
+    safety_valid: bool,
+) -> CandidateHypothesis !{}:
+    if not within_boundary(candidate, boundary):
+        return reject_candidate(candidate, "outside declared search or resource boundary")
+    if not chemistry_valid:
+        return reject_candidate(candidate, "chemistry validation failed")
+    if not topology_valid:
+        return reject_candidate(candidate, "topology validation failed")
+    if not applicability_valid:
+        return reject_candidate(candidate, "model applicability validation failed")
+    if not evidence_valid:
+        return reject_candidate(candidate, "evidence preflight failed")
+    if not safety_valid:
+        return reject_candidate(candidate, "safety policy denied candidate")
+    return CandidateHypothesis(
+        id=candidate.id,
+        parent_ids=candidate.parent_ids,
+        kind=candidate.kind,
+        representation_digest=candidate.representation_digest,
+        rationale=candidate.rationale,
+        provenance_ids=candidate.provenance_ids,
+        prior_art_scope_id=candidate.prior_art_scope_id,
+        model_id=candidate.model_id,
+        model_version=candidate.model_version,
+        equation_graph_id=candidate.equation_graph_id,
+        equation_version=candidate.equation_version,
+        uncertainty=candidate.uncertainty,
+        requested_compute_units=candidate.requested_compute_units,
+        status=CandidateStatus.admitted,
+        rejection_reasons=[],
+    )
+
+
+def may_report_claim(evidence: CandidateEvidence) -> bool !{}:
+    if evidence.claim == CandidateClaim.clinical:
+        return false
+    if evidence.claim == CandidateClaim.unseen_in_bounded_search:
+        return len(evidence.prior_art_evidence_ids) > 0 and evidence.status == CandidateStatus.ranked
+    if evidence.claim == CandidateClaim.experimentally_supported:
+        return len(evidence.oracle_evidence_ids) > 0
+    if evidence.claim == CandidateClaim.simulated_association:
+        return len(evidence.observation_ids) > 0 and len(evidence.oracle_evidence_ids) > 0
+    if evidence.claim == CandidateClaim.predicted_interaction:
+        return len(evidence.observation_ids) > 0 and evidence.status == CandidateStatus.ranked
+    return evidence.status == CandidateStatus.ranked

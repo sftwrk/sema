@@ -1,0 +1,81 @@
+"""Pinned MACE-MP technical adapter with independent direct parity."""
+
+assure silver
+
+
+struct MaceProfileResult:
+    schema: str
+    profile_id: str
+    platform: str
+    device: str
+    default_dtype: str
+    mace_torch_version: str
+    torch_version: str
+    checkpoint_url: str
+    checkpoint_sha256: str
+    checkpoint_bytes: int
+    checkpoint_license: str
+    training_domain: str
+    provenance_sha256: str
+    config_sha256: str
+    system_sha256: str
+    result_sha256: str
+    result_path: str
+    direct_oracle_file_sha256: str
+    direct_oracle_result_sha256: str
+    atoms: int
+    base_energy_ev: f64
+    displaced_energy_ev: f64
+    ablation_energy_delta_ev: f64
+    max_force_ev_per_angstrom: f64
+    finite_difference_force_residual_ev_per_angstrom: f64
+    translation_energy_residual_ev: f64
+    translation_force_residual_ev_per_angstrom: f64
+    direct_energy_residual_ev: f64
+    direct_force_residual_ev_per_angstrom: f64
+    finite_difference_pass: bool
+    translation_pass: bool
+    ablation_pass: bool
+    direct_parity_pass: bool
+    technical_pass: bool
+    reference_kind: str
+    replay_class: str
+    domain_status: str
+    uncertainty_available: bool
+    molecular_validated: bool
+    evidence_class: str
+    invariant schema == "sema.mace-profile-result/v1"
+    invariant profile_id == "mace_mp_0a_small_si_v1"
+    invariant platform == "CPU" and device == "cpu"
+    invariant default_dtype == "float64"
+    invariant mace_torch_version == "0.3.16"
+    invariant checkpoint_sha256 == "2ddb079cee0e131eaaf6912ba581b394551ead283e95c99cfe78c605d10b5736"
+    invariant checkpoint_bytes > 0 and checkpoint_bytes <= 67108864
+    invariant checkpoint_license == "MIT"
+    invariant len(provenance_sha256) == 64
+    invariant len(config_sha256) == 64
+    invariant len(system_sha256) == 64
+    invariant len(result_sha256) == 64
+    invariant len(result_path) > 0
+    invariant len(direct_oracle_file_sha256) == 64
+    invariant len(direct_oracle_result_sha256) == 64
+    invariant atoms == 8
+    invariant max_force_ev_per_angstrom >= 0.0
+    invariant finite_difference_force_residual_ev_per_angstrom >= 0.0
+    invariant translation_energy_residual_ev >= 0.0
+    invariant translation_force_residual_ev_per_angstrom >= 0.0
+    invariant direct_energy_residual_ev >= 0.0
+    invariant direct_force_residual_ev_per_angstrom >= 0.0
+    invariant reference_kind == "internal_consistency_only"
+    invariant replay_class == "exact"
+    invariant domain_status == "composition_supported_geometry_unqualified"
+    invariant uncertainty_available == false
+    invariant molecular_validated == false
+    invariant evidence_class == "validated_technical" or evidence_class == "exploratory"
+
+
+bridge python.inline mace_backend from "foreign/python/mace_backend.py":
+    deps "python>=3.12,<3.13"
+    expose:
+        def run_profile(config_path: str, oracle_path: str, output_path: str) -> MaceProfileResult !{ffi.call}:
+            sem "Validate a pinned MACE checkpoint against an independent direct invocation and internal physical residuals"

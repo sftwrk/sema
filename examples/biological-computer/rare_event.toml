@@ -1,0 +1,46 @@
+schema = "sema.rare-event/v1"
+id = "symmetric_double_well_metadynamics_v1"
+platform = "CPU"
+replica_seeds = [
+  20260732,
+  20260733,
+  20260734,
+  20260735,
+  20260736,
+  20260737,
+  20260738,
+  20260739,
+]
+temperature_k = 300.0
+friction_per_ps = 5.0
+step_fs = 2.0
+production_steps = 100000
+report_interval_steps = 100
+particle_mass_da = 39.948
+barrier_kj_mol = 12.0
+well_position_nm = 0.6
+transverse_confinement_kj_mol_nm2 = 200.0
+cv_min_nm = -1.2
+cv_max_nm = 1.2
+cv_bias_width_nm = 0.08
+cv_grid_width = 301
+bias_factor = 8.0
+initial_gaussian_height_kj_mol = 0.5
+gaussian_frequency_steps = 50
+max_replicas = 8
+max_steps = 100000
+max_samples = 8192
+max_output_bytes = 2097152
+
+[reference]
+kind = "analytic_symmetry"
+left_population = 0.5
+right_population = 0.5
+free_energy_difference_kj_mol = 0.0
+replay_class = "exact"
+
+[validation]
+max_population_absolute_error = 0.15
+max_free_energy_difference_abs_kj_mol = 1.5
+min_transitions_per_replica = 2
+max_replica_population_sem = 0.15

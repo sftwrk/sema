@@ -1040,8 +1040,9 @@ impl Interp {
         // Load the module once (worker also guards duplicate exec).
         if self.bridge_loaded.insert(target.cache_id.clone()) {
             let req = format!(
-                "{{\"op\":\"defmodule\",\"id\":\"{}\",\"code\":\"{}\"}}",
+                "{{\"op\":\"defmodule\",\"id\":\"{}\",\"filename\":\"{}\",\"code\":\"{}\"}}",
                 crate::json::escape(&target.cache_id),
+                crate::json::escape(&source.logical_path),
                 crate::json::escape(&code)
             );
             if let Err(f) = self.py_request(ctx, &req, span) {

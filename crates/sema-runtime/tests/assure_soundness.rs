@@ -3,6 +3,7 @@
 use std::fs;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
+use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use sema_runtime::{run_assure, AssureReport};
@@ -687,6 +688,24 @@ fn plain_ported_output_is_not_accepted_as_property_evidence() {
     assert!(report.inadequacies.iter().any(|(name, detail)| {
         name == "imported" && detail.contains("current-source differential evidence")
     }));
+}
+
+#[test]
+fn zero_argument_bridge_property_runs_once() {
+    if Command::new("python3").arg("--version").output().is_err() {
+        eprintln!("skipping zero-argument bridge assurance: no python3");
+        return;
+    }
+    let root = project(&[(
+        "main.sema",
+        "assure silver\n\nbridge python.isolated probe:\n    expose def once() -> int !{ffi.call}:\n        ensure result == 1\n    begin python\n        _calls = 0\n        def once():\n            global _calls\n            _calls += 1\n            if _calls > 1:\n                raise RuntimeError(\"bridge called more than once\")\n            return 1\n    end python\n\ndef main() -> None !{}:\n    pass\n",
+    )]);
+
+    let report = run_assure(&root, "silver").unwrap();
+    let bridge_property = property(&report, "probe.once");
+
+    assert_eq!(bridge_property.1, 1);
+    assert!(bridge_property.2.is_none());
 }
 
 #[test]

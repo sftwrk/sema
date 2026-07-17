@@ -1,0 +1,276 @@
+"""Honest contracts for QM/MM, mesoscopic, cellular, and performance phases."""
+
+from biological_computer.domain import PhaseEvidence, PhaseState
+
+assure silver
+
+
+struct QmMmPartition:
+    id: str
+    qm_atom_indices: list[int]
+    mm_atom_indices: list[int]
+    boundary_atom_indices: list[int]
+    total_charge_e: int
+    spin_multiplicity: int
+    embedding: str
+    backend_profile_id: str
+    invariant len(id) > 0
+    invariant len(qm_atom_indices) > 0 and len(qm_atom_indices) <= 10000
+    invariant len(mm_atom_indices) > 0 and len(mm_atom_indices) <= 10000000
+    invariant len(boundary_atom_indices) <= 1024
+    invariant spin_multiplicity > 0
+    invariant len(embedding) > 0
+    invariant len(backend_profile_id) > 0
+
+
+struct ParameterizationEdge:
+    id: str
+    source_model_id: str
+    target_model_id: str
+    parameter_names: list[str]
+    values: list[f64]
+    uncertainties: list[f64]
+    units: list[str]
+    evidence_ids: list[str]
+    invariant len(id) > 0
+    invariant len(source_model_id) > 0
+    invariant len(target_model_id) > 0
+    invariant len(parameter_names) > 0 and len(parameter_names) <= 1024
+    invariant len(parameter_names) == len(values)
+    invariant len(values) == len(uncertainties)
+    invariant len(uncertainties) == len(units)
+    invariant len(evidence_ids) <= 128
+
+
+struct PlatformBenchmark:
+    profile_id: str
+    hardware: str
+    operating_system: str
+    backend: str
+    precision: str
+    model_digest: str
+    tolerance_profile: str
+    simulated_ns_per_day: f64
+    p50_step_ms: f64
+    p95_step_ms: f64
+    resident_memory_bytes: int
+    transfer_bytes: int
+    observable_error: f64
+    evidence_ids: list[str]
+    invariant len(profile_id) > 0
+    invariant len(hardware) > 0
+    invariant len(operating_system) > 0
+    invariant len(backend) > 0
+    invariant len(precision) > 0
+    invariant len(model_digest) == 64
+    invariant len(tolerance_profile) > 0
+    invariant simulated_ns_per_day >= 0.0
+    invariant p50_step_ms >= 0.0
+    invariant p95_step_ms >= p50_step_ms
+    invariant resident_memory_bytes >= 0
+    invariant transfer_bytes >= 0
+    invariant observable_error >= 0.0
+    invariant len(evidence_ids) <= 128
+
+
+
+enum NativeKernelKind:
+    sema_aot | rust_native | c_abi | cpp_abi | ecosystem_bridge
+
+
+enum AcceleratorKind:
+    cpu | apple_metal | apple_mps | mlx | cuda | hip | webgl2 | webgpu
+
+
+struct KernelDemand:
+    operation: str
+    precision: str
+    tolerance_profile: str
+    minimum_throughput_per_s: f64
+    maximum_p95_ms: f64
+    maximum_observable_error: f64
+    maximum_resident_memory_bytes: int
+    invariant len(operation) > 0
+    invariant len(precision) > 0
+    invariant len(tolerance_profile) > 0
+    invariant minimum_throughput_per_s >= 0.0
+    invariant maximum_p95_ms >= 0.0
+    invariant maximum_observable_error >= 0.0
+    invariant maximum_resident_memory_bytes >= 0
+
+
+struct NativeAccelerationProfile:
+    profile_id: str
+    kernel_id: str
+    native_kind: NativeKernelKind
+    accelerator: AcceleratorKind
+    device_name: str
+    precision: str
+    tolerance_profile: str
+    available: bool
+    qualified: bool
+    zero_copy: bool
+    unified_memory: bool
+    supported_operations: list[str]
+    measured_throughput_per_s: f64
+    measured_p95_ms: f64
+    observable_error: f64
+    resident_memory_bytes: int
+    host_device_transfer_bytes: int
+    artifact_sha256: str
+    model_sha256: str
+    oracle_evidence_ids: list[str]
+    benchmark_evidence_ids: list[str]
+    invariant len(profile_id) > 0
+    invariant len(kernel_id) > 0
+    invariant len(device_name) > 0
+    invariant len(precision) > 0
+    invariant len(tolerance_profile) > 0
+    invariant len(supported_operations) > 0 and len(supported_operations) <= 64
+    invariant measured_throughput_per_s >= 0.0
+    invariant measured_p95_ms >= 0.0
+    invariant observable_error >= 0.0
+    invariant resident_memory_bytes >= 0
+    invariant host_device_transfer_bytes >= 0
+    invariant len(artifact_sha256) == 64
+    invariant len(model_sha256) == 64
+    invariant len(oracle_evidence_ids) <= 128
+    invariant len(benchmark_evidence_ids) <= 128
+
+
+struct AccelerationDecision:
+    selected: bool
+    profile_id: str
+    native_kind: NativeKernelKind
+    accelerator: AcceleratorKind
+    zero_copy: bool
+    reason: str
+    invariant len(reason) > 0
+
+
+def operation_supported(operation: str, supported_operations: list[str]) -> bool !{}:
+    for supported in supported_operations:
+        if supported == operation:
+            return true
+    return false
+
+
+def acceleration_priority(accelerator: AcceleratorKind) -> int !{}:
+    if accelerator == AcceleratorKind.cuda:
+        return 100
+    if accelerator == AcceleratorKind.mlx:
+        return 95
+    if accelerator == AcceleratorKind.apple_mps:
+        return 90
+    if accelerator == AcceleratorKind.apple_metal:
+        return 85
+    if accelerator == AcceleratorKind.hip:
+        return 80
+    if accelerator == AcceleratorKind.webgpu:
+        return 75
+    if accelerator == AcceleratorKind.webgl2:
+        return 70
+    return 50
+
+
+def acceleration_profile_eligible(profile: NativeAccelerationProfile, demand: KernelDemand) -> bool !{}:
+    if not profile.available or not profile.qualified:
+        return false
+    if len(profile.oracle_evidence_ids) == 0 or len(profile.benchmark_evidence_ids) == 0:
+        return false
+    if profile.precision != demand.precision or profile.tolerance_profile != demand.tolerance_profile:
+        return false
+    if not operation_supported(demand.operation, profile.supported_operations):
+        return false
+    if profile.measured_throughput_per_s < demand.minimum_throughput_per_s:
+        return false
+    if profile.measured_p95_ms > demand.maximum_p95_ms:
+        return false
+    if profile.observable_error > demand.maximum_observable_error:
+        return false
+    return profile.resident_memory_bytes <= demand.maximum_resident_memory_bytes
+
+
+def select_native_acceleration(demand: KernelDemand, profiles: list[NativeAccelerationProfile]) -> AccelerationDecision !{}:
+    mut best_p95_ms = 0.0
+    mut best_throughput_per_s = 0.0
+    mut best_transfer_bytes = 0
+    mut best_priority = -1
+    mut decision = AccelerationDecision(selected=false, profile_id="", native_kind=NativeKernelKind.sema_aot, accelerator=AcceleratorKind.cpu, zero_copy=false, reason="no measured and oracle-qualified native profile satisfies the kernel demand")
+    for profile in profiles:
+        if not acceleration_profile_eligible(profile, demand):
+            continue
+        priority = acceleration_priority(profile.accelerator)
+        mut better = not decision.selected
+        if decision.selected and profile.measured_p95_ms < best_p95_ms:
+            better = true
+        if decision.selected and profile.measured_p95_ms == best_p95_ms and profile.measured_throughput_per_s > best_throughput_per_s:
+            better = true
+        if decision.selected and profile.measured_p95_ms == best_p95_ms and profile.measured_throughput_per_s == best_throughput_per_s and profile.host_device_transfer_bytes < best_transfer_bytes:
+            better = true
+        if decision.selected and profile.measured_p95_ms == best_p95_ms and profile.measured_throughput_per_s == best_throughput_per_s and profile.host_device_transfer_bytes == best_transfer_bytes and profile.zero_copy and not decision.zero_copy:
+            better = true
+        if decision.selected and profile.measured_p95_ms == best_p95_ms and profile.measured_throughput_per_s == best_throughput_per_s and profile.host_device_transfer_bytes == best_transfer_bytes and profile.zero_copy == decision.zero_copy and priority > best_priority:
+            better = true
+        if better:
+            best_p95_ms = profile.measured_p95_ms
+            best_throughput_per_s = profile.measured_throughput_per_s
+            best_transfer_bytes = profile.host_device_transfer_bytes
+            best_priority = priority
+            decision = AccelerationDecision(selected=true, profile_id=profile.profile_id, native_kind=profile.native_kind, accelerator=profile.accelerator, zero_copy=profile.zero_copy, reason="selected by measured p95 latency, throughput, transfer cost, zero-copy, then accelerator tie-break")
+    return decision
+
+def indices_unique(values: list[int]) -> bool !{}:
+    mut left = 0
+    for value in values:
+        mut right = 0
+        for other in values:
+            if left != right and value == other:
+                return false
+            right = right + 1
+        left = left + 1
+    return true
+
+
+def lists_disjoint(left_values: list[int], right_values: list[int]) -> bool !{}:
+    for left in left_values:
+        for right in right_values:
+            if left == right:
+                return false
+    return true
+
+
+def qmmm_partition_valid(partition: QmMmPartition, atom_count: int) -> bool !{}:
+    require atom_count > 0
+    if not indices_unique(partition.qm_atom_indices) or not indices_unique(partition.mm_atom_indices):
+        return false
+    if not lists_disjoint(partition.qm_atom_indices, partition.mm_atom_indices):
+        return false
+    for index in partition.qm_atom_indices:
+        if index < 0 or index >= atom_count:
+            return false
+    for index in partition.mm_atom_indices:
+        if index < 0 or index >= atom_count:
+            return false
+    return len(partition.qm_atom_indices) + len(partition.mm_atom_indices) == atom_count
+
+
+def parameterization_valid(edge: ParameterizationEdge) -> bool !{}:
+    if len(edge.evidence_ids) == 0:
+        return false
+    for uncertainty in edge.uncertainties:
+        if uncertainty < 0.0:
+            return false
+    for unit in edge.units:
+        if len(unit) == 0:
+            return false
+    return true
+
+
+def benchmark_comparable(reference: PlatformBenchmark, candidate: PlatformBenchmark) -> bool !{}:
+    return reference.model_digest == candidate.model_digest and reference.tolerance_profile == candidate.tolerance_profile and reference.backend == candidate.backend
+
+
+def unavailable_phase(phase: int, profile_id: str, backend: str) -> PhaseEvidence !{}:
+    require len(backend) > 0
+    return PhaseEvidence(phase=phase, state=PhaseState.blocked, profile_id=profile_id, positive_evidence=[], negative_evidence=[], blockers=[backend + " backend has not been qualified"])

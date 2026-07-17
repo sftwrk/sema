@@ -1,0 +1,49 @@
+schema = "sema.biological-benchmark/v1"
+id = "ala2_explicit_v1"
+status = "research"
+
+[input]
+url = "https://raw.githubusercontent.com/openmm/openmm-cookbook/f8327a822369d0e1ffa2a51949c527a249441719/notebooks/tutorials/alanine-dipeptide-water.pdb"
+sha256 = "edf0c080d6353a7eb791662707810e5ea6e36630310bc2ca5004892a6fca7f4c"
+bytes = 204212
+upstream_revision = "f8327a822369d0e1ffa2a51949c527a249441719"
+redistribution = "blocked-until-upstream-license-is-recorded"
+
+[backend]
+name = "OpenMM"
+version = "8.5.0"
+source_tag_revision = "b55e60882dffcddb2532cceda4201c0fdc9ec2d5"
+reference_platform = "Reference"
+qualified_platform = "CPU"
+
+[system]
+force_fields = ["amber19-all.xml", "amber19/tip3pfb.xml"]
+nonbonded_method = "PME"
+nonbonded_cutoff_nm = 1.0
+constraints = "HBonds"
+rigid_water = true
+remove_center_of_mass_motion = true
+
+[minimization]
+tolerance_kj_mol_nm = 10.0
+max_iterations = 500
+
+[deterministic]
+integrator = "VerletIntegrator"
+step_fs = 1.0
+steps = 10000
+report_interval_steps = 100
+
+[stochastic]
+integrator = "LangevinMiddleIntegrator"
+temperature_k = 300.0
+friction_per_ps = 1.0
+step_fs = 2.0
+seed = 20260716
+
+[limits]
+max_input_bytes = 1048576
+max_particles = 10000
+max_steps = 10000
+max_frames = 101
+max_output_bytes = 16777216

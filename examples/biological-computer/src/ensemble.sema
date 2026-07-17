@@ -1,0 +1,71 @@
+"""Independent stochastic replica evidence with explicit uncertainty and replay class."""
+
+assure silver
+
+
+struct EnsembleResult:
+    schema: str
+    ensemble_id: str
+    config_sha256: str
+    coarse_config_sha256: str
+    benchmark_config_sha256: str
+    source_model_sha256: str
+    result_sha256: str
+    result_path: str
+    platform: str
+    replay_class: str
+    evidence_class: str
+    replicas: int
+    samples_per_replica: int
+    seeds: list[int]
+    initial_state_sha256: list[str]
+    distinct_initial_states: int
+    basin_ids: list[str]
+    occupancy_mean: list[f64]
+    occupancy_sem: list[f64]
+    transition_counts: list[int]
+    transitions: int
+    observed_basins: int
+    free_energy_mean_kj_mol: list[f64]
+    free_energy_sem_kj_mol: list[f64]
+    effective_samples: f64
+    rhat_defined: bool
+    rhat_max: f64
+    converged: bool
+    invariant schema == "sema.ensemble-result/v1"
+    invariant len(ensemble_id) > 0
+    invariant len(config_sha256) == 64
+    invariant len(coarse_config_sha256) == 64
+    invariant len(benchmark_config_sha256) == 64
+    invariant len(source_model_sha256) == 64
+    invariant len(result_sha256) == 64
+    invariant len(result_path) > 0
+    invariant platform == "CPU"
+    invariant replay_class == "statistical"
+    invariant evidence_class == "independently_simulated"
+    invariant replicas >= 2 and replicas <= 8
+    invariant samples_per_replica > 1 and samples_per_replica <= 1000
+    invariant len(seeds) == replicas
+    invariant len(initial_state_sha256) == replicas
+    invariant distinct_initial_states >= 2 and distinct_initial_states <= replicas
+    invariant len(basin_ids) >= 2 and len(basin_ids) <= 16
+    invariant len(occupancy_mean) == len(basin_ids)
+    invariant len(occupancy_sem) == len(basin_ids)
+    invariant len(transition_counts) == len(basin_ids) * len(basin_ids)
+    invariant transitions >= 0 and transitions < replicas * samples_per_replica
+    invariant observed_basins > 0 and observed_basins <= len(basin_ids)
+    invariant len(free_energy_mean_kj_mol) == len(basin_ids)
+    invariant len(free_energy_sem_kj_mol) == len(basin_ids)
+    invariant effective_samples >= 0.0 and effective_samples <= f64(replicas * samples_per_replica)
+    invariant rhat_max >= 0.0
+
+
+bridge python.inline ensemble_backend from "foreign/python/ensemble_backend.py":
+    deps "python>=3.12,<3.13"
+    expose:
+        def run_ensemble(
+            config_path: str,
+            coarse_config_path: str,
+            output_path: str,
+        ) -> EnsembleResult !{ffi.call}:
+            sem "Run seeded independent Langevin replicas and report PMF uncertainty and convergence"

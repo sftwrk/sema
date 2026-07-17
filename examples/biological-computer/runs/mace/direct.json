@@ -1,0 +1,18 @@
+{
+  "ablation_energy_delta_ev": 0.0038172606386410735,
+  "atoms": 8,
+  "base_energy_ev": -42.953871987326934,
+  "checkpoint_sha256": "2ddb079cee0e131eaaf6912ba581b394551ead283e95c99cfe78c605d10b5736",
+  "config_sha256": "f8c52eabb10043469b6cec14fc0745b4d13503e3abcafcda4367c8314f218158",
+  "displaced_energy_ev": -42.95005472668829,
+  "finite_difference_force_residual_ev_per_angstrom": 5.82109138835829e-07,
+  "mace_torch_version": "0.3.16",
+  "max_force_ev_per_angstrom": 0.2547481365334779,
+  "profile_id": "mace_mp_0a_small_si_v1",
+  "result_sha256": "5f281737f049b2145eb3c1fd0e0107fd0e2a32eff552e9cb55c96d85eb081d7c",
+  "schema": "sema.mace-direct-oracle/v1",
+  "system_sha256": "004e66ee69197573cb9331ec721453dba7ccce3b6a52d7a37baaf9190d10beea",
+  "torch_version": "2.13.0",
+  "translation_energy_residual_ev": 0.0,
+  "translation_force_residual_ev_per_angstrom": 3.2853155417476854e-15
+}

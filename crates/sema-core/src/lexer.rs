@@ -311,7 +311,7 @@ impl<'a> Lexer<'a> {
                     .chars()
                     .next()
                     .ok_or_else(|| self.err("invalid UTF-8", start))?;
-                if is_xid_start(ch) {
+                if is_xid_start(ch) && !matches!(ch, 'Σ' | 'Π' | 'Δ') {
                     self.lex_word(start)?;
                     return Ok(());
                 }

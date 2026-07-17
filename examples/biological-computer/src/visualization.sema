@@ -1,0 +1,238 @@
+"""Non-authoritative multiscale visual bindings and live equation-frame contracts."""
+
+assure silver
+
+
+enum FidelityClass:
+    canonical | derived | interpolated | illustrative | unknown
+
+
+enum VisualScale:
+    field_quantum | atomic | molecular | cellular | tissue
+
+
+enum GeometryOrigin:
+    measured | simulated | reconstructed | illustrative | unknown
+
+
+enum EquationUpdateKind:
+    state_step | parameter_transition | structural_transition
+
+
+struct EquationTermSample:
+    term_id: str
+    symbol: str
+    value: f64
+    unit_symbol: str
+    owner_model_id: str
+    invariant len(term_id) > 0
+    invariant len(symbol) > 0
+    invariant len(unit_symbol) > 0
+    invariant len(owner_model_id) > 0
+
+
+struct EquationStateSample:
+    entity_id: str
+    model_id: str
+    model_version: int
+    equation_id: str
+    equation_version: int
+    parameter_version: int
+    update_kind: EquationUpdateKind
+    terms: list[EquationTermSample]
+    residuals: list[EquationTermSample]
+    active_constraints: list[str]
+    transition_id: str
+    cause: str
+    invariant len(entity_id) > 0
+    invariant len(model_id) > 0
+    invariant model_version > 0
+    invariant len(equation_id) > 0
+    invariant equation_version > 0
+    invariant parameter_version > 0
+    invariant len(cause) > 0
+
+
+struct VisualPrimitiveBinding:
+    primitive_id: str
+    entity_id: str
+    observation_id: str
+    source_state_version: int
+    scale: VisualScale
+    fidelity: FidelityClass
+    origin: GeometryOrigin
+    source_algorithm: str
+    source_parameters: list[str]
+    invariant len(primitive_id) > 0
+    invariant len(entity_id) > 0
+    invariant len(observation_id) > 0
+    invariant source_state_version > 0
+    invariant len(source_algorithm) > 0
+
+
+struct VisualObservationEnvelope:
+    schema: str
+    scenario_id: str
+    run_id: str
+    observation_id: str
+    physical_time_s: f64
+    scheduler_tick: int
+    state_version: int
+    resolution_version: int
+    model_version: int
+    equation_version: int
+    parameter_version: int
+    source_frame_age_ms: f64
+    bindings: list[VisualPrimitiveBinding]
+    equation_states: list[EquationStateSample]
+    dropped_frames: int
+    interpolation_ratio: f64
+    invariant schema == "sema.biological-visual-observation/v1"
+    invariant len(scenario_id) > 0
+    invariant len(run_id) > 0
+    invariant len(observation_id) > 0
+    invariant physical_time_s >= 0.0
+    invariant scheduler_tick >= 0
+    invariant state_version > 0
+    invariant resolution_version > 0
+    invariant model_version > 0
+    invariant equation_version > 0
+    invariant parameter_version > 0
+    invariant source_frame_age_ms >= 0.0
+    invariant dropped_frames >= 0
+    invariant interpolation_ratio >= 0.0 and interpolation_ratio <= 1.0
+
+
+def distinct_binding_ids(bindings: list[VisualPrimitiveBinding]) -> bool !{}:
+    mut seen: list[str] = []
+    for binding in bindings:
+        for primitive_id in seen:
+            if primitive_id == binding.primitive_id:
+                return false
+        seen.append(binding.primitive_id)
+    return true
+
+
+def equations_cover_canonical_bindings(
+    bindings: list[VisualPrimitiveBinding],
+    equations: list[EquationStateSample],
+) -> bool !{}:
+    for binding in bindings:
+        if binding.fidelity == FidelityClass.canonical:
+            mut found = false
+            for equation in equations:
+                if equation.entity_id == binding.entity_id:
+                    found = true
+            if not found:
+                return false
+    return true
+
+
+def validate_visual_observation(frame: VisualObservationEnvelope) -> bool !{}:
+    if not distinct_binding_ids(frame.bindings):
+        return false
+    for binding in frame.bindings:
+        if binding.source_state_version != frame.state_version:
+            return false
+        if binding.fidelity == FidelityClass.illustrative and binding.origin != GeometryOrigin.illustrative:
+            return false
+        if binding.fidelity == FidelityClass.unknown and binding.origin != GeometryOrigin.unknown:
+            return false
+    for equation in frame.equation_states:
+        if equation.model_version != frame.model_version:
+            return false
+        if equation.equation_version != frame.equation_version:
+            return false
+        if equation.parameter_version != frame.parameter_version:
+            return false
+    return equations_cover_canonical_bindings(frame.bindings, frame.equation_states)
+
+
+def unknown_binding(
+    primitive_id: str,
+    entity_id: str,
+    observation_id: str,
+    state_version: int,
+    scale: VisualScale,
+    reason: str,
+) -> VisualPrimitiveBinding !{}:
+    require len(reason) > 0
+    return VisualPrimitiveBinding(
+        primitive_id=primitive_id,
+        entity_id=entity_id,
+        observation_id=observation_id,
+        source_state_version=state_version,
+        scale=scale,
+        fidelity=FidelityClass.unknown,
+        origin=GeometryOrigin.unknown,
+        source_algorithm=reason,
+        source_parameters=[],
+    )
+
+
+enum VisualRepresentation:
+    particles | topology_bonds | occupancy_envelope | scalar_volume | segmented_volume
+
+
+struct SemanticScaleSource:
+    source_id: str
+    scale: VisualScale
+    minimum_length_m: f64
+    maximum_length_m: f64
+    available: bool
+    fidelity: FidelityClass
+    origin: GeometryOrigin
+    observation_id: str
+    representation_ids: list[VisualRepresentation]
+    source_algorithm: str
+    invariant len(source_id) > 0
+    invariant minimum_length_m > 0.0
+    invariant maximum_length_m >= minimum_length_m
+    invariant len(representation_ids) <= 8
+    invariant len(source_algorithm) > 0
+
+
+struct ViewportQuery:
+    query_id: str
+    requested_scale: VisualScale
+    field_of_view_m: f64
+    observation_id: str
+    state_version: int
+    resolution_version: int
+    invariant len(query_id) > 0
+    invariant field_of_view_m > 0.0
+    invariant len(observation_id) > 0
+    invariant state_version >= 0
+    invariant resolution_version >= 0
+
+
+struct SemanticZoomDecision:
+    query_id: str
+    requested_scale: VisualScale
+    rendered_scale: VisualScale
+    renderable: bool
+    fidelity: FidelityClass
+    origin: GeometryOrigin
+    source_id: str
+    source_observation_id: str
+    representation_ids: list[VisualRepresentation]
+    reason: str
+    invariant len(query_id) > 0
+    invariant len(representation_ids) <= 8
+    invariant len(reason) > 0
+
+
+def decide_semantic_zoom(query: ViewportQuery, sources: list[SemanticScaleSource]) -> SemanticZoomDecision !{}:
+    for source in sources:
+        if source.scale != query.requested_scale:
+            continue
+        if not source.available:
+            return SemanticZoomDecision(query_id=query.query_id, requested_scale=query.requested_scale, rendered_scale=query.requested_scale, renderable=false, fidelity=FidelityClass.unknown, origin=GeometryOrigin.unknown, source_id=source.source_id, source_observation_id="", representation_ids=[], reason="requested scale has no admissible geometry source")
+        if query.field_of_view_m < source.minimum_length_m or query.field_of_view_m > source.maximum_length_m:
+            return SemanticZoomDecision(query_id=query.query_id, requested_scale=query.requested_scale, rendered_scale=query.requested_scale, renderable=false, fidelity=FidelityClass.unknown, origin=GeometryOrigin.unknown, source_id=source.source_id, source_observation_id=source.observation_id, representation_ids=[], reason="viewport field of view is outside the source scale interval")
+        if source.observation_id != query.observation_id:
+            return SemanticZoomDecision(query_id=query.query_id, requested_scale=query.requested_scale, rendered_scale=query.requested_scale, renderable=false, fidelity=FidelityClass.unknown, origin=GeometryOrigin.unknown, source_id=source.source_id, source_observation_id=source.observation_id, representation_ids=[], reason="scale source is stale for the current observation")
+        if source.fidelity == FidelityClass.unknown or source.origin == GeometryOrigin.unknown or len(source.representation_ids) == 0:
+            return SemanticZoomDecision(query_id=query.query_id, requested_scale=query.requested_scale, rendered_scale=query.requested_scale, renderable=false, fidelity=FidelityClass.unknown, origin=GeometryOrigin.unknown, source_id=source.source_id, source_observation_id=source.observation_id, representation_ids=[], reason="scale source lacks explicit fidelity, origin, or representation")
+        return SemanticZoomDecision(query_id=query.query_id, requested_scale=query.requested_scale, rendered_scale=source.scale, renderable=true, fidelity=source.fidelity, origin=source.origin, source_id=source.source_id, source_observation_id=source.observation_id, representation_ids=source.representation_ids, reason="requested semantic scale is evidence-bound")
+    return SemanticZoomDecision(query_id=query.query_id, requested_scale=query.requested_scale, rendered_scale=query.requested_scale, renderable=false, fidelity=FidelityClass.unknown, origin=GeometryOrigin.unknown, source_id="", source_observation_id="", representation_ids=[], reason="requested scale is absent from the resolution graph")

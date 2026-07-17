@@ -1,0 +1,207 @@
+"""Typed physical identities, topology, backend profiles, observations, and phase evidence."""
+
+assure silver
+
+
+enum PhaseState:
+    not_started | implemented_unvalidated | validated | blocked
+
+
+enum EntityKind:
+    particle | atom | residue | molecule | ensemble | coarse_state | field | membrane | organelle | cell | tissue
+
+
+enum ModelScale:
+    quantum | atomistic | coarse | mesoscopic | network | cellular | tissue
+
+
+enum ResultClass:
+    validated | calibrated | exploratory | unknown | invalid | failed
+
+
+enum ReplayClass:
+    exact | deterministic_tolerance | statistical | unavailable
+
+
+enum EvidenceKind:
+    computational | structural | ensemble | experimental | performance | negative
+
+
+struct Vector3:
+    x: f64
+    y: f64
+    z: f64
+
+
+struct Atom:
+    id: str
+    index: int
+    element: str
+    residue: str
+    mass_da: f64
+    charge_e: f64
+    position_nm: Vector3
+    invariant len(id) > 0
+    invariant index >= 0
+    invariant len(element) > 0
+    invariant len(residue) > 0
+    invariant mass_da > 0.0
+
+
+struct Bond:
+    left_index: int
+    right_index: int
+    order: int
+    invariant left_index >= 0
+    invariant right_index >= 0
+    invariant order >= 1 and order <= 3
+
+
+struct PeriodicBox:
+    x_nm: f64
+    y_nm: f64
+    z_nm: f64
+    invariant x_nm > 0.0
+    invariant y_nm > 0.0
+    invariant z_nm > 0.0
+
+
+struct MolecularTopology:
+    id: str
+    atoms: list[Atom]
+    bonds: list[Bond]
+    box: PeriodicBox
+    source_sha256: str
+    invariant len(id) > 0
+    invariant len(atoms) > 0 and len(atoms) <= 10000
+    invariant len(bonds) <= 30000
+    invariant len(source_sha256) == 64
+
+
+struct BackendProfile:
+    id: str
+    engine: str
+    version: str
+    platform: str
+    precision: str
+    properties: list[str]
+    artifact_sha256: str
+    replay: ReplayClass
+    invariant len(id) > 0
+    invariant len(engine) > 0
+    invariant len(version) > 0
+    invariant len(platform) > 0
+    invariant len(precision) > 0
+    invariant len(properties) <= 64
+    invariant len(artifact_sha256) == 64
+
+
+struct EvidenceRecord:
+    id: str
+    kind: EvidenceKind
+    source: str
+    summary: str
+    artifact_sha256: str
+    observed_at_s: f64
+    accepted: bool
+    invariant len(id) > 0
+    invariant len(source) > 0
+    invariant len(summary) > 0
+    invariant len(artifact_sha256) == 64
+    invariant observed_at_s >= 0.0
+
+
+struct InteractionTerm:
+    id: str
+    family: str
+    owner_model_id: str
+    active: bool
+    target_observable: str
+    evidence_ids: list[str]
+    invariant len(id) > 0
+    invariant len(family) > 0
+    invariant len(owner_model_id) > 0
+    invariant len(target_observable) > 0
+    invariant len(evidence_ids) <= 128
+
+
+struct ObservationFrame:
+    schema: str
+    run_id: str
+    state_version: int
+    step: int
+    physical_time_ps: f64
+    potential_energy_kj_mol: f64
+    kinetic_energy_kj_mol: f64
+    max_force_kj_mol_nm: f64
+    phi_rad: f64
+    psi_rad: f64
+    backend_profile_id: str
+    evidence_ids: list[str]
+    invariant schema == "sema.molecular-observation/v1"
+    invariant len(run_id) > 0
+    invariant state_version >= 0
+    invariant step >= 0
+    invariant physical_time_ps >= 0.0
+    invariant max_force_kj_mol_nm >= 0.0
+    invariant len(backend_profile_id) > 0
+    invariant len(evidence_ids) <= 128
+
+
+struct PhaseEvidence:
+    phase: int
+    state: PhaseState
+    profile_id: str
+    positive_evidence: list[str]
+    negative_evidence: list[str]
+    blockers: list[str]
+    invariant phase >= 0 and phase <= 10
+    invariant len(profile_id) > 0
+    invariant len(positive_evidence) <= 128
+    invariant len(negative_evidence) <= 128
+    invariant len(blockers) <= 128
+
+
+def distinct_atom_ids(atoms: list[Atom]) -> bool !{}:
+    mut expected_index = 0
+    mut seen_ids: list[str] = []
+    for atom in atoms:
+        if atom.index != expected_index or atom.id in seen_ids:
+            return false
+        seen_ids.append(atom.id)
+        expected_index = expected_index + 1
+    return true
+
+
+def bonds_reference_atoms(topology: MolecularTopology) -> bool !{}:
+    for bond in topology.bonds:
+        if bond.left_index >= len(topology.atoms) or bond.right_index >= len(topology.atoms):
+            return false
+        if bond.left_index == bond.right_index:
+            return false
+    return true
+
+
+def topology_valid(topology: MolecularTopology) -> bool !{}:
+    return distinct_atom_ids(topology.atoms) and bonds_reference_atoms(topology)
+
+
+def interaction_ownership_valid(terms: list[InteractionTerm]) -> bool !{}:
+    mut left = 0
+    for term in terms:
+        mut right = 0
+        for other in terms:
+            if left != right and term.active and other.active and term.id == other.id:
+                return false
+            right = right + 1
+        left = left + 1
+    return true
+
+
+def phase_validated(phase: PhaseEvidence) -> bool !{}:
+    return phase.state == PhaseState.validated and len(phase.positive_evidence) > 0 and len(phase.negative_evidence) > 0 and len(phase.blockers) == 0
+
+
+def blocked_phase(phase: int, profile_id: str, reason: str) -> PhaseEvidence !{}:
+    require len(reason) > 0
+    return PhaseEvidence(phase=phase, state=PhaseState.blocked, profile_id=profile_id, positive_evidence=[], negative_evidence=[], blockers=[reason])

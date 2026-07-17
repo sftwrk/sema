@@ -1,0 +1,59 @@
+"""Periodic phi/psi coarse-state mapping with explicit sampling diagnostics."""
+
+assure silver
+
+
+struct CoarseStateResult:
+    schema: str
+    analysis_id: str
+    config_sha256: str
+    source_frames_sha256: str
+    source_model_sha256: str
+    source_parameter_sha256: str
+    result_sha256: str
+    result_path: str
+    samples: int
+    basin_ids: list[str]
+    counts: list[int]
+    transition_counts: list[int]
+    transitions: int
+    observed_basins: int
+    lag_frames: int
+    pseudocount: f64
+    free_energy_kj_mol: list[f64]
+    effective_samples: f64
+    mapping_validated: bool
+    sampling_converged: bool
+    evidence_class: str
+    invariant schema == "sema.coarse-state-result/v1"
+    invariant len(analysis_id) > 0
+    invariant len(config_sha256) == 64
+    invariant len(source_frames_sha256) == 64
+    invariant len(source_model_sha256) == 64
+    invariant len(source_parameter_sha256) == 64
+    invariant len(result_sha256) == 64
+    invariant len(result_path) > 0
+    invariant samples > 1 and samples <= 101
+    invariant len(basin_ids) >= 2 and len(basin_ids) <= 16
+    invariant len(counts) == len(basin_ids)
+    invariant len(transition_counts) == len(basin_ids) * len(basin_ids)
+    invariant transitions >= 0 and transitions < samples
+    invariant observed_basins > 0 and observed_basins <= len(basin_ids)
+    invariant lag_frames > 0 and lag_frames < samples
+    invariant pseudocount > 0.0
+    invariant len(free_energy_kj_mol) == len(basin_ids)
+    invariant effective_samples >= 0.0 and effective_samples <= f64(samples)
+    invariant mapping_validated
+    invariant evidence_class == "exploratory"
+
+
+bridge python.inline coarse_backend from "foreign/python/coarse_backend.py":
+    deps "python>=3.12,<3.13"
+    expose:
+        def analyze_coarse_state(
+            config_path: str,
+            frames_path: str,
+            output_path: str,
+            expected_frames_sha256: str,
+        ) -> CoarseStateResult !{ffi.call}:
+            sem "Map canonical atomistic phi/psi frames onto preregistered periodic coarse basins"

@@ -1,0 +1,63 @@
+"""Bounded well-tempered metadynamics with an exact symmetry reference."""
+
+assure silver
+
+
+struct RareEventResult:
+    schema: str
+    benchmark_id: str
+    method: str
+    method_reference_doi: str
+    engine: str
+    engine_version: str
+    platform: str
+    config_sha256: str
+    system_sha256: str
+    result_sha256: str
+    result_path: str
+    replay_class: str
+    reference_replay_class: str
+    evidence_class: str
+    replicas: int
+    grid_min_nm: f64
+    grid_max_nm: f64
+    grid_width: int
+    free_energy_mean_kj_mol: list[f64]
+    free_energy_sem_kj_mol: list[f64]
+    left_population_mean: f64
+    left_population_sem: f64
+    free_energy_difference_mean_kj_mol: f64
+    free_energy_difference_sem_kj_mol: f64
+    min_transitions: int
+    reference_left_population: f64
+    reference_free_energy_difference_kj_mol: f64
+    converged: bool
+    invariant schema == "sema.rare-event-result/v1"
+    invariant len(benchmark_id) > 0
+    invariant engine == "OpenMM"
+    invariant len(engine_version) > 0
+    invariant platform == "CPU"
+    invariant len(config_sha256) == 64
+    invariant len(system_sha256) == 64
+    invariant len(result_sha256) == 64
+    invariant len(result_path) > 0
+    invariant replay_class == "statistical"
+    invariant reference_replay_class == "exact"
+    invariant evidence_class == "validated_technical" or evidence_class == "exploratory"
+    invariant replicas >= 2 and replicas <= 8
+    invariant grid_min_nm < grid_max_nm
+    invariant grid_width > 2 and grid_width <= 1024
+    invariant len(free_energy_mean_kj_mol) == grid_width
+    invariant len(free_energy_sem_kj_mol) == grid_width
+    invariant left_population_mean >= 0.0 and left_population_mean <= 1.0
+    invariant left_population_sem >= 0.0
+    invariant min_transitions >= 0
+    invariant reference_left_population == 0.5
+    invariant reference_free_energy_difference_kj_mol == 0.0
+
+
+bridge python.inline rare_event_backend from "foreign/python/rare_event_backend.py":
+    deps "python>=3.12,<3.13"
+    expose:
+        def run_metadynamics(config_path: str, output_path: str) -> RareEventResult !{ffi.call}:
+            sem "Validate well-tempered metadynamics against an exact symmetric population reference"

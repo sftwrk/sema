@@ -1,0 +1,220 @@
+"""Typed symbolic, learned, and hybrid equation terms with fail-closed evidence gates."""
+
+assure silver
+
+
+enum TermImplementation:
+    symbolic | learned | hybrid
+
+
+enum LearnedRole:
+    energy | force | rate | transition_probability | structure_proposal | closure | parameter
+
+
+enum ApplicabilityDecision:
+    applicable | out_of_domain | unknown
+
+
+enum PredictionStatus:
+    proposed | admissible | blocked
+
+
+struct LearnedModelManifest:
+    id: str
+    family: str
+    version: str
+    role: LearnedRole
+    architecture_sha256: str
+    weights_sha256: str
+    training_data_sha256: str
+    validation_data_sha256: str
+    license_id: str
+    preprocessing: str
+    input_units: list[str]
+    output_unit: str
+    chemical_domain: str
+    thermodynamic_domain: str
+    symmetry_contract: str
+    calibration_method: str
+    uncertainty_method: str
+    ood_method: str
+    backend_profile_id: str
+    evidence_ids: list[str]
+    validated: bool
+    invariant len(id) > 0
+    invariant len(family) > 0
+    invariant len(version) > 0
+    invariant len(architecture_sha256) == 64
+    invariant len(weights_sha256) == 64
+    invariant len(training_data_sha256) == 64
+    invariant len(validation_data_sha256) == 64
+    invariant len(license_id) > 0
+    invariant len(preprocessing) > 0
+    invariant len(input_units) > 0 and len(input_units) <= 128
+    invariant len(output_unit) > 0
+    invariant len(chemical_domain) > 0
+    invariant len(thermodynamic_domain) > 0
+    invariant len(symmetry_contract) > 0
+    invariant len(calibration_method) > 0
+    invariant len(uncertainty_method) > 0
+    invariant len(ood_method) > 0
+    invariant len(backend_profile_id) > 0
+    invariant len(evidence_ids) <= 128
+
+
+struct EquationTermDescriptor:
+    id: str
+    owner_model_id: str
+    implementation: TermImplementation
+    role: LearnedRole
+    input_units: list[str]
+    output_unit: str
+    symbolic_expression: str
+    learned_model_id: str
+    combination_rule: str
+    authoritative_outputs: list[str]
+    invariant len(id) > 0
+    invariant len(owner_model_id) > 0
+    invariant len(input_units) > 0 and len(input_units) <= 128
+    invariant len(output_unit) > 0
+    invariant len(combination_rule) > 0
+    invariant len(authoritative_outputs) > 0 and len(authoritative_outputs) <= 16
+
+
+struct PredictionUncertainty:
+    aleatoric: f64
+    epistemic: f64
+    lower: f64
+    upper: f64
+    coverage: f64
+    calibrated: bool
+    invariant aleatoric >= 0.0
+    invariant epistemic >= 0.0
+    invariant lower <= upper
+    invariant coverage > 0.0 and coverage < 1.0
+
+
+struct HybridPrediction:
+    term_id: str
+    manifest_id: str
+    symbolic_value: f64
+    learned_value: f64
+    gate: f64
+    combined_value: f64
+    output_unit: str
+    uncertainty: PredictionUncertainty
+    applicability: ApplicabilityDecision
+    ood_score: f64
+    symbolic_residual: f64
+    evidence_ids: list[str]
+    status: PredictionStatus
+    reason: str
+    invariant len(term_id) > 0
+    invariant len(manifest_id) > 0
+    invariant len(output_unit) > 0
+    invariant ood_score >= 0.0
+    invariant symbolic_residual >= 0.0
+    invariant len(evidence_ids) <= 128
+    invariant len(reason) > 0
+
+
+equation raw_additive_hybrid_value(symbolic_value: f64, learned_correction: f64, gate: f64) -> f64:
+    return symbolic_value + gate * learned_correction
+
+
+def additive_hybrid_value(symbolic_value: f64, learned_correction: f64, gate: f64) -> f64 !{}:
+    require gate >= 0.0 and gate <= 1.0
+    return raw_additive_hybrid_value(symbolic_value, learned_correction, gate)
+
+
+def manifest_qualified(manifest: LearnedModelManifest) -> bool !{}:
+    return manifest.validated and len(manifest.evidence_ids) > 0
+
+def term_matches_manifest(term: EquationTermDescriptor, manifest: LearnedModelManifest) -> bool !{}:
+    return (
+        term.learned_model_id == manifest.id
+        and term.role == manifest.role
+        and term.input_units == manifest.input_units
+        and term.output_unit == manifest.output_unit
+    )
+
+
+def term_descriptor_valid(term: EquationTermDescriptor) -> bool !{}:
+    if term.implementation == TermImplementation.symbolic:
+        return len(term.symbolic_expression) > 0 and len(term.learned_model_id) == 0
+    if term.implementation == TermImplementation.learned:
+        return len(term.learned_model_id) > 0 and term.combination_rule == "learned_only"
+    return len(term.symbolic_expression) > 0 and len(term.learned_model_id) > 0
+
+
+def assess_hybrid_prediction(
+    term: EquationTermDescriptor,
+    manifest: LearnedModelManifest,
+    symbolic_value: f64,
+    learned_value: f64,
+    gate: f64,
+    uncertainty: PredictionUncertainty,
+    applicability: ApplicabilityDecision,
+    ood_score: f64,
+    symbolic_residual: f64,
+    maximum_uncertainty: f64,
+    maximum_residual: f64,
+    evidence_ids: list[str],
+) -> HybridPrediction !{}:
+    require maximum_uncertainty >= 0.0
+    require maximum_residual >= 0.0
+    mut combined = symbolic_value
+    mut status = PredictionStatus.blocked
+    mut reason = "gate is outside the closed unit interval"
+    if gate >= 0.0 and gate <= 1.0:
+        combined = raw_additive_hybrid_value(symbolic_value, learned_value, gate)
+        status = PredictionStatus.admissible
+        reason = "manifest, applicability, calibration, uncertainty, and residual gates passed"
+    if status == PredictionStatus.admissible and (not term_descriptor_valid(term) or not manifest_qualified(manifest)):
+        status = PredictionStatus.blocked
+        reason = "term or learned model manifest is not qualified"
+    elif status == PredictionStatus.admissible and not term_matches_manifest(term, manifest):
+        status = PredictionStatus.blocked
+        reason = "term and learned model dimensional or semantic contracts differ"
+    elif status == PredictionStatus.admissible and applicability != ApplicabilityDecision.applicable:
+        status = PredictionStatus.blocked
+        reason = "input is out of domain or applicability is unknown"
+    elif status == PredictionStatus.admissible and not uncertainty.calibrated:
+        status = PredictionStatus.blocked
+        reason = "uncertainty is not calibrated"
+    elif status == PredictionStatus.admissible and uncertainty.aleatoric + uncertainty.epistemic > maximum_uncertainty:
+        status = PredictionStatus.blocked
+        reason = "uncertainty exceeds the declared threshold"
+    elif status == PredictionStatus.admissible and symbolic_residual > maximum_residual:
+        status = PredictionStatus.blocked
+        reason = "symbolic residual exceeds the declared threshold"
+    elif status == PredictionStatus.admissible and len(evidence_ids) == 0:
+        status = PredictionStatus.blocked
+        reason = "prediction has no evidence"
+    return HybridPrediction(
+        term_id=term.id,
+        manifest_id=manifest.id,
+        symbolic_value=symbolic_value,
+        learned_value=learned_value,
+        gate=gate,
+        combined_value=combined,
+        output_unit=term.output_unit,
+        uncertainty=uncertainty,
+        applicability=applicability,
+        ood_score=ood_score,
+        symbolic_residual=symbolic_residual,
+        evidence_ids=evidence_ids,
+        status=status,
+        reason=reason,
+    )
+
+
+def prediction_admissible(prediction: HybridPrediction) -> bool !{}:
+    return (
+        prediction.status == PredictionStatus.admissible
+        and prediction.gate >= 0.0
+        and prediction.gate <= 1.0
+        and prediction.applicability == ApplicabilityDecision.applicable
+        and prediction.uncertainty.calibrated
+        and len(prediction.evidence_ids) > 0
+    )

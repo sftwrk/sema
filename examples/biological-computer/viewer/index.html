@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#071017" />
+    <meta
+      name="description"
+      content="Evidence-bound multiscale molecular viewer for the Sema biological computer"
+    />
+    <title>Sema Multiscale Observatory</title>
+  </head>
+  <body>
+    <main class="instrument" aria-label="Sema multiscale molecular observatory">
+      <header class="topbar">
+        <a class="wordmark" href="/" aria-label="Sema biological computer home">
+          <span class="wordmark-mark">S</span>
+          <span><strong>SEMA</strong><small>BIOLOGICAL COMPUTER</small></span>
+        </a>
+        <div class="scale-readout" aria-live="polite">
+          <span id="scale-kicker">CURRENT RESOLUTION</span>
+          <strong id="scale-name">ATOMIC</strong>
+          <span id="scale-range">0.1–1 nm</span>
+        </div>
+        <div class="source-state">
+          <span class="pulse" aria-hidden="true"></span>
+          <span><strong>CANONICAL REPLAY</strong><small id="source-id">VERIFYING SOURCE</small></span>
+        </div>
+      </header>
+
+      <nav class="scale-rail" aria-label="Semantic scale">
+        <div class="rail-title">SCALE / 10<sup>x</sup></div>
+        <button class="scale-stop active" data-scale="atomic" aria-pressed="true">
+          <span class="rail-node"></span><strong>Atomic</strong><small>0.1–1 nm</small>
+        </button>
+        <button class="scale-stop" data-scale="molecular" aria-pressed="false">
+          <span class="rail-node"></span><strong>Molecular</strong><small>1–100 nm</small>
+        </button>
+        <button class="scale-stop unavailable" data-scale="cellular" aria-pressed="false">
+          <span class="rail-node"></span><strong>Cellular</strong><small>1–100 µm / no volume</small>
+        </button>
+        <button class="scale-stop unavailable" data-scale="tissue" aria-pressed="false">
+          <span class="rail-node"></span><strong>Tissue</strong><small>0.1–10 mm / no volume</small>
+        </button>
+        <div class="rail-foot">SCROLL TO TRAVERSE</div>
+      </nav>
+
+      <section class="viewport" aria-label="Interactive three-dimensional molecular scene">
+        <div id="stage" class="stage"></div>
+        <div class="reticle" aria-hidden="true"><i></i><i></i></div>
+        <div class="viewport-index" aria-hidden="true">
+          <span>Y<sup>+</sup></span><span>OBS / 03</span><span>X<sup>+</sup></span>
+        </div>
+        <div class="scene-label">
+          <span id="fidelity-chip" class="fidelity canonical">CANONICAL</span>
+          <div>
+            <strong id="representation-name">Topology-resolved atoms</strong>
+            <small id="representation-note">Simulated positions · exact recorded frame</small>
+          </div>
+        </div>
+        <div id="boundary-message" class="boundary-message" role="status" aria-live="polite"></div>
+        <div id="loading" class="loading-state">
+          <span class="loading-line"></span>
+          <strong>VERIFYING OBSERVATION</strong>
+          <small>digest → topology → trajectory</small>
+        </div>
+        <div id="atom-tooltip" class="atom-tooltip" hidden></div>
+      </section>
+
+      <aside class="evidence-panel" aria-label="Synchronized scientific evidence">
+        <div class="panel-heading">
+          <span>STATE / EQUATIONS</span>
+          <button id="force-toggle" class="text-button" aria-pressed="false">FORCE VECTORS OFF</button>
+        </div>
+
+        <section class="primary-metric">
+          <div><small>POTENTIAL ENERGY</small><strong id="potential-value">—</strong></div>
+          <span>kJ mol<sup>−1</sup></span>
+          <svg id="energy-spark" viewBox="0 0 280 54" preserveAspectRatio="none" aria-label="Potential energy trajectory">
+            <path class="spark-area" d=""></path>
+            <path class="spark-line" d=""></path>
+            <line class="spark-cursor" x1="0" x2="0" y1="0" y2="54"></line>
+          </svg>
+        </section>
+
+        <section class="metric-grid" aria-label="Frame observables">
+          <div><small>MAX FORCE</small><strong id="force-value">—</strong><span>kJ mol<sup>−1</sup> nm<sup>−1</sup></span></div>
+          <div><small>DIHEDRAL φ</small><strong id="phi-value">—</strong><span>rad</span></div>
+          <div><small>DIHEDRAL ψ</small><strong id="psi-value">—</strong><span>rad</span></div>
+          <div><small>STATE STEP</small><strong id="step-value">—</strong><span id="time-value">— ps</span></div>
+        </section>
+
+        <section class="equation-terms">
+          <div class="section-title"><span>HAMILTONIAN TERMS</span><small>kJ mol<sup>−1</sup></small></div>
+          <div id="term-list"></div>
+        </section>
+
+        <section class="selected-entity">
+          <div class="section-title"><span>ENTITY PROBE</span><small>CLICK ATOM</small></div>
+          <div id="entity-probe" class="empty-probe">No atom selected</div>
+        </section>
+
+        <section class="fidelity-ledger">
+          <div class="section-title"><span>FIDELITY LEDGER</span><small>FAIL CLOSED</small></div>
+          <dl>
+            <div><dt>Render loop</dt><dd id="render-rate" class="value-unknown">MEASURING</dd></div>
+            <div><dt>Envelope p95</dt><dd id="projection-latency" class="value-unknown">MEASURING</dd></div>
+            <div><dt>Geometry</dt><dd id="geometry-origin">SIMULATED</dd></div>
+            <div><dt>Atomic</dt><dd class="value-good">CANONICAL</dd></div>
+            <div><dt>Envelope</dt><dd class="value-derived">DERIVED</dd></div>
+            <div><dt>Cell / tissue</dt><dd class="value-unknown">UNKNOWN</dd></div>
+          </dl>
+        </section>
+      </aside>
+
+      <footer class="transport" aria-label="Trajectory transport">
+        <button id="play-toggle" class="play-button" aria-label="Pause trajectory"><span></span></button>
+        <div class="timeline-meta"><strong id="frame-counter">000 / 100</strong><small>FRAME</small></div>
+        <input id="timeline" type="range" min="0" max="100" value="0" aria-label="Trajectory frame" />
+        <button id="speed-toggle" class="speed-button" aria-label="Change playback speed">1×</button>
+        <div class="transport-proof">
+          <span id="proof-dot"></span>
+          <span><strong id="proof-state">SOURCE CHECK</strong><small id="proof-hash">sha256 / pending</small></span>
+        </div>
+      </footer>
+    </main>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

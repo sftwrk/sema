@@ -1,0 +1,35 @@
+"""Typed Sema membrane for the bounded multiscale viewer scene exporter."""
+
+assure silver
+
+
+struct ViewerSceneArtifact:
+    schema: str
+    path: str
+    bytes: int
+    scene_sha256: str
+    file_sha256: str
+    source_result_sha256: str
+    source_frames_sha256: str
+    atoms: int
+    bonds: int
+    frames: int
+    invariant schema == "sema.multiscale-viewer/v1"
+    invariant len(path) > 0
+    invariant bytes > 0 and bytes <= 4194304
+    invariant len(scene_sha256) == 64
+    invariant len(file_sha256) == 64
+    invariant len(source_result_sha256) == 64
+    invariant len(source_frames_sha256) == 64
+    invariant atoms > 0 and atoms <= 256
+    invariant bonds > 0 and bonds <= 512
+    invariant frames > 0 and frames <= 101
+
+
+bridge python.inline viewer_backend from "foreign/python/prepare_multiscale_viewer.py":
+    deps "python>=3.12,<3.13"
+    expose:
+        def prepare() -> ViewerSceneArtifact !{ffi.call}:
+            sem "Verify the canonical recording and publish a bounded renderer scene"
+            ensure len(result.file_sha256) == 64
+            ensure result.atoms > 0 and result.bonds > 0 and result.frames > 0

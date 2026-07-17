@@ -1,0 +1,145 @@
+"""Bounded ensemble diagnostics, coarse-state comparison, and PMF correction algebra."""
+
+import math
+
+assure silver
+
+
+struct BasinPopulations:
+    alpha: f64
+    beta: f64
+    other: f64
+    samples: int
+    invariant alpha >= 0.0 and alpha <= 1.0
+    invariant beta >= 0.0 and beta <= 1.0
+    invariant other >= 0.0 and other <= 1.0
+    invariant samples > 0
+
+
+struct EnsembleDiagnostics:
+    samples: int
+    replicas: int
+    mean: f64
+    variance: f64
+    lag1_autocorrelation: f64
+    effective_sample_size: f64
+    converged: bool
+    invariant samples > 1 and samples <= 1000000
+    invariant replicas > 0 and replicas <= 1024
+    invariant variance >= 0.0
+    invariant lag1_autocorrelation >= -1.0 and lag1_autocorrelation <= 1.0
+    invariant effective_sample_size >= 0.0 and effective_sample_size <= f64(samples)
+
+
+struct DistributionComparison:
+    total_variation: f64
+    threshold: f64
+    passed: bool
+    invariant total_variation >= 0.0 and total_variation <= 1.0
+    invariant threshold >= 0.0 and threshold <= 1.0
+
+
+struct PmfCorrections:
+    restraint_kj_mol: f64
+    jacobian_kj_mol: f64
+    finite_box_kj_mol: f64
+    standard_state_kj_mol: f64
+
+
+struct PmfResult:
+    raw_delta_g_kj_mol: f64
+    corrected_delta_g_kj_mol: f64
+    corrections: PmfCorrections
+    window_overlap_min: f64
+    effective_sample_size: f64
+    replicas: int
+    converged: bool
+    validated: bool
+    invariant window_overlap_min >= 0.0 and window_overlap_min <= 1.0
+    invariant effective_sample_size >= 0.0
+    invariant replicas > 0 and replicas <= 1024
+
+
+def basin_populations(phi_values: list[f64], psi_values: list[f64]) -> BasinPopulations !{}:
+    require len(phi_values) == len(psi_values)
+    require len(phi_values) > 0 and len(phi_values) <= 1000000
+    mut alpha_count = 0
+    mut beta_count = 0
+    mut index = 0
+    for phi in phi_values:
+        psi = psi_values[index]
+        if phi >= -2.1 and phi <= -0.5 and psi >= -1.4 and psi <= 0.8:
+            alpha_count = alpha_count + 1
+        elif phi >= -3.2 and phi <= -1.2 and (psi >= 1.0 or psi <= -2.4):
+            beta_count = beta_count + 1
+        index = index + 1
+    count = f64(len(phi_values))
+    alpha = f64(alpha_count) / count
+    beta = f64(beta_count) / count
+    return BasinPopulations(alpha=alpha, beta=beta, other=1.0 - alpha - beta, samples=len(phi_values))
+
+
+def compare_populations(fine: BasinPopulations, coarse: BasinPopulations, threshold: f64) -> DistributionComparison !{}:
+    require threshold >= 0.0 and threshold <= 1.0
+    variation = 0.5 * (abs(fine.alpha - coarse.alpha) + abs(fine.beta - coarse.beta) + abs(fine.other - coarse.other))
+    return DistributionComparison(total_variation=variation, threshold=threshold, passed=variation <= threshold)
+
+
+def sample_mean(values: list[f64]) -> f64 !{}:
+    require len(values) > 0 and len(values) <= 1000000
+    return sum(values) / f64(len(values))
+
+
+def sample_variance(values: list[f64], average: f64) -> f64 !{}:
+    require len(values) > 1 and len(values) <= 1000000
+    mut total = 0.0
+    for value in values:
+        delta = value - average
+        total = total + delta * delta
+    return total / f64(len(values) - 1)
+
+
+def lag1_autocorrelation(values: list[f64], average: f64, variance: f64) -> f64 !{}:
+    require len(values) > 1 and len(values) <= 1000000
+    if variance == 0.0:
+        return 0.0
+    mut covariance = 0.0
+    mut index = 1
+    for value in values:
+        if index < len(values):
+            covariance = covariance + (value - average) * (values[index] - average)
+        index = index + 1
+    raw = covariance / (f64(len(values) - 1) * variance)
+    return max(-1.0, min(1.0, raw))
+
+
+def effective_sample_size(samples: int, autocorrelation: f64) -> f64 !{}:
+    require samples > 1
+    require autocorrelation >= -1.0 and autocorrelation <= 1.0
+    if autocorrelation <= 0.0:
+        return f64(samples)
+    return max(1.0, min(f64(samples), f64(samples) * (1.0 - autocorrelation) / (1.0 + autocorrelation)))
+
+
+def diagnose_ensemble(values: list[f64], replicas: int, minimum_effective_samples: f64) -> EnsembleDiagnostics !{}:
+    require replicas > 0 and replicas <= 1024
+    require minimum_effective_samples > 0.0
+    average = sample_mean(values)
+    variance = sample_variance(values, average)
+    autocorrelation = lag1_autocorrelation(values, average, variance)
+    effective = effective_sample_size(len(values), autocorrelation)
+    return EnsembleDiagnostics(samples=len(values), replicas=replicas, mean=average, variance=variance, lag1_autocorrelation=autocorrelation, effective_sample_size=effective, converged=replicas >= 2 and effective >= minimum_effective_samples)
+
+
+def probability_free_energy(probability: f64, temperature_k: f64) -> f64 !{}:
+    require probability > 0.0 and probability <= 1.0
+    require temperature_k > 0.0
+    return -0.00831446261815324 * temperature_k * math.log(probability)
+
+
+def corrected_pmf(raw_delta_g_kj_mol: f64, corrections: PmfCorrections, window_overlap_min: f64, effective_samples: f64, replicas: int, converged: bool) -> PmfResult !{}:
+    require window_overlap_min >= 0.0 and window_overlap_min <= 1.0
+    require effective_samples >= 0.0
+    corrected = raw_delta_g_kj_mol + corrections.restraint_kj_mol + corrections.jacobian_kj_mol + corrections.finite_box_kj_mol + corrections.standard_state_kj_mol
+    validated = converged and replicas >= 2 and effective_samples >= 100.0 and window_overlap_min >= 0.03
+    return PmfResult(raw_delta_g_kj_mol=raw_delta_g_kj_mol, corrected_delta_g_kj_mol=corrected, corrections=corrections, window_overlap_min=window_overlap_min, effective_sample_size=effective_samples, replicas=replicas, converged=converged, validated=validated)

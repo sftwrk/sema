@@ -1,0 +1,58 @@
+"""Non-authoritative Rerun recording projection for canonical molecular frames."""
+
+assure silver
+
+
+struct RerunRecording:
+    schema: str
+    path: str
+    frames: int
+    bytes: int
+    sha256: str
+    source_frames_sha256: str
+    source_result_sha256: str
+    coarse_result_sha256: str
+    ensemble_result_sha256: str
+    ensemble_sampling_converged: bool
+    rare_event_result_sha256: str
+    rare_event_technical_converged: bool
+    mace_result_sha256: str
+    mace_technical_pass: bool
+    mace_uncertainty_available: bool
+    mace_molecular_validated: bool
+    model_sha256: str
+    parameter_sha256: str
+    equation_terms: int
+    invariant schema == "sema.rerun-recording/v1"
+    invariant len(path) > 0
+    invariant frames > 0 and frames <= 101
+    invariant bytes > 0 and bytes <= 16777216
+    invariant len(sha256) == 64
+    invariant len(source_frames_sha256) == 64
+    invariant len(source_result_sha256) == 64
+    invariant len(coarse_result_sha256) == 64
+    invariant len(ensemble_result_sha256) == 64
+    invariant len(rare_event_result_sha256) == 64
+    invariant len(mace_result_sha256) == 64
+    invariant mace_technical_pass == true
+    invariant mace_uncertainty_available == false
+    invariant mace_molecular_validated == false
+    invariant len(model_sha256) == 64
+    invariant len(parameter_sha256) == 64
+    invariant equation_terms > 0 and equation_terms <= 32
+
+
+bridge python.inline rerun_projection from "foreign/python/rerun_projection.py":
+    deps "python>=3.12,<3.13"
+    expose:
+        def record_run(
+            frames_path: str,
+            coarse_path: str,
+            ensemble_path: str,
+            rare_event_path: str,
+            mace_path: str,
+            input_path: str,
+            output_path: str,
+            source_result_sha256: str,
+        ) -> RerunRecording !{ffi.call}:
+            sem "Project canonical backend frames into a labeled non-authoritative Rerun recording"

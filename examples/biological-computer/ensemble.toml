@@ -1,0 +1,23 @@
+schema = "sema.ensemble/v1"
+id = "ala2_langevin_ensemble_v1"
+benchmark_config = "benchmark.toml"
+platform = "CPU"
+replica_seeds = [20260716, 20260717, 20260718, 20260719]
+temperature_k = 300.0
+friction_per_ps = 1.0
+step_fs = 2.0
+equilibration_steps = 2000
+production_steps = 10000
+report_interval_steps = 100
+max_replicas = 8
+max_parallel_replicas = 4
+max_steps = 100000
+max_samples = 1000
+max_output_bytes = 2097152
+
+[validation]
+min_distinct_initial_states = 2
+min_observed_basins = 2
+min_transitions = 4
+min_effective_samples = 20.0
+max_rhat = 1.2

@@ -1,0 +1,13 @@
+[package]
+name = "biological-computer"
+edition = "2026"
+version = "0.1.0-research"
+
+[assurance]
+default = "silver"
+
+[interop]
+default_python = "inline"
+
+[notes]
+status = "research control-plane implementation; phase status is evidence-gated"
