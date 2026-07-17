@@ -187,7 +187,10 @@ verify_workflow_structure() {
       sub(/^"/, "", value)
       sub(/"$/, "", value)
       if (value ~ /^\.\//) next
-      if (value !~ /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(\/[A-Za-z0-9_.\/-]+)?@[0-9a-f]{40}$/) {
+      valid = value ~ /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(\/[A-Za-z0-9_.\/-]+)?@[0-9a-f]+$/
+      sha = value
+      sub(/^.*@/, "", sha)
+      if (!valid || length(sha) != 40) {
         print FILENAME ":" FNR ": remote action is not pinned to a 40-digit commit" > "/dev/stderr"
         invalid = 1
       }
@@ -208,6 +211,54 @@ verify_workflow_structure() {
     END { exit(found ? 0 : 1) }
   ' .github/workflows/release.yml \
     || die "contents: write is not scoped to the host publishing job"
+  # Require an executable preview guard inside each publishing shell block
+  # before its first remote side effect. Merely counting matching text would
+  # allow a moved or commented guard to satisfy the review gate.
+  awk '
+    BEGIN {
+      expected_guard = "if [[ ! \"$DIST_TAG\" =~ ^v(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)-preview\\.(0|[1-9][0-9]*)$ ]]; then"
+    }
+    /^      - id: plan$/ {
+      step = "plan"
+      guard_open = guard_rejects = guard_complete = 0
+      next
+    }
+    /^      - id: host$/ {
+      step = "host"
+      guard_open = guard_rejects = guard_complete = 0
+      next
+    }
+    /^      - / {
+      step = ""
+      guard_open = guard_rejects = guard_complete = 0
+    }
+    step != "" {
+      statement = $0
+      sub(/^[[:space:]]+/, "", statement)
+      if (statement == expected_guard) {
+        guard_open = 1
+        guard_rejects = guard_complete = 0
+      } else if (guard_open && statement == "exit 1") {
+        guard_rejects = 1
+      } else if (guard_open && guard_rejects && statement == "fi") {
+        guard_complete = 1
+        guard_open = 0
+      }
+    }
+    step == "plan" && /dist host/ && /--steps=create/ {
+      if (!guard_complete) exit 1
+      create_guarded = 1
+    }
+    step == "host" && /dist host/ && /--steps=upload/ {
+      if (!guard_complete) exit 1
+      upload_guarded = 1
+    }
+    END { exit(create_guarded && upload_guarded ? 0 : 1) }
+  ' .github/workflows/release.yml \
+    || die "unsigned release publication must be guarded before create and upload"
+  grep -Fq 'unsigned publication is restricted to vX.Y.Z-preview.N tags' \
+    .github/workflows/release.yml \
+    || die "unsigned release publication must fail closed with a clear diagnostic"
   grep -Fxq '  scientific-machine-evidence:' .github/workflows/release.yml \
     || die "release workflow must define the scientific machine-evidence job"
   grep -Fq "needs.scientific-machine-evidence.result == 'success'" \
@@ -425,14 +476,9 @@ run_osv() {
     # Offline vulnerability matching keeps dependency metadata local. Each
     # lock requests its ecosystem's public database before local matching;
     # already-cached ecosystems are reused.
-    if [ "$lock" = Cargo.lock ]; then
-      "$BIN_DIR/osv-scanner" scan source --lockfile="$lock" \
-        --config=osv-scanner.toml --offline \
-        --offline-vulnerabilities --download-offline-databases || status=1
-    else
-      "$BIN_DIR/osv-scanner" scan source --lockfile="$lock" --offline \
-        --offline-vulnerabilities --download-offline-databases || status=1
-    fi
+    "$BIN_DIR/osv-scanner" scan source --lockfile="$lock" \
+      --config=osv-scanner.toml --offline \
+      --offline-vulnerabilities --download-offline-databases || status=1
   done
   return "$status"
 }

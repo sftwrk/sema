@@ -72,3 +72,75 @@ fn accepts_valid_and_uncertain_code() {
     );
     assert!(ok.is_empty(), "expected no errors, got {ok:?}");
 }
+
+#[test]
+fn user_signal_function_shadows_builtin_constructor() {
+    let errors = check(
+        "import math\n\ndef signal() -> Tensor !{}:\n    return tensor([complex(1.0, 2.0)], dtype=\"complex\")\n\ndef main() -> any !{}:\n    return math.exp(signal())\n",
+    );
+    assert!(errors.is_empty(), "expected no errors, got {errors:?}");
+}
+
+#[test]
+fn option_binding_survives_loop_reassignment_to_payload() {
+    let errors = check(
+        "def choose(values: list[int]) -> Option[int] !{}:\n    mut best: Option[int] = None\n    for value in values:\n        if value > 0:\n            best = value\n    return best\n",
+    );
+    assert!(errors.is_empty(), "expected no errors, got {errors:?}");
+}
+
+#[test]
+fn expect_binding_unwraps_result_success_type() {
+    let errors = check(
+        "def load() -> Result[list[int], str] !{}:\n    return Ok([1])\n\ndef consume(values: list[int]) -> int !{}:\n    return len(values)\n\ndef main() -> int !{}:\n    expect values = load():\n        return consume(values)\n    except ValueError:\n        return 0\n",
+    );
+    assert!(errors.is_empty(), "expected no errors, got {errors:?}");
+}
+
+#[test]
+fn collection_repetition_and_tensor_return_coercion_match_runtime_types() {
+    let errors = check(
+        "def normalize(values: list[f64]) -> list[f64] !{}:\n    scaled = tensor(values) / 2.0\n    return scaled\n\ndef consume(values: list[f64]) -> int !{}:\n    return len(values)\n\ndef fill(dim: int) -> list[f64] !{}:\n    values = [0.0] * dim\n    return normalize(values)\n\ndef main() -> list[f64] !{}:\n    normalized: list[f64] = tensor([1.0])\n    consume(tensor([1.0]))\n    return fill(4)\n",
+    );
+    assert!(errors.is_empty(), "expected no errors, got {errors:?}");
+}
+
+#[test]
+fn tensor_return_coercion_rejects_incompatible_list_rank() {
+    let errors = check(
+        "def matrix() -> list[f64] !{}:\n    return tensor([[1.0]])\n\ndef main() -> None !{}:\n    pass\n",
+    );
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.contains("function's return type is `list[float]`")),
+        "expected a rank mismatch, got {errors:?}"
+    );
+}
+
+#[test]
+fn option_annotation_coercion_accepts_payloads_at_typed_boundaries() {
+    let errors = check(
+        "struct Summary:\n    ticket: Option[int]\n\ndef maybe(flag: bool) -> Option[int] !{}:\n    if flag:\n        return 1\n    return None\n\ndef consume(value: Option[int]) -> int !{}:\n    return 0\n\ndef main() -> Summary !{}:\n    ticket: Option[int] = 1\n    consume(1)\n    return Summary(ticket=1)\n",
+    );
+    assert!(errors.is_empty(), "expected no errors, got {errors:?}");
+}
+
+#[test]
+fn option_annotation_coercion_still_rejects_wrong_payloads() {
+    let errors = check(
+        "struct Summary:\n    ticket: Option[int]\n\ndef wrong() -> Option[int] !{}:\n    return \"bad\"\n\ndef main() -> Summary !{}:\n    return Summary(ticket=\"bad\")\n",
+    );
+    assert!(
+        errors.len() >= 2 && errors.iter().all(|error| error.contains("str")),
+        "expected option payload mismatches, got {errors:?}"
+    );
+}
+
+#[test]
+fn custom_operator_inference_uses_the_declared_return_type() {
+    let errors = check(
+        "struct Book:\n    id: int\n\nstruct Paper:\n    id: int\n\noperator +(book: Book, paper: Paper) -> Book !{}:\n    return book\n\ndef consume(value: Book) -> Book !{}:\n    return value\n\ndef integrate(book: Book, paper: Paper) -> Book !{}:\n    result = book + paper\n    return consume(result)\n\ndef main() -> None !{}:\n    pass\n",
+    );
+    assert!(errors.is_empty(), "expected no errors, got {errors:?}");
+}

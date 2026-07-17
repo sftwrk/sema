@@ -15,6 +15,7 @@
 //! Grades gate the run: `bronze` = tests pass; `silver` = tests + properties
 //! pass; `gold` = that plus a mutation score at/above threshold.
 
+use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::rc::Rc;
@@ -23,6 +24,7 @@ use sema_core::ast::*;
 use sema_core::parser;
 
 use crate::check::{check_project, Severity};
+use crate::dict::DictVal;
 use crate::interp::Interp;
 use crate::value::{FnVal, Value};
 
@@ -1456,6 +1458,15 @@ fn fuzz_fn(
                 Err(detail) => return Err(detail),
             }
         }
+        shape_direct_membership_preconditions(
+            def,
+            gens,
+            &mut args,
+            interp,
+            &ctx,
+            rng,
+            &mut gen_budget,
+        )?;
         let arg_show: Vec<String> = args.iter().map(|a| a.display()).collect();
         if decorated {
             match decorated_preconditions_hold(interp, module, def, &args) {
@@ -1525,6 +1536,112 @@ fn fuzz_fn(
     Err(format!(
         "assurance generated only {cases}/{PROPERTY_CASES} inputs satisfying the function preconditions after {MAX_PROPERTY_ATTEMPTS} bounded attempts"
     ))
+}
+
+fn shape_direct_membership_preconditions(
+    def: &FnDef,
+    gens: &[Gen],
+    args: &mut [Value],
+    interp: &mut Interp,
+    ctx: &crate::interp::Ctx,
+    rng: &mut Rng,
+    budget: &mut GenBudget,
+) -> Result<(), String> {
+    let mut required = vec![Vec::<Value>::new(); args.len()];
+    for statement in callable_signature_preamble(&def.body) {
+        let StmtKind::Require(expr) = &statement.kind else {
+            continue;
+        };
+        let ExprKind::Binary {
+            op: BinOp::In,
+            left,
+            right,
+        } = &expr.kind
+        else {
+            continue;
+        };
+        let (ExprKind::Name(member), ExprKind::Name(collection)) = (&left.kind, &right.kind) else {
+            continue;
+        };
+        let Some(member_index) = def
+            .params
+            .iter()
+            .position(|parameter| parameter.name == *member)
+        else {
+            continue;
+        };
+        let Some(collection_index) = def
+            .params
+            .iter()
+            .position(|parameter| parameter.name == *collection)
+        else {
+            continue;
+        };
+        if member_index == collection_index {
+            continue;
+        }
+        let Some(member) = args.get(member_index).cloned() else {
+            continue;
+        };
+        let protected = &mut required[collection_index];
+        if !protected.iter().any(|value| value.eq_val(&member)) {
+            protected.push(member.clone());
+        }
+        match (gens.get(collection_index), args.get(collection_index)) {
+            (Some(Gen::Dict { value, max_len, .. }), Some(Value::Dict(entries))) => {
+                let contains = entries
+                    .try_borrow()
+                    .map_err(|_| "assurance dictionary input is already borrowed".to_string())?
+                    .contains_value(&member)
+                    .map_err(|error| {
+                        format!("assurance membership key generation failed: {error}")
+                    })?;
+                if !contains {
+                    let generated = value.gen(interp, ctx, rng, budget)?;
+                    let mut entries = entries.try_borrow_mut().map_err(|_| {
+                        "assurance dictionary input is already borrowed".to_string()
+                    })?;
+                    if max_len.is_some_and(|max_len| entries.len() >= max_len) {
+                        let Some(evicted) = entries
+                            .keys()
+                            .find(|key| !protected.iter().any(|required| key.eq_val(required)))
+                            .cloned()
+                        else {
+                            continue;
+                        };
+                        entries.remove_value(&evicted).map_err(|error| {
+                            format!("assurance membership key replacement failed: {error}")
+                        })?;
+                    }
+                    entries.try_insert(member, generated).map_err(|error| {
+                        format!("assurance membership key generation failed: {error}")
+                    })?;
+                }
+            }
+            (Some(Gen::List { max_len, .. }), Some(Value::List(items))) => {
+                let mut items = items
+                    .try_borrow_mut()
+                    .map_err(|_| "assurance list input is already borrowed".to_string())?;
+                if items.iter().any(|item| item.eq_val(&member)) {
+                    continue;
+                }
+                let max_len = max_len.unwrap_or(MAX_GEN_SEQUENCE_LEN);
+                if items.len() >= max_len {
+                    let Some(replace) = items
+                        .iter()
+                        .position(|item| !protected.iter().any(|required| item.eq_val(required)))
+                    else {
+                        continue;
+                    };
+                    items[replace] = member;
+                } else {
+                    items.push(member);
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 fn decorated_preconditions_hold(
@@ -2118,6 +2235,12 @@ enum Gen {
         min_len: Option<usize>,
         max_len: Option<usize>,
     },
+    Dict {
+        key: Box<Gen>,
+        value: Box<Gen>,
+        min_len: Option<usize>,
+        max_len: Option<usize>,
+    },
     Tuple(Vec<Gen>),
     Option(Box<Gen>),
     Union(Vec<Gen>),
@@ -2135,6 +2258,27 @@ enum Gen {
 }
 
 impl Gen {
+    fn finite_key_capacity(&self) -> Option<usize> {
+        match self {
+            Gen::Int {
+                min: Some(min),
+                max: Some(max),
+                ..
+            } => usize::try_from(i128::from(*max) - i128::from(*min) + 1).ok(),
+            Gen::Bool => Some(2),
+            Gen::Str {
+                min_len: Some(0),
+                max_len: Some(0),
+            } => Some(1),
+            Gen::Tuple(items) => items.iter().try_fold(1usize, |capacity, item| {
+                capacity.checked_mul(item.finite_key_capacity()?)
+            }),
+            Gen::Option(item) => item.finite_key_capacity()?.checked_add(1),
+            Gen::Enum { variants, .. } => Some(variants.len()),
+            _ => None,
+        }
+    }
+
     fn gen(
         &self,
         interp: &mut Interp,
@@ -2198,6 +2342,45 @@ impl Gen {
                     items.push(item.gen(interp, ctx, rng, budget)?);
                 }
                 Ok(Value::list(items))
+            }
+            Gen::Dict {
+                key,
+                value,
+                min_len,
+                max_len,
+            } => {
+                let capacity = key.finite_key_capacity();
+                if let (Some(min_len), Some(capacity)) = (min_len, capacity) {
+                    if *min_len > capacity {
+                        return Err(format!(
+                            "assurance dictionary requires at least {min_len} distinct keys, but the key domain supports at most {capacity}"
+                        ));
+                    }
+                }
+                let effective_max = match (max_len, capacity) {
+                    (Some(max_len), Some(capacity)) => Some((*max_len).min(capacity)),
+                    (Some(max_len), None) => Some(*max_len),
+                    (None, Some(capacity)) => Some(capacity),
+                    (None, None) => None,
+                };
+                let n = generated_len(*min_len, effective_max, rng)?;
+                let max_attempts = n.saturating_mul(16).max(16);
+                let mut entries = DictVal::new();
+                let mut attempts = 0;
+                while entries.len() < n {
+                    if attempts == max_attempts {
+                        return Err(format!(
+                            "assurance could not generate {n} distinct dictionary keys after {max_attempts} bounded attempts"
+                        ));
+                    }
+                    attempts += 1;
+                    let key = key.gen(interp, ctx, rng, budget)?;
+                    let value = value.gen(interp, ctx, rng, budget)?;
+                    entries.try_insert(key, value).map_err(|error| {
+                        format!("assurance dictionary key generation failed: {error}")
+                    })?;
+                }
+                Ok(Value::Dict(Rc::new(RefCell::new(entries))))
             }
             Gen::Tuple(items) => Ok(Value::tuple(
                 items
@@ -2373,6 +2556,9 @@ fn apply_constraint(
                     min_len, max_len, ..
                 }
                 | Gen::List {
+                    min_len, max_len, ..
+                }
+                | Gen::Dict {
                     min_len, max_len, ..
                 } => (min_len, max_len),
                 _ => return Ok(()),
@@ -2563,14 +2749,19 @@ fn param_gens_from(
         })?;
         let mut stack = Vec::new();
         let mut nodes = 0;
-        gens.push(
+        let mut gen =
             gen_for_type(ty, module, parsed, &mut stack, &mut nodes, 0).map_err(|detail| {
                 format!(
                     "assurance cannot generate inputs for parameter `{}`: {detail}",
                     p.name
                 )
-            })?,
-        );
+            })?;
+        for statement in callable_signature_preamble(&f.body) {
+            if let StmtKind::Require(requirement) = &statement.kind {
+                constrain_gen(&mut gen, &p.name, requirement)?;
+            }
+        }
+        gens.push(gen);
     }
     Ok(gens)
 }
@@ -2636,6 +2827,26 @@ fn gen_for_type(
                 "list" | "List" if args.len() == 1 => Ok(Gen::List {
                     item: Box::new(gen_for_type(
                         &args[0],
+                        module,
+                        parsed,
+                        stack,
+                        nodes,
+                        depth + 1,
+                    )?),
+                    min_len: None,
+                    max_len: None,
+                }),
+                "dict" | "Dict" if args.len() == 2 => Ok(Gen::Dict {
+                    key: Box::new(gen_for_type(
+                        &args[0],
+                        module,
+                        parsed,
+                        stack,
+                        nodes,
+                        depth + 1,
+                    )?),
+                    value: Box::new(gen_for_type(
+                        &args[1],
                         module,
                         parsed,
                         stack,

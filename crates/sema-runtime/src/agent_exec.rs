@@ -133,7 +133,12 @@ impl Interp {
                         &work_parent,
                         None,
                     )
-                    .map_err(|message| Flow::Error(RtError::new("CircuitError", message)))?,
+                    .map_err(|message| {
+                        Flow::Error(RtError::new(
+                            crate::circuit::leaf_error_kind(&message),
+                            message,
+                        ))
+                    })?,
             ),
             None => None,
         };

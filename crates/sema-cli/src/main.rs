@@ -536,8 +536,8 @@ fn cmd_circuit(args: &[String]) -> ExitCode {
 }
 
 /// `sema infer --gguf <path> --tokenizer <path> --prompt "..."` — real local
-/// GGUF inference on the GPU (Metal) / CPU. Requires the `real-model` feature
-/// (candle backend, §5.33); a default build prints how to enable it.
+/// GGUF inference on portable CPU, or macOS Metal under `real-model-metal`.
+/// Requires the `real-model` feature; a default build prints how to enable it.
 #[cfg(feature = "real-model")]
 fn cmd_infer(args: &[String]) -> ExitCode {
     let options = match sema_model::InferenceOptions::parse(args) {
@@ -588,7 +588,7 @@ fn cmd_infer(_args: &[String]) -> ExitCode {
     eprintln!(
         "sema infer needs the real-model backend. Rebuild with:\n  \
          cargo build --release -p sema-cli --features real-model\n\
-         (links the candle GPU/CPU backend, §5.33)"
+         (portable candle CPU backend; on macOS use real-model-metal for Metal, §5.33)"
     );
     ExitCode::from(2)
 }
@@ -1120,7 +1120,7 @@ mod tests {
     fn usage_line_is_byte_stable() {
         assert_eq!(
             USAGE,
-            "usage: sema <tokens|parse|check|run|circuit|debug|lean|infer|doc|assure|repl|dap|add|remove|list|lsp> <args>"
+            "usage: sema <tokens|parse|check|run|vm|circuit|debug|lean|infer|doc|assure|repl|dap|add|remove|list|lsp> <args>"
         );
     }
 

@@ -79,6 +79,10 @@ jobs:
         shell: bash
         run: |
           if [ "$DIST_PUBLISHING" = true ]; then
+            if [[ ! "$DIST_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-preview\.(0|[1-9][0-9]*)$ ]]; then
+              echo "unsigned publication is restricted to vX.Y.Z-preview.N tags" >&2
+              exit 1
+            fi
             dist host --steps=create --tag="$DIST_TAG" --output-format=json \
               --no-local-paths > plan-dist-manifest.json
           else
@@ -424,6 +428,11 @@ jobs:
       - id: host
         shell: bash
         run: |
+          if [[ ! "$DIST_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-preview\.(0|[1-9][0-9]*)$ ]]; then
+            echo "unsigned publication is restricted to vX.Y.Z-preview.N tags" >&2
+            exit 1
+          fi
+
           "${{ steps.release-python.outputs.python-path }}" \
             scripts/validate_non_rust_licenses.py \
             --surface github-cargo-dist \

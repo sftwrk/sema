@@ -611,12 +611,14 @@ def persist_safety_batch(events: list[AdverseEvent], packets: list[ReviewPacket]
     }))
 
 def degraded_batch_is_conservative() -> bool !{}:
+    ensure result
     # Real pre-acceptance obligation: the degraded fallback must never claim
     # events or board packets before any patch is trusted.
     probe = degraded_safety_summary(0)
-    return probe.degraded and probe.events == 0 and probe.packets == 0
+    return (probe.degraded, probe.events, probe.packets) == (true, 0, 0)
 
 def failed_batch_replays_fixed() -> bool !{}:
+    ensure not result
     # Gate closed until a real replay harness exists — the patch stays
     # rejected and the batch recovers via the degraded fallback.
     return false

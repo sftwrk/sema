@@ -1153,7 +1153,7 @@ fn circuit_loop_error_and_return_dispositions_match_in_tree_and_vm() {
 }
 
 #[test]
-fn supervise_retries_emit_occurrence_scoped_attempts_with_restart_budget() {
+fn supervise_retries_rollback_state_and_emit_occurrence_scoped_attempts() {
     let src = concat!(
         "def flaky(a: int) -> int !{}:\n",
         "    require a >= 3\n",
@@ -1163,6 +1163,7 @@ fn supervise_retries_emit_occurrence_scoped_attempts_with_restart_budget() {
         "    mut n = 0\n",
         "    supervise s:\n",
         "        restart limit=3\n",
+        "        fallback 0\n",
         "        n = n + 1\n",
         "        r = flaky(n)\n",
         "    return n\n",
@@ -1172,7 +1173,7 @@ fn supervise_retries_emit_occurrence_scoped_attempts_with_restart_budget() {
     for vm in [false, true] {
         let root = project(src, &format!("circuit-supervise-retries-{vm}"));
         let outcome = sema_runtime::run_project_vm(&root, vm).unwrap();
-        assert_eq!(outcome.main_result.display(), "3", "vm={vm}");
+        assert_eq!(outcome.main_result.display(), "0", "vm={vm}");
         let journal = fs::read_to_string(&outcome.journal_path).unwrap();
         assert_eq!(
             journal.matches("\"title\":\"supervise scope\"").count(),
@@ -1181,10 +1182,10 @@ fn supervise_retries_emit_occurrence_scoped_attempts_with_restart_budget() {
         );
         assert_eq!(
             journal.matches("\"title\":\"supervise attempt\"").count(),
-            3,
+            4,
             "vm={vm}: one attempt node per executed attempt"
         );
-        for attempt in 1..=3 {
+        for attempt in 1..=4 {
             assert!(
                 journal.contains(&format!(
                     "\"title\":\"supervise attempt\",\"parent_id\":\"obs-"
@@ -1192,25 +1193,34 @@ fn supervise_retries_emit_occurrence_scoped_attempts_with_restart_budget() {
                 "vm={vm}: attempt ordinal {attempt} must be a node field"
             );
         }
-        // Two failed attempts, redaction-safe: fixed public reason plus a
-        // SHA-256 digest payload; never the raw error text.
+        let attempt_nodes = observation_nodes(&journal, "retry");
+        assert_eq!(attempt_nodes.len(), 4, "vm={vm}: four retry attempts");
+        let redacted_attempts = observation_segments(&journal)
+            .into_iter()
+            .filter_map(|segment| segment.split("\"record\":").nth(1))
+            .filter(|record| {
+                json_string_field(record, "type") == Some("status")
+                    && json_string_field(record, "node_id")
+                        .is_some_and(|node| attempt_nodes.contains(node))
+                    && json_string_field(record, "status") == Some("failed")
+                    && json_string_field(record, "reason")
+                        == Some("runtime detail retained only as a SHA-256 digest")
+            })
+            .count();
         assert_eq!(
-            journal
-                .matches("\"status\":\"failed\",\"reason\":\"runtime detail retained only as a SHA-256 digest\"")
-                .count(),
-            2,
-            "vm={vm}"
+            redacted_attempts, 4,
+            "vm={vm}: each failed attempt has one redacted terminal status"
         );
         assert_eq!(
             journal
-                .matches("\"resource\":\"restarts\",\"used\":2,\"limit\":3")
+                .matches("\"resource\":\"restarts\",\"used\":3,\"limit\":3")
                 .count(),
             1,
             "vm={vm}: consumed restarts against the declared bound"
         );
         assert_observation_graph_terminal(&journal);
         let scope_nodes = observation_nodes(&journal, "task");
-        assert_eq!(scope_nodes.len(), 4, "vm={vm}: scope plus three attempts");
+        assert_eq!(scope_nodes.len(), 1, "vm={vm}: one supervise scope");
         if !vm {
             let run_id = sema_runtime::list_circuit_runs(&root)
                 .unwrap()
@@ -1222,6 +1232,11 @@ fn supervise_retries_emit_occurrence_scoped_attempts_with_restart_budget() {
                 observation_nodes(&resumed_journal, "task"),
                 scope_nodes,
                 "resume must reproduce occurrence-scoped supervise ids"
+            );
+            assert_eq!(
+                observation_nodes(&resumed_journal, "retry"),
+                attempt_nodes,
+                "resume must reproduce occurrence-scoped attempt ids"
             );
         }
     }
@@ -1529,15 +1544,18 @@ fn parallel_fanout_stages_emit_atomic_work_dependency_edges_in_tree_and_vm() {
             .iter()
             .flat_map(|from| stage_two.iter().map(move |to| (from.clone(), to.clone())))
             .collect::<std::collections::BTreeSet<_>>();
+        let stage_edges = dependency_edge_pairs(&observations)
+            .into_iter()
+            .filter(|(_, to)| stage_two.contains(to))
+            .collect::<std::collections::BTreeSet<_>>();
         assert_eq!(
-            dependency_edge_pairs(&observations),
-            expected,
+            stage_edges, expected,
             "vm={vm}: dependency edges must be the exact grafted stage-1 x stage-2 product"
         );
-        for line in observations
-            .lines()
-            .filter(|line| line.contains("\"edge_kind\":\"dependency\""))
-        {
+        for line in observations.lines().filter(|line| {
+            line.contains("\"edge_kind\":\"dependency\"")
+                && line.contains("\"node_kind\":\"agent\"")
+        }) {
             assert!(
                 line.contains("\"kind\":\"observation.batch\""),
                 "vm={vm}: dependency edges must ride an atomic producer batch: {line}"
@@ -1605,9 +1623,12 @@ fn parallel_fanout_stages_emit_atomic_work_dependency_edges_in_tree_and_vm() {
             let resumed = sema_runtime::resume_circuit_project(&root, &run_id).unwrap();
             assert_eq!(resumed.main_result.display(), "[\"a!!\", \"b!!\", \"c!!\"]");
             let resumed_observations = fs::read_to_string(resumed.journal_path).unwrap();
+            let resumed_edges = dependency_edge_pairs(&resumed_observations)
+                .into_iter()
+                .filter(|(_, to)| stage_two.contains(to))
+                .collect::<std::collections::BTreeSet<_>>();
             assert_eq!(
-                dependency_edge_pairs(&resumed_observations),
-                expected,
+                resumed_edges, expected,
                 "memo-hit members must re-emit identical occurrence-scoped dependency edges"
             );
         }

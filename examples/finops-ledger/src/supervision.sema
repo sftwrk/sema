@@ -25,12 +25,14 @@ def degraded_summary(statement_lines: int) -> LedgerRunSummary !{}:
     )
 
 def degraded_summary_is_safe() -> bool !{}:
+    ensure result
     # Real pre-acceptance obligation: the degraded fallback must never claim
     # decisions or drafts before any patch is trusted.
     probe = degraded_summary(0)
     return probe.degraded and probe.decisions == 0 and probe.drafts == 0
 
 def failed_batch_replays_fixed() -> bool !{}:
+    ensure not result
     # Gate closed until a real replay harness exists — the patch stays
     # rejected and the batch recovers via the degraded fallback.
     return false

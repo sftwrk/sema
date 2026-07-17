@@ -230,7 +230,7 @@ fn c_compiler_identity(requested: &str) -> Result<CCompilerIdentity, String> {
     if !is_native_executable(&header) {
         return Err("C compiler must be a native executable, not a script or wrapper".into());
     }
-    let mut identity = CCompilerIdentity {
+    let identity = CCompilerIdentity {
         path: path.to_string(),
         sha256: digest,
         linker_path: None,
@@ -240,7 +240,11 @@ fn c_compiler_identity(requested: &str) -> Result<CCompilerIdentity, String> {
         toolchain_manifest_sha256: None,
     };
     #[cfg(target_os = "macos")]
-    populate_macos_toolchain_identity(&mut identity)?;
+    let identity = {
+        let mut identity = identity;
+        populate_macos_toolchain_identity(&mut identity)?;
+        identity
+    };
     Ok(identity)
 }
 
@@ -309,6 +313,7 @@ fn populate_macos_toolchain_identity(identity: &mut CCompilerIdentity) -> Result
     Ok(())
 }
 
+#[cfg(target_os = "macos")]
 fn path_string(path: &Path, label: &str) -> Result<String, String> {
     let value = path
         .to_str()
@@ -830,9 +835,13 @@ impl Interp {
 
 const MAX_C_LIBRARY_BYTES: u64 = 128 * 1024 * 1024;
 const MAX_C_COMPILER_BYTES: u64 = 512 * 1024 * 1024;
+#[cfg(target_os = "macos")]
 const MAX_C_SDK_SETTINGS_BYTES: u64 = 1024 * 1024;
+#[cfg(target_os = "macos")]
 const MAX_C_TOOLCHAIN_BYTES: u64 = 512 * 1024 * 1024;
+#[cfg(target_os = "macos")]
 const MAX_C_TOOLCHAIN_FILES: usize = 4096;
+#[cfg(target_os = "macos")]
 const MAX_C_TOOLCHAIN_DEPTH: u8 = 16;
 const MAX_NATIVE_IDENTITY_CACHE_ENTRIES: usize = 2048;
 const MAX_C_SNAPSHOT_BYTES: usize = 64 * 1024 * 1024;

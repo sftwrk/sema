@@ -1034,6 +1034,98 @@ Compensated finite Poisson log-likelihood.
 - returns: `float`
 - example: `poisson_log_likelihood([2, 4, 6], 4.0)`
 
+# inference
+
+## `linear_regression(xs, ys) -> Vec`
+
+Simple ordinary least squares returning [slope, intercept, Pearson r, two-sided p-value, slope stderr, intercept stderr].
+
+- domain: equal finite vectors of length 3..=1,000,000 with nonconstant xs; finite ordinary least-squares outputs
+- shape: reduction
+- returns: `Vec`
+- example: `linear_regression([1.0, 2.0, 3.0], [2.0, 4.0, 5.0])`
+
+## `pearson_test(left, right) -> Vec`
+
+Pearson product-moment correlation and finite two-sided Student-t p-value.
+
+- domain: equal finite vectors of length 3..=1,000,000 with positive variance on both sides
+- shape: reduction
+- returns: `Vec`
+- example: `pearson_test([1.0, 2.0, 3.0], [1.0, 2.0, 4.0])`
+
+## `spearman_test(left, right) -> Vec`
+
+Spearman average-tie rank correlation with asymptotic two-sided p-value.
+
+- domain: equal finite vectors of length 3..=100,000 with nonconstant average-tie ranks
+- shape: reduction
+- returns: `Vec`
+- example: `spearman_test([1.0, 2.0, 2.0, 4.0], [4.0, 1.0, 2.0, 3.0])`
+
+## `t_test_1samp(samples, expected_mean) -> Vec`
+
+One-sample Student t statistic, two-sided p-value, and degrees of freedom.
+
+- domain: 2..=1,000,000 finite samples with positive variance and a finite expected mean
+- shape: reduction
+- returns: `Vec`
+- example: `t_test_1samp([1.0, 2.0, 4.0], 2.0)`
+
+## `t_test_ind(left, right) -> Vec`
+
+Welch independent-samples t statistic, two-sided p-value, and effective degrees of freedom.
+
+- domain: two finite samples of length 2..=1,000,000 with positive combined Welch variance
+- shape: reduction
+- returns: `Vec`
+- example: `t_test_ind([1.0, 2.0, 3.0], [3.0, 4.0, 6.0])`
+
+## `t_test_rel(left, right) -> Vec`
+
+Paired-samples t statistic, two-sided p-value, and degrees of freedom.
+
+- domain: equal finite vectors of length 2..=1,000,000 with positive paired-difference variance
+- shape: reduction
+- returns: `Vec`
+- example: `t_test_rel([1.0, 2.0, 4.0], [1.5, 1.5, 2.0])`
+
+## `chi_square_test(observed, expected) -> Vec`
+
+Pearson chi-square goodness-of-fit statistic, survival probability, and degrees of freedom.
+
+- domain: equal finite vectors of length 2..=1,000,000; observed &gt;= 0, expected &gt; 0, and totals equal within 64 eps
+- shape: reduction
+- returns: `Vec`
+- example: `chi_square_test([12.0, 18.0, 30.0], [15.0, 15.0, 30.0])`
+
+## `anova_oneway(groups) -> Vec`
+
+Classical one-way ANOVA F statistic, survival probability, numerator degrees of freedom, and denominator degrees of freedom.
+
+- domain: a list or tuple of at least two nonempty finite-real groups, at most 1,000,000 total observations, positive within-group variance, and total observations &gt; groups
+- shape: reduction
+- returns: `Vec`
+- example: `anova_oneway([[1.0, 2.0, 3.0], [3.0, 4.0, 6.0]])`
+
+## `mann_whitney_u(left, right) -> Vec`
+
+Mann-Whitney U for the first sample with tie correction, continuity correction, and asymptotic two-sided p-value.
+
+- domain: two nonempty finite samples with at most 100,000 combined sortable observations and positive tie-corrected variance
+- shape: reduction
+- returns: `Vec`
+- example: `mann_whitney_u([1.0, 2.0, 3.0], [3.0, 4.0, 6.0])`
+
+## `ks_normal_test(samples, loc, scale) -> Vec`
+
+One-sample Kolmogorov-Smirnov statistic against a Normal CDF with bounded asymptotic two-sided p-value.
+
+- domain: 1..=100,000 finite sortable observations, finite loc, and finite scale &gt; 0
+- shape: reduction
+- returns: `Vec`
+- example: `ks_normal_test([-1.0, 0.0, 1.0], 0.0, 1.0)`
+
 # numerics
 
 ## `ode(rhs, t0, y0, t1, rtol, atol, max_steps, params, method) -> tuple[Approx[Vec], int, int]`

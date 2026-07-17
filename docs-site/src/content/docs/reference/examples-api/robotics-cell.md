@@ -558,12 +558,14 @@ struct CellRunSummary:
     recovery_ticket: Option[RecoveryPlan]
 
 def cell_recovery_invariants_hold() -> bool !{}:
+    ensure result
     # Real pre-acceptance obligation: a completed summary must never carry a
     # fault or a recovery ticket before any patch is trusted.
     probe = completed_summary("gate-probe")
-    return probe.completed and not probe.faulted
+    return (probe.completed, probe.faulted, probe.recovery_ticket) == (true, false, None)
 
 def failed_order_replays_fixed() -> bool !{}:
+    ensure not result
     # Gate closed until a real replay harness exists — the patch stays
     # rejected and the cell recovers via safe_stop.
     return false

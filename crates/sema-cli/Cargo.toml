@@ -14,14 +14,16 @@ path = "src/main.rs"
 sema-core.workspace = true
 sema-runtime.workspace = true
 sema-lsp = { path = "../sema-lsp" }
-# Real local GGUF inference (candle + Metal GPU). Optional: default builds stay
-# fast/CPU-only; `--features real-model` links the candle backend (§5.33).
+# Real local GGUF inference (candle CPU, with explicit macOS Metal opt-in).
+# Default builds stay fast and omit the model backend.
 sema-model = { path = "../sema-model", optional = true }
 
 [features]
 # Links the candle backend (§5.33) AND wires it through the config registry into
 # the runtime (agent loop, compaction) (§5.43).
 real-model = ["dep:sema-model", "sema-runtime/real-model"]
+# Preserve GPU selection as an explicit, macOS-only build choice.
+real-model-metal = ["real-model", "sema-model/metal", "sema-runtime/real-model-metal"]
 # Propagate the runtime's compile-time journal-elision baseline to the CLI.
 no-journal = ["sema-runtime/no-journal"]
 

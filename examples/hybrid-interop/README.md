@@ -14,16 +14,25 @@ The project reviews incoming documents by combining:
 The point is not to translate everything into Sema. Existing code remains in
 its native ecosystem, while Sema wraps the boundary where guarantees matter.
 
-The bridges execute the **real** foreign code. Run it (needs `python3`, `node`,
-and a C compiler on `PATH`):
+The bridges execute real foreign code. Python and TypeScript run on every
+qualified release host. C source compilation is currently qualified only on
+macOS, where it requires the directly approved Command Line Tools closure:
 
 ```bash
 sema check examples/hybrid-interop
-SEMA_STRICT=1 sema run examples/hybrid-interop   # strict: fails if any bridge is not real
+SEMA_STRICT=1 sema run examples/hybrid-interop
 ```
 
-The C source is compiled to a cached shared library under `.sema/native/` and
-dlopen'd; the Python and TypeScript sources run in persistent worker processes.
+On Linux, the source-backed C bridge intentionally fails before compiler
+discovery. Signed, digest-pinned prebuilt libraries are supported on Unix, but
+this source example does not ship a platform binary. Windows C execution also
+remains disabled. The release-example gate checks the project on every host and
+requires the exact typed platform rejection where execution is unqualified; it
+does not silently substitute a fake kernel.
+
+On a qualified macOS run, the C source is compiled into a private per-run
+artifact, loaded, immediately unlinked, and retained only by the interpreter.
+The Python and TypeScript sources run in persistent worker processes.
 
 This example also demonstrates `sem` at several levels:
 

@@ -211,7 +211,10 @@ impl Interp {
                 Ok(leaf) => leaf,
                 Err(message) => {
                     self.fail_prepared_parallel_leaves(&prepared, &message);
-                    return Err(Flow::Error(RtError::new("CircuitError", message)));
+                    return Err(Flow::Error(RtError::new(
+                        crate::circuit::leaf_error_kind(&message),
+                        message,
+                    )));
                 }
             };
             let leaf = match leaf {
@@ -928,7 +931,9 @@ mod tests {
                 "    budget model_calls=1, tokens=64\n",
                 "circuit fan_out() -> list[str] !{model.invoke}:\n",
                 "    budget agents=2, spawn_depth=0, model_calls=2, tokens=256\n",
-                "    return parallel [worker(input) for input in [\"a\", \"b\"]]\n",
+                "    outputs = parallel [worker(input) for input in [\"a\", \"b\"]]\n",
+                "    signal[int](\"approval\").wait()\n",
+                "    return outputs\n",
                 "def main() -> list[str] !{model.invoke}:\n",
                 "    return fan_out()\n",
             ),
@@ -941,13 +946,17 @@ mod tests {
     fn memoized_parallel_resume_encodes_no_transport_inputs() {
         let root = parallel_project("sema-agent-memo-transport");
         PARALLEL_INPUT_ENCODINGS.with(|count| count.set(0));
-        crate::loader::run_project(&root).unwrap();
+        let error = crate::loader::run_project(&root)
+            .err()
+            .expect("the first execution must suspend on its durable signal");
+        assert!(error.contains("NeedsSignal"), "{error}");
         assert_eq!(PARALLEL_INPUT_ENCODINGS.with(std::cell::Cell::get), 2);
         let run_id = crate::circuit_store::list_runs(&root)
             .unwrap()
             .pop()
             .unwrap();
         PARALLEL_INPUT_ENCODINGS.with(|count| count.set(0));
+        crate::circuit::deliver_signal(&root, &run_id, "approval", "1", None).unwrap();
         crate::circuit::resume_project(&root, &run_id).unwrap();
         assert_eq!(PARALLEL_INPUT_ENCODINGS.with(std::cell::Cell::get), 0);
         fs::remove_dir_all(root).unwrap();

@@ -693,7 +693,7 @@ fn plain_ported_output_is_not_accepted_as_property_evidence() {
 fn executable_bridge_body_cannot_be_laundered_as_strict_evidence() {
     let root = project(&[(
         "main.sema",
-        "bridge python.isolated foreign:\n    expose def fake(value: int) -> int !{ffi.call}:\n        ensure result == value\n        return value\n\ndef main() -> int !{ffi.call}:\n    return foreign.fake(7)\n",
+        "bridge python.isolated foreign:\n    expose def fake(value: int) -> int !{ffi.call}:\n        ensure result == value\n        return value\n    begin python\n        def fake(value):\n            return value\n    end python\n\ndef main() -> int !{ffi.call}:\n    return foreign.fake(7)\n",
     )]);
 
     let assurance_error = match run_assure(&root, "silver") {

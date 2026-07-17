@@ -2058,19 +2058,19 @@ mod z3_process_tests {
 
     #[test]
     fn invalid_protocol_and_nonzero_exit_fail_loudly() {
-        let (_fake, invalid) = solver("printf 'not-a-verdict\\n'");
+        let (_fake, invalid) = solver("cat >/dev/null; printf 'not-a-verdict\\n'");
         let raw = invalid.run("(check-sat)\n").unwrap();
         let error = z3run::parse_solver_output(&raw).unwrap_err();
         assert!(error.contains("unrecognized z3 verdict"), "{error}");
 
-        let (_fake, failing) = solver("exit 7");
+        let (_fake, failing) = solver("cat >/dev/null; exit 7");
         let error = failing.run("(check-sat)\n").unwrap_err();
         assert!(error.contains("z3-exit"), "{error}");
     }
 
     #[test]
     fn arbitrary_unsat_executable_cannot_construct_a_proof() {
-        let (_fake, solver) = solver("printf 'unsat\\n'");
+        let (_fake, solver) = solver("cat >/dev/null; printf 'unsat\\n'");
         let expression = claim("1 = 2");
         let SmtProofResult::UnverifiedUnsat { evidence } =
             prove_claim_with(&solver, &expression, SmtLogic::QfLia)

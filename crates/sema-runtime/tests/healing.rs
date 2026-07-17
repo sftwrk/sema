@@ -13,13 +13,13 @@ fn run(src: &str) -> Result<String, String> {
 }
 
 #[test]
-fn retries_until_success() {
-    // flaky requires attempt >= 2; the scope retries and recovers on n = 2.
+fn failed_retries_roll_back_before_fallback() {
+    // Every failed attempt rolls back `n`; fallback therefore observes n = 0.
     let out = run(
         "def flaky(a: int) -> int !{}:\n    require a >= 2\n    return a\n\ndef main() -> int !{}:\n    mut n = 0\n    supervise s:\n        restart limit=3\n        fallback 0\n        n = n + 1\n        r = flaky(n)\n    return n\n",
     )
     .unwrap();
-    assert_eq!(out, "2");
+    assert_eq!(out, "0");
 }
 
 #[test]

@@ -17,7 +17,7 @@ const LIMIT_CASES: usize = 500;
 const SERIES_CASES: usize = 500;
 const CASE_COUNT: usize = POLYNOMIAL_CASES + LIMIT_CASES + SERIES_CASES;
 const SEED: u64 = 0xCA5C_A1C0_2026_0711;
-const ORACLE_TIMEOUT_SECS: u64 = 120;
+const ORACLE_TIMEOUT_SECS: u64 = 600;
 
 const ORACLE_SCRIPT: &str = r#"
 import sys

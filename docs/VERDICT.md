@@ -3,7 +3,7 @@
 > **Release verdict (2026-07-13): NO-SHIP.** Sema is a substantial development
 > preview, not a production release. The conformance inventory has 2 shipping,
 > 55 partial, and 2 planned language rows; the scientific inventory has no
-> shipping rows. Cargo-deny and OSV are green, and the full 598-row non-Rust
+> shipping rows. Cargo-deny and OSV are green, and the full 597-row non-Rust
 > dependency ledger now has zero review debt and zero blockers; exact artifact
 > evidence remains scoped and fail-closed for redistribution. Independent
 > review approved the current sensitive source inventory, and the complete

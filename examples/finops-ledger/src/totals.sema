@@ -12,6 +12,7 @@ equation basis_point_exposure(amount, bps):
 
 def net_position(amounts: list[int]) -> int !{}:
     ensure total
+    ensure result == sum(amounts)
     mut balance = 0
     for amount in amounts:
         balance = balance + amount

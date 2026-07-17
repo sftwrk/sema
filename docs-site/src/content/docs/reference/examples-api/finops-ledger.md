@@ -55,6 +55,7 @@ from finops_ledger.ingest import parse_statement_file
 from finops_ledger.policies import redact_account_number, replace_digits_after_prefix
 from finops_ledger.reconcile import candidate_score, decide_match, exact_amount_match, propose_candidates
 from finops_ledger.reporting import needs_activity_review, sanitize_draft
+from finops_ledger.main import main
 from finops_ledger.supervision import run_reconciliation_batch
 
 assure gold
@@ -156,6 +157,9 @@ test "candidate proposal and decisions cover empty and singleton frontiers":
             ensure entry_id == "entry-match"
         case None:
             ensure false
+
+test "application entrypoint enforces certified control preflight":
+    main()
 
 test "typed snapshot rejection returns an explicit degraded batch summary":
     summary = run_reconciliation_batch("inbound/assurance-statement.csv", "state/invalid-ledger.json")
@@ -846,12 +850,14 @@ def degraded_summary(statement_lines: int) -> LedgerRunSummary !{}:
     )
 
 def degraded_summary_is_safe() -> bool !{}:
+    ensure result
     # Real pre-acceptance obligation: the degraded fallback must never claim
     # decisions or drafts before any patch is trusted.
     probe = degraded_summary(0)
     return probe.degraded and probe.decisions == 0 and probe.drafts == 0
 
 def failed_batch_replays_fixed() -> bool !{}:
+    ensure not result
     # Gate closed until a real replay harness exists — the patch stays
     # rejected and the batch recovers via the degraded fallback.
     return false
@@ -904,6 +910,7 @@ equation basis_point_exposure(amount, bps):
 
 def net_position(amounts: list[int]) -> int !{}:
     ensure total
+    ensure result == sum(amounts)
     mut balance = 0
     for amount in amounts:
         balance = balance + amount

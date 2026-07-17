@@ -623,7 +623,7 @@ Return an immutable tensor with indexed updates applied.
 - keywords: `axis`
 - example: `scatter(arange(4), [1, 3], tensor([9.0, 8.0]))`
 
-## `einsum(specification, operands) -> Tensor`
+## `einsum(specification, operand, other_operand?) -> Tensor`
 
 Bounded Einstein summation with exact shape validation.
 

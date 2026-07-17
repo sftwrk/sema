@@ -1,6 +1,6 @@
-//! End-to-end gate: every example project must load, type-resolve, and run
-//! `main()` to completion under the deterministic mock engine. This is the
-//! milestone M-D exit criterion and must not regress.
+//! End-to-end gate: every example project must load and type-resolve. Projects
+//! run `main()` under the deterministic engine except that the hybrid C-source
+//! bridge must fail closed on platforms where source compilation is unqualified.
 
 use std::path::PathBuf;
 
@@ -27,11 +27,20 @@ fn all_examples_run_to_completion() {
     for proj in PROJECTS {
         let dir = examples_root().join(proj);
         match sema_runtime::run_project(&dir) {
+            Ok(_) if *proj == "hybrid-interop" && !cfg!(target_os = "macos") => failures.push(
+                format!("{proj}: unqualified C source unexpectedly executed"),
+            ),
             Ok(outcome) => {
                 assert_eq!(&outcome.project, &proj.replace('-', "_"));
                 assert!(outcome.journal_path.exists(), "{proj}: journal not written");
             }
-            Err(e) => failures.push(format!("{proj}: {e}")),
+            Err(error) if *proj == "hybrid-interop" && !cfg!(target_os = "macos") => {
+                assert!(
+                    error.contains("C source compilation is only qualified on macOS"),
+                    "{proj}: unexpected platform rejection: {error}"
+                );
+            }
+            Err(error) => failures.push(format!("{proj}: {error}")),
         }
     }
     assert!(

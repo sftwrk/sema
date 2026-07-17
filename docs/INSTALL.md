@@ -1,9 +1,10 @@
 # Installing Sema
 
 Sema targets a self-contained runtime (`sema`) plus an optional model bundle
-through three planned or implemented install channels. Current clean lifecycle
-evidence is local macOS arm64 only; Linux, Windows, and Intel macOS remain
-release gates.
+through three planned or implemented install channels. Native cargo-dist
+lifecycle evidence now covers local macOS arm64 and local Linux x86_64. The
+three Python candidates also pass clean Linux x86_64 source-rebuild and install
+validation; the hosted three-platform lifecycle remains open.
 
 ## 0. PyPI wheel (planned release channel)
 
@@ -16,12 +17,13 @@ sema add numpy==2.4.6        # exact PyPI version, resolved into a hash lock
 
 The `sema-lang`, `sema-lang-sdk`, and `sema-lang-native` projects are not
 currently reserved or published on PyPI; their JSON endpoints returned 404 on
-2026-07-11, which is point-in-time evidence rather than ownership. The local
-release gate builds each sdist, safely extracts and rebuilds it, compares wheel
-semantics, and installs it in an isolated CPython 3.12.12 environment. Owner
-reservation, Trusted Publisher setup, publish/fetch-by-digest, and the supported
-platform matrix remain required before these commands are release evidence. Use
-the source installer below today.
+2026-07-11, which is point-in-time evidence rather than ownership. On Linux
+x86_64, the current local release gate builds each sdist, safely extracts and
+rebuilds it, proves direct/rebuilt wheel equivalence, and installs the result in
+an isolated CPython 3.12.12 environment. Owner reservation, Trusted Publisher
+setup, publish/fetch-by-digest, and the supported platform matrix remain
+required before these commands are release evidence. Use the source installer
+below today.
 
 The `sema-lang-native` candidate is CPython-3.12-only and GIL-bound;
 thread-safe runtime ownership and free-threaded/abi3t qualification remain
@@ -34,7 +36,8 @@ release blockers.
 git clone <repo> && cd sema
 scripts/install.sh                     # builds + installs `sema` to ~/.local/bin
 scripts/install.sh --offline           # locked build using only the Cargo cache
-scripts/install.sh --features real-model                 # + GPU model backend
+scripts/install.sh --features real-model                 # + portable CPU model backend
+scripts/install.sh --features real-model-metal           # + macOS Metal model backend
 scripts/install.sh --rollback          # swap back to the previous verified binary
 ```
 
@@ -45,8 +48,8 @@ scripts\install.ps1 -Features "real-model"
 ```
 
 Requires [Rust](https://rustup.rs). The default build has **no ML dependency**
-(fast, portable); `--features real-model` links the candle GPU backend
-(Metal on macOS, CUDA/CPU elsewhere).
+(fast, portable). `--features real-model` links the portable candle CPU backend;
+on macOS, `--features real-model-metal` explicitly enables Metal with CPU fallback.
 
 The macOS/Linux source installer stages and verifies the new executable, copies
 the live binary into a same-directory staged backup, and atomically renames the
@@ -109,23 +112,30 @@ allowlist, and publishing boundaries are checked by
 `scripts/security-release-gate.sh`, but this is not a generated-workflow drift
 check. The generated artifact matrix is dependency-gated on the reusable
 release checks; this wiring, both workflow parses, and the locked package
-metadata validate locally. A native arm64 macOS host build produced
-checksum-bearing CLI and LSP
-archives; both generated shell installers installed and ran the expected Mach-O
-binaries, and a corrupted archive was rejected by its embedded SHA-256.
-Each native artifact cell is additionally wired to copy the checksum-verified
-packaged CLI into an isolated empty prefix with a scrubbed home and environment,
-then require exact `--version`, `sema check`, a strict embedded-stdlib run, and
-a successful sealed-journal replay comparison.
-That cross-platform gate is workflow configuration until the hosted matrix has
-completed; it is not local evidence for Linux or Windows.
+metadata validate locally. A native arm64 macOS host build produced checksum-
+bearing CLI and LSP archives; both generated shell installers installed and ran
+the expected Mach-O binaries, and a corrupted archive was rejected by its
+embedded SHA-256. A current local Linux x86_64 cargo-dist build produced CLI
+archive SHA-256
+`bab3574fb9c2590ea18b95c6b3fd2720f259b17b8286297b1453a9c6977e71bc`
+and LSP archive SHA-256
+`7349bc43491293333a3514e4e9a850d01a36dbc7cbc502b6d586b3222f60a523`.
+Both checksum files verified; the packaged CLI passed digest, isolated install,
+version, check, strict embedded-stdlib run, and sealed replay validation. Its
+source-installer install/replace/failure/rollback/symlink/argument lifecycle
+also passed. Each native artifact cell is additionally wired to repeat the
+packaged CLI validation with a scrubbed home and environment.
+That complete cross-platform gate remains workflow configuration until the
+hosted matrix has completed.
 The reusable gate has not yet run on a GitHub-hosted Linux runner, and the full
-workflow has not yet completed a tag-triggered GitHub release. Producing and
-exercising signed/notarized artifacts in clean macOS, Linux, and Windows
-environments, testing upgrades and rollback per target, and proving the
-PowerShell lifecycle remain release gates. GitHub artifact attestations are not
-enabled because this is a private personal repository, a configuration GitHub
-does not support for attestations. Local arm64 evidence is not multi-platform
+workflow has not yet completed a tag-triggered GitHub release. Stable tags fail
+closed before upload: while signing is unavailable, publication is restricted
+to explicitly unsigned `vX.Y.Z-preview.N` tags. Producing and exercising
+signed/notarized artifacts in clean macOS, Linux, and Windows environments,
+testing upgrades and rollback per target, and proving the PowerShell lifecycle
+remain release gates. GitHub artifact attestations are not enabled because this
+is a private personal repository, a configuration GitHub does not support for
+attestations. Local macOS and Linux evidence is not hosted three-platform
 shipping evidence.
 
 ## 3. The model bundle

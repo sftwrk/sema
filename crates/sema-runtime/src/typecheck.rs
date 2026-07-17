@@ -35,6 +35,13 @@ struct StructField {
     has_default: bool,
 }
 
+struct OperatorSig {
+    op: String,
+    left: Base,
+    right: Base,
+    ret: Base,
+}
+
 #[derive(Clone, Default)]
 struct TypeEnv {
     locals: BTreeMap<String, Base>,
@@ -136,6 +143,7 @@ fn effect_row_contains(allowed: &std::collections::BTreeSet<String>, required: &
 /// Everything the checker knows about the program's declared types.
 struct Registry {
     fns: BTreeMap<String, FnSig>,
+    operators: Vec<OperatorSig>,
     structs: BTreeMap<String, Vec<StructField>>,
     services: BTreeMap<String, BTreeMap<String, FnSig>>,
     service_infos: BTreeMap<String, crate::service::ServiceInfo>,
@@ -183,6 +191,34 @@ impl Registry {
         }
         false
     }
+
+    fn operator_return(&self, op: BinOp, left: &Base, right: &Base) -> Option<Base> {
+        if matches!(left, Base::Any) || matches!(right, Base::Any) {
+            return None;
+        }
+        let symbol = binary_operator_symbol(op)?;
+        self.operators
+            .iter()
+            .find(|signature| {
+                signature.op == symbol
+                    && !left.conflicts_with(&signature.left)
+                    && !right.conflicts_with(&signature.right)
+            })
+            .map(|signature| signature.ret.clone())
+    }
+}
+
+fn binary_operator_symbol(op: BinOp) -> Option<&'static str> {
+    match op {
+        BinOp::Add => Some("+"),
+        BinOp::Sub => Some("-"),
+        BinOp::Mul => Some("*"),
+        BinOp::Div => Some("/"),
+        BinOp::FloorDiv => Some("//"),
+        BinOp::Mod => Some("%"),
+        BinOp::Pow => Some("**"),
+        _ => None,
+    }
 }
 
 /// A found problem: (span, message).
@@ -214,6 +250,7 @@ pub fn check(modules: &[&Module]) -> Vec<Vec<Finding>> {
 fn build_registry(modules: &[&Module]) -> Registry {
     let wire_catalog = crate::service::WireCatalog::from_modules(modules.iter().copied());
     let mut fns = BTreeMap::new();
+    let mut operators = Vec::new();
     let mut structs = BTreeMap::new();
     let mut enums = BTreeMap::new();
     let mut services = BTreeMap::new();
@@ -274,6 +311,22 @@ fn build_registry(modules: &[&Module]) -> Registry {
 
     for module in modules {
         for declaration in &module.decls {
+            if let DeclKind::Operator(operator) = &declaration.kind {
+                let [left, right] = operator.params.as_slice() else {
+                    continue;
+                };
+                let (Some(left), Some(right), Some(ret)) = (&left.ty, &right.ty, &operator.ret)
+                else {
+                    continue;
+                };
+                operators.push(OperatorSig {
+                    op: operator.op.clone(),
+                    left: base_of(left, &types, &traits),
+                    right: base_of(right, &types, &traits),
+                    ret: base_of(ret, &types, &traits),
+                });
+                continue;
+            }
             let callable = match &declaration.kind {
                 DeclKind::Def(function) => Some(&**function),
                 DeclKind::Agent(agent) => Some(&agent.callable),
@@ -494,6 +547,7 @@ fn build_registry(modules: &[&Module]) -> Registry {
 
     Registry {
         fns,
+        operators,
         structs,
         services,
         service_infos,
@@ -906,7 +960,7 @@ fn check_stmt(
                     let expected = base_of(annotation, &reg.types, &reg.traits);
                     if has_trait_constraints(&expected) {
                         check_slot(value, &expected, reg, "the binding's type", out);
-                    } else if actual.conflicts_with(&expected) {
+                    } else if annotation_conflicts(&actual, &expected) {
                         out.push((
                             value.span,
                             format!(
@@ -934,7 +988,7 @@ fn check_stmt(
                 if let Some(expression) = value {
                     if has_trait_constraints(expected) {
                         check_slot(expression, expected, reg, "the return type", out);
-                    } else if actual.conflicts_with(expected) {
+                    } else if annotation_conflicts(&actual, expected) {
                         out.push((
                             expression.span,
                             format!(
@@ -944,7 +998,7 @@ fn check_stmt(
                             ),
                         ));
                     }
-                } else if actual.conflicts_with(expected) {
+                } else if annotation_conflicts(&actual, expected) {
                     out.push((
                         statement.span,
                         format!(
@@ -1067,7 +1121,11 @@ fn check_stmt(
             match head {
                 ExpectHead::Bind { name, value } => {
                     check_expr(value, reg, env, out);
-                    success.set(name.clone(), infer_expr(value, reg, env));
+                    let binding = match infer_expr(value, reg, env) {
+                        Base::Result(ok, _) => *ok,
+                        other => other,
+                    };
+                    success.set(name.clone(), binding);
                 }
                 ExpectHead::Expr(value) => check_expr(value, reg, env, out),
             }
@@ -1437,7 +1495,10 @@ fn infer_expr(expression: &Expr, reg: &Registry, env: &TypeEnv) -> Base {
             UnaryOp::Neg | UnaryOp::BitNot => infer_expr(expr, reg, env),
         },
         ExprKind::Binary { op, left, right } => {
-            binary_type(*op, infer_expr(left, reg, env), infer_expr(right, reg, env))
+            let left = infer_expr(left, reg, env);
+            let right = infer_expr(right, reg, env);
+            reg.operator_return(*op, &left, &right)
+                .unwrap_or_else(|| binary_type(*op, left, right))
         }
         ExprKind::Sim { .. } | ExprKind::Is { .. } | ExprKind::Semantics(_) => Base::Bool,
         ExprKind::Tap { value, .. } => infer_expr(value, reg, env),
@@ -1585,7 +1646,12 @@ fn infer_call(func: &Expr, args: &CallArgs, reg: &Registry, env: &TypeEnv) -> Ba
                     ),
                 )
             }
-            "signal" => return Base::Signal(Box::new(Base::Any)),
+            "signal" => {
+                if let Some(signature) = reg.fns.get(name) {
+                    return infer_function_return(signature, args, reg, env);
+                }
+                return Base::Signal(Box::new(Base::Any));
+            }
             "QQ" | "Rational" | "rational" => return Base::Rational,
             "FiniteSet" | "set" => {
                 return Base::SetOf(Box::new(
@@ -1829,13 +1895,79 @@ fn binary_type(op: BinOp, left: Base, right: Base) -> Base {
         | BinOp::SemAdd
         | BinOp::SemSub => Base::join(left, right),
         BinOp::BitOr | BinOp::BitXor | BinOp::BitAnd | BinOp::Shl | BinOp::Shr => Base::Int,
-        BinOp::Div => match (&left, &right) {
-            (Base::Tensor { .. }, _) | (_, Base::Tensor { .. }) => Base::join(left, right),
-            _ => Base::Float,
+        BinOp::Div => tensor_arithmetic_type(&left, &right).unwrap_or(Base::Float),
+        BinOp::Mul => match (&left, &right) {
+            (sequence @ (Base::Str | Base::List | Base::ListOf(_)), Base::Int) => sequence.clone(),
+            (Base::Int, sequence @ (Base::Str | Base::List | Base::ListOf(_))) => sequence.clone(),
+            _ => tensor_arithmetic_type(&left, &right).unwrap_or_else(|| Base::join(left, right)),
         },
-        BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::FloorDiv | BinOp::Mod | BinOp::Pow => {
-            Base::join(left, right)
+        BinOp::Add | BinOp::Sub | BinOp::FloorDiv | BinOp::Mod | BinOp::Pow => {
+            tensor_arithmetic_type(&left, &right).unwrap_or_else(|| Base::join(left, right))
         }
+    }
+}
+
+fn tensor_arithmetic_type(left: &Base, right: &Base) -> Option<Base> {
+    match (left, right) {
+        (
+            Base::Tensor {
+                element: left_element,
+                rank: left_rank,
+            },
+            Base::Tensor {
+                element: right_element,
+                rank: right_rank,
+            },
+        ) => Some(Base::Tensor {
+            element: Box::new(Base::join(
+                left_element.as_ref().clone(),
+                right_element.as_ref().clone(),
+            )),
+            rank: (left_rank == right_rank).then_some(*left_rank).flatten(),
+        }),
+        (Base::Tensor { element, rank }, scalar @ (Base::Int | Base::Rational | Base::Float))
+        | (scalar @ (Base::Int | Base::Rational | Base::Float), Base::Tensor { element, rank }) => {
+            Some(Base::Tensor {
+                element: Box::new(Base::join(element.as_ref().clone(), scalar.clone())),
+                rank: *rank,
+            })
+        }
+        _ => None,
+    }
+}
+
+fn annotation_conflicts(actual: &Base, expected: &Base) -> bool {
+    match (actual, expected) {
+        (Base::Union(actual), expected) => actual
+            .iter()
+            .any(|actual| annotation_conflicts(actual, expected)),
+        (actual, Base::Union(expected)) => expected
+            .iter()
+            .all(|expected| annotation_conflicts(actual, expected)),
+        (Base::None, Base::Option(_)) => false,
+        (Base::Option(actual), Base::Option(expected)) => annotation_conflicts(actual, expected),
+        (actual, Base::Option(expected)) => annotation_conflicts(actual, expected),
+        (Base::Tensor { element, rank }, Base::List | Base::ListOf(_)) => {
+            tensor_list_annotation_conflicts(element, *rank, expected)
+        }
+        _ => actual.conflicts_with(expected),
+    }
+}
+
+fn tensor_list_annotation_conflicts(element: &Base, rank: Option<usize>, expected: &Base) -> bool {
+    let Some(rank) = rank else {
+        return false;
+    };
+    if rank == 0 {
+        return true;
+    }
+    match expected {
+        Base::List => false,
+        Base::ListOf(expected) if rank == 1 => annotation_conflicts(element, expected),
+        Base::ListOf(expected) => {
+            tensor_list_annotation_conflicts(element, Some(rank - 1), expected)
+        }
+        _ => true,
     }
 }
 
@@ -2622,9 +2754,17 @@ fn check_call(func: &Expr, args: &CallArgs, env: &TypeEnv, reg: &Registry, out: 
         for (index, argument) in args.args.iter().take(2).enumerate() {
             let actual = infer_expr(argument, reg, env);
             let accepted = if args.args.len() == 1 {
-                !actual.conflicts_with(&Base::Float)
+                !literal_outside_domain(crate::native_registry::ArgDomain::Number, &actual)
             } else {
-                !actual.conflicts_with(&Base::Int)
+                matches!(
+                    &actual,
+                    Base::Int
+                        | Base::Any
+                        | Base::Named(_)
+                        | Base::Trait(_)
+                        | Base::TraitList(_)
+                        | Base::TypeVar { .. }
+                )
             };
             if !accepted {
                 out.push((
@@ -3009,7 +3149,7 @@ fn check_call_argument(
         return;
     }
     let expected = instantiate_type(expected, substitutions);
-    if actual.conflicts_with(&expected) {
+    if annotation_conflicts(&actual, &expected) {
         findings.push((
             argument.span,
             format!(

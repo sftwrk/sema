@@ -90,27 +90,27 @@ def similarity(a: str, b: str) -> f64 !{model.embed}:
 
 # ---- vision (reuses a small HF caption/vision model) ---------------------
 
-def caption(image_path: str) -> str !{proc.run, fs.read}:
+def caption(image_path: str) -> str !{proc.run, fs.read, ffi.call}:
     sem "Describe an image in natural language"
     return python.call("sema_lang_sdk.vision", "caption", [image_path])
 
-def vqa(image_path: str, question: str) -> str !{proc.run, fs.read}:
+def vqa(image_path: str, question: str) -> str !{proc.run, fs.read, ffi.call}:
     sem "Answer a question about an image"
     return python.call("sema_lang_sdk.vision", "vqa", [image_path, question])
 
 # ---- OCR -----------------------------------------------------------------
 
-def ocr(image_path: str) -> str !{proc.run, fs.read}:
+def ocr(image_path: str) -> str !{proc.run, fs.read, ffi.call}:
     sem "Extract text from an image (OCR)"
     return python.call("sema_lang_sdk.ocr", "read", [image_path])
 
 # ---- speech --------------------------------------------------------------
 
-def transcribe(audio_path: str) -> str !{proc.run, fs.read}:
+def transcribe(audio_path: str) -> str !{proc.run, fs.read, ffi.call}:
     sem "Transcribe speech from an audio file to text (STT)"
     return python.call("sema_lang_sdk.stt", "transcribe", [audio_path])
 
-def speak(text: str, out_path: str) -> str !{proc.run, fs.write}:
+def speak(text: str, out_path: str) -> str !{proc.run, fs.write, ffi.call}:
     sem "Synthesize speech audio from text (TTS); returns the output path"
     return python.call("sema_lang_sdk.tts", "speak", [text, out_path])
 ```
@@ -188,7 +188,7 @@ def similarity(a: str, b: str) -> f64 !{model.embed}
 # `def caption`
 
 ```sema
-def caption(image_path: str) -> str !{proc.run, fs.read}
+def caption(image_path: str) -> str !{proc.run, fs.read, ffi.call}
 ```
 
 **Parameters**
@@ -199,12 +199,12 @@ def caption(image_path: str) -> str !{proc.run, fs.read}
 
 **Returns** `str`
 
-**Effects** `!{proc.run, fs.read}`
+**Effects** `!{proc.run, fs.read, ffi.call}`
 
 # `def vqa`
 
 ```sema
-def vqa(image_path: str, question: str) -> str !{proc.run, fs.read}
+def vqa(image_path: str, question: str) -> str !{proc.run, fs.read, ffi.call}
 ```
 
 **Parameters**
@@ -216,12 +216,12 @@ def vqa(image_path: str, question: str) -> str !{proc.run, fs.read}
 
 **Returns** `str`
 
-**Effects** `!{proc.run, fs.read}`
+**Effects** `!{proc.run, fs.read, ffi.call}`
 
 # `def ocr`
 
 ```sema
-def ocr(image_path: str) -> str !{proc.run, fs.read}
+def ocr(image_path: str) -> str !{proc.run, fs.read, ffi.call}
 ```
 
 **Parameters**
@@ -232,12 +232,12 @@ def ocr(image_path: str) -> str !{proc.run, fs.read}
 
 **Returns** `str`
 
-**Effects** `!{proc.run, fs.read}`
+**Effects** `!{proc.run, fs.read, ffi.call}`
 
 # `def transcribe`
 
 ```sema
-def transcribe(audio_path: str) -> str !{proc.run, fs.read}
+def transcribe(audio_path: str) -> str !{proc.run, fs.read, ffi.call}
 ```
 
 **Parameters**
@@ -248,12 +248,12 @@ def transcribe(audio_path: str) -> str !{proc.run, fs.read}
 
 **Returns** `str`
 
-**Effects** `!{proc.run, fs.read}`
+**Effects** `!{proc.run, fs.read, ffi.call}`
 
 # `def speak`
 
 ```sema
-def speak(text: str, out_path: str) -> str !{proc.run, fs.write}
+def speak(text: str, out_path: str) -> str !{proc.run, fs.write, ffi.call}
 ```
 
 **Parameters**
@@ -265,7 +265,7 @@ def speak(text: str, out_path: str) -> str !{proc.run, fs.write}
 
 **Returns** `str`
 
-**Effects** `!{proc.run, fs.write}`
+**Effects** `!{proc.run, fs.write, ffi.call}`
 
 
 

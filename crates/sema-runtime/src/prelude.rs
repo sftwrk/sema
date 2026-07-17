@@ -4504,7 +4504,7 @@ fn tensor_transform_builtin(
             )
         }
         "einsum" => {
-            if args.len() < 2 || !kwargs.is_empty() {
+            if args.len() < 2 || args.len() > 3 || !kwargs.is_empty() {
                 return interp.err_at(
                     ctx,
                     span,

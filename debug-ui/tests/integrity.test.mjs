@@ -338,7 +338,7 @@ test("typed observation pages enforce exact schema, cursor, redaction, and topol
   assert.equal(advanceObservationCursor(0, page), 9);
   assert.throws(() => advanceObservationCursor(9, { ...page, next_after: 9, has_more: true }), /progress/);
   assert.equal(projectObservationGraph(records).nodes.find((node) => node.node_id === worker).status, "complete");
-  assert.deepEqual(projectObservationSpans(records), [{ span_id: span, node_id: worker, start_ns: 10, end_ns: 40 }]);
+  assert.deepEqual(projectObservationSpans(records), [{ span_id: span, run_id: "run-test", node_id: worker, start_ns: 10, end_ns: 40 }]);
   const artifactDigest = "a".repeat(64);
   const artifactObservation = {
     ...observation(10, { type: "artifact", node_id: worker, digest: artifactDigest }),

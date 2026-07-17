@@ -1,2 +1,3 @@
 # advisory_id\treview_by\treason
 RUSTSEC-2024-0436	2026-10-11	paste is an unmaintained build-time proc-macro dependency reached through Candle/GEMM and tokenizers, not a vulnerability; Candle 0.11.0 has no patched upstream route as of 2026-07-11. Security owner must revisit by 2026-10-11.
+PYSEC-2026-3447	2026-08-16	Pinned PyTorch 2.12.1 requires setuptools<82, so fixed setuptools 83.0.0 cannot resolve. The scientific oracle environment never builds sdists or consumes untrusted MANIFEST.in filenames, making the local Unicode-normalization exclusion bypass unreachable. Revisit by 2026-08-16.
