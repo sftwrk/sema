@@ -423,6 +423,25 @@ def main() -> str !{ffi.call}:\n\
 }
 
 #[test]
+fn python_file_bridge_receives_project_relative_file_metadata() {
+    if !tool_present("python3", "--version") {
+        eprintln!("skipping Python file metadata bridge test: no python3");
+        return;
+    }
+    let python = "from pathlib import Path\n\ndef source_path():\n    return Path(__file__).resolve().relative_to(Path.cwd()).as_posix()\n";
+    let main = "bridge python.inline source from \"foreign/source.py\":\n\
+\x20   expose def source_path() -> str !{ffi.call}:\n\
+\x20       ensure len(result) > 0\n\n\
+def main() -> str !{ffi.call}:\n\
+\x20   return source.source_path()\n";
+    let root = proj(
+        "python_file_metadata",
+        &[("src/main.sema", main), ("foreign/source.py", python)],
+    );
+    assert_eq!(run(&root), "foreign/source.py");
+}
+
+#[test]
 fn file_bridge_executes_the_load_time_snapshot_after_source_replacement() {
     if !tool_present("python3", "--version") {
         eprintln!("skipping bridge snapshot replacement: no python3");

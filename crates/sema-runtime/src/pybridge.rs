@@ -273,8 +273,9 @@ def handle(msg):
         # Execute a bridge module's source once, under its own namespace.
         mid = msg["id"]
         if mid not in _mods:
-            ns = {"__name__": "sema_bridge_" + str(len(_mods))}
-            exec(msg["code"], ns)
+            filename = msg.get("filename", "<sema-bridge>")
+            ns = {"__name__": "sema_bridge_" + str(len(_mods)), "__file__": filename}
+            exec(compile(msg["code"], filename, "exec"), ns)
             _mods[mid] = ns
         return {"value": None}
     if op == "modcall":

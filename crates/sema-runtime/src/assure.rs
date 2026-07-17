@@ -582,7 +582,16 @@ fn run_suite(
                     continue;
                 }
             };
-            match fuzz_fn(&mut interp, name, f, &callee, &gens, &mut rng, budget) {
+            match fuzz_fn(
+                &mut interp,
+                name,
+                f,
+                &callee,
+                &gens,
+                &mut rng,
+                budget,
+                PROPERTY_CASES,
+            ) {
                 Ok((cases, counterexample)) => {
                     record_context_coverage(&f.body, cases, &counterexample, &mut context_coverage);
                     properties.push((f.name.clone(), cases, counterexample))
@@ -754,7 +763,17 @@ fn run_special_properties(
                     }));
                     let previous_strict = interp.strict;
                     interp.strict = true;
-                    let outcome = fuzz_fn(interp, module_name, def, &callee, &gens, rng, budget);
+                    let target_cases = if gens.is_empty() { 1 } else { PROPERTY_CASES };
+                    let outcome = fuzz_fn(
+                        interp,
+                        module_name,
+                        def,
+                        &callee,
+                        &gens,
+                        rng,
+                        budget,
+                        target_cases,
+                    );
                     interp.strict = previous_strict;
                     match outcome {
                         Ok((cases, counterexample)) => {
@@ -798,7 +817,16 @@ fn run_special_properties(
                 let mut def = head.clone();
                 def.name = suite.name.clone();
                 def.body = suite.body.clone();
-                match fuzz_fn(interp, module_name, &def, &callee, &gens, rng, budget) {
+                match fuzz_fn(
+                    interp,
+                    module_name,
+                    &def,
+                    &callee,
+                    &gens,
+                    rng,
+                    budget,
+                    PROPERTY_CASES,
+                ) {
                     Ok((cases, counterexample)) => {
                         record_context_coverage(
                             &def.body,
@@ -833,7 +861,16 @@ fn run_special_properties(
                         continue;
                     };
                     let callee = property_callee(callee);
-                    match fuzz_fn(interp, module_name, def, &callee, &gens, rng, budget) {
+                    match fuzz_fn(
+                        interp,
+                        module_name,
+                        def,
+                        &callee,
+                        &gens,
+                        rng,
+                        budget,
+                        PROPERTY_CASES,
+                    ) {
                         Ok((cases, counterexample)) => {
                             record_context_coverage(
                                 &def.body,
@@ -1444,6 +1481,7 @@ fn fuzz_fn(
     gens: &[Gen],
     rng: &mut Rng,
     budget: &mut AssureBudget,
+    target_cases: usize,
 ) -> Result<(usize, Option<String>), String> {
     let ctx = interp.ctx(module);
     let mut cases = 0;
@@ -1497,7 +1535,7 @@ fn fuzz_fn(
         match interp.call_value(&ctx, callee, args, Vec::new(), def.span) {
             Ok(_) => {
                 cases += 1;
-                if cases == PROPERTY_CASES {
+                if cases == target_cases {
                     return Ok((cases, None));
                 }
             }
@@ -1533,7 +1571,7 @@ fn fuzz_fn(
         }
     }
     Err(format!(
-        "assurance generated only {cases}/{PROPERTY_CASES} inputs satisfying the function preconditions after {MAX_PROPERTY_ATTEMPTS} bounded attempts"
+        "assurance generated only {cases}/{target_cases} inputs satisfying the function preconditions after {MAX_PROPERTY_ATTEMPTS} bounded attempts"
     ))
 }
 
