@@ -16,6 +16,7 @@ SIZE_LIMITS_BYTES = {
     "stdlib/sema/adaptive_dynamics.sema": 16 * 1024,
     "stdlib/sema/agents.sema": 16 * 1024,
     "stdlib/sema/belief.sema": 16 * 1024,
+    "stdlib/sema/binary.sema": 16 * 1024,
     "stdlib/sema/cache.sema": 16 * 1024,
     "stdlib/sema/circuits.sema": 16 * 1024,
     "stdlib/sema/collections.sema": 16 * 1024,

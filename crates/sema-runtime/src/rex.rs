@@ -74,6 +74,33 @@ pub fn compile(pattern: &str) -> Result<Regex, String> {
     })
 }
 
+impl Regex {
+    pub fn capture_types(&self) -> Vec<(String, Conv)> {
+        fn collect(nodes: &[Node], captures: &mut Vec<(String, Conv)>) {
+            for node in nodes {
+                match node {
+                    Node::Group {
+                        name: Some((name, conversion)),
+                        nodes,
+                    } => {
+                        captures.push((name.clone(), *conversion));
+                        collect(nodes, captures);
+                    }
+                    Node::Group { nodes, .. } => collect(nodes, captures),
+                    Node::Repeat { node, .. } => {
+                        collect(std::slice::from_ref(node.as_ref()), captures)
+                    }
+                    Node::Lit(_) | Node::Any | Node::Class { .. } => {}
+                }
+            }
+        }
+
+        let mut captures = Vec::new();
+        collect(&self.nodes, &mut captures);
+        captures
+    }
+}
+
 fn ends_with_escape(chars: &[char]) -> bool {
     chars.len() >= 2 && chars[chars.len() - 2] == '\\'
 }

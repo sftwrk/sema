@@ -1,0 +1,40 @@
+"""Project-confined native path and filesystem helpers."""
+
+pub def join(parts: list[str]) -> str !{}:
+    mut pathname = ""
+    for part in parts:
+        pathname = path.join(pathname, part)
+    return pathname
+
+pub def basename(pathname: str) -> str !{}:
+    return path.basename(pathname)
+
+pub def dirname(pathname: str) -> str !{}:
+    return path.dirname(pathname)
+
+pub def extension(pathname: str) -> str !{}:
+    return path.extension(pathname)
+
+pub def stem(pathname: str) -> str !{}:
+    return path.stem(pathname)
+
+pub def normalize(pathname: str) -> str !{}:
+    return path.normalize(pathname)
+
+pub def read_text(pathname: str) -> Any !{fs.read}:
+    return fs.read_text(pathname)
+
+pub def read_bytes(pathname: str) -> Any !{fs.read}:
+    return fs.read_bytes(pathname)
+
+pub def write_text(pathname: str, text: str) -> Any !{fs.write}:
+    return fs.write_text(pathname, text)
+
+pub def write_bytes(pathname: str, data: list[int]) -> Any !{fs.write}:
+    return fs.write_bytes(pathname, data)
+
+pub def exists(pathname: str) -> Any !{fs.read}:
+    return fs.exists(pathname)
+
+pub def mkdir(pathname: str) -> Any !{fs.write}:
+    return fs.mkdir(pathname)

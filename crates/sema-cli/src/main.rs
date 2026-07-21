@@ -863,6 +863,9 @@ fn cmd_vm(args: &[String]) -> ExitCode {
 }
 
 fn cmd_run(args: &[String]) -> ExitCode {
+    let split = args.iter().position(|argument| argument == "--");
+    let runner_args = split.map_or(args, |index| &args[..index]);
+    let program_args = split.map_or(&[][..], |index| &args[index + 1..]);
     // Governance flags map to the env vars the runtime reads at load (governor.rs).
     // The Cortex launcher may set the same env vars directly instead.
     fn opt(args: &[String], flag: &str) -> Option<String> {
@@ -871,21 +874,21 @@ fn cmd_run(args: &[String]) -> ExitCode {
             .and_then(|i| args.get(i + 1))
             .cloned()
     }
-    if let Some(v) = opt(args, "--policy-snapshot") {
+    if let Some(v) = opt(runner_args, "--policy-snapshot") {
         std::env::set_var("SEMA_POLICY_SNAPSHOT", v);
     }
-    if let Some(v) = opt(args, "--posture") {
+    if let Some(v) = opt(runner_args, "--posture") {
         std::env::set_var("SEMA_POSTURE", v);
     }
-    if let Some(v) = opt(args, "--policy-endpoint") {
+    if let Some(v) = opt(runner_args, "--policy-endpoint") {
         std::env::set_var("SEMA_POLICY_ENDPOINT", v);
     }
     // Positional project dir: skip flags AND their consumed values.
     const FLAGS_WITH_VALUE: &[&str] = &["--policy-snapshot", "--posture", "--policy-endpoint"];
     let mut dir: Option<&String> = None;
     let mut i = 0;
-    while i < args.len() {
-        let a = &args[i];
+    while i < runner_args.len() {
+        let a = &runner_args[i];
         if a.starts_with("--") {
             i += if FLAGS_WITH_VALUE.contains(&a.as_str()) {
                 2
@@ -898,15 +901,17 @@ fn cmd_run(args: &[String]) -> ExitCode {
         break;
     }
     let Some(dir) = dir else {
-        eprintln!("usage: sema run <project-dir> [--vm] [--execution-report] [--posture <id>] [--policy-snapshot <file>] [--policy-endpoint <sock>]");
+        eprintln!("usage: sema run <project-dir> [--vm] [--execution-report] [--posture <id>] [--policy-snapshot <file>] [--policy-endpoint <sock>] [-- <program-args...>]");
         return ExitCode::from(2);
     };
-    let vm_requested = args.iter().any(|argument| argument == "--vm");
-    let execution_report = args.iter().any(|argument| argument == "--execution-report");
+    let vm_requested = runner_args.iter().any(|argument| argument == "--vm");
+    let execution_report = runner_args
+        .iter()
+        .any(|argument| argument == "--execution-report");
     let result = if vm_requested {
-        sema_runtime::run_project_vm(Path::new(dir), true)
+        sema_runtime::run_project_vm_with_args(Path::new(dir), true, program_args)
     } else {
-        sema_runtime::run_project(Path::new(dir))
+        sema_runtime::run_project_with_args(Path::new(dir), program_args)
     };
     match result {
         Ok(outcome) => {
@@ -949,6 +954,10 @@ fn cmd_run(args: &[String]) -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(msg) => {
+            if let Some(help) = msg.strip_prefix("ArgParseHelp: ") {
+                println!("{help}");
+                return ExitCode::SUCCESS;
+            }
             eprintln!(
                 "{}",
                 style::status(

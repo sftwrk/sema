@@ -1227,11 +1227,7 @@ fn assigned_names(body: &[Stmt]) -> BTreeSet<String> {
             AssignTarget::Name(n) => {
                 names.insert(n.clone());
             }
-            AssignTarget::Tuple(patterns) => {
-                for p in patterns {
-                    pattern_names(p, &mut names);
-                }
-            }
+            AssignTarget::Pattern(pattern) => pattern_names(pattern, &mut names),
             AssignTarget::Expr(_) => {}
         },
         StmtKind::For { pattern, .. } => pattern_names(pattern, &mut names),

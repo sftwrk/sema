@@ -866,15 +866,24 @@ impl Interp {
                 self.check_project_path_scope(ctx, span, "fs.read", &full)?;
                 Ok(Value::Bool(full.exists()))
             }
-            // Security predicates kept from the original surface.
+            // Lexical, component-aware confinement checks; `runs_evil` is not
+            // below `runs`, and parent traversal is always rejected.
             "is_relative_to" => {
-                let p = s(&args, 0);
-                let base = s(&args, 1);
-                Ok(Value::Bool(p.starts_with(&base) && !p.contains("..")))
+                let path_text = s(&args, 0);
+                let base_text = s(&args, 1);
+                let path = Path::new(&path_text);
+                let base = Path::new(&base_text);
+                Ok(Value::Bool(
+                    path.starts_with(base)
+                        && !path
+                            .components()
+                            .any(|component| matches!(component, Component::ParentDir)),
+                ))
             }
             "contains_parent_ref" => {
-                let p = s(&args, 0);
-                Ok(Value::Bool(p.split(['/', '\\']).any(|seg| seg == "..")))
+                Ok(Value::Bool(Path::new(&s(&args, 0)).components().any(
+                    |component| matches!(component, Component::ParentDir),
+                )))
             }
             _ => self.err_at(
                 ctx,

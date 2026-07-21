@@ -84,6 +84,11 @@ pub fn run_project(root: &Path) -> Result<RunOutcome, String> {
     run_loaded_project(Interp::load(root)?)
 }
 
+/// Load and run a project with arguments declared by its native `args` suite.
+pub fn run_project_with_args(root: &Path, args: &[String]) -> Result<RunOutcome, String> {
+    run_loaded_project(Interp::load_with_program_args(root, args)?)
+}
+
 /// A loaded project kept alive for repeated calls — the embedding API used by
 /// the in-process language bridges (INTEROP.md §4/§5). Loading runs module-level
 /// statements once (so a top-level index/model is built a single time), then
@@ -318,6 +323,17 @@ pub fn run_project_vm(root: &Path, use_vm: bool) -> Result<RunOutcome, String> {
     run_loaded_project(interp)
 }
 
+/// Run a project with both explicit VM selection and native program arguments.
+pub fn run_project_vm_with_args(
+    root: &Path,
+    use_vm: bool,
+    args: &[String],
+) -> Result<RunOutcome, String> {
+    let mut interp = Interp::load_with_program_args(root, args)?;
+    interp.use_vm = use_vm;
+    run_loaded_project(interp)
+}
+
 pub(crate) fn run_loaded_project(mut interp: Interp) -> Result<RunOutcome, String> {
     let project_source_root = fs::canonicalize(interp.root.join("src"))
         .map_err(|error| format!("cannot resolve project source root: {error}"))?;
@@ -367,6 +383,10 @@ pub(crate) fn run_loaded_project(mut interp: Interp) -> Result<RunOutcome, Strin
     ) {
         Ok(v) => v,
         Err(Flow::Error(e)) => {
+            if e.kind() == "ArgParseHelp" {
+                interp.journal.finish("help")?;
+                return Err(format!("ArgParseHelp: {}", e.message()));
+            }
             // An uncaught error emits the reflected repair packet (§5.48) — the
             // same trace a program gets from the `trace` keyword — to stderr, so
             // both a human and an LLM have interfaces + docs + frames to self-fix.
@@ -686,7 +706,7 @@ fn canonical_within(path: &Path, boundary: &Path, kind: &str) -> Result<PathBuf,
     Ok(canonical)
 }
 
-fn canonical_project_root(root: &Path) -> Result<PathBuf, String> {
+pub(crate) fn canonical_project_root(root: &Path) -> Result<PathBuf, String> {
     let metadata = safe_metadata(root)?;
     if is_link(&metadata) {
         return Err(format!(
@@ -1174,6 +1194,10 @@ impl Interp {
         Self::load_with_run_context(root, RunContext::default())
     }
 
+    fn load_with_program_args(root: &Path, args: &[String]) -> Result<Interp, String> {
+        Self::load_with_options(root, RunContext::default(), None, None, args)
+    }
+
     /// Load a project while DAP owns the process protocol. Decorators and
     /// module-level statements execute during loading, before the live debugger
     /// state exists, so this installs an early output/restriction guard.
@@ -1181,17 +1205,17 @@ impl Interp {
         root: &Path,
         bootstrap: crate::dap::DebugBootstrap,
     ) -> Result<Interp, String> {
-        Self::load_with_options(root, RunContext::default(), Some(bootstrap), None)
+        Self::load_with_options(root, RunContext::default(), Some(bootstrap), None, &[])
     }
 
     /// Load a project and invoke `hook` with the published run directory
     /// before any module top-level statement runs.
     pub(crate) fn load_with_publish_hook(root: &Path, hook: PublishHook) -> Result<Interp, String> {
-        Self::load_with_options(root, RunContext::default(), None, Some(hook))
+        Self::load_with_options(root, RunContext::default(), None, Some(hook), &[])
     }
 
     fn load_with_run_context(root: &Path, run_context: RunContext) -> Result<Interp, String> {
-        Self::load_with_options(root, run_context, None, None)
+        Self::load_with_options(root, run_context, None, None, &[])
     }
 
     fn load_with_options(
@@ -1199,7 +1223,10 @@ impl Interp {
         run_context: RunContext,
         debug_bootstrap: Option<crate::dap::DebugBootstrap>,
         publish_hook: Option<PublishHook>,
+        program_args: &[String],
     ) -> Result<Interp, String> {
+        let canonical_root = canonical_project_root(root)?;
+        let root = canonical_root.as_path();
         let pkg = root
             .file_name()
             .and_then(|s| s.to_str())
@@ -1226,6 +1253,7 @@ impl Interp {
             module_aliases,
             source_capture,
             publish_hook,
+            program_args,
         )?;
         interp.source_paths = source_paths;
         Ok(interp)
@@ -1247,6 +1275,7 @@ impl Interp {
             BTreeMap::new(),
             SourceCapture::Disabled,
             None,
+            &[],
         )
     }
 
@@ -1260,6 +1289,7 @@ impl Interp {
         module_aliases: BTreeMap<String, String>,
         source_capture: SourceCapture,
         publish_hook: Option<PublishHook>,
+        program_args: &[String],
     ) -> Result<Interp, String> {
         let pkg = pkg.to_string();
         // Load project config + smart defaults (§5.38); missing file ⇒ defaults.
@@ -1321,6 +1351,7 @@ impl Interp {
         let mut interp = Interp {
             root: root.to_path_buf(),
             pkg,
+            program_args: program_args.to_vec(),
             sources: BTreeMap::new(),
             source_paths: BTreeMap::new(),
             module_envs: BTreeMap::new(),
@@ -1428,6 +1459,47 @@ impl Interp {
             // Pass 1: register declarations and bind own-module names.
             for (name, module) in &modules {
                 interp.register_module(name, module)?;
+            }
+            let arg_suites = interp
+                .suites
+                .values()
+                .filter(|suite| suite.decl.kw == "args")
+                .collect::<Vec<_>>();
+            let mut specs = BTreeMap::new();
+            for suite in &arg_suites {
+                for (option, spec) in crate::calls::program_arg_specs(&suite.decl.body)? {
+                    if specs.insert(option.clone(), spec).is_some() {
+                        return Err(format!(
+                            "ArgParseError: duplicate option declaration {option}"
+                        ));
+                    }
+                }
+            }
+            let argument_help = crate::calls::program_args_help(&specs);
+            if interp
+                .program_args
+                .iter()
+                .any(|argument| argument == "--help")
+            {
+                load_stage = "program_argument_help";
+                return Err(format!("ArgParseHelp: {argument_help}"));
+            }
+            load_stage = "program_argument_validation";
+            if arg_suites.is_empty() {
+                if let Some(argument) = interp.program_args.first() {
+                    return Err(format!(
+                        "ArgParseError: unknown program argument {argument}\n{argument_help}"
+                    ));
+                }
+            } else {
+                for suite in arg_suites {
+                    crate::calls::validate_program_args(
+                        &interp.program_args,
+                        &suite.decl.body,
+                        Some(&specs),
+                    )
+                    .map_err(|error| format!("ArgParseError: {error}\n{argument_help}"))?;
+                }
             }
             load_stage = "service_implementation_validation";
             for (_, module) in &modules {
@@ -1590,6 +1662,9 @@ impl Interp {
             Ok(())
         })();
         if let Err(error) = load_result {
+            if error.starts_with("ArgParseHelp:") {
+                return Err(error);
+            }
             if let Err(evidence_error) = interp.journal.publish_load_failure(load_stage, &error) {
                 return Err(format!(
                     "{error}; failed to publish load-failure evidence: {evidence_error}"

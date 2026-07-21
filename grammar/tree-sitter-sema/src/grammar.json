@@ -1282,6 +1282,14 @@
         {
           "type": "SYMBOL",
           "name": "target_list"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "tuple_pattern"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "constructor_assignment_pattern"
         }
       ]
     },
@@ -1293,7 +1301,7 @@
         "members": [
           {
             "type": "SYMBOL",
-            "name": "_target"
+            "name": "case_pattern"
           },
           {
             "type": "REPEAT1",
@@ -1306,10 +1314,31 @@
                 },
                 {
                   "type": "SYMBOL",
-                  "name": "_target"
+                  "name": "case_pattern"
                 }
               ]
             }
+          }
+        ]
+      }
+    },
+    "constructor_assignment_pattern": {
+      "type": "PREC",
+      "value": 1,
+      "content": {
+        "type": "SEQ",
+        "members": [
+          {
+            "type": "FIELD",
+            "name": "name",
+            "content": {
+              "type": "SYMBOL",
+              "name": "dotted_name"
+            }
+          },
+          {
+            "type": "SYMBOL",
+            "name": "case_pattern_arguments"
           }
         ]
       }
@@ -1609,7 +1638,7 @@
       "members": [
         {
           "type": "SYMBOL",
-          "name": "identifier"
+          "name": "case_pattern"
         },
         {
           "type": "REPEAT",
@@ -1622,7 +1651,7 @@
               },
               {
                 "type": "SYMBOL",
-                "name": "identifier"
+                "name": "case_pattern"
               }
             ]
           }
@@ -1770,34 +1799,138 @@
         },
         {
           "type": "SYMBOL",
+          "name": "true"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "false"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "none"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "tuple_pattern"
+        },
+        {
+          "type": "ALIAS",
+          "content": {
+            "type": "SYMBOL",
+            "name": "identifier"
+          },
+          "named": true,
+          "value": "bind_pattern"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "qualified_pattern"
+        },
+        {
+          "type": "SYMBOL",
           "name": "class_pattern"
         }
       ]
     },
-    "class_pattern": {
+    "tuple_pattern": {
       "type": "SEQ",
       "members": [
         {
-          "type": "FIELD",
-          "name": "name",
-          "content": {
-            "type": "SYMBOL",
-            "name": "dotted_name"
-          }
+          "type": "STRING",
+          "value": "("
+        },
+        {
+          "type": "SEQ",
+          "members": [
+            {
+              "type": "SYMBOL",
+              "name": "case_pattern"
+            },
+            {
+              "type": "REPEAT",
+              "content": {
+                "type": "SEQ",
+                "members": [
+                  {
+                    "type": "STRING",
+                    "value": ","
+                  },
+                  {
+                    "type": "SYMBOL",
+                    "name": "case_pattern"
+                  }
+                ]
+              }
+            }
+          ]
         },
         {
           "type": "CHOICE",
           "members": [
             {
-              "type": "SYMBOL",
-              "name": "case_pattern_arguments"
+              "type": "STRING",
+              "value": ","
             },
             {
               "type": "BLANK"
             }
           ]
+        },
+        {
+          "type": "STRING",
+          "value": ")"
         }
       ]
+    },
+    "class_pattern": {
+      "type": "PREC",
+      "value": 1,
+      "content": {
+        "type": "SEQ",
+        "members": [
+          {
+            "type": "FIELD",
+            "name": "name",
+            "content": {
+              "type": "SYMBOL",
+              "name": "dotted_name"
+            }
+          },
+          {
+            "type": "SYMBOL",
+            "name": "case_pattern_arguments"
+          }
+        ]
+      }
+    },
+    "qualified_pattern": {
+      "type": "PREC",
+      "value": 1,
+      "content": {
+        "type": "SEQ",
+        "members": [
+          {
+            "type": "SYMBOL",
+            "name": "identifier"
+          },
+          {
+            "type": "REPEAT1",
+            "content": {
+              "type": "SEQ",
+              "members": [
+                {
+                  "type": "STRING",
+                  "value": "."
+                },
+                {
+                  "type": "SYMBOL",
+                  "name": "identifier"
+                }
+              ]
+            }
+          }
+        ]
+      }
     },
     "case_pattern_arguments": {
       "type": "SEQ",
@@ -9707,6 +9840,10 @@
         },
         {
           "type": "SYMBOL",
+          "name": "none"
+        },
+        {
+          "type": "SYMBOL",
           "name": "attribute"
         },
         {
@@ -9766,6 +9903,10 @@
     "false": {
       "type": "STRING",
       "value": "false"
+    },
+    "none": {
+      "type": "STRING",
+      "value": "None"
     },
     "attribute": {
       "type": "PREC",
@@ -11039,6 +11180,19 @@
     [
       "_target",
       "validate_assignment"
+    ],
+    [
+      "primary_expression",
+      "dotted_name"
+    ],
+    [
+      "_case_pattern_atom",
+      "primary_expression"
+    ],
+    [
+      "_case_pattern_atom",
+      "lambda_parameter",
+      "primary_expression"
     ]
   ],
   "precedences": [],

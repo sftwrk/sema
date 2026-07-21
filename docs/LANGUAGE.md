@@ -418,7 +418,7 @@ Filesystem instances are matched only after the runtime resolves the actual
 project-relative path through the path jail and symlink boundary. A literal
 segment is exact, `*` matches one complete path segment, and `**` matches zero or
 more complete segments; neither wildcard is a substring match. `path.exists`,
-`io` file operations, and the file-backed `csv`/`json`/`yaml` readers use the
+`io` file operations, and the file-backed `csv`/`json`/`yaml`/`toml` readers use the
 same gate as `fs.*`. `fs.copy` requires source `fs.read` plus destination
 `fs.write`; `fs.move`/`rename` check both mutated names as `fs.write`.
 
@@ -466,6 +466,18 @@ canonical vocabulary above, and the fixed-op library namespaces (`json`, `csv`,
 `http`, `sql`, `monitors`) likewise reject unknown ops. Intentionally *dynamic*
 namespaces (`log` by level, `tools`/`mcp`/`skills`/`stream` by name) stay open by
 design. Typos are caught, not swallowed.
+
+**Bounded data and file utilities.** The embedded `std.json`, `std.toml`,
+`std.crypto`, and `std.files` modules expose the same native runtime operations
+without a foreign-language bridge. `std.json` provides `read`, `decode`, and
+`encode`; `std.toml` provides `read` and `decode`; `std.crypto` provides
+`sha256_text`, `sha256_bytes`, `sha256_json`, and `file_sha256`; and `std.files`
+provides pure lexical joining/basename plus project-confined text reads/writes,
+existence checks, and directory creation. JSON/TOML parsing, serialization, hashing, and file
+reads have hard size/depth/value bounds. File operations resolve through the
+project path jail, reject symlink escapes, and remain governed by `fs.read` or
+`fs.write`. `path.is_relative_to(path, base)` is lexical and component-aware:
+`runs_evil` is not below `runs`, and any parent traversal is rejected.
 
 Statement position is likewise guarded: the permissive parser accepts an unknown
 `word …:` as an inert directive (the tier-0 declarative-config escape), so a typo
@@ -1937,6 +1949,11 @@ assignment (`a, b = pair`, `Money(currency=c, minor_units=m) = price`) is bindin
 irrefutable pattern; a refutable pattern at assignment position is a compile error directing
 to `match`.
 
+Comprehension patterns use filtering semantics: a non-match skips that element, and captures
+live in a fresh per-element scope so a failed or later match cannot observe an earlier
+element's bindings. Statement `for` patterns are binding patterns and must be irrefutable;
+use a comprehension or `match` when iteration should filter by shape.
+
 `sql"..."` returns a typed `SqlQuery`, not `str`. Interpolation holes are bound parameters by
 default. Identifier and fragment interpolation are separate capabilities:
 `sql.ident(trusted_name)` and `sql.fragment(validated_fragment)`. A raw string cannot be
@@ -2135,6 +2152,14 @@ def main() -> None !{fs.read, fs.write, model.invoke}:
 
 **Static semantics.** `args` declares the command-line interface as typed data; the compiler
 generates parsing, help text, defaults, and shell-completion metadata from the declaration.
+Arguments are materialized only after the complete command line passes
+preflight validation, before module top-level code executes. Scalar
+`str`/`int`/`float`/`bool` options are coerced to their declared types;
+`list[T]` and `set[T]` options collect repeated flags in order before element
+coercion; `Option[T]` may be absent. Unknown flags, duplicate scalar flags,
+missing values, invalid typed values, and absent required options raise
+`ArgParseError` with the generated accepted-option synopsis. `--help` prints
+that same generated synopsis without loading the project.
 `config` declares a typed configuration tree with ordered sources. Defaults are lowest
 precedence; file sources (`yaml`, `json`, `toml`) override defaults; environment and CLI
 overrides have higher precedence only at declared paths. Every config leaf has type, semantic

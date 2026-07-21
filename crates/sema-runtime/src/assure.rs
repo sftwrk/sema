@@ -131,6 +131,8 @@ impl AssureBudget {
 
 /// Run the verification engine over a project at the requested grade.
 pub fn run_assure(root: &Path, grade: &str) -> Result<AssureReport, String> {
+    let canonical_root = crate::loader::canonical_project_root(root)?;
+    let root = canonical_root.as_path();
     let diags = check_project(root)?;
     let errors: Vec<_> = diags
         .iter()

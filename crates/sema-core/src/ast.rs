@@ -422,8 +422,8 @@ pub enum AssignTarget {
     Name(String),
     /// Attribute or index path: parsed as expression, validated later.
     Expr(Expr),
-    /// Tuple destructure `a, b = ...`.
-    Tuple(Vec<Pattern>),
+    /// Irrefutable destructuring assignment pattern.
+    Pattern(Pattern),
 }
 
 #[derive(Debug, Clone)]
