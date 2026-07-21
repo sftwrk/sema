@@ -1,18 +1,68 @@
-"""Executable OpenMM vertical with a synchronized non-authoritative Rerun projection."""
+"""Sema-owned biological workflow with evidence-gated foreign kernels and non-authoritative projections."""
+from std.crypto import file_sha256
 
 from biological_computer.openmm import openmm_adapter, openmm_backend
 from biological_computer.coarse import coarse_backend
 from biological_computer.ensemble import ensemble_backend
+from biological_computer.reference import molecular_reference
 from biological_computer.rare_event import rare_event_backend
 from biological_computer.mace import mace_backend
+from biological_computer.mace_off import mace_off_backend
+from biological_computer.insulin import insulin_backend
+from biological_computer.insulin_structure import insulin_structure_backend
+from biological_computer.insulin_pmf import insulin_pmf_backend
+from biological_computer.qmmm import qmmm_backend
+from biological_computer.qmmm_multicode import run_profile as run_qmmm_multicode
+from biological_computer.mesoscopic import mesoscopic_backend
+from biological_computer.readdy_calibration import readdy_calibration_backend
+from biological_computer.physicell import physicell_backend
+from biological_computer.dynamics import ControlIntent, admit_association_model, run_multiscale_dynamics
+from biological_computer.live import serve_live
+from biological_computer.volume import run_volume_profile
+from biological_computer.portable import portable_backend
 from biological_computer.rerun import rerun_projection
-from biological_computer.viewer import viewer_backend
+from biological_computer.viewer import prepare_viewer
+from biological_computer.phase10 import Phase10QualificationResult, qualify_phase10
 
 assure silver
 
 
+args BiologicalComputerCli:
+    live: bool = flag("--live")
+    prepare_viewer_only: bool = flag("--prepare-viewer")
+    qualify_phase10_only: bool = flag("--qualify-phase10")
+    port: int = option("--port", default=8790)
 
-def main() -> None !{ffi.call}:
+
+
+def phase10_summary(result: Phase10QualificationResult) -> str !{}:
+    return (
+        "phase=10 state=profile_validated profile=" + result.profile_id
+        + " scales=" + str(result.scale_count)
+        + " minimum_fps=" + str(result.minimum_average_fps)
+        + " input_hz=" + str(result.interaction_hz)
+        + " canonical_update_hz=" + str(result.canonical_update_hz)
+        + " pick_p95_ms=" + str(result.pick_p95_ms)
+        + " gpu_allocated_bytes=" + str(result.gpu_allocated_bytes)
+        + " scene_sha256=" + result.scene_sha256
+        + " bundle_sha256=" + result.bundle_sha256
+        + " external_reference_sha256=" + result.external_reference_sha256
+        + " visual_regression_replay=" + str(result.visual_regression_replay_pass)
+        + " scientific_validated=" + str(result.scientific_validated)
+    )
+
+
+def main() -> None !{ffi.call, fs.read, fs.write, net.listen}:
+    if BiologicalComputerCli.qualify_phase10_only:
+        print(phase10_summary(qualify_phase10()))
+        return
+    if BiologicalComputerCli.prepare_viewer_only:
+        viewer_scene = prepare_viewer()
+        print("viewer_scene=" + viewer_scene.path + " sha256=" + viewer_scene.file_sha256)
+        return
+    if BiologicalComputerCli.live:
+        serve_live(BiologicalComputerCli.port)
+        return
     probe = openmm_adapter.backend_probe()
     if probe.available:
         result = openmm_backend.run_openmm_cpu()
@@ -33,10 +83,20 @@ def main() -> None !{ffi.call}:
         ensure ensemble_result.benchmark_config_sha256 == result.config_sha256
         ensure ensemble_result.coarse_config_sha256 == coarse_result.config_sha256
         ensure ensemble_result.source_model_sha256 == result.system_sha256
+        reference_result = molecular_reference.run_reference(
+            "reference.toml",
+            "runs/reference/ala2-mdshare.json",
+        )
+        ensure reference_result.target_config_sha256 == result.config_sha256
+        ensure reference_result.reproduced
+        ensure reference_result.ensemble_converged
+        ensure reference_result.condition_matched == false
+        ensure reference_result.evidence_class == "published_related_reference"
         rare_event_result = rare_event_backend.run_metadynamics(
             "rare_event.toml",
             "runs/rare-event/symmetric-double-well.json",
         )
+        ensure rare_event_result.converged
         mace_result = mace_backend.run_profile(
             "mace.toml",
             "runs/mace/direct.json",
@@ -46,6 +106,234 @@ def main() -> None !{ffi.call}:
         ensure mace_result.technical_pass
         ensure mace_result.uncertainty_available == false
         ensure mace_result.molecular_validated == false
+        mace_off_result = mace_off_backend.run_profile(
+            "mace_off.toml",
+            "runs/mace-off/direct.json",
+            "runs/mace-off/mace_off23_spice_holdout.json",
+        )
+        ensure mace_off_result.direct_parity_pass
+        ensure mace_off_result.accuracy_pass
+        ensure mace_off_result.uncertainty_pass
+        ensure mace_off_result.ood_pass
+        ensure mace_off_result.ablation_pass
+        ensure mace_off_result.molecular_validated
+        insulin_result = insulin_backend.run_profile(
+            "insulin.toml",
+            "runs/insulin/direct.json",
+            "runs/insulin/human_itc.json",
+        )
+        ensure insulin_result.direct_parity_pass
+        ensure insulin_result.condition_pass
+        ensure insulin_result.thermodynamic_pass
+        ensure insulin_result.validated
+        insulin_structure_result = insulin_structure_backend.run_profile(
+            "insulin_structure.toml",
+            "runs/insulin/structure-direct.json",
+            "runs/insulin/structure-sema.json",
+        )
+        ensure insulin_structure_result.direct_parity_pass
+        ensure insulin_structure_result.structural_pass
+        ensure insulin_structure_result.technical_pass
+        ensure insulin_structure_result.association_validated == false
+        insulin_pmf_result = insulin_pmf_backend.run_profile(
+            "insulin_pmf.toml",
+            "runs/insulin-pmf/direct.json",
+            "runs/insulin-pmf/sema.json",
+        )
+        ensure insulin_pmf_result.direct_parity_pass
+        ensure insulin_pmf_result.technical_pass
+        ensure insulin_pmf_result.standard_state_delta_g_available == false
+        ensure len(insulin_pmf_result.standard_state_delta_g_kj_mol) == 0
+        ensure insulin_pmf_result.scientific_validated == false
+        ensure insulin_pmf_result.failure_type == "InsulinPmfNonConverged"
+        qmmm_result = qmmm_backend.run_profile(
+            "qmmm.toml",
+            "runs/qmmm/direct.json",
+            "runs/qmmm/fixed_partition.json",
+        )
+        ensure qmmm_result.direct_parity_pass
+        ensure qmmm_result.technical_pass
+        ensure qmmm_result.multicode_validated == false
+        qmmm_multicode_result = run_qmmm_multicode(
+            "qmmm_multicode.toml",
+            "runs/qmmm/phase7-direct.json",
+            "runs/qmmm/phase7-sema.json",
+        )
+        ensure qmmm_multicode_result.direct_parity_pass
+        ensure qmmm_multicode_result.primary_converged
+        ensure qmmm_multicode_result.primary_technical_pass
+        ensure qmmm_multicode_result.insulin_partition_validated
+        ensure qmmm_multicode_result.secondary_status == "unavailable"
+        ensure qmmm_multicode_result.secondary_executed == false
+        ensure qmmm_multicode_result.multicode_energy_parity_pass == false
+        ensure qmmm_multicode_result.multicode_force_parity_pass == false
+        ensure qmmm_multicode_result.multicode_charge_parity_pass == false
+        ensure qmmm_multicode_result.multicode_reaction_coordinate_parity_pass == false
+        ensure qmmm_multicode_result.multicode_technical_pass == false
+        ensure qmmm_multicode_result.multicode_residuals_available == false
+        ensure qmmm_multicode_result.maximum_energy_residual_hartree == -1.0
+        ensure qmmm_multicode_result.maximum_force_residual_hartree_per_angstrom == -1.0
+        ensure qmmm_multicode_result.maximum_atomic_charge_residual_e == -1.0
+        ensure qmmm_multicode_result.phase7_validated == false
+        ensure qmmm_multicode_result.scientific_validated == false
+        mesoscopic_result = mesoscopic_backend.run_profile(
+            "mesoscopic.toml",
+            "runs/mesoscopic/phase8-direct.json",
+            "runs/mesoscopic/phase8-sema.json",
+        )
+        ensure mesoscopic_result.direct_parity_pass
+        ensure mesoscopic_result.transfer_pass
+        ensure mesoscopic_result.readdy_executed
+        ensure mesoscopic_result.readdy_status == "failed"
+        ensure mesoscopic_result.readdy_spatial_evidence
+        ensure mesoscopic_result.readdy_target_rate_evidence == false
+        ensure mesoscopic_result.readdy_concentration_evidence == false
+        ensure mesoscopic_result.readdy_uncertainty_evidence == false
+        ensure mesoscopic_result.readdy_validated == false
+        ensure mesoscopic_result.physicell_status == "unavailable"
+        ensure mesoscopic_result.physicell_executed == false
+        ensure mesoscopic_result.physicell_validated == false
+        ensure mesoscopic_result.phase8_technical_pass == false
+        ensure mesoscopic_result.scientific_validated == false
+        readdy_calibration_result = readdy_calibration_backend.run_profile(
+            "readdy_calibration.toml",
+            "runs/readdy-calibration/direct.json",
+            "runs/readdy-calibration/sema.json",
+        )
+        readdy_direct_file_sha256 = file_sha256("runs/readdy-calibration/direct.json")
+        readdy_sema_file_sha256 = file_sha256("runs/readdy-calibration/sema.json")
+        ensure readdy_direct_file_sha256 == readdy_sema_file_sha256
+        ensure readdy_calibration_result.config_sha256 == file_sha256("readdy_calibration.toml")
+        ensure readdy_calibration_result.profile_id == "insulin_dimer_readdy_2_0_14_preregistered_v1"
+        ensure readdy_calibration_result.calibration_lock["heldout_inspected_before_lock"] == false
+        ensure readdy_calibration_result.heldout_design["disjoint_from_training"] == true
+        ensure readdy_calibration_result.heldout_design["parameters_locked_before_execution"] == true
+        ensure readdy_calibration_result.gates["rate_pass"]
+        ensure readdy_calibration_result.gates["kd_pass"]
+        ensure readdy_calibration_result.gates["uncertainty_ci_pass"]
+        ensure readdy_calibration_result.gates["concentration_pass"]
+        ensure readdy_calibration_result.gates["event_count_pass"]
+        ensure readdy_calibration_result.gates["spatial_pass"] == false
+        ensure readdy_calibration_result.gates["convergence_pass"] == false
+        ensure readdy_calibration_result.statistics["maximum_spatial_axis_ks"] > 0.15
+        ensure readdy_calibration_result.statistics["total_effective_samples"] < 100.0
+        ensure readdy_calibration_result.qualification_pass == false
+        ensure readdy_calibration_result.failure_type == "ReaddyQualificationFailed"
+        ensure len(readdy_calibration_result.blockers) == 2
+        ensure readdy_calibration_result.blockers[0] == "spatial_pass"
+        ensure readdy_calibration_result.blockers[1] == "convergence_pass"
+        ensure readdy_calibration_result.phase8_scientific_validation == false
+        ensure readdy_calibration_result.scientific_validated == false
+        physicell_result = physicell_backend.run_profile(
+            "physicell.toml",
+            "sema",
+            "runs/physicell/direct.json",
+            "runs/physicell/sema.json",
+        )
+        ensure physicell_result.release_version == "1.14.2"
+        ensure physicell_result.config_sha256 == file_sha256("physicell.toml")
+        ensure physicell_result.phase8_result_sha256 == mesoscopic_result.result_sha256
+        ensure physicell_result.phase8_artifact_sha256 == file_sha256("runs/mesoscopic/phase8-sema.json")
+        ensure physicell_result.profile_id == "physicell_1_14_2_arm64_phase8_field_coupling_v1"
+        ensure physicell_result.release_asset_bytes == 2371922
+        ensure physicell_result.binary_bytes == 7656072
+        ensure physicell_result.host_architecture == "arm64"
+        ensure len(physicell_result.arm64_dependencies) == 1
+        ensure physicell_result.arm64_dependencies[0] == "/usr/lib/libSystem.B.dylib"
+        ensure physicell_result.fetch_manifest_schema == "sema.physicell-fetch/v1"
+        ensure physicell_result.fetch_manifest_sha256 == file_sha256(physicell_result.fetch_manifest_path)
+        ensure physicell_result.fetch_remote_verified
+        ensure physicell_result.fetch_manifest_pass
+        ensure physicell_result.executable_pass
+        ensure physicell_result.platform_pass
+        ensure physicell_result.config_xml_field_coupling_pass
+        ensure physicell_result.field_output_pass
+        ensure physicell_result.concentration_transfer_pass
+        ensure physicell_result.spatial_transfer_pass
+        ensure physicell_result.mass_transfer_pass
+        ensure physicell_result.uncertainty_bound_transfer_pass
+        ensure physicell_result.cell_secretion_uptake_coupling_pass
+        ensure physicell_result.failure_contract_pass
+        ensure physicell_result.missing_failure_typed
+        ensure physicell_result.corrupt_failure_typed
+        ensure physicell_result.wrong_arch_failure_typed
+        ensure physicell_result.timeout_failure_typed
+        ensure physicell_result.oversized_output_failure_typed
+        ensure physicell_result.manifest_missing_failure_typed
+        ensure physicell_result.manifest_unverified_failure_typed
+        ensure physicell_result.manifest_tampered_failure_typed
+        ensure physicell_result.corrupt_asset_failure_typed
+        ensure physicell_result.corrupt_binary_failure_typed
+        ensure physicell_result.technical_qualified
+        ensure physicell_result.direct_parity_pass
+        ensure physicell_result.direct_residual == 0.0
+        ensure physicell_result.direct_artifact_sha256 == file_sha256("runs/physicell/direct.json")
+        ensure physicell_result.result_sha256 == physicell_result.direct_result_sha256
+        ensure physicell_result.target_rate_evidence == false
+        ensure physicell_result.insulin_reaction_supported == false
+        ensure physicell_result.scientific_uncertainty_evidence == false
+        ensure physicell_result.scientific_validated == false
+        dynamics_adaptation = admit_association_model(
+            mesoscopic_result.profile_id,
+            mesoscopic_result.association_rate_per_micromolar_s,
+            mesoscopic_result.dissociation_rate_per_s,
+            mesoscopic_result.source_kd_sem_micromolar / mesoscopic_result.source_kd_micromolar,
+            mesoscopic_result.kd_relative_residual,
+            mesoscopic_result.result_sha256,
+            mesoscopic_result.simulated_time_s,
+        )
+        ensure dynamics_adaptation.activated
+        dynamics_result = run_multiscale_dynamics(
+            mesoscopic_result.profile_id,
+            mesoscopic_result.observed_monomer_micromolar,
+            mesoscopic_result.observed_dimer_micromolar,
+            mesoscopic_result.association_rate_per_micromolar_s,
+            mesoscopic_result.dissociation_rate_per_s,
+            ControlIntent(
+                id="maintain-bounded-tissue-response-v1",
+                natural_language="Maintain a bounded tissue response while minimizing cellular intervention",
+                target_tissue_response=0.08,
+                maximum_cellular_gain=1.0,
+                effort_penalty=0.0001,
+                horizon_s=mesoscopic_result.simulated_time_s,
+                evidence_ids=[mesoscopic_result.result_sha256, mesoscopic_result.direct_oracle_result_sha256],
+            ),
+            dynamics_adaptation,
+        )
+        ensure dynamics_result.technical_pass
+        ensure dynamics_result.scientific_validated == false
+        volume_result = run_volume_profile(
+            "volume.toml",
+            "runs/volumes/cellular-tissue.json",
+        )
+        ensure volume_result.source_result_sha256 == mesoscopic_result.result_sha256
+        ensure volume_result.deterministic_pass
+        ensure volume_result.source_binding_pass
+        ensure volume_result.phase10_technical_pass
+        ensure volume_result.scientific_validated == false
+        portable_result = portable_backend.run_profile(
+            "portable.toml",
+            "runs/portable/direct-phase9.json",
+            "runs/portable/sema-phase9.json",
+        )
+        ensure portable_result.source_result_sha256 == mesoscopic_result.result_sha256
+        ensure portable_result.source_artifact_sha256 == file_sha256("runs/mesoscopic/phase8-sema.json")
+        ensure portable_result.direct_oracle_artifact_sha256 == file_sha256("runs/portable/direct-phase9.json")
+        ensure portable_result.direct_parity_pass
+        ensure portable_result.bulk_abi_pass
+        ensure portable_result.scientific_parity_pass
+        ensure portable_result.single_node_portability_pass
+        ensure portable_result.worker_loss_failure_validated
+        ensure portable_result.distributed_validated
+        ensure portable_result.checkpoint_pass
+        ensure portable_result.device_loss_failure_validated
+        ensure portable_result.device_loss_recovery_pass
+        ensure portable_result.portable_core_validated
+        ensure portable_result.phase9_validated
+        ensure portable_result.cross_node_distributed_validated == false
+        ensure portable_result.physical_device_loss_validated == false
+        ensure portable_result.sema_bridge_zero_copy_validated == false
+        ensure portable_result.scientific_validated == false
         recording = rerun_projection.record_run(
             result.frames_path,
             coarse_result.result_path,
@@ -69,9 +357,14 @@ def main() -> None !{ffi.call}:
         ensure recording.mace_molecular_validated == mace_result.molecular_validated
         ensure recording.model_sha256 == result.system_sha256
         ensure recording.parameter_sha256 == result.config_sha256
-        viewer_scene = viewer_backend.prepare()
+        viewer_scene = prepare_viewer()
         ensure viewer_scene.source_result_sha256 == result.result_sha256
         ensure viewer_scene.source_frames_sha256 == result.frames_sha256
+        phase10_result = qualify_phase10()
+        ensure phase10_result.scene_sha256 == viewer_scene.file_sha256
+        ensure phase10_result.scientific_result_sha256 == result.result_sha256
+        ensure phase10_result.profile_validated
+        ensure phase10_result.scientific_validated == false
         print("backend=" + probe.engine + " version=" + probe.version)
         print("benchmark=" + result.benchmark_id + " platform=" + result.platform)
         print("frames=" + str(result.frames) + " result_sha256=" + result.result_sha256)
@@ -85,11 +378,23 @@ def main() -> None !{ffi.call}:
             + " converged=" + str(coarse_result.sampling_converged)
         )
         print(
-            "ensemble_replicas=" + str(ensemble_result.replicas)
+            "exploratory_ensemble_replicas=" + str(ensemble_result.replicas)
             + " transitions=" + str(ensemble_result.transitions)
             + " effective_samples=" + str(ensemble_result.effective_samples)
             + " rhat=" + str(ensemble_result.rhat_max)
             + " converged=" + str(ensemble_result.converged)
+        )
+        print(
+            "reference=" + reference_result.reference_id
+            + " replicas=" + str(reference_result.replicas)
+            + " slow_ps=" + str(reference_result.slow_timescale_ps)
+            + " fast_ps=" + str(reference_result.fast_timescale_ps)
+            + " effective_samples=" + str(reference_result.effective_samples)
+            + " reproduced=" + str(reference_result.reproduced)
+            + " ensemble_transitions=" + str(reference_result.ensemble_transitions)
+            + " ensemble_rhat=" + str(reference_result.ensemble_rhat)
+            + " ensemble_converged=" + str(reference_result.ensemble_converged)
+            + " condition_matched=" + str(reference_result.condition_matched)
         )
         print(
             "rare_event=" + rare_event_result.benchmark_id
@@ -107,5 +412,118 @@ def main() -> None !{ffi.call}:
             + " technical_pass=" + str(mace_result.technical_pass)
             + " molecular_validated=" + str(mace_result.molecular_validated)
         )
+        print(
+            "mace_off_profile=" + mace_off_result.profile_id
+            + " energy_rmse_mev_atom="
+            + str(mace_off_result.heldout_energy_rmse_mev_per_atom)
+            + " force_rmse_mev_a="
+            + str(mace_off_result.heldout_force_rmse_mev_per_angstrom)
+            + " coverage=" + str(mace_off_result.conformal_coverage)
+            + " ood_blocked=" + str(mace_off_result.ood_blocked)
+            + " molecular_validated=" + str(mace_off_result.molecular_validated)
+        )
+        print(
+            "phase=5 state=implemented_unvalidated reference_ensemble_converged="
+            + str(reference_result.ensemble_converged)
+            + " exact_condition=" + str(reference_result.condition_matched)
+            + " reference_profile=" + reference_result.reference_id
+            + " learned_profile=" + mace_off_result.profile_id
+        )
+        print(
+            "phase=6 state=implemented_unvalidated reference_model=validated thermodynamic_profile="
+            + insulin_result.profile_id
+            + " atomistic_profile=" + insulin_structure_result.profile_id
+            + " atoms=" + str(insulin_structure_result.atoms)
+            + " binding_free_energy_kj_mol="
+            + str(insulin_result.modeled_binding_free_energy_kj_mol)
+            + " experiments=" + str(insulin_result.independent_experiments)
+            + " association_validated=" + str(insulin_structure_result.association_validated)
+        )
+        print(
+            "insulin_pmf_profile=" + insulin_pmf_result.profile_id
+            + " evidence_sha256=" + insulin_pmf_result.evidence_sha256
+            + " failure_type=" + insulin_pmf_result.failure_type
+            + " technical_pass=" + str(insulin_pmf_result.technical_pass)
+            + " standard_state_delta_g_available=" + str(insulin_pmf_result.standard_state_delta_g_available)
+            + " scientific_validated=" + str(insulin_pmf_result.scientific_validated)
+        )
+        print(
+            "phase=7 state=implemented_unvalidated zundel_technical="
+            + str(qmmm_result.technical_pass)
+            + " insulin_partition_validated=" + str(qmmm_multicode_result.insulin_partition_validated)
+            + " primary_backend=" + qmmm_multicode_result.primary_backend
+            + " primary_technical=" + str(qmmm_multicode_result.primary_technical_pass)
+            + " secondary_backend=" + qmmm_multicode_result.secondary_backend
+            + " secondary_status=" + qmmm_multicode_result.secondary_status
+            + " multicode_technical=" + str(qmmm_multicode_result.multicode_technical_pass)
+            + " scientific_validated=" + str(qmmm_multicode_result.scientific_validated)
+        )
+        print(
+            "phase=8 state=implemented_unvalidated transfer_pass="
+            + str(mesoscopic_result.transfer_pass)
+            + " readdy_status=" + mesoscopic_result.readdy_status
+            + " readdy_spatial_evidence=" + str(mesoscopic_result.readdy_spatial_evidence)
+            + " readdy_validated=" + str(mesoscopic_result.readdy_validated)
+            + " active_mesoscopic_physicell_status=" + mesoscopic_result.physicell_status
+            + " scientific_validated=" + str(mesoscopic_result.scientific_validated)
+            + " result_sha256=" + mesoscopic_result.result_sha256
+            + " artifact_sha256=" + file_sha256("runs/mesoscopic/phase8-sema.json")
+        )
+        print(
+            "readdy_calibration_profile=" + readdy_calibration_result.profile_id
+            + " config_sha256=" + readdy_calibration_result.config_sha256
+            + " evidence_sha256=" + readdy_calibration_result.evidence_sha256
+            + " direct_sema_byte_sha256=" + readdy_direct_file_sha256
+            + " result_sha256=" + readdy_calibration_result.result_sha256
+            + " qualification_pass=" + str(readdy_calibration_result.qualification_pass)
+            + " blockers=spatial_pass,convergence_pass"
+            + " spatial_ks=" + str(readdy_calibration_result.statistics["maximum_spatial_axis_ks"])
+            + " ess=" + str(readdy_calibration_result.statistics["total_effective_samples"])
+        )
+        print(
+            "physicell_profile=" + physicell_result.profile_id
+            + " source=official_prebuilt"
+            + " release_asset_sha256=" + physicell_result.release_asset_sha256
+            + " binary_sha256=" + physicell_result.binary_sha256
+            + " fetch_manifest_sha256=" + physicell_result.fetch_manifest_sha256
+            + " fetch_evidence_sha256=" + physicell_result.fetch_evidence_sha256
+            + " fetch_remote_verified=" + str(physicell_result.fetch_remote_verified)
+            + " fetch_manifest_pass=" + str(physicell_result.fetch_manifest_pass)
+            + " canonical_result_sha256=" + physicell_result.result_sha256
+            + " direct_parity=" + str(physicell_result.direct_parity_pass)
+            + " technical_qualified=" + str(physicell_result.technical_qualified)
+            + " target_rate_evidence=" + str(physicell_result.target_rate_evidence)
+            + " insulin_reaction_supported=" + str(physicell_result.insulin_reaction_supported)
+            + " manifest_missing_typed=" + str(physicell_result.manifest_missing_failure_typed)
+            + " manifest_unverified_typed=" + str(physicell_result.manifest_unverified_failure_typed)
+            + " manifest_tampered_typed=" + str(physicell_result.manifest_tampered_failure_typed)
+            + " corrupt_asset_typed=" + str(physicell_result.corrupt_asset_failure_typed)
+            + " corrupt_binary_typed=" + str(physicell_result.corrupt_binary_failure_typed)
+            + " scientific_validated=" + str(physicell_result.scientific_validated)
+            + " blocker=custom_insulin_2M_to_D_reaction_and_uncertainty"
+        )
+        print(
+            "dynamics_contract=" + dynamics_result.contract_id
+            + " adaptation=" + dynamics_result.adaptation.selected_model_id
+            + " optimizer_scope=" + dynamics_result.optimizer_scope
+            + " cellular_gain=" + str(dynamics_result.cellular_gain)
+            + " tissue_response=" + str(dynamics_result.final_state[3])
+            + " mass_residual=" + str(dynamics_result.molecular_mass_relative_residual)
+            + " technical_pass=" + str(dynamics_result.technical_pass)
+            + " scientific_validated=" + str(dynamics_result.scientific_validated)
+        )
+        print(
+            "phase=9 state=technical_profile_validated profile=" + portable_result.profile_id
+            + " bulk_abi=" + str(portable_result.bulk_abi_pass)
+            + " single_node=" + str(portable_result.single_node_portability_pass)
+            + " distributed_process=" + str(portable_result.distributed_validated)
+            + " cross_node=" + str(portable_result.cross_node_distributed_validated)
+            + " device_loss_injected=" + str(portable_result.device_loss_failure_validated)
+            + " physical_device_loss=" + str(portable_result.physical_device_loss_validated)
+            + " scientific_validated=" + str(portable_result.scientific_validated)
+            + " result_sha256=" + portable_result.result_sha256
+            + " artifact_sha256=" + file_sha256("runs/portable/sema-phase9.json")
+        )
+        print(phase10_summary(phase10_result))
     else:
         print("phase=2 state=blocked reason=" + probe.detail)

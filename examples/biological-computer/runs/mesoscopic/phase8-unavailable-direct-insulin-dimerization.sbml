@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<sbml xmlns="http://www.sbml.org/sbml/level3/version2/core" level="3" version="2">
+ <model id="insulin_dimerization">
+  <listOfCompartments><compartment id="solution" constant="true" size="1"/></listOfCompartments>
+  <listOfSpecies>
+   <species id="M" compartment="solution" initialConcentration="20" hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false"/>
+   <species id="D" compartment="solution" initialConcentration="0" hasOnlySubstanceUnits="false" boundaryCondition="false" constant="false"/>
+  </listOfSpecies>
+  <listOfReactions><reaction id="dimerization" reversible="true">
+   <listOfReactants><speciesReference species="M" stoichiometry="2" constant="true"/></listOfReactants>
+   <listOfProducts><speciesReference species="D" stoichiometry="1" constant="true"/></listOfProducts>
+   <kineticLaw><math xmlns="http://www.w3.org/1998/Math/MathML"><apply><minus/><apply><times/><cn>1</cn><ci>M</ci><ci>M</ci></apply><apply><times/><cn>8.8100000000000005</cn><ci>D</ci></apply></apply></math></kineticLaw>
+  </reaction></listOfReactions>
+ </model>
+</sbml>

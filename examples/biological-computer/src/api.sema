@@ -1,0 +1,26 @@
+"""Canonical HTTP contract emitted with every biological-computer scene."""
+
+assure silver
+
+
+pub def biological_api_contract() -> dict[str, any] !{}:
+    return {
+        "schema": "sema.biological-api/v1",
+        "backend": "Sema",
+        "base_path": "/api/sema",
+        "state_ownership": "sema",
+        "scientific_validated": false,
+        "endpoints": [
+            {"method": "GET", "path": "/status", "response_schema": "sema.biological-live-status/v1", "mutates": false},
+            {"method": "GET", "path": "/capabilities", "response_schema": "sema.biological-programming-capabilities/v1", "mutates": false},
+            {"method": "POST", "path": "/step", "response_schema": "sema.multiscale-dynamics-step/v1", "mutates": true},
+            {"method": "POST", "path": "/intervene", "response_schema": "sema.biological-live-status/v1", "mutates": true},
+            {"method": "POST", "path": "/molecule", "response_schema": "sema.molecular-session/v1", "mutates": true},
+            {"method": "POST", "path": "/molecule/step", "response_schema": "sema.molecular-session/v1", "mutates": true},
+            {"method": "POST", "path": "/program", "response_schema": "sema.biological-program-result/v1", "mutates": true},
+            {"method": "POST", "path": "/agent/propose", "response_schema": "sema.biological-agent-proposal/v1", "mutates": false},
+        ],
+        "conflict_status": 409,
+        "validation_status": 422,
+        "max_request_bytes": 8192,
+    }

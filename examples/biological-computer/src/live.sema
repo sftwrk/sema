@@ -1,0 +1,307 @@
+"""Persistent Sema HTTP service for evidence-bound live viewer dynamics."""
+
+import http
+from std.crypto import file_sha256
+from std.json import decode as decode_json, encode as encode_json, read as read_json
+from biological_computer.agent import agent_capabilities, propose_agent_program
+from biological_computer.cortex import cortex_capabilities, propose_cortex
+from biological_computer.dynamics import apply_biological_intervention, dynamics_equations, initial_population_state, step_multiscale_dynamics
+from biological_computer.molecular import apply_molecular_program, load_molecular_session, molecular_public_state, molecular_session_integrity, step_molecular_session, structure_key_supported
+from biological_computer.physiology import initial_physiology_state, physiology_public_state, step_physiology_state
+from biological_computer.programming import apply_biological_program, compile_biological_command, initial_program_state, programming_capabilities
+
+assure silver
+
+
+struct LiveProfile:
+    model_id: str
+    association_rate: f64
+    dissociation_rate: f64
+    initial_state: list[f64]
+    evidence_ids: list[str]
+    scene_sha256: str
+    population_cells: int
+    invariant len(model_id) > 0
+    invariant association_rate > 0.0 and dissociation_rate > 0.0
+    invariant len(initial_state) == 4
+    invariant initial_state[0] > 0.0 and initial_state[1] > 0.0
+    invariant len(evidence_ids) == 2
+    invariant all(len(evidence_id) == 64 for evidence_id in evidence_ids)
+    invariant len(scene_sha256) == 64
+    invariant population_cells > 0 and population_cells <= 16384
+
+
+def load_live_profile() -> LiveProfile !{fs.read}:
+    source = read_json("runs/mesoscopic/reaction_diffusion.json")
+    ensure source["schema"] == "sema.mesoscopic-result/v1"
+    ensure source["direct_parity_pass"] and source["transfer_pass"]
+    scene = read_json("viewer/public/data/scene.json")
+    ensure scene["schema"] == "sema.multiscale-viewer/v4"
+    return LiveProfile(
+        model_id=source["profile_id"],
+        association_rate=source["association_rate_per_micromolar_s"],
+        dissociation_rate=source["dissociation_rate_per_s"],
+        initial_state=[source["observed_monomer_micromolar"], source["observed_dimer_micromolar"], 0.0, 0.0],
+        evidence_ids=[source["result_sha256"], source["direct_oracle_result_sha256"]],
+        scene_sha256=file_sha256("viewer/public/data/scene.json"),
+        population_cells=scene["scene_model"]["tissue"]["cell_count"],
+    )
+
+
+def response(status: int, body: any) -> dict[str, any] !{}:
+    return {
+        "status": status,
+        "content_type": "application/json",
+        "headers": {"Cache-Control": "no-store"},
+        "body": encode_json(body),
+    }
+
+
+def error_response(status: int, code: str, detail: str) -> dict[str, any] !{}:
+    return response(status, {"schema": "sema.biological-live-error/v1", "error": code, "detail": detail})
+
+
+def status_response(profile: LiveProfile, session: dict[str, any]) -> dict[str, any] !{}:
+    mut molecular: any = None
+    if session["molecular"] != None:
+        molecular = molecular_public_state(session["molecular"])
+    return response(200, {
+        "schema": "sema.biological-live-status/v1",
+        "backend": "Sema",
+        "model_id": profile.model_id,
+        "equation_id": "insulin-association-cell-tissue-control",
+        "equation_version": 1,
+        "equations": dynamics_equations(),
+        "state_names": ["insulin_monomer", "insulin_dimer", "cellular_signal", "tissue_response"],
+        "state_units": ["micromolar", "micromolar", "fraction", "fraction"],
+        "initial_state": profile.initial_state,
+        "state": session["state"],
+        "sequence": session["sequence"],
+        "state_version": session["state_version"],
+        "update_hz": 10,
+        "scene_sha256": profile.scene_sha256,
+        "evidence_ids": profile.evidence_ids,
+        "population": session["population"],
+        "program": session["program"],
+        "physiology": physiology_public_state(session["physiology"], session["program"]["signals"], session["program"]["parameters"]),
+        "programming_capabilities": programming_capabilities(),
+        "molecular": molecular,
+        "scientific_validated": false,
+    })
+
+
+def has_step_fields(payload: dict[str, any]) -> bool !{}:
+    return all(payload.has(field) for field in ["sequence", "state_version", "dt_s", "target_tissue_response"])
+
+
+def step_response(payload: dict[str, any], profile: LiveProfile, session: dict[str, any]) -> dict[str, any] !{}:
+    if not has_step_fields(payload):
+        return error_response(422, "LiveInputInvalid", "step request is missing a required field")
+    if session["last_step"] != None and payload["sequence"] == session["sequence"] and payload["state_version"] + 1 == session["state_version"]:
+        return response(200, session["last_step"])
+    if payload["sequence"] != session["sequence"] + 1 or payload["state_version"] != session["state_version"]:
+        return error_response(409, "LiveStateConflict", "sequence or state version does not match Sema-owned state")
+    physiology_state = step_physiology_state(session["physiology"], payload["dt_s"], session["program"]["signals"], session["program"]["parameters"])
+    if not physiology_state["technical_pass"]:
+        return error_response(422, "PhysiologyStepRejected", "Sema metabolic-immune solver evidence did not pass")
+    physiology = physiology_public_state(physiology_state, session["program"]["signals"], session["program"]["parameters"])
+    physiology_target = min(1.0, payload["target_tissue_response"] * min(1.0, physiology["beta_function_fraction"]) * (1.0 - physiology["cytokine_fraction"] * 0.4))
+    integrity = 1.0 if session["molecular"] is None else molecular_session_integrity(session["molecular"])
+    step = step_multiscale_dynamics(
+        payload["sequence"],
+        payload["state_version"],
+        profile.model_id,
+        session["state"],
+        session["population"],
+        physiology,
+        payload["dt_s"],
+        physiology_target,
+        1.0,
+        0.0001,
+        integrity,
+        profile.association_rate,
+        profile.dissociation_rate,
+        profile.evidence_ids,
+    )
+    if not step.technical_pass:
+        return error_response(422, "LiveStepRejected", "Sema numerical or invariant evidence did not pass")
+    session["state"] = step.state
+    session["physiology"] = physiology_state
+    session["population"] = step.population
+    session["sequence"] = step.sequence
+    session["state_version"] = step.state_version
+    session["last_step"] = step
+    return response(200, step)
+
+
+def has_intervention_fields(payload: dict[str, any]) -> bool !{}:
+    return all(payload.has(field) for field in ["state_version", "kind", "target_index", "target_kind", "magnitude", "amount", "molecule", "mutation", "seed_cells"])
+
+
+def intervention_response(payload: dict[str, any], profile: LiveProfile, session: dict[str, any]) -> dict[str, any] !{}:
+    if not has_intervention_fields(payload):
+        return error_response(422, "LiveInterventionInvalid", "intervention request is missing a required field")
+    if payload["state_version"] != session["state_version"]:
+        return error_response(409, "LiveStateConflict", "state version does not match Sema-owned state")
+    if not (payload["kind"] == "force" or payload["kind"] == "inject" or payload["kind"] == "mutate" or payload["kind"] == "ablate"):
+        return error_response(422, "LiveInterventionInvalid", "unsupported intervention kind")
+    if payload["target_index"] < -1 or payload["target_index"] >= 16384:
+        return error_response(422, "LiveInterventionInvalid", "target index is outside the bounded biological scene")
+    if not (payload["target_kind"] == "population" or payload["target_kind"] == "tissue-cell" or payload["target_kind"] == "vessel" or payload["target_kind"] == "granule" or payload["target_kind"] == "mitochondrion" or payload["target_kind"] == "receptor" or payload["target_kind"] == "protein" or payload["target_kind"] == "protein-atom" or payload["target_kind"] == "source-atom" or payload["target_kind"] == "membrane" or payload["target_kind"] == "nucleus" or payload["target_kind"] == "cytoskeleton" or payload["target_kind"] == "endoplasmic-reticulum" or payload["target_kind"] == "lipid-droplet" or payload["target_kind"] == "vessel-wall" or payload["target_kind"] == "vessel-lumen" or payload["target_kind"] == "erythrocyte"):
+        return error_response(422, "LiveInterventionInvalid", "unsupported intervention target kind")
+    if payload["magnitude"] < -80.0 or payload["magnitude"] > 80.0 or payload["amount"] < 0.0 or payload["amount"] > 100.0:
+        return error_response(422, "LiveInterventionInvalid", "force or amount is outside its declared bounds")
+    if payload["kind"] == "force" and (payload["target_index"] < 0 or payload["magnitude"] == 0.0):
+        return error_response(422, "LiveInterventionInvalid", "force requires a selected target and nonzero signed magnitude")
+    if payload["kind"] == "ablate" and payload["target_index"] < 0:
+        return error_response(422, "LiveInterventionInvalid", "ablation requires a selected target")
+    if payload["kind"] == "ablate" and payload["target_kind"] != "tissue-cell":
+        return error_response(422, "LiveInterventionInvalid", "ablation requires a tissue-cell target")
+    if payload["kind"] == "mutate" and not (payload["target_kind"] == "population" or payload["target_kind"] == "tissue-cell"):
+        return error_response(422, "LiveInterventionInvalid", "mutation requires a population or tissue-cell target")
+    if payload["seed_cells"] < 0 or payload["seed_cells"] > 32:
+        return error_response(422, "LiveInterventionInvalid", "mutation seed count is outside its declared bound")
+    population = apply_biological_intervention(session["population"], payload["kind"], payload["target_index"], payload["target_kind"], payload["magnitude"], payload["amount"], payload["molecule"], payload["mutation"], payload["seed_cells"])
+    session["population"] = population
+    session["state_version"] = session["state_version"] + 1
+    session["last_step"] = None
+    return status_response(profile, session)
+
+
+def molecule_response(payload: dict[str, any], session: dict[str, any]) -> dict[str, any] !{fs.read}:
+    if not payload.has("key") or not structure_key_supported(payload["key"]):
+        return error_response(404, "MolecularStructureUnavailable", "the requested digest-bound molecular structure is unavailable")
+    molecular = load_molecular_session(payload["key"])
+    molecular["thermal_scale"] = session["program"]["signals"]["molecular_temperature"]
+    molecular["bond_stiffness"] = session["program"]["signals"]["bond_stiffness"]
+    session["molecular"] = molecular
+    return response(200, molecular_public_state(molecular))
+
+
+def molecule_step_response(payload: dict[str, any], session: dict[str, any]) -> dict[str, any] !{}:
+    if session["molecular"] == None:
+        return error_response(409, "MolecularStateUnavailable", "load a molecular structure before stepping it")
+    if not all(payload.has(field) for field in ["key", "sequence", "state_version", "dt_s"]):
+        return error_response(422, "MolecularStepInvalid", "key, sequence, state_version, and dt_s are required")
+    molecular = session["molecular"]
+    if payload["key"] != molecular["key"]:
+        return error_response(409, "MolecularStateConflict", "molecular source does not match Sema-owned state")
+    if payload["dt_s"] <= 0.0 or payload["dt_s"] > 0.1:
+        return error_response(422, "MolecularStepInvalid", "dt_s must be in (0, 0.1]")
+    if payload["sequence"] == molecular["sequence"] and payload["state_version"] == molecular["state_version"]:
+        return response(200, molecular_public_state(molecular))
+    if payload["sequence"] != molecular["sequence"] + 1 or payload["state_version"] != molecular["state_version"]:
+        return error_response(409, "MolecularStateConflict", "molecular sequence or state version does not match")
+    session["molecular"] = step_molecular_session(molecular, payload["dt_s"])
+    return response(200, molecular_public_state(session["molecular"]))
+
+
+def direct_molecular_operations(operations: list[dict[str, any]]) -> bool !{}:
+    for operation in operations:
+        if operation["kind"] == "translate_atom" or operation["kind"] == "add_bond" or operation["kind"] == "remove_bond":
+            return true
+    return false
+
+
+def program_response(payload: dict[str, any], session: dict[str, any]) -> dict[str, any] !{fs.read}:
+    if payload.has("command"):
+        compiled = compile_biological_command(payload["command"])
+        if not compiled["ok"]:
+            return error_response(422, compiled["error"], compiled["detail"])
+        payload["operations"] = compiled["operations"]
+    program_result = apply_biological_program(session["program"], payload)
+    if not program_result["ok"]:
+        status = 409 if program_result["error"] == "ProgramStateConflict" else 422
+        return error_response(status, program_result["error"], program_result["detail"])
+    molecular_operations = program_result["molecular_operations"]
+    mut molecular: any = None
+    if program_result["reset_molecular"]:
+        session["physiology"] = initial_physiology_state()
+    if program_result["reset_molecular"] and session["molecular"] is not None:
+        session["molecular"] = load_molecular_session(session["molecular"]["key"])
+        molecular = molecular_public_state(session["molecular"])
+    if len(molecular_operations) > 0:
+        if session["molecular"] == None:
+            if direct_molecular_operations(molecular_operations):
+                return error_response(409, "MolecularStateUnavailable", "load a molecular structure before applying topology or coordinate edits")
+        else:
+            if not payload.has("molecular_state_version"):
+                return error_response(422, "MolecularProgramInvalid", "molecular_state_version is required for a molecular edit")
+            molecular_result = apply_molecular_program(session["molecular"], {
+                "state_version": payload["molecular_state_version"],
+                "operations": molecular_operations,
+            })
+            if not molecular_result["ok"]:
+                status = 409 if molecular_result["error"] == "MolecularStateConflict" else 422
+                return error_response(status, molecular_result["error"], molecular_result["detail"])
+            session["molecular"] = molecular_result["session"]
+            molecular = molecular_public_state(session["molecular"])
+    session["program"] = program_result["state"]
+    session["last_step"] = None
+    return response(200, {
+        "schema": "sema.biological-program-result/v1",
+        "backend": "Sema",
+        "program": session["program"],
+        "molecular": molecular,
+        "summary": program_result["summary"],
+    })
+
+
+def capabilities_response() -> dict[str, any] !{}:
+    capabilities = programming_capabilities()
+    capabilities["agent"] = agent_capabilities()
+    capabilities["cortex"] = cortex_capabilities()
+    return response(200, capabilities)
+
+
+def live_response(request: dict[str, any], profile: LiveProfile, session: dict[str, any]) -> dict[str, any] !{ffi.call, fs.read}:
+    if request["method"] == "GET" and request["path"] == "/api/sema/status":
+        return status_response(profile, session)
+    if request["method"] == "GET" and request["path"] == "/api/sema/capabilities":
+        return capabilities_response()
+    if request["method"] == "POST" and request["path"] == "/api/sema/step":
+        if len(request["body"]) == 0 or len(request["body"]) > 4096:
+            return error_response(413, "LiveInputInvalid", "step payload must contain at most 4096 bytes")
+        return step_response(decode_json(request["body"]), profile, session)
+    if request["method"] == "POST" and request["path"] == "/api/sema/intervene":
+        if len(request["body"]) == 0 or len(request["body"]) > 4096:
+            return error_response(413, "LiveInterventionInvalid", "intervention payload must contain at most 4096 bytes")
+        return intervention_response(decode_json(request["body"]), profile, session)
+    if request["method"] == "POST" and request["path"] == "/api/sema/molecule":
+        if len(request["body"]) == 0 or len(request["body"]) > 4096:
+            return error_response(413, "MolecularInputInvalid", "molecular payload must contain at most 4096 bytes")
+        return molecule_response(decode_json(request["body"]), session)
+    if request["method"] == "POST" and request["path"] == "/api/sema/molecule/step":
+        if len(request["body"]) == 0 or len(request["body"]) > 4096:
+            return error_response(413, "MolecularStepInvalid", "molecular step payload must contain at most 4096 bytes")
+        return molecule_step_response(decode_json(request["body"]), session)
+    if request["method"] == "POST" and request["path"] == "/api/sema/program":
+        if len(request["body"]) == 0 or len(request["body"]) > 8192:
+            return error_response(413, "ProgramInvalid", "program payload must contain at most 8192 bytes")
+        return program_response(decode_json(request["body"]), session)
+    if request["method"] == "POST" and request["path"] == "/api/sema/agent/propose":
+        if len(request["body"]) == 0 or len(request["body"]) > 8192:
+            return error_response(413, "AgentProposalInvalid", "agent proposal must contain at most 8192 bytes")
+        proposal = propose_agent_program(decode_json(request["body"]))
+        if not proposal["ok"]:
+            return error_response(422, proposal["error"], proposal["detail"])
+        return response(200, proposal)
+    if request["method"] == "POST" and request["path"] == "/api/sema/cortex/propose":
+        if len(request["body"]) == 0 or len(request["body"]) > 8192:
+            return error_response(413, "CortexProposalInvalid", "Cortex proposal must contain at most 8192 bytes")
+        cortex = propose_cortex(decode_json(request["body"]))
+        if not cortex["ok"]:
+            if cortex["error"] == "CortexProposalUnavailable":
+                return error_response(503, cortex["error"], cortex["detail"])
+            return error_response(422, cortex["error"], cortex["detail"])
+        return response(200, cortex["proposal"])
+    return error_response(404, "NotFound", "unknown Sema live endpoint")
+
+
+def serve_live(port: int) -> None !{ffi.call, fs.read, net.listen}:
+    sem "Serve the viewer's live equation steps from the same evidence-bound Sema model"
+    require port >= 1024 and port <= 65535
+    profile = load_live_profile()
+    session = {"sequence": 0, "state_version": 0, "state": profile.initial_state, "last_step": None, "population": initial_population_state(profile.population_cells), "program": initial_program_state(), "physiology": initial_physiology_state(), "molecular": None}
+    print("sema_live=http://127.0.0.1:" + str(port) + " model=" + profile.model_id + " scene_sha256=" + profile.scene_sha256)
+    http.serve(port, request => live_response(request, profile, session))

@@ -4,15 +4,20 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "prepare:scene": "uv run --project .. python ../foreign/python/prepare_multiscale_viewer.py",
+    "prepare:scene": "cd ../../.. && cargo run -q -p sema-cli -- run examples/biological-computer -- --prepare-viewer",
     "dev": "vite --host 127.0.0.1",
-    "build": "vite build",
-    "preview": "vite preview --host 127.0.0.1"
+    "build": "npm run typecheck && vite build",
+    "preview": "vite preview --host 127.0.0.1",
+    "typecheck": "tsc --noEmit",
+    "live": "node live.mjs",
+    "validate:phase10": "npm run build && node validate-phase10.mjs"
   },
   "dependencies": {
     "three": "0.185.1"
   },
   "devDependencies": {
+    "@types/three": "0.185.0",
+    "typescript": "5.9.3",
     "vite": "8.1.5"
   }
 }

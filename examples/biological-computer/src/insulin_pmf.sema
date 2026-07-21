@@ -1,0 +1,122 @@
+"""Bounded explicit-solvent insulin-dimer association PMF evidence with strict validation gates."""
+
+assure silver
+
+
+struct InsulinPmfResult:
+    schema: str
+    profile_id: str
+    config_sha256: str
+    source_sha256: str
+    system_sha256: str
+    sample_sha256: list[str]
+    evidence_sha256: str
+    result_sha256: str
+    result_path: str
+    pdb_id: str
+    backend: str
+    backend_version: str
+    platform: str
+    force_field: str
+    water_model: str
+    temperature_k: f64
+    atoms: int
+    protein_atoms: int
+    windows: int
+    replicas_per_window: int
+    samples_per_replica: int
+    total_dynamics_steps: int
+    window_centers_nm: list[f64]
+    force_constants_kj_mol_nm2: list[f64]
+    initial_centroid_distance_nm: f64
+    minimized_energy_kj_mol: f64
+    minimum_adjacent_overlap: f64
+    adjacent_overlap: list[f64]
+    overlap_matrix: list[f64]
+    rhat_by_window: list[f64]
+    rhat_max: f64
+    integrated_autocorrelation_by_replica: list[f64]
+    maximum_integrated_autocorrelation: f64
+    ess_by_replica: list[f64]
+    total_ess: f64
+    mbar_free_energies_reduced: list[f64]
+    mbar_iterations: int
+    mbar_residual: f64
+    estimator_converged: bool
+    overlap_pass: bool
+    rhat_pass: bool
+    autocorrelation_pass: bool
+    ess_pass: bool
+    sampling_converged: bool
+    sampling_uncertainty_available: bool
+    parameter_uncertainty_available: bool
+    model_form_uncertainty_available: bool
+    restraint_correction_available: bool
+    finite_size_correction_available: bool
+    standard_state_correction_available: bool
+    experimental_uncertainty_available: bool
+    sampling_uncertainty_kj_mol: list[f64]
+    parameter_uncertainty_kj_mol: list[f64]
+    model_form_uncertainty_kj_mol: list[f64]
+    restraint_correction_kj_mol: list[f64]
+    finite_size_correction_kj_mol: list[f64]
+    standard_state_correction_kj_mol: list[f64]
+    experimental_uncertainty_kj_mol: list[f64]
+    standard_state_delta_g_available: bool
+    standard_state_delta_g_kj_mol: list[f64]
+    independent_reference_pass: bool
+    scientific_validated: bool
+    technical_pass: bool
+    failure_type: str
+    blockers: list[str]
+    resumed_replicas: int
+    runtime_seconds: f64
+    direct_oracle_result_sha256: str
+    direct_oracle_path: str
+    direct_parity_pass: bool
+    invariant schema == "sema.insulin-association-pmf-result/v1"
+    invariant len(profile_id) > 0
+    invariant len(config_sha256) == 64
+    invariant len(source_sha256) == 64
+    invariant len(system_sha256) == 64
+    invariant len(evidence_sha256) == 64
+    invariant len(result_sha256) == 64
+    invariant len(result_path) > 0
+    invariant pdb_id == "6S34"
+    invariant backend == "OpenMM"
+    invariant backend_version == "8.5"
+    invariant platform == "CPU"
+    invariant force_field == "amber19-all.xml"
+    invariant water_model == "amber19/tip3pfb.xml"
+    invariant temperature_k == 298.15
+    invariant atoms > protein_atoms and protein_atoms > 0
+    invariant windows == len(window_centers_nm)
+    invariant windows == len(force_constants_kj_mol_nm2)
+    invariant len(sample_sha256) == windows * replicas_per_window
+    invariant len(adjacent_overlap) == windows - 1
+    invariant len(overlap_matrix) == windows * windows
+    invariant len(rhat_by_window) == windows
+    invariant len(integrated_autocorrelation_by_replica) == windows * replicas_per_window
+    invariant len(ess_by_replica) == windows * replicas_per_window
+    invariant len(mbar_free_energies_reduced) == windows
+    invariant replicas_per_window >= 2
+    invariant samples_per_replica > 0
+    invariant total_dynamics_steps > 0
+    invariant minimum_adjacent_overlap >= 0.0
+    invariant total_ess >= 0.0
+    invariant mbar_iterations > 0
+    invariant mbar_residual >= 0.0
+    invariant runtime_seconds >= 0.0
+    invariant not scientific_validated or independent_reference_pass
+    invariant not standard_state_delta_g_available or scientific_validated
+    invariant standard_state_delta_g_available or len(standard_state_delta_g_kj_mol) == 0
+    invariant scientific_validated or len(failure_type) > 0
+    invariant len(direct_oracle_result_sha256) == 64
+    invariant len(direct_oracle_path) > 0
+
+
+bridge python.inline insulin_pmf_backend from "foreign/python/insulin_pmf_backend.py":
+    deps "python>=3.12,<3.13", "numpy==2.4.1", "openmm==8.5.0"
+    expose:
+        def run_profile(config_path: str, oracle_path: str, output_path: str) -> InsulinPmfResult !{ffi.call}:
+            sem "Run or resume pinned explicit-solvent insulin umbrella windows and admit no association free energy unless every gate passes"

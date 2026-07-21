@@ -1,0 +1,344 @@
+{
+  "candidate_summary": [
+    {
+      "association_events": 93,
+      "association_rate_per_micromolar_s": 0.44577911914269175,
+      "dissociation_events": 19,
+      "dissociation_rate_per_s": 5.031513161379164,
+      "fission_rate_per_s": 6.6075,
+      "fusion_rate_per_s": 230.0,
+      "kd_micromolar": 11.28700951954773,
+      "objective": 0.9665403313474623
+    },
+    {
+      "association_events": 119,
+      "association_rate_per_micromolar_s": 0.6145014792363888,
+      "dissociation_events": 36,
+      "dissociation_rate_per_s": 8.014425966740133,
+      "fission_rate_per_s": 8.81,
+      "fusion_rate_per_s": 230.0,
+      "kd_micromolar": 13.042158949233567,
+      "objective": 0.24607194243054795
+    },
+    {
+      "association_events": 99,
+      "association_rate_per_micromolar_s": 0.4582016007610117,
+      "dissociation_events": 31,
+      "dissociation_rate_per_s": 8.879977083930106,
+      "fission_rate_per_s": 11.0125,
+      "fusion_rate_per_s": 230.0,
+      "kd_micromolar": 19.380065606889303,
+      "objective": 0.6091585753357103
+    },
+    {
+      "association_events": 153,
+      "association_rate_per_micromolar_s": 1.0426716795100306,
+      "dissociation_events": 43,
+      "dissociation_rate_per_s": 7.084720071176723,
+      "fission_rate_per_s": 6.6075,
+      "fusion_rate_per_s": 460.0,
+      "kd_micromolar": 6.794775585068116,
+      "objective": 0.04924702701153206
+    },
+    {
+      "association_events": 148,
+      "association_rate_per_micromolar_s": 0.9513432384718031,
+      "dissociation_events": 55,
+      "dissociation_rate_per_s": 9.875567845151096,
+      "fission_rate_per_s": 8.81,
+      "fusion_rate_per_s": 460.0,
+      "kd_micromolar": 10.380656997168323,
+      "objective": 0.015524294131672743
+    },
+    {
+      "association_events": 151,
+      "association_rate_per_micromolar_s": 0.9130553341783114,
+      "dissociation_events": 58,
+      "dissociation_rate_per_s": 11.173399603151669,
+      "fission_rate_per_s": 11.0125,
+      "fusion_rate_per_s": 460.0,
+      "kd_micromolar": 12.237373995746905,
+      "objective": 0.06475030118660488
+    },
+    {
+      "association_events": 187,
+      "association_rate_per_micromolar_s": 2.0696942309301356,
+      "dissociation_events": 53,
+      "dissociation_rate_per_s": 6.250147409137007,
+      "fission_rate_per_s": 6.6075,
+      "fusion_rate_per_s": 920.0,
+      "kd_micromolar": 3.0198409580182988,
+      "objective": 0.6469548428831307
+    },
+    {
+      "association_events": 203,
+      "association_rate_per_micromolar_s": 2.009961691028837,
+      "dissociation_events": 67,
+      "dissociation_rate_per_s": 8.438924855782552,
+      "fission_rate_per_s": 8.81,
+      "fusion_rate_per_s": 920.0,
+      "kd_micromolar": 4.198550098466269,
+      "objective": 0.4892172768187063
+    },
+    {
+      "association_events": 210,
+      "association_rate_per_micromolar_s": 2.0067353650340727,
+      "dissociation_events": 96,
+      "dissociation_rate_per_s": 12.308323503769424,
+      "fission_rate_per_s": 11.0125,
+      "fusion_rate_per_s": 920.0,
+      "kd_micromolar": 6.133506050789332,
+      "objective": 0.5969406088086358
+    }
+  ],
+  "config_sha256": "2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc",
+  "heldout_inspected_before_lock": false,
+  "lock_sha256": "ef898a2819326706c11b1cfbaa7fed4bd03893eec0ef9677246b9821124efe48",
+  "locked_fission_rate_per_s": 8.81,
+  "locked_fusion_rate_per_s": 460.0,
+  "package_tree_sha256": "3224056c6abe65901d0a4333ada3ed294b6ccf52b257e83c3b0cf5c1c00a76ab",
+  "profile_id": "insulin_dimer_readdy_2_0_14_preregistered_v1",
+  "schema": "sema.readdy-calibration-lock/v1",
+  "selection_objective": "sum_squared_log_event_rate_ratios",
+  "source_digests": {
+    "molecular_file_sha256": "929dd6651e0e0176a8dd385aed09340f4178dbc0370afc5a8c19788907f45a5b",
+    "molecular_result_sha256": "07d0efe705a83f57b84c6bf577ac29ad6917a7e908400f094cc45ea36b3f1549",
+    "phase8_profile_sha256": "d73f7e256991fbf50a3498a45a054b80d514d8813c0907490cfdecfc0a035140"
+  },
+  "training_conditions": [
+    {
+      "box_length_micrometers": 0.25,
+      "concentration_micromolar": 5.0
+    },
+    {
+      "box_length_micrometers": 0.25,
+      "concentration_micromolar": 10.0
+    },
+    {
+      "box_length_micrometers": 0.2,
+      "concentration_micromolar": 15.0
+    }
+  ],
+  "training_evidence_manifest": [
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c00-seed260801-fusion230-fission6.6075.json",
+      "sha256": "6a81476ee592953602faced4a0f454a61450eefc7e2d35227a663ed4fb72101d"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c00-seed260802-fusion230-fission6.6075.json",
+      "sha256": "9bcea97d925155519420fec46a2f89701376fe84b473751be7cf9eeefd57fdff"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c01-seed260801-fusion230-fission6.6075.json",
+      "sha256": "93337b6ddfce4dddd2d9b248d845378236bfd02a71e4b2d9f557389fe215526e"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c01-seed260802-fusion230-fission6.6075.json",
+      "sha256": "e71c2e13fdd145fc167e3d8826dd4aa039b5b10498588806aa7e9e62f414bff6"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c02-seed260801-fusion230-fission6.6075.json",
+      "sha256": "4374664cad1cb3dcaa4c3274cb76384837d5a6951e256576aa2afa4a246c1ab0"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c02-seed260802-fusion230-fission6.6075.json",
+      "sha256": "65614eae7f673546e6eaf9f7cc4d50bb92b66d69cb9f0a93410b061cabc95c86"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c00-seed260801-fusion230-fission8.81.json",
+      "sha256": "b82ad7281f04447558c2547b6de706c31241de5e88d59a38657b02cd140d97e6"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c00-seed260802-fusion230-fission8.81.json",
+      "sha256": "a25cc39d1fcf6871c67847d249ab9236e83e3aa391a0b789d3d7b7d637496220"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c01-seed260801-fusion230-fission8.81.json",
+      "sha256": "c1d0211ad234efe40cc91613c2f310b97e707fbc96bedb8d70b3d9ef8e5093ad"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c01-seed260802-fusion230-fission8.81.json",
+      "sha256": "37a179973419bf15ff36e0275d49364d590e83213c4080f19845c0fce4aa1eaf"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c02-seed260801-fusion230-fission8.81.json",
+      "sha256": "d20c5dfc42c22938712f9e35d52405838cc53cb04330ac072224cbfa6e93523d"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c02-seed260802-fusion230-fission8.81.json",
+      "sha256": "3e8fe6452fe943ccdba15243463c8e1ed5c683d4ec98f117540e805e1c01a5af"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c00-seed260801-fusion230-fission11.0125.json",
+      "sha256": "7ff3067e3e66bf951c8c5803cbcbc5baa99c4140491caa2d54b8d59841958648"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c00-seed260802-fusion230-fission11.0125.json",
+      "sha256": "9d7c144adf1c76043d17318d3a1eda9d231a220ee6194e27189ae053ce28199d"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c01-seed260801-fusion230-fission11.0125.json",
+      "sha256": "f24b595008e7a264d1f5553fa55c4ff766e197f79028d4ba488071a28d6b7275"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c01-seed260802-fusion230-fission11.0125.json",
+      "sha256": "5b9e0c76daf03547ad5300936f42de092905dda8afdedf5bca4409753659c5b6"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c02-seed260801-fusion230-fission11.0125.json",
+      "sha256": "71658b755d3dc5d30f7513539f74f2f68cffc6cea6eb5335e3ab837dc6620d95"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c02-seed260802-fusion230-fission11.0125.json",
+      "sha256": "a80cf7f3b12f3b2d8467f7df0e2751684cf28241728cfde90b33dbb49d598e27"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c00-seed260801-fusion460-fission6.6075.json",
+      "sha256": "6ada91c8eaaa06c1e37ed75541bad01a80bab26f38835c52c14aefc5f05f6b64"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c00-seed260802-fusion460-fission6.6075.json",
+      "sha256": "908b024116dc9428240a286e69026d9985a3bd98934a6321e5d6920b06d10ae5"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c01-seed260801-fusion460-fission6.6075.json",
+      "sha256": "c483f17fa4821221fe40e8be08d4ec06333141956ec8604f41ccacb5236145f0"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c01-seed260802-fusion460-fission6.6075.json",
+      "sha256": "ffec1c864aceada42e702512d6d1b3b6e6608adb7df9ffab1f81933ac60fa5e3"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c02-seed260801-fusion460-fission6.6075.json",
+      "sha256": "ccc8963e007a341f52df13d2d543d17fe77456371fe23912e9122bc932f0da5b"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c02-seed260802-fusion460-fission6.6075.json",
+      "sha256": "0a269fc3b9b36268f9962f0790a2cd9986affe33c7b667b3b904e3e1084597c4"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c00-seed260801-fusion460-fission8.81.json",
+      "sha256": "12c496ed41f1eddde546fa760c304666eab08b4b71355baa4681998758fcfd3e"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c00-seed260802-fusion460-fission8.81.json",
+      "sha256": "030c915af83551a0fec95ad7223b1c90876b97489498e3993d822706afff4011"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c01-seed260801-fusion460-fission8.81.json",
+      "sha256": "cb114bf1f22eff8cf344309e00a25f42ad7c9991088956fadc05f1d98c85682d"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c01-seed260802-fusion460-fission8.81.json",
+      "sha256": "9eefaaa775003c9940ad46a69d9d876e897901a586623896540e727b5266d21d"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c02-seed260801-fusion460-fission8.81.json",
+      "sha256": "136162b6dc09da173a1eb576fcc36212ca9f613883e57b2ab3d2ac56f8d56b6d"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c02-seed260802-fusion460-fission8.81.json",
+      "sha256": "9ec3996a2e8d2362dd94cd33f57c64e438441629db2e112053eba06ab4255b13"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c00-seed260801-fusion460-fission11.0125.json",
+      "sha256": "b7a421d206062928a997dcb5c2e5631b6aa3080f73007089e583d864434fff8c"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c00-seed260802-fusion460-fission11.0125.json",
+      "sha256": "e7fed0d556d9a569a5923f818a3aeb02e864c4b72686c00e9e2f637dd968d40c"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c01-seed260801-fusion460-fission11.0125.json",
+      "sha256": "8f2ac27ea03d8c1efa7437b6820eea7e2a410a5d5691e20b41cb975fc2b65687"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c01-seed260802-fusion460-fission11.0125.json",
+      "sha256": "29d524f16fbb2cfa511fa1b63b2f15453e3ccba37c596b0aa1de052727c29ae7"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c02-seed260801-fusion460-fission11.0125.json",
+      "sha256": "2f2e504c584044e2156c7f89ad210e3309ee7b0ee96146e25fd518913a7edb7f"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c02-seed260802-fusion460-fission11.0125.json",
+      "sha256": "4cc8c948c905d64dbeebd26453ff9c24c285791bea5d45b629cb31da01a5c51c"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c00-seed260801-fusion920-fission6.6075.json",
+      "sha256": "6846cc7275f89836da41d3f6460555ba96171ffa7241fb347f53efb6bf57ec97"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c00-seed260802-fusion920-fission6.6075.json",
+      "sha256": "fc13bbfa3e759f025c427207215e63eadc68687868adee24b88e01d4141dc6fb"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c01-seed260801-fusion920-fission6.6075.json",
+      "sha256": "4cc8ada17cc7629a689391d1bef438fce0fde035ca5ffc24659513b45190c1e3"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c01-seed260802-fusion920-fission6.6075.json",
+      "sha256": "59c8db018930333f489977841094111ee94e3500a2ed03e370caf88f21c743b4"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c02-seed260801-fusion920-fission6.6075.json",
+      "sha256": "bc5d936103e0b93a78a59118a33609706103b4e7e821bdf602478f1a09c45c4b"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c02-seed260802-fusion920-fission6.6075.json",
+      "sha256": "e735a25b15a46ad6d736177c6c3427bc16bd5a72dd49fca0f1c7dab1762b8d89"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c00-seed260801-fusion920-fission8.81.json",
+      "sha256": "9ff37a4ac54b0b7986e02d6975f038753dc92beadc3d2d458e6474584c860940"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c00-seed260802-fusion920-fission8.81.json",
+      "sha256": "9aa7ebb9f7cced73b1cd4c4c8f7872a4eff5c9ca08aaabb92be025b804ef054c"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c01-seed260801-fusion920-fission8.81.json",
+      "sha256": "eb24fc2ee7f5a94a3fa9ec271894aab1d1faa3258ab4d048bd6993e95335c234"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c01-seed260802-fusion920-fission8.81.json",
+      "sha256": "f82bb0b5e04030a49340b961f3dc2b8a88bf6310c7c2905cf4bb1271f130d704"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c02-seed260801-fusion920-fission8.81.json",
+      "sha256": "f7b6efe4ab97c6022f738448dfaea00581e2330a8f7a4f72aeefe2e91b49042f"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c02-seed260802-fusion920-fission8.81.json",
+      "sha256": "30a301b3fd81da8bd7adc8bdc2ae4b775035eb500a31a3529afcd9be72d1711a"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c00-seed260801-fusion920-fission11.0125.json",
+      "sha256": "42582962e62dfec66ff3a73152ca838926b66d534ac82566a6061b82975bcfae"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c00-seed260802-fusion920-fission11.0125.json",
+      "sha256": "c3b8555b81af18281455609712b5a51cfd62c57af238d1908af9f562cfd1fe06"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c01-seed260801-fusion920-fission11.0125.json",
+      "sha256": "56af3675c22b491d06ffbde665bd631f1efccfd7b67d08c8e108753b857b34f2"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c01-seed260802-fusion920-fission11.0125.json",
+      "sha256": "cab510d9bc31a2694f0ebec1067fab95adb02a7f22af3226d6b7a4f81421eeaf"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c02-seed260801-fusion920-fission11.0125.json",
+      "sha256": "1b3bb321f20f601b6fa2bdcd865f5cfed2f12e86de80a3bcf3f31497bbd0c417"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c02-seed260802-fusion920-fission11.0125.json",
+      "sha256": "cfdff96ee751dae345617779603fd9dab2068e82aaff7ba56c02c6d217bbdc38"
+    }
+  ],
+  "training_seeds": [
+    260801,
+    260802
+  ]
+}

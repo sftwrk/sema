@@ -102,6 +102,7 @@ pub struct SemPipeline {
 pub struct Interp {
     pub root: PathBuf,
     pub pkg: String,
+    pub program_args: Vec<String>,
     pub sources: BTreeMap<String, String>,
     pub source_paths: BTreeMap<String, PathBuf>,
     pub module_envs: BTreeMap<String, Env>,
@@ -2618,13 +2619,13 @@ impl Interp {
                 "set comprehension domain exceeds the 4096-element predicate-evaluation limit",
             );
         }
-        let scope = Ctx {
-            module: ctx.module.clone(),
-            env: ctx.env.child(),
-        };
         let mut list_out = Vec::new();
         let mut dict_out = DictVal::new();
         for it in items {
+            let scope = Ctx {
+                module: ctx.module.clone(),
+                env: ctx.env.child(),
+            };
             if !self.bind_pattern(&scope, pattern, &it)? {
                 continue;
             }
@@ -3109,7 +3110,7 @@ impl Interp {
                 };
                 let mut admitted = 0u64;
                 for it in items {
-                    match self.bind_pattern(ctx, pattern, &it) {
+                    match self.bind_pattern_atomic(ctx, pattern, &it) {
                         Ok(true) => {}
                         Ok(false) => {
                             self.record_circuit_loop_decision(
@@ -3306,37 +3307,12 @@ impl Interp {
                 ctx.env.set(n, v);
                 Ok(())
             }
-            AssignTarget::Tuple(pats) => {
-                let items: Vec<Value> = match &v {
-                    Value::Tuple(t) => t.to_vec(),
-                    Value::List(l) => l.borrow().clone(),
-                    _ => {
-                        return self.err_at(ctx, span, "TypeError", "cannot destructure non-tuple")
-                    }
-                };
-                if items.len() != pats.len() {
-                    return self.err_at(
-                        ctx,
-                        span,
-                        "TypeError",
-                        &format!(
-                            "destructure arity mismatch: {} vs {}",
-                            pats.len(),
-                            items.len()
-                        ),
-                    );
+            AssignTarget::Pattern(pattern) => {
+                if self.bind_pattern_atomic(ctx, pattern, &v)? {
+                    Ok(())
+                } else {
+                    self.err_at(ctx, span, "TypeError", "irrefutable destructure failed")
                 }
-                for (p, it) in pats.iter().zip(items) {
-                    if !self.bind_pattern(ctx, p, &it)? {
-                        return self.err_at(
-                            ctx,
-                            span,
-                            "TypeError",
-                            "irrefutable destructure failed",
-                        );
-                    }
-                }
-                Ok(())
             }
             AssignTarget::Expr(e) => match &e.kind {
                 ExprKind::Index { obj, index } => {
@@ -3452,6 +3428,25 @@ impl Interp {
         }
     }
 
+    fn bind_pattern_atomic(
+        &mut self,
+        ctx: &Ctx,
+        pattern: &Pattern,
+        value: &Value,
+    ) -> ExecResult<bool> {
+        let scope = Ctx {
+            module: ctx.module.clone(),
+            env: ctx.env.child(),
+        };
+        if !self.bind_pattern(&scope, pattern, value)? {
+            return Ok(false);
+        }
+        for (name, value) in scope.env.locals() {
+            ctx.env.set(&name, value);
+        }
+        Ok(true)
+    }
+
     // ------------------------------------------------------------------
     // Patterns
     // ------------------------------------------------------------------
@@ -3514,9 +3509,9 @@ impl Interp {
                 }
                 Ok(true)
             }
-            PatternKind::Or(pats) => {
-                for p in pats {
-                    if self.bind_pattern(ctx, p, v)? {
+            PatternKind::Or(patterns) => {
+                for pattern in patterns {
+                    if self.bind_pattern_atomic(ctx, pattern, v)? {
                         return Ok(true);
                     }
                 }
@@ -3537,49 +3532,72 @@ impl Interp {
         let last = path.last().map(String::as_str).unwrap_or("");
         match v {
             Value::Enum(en) => {
-                // `Some(x)`, `Ok(v)`, `Currency.usd`, `Audience.scientific`.
                 let variant_hit =
                     en.variant == last && (path.len() == 1 || path[path.len() - 2] == en.enum_name);
-                if !variant_hit {
+                if !variant_hit || args.len() > en.payload.len() {
                     return Ok(false);
                 }
-                if args.len() > en.payload.len() {
-                    return Ok(false);
+                let mut bindings = args
+                    .iter()
+                    .cloned()
+                    .zip(en.payload.iter().cloned())
+                    .collect::<Vec<_>>();
+                if !fields.is_empty() {
+                    let Some(variant) = self.enums.get(&en.enum_name).and_then(|info| {
+                        info.decl
+                            .variants
+                            .iter()
+                            .find(|item| item.name == en.variant)
+                    }) else {
+                        return Ok(false);
+                    };
+                    let mut claimed = variant
+                        .params
+                        .iter()
+                        .take(args.len())
+                        .map(|parameter| parameter.name.clone())
+                        .collect::<BTreeSet<_>>();
+                    for (name, pattern) in fields {
+                        let Some((index, _)) = variant
+                            .params
+                            .iter()
+                            .enumerate()
+                            .find(|(_, parameter)| parameter.name == *name)
+                        else {
+                            return Ok(false);
+                        };
+                        if !claimed.insert(name.clone()) {
+                            return Ok(false);
+                        }
+                        let Some(value) = en.payload.get(index) else {
+                            return Ok(false);
+                        };
+                        bindings.push((pattern.clone(), value.clone()));
+                    }
                 }
-                for (p, pv) in args.iter().zip(en.payload.iter()) {
-                    if !self.bind_pattern(ctx, p, pv)? {
+                for (pattern, value) in bindings {
+                    if !self.bind_pattern(ctx, &pattern, &value)? {
                         return Ok(false);
                     }
                 }
                 Ok(true)
             }
             Value::None => Ok(last == "None"),
-            Value::Struct(s) => {
-                if s.ty != last {
+            Value::Struct(structure) => {
+                if structure.ty != last || !args.is_empty() {
                     return Ok(false);
                 }
-                let map = s.fields.borrow().clone();
-                for (fname, fpat) in fields {
-                    match map.get(fname) {
-                        Some(fv) => {
-                            if !self.bind_pattern(ctx, fpat, fv)? {
-                                return Ok(false);
-                            }
-                        }
-                        None => return Ok(false),
+                let values = structure.fields.borrow().clone();
+                let mut seen = BTreeSet::new();
+                for (name, pattern) in fields {
+                    if !seen.insert(name) {
+                        return Ok(false);
                     }
-                }
-                // Positional struct patterns match fields in decl order.
-                if !args.is_empty() {
-                    if let Some(info) = self.structs.get(last) {
-                        let order: Vec<String> =
-                            info.decl.fields.iter().map(|f| f.name.clone()).collect();
-                        for (p, fname) in args.iter().zip(order) {
-                            let fv = map.get(&fname).cloned().unwrap_or(Value::None);
-                            if !self.bind_pattern(ctx, p, &fv)? {
-                                return Ok(false);
-                            }
-                        }
+                    let Some(value) = values.get(name) else {
+                        return Ok(false);
+                    };
+                    if !self.bind_pattern(ctx, pattern, value)? {
+                        return Ok(false);
                     }
                 }
                 Ok(true)

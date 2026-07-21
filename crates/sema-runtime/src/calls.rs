@@ -17,6 +17,216 @@ use crate::errors::{ExecResult, Flow, RtError};
 use crate::interp::{type_last_name, Ctx, Interp};
 use crate::value::*;
 
+type ProgramArgSpec = (bool, bool, bool, Value);
+
+fn optional_arg_type(ty: &Type) -> bool {
+    matches!(
+        &ty.kind,
+        TypeKind::Named { path, .. }
+            if matches!(
+                path.last().map(String::as_str),
+                Some("list" | "set" | "Option")
+            )
+    )
+}
+
+fn cli_type_template(ty: &Type) -> Value {
+    let TypeKind::Named { path, .. } = &ty.kind else {
+        return Value::None;
+    };
+    match path.last().map(String::as_str) {
+        Some("int" | "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64") => Value::Int(0),
+        Some("float" | "f16" | "f32" | "f64") => Value::Float(0.0),
+        Some("bool") => Value::Bool(false),
+        _ => Value::None,
+    }
+}
+
+fn cli_arg_template(ty: &Type) -> Value {
+    let TypeKind::Named { path, args } = &ty.kind else {
+        return Value::None;
+    };
+    if matches!(
+        path.last().map(String::as_str),
+        Some("list" | "set" | "Option")
+    ) {
+        args.first().map(cli_type_template).unwrap_or(Value::None)
+    } else {
+        cli_type_template(ty)
+    }
+}
+
+fn typed_arg_option<'a>(ty: &Type, default: &'a Expr) -> Option<(&'a str, bool, Value)> {
+    let TypeKind::Named { path, .. } = &ty.kind else {
+        return None;
+    };
+    let ExprKind::Call { func, args } = &default.kind else {
+        return None;
+    };
+    if !matches!(&func.kind, ExprKind::Name(name) if name == "option")
+        || args.kwargs.iter().any(|(key, _)| key == "default")
+    {
+        return None;
+    }
+    let option = match args.args.first().map(|argument| &argument.kind) {
+        Some(ExprKind::Lit(Lit::Str(option))) => option,
+        _ => return None,
+    };
+    let repeated = matches!(path.last().map(String::as_str), Some("list" | "set"));
+    let template = cli_arg_template(ty);
+    Some((option, repeated, template))
+}
+
+fn collect_arg_spec(
+    name: &str,
+    ty: &Type,
+    default: &Expr,
+    specs: &mut BTreeMap<String, ProgramArgSpec>,
+) -> Result<(), String> {
+    let ExprKind::Call { func, args } = &default.kind else {
+        return Ok(());
+    };
+    let ExprKind::Name(kind) = &func.kind else {
+        return Ok(());
+    };
+    if kind != "option" && kind != "flag" {
+        return Ok(());
+    }
+    let Some(Expr {
+        kind: ExprKind::Lit(Lit::Str(option)),
+        ..
+    }) = args.args.first()
+    else {
+        return Err(format!("args field {name} requires a literal option name"));
+    };
+    if !option.starts_with("--") || option.len() == 2 {
+        return Err(format!("invalid option name {option:?}"));
+    }
+    let required = kind == "option"
+        && !args.kwargs.iter().any(|(key, _)| key == "default")
+        && !optional_arg_type(ty);
+    let repeated = matches!(
+        &ty.kind,
+        TypeKind::Named { path, .. }
+            if matches!(path.last().map(String::as_str), Some("list" | "set"))
+    );
+    if specs
+        .insert(
+            option.clone(),
+            (kind == "option", required, repeated, cli_arg_template(ty)),
+        )
+        .is_some()
+    {
+        return Err(format!("duplicate option declaration {option}"));
+    }
+    Ok(())
+}
+
+fn collect_arg_specs(
+    body: &Block,
+    specs: &mut BTreeMap<String, ProgramArgSpec>,
+) -> Result<(), String> {
+    for statement in body {
+        match &statement.kind {
+            StmtKind::Field(field) => {
+                if let Some(default) = &field.default {
+                    collect_arg_spec(&field.name, &field.ty, default, specs)?;
+                }
+            }
+            StmtKind::Assign {
+                target: AssignTarget::Name(name),
+                ty: Some(ty),
+                value,
+                ..
+            } => collect_arg_spec(name, ty, value, specs)?,
+            StmtKind::Directive {
+                body: Some(nested), ..
+            } => collect_arg_specs(nested, specs)?,
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn program_arg_specs(body: &Block) -> Result<BTreeMap<String, ProgramArgSpec>, String> {
+    let mut specs = BTreeMap::new();
+    collect_arg_specs(body, &mut specs)?;
+    Ok(specs)
+}
+
+pub(crate) fn program_args_help(specs: &BTreeMap<String, ProgramArgSpec>) -> String {
+    let options = specs
+        .iter()
+        .map(|(name, (takes_value, required, _, _))| {
+            format!(
+                "{name}{}{}",
+                if *takes_value { " <value>" } else { "" },
+                if *required { " (required)" } else { "" }
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!("usage: {options}")
+}
+
+pub(crate) fn validate_program_args(
+    program_args: &[String],
+    body: &Block,
+    allowed_specs: Option<&BTreeMap<String, ProgramArgSpec>>,
+) -> Result<(), String> {
+    let specs = program_arg_specs(body)?;
+    let accepted = allowed_specs.unwrap_or(&specs);
+    if program_args.iter().any(|argument| argument == "--help") {
+        return Err(program_args_help(accepted));
+    }
+    let mut seen = BTreeMap::new();
+    let mut index = 0;
+    while index < program_args.len() {
+        let argument = &program_args[index];
+        let (option, inline_value) = match argument.split_once('=') {
+            Some((name, value)) => (name, Some(value)),
+            None => (argument.as_str(), None),
+        };
+        let Some((takes_value, _, _, template)) = accepted.get(option) else {
+            return Err(format!("unknown program argument {option}"));
+        };
+        if *takes_value {
+            let value = if let Some(value) = inline_value {
+                if value.is_empty() {
+                    return Err(format!("{option} requires a value"));
+                }
+                value
+            } else {
+                let Some(value) = program_args.get(index + 1) else {
+                    return Err(format!("{option} requires a value"));
+                };
+                if value.starts_with("--") {
+                    return Err(format!("{option} requires a value"));
+                }
+                index += 1;
+                value
+            };
+            crate::prelude::cli_scalar(value, template)
+                .map_err(|error| format!("{option}: {error}"))?;
+        } else if inline_value.is_some() {
+            return Err(format!("{option} does not accept a value"));
+        }
+        *seen.entry(option.to_string()).or_insert(0) += 1;
+        index += 1;
+    }
+    for (option, count) in &seen {
+        if *count > 1 && !accepted.get(option).is_some_and(|spec| spec.2) {
+            return Err(format!("{option} may be provided only once"));
+        }
+    }
+    for (option, (_, required, _, _)) in specs {
+        if required && !seen.contains_key(&option) {
+            return Err(format!("missing required program argument {option}"));
+        }
+    }
+    Ok(())
+}
+
 fn decorated_base_fn(value: &Value) -> Option<Rc<FnVal>> {
     let mut current = value.clone();
     loop {
@@ -614,22 +824,25 @@ impl Interp {
             }
         }
         let row = effect_row_paths(&def);
-        let result = self.check_effects(&ctx, &def).and_then(|()| {
-            self.check_callee_effects(&ctx, &def, &row)?;
-            self.effect_stack.push(row);
-            self.effect_scope_stack.push(effect_row_scopes(&def));
-            self.frame_taint.push(false);
-            let result = self.call_fn_body(&ctx, &def);
-            let child_taint = self.frame_taint.pop().unwrap_or(false);
-            if child_taint {
-                if let Some(parent_taint) = self.frame_taint.last_mut() {
-                    *parent_taint = true;
+        let result = self
+            .instantiate_active_args()
+            .and_then(|()| self.check_effects(&ctx, &def))
+            .and_then(|()| {
+                self.check_callee_effects(&ctx, &def, &row)?;
+                self.effect_stack.push(row);
+                self.effect_scope_stack.push(effect_row_scopes(&def));
+                self.frame_taint.push(false);
+                let result = self.call_fn_body(&ctx, &def);
+                let child_taint = self.frame_taint.pop().unwrap_or(false);
+                if child_taint {
+                    if let Some(parent_taint) = self.frame_taint.last_mut() {
+                        *parent_taint = true;
+                    }
                 }
-            }
-            self.effect_stack.pop();
-            self.effect_scope_stack.pop();
-            result
-        });
+                self.effect_stack.pop();
+                self.effect_scope_stack.pop();
+                result
+            });
         self.policies.truncate(policies_before);
         self.active_container = container_before;
         if dbg_frame {
@@ -4150,6 +4363,7 @@ impl Interp {
                     for field_stmt in body {
                         if let StmtKind::Field(f) = &field_stmt.kind {
                             let ty = type_last_name(&f.ty);
+
                             let v = self.di_resolve(ctx, &ty, f.named.as_deref(), span)?;
                             fields.insert(f.name.clone(), v);
                         }
@@ -4161,6 +4375,36 @@ impl Interp {
             ty: decl.name.clone(),
             fields: std::cell::RefCell::new(fields),
         })))
+    }
+
+    fn instantiate_active_args(&mut self) -> ExecResult<()> {
+        let Some(container_name) = self.active_container.clone() else {
+            return Ok(());
+        };
+        let Some(container) = self.suites.get(&container_name) else {
+            return Ok(());
+        };
+        let body = container.decl.body.clone();
+        for statement in &body {
+            let StmtKind::Directive { name, args, .. } = &statement.kind else {
+                continue;
+            };
+            if name != "args" {
+                continue;
+            }
+            let Some(Expr {
+                kind: ExprKind::Name(args_name),
+                ..
+            }) = args.first()
+            else {
+                return Err(Flow::Error(RtError::new(
+                    "ArgParseError",
+                    format!("container {container_name} has an invalid args declaration"),
+                )));
+            };
+            self.suite_instance(args_name)?;
+        }
+        Ok(())
     }
 
     /// Config/args suite instance (cached). Field defaults + group nesting;
@@ -4192,6 +4436,27 @@ impl Interp {
         )?;
         self.di_cache.insert(key, v.clone());
         Ok(v)
+    }
+
+    fn eval_config_default(
+        &mut self,
+        ctx: &Ctx,
+        ty: &Type,
+        default: &Expr,
+        span: Span,
+    ) -> ExecResult<Value> {
+        let Some((option, repeated, template)) = typed_arg_option(ty, default) else {
+            return self.eval(ctx, default);
+        };
+        let parsed = if repeated {
+            crate::prelude::cli_collection_option(&self.program_args, option, &template)
+        } else {
+            crate::prelude::cli_typed_option(&self.program_args, option, Value::None, &template)
+        };
+        match parsed {
+            Ok(value) => Ok(value),
+            Err(error) => self.err_at(ctx, span, "ArgParseError", &error),
+        }
     }
 
     fn build_config_group(
@@ -4288,7 +4553,9 @@ impl Interp {
             match &stmt.kind {
                 StmtKind::Field(f) => {
                     let default = match &f.default {
-                        Some(d) => self.eval(&scope, d)?,
+                        Some(default) => {
+                            self.eval_config_default(&scope, &f.ty, default, stmt.span)?
+                        }
                         None => Value::None,
                     };
                     let v = match ov_child(&merged, &f.name) {
@@ -4331,10 +4598,16 @@ impl Interp {
                 }
                 StmtKind::Assign {
                     target: AssignTarget::Name(n),
+                    ty: field_type,
                     value,
                     ..
                 } => {
-                    let default = self.eval(&scope, value)?;
+                    let default = match field_type {
+                        Some(field_type) => {
+                            self.eval_config_default(&scope, field_type, value, stmt.span)?
+                        }
+                        None => self.eval(&scope, value)?,
+                    };
                     let v = match ov_child(&merged, n) {
                         Some(x) => match coerce(x, &default) {
                             Ok(cv) => cv,
@@ -4494,14 +4767,8 @@ impl Interp {
                 let parsed = match kind {
                     "json" => crate::json::parse(&text),
                     "yaml" => crate::yaml::parse(&text),
-                    _ => {
-                        return self.err_at(
-                            ctx,
-                            span,
-                            "ConfigError",
-                            "config source `toml` is not yet supported; use yaml or json",
-                        )
-                    }
+                    "toml" => crate::toml_codec::parse(&text),
+                    _ => unreachable!(),
                 };
                 match parsed {
                     Ok(v @ Value::Dict(_)) => {

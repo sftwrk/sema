@@ -118,6 +118,10 @@
         "named": true
       },
       {
+        "type": "none",
+        "named": true
+      },
+      {
         "type": "number",
         "named": true
       },
@@ -375,6 +379,10 @@
             "named": true
           },
           {
+            "type": "constructor_assignment_pattern",
+            "named": true
+          },
+          {
             "type": "identifier",
             "named": true
           },
@@ -384,6 +392,10 @@
           },
           {
             "type": "target_list",
+            "named": true
+          },
+          {
+            "type": "tuple_pattern",
             "named": true
           }
         ]
@@ -1090,7 +1102,19 @@
       "required": true,
       "types": [
         {
+          "type": "bind_pattern",
+          "named": true
+        },
+        {
           "type": "class_pattern",
+          "named": true
+        },
+        {
+          "type": "false",
+          "named": true
+        },
+        {
+          "type": "none",
           "named": true
         },
         {
@@ -1098,7 +1122,19 @@
           "named": true
         },
         {
+          "type": "qualified_pattern",
+          "named": true
+        },
+        {
           "type": "string",
+          "named": true
+        },
+        {
+          "type": "true",
+          "named": true
+        },
+        {
+          "type": "tuple_pattern",
           "named": true
         },
         {
@@ -1257,7 +1293,7 @@
     },
     "children": {
       "multiple": false,
-      "required": false,
+      "required": true,
       "types": [
         {
           "type": "case_pattern_arguments",
@@ -1713,6 +1749,32 @@
           }
         ]
       }
+    }
+  },
+  {
+    "type": "constructor_assignment_pattern",
+    "named": true,
+    "fields": {
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "dotted_name",
+            "named": true
+          }
+        ]
+      }
+    },
+    "children": {
+      "multiple": false,
+      "required": true,
+      "types": [
+        {
+          "type": "case_pattern_arguments",
+          "named": true
+        }
+      ]
     }
   },
   {
@@ -3226,7 +3288,7 @@
             "named": false
           },
           {
-            "type": "identifier",
+            "type": "case_pattern",
             "named": true
           }
         ]
@@ -3266,7 +3328,7 @@
             "named": false
           },
           {
-            "type": "identifier",
+            "type": "case_pattern",
             "named": true
           }
         ]
@@ -5528,6 +5590,21 @@
     }
   },
   {
+    "type": "qualified_pattern",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "identifier",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
     "type": "queue_clause",
     "named": true,
     "fields": {},
@@ -6940,15 +7017,7 @@
       "required": true,
       "types": [
         {
-          "type": "attribute",
-          "named": true
-        },
-        {
-          "type": "identifier",
-          "named": true
-        },
-        {
-          "type": "subscript",
+          "type": "case_pattern",
           "named": true
         }
       ]
@@ -7297,7 +7366,7 @@
             "named": false
           },
           {
-            "type": "identifier",
+            "type": "case_pattern",
             "named": true
           }
         ]
@@ -7736,6 +7805,21 @@
       "types": [
         {
           "type": "expression",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "tuple_pattern",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "case_pattern",
           "named": true
         }
       ]
@@ -8650,6 +8734,10 @@
     "named": false
   },
   {
+    "type": "bind_pattern",
+    "named": true
+  },
+  {
     "type": "bitnot",
     "named": false
   },
@@ -9025,6 +9113,10 @@
   {
     "type": "native",
     "named": false
+  },
+  {
+    "type": "none",
+    "named": true
   },
   {
     "type": "not",

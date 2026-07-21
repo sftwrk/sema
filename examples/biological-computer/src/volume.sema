@@ -1,0 +1,66 @@
+"""Versioned cellular and tissue segment-volume frames for bounded live replay."""
+
+from std.crypto import file_sha256
+
+assure silver
+
+
+struct BiologicalVolumeResult:
+    schema: str
+    profile_id: str
+    config_sha256: str
+    source_result_sha256: str
+    result_sha256: str
+    result_path: str
+    frames: int
+    frame_interval_s: f64
+    cellular_voxels: int
+    tissue_voxels: int
+    cellular_segments: int
+    tissue_segments: int
+    scene_instances: int
+    insulin_atoms: int
+    scenario_count: int
+    volume_payload_bytes: int
+    deterministic_pass: bool
+    source_binding_pass: bool
+    phase10_technical_pass: bool
+    scientific_validated: bool
+    evidence_class: str
+    invariant schema == "sema.biological-volume-result/v1"
+    invariant len(profile_id) > 0
+    invariant len(config_sha256) == 64
+    invariant len(source_result_sha256) == 64
+    invariant len(result_sha256) == 64
+    invariant len(result_path) > 0
+    invariant frames > 1 and frames <= 64
+    invariant frame_interval_s > 0.0
+    invariant cellular_voxels > 0 and cellular_voxels <= 131072
+    invariant tissue_voxels > 0 and tissue_voxels <= 131072
+    invariant cellular_segments > 0 and cellular_segments <= 32
+    invariant tissue_segments > 0 and tissue_segments <= 16
+    invariant scene_instances > 0 and scene_instances <= 16384
+    invariant insulin_atoms > 0 and insulin_atoms <= 4096
+    invariant scenario_count > 0 and scenario_count <= 16
+    invariant volume_payload_bytes > 0 and volume_payload_bytes <= 4194304
+    invariant evidence_class == "bounded_simulated_volume" or evidence_class == "failed_simulated_volume"
+
+
+bridge python.inline volume_backend from "foreign/python/volume_backend.py":
+    deps "python>=3.12,<3.13" "numpy>=2.4.1" "openmm>=8.5.0,<8.6.0"
+    expose:
+        def run_profile(config_path: str, output_path: str) -> BiologicalVolumeResult !{ffi.call}:
+            sem "Generate source-bound segmented cellular and tissue volume frames for deterministic replay"
+            ensure result.deterministic_pass
+            ensure result.source_binding_pass
+            ensure result.phase10_technical_pass
+            ensure result.scientific_validated == false
+
+
+pub def run_volume_profile(config_path: str, output_path: str) -> BiologicalVolumeResult !{ffi.call, fs.read, fs.write}:
+    sem "Run the numerical volume kernel, then bind its artifact with a native Sema digest"
+    ensure path.is_relative_to(output_path, "runs/volumes")
+    generated = volume_backend.run_profile(config_path, output_path)
+    digest = file_sha256(output_path)
+    fs.write_text(output_path + ".sha256", digest + "  " + path.basename(output_path) + "\n")?
+    return generated

@@ -1,0 +1,19 @@
+"""Narrow Sema execution harness for the pinned official PhysiCell qualification."""
+
+assure silver
+
+
+bridge python.inline physicell_bridge from "foreign/python/physicell_bridge.py":
+    deps "python>=3.12,<3.13"
+    expose:
+        def run_profile(config_path: str, mode: str, direct_path: str, output_path: str) -> Any !{ffi.call}
+
+
+def main() -> None !{ffi.call, fs.read, fs.write}:
+    result = physicell_bridge.run_profile(
+        "/Users/xpitfire/workspace/cortex/sema/examples/biological-computer/physicell.toml",
+        "sema",
+        "/Users/xpitfire/workspace/cortex/sema/examples/biological-computer/runs/physicell/direct.json",
+        "/Users/xpitfire/workspace/cortex/sema/examples/biological-computer/runs/physicell/sema.json",
+    )
+    print(result)

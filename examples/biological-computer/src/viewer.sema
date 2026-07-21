@@ -1,4 +1,8 @@
-"""Typed Sema membrane for the bounded multiscale viewer scene exporter."""
+"""Native scene verification, composition binding, and bounded viewer export."""
+
+from std.crypto import file_sha256, sha256_json, sha256_text
+from std.json import decode as decode_json, encode as encode_json, read as read_json
+from biological_computer.api import biological_api_contract
 
 assure silver
 
@@ -14,22 +18,243 @@ struct ViewerSceneArtifact:
     atoms: int
     bonds: int
     frames: int
-    invariant schema == "sema.multiscale-viewer/v1"
+    volume_result_sha256: str
+    volume_frames: int
+    cellular_voxels: int
+    tissue_voxels: int
+    scene_instances: int
+    protein_atoms: int
+    scenarios: int
+    invariant schema == "sema.multiscale-viewer/v4"
     invariant len(path) > 0
     invariant bytes > 0 and bytes <= 4194304
-    invariant len(scene_sha256) == 64
-    invariant len(file_sha256) == 64
-    invariant len(source_result_sha256) == 64
-    invariant len(source_frames_sha256) == 64
-    invariant atoms > 0 and atoms <= 256
-    invariant bonds > 0 and bonds <= 512
+    invariant len(scene_sha256) == 64 and len(file_sha256) == 64
+    invariant len(source_result_sha256) == 64 and len(source_frames_sha256) == 64
+    invariant atoms > 0 and atoms <= 256 and bonds > 0 and bonds <= 512
     invariant frames > 0 and frames <= 101
+    invariant len(volume_result_sha256) == 64
+    invariant volume_frames > 1 and volume_frames <= 64
+    invariant cellular_voxels > 0 and cellular_voxels <= 131072
+    invariant tissue_voxels > 0 and tissue_voxels <= 131072
+    invariant scene_instances > 0 and scene_instances <= 16384
+    invariant protein_atoms > 0 and protein_atoms <= 4096
+    invariant scenarios > 0 and scenarios <= 16
 
 
-bridge python.inline viewer_backend from "foreign/python/prepare_multiscale_viewer.py":
-    deps "python>=3.12,<3.13"
-    expose:
-        def prepare() -> ViewerSceneArtifact !{ffi.call}:
-            sem "Verify the canonical recording and publish a bounded renderer scene"
-            ensure len(result.file_sha256) == 64
-            ensure result.atoms > 0 and result.bonds > 0 and result.frames > 0
+def ala2_topology_bonds() -> list[list[int]] !{}:
+    return [
+        [4, 1], [4, 5], [1, 0], [1, 2], [1, 3], [4, 6], [14, 8],
+        [14, 15], [8, 10], [8, 9], [8, 6], [10, 11], [10, 12], [10, 13],
+        [7, 6], [14, 16], [18, 19], [18, 20], [18, 21], [18, 16], [17, 16],
+    ]
+
+
+def parse_pinned_topology(pdb_text: str) -> dict[str, any] !{}:
+    sem "Parse the source-bound alanine PDB metadata in native Sema and attach its curated OpenMM topology"
+    require len(pdb_text) > 0 and len(pdb_text) <= 1048576
+    atoms = []
+    for line in pdb_text.split("\n"):
+        if not line.startswith("ATOM") or len(line) < 78:
+            continue
+        residue_name = line.substring(17, 3).strip()
+        if residue_name == "HOH" or residue_name == "WAT":
+            continue
+        name = line.substring(12, 4).strip()
+        element = line.substring(76, 2).strip()
+        if len(element) == 0:
+            element = name.substring(0, 1)
+        atoms.append({
+            "source_index": int(line.substring(6, 5).strip()) - 1,
+            "element": element,
+            "residue_name": residue_name,
+            "residue_id": line.substring(22, 4).strip(),
+            "name": name,
+        })
+    bonds = ala2_topology_bonds()
+    ensure len(atoms) == 22 and len(bonds) == 21
+    ensure all(bond[0] < len(atoms) and bond[1] < len(atoms) for bond in bonds)
+    return {"atoms": atoms, "bonds": bonds}
+
+def atom_style(element: str) -> dict[str, any] !{}:
+    if element == "H":
+        return {"color": "#edf3f6", "radius_angstrom": 1.2}
+    if element == "C":
+        return {"color": "#424c56", "radius_angstrom": 1.7}
+    if element == "N":
+        return {"color": "#396ec6", "radius_angstrom": 1.55}
+    if element == "O":
+        return {"color": "#e7554f", "radius_angstrom": 1.52}
+    if element == "S":
+        return {"color": "#e4b84e", "radius_angstrom": 1.8}
+    return {"color": "#9a7fb4", "radius_angstrom": 1.6}
+
+
+def decorate_topology(raw: dict[str, any]) -> dict[str, any] !{}:
+    ensure len(raw["atoms"]) > 0 and len(raw["atoms"]) <= 256 and len(raw["bonds"]) > 0
+    atoms = []
+    mut index = 0
+    for atom in raw["atoms"]:
+        style = atom_style(atom["element"])
+        atoms.append({
+            "index": index,
+            "source_index": atom["source_index"],
+            "element": atom["element"],
+            "label": atom["residue_name"] + ":" + atom["residue_id"] + ":" + atom["name"],
+            "color": style["color"],
+            "radius_angstrom": style["radius_angstrom"],
+        })
+        index = index + 1
+    return {"atoms": atoms, "bonds": raw["bonds"]}
+
+
+def load_frames(source: dict[str, any]) -> list[any] !{fs.read}:
+    frames_path = "runs/cpu/" + path.basename(source["frames_path"])
+    ensure path.is_relative_to(frames_path, "runs/cpu")
+    ensure file_sha256(frames_path) == source["frames_sha256"]
+    payload = fs.read_text(frames_path)?
+    frames = [decode_json(line) for line in payload.split("\n") if len(line) > 0]
+    ensure len(frames) == source["frames"] and len(frames) > 0 and len(frames) <= 101
+    return frames
+
+
+def measurement_sources() -> list[any] !{}:
+    return [{
+        "id": "idr0116-deboer-npod",
+        "title": "Large-scale electron microscopy database for human type 1 diabetes",
+        "sample": "Homo sapiens pancreatic islet tissue",
+        "modality": "scanning-transmission electron microscopy",
+        "fidelity": "measured",
+        "data_doi": "10.17867/10000168",
+        "publication_doi": "10.1038/s41467-020-16287-5",
+        "license": "CC-BY-4.0",
+        "image_id": 13457674,
+        "image_name": "6229-2015-246.ome.tiff",
+        "pixel_size_nm": 2.52784054231644,
+        "dimensions_px": [47284, 47229],
+        "preview_url": "https://cdn.ncbi.nlm.nih.gov/pmc/blobs/8148/7235089/e8391cb31b2a/41467_2020_16287_Fig1_HTML.jpg",
+        "deep_zoom_url": "https://idr.openmicroscopy.org/webclient/?show=image-13457674",
+        "attribution": "de Boer et al., Nature Communications 11, 2475 (2020), IDR0116",
+        "warning": "Static measured reference; it does not depict the simulated live state",
+    }]
+
+
+def composition_profiles() -> dict[str, any] !{}:
+    return {
+        "beta": {"name": "β cell", "hormone": "insulin / IAPP", "markers": ["INS", "IAPP", "PCSK1", "SLC30A8"], "granule": "dense crystalline core; sulfur-rich insulin", "elements": ["N", "S"], "structures": ["RCSB 6S34"], "evidence": "10.1038/s41467-020-16287-5"},
+        "alpha": {"name": "α cell", "hormone": "glucagon", "markers": ["GCG", "TTR", "LOXL4", "IRX2"], "granule": "dense round core; phosphorus-enriched", "elements": ["N", "P"], "structures": ["RCSB 1GCN"], "evidence": "10.1038/s41467-020-16287-5"},
+        "delta": {"name": "δ cell", "hormone": "somatostatin", "markers": ["SST", "HHEX", "RBP4", "GHSR"], "granule": "homogeneous low-density endocrine granule", "elements": ["N"], "structures": [], "evidence": "10.1038/s41467-020-16287-5"},
+        "pp": {"name": "PP / γ cell", "hormone": "pancreatic polypeptide", "markers": ["PPY", "PNLIPRP1", "CARTPT"], "granule": "small electron-dense endocrine granule", "elements": ["N"], "structures": [], "evidence": "10.1038/s41467-020-16287-5"},
+        "acinar": {"name": "Acinar cell", "hormone": "digestive enzyme cargo", "markers": ["PRSS1", "AMY2A", "CPA1", "REG1A"], "granule": "large apical zymogen granules", "elements": ["N"], "structures": [], "evidence": "10.1038/s41467-020-16287-5"},
+        "adipocyte": {"name": "Adipocyte", "hormone": "adipokine / lipid cargo", "markers": ["PLIN1", "ADIPOQ", "FABP4", "LPL"], "granule": "dominant neutral-lipid droplet; peripheral nucleus", "elements": ["C", "O"], "structures": [], "evidence": "model descriptor"},
+        "immune": {"name": "Innate immune cell", "hormone": "granule and cytokine cargo", "markers": ["PTPRC", "S100A8", "S100A9", "FCGR3B"], "granule": "heterogeneous lysosomal / secretory granules", "elements": ["N", "S"], "structures": [], "evidence": "10.1038/s41467-020-16287-5"},
+        "vessel": {"name": "Microvascular segment", "hormone": "blood plasma and endothelial membrane", "markers": ["PECAM1", "VWF", "KDR", "CD34"], "granule": "Weibel-Palade bodies in endothelial wall", "elements": ["N", "P", "S"], "structures": [], "evidence": "10.2337/db09-1177"},
+    }
+
+
+pub def prepare_viewer() -> ViewerSceneArtifact !{ffi.call, fs.read, fs.write}:
+    sem "Verify scientific artifacts in native Sema and publish a composition-bound scene"
+    result = read_json("runs/cpu/cpu-result.json")
+    ensure result["schema"] == "sema.openmm-benchmark/v1"
+    result_digest = result["result_sha256"]
+    result_identity = {key: value for key, value in result.items() if key != "result_sha256" and key != "frames_path" and key != "initial_forces_path" and key != "minimized_forces_path"}
+    ensure sha256_json(result_identity) == result_digest
+    frames = load_frames(result)
+    raw_topology = parse_pinned_topology(fs.read_text(".sema/cache/inputs/" + result["input_sha256"] + ".pdb")?)
+    topology = decorate_topology(raw_topology)
+    ensure all(len(frame["peptide_positions_nm"]) == len(topology["atoms"]) for frame in frames)
+    volume_result = read_json("runs/volumes/cellular-tissue.json")
+    ensure volume_result["schema"] == "sema.biological-volume-result/v1" and volume_result["phase10_technical_pass"]
+    ensure volume_result["source_binding_pass"] and len(volume_result["result_sha256"]) == 64
+    ensure volume_result["source_result_sha256"] == volume_result["volumes"]["source"]["result_sha256"]
+    volume_digest = fs.read_text("runs/volumes/cellular-tissue.json.sha256")?.split(" ")[0]
+    ensure file_sha256("runs/volumes/cellular-tissue.json") == volume_digest
+    volumes = volume_result["volumes"]
+    ensure volumes["schema"] == "sema.biological-volume-frames/v2"
+    ensure volumes["cellular"]["schema"] == "sema.segment-volume/v1" and volumes["tissue"]["schema"] == "sema.segment-volume/v1"
+    scene_model = volumes["scene_model"]
+    ensure scene_model["schema"] == "sema.biological-scene-model/v1"
+    ensure scene_model["tissue"]["cell_count"] <= scene_model["budgets"]["max_visible_instances"]
+    cellular_contexts = scene_model["cellular"]["contexts"]
+    ensure len(cellular_contexts) == 8 and len(scene_model["detail_bindings"]) == 17
+    context_ids = [context["id"] for context in cellular_contexts]
+    ensure all(context_id in context_ids for context_id in ["beta", "alpha", "delta", "pp", "acinar", "adipocyte", "immune", "vessel"])
+    for context in cellular_contexts:
+        ensure context["kind"] == "cell" or context["kind"] == "vessel"
+        ensure context["radius_um"] > 0.0 and context["nucleus_radius_um"] > 0.0
+        ensure len(context["shape"]) == 3 and len(context["nucleus_offset_um"]) == 3
+        ensure context["counts"]["granule"] > 0 and context["counts"]["mitochondrion"] > 0
+        ensure context["counts"]["receptor"] > 0 and context["counts"]["protein"] > 0
+        ensure context["molecular_fidelity"] == "derived" or context["molecular_fidelity"] == "illustrative"
+    visual_frames = []
+    for frame in frames:
+        visual_frames.append({
+            "step": frame["step"],
+            "physical_time_ps": frame["physical_time_ps"],
+            "positions_angstrom": [[coordinate * 10.0 for coordinate in position] for position in frame["peptide_positions_nm"]],
+            "forces_kj_mol_nm": frame["peptide_forces_kj_mol_nm"],
+            "potential_energy_kj_mol": frame["potential_energy_kj_mol"],
+            "kinetic_energy_kj_mol": frame["kinetic_energy_kj_mol"],
+            "max_force_kj_mol_nm": frame["max_force_kj_mol_nm"],
+            "phi_rad": frame["phi_rad"],
+            "psi_rad": frame["psi_rad"],
+            "energy_terms_kj_mol": frame["energy_terms_kj_mol"],
+        })
+    volume_frames = {key: value for key, value in volumes.items() if key != "scene_model"}
+    scene = {
+        "schema": "sema.multiscale-viewer/v4",
+        "scenario_id": result["benchmark_id"],
+        "source": {
+            "mode": "canonical_recording_replay",
+            "live_compute": false,
+            "geometry_origin": "measured_reference_plus_bounded_model",
+            "result_sha256": result_digest,
+            "frames_sha256": result["frames_sha256"],
+            "model_sha256": result["system_sha256"],
+            "parameter_sha256": result["config_sha256"],
+            "equation_version": 2,
+            "parameter_version": 2,
+            "volume_result_sha256": volume_result["result_sha256"],
+            "volume_file_sha256": file_sha256("runs/volumes/cellular-tissue.json"),
+            "volume_payload_sha256": volume_result["volume_payload_sha256"],
+            "volume_profile_id": volume_result["profile_id"],
+        },
+        "topology": topology,
+        "frames": visual_frames,
+        "volumes": volume_frames,
+        "scene_model": scene_model,
+        "measurement_sources": measurement_sources(),
+        "api_contract": biological_api_contract(),
+        "composition_profiles": composition_profiles(),
+        "lod": [
+            {"id": "atomic", "scale_label": "0.1–10 nm", "available": true, "fidelity": "canonical", "origin": "reconstructed", "representation": "element-colored atoms plus strain-coded covalent cylinders", "warning": "RCSB 6S34 neighborhood; edited motion is a bounded mechanical model"},
+            {"id": "molecular", "scale_label": "1 nm–1 µm", "available": true, "fidelity": "canonical", "origin": "reconstructed", "representation": "ball-and-stick insulin topology with distinct atom and bond channels", "warning": "RCSB 6S34 assembly geometry; live motion is not molecular dynamics"},
+            {"id": "cellular", "scale_label": "1–100 µm", "available": true, "fidelity": "measured_reference", "origin": "measured", "representation": "IDR0116 nanotomy reference plus composition-specific modeled organelles", "warning": "Measured image is static; intervention geometry remains a bounded model"},
+            {"id": "tissue", "scale_label": "0.1–1 mm", "available": true, "fidelity": "measured_reference", "origin": "measured", "representation": "typed endocrine, exocrine, immune, matrix, and lumen-bearing vascular anatomy", "warning": "Measured IDR reference and modeled scene are displayed separately"},
+        ],
+    }
+    scene["scene_sha256"] = sha256_json(scene)
+    payload = encode_json(scene)
+    ensure len(payload) <= 4194304
+    output_path = "viewer/public/data/scene.json"
+    fs.write_text(output_path, payload)?
+    file_digest = sha256_text(payload)
+    fs.write_text(output_path + ".sha256", file_digest + "  scene.json\n")?
+    return ViewerSceneArtifact(
+        schema=scene["schema"],
+        path=output_path,
+        bytes=len(payload),
+        scene_sha256=scene["scene_sha256"],
+        file_sha256=file_digest,
+        source_result_sha256=result_digest,
+        source_frames_sha256=result["frames_sha256"],
+        atoms=len(topology["atoms"]),
+        bonds=len(topology["bonds"]),
+        frames=len(frames),
+        volume_result_sha256=volume_result["result_sha256"],
+        volume_frames=volume_result["frames"],
+        cellular_voxels=volume_result["cellular_voxels"],
+        tissue_voxels=volume_result["tissue_voxels"],
+        scene_instances=scene_model["tissue"]["cell_count"],
+        protein_atoms=scene_model["molecular"]["positions_angstrom"]["items"],
+        scenarios=len(scene_model["scenarios"]),
+    )

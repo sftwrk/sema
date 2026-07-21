@@ -55,6 +55,9 @@ module.exports = grammar({
     [$.primary_expression, $.lambda_parameter],
     [$.except_effects],
     [$._target, $.validate_assignment],
+    [$.primary_expression, $.dotted_name],
+    [$._case_pattern_atom, $.primary_expression],
+    [$._case_pattern_atom, $.lambda_parameter, $.primary_expression],
   ],
 
   supertypes: $ => [
@@ -278,8 +281,17 @@ module.exports = grammar({
       ),
     ),
 
-    _left_hand_side: $ => choice($._target, $.target_list),
-    target_list: $ => prec(-1, seq($._target, repeat1(seq(',', $._target)))),
+    _left_hand_side: $ => choice(
+      $._target,
+      $.target_list,
+      $.tuple_pattern,
+      $.constructor_assignment_pattern,
+    ),
+    target_list: $ => prec(-1, seq($.case_pattern, repeat1(seq(',', $.case_pattern)))),
+    constructor_assignment_pattern: $ => prec(1, seq(
+      field('name', $.dotted_name),
+      $.case_pattern_arguments,
+    )),
     _target: $ => choice(
       $.identifier,
       alias('native', $.identifier),
@@ -340,7 +352,7 @@ module.exports = grammar({
       field('body', $.block),
     ),
 
-    _for_targets: $ => commaSep1($.identifier),
+    _for_targets: $ => sep1($.case_pattern, ','),
 
     match_statement: $ => seq(
       'match',
@@ -366,13 +378,30 @@ module.exports = grammar({
       alias('_', $.wildcard_pattern),
       $.string,
       $.number,
+      $.true,
+      $.false,
+      $.none,
+      $.tuple_pattern,
+      alias($.identifier, $.bind_pattern),
+      $.qualified_pattern,
       $.class_pattern,
     ),
 
-    class_pattern: $ => seq(
-      field('name', $.dotted_name),
-      optional($.case_pattern_arguments),
+    tuple_pattern: $ => seq(
+      '(',
+      commaSep1($.case_pattern),
+      optional(','),
+      ')',
     ),
+
+    class_pattern: $ => prec(1, seq(
+      field('name', $.dotted_name),
+      $.case_pattern_arguments,
+    )),
+    qualified_pattern: $ => prec(1, seq(
+      $.identifier,
+      repeat1(seq('.', $.identifier)),
+    )),
 
     case_pattern_arguments: $ => seq(
       '(',
@@ -1591,6 +1620,7 @@ module.exports = grammar({
       $.string,
       $.true,
       $.false,
+      $.none,
       $.attribute,
       $.subscript,
       $.semantic_subscript,
@@ -1608,6 +1638,7 @@ module.exports = grammar({
 
     true: _ => 'true',
     false: _ => 'false',
+    none: _ => 'None',
 
     attribute: $ => prec(PREC.postfix, seq(
       field('object', $.primary_expression),

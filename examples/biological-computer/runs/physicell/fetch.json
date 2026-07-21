@@ -1,0 +1,39 @@
+{
+  "architecture_verified": true,
+  "architectures": [
+    "x86_64",
+    "arm64"
+  ],
+  "archive_state": "verified_cached",
+  "arm64_dependencies": [
+    "/usr/lib/libSystem.B.dylib"
+  ],
+  "asset_bytes": 2371922,
+  "asset_ci_attestation_available": false,
+  "asset_created_at": "2025-03-01T17:02:35Z",
+  "asset_id": 233689828,
+  "asset_name": "template-macos.tar.gz",
+  "asset_sha256": "8cd4248774cf3fcb92c766df730132e5066566bd63d0a858f8d1ecb7734d4e0f",
+  "asset_uploader": "drbergman",
+  "asset_url": "https://github.com/MathCancer/PhysiCell/releases/download/1.14.2/template-macos.tar.gz",
+  "binary_bytes": 7656072,
+  "binary_path": "/Users/xpitfire/workspace/cortex/sema/examples/biological-computer/.physicell-cache/template-1.14.2-macos-universal/project",
+  "binary_sha256": "b763745d0701726bab94ff809ddc04313dc730b578c52ec325048add5a1fcd41",
+  "draft": false,
+  "evidence_sha256": "0d6f8b07e94d036ab761d2cb5703fda4f9b2f16fb264b2c934658683c83a9c5d",
+  "extract_state": "verified_cached",
+  "host_architecture": "arm64",
+  "license": "BSD-3-Clause",
+  "license_verified": true,
+  "prerelease": false,
+  "published_at": "2025-01-20T22:24:51Z",
+  "release_id": 195728373,
+  "release_name": "Version 1.14.2",
+  "schema": "sema.physicell-fetch/v1",
+  "tag_commit": "dbd3499250141b27600e91e501c54c46f68f2763",
+  "tag_name": "1.14.2",
+  "universal_build_recipe_verified": true,
+  "version": "1.14.2",
+  "workflow_sha256": "0828e1d77e6e4a756e0726364d371135860610208a284767c2b6badf83a09f10",
+  "workflow_url": "https://raw.githubusercontent.com/MathCancer/PhysiCell/dbd3499250141b27600e91e501c54c46f68f2763/.github/workflows/build_binaries.yml"
+}

@@ -100,6 +100,8 @@ pub fn check_file(path: &Path) -> Vec<Diagnostic> {
 
 /// Check a whole project: per-file checks plus cross-module import resolution.
 pub fn check_project(root: &Path) -> Result<Vec<Diagnostic>, String> {
+    let canonical_root = crate::loader::canonical_project_root(root)?;
+    let root = canonical_root.as_path();
     let mut modules: Vec<(String, String, String, Module)> = Vec::new(); // (module, file, src, ast)
     let mut diags = Vec::new();
     let manifest_grade = manifest_grade(root)?;
@@ -495,7 +497,7 @@ fn collect_result_bindings(body: &[Stmt], bindings: &mut Vec<Span>) {
 fn target_binds_result(target: &AssignTarget) -> bool {
     match target {
         AssignTarget::Name(name) => name == "result",
-        AssignTarget::Tuple(patterns) => patterns.iter().any(pattern_binds_result),
+        AssignTarget::Pattern(pattern) => pattern_binds_result(pattern),
         AssignTarget::Expr(_) => false,
     }
 }

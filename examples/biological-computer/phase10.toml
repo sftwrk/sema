@@ -1,0 +1,49 @@
+schema = "sema.phase10-qualification-profile/v1"
+profile_id = "apple_m3_max_chrome_webgl2_v1"
+evidence_path = "runs/phase10/render-evidence.json"
+visual_regression_replay_path = "runs/phase10/visual-regression-replay.json"
+scene_path = "viewer/public/data/scene.json"
+bundle_root = "viewer/dist/assets"
+screenshot_root = "runs/phase10/screenshots"
+scales = ["atomic", "molecular", "cellular", "tissue"]
+
+[reference]
+id = "idr0116-deboer-npod"
+metadata_sha256 = "eff659d17fd8dd6338d4bc47ceb0a13f8ea818bb250f8a95e5b0a3e4440c1e16"
+preview_sha256 = "70da438d568af067b7e1dd2842c8d7d6ef62320cddcca1397c0a0215b01a555f"
+role = "external_reference_only"
+geometry_input = false
+
+[thresholds]
+minimum_scale_fps = 30.0
+maximum_reported_fps_residual = 0.5
+maximum_fov_um = 1000.0
+interaction_hz = 60
+maximum_interaction_interval_residual_ms = 3.0
+canonical_update_hz = 10
+maximum_canonical_update_interval_residual_ms = 15.0
+maximum_pick_p95_ms = 16.67
+maximum_dropped_frames_per_scale = 4
+minimum_scale_frame_samples = 30
+maximum_scale_frame_samples = 600
+minimum_interaction_samples = 60
+maximum_interaction_samples = 600
+minimum_canonical_updates = 10
+maximum_canonical_updates = 100
+minimum_pick_samples = 30
+maximum_pick_samples = 1000
+maximum_gpu_samples = 600
+maximum_pick_roundtrips = 16384
+maximum_semantic_stability_records = 4
+maximum_unsupported_layers = 32
+maximum_evidence_bytes = 16777216
+
+[artifacts]
+scene_sha256 = "ccceee832f287bb28809176efd405f0dd69f5fd34d31b78229e627b5bde9b26f"
+bundle_sha256 = "ea96513f72704dd215804fe956c055641ce04bb55d6d681353174564c23e6c3e"
+
+[screenshots]
+atomic = "382cd172a703d87ed162ae09c80a0b9e278337181b45e4b7dcd7e0679c3004ee"
+molecular = "f0eef21eb7b2d4f9b7776bd1e12c818bcc00a8c5c07acd6a3e177a79885e6aeb"
+cellular = "bfdab9a6023784e6d54b9b77f79171283465a9e2cfe7cd0f036858481365bbed"
+tissue = "60142de57672d780a003993b76b72529472b7b6331ac031ebfbbc9746c6895ef"

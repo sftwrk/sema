@@ -1,0 +1,74 @@
+"""Human insulin solution-thermodynamics model with pinned experimental evidence."""
+
+assure silver
+
+
+struct InsulinThermodynamicsResult:
+    schema: str
+    profile_id: str
+    config_sha256: str
+    artifact_sha256: str
+    pmid: str
+    doi: str
+    subject: str
+    assay: str
+    temperature_k: f64
+    buffer: str
+    ph: f64
+    zinc_added: bool
+    ligand_added: bool
+    independent_experiments: int
+    kd_micromolar: f64
+    kd_sem_micromolar: f64
+    reported_dissociation_free_energy_kj_mol: f64
+    reported_dissociation_free_energy_sem_kj_mol: f64
+    modeled_dissociation_free_energy_kj_mol: f64
+    modeled_dissociation_free_energy_sem_kj_mol: f64
+    modeled_binding_free_energy_kj_mol: f64
+    free_energy_residual_kj_mol: f64
+    uncertainty_residual_kj_mol: f64
+    combined_z_score: f64
+    condition_pass: bool
+    thermodynamic_pass: bool
+    validated: bool
+    evidence_class: str
+    new_atomistic_simulation: bool
+    result_sha256: str
+    direct_oracle_result_sha256: str
+    direct_oracle_path: str
+    direct_parity_pass: bool
+    result_path: str
+    invariant schema == "sema.insulin-thermodynamics-result/v1"
+    invariant len(profile_id) > 0
+    invariant len(config_sha256) == 64
+    invariant len(artifact_sha256) == 64
+    invariant len(pmid) > 0
+    invariant len(doi) > 0
+    invariant len(subject) > 0
+    invariant len(assay) > 0
+    invariant temperature_k > 0.0
+    invariant len(buffer) > 0
+    invariant ph > 0.0 and ph <= 14.0
+    invariant independent_experiments > 1
+    invariant kd_micromolar > 0.0
+    invariant kd_sem_micromolar >= 0.0
+    invariant reported_dissociation_free_energy_kj_mol > 0.0
+    invariant reported_dissociation_free_energy_sem_kj_mol >= 0.0
+    invariant modeled_dissociation_free_energy_kj_mol > 0.0
+    invariant modeled_dissociation_free_energy_sem_kj_mol >= 0.0
+    invariant modeled_binding_free_energy_kj_mol < 0.0
+    invariant free_energy_residual_kj_mol >= 0.0
+    invariant uncertainty_residual_kj_mol >= 0.0
+    invariant combined_z_score >= 0.0
+    invariant len(result_sha256) == 64
+    invariant len(direct_oracle_result_sha256) == 64
+    invariant len(direct_oracle_path) > 0
+    invariant len(result_path) > 0
+    invariant evidence_class == "validated_human_solution_thermodynamics" or evidence_class ==    "failed_human_solution_thermodynamics"
+
+
+bridge python.inline insulin_backend from "foreign/python/insulin_backend.py":
+    deps "python>=3.12,<3.13"
+    expose:
+        def run_profile(config_path: str, oracle_path: str, output_path: str) -> InsulinThermodynamicsResult !{ffi.call}:
+            sem "Validate human insulin monomer-dimer thermodynamics against a pinned eight-experiment ITC reference"

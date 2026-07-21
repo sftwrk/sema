@@ -1,0 +1,555 @@
+{
+  "arm64_dependencies": [
+    "/usr/lib/libSystem.B.dylib"
+  ],
+  "artifact_directory": "/Users/xpitfire/workspace/cortex/sema/examples/biological-computer/runs/physicell/direct.artifacts",
+  "binary_architectures": [
+    "x86_64",
+    "arm64"
+  ],
+  "binary_bytes": 7656072,
+  "binary_sha256": "b763745d0701726bab94ff809ddc04313dc730b578c52ec325048add5a1fcd41",
+  "cell_secretion_uptake_coupling_pass": true,
+  "concentration_transfer_pass": true,
+  "config_path": "physicell.toml",
+  "config_sha256": "5de93dde493a8e39e451a4574c5c6b9a980eb2beee4f102e28647cba253ae501",
+  "config_xml_field_coupling_pass": true,
+  "corrupt_asset_failure_typed": true,
+  "corrupt_binary_failure_typed": true,
+  "corrupt_failure_typed": true,
+  "coupled_dimer_mean_delta_micromolar": 0.00041015624996809663,
+  "coupled_external_dimer_mass_delta_micromolar_micrometer3": 52.49999999591637,
+  "coupled_external_monomer_mass_delta_micromolar_micrometer3": -965.7152294788602,
+  "coupled_internalized_dimer_delta_micromolar_micrometer3": -52.5,
+  "coupled_internalized_monomer_delta_micromolar_micrometer3": 965.7152294738084,
+  "coupled_mass_transfer_relative_residual": 7.778345164339213e-11,
+  "coupled_monomer_mean_delta_micromolar": -0.007544650230303596,
+  "coupled_spatial_cv": 0.0039008918635406228,
+  "direct_parity_pass": true,
+  "direct_residual": 0.0,
+  "direct_result_sha256": "ac0c476c978986ea7272b857b1c36d115dc9b3d3f36050c570c519ce8022d636",
+  "evidence_class": "validated_stock_prebuilt_field_coupling",
+  "executable_pass": true,
+  "execution": {
+    "scenario_executions": [
+      {
+        "captured_output_bytes": 5603,
+        "final_cell_mat_sha256": "e8616dc0d804c57f01fa1cfa82e1c22efd0bf123e30c9a4df4364b15a89b5f1b",
+        "final_mat_sha256": "d0f1948f3c54bc5c75ad4859d691bbbea135d611a18de2a54d83e5fd0e4476fd",
+        "final_xml_sha256": "800b16e9a5c3db56da77e9083d3e7ba7991d4d37364bb39381e5febffa068075",
+        "initial_cell_mat_sha256": "174e3dc748bca612567210f99c49703d5489914a50c02254d537a43e889998c7",
+        "initial_mat_sha256": "5e26bdf926657a120db1cd76fac6f3c4c08aafe7ccf9cc91b064c45fb1d4a25b",
+        "initial_xml_sha256": "1ea012b0e1e5884568cbf3019ea19c1ef4637a83cf327bad868cb00ae5a7f636",
+        "name": "target",
+        "output_bytes": 56665,
+        "output_files": 35,
+        "wall_runtime_s": 0.03300437517464161
+      },
+      {
+        "captured_output_bytes": 5636,
+        "final_cell_mat_sha256": "e8616dc0d804c57f01fa1cfa82e1c22efd0bf123e30c9a4df4364b15a89b5f1b",
+        "final_mat_sha256": "ba4e412b44af693095916f6b1149cc1ea9ad9257f655f8fb30022e4b3c0a8d3b",
+        "final_xml_sha256": "c0901e7d806066c1ddc6ba48c7bc6cc5939a9446d0999921be92e2ac29f4182e",
+        "initial_cell_mat_sha256": "174e3dc748bca612567210f99c49703d5489914a50c02254d537a43e889998c7",
+        "initial_mat_sha256": "dc3beb2573da45c5320c621906024b2519f486f53262c6963d1728e01d758615",
+        "initial_xml_sha256": "426f8c8ed2abf33a080d31b9ff492057f1994b7a49ddda25ac60392ad2cf624a",
+        "name": "uncertainty_lower_dimer",
+        "output_bytes": 56682,
+        "output_files": 35,
+        "wall_runtime_s": 0.028093792032450438
+      },
+      {
+        "captured_output_bytes": 5635,
+        "final_cell_mat_sha256": "e8616dc0d804c57f01fa1cfa82e1c22efd0bf123e30c9a4df4364b15a89b5f1b",
+        "final_mat_sha256": "2cc2339b42d392878ce756adf8c4301be2c41107aab807f1e12b05d9cc657c0a",
+        "final_xml_sha256": "f3c1e935615bd6ec353b638cb75343316579c8bdadfd7a3884c71ba8c4d13eb3",
+        "initial_cell_mat_sha256": "174e3dc748bca612567210f99c49703d5489914a50c02254d537a43e889998c7",
+        "initial_mat_sha256": "cdc4212868e94c8526e67499d4d9d505032b4501c79f5864ede5e56eaca0cc5a",
+        "initial_xml_sha256": "242f922686e12cafa49739a281b53d36d0aaf8c257df5c2dce2fca68e99beee3",
+        "name": "uncertainty_upper_dimer",
+        "output_bytes": 56682,
+        "output_files": 35,
+        "wall_runtime_s": 0.027331457938998938
+      },
+      {
+        "captured_output_bytes": 5616,
+        "final_cell_mat_sha256": "ee35deaf66b840d753eea51400d34cbccd4503bc0622188023ac4fb4acdba3c2",
+        "final_mat_sha256": "50feb81ecf99dddfd64f15bb40ae1616bfc1adec623d26e7801c9927590b06d4",
+        "final_xml_sha256": "a8b40d1d4b5cc34c921ffefae2b2399a7eaaf1d1b24ca3c664586d508482a05e",
+        "initial_cell_mat_sha256": "20686d6d3be38815896ca5308f8365ab92d5cb9291a03b951711f2dd02c4a2fd",
+        "initial_mat_sha256": "5e26bdf926657a120db1cd76fac6f3c4c08aafe7ccf9cc91b064c45fb1d4a25b",
+        "initial_xml_sha256": "b9f27394cae21a1478cb527f8c5ccbb38592874f1d9c38e83bd8dfe79293dbb7",
+        "name": "cell_coupling",
+        "output_bytes": 56675,
+        "output_files": 35,
+        "wall_runtime_s": 0.02563062496483326
+      }
+    ],
+    "total_output_bytes": 226704,
+    "total_output_files": 140,
+    "total_wall_runtime_s": 0.11406025011092424
+  },
+  "failure_contract_pass": true,
+  "fetch_evidence_sha256": "0d6f8b07e94d036ab761d2cb5703fda4f9b2f16fb264b2c934658683c83a9c5d",
+  "fetch_manifest_pass": true,
+  "fetch_manifest_path": ".physicell-cache/manifest.json",
+  "fetch_manifest_schema": "sema.physicell-fetch/v1",
+  "fetch_manifest_sha256": "24480014f43f092939120496354340cddf8d69c78c80833466c59b2c8ed83a23",
+  "fetch_remote_verified": true,
+  "field_output_pass": true,
+  "host_architecture": "arm64",
+  "initial_concentration_residual_micromolar": 4.618527782440651e-14,
+  "insulin_reaction_supported": false,
+  "integration_guidance": [
+    "For insulin 2M <-> D kinetics, build custom C++ from tag 1.14.2, implement and test reaction source terms, then pin the source tree, toolchain, executable digest, and dynamic dependencies.",
+    "Preserve the digest-bound Phase8 field names, micromolar units, rate derivation, concentration brackets, and MultiCellDS mass/spatial checks when replacing the stock independent-substrate model.",
+    "Keep this prebuilt qualification as executable/platform/XML/BioFVM coupling evidence only; admit target-rate or scientific claims only after custom reaction and uncertainty validation."
+  ],
+  "license": "BSD-3-Clause",
+  "manifest_missing_failure_typed": true,
+  "manifest_tampered_failure_typed": true,
+  "manifest_unverified_failure_typed": true,
+  "mass_relative_residual": 5.275069270282982e-15,
+  "mass_transfer_pass": true,
+  "missing_failure_typed": true,
+  "mode": "direct",
+  "oversized_output_failure_typed": true,
+  "phase8_artifact_sha256": "0c48b4fc046b8efc693ba5eef4c63f143b5c6d6364e2548e590d184128db0d74",
+  "phase8_result_sha256": "7e67dda1b141043d19d762f97fb0c777141651eab78db216c644f790b22ab832",
+  "platform_pass": true,
+  "profile_id": "physicell_1_14_2_arm64_phase8_field_coupling_v1",
+  "release_asset_bytes": 2371922,
+  "release_asset_id": 233689828,
+  "release_asset_sha256": "8cd4248774cf3fcb92c766df730132e5066566bd63d0a858f8d1ecb7734d4e0f",
+  "release_version": "1.14.2",
+  "result_path": "/Users/xpitfire/workspace/cortex/sema/examples/biological-computer/runs/physicell/direct.json",
+  "result_sha256": "ac0c476c978986ea7272b857b1c36d115dc9b3d3f36050c570c519ce8022d636",
+  "scenarios": [
+    {
+      "configured_dimer_micromolar": 6.280694905438944,
+      "configured_monomer_micromolar": 7.438610189122118,
+      "coupled": false,
+      "final": {
+        "cell_substrates": {
+          "internalized_total_micromolar_micrometer3": [
+            0.0,
+            0.0
+          ],
+          "net_export_rates_micromolar_micrometer3_per_min": [
+            [
+              0.0
+            ],
+            [
+              0.0
+            ]
+          ],
+          "uptake_rates_per_min": [
+            [
+              0.0
+            ],
+            [
+              0.0
+            ]
+          ]
+        },
+        "cells": 1,
+        "fields": {
+          "insulin_dimer": {
+            "field_mass_micromolar_micrometer3": 803928.9478961811,
+            "maximum_micromolar": 6.280694905438944,
+            "mean_micromolar": 6.280694905438915,
+            "minimum_micromolar": 6.2806949054389065,
+            "spatial_cv": 1.8185592196808295e-15
+          },
+          "insulin_monomer": {
+            "field_mass_micromolar_micrometer3": 952142.1042076251,
+            "maximum_micromolar": 7.43861018912208,
+            "mean_micromolar": 7.4386101891220715,
+            "minimum_micromolar": 7.438610189122043,
+            "spatial_cv": 1.5354771033695468e-15
+          }
+        },
+        "substrates": [
+          "insulin_monomer",
+          "insulin_dimer"
+        ],
+        "total_volume_micrometer3": 128000.0,
+        "voxels": 16
+      },
+      "initial": {
+        "cell_substrates": {
+          "internalized_total_micromolar_micrometer3": [
+            0.0,
+            0.0
+          ],
+          "net_export_rates_micromolar_micrometer3_per_min": [
+            [
+              0.0
+            ],
+            [
+              0.0
+            ]
+          ],
+          "uptake_rates_per_min": [
+            [
+              0.0
+            ],
+            [
+              0.0
+            ]
+          ]
+        },
+        "cells": 1,
+        "fields": {
+          "insulin_dimer": {
+            "field_mass_micromolar_micrometer3": 803928.9478961849,
+            "maximum_micromolar": 6.280694905438944,
+            "mean_micromolar": 6.280694905438944,
+            "minimum_micromolar": 6.280694905438944,
+            "spatial_cv": 0.0
+          },
+          "insulin_monomer": {
+            "field_mass_micromolar_micrometer3": 952142.1042076311,
+            "maximum_micromolar": 7.438610189122118,
+            "mean_micromolar": 7.438610189122118,
+            "minimum_micromolar": 7.438610189122118,
+            "spatial_cv": 0.0
+          }
+        },
+        "substrates": [
+          "insulin_monomer",
+          "insulin_dimer"
+        ],
+        "total_volume_micrometer3": 128000.0,
+        "voxels": 16
+      },
+      "name": "target"
+    },
+    {
+      "configured_dimer_micromolar": 6.11693001709487,
+      "configured_monomer_micromolar": 7.766139965810259,
+      "coupled": false,
+      "final": {
+        "cell_substrates": {
+          "internalized_total_micromolar_micrometer3": [
+            0.0,
+            0.0
+          ],
+          "net_export_rates_micromolar_micrometer3_per_min": [
+            [
+              0.0
+            ],
+            [
+              0.0
+            ]
+          ],
+          "uptake_rates_per_min": [
+            [
+              0.0
+            ],
+            [
+              0.0
+            ]
+          ]
+        },
+        "cells": 1,
+        "fields": {
+          "insulin_dimer": {
+            "field_mass_micromolar_micrometer3": 782967.0421881422,
+            "maximum_micromolar": 6.11693001709487,
+            "mean_micromolar": 6.116930017094861,
+            "minimum_micromolar": 6.116930017094833,
+            "spatial_cv": 1.8672464119040167e-15
+          },
+          "insulin_monomer": {
+            "field_mass_micromolar_micrometer3": 994065.9156237072,
+            "maximum_micromolar": 7.766139965810222,
+            "mean_micromolar": 7.766139965810213,
+            "minimum_micromolar": 7.766139965810185,
+            "spatial_cv": 1.4707197754060512e-15
+          }
+        },
+        "substrates": [
+          "insulin_monomer",
+          "insulin_dimer"
+        ],
+        "total_volume_micrometer3": 128000.0,
+        "voxels": 16
+      },
+      "initial": {
+        "cell_substrates": {
+          "internalized_total_micromolar_micrometer3": [
+            0.0,
+            0.0
+          ],
+          "net_export_rates_micromolar_micrometer3_per_min": [
+            [
+              0.0
+            ],
+            [
+              0.0
+            ]
+          ],
+          "uptake_rates_per_min": [
+            [
+              0.0
+            ],
+            [
+              0.0
+            ]
+          ]
+        },
+        "cells": 1,
+        "fields": {
+          "insulin_dimer": {
+            "field_mass_micromolar_micrometer3": 782967.0421881434,
+            "maximum_micromolar": 6.11693001709487,
+            "mean_micromolar": 6.11693001709487,
+            "minimum_micromolar": 6.11693001709487,
+            "spatial_cv": 0.0
+          },
+          "insulin_monomer": {
+            "field_mass_micromolar_micrometer3": 994065.9156237132,
+            "maximum_micromolar": 7.766139965810259,
+            "mean_micromolar": 7.766139965810259,
+            "minimum_micromolar": 7.766139965810259,
+            "spatial_cv": 0.0
+          }
+        },
+        "substrates": [
+          "insulin_monomer",
+          "insulin_dimer"
+        ],
+        "total_volume_micrometer3": 128000.0,
+        "voxels": 16
+      },
+      "name": "uncertainty_lower_dimer"
+    },
+    {
+      "configured_dimer_micromolar": 6.459911309076062,
+      "configured_monomer_micromolar": 7.080177381847877,
+      "coupled": false,
+      "final": {
+        "cell_substrates": {
+          "internalized_total_micromolar_micrometer3": [
+            0.0,
+            0.0
+          ],
+          "net_export_rates_micromolar_micrometer3_per_min": [
+            [
+              0.0
+            ],
+            [
+              0.0
+            ]
+          ],
+          "uptake_rates_per_min": [
+            [
+              0.0
+            ],
+            [
+              0.0
+            ]
+          ]
+        },
+        "cells": 1,
+        "fields": {
+          "insulin_dimer": {
+            "field_mass_micromolar_micrometer3": 826868.6475617323,
+            "maximum_micromolar": 6.459911309076062,
+            "mean_micromolar": 6.459911309076034,
+            "minimum_micromolar": 6.459911309075987,
+            "spatial_cv": 3.385667504456041e-15
+          },
+          "insulin_monomer": {
+            "field_mass_micromolar_micrometer3": 906262.7048765246,
+            "maximum_micromolar": 7.080177381847877,
+            "mean_micromolar": 7.080177381847848,
+            "minimum_micromolar": 7.080177381847802,
+            "spatial_cv": 3.0890626916890455e-15
+          }
+        },
+        "substrates": [
+          "insulin_monomer",
+          "insulin_dimer"
+        ],
+        "total_volume_micrometer3": 128000.0,
+        "voxels": 16
+      },
+      "initial": {
+        "cell_substrates": {
+          "internalized_total_micromolar_micrometer3": [
+            0.0,
+            0.0
+          ],
+          "net_export_rates_micromolar_micrometer3_per_min": [
+            [
+              0.0
+            ],
+            [
+              0.0
+            ]
+          ],
+          "uptake_rates_per_min": [
+            [
+              0.0
+            ],
+            [
+              0.0
+            ]
+          ]
+        },
+        "cells": 1,
+        "fields": {
+          "insulin_dimer": {
+            "field_mass_micromolar_micrometer3": 826868.6475617359,
+            "maximum_micromolar": 6.459911309076062,
+            "mean_micromolar": 6.459911309076062,
+            "minimum_micromolar": 6.459911309076062,
+            "spatial_cv": 0.0
+          },
+          "insulin_monomer": {
+            "field_mass_micromolar_micrometer3": 906262.7048765282,
+            "maximum_micromolar": 7.080177381847877,
+            "mean_micromolar": 7.080177381847877,
+            "minimum_micromolar": 7.080177381847877,
+            "spatial_cv": 0.0
+          }
+        },
+        "substrates": [
+          "insulin_monomer",
+          "insulin_dimer"
+        ],
+        "total_volume_micrometer3": 128000.0,
+        "voxels": 16
+      },
+      "name": "uncertainty_upper_dimer"
+    },
+    {
+      "configured_dimer_micromolar": 6.280694905438944,
+      "configured_monomer_micromolar": 7.438610189122118,
+      "coupled": true,
+      "final": {
+        "cell_substrates": {
+          "internalized_total_micromolar_micrometer3": [
+            965.7152294738084,
+            -52.5
+          ],
+          "net_export_rates_micromolar_micrometer3_per_min": [
+            [
+              0.0
+            ],
+            [
+              250.0
+            ]
+          ],
+          "uptake_rates_per_min": [
+            [
+              0.25
+            ],
+            [
+              0.0
+            ]
+          ]
+        },
+        "cells": 1,
+        "fields": {
+          "insulin_dimer": {
+            "field_mass_micromolar_micrometer3": 803981.4478961807,
+            "maximum_micromolar": 6.287228000703005,
+            "mean_micromolar": 6.281105061688912,
+            "minimum_micromolar": 6.2806949054389065,
+            "spatial_cv": 0.0002516978419720677
+          },
+          "insulin_monomer": {
+            "field_mass_micromolar_micrometer3": 951176.3889781522,
+            "maximum_micromolar": 7.438610189122075,
+            "mean_micromolar": 7.431065538891814,
+            "minimum_micromolar": 7.318797234599808,
+            "spatial_cv": 0.0039008918635406228
+          }
+        },
+        "substrates": [
+          "insulin_monomer",
+          "insulin_dimer"
+        ],
+        "total_volume_micrometer3": 128000.0,
+        "voxels": 16
+      },
+      "initial": {
+        "cell_substrates": {
+          "internalized_total_micromolar_micrometer3": [
+            0.0,
+            0.0
+          ],
+          "net_export_rates_micromolar_micrometer3_per_min": [
+            [
+              0.0
+            ],
+            [
+              250.0
+            ]
+          ],
+          "uptake_rates_per_min": [
+            [
+              0.25
+            ],
+            [
+              0.0
+            ]
+          ]
+        },
+        "cells": 1,
+        "fields": {
+          "insulin_dimer": {
+            "field_mass_micromolar_micrometer3": 803928.9478961849,
+            "maximum_micromolar": 6.280694905438944,
+            "mean_micromolar": 6.280694905438944,
+            "minimum_micromolar": 6.280694905438944,
+            "spatial_cv": 0.0
+          },
+          "insulin_monomer": {
+            "field_mass_micromolar_micrometer3": 952142.1042076311,
+            "maximum_micromolar": 7.438610189122118,
+            "mean_micromolar": 7.438610189122118,
+            "minimum_micromolar": 7.438610189122118,
+            "spatial_cv": 0.0
+          }
+        },
+        "substrates": [
+          "insulin_monomer",
+          "insulin_dimer"
+        ],
+        "total_volume_micrometer3": 128000.0,
+        "voxels": 16
+      },
+      "name": "cell_coupling"
+    }
+  ],
+  "schema": "sema.physicell-result/v1",
+  "scientific_uncertainty_evidence": false,
+  "scientific_validated": false,
+  "spatial_transfer_pass": true,
+  "tag_commit": "dbd3499250141b27600e91e501c54c46f68f2763",
+  "target_rate_evidence": false,
+  "technical_qualified": true,
+  "timeout_failure_typed": true,
+  "typed_failure_classes": [
+    "PhysiCellAssetMissing",
+    "PhysiCellAssetCorrupt",
+    "PhysiCellWrongArchitecture",
+    "PhysiCellTimeout",
+    "PhysiCellOutputOversized",
+    "PhysiCellProvenanceMismatch"
+  ],
+  "uncertainty_bound_transfer_pass": true,
+  "uniform_spatial_cv": 3.385667504456041e-15,
+  "unsupported_semantics": [
+    "The official prebuilt template contains no custom insulin 2M <-> D reaction implementation.",
+    "XML-configured BioFVM substrates evolve independently by diffusion/decay and cell source/sink terms; secretion and uptake do not implement monomer-dimer association or dissociation.",
+    "Phase8 association and dissociation rates cannot be mapped to a BioFVM reaction through this stock XML schema without custom C++ and recompilation.",
+    "The lower/upper runs transfer digest-bound concentration bounds as inputs; they do not propagate parameter or model-form uncertainty."
+  ],
+  "workflow_sha256": "0828e1d77e6e4a756e0726364d371135860610208a284767c2b6badf83a09f10",
+  "wrong_arch_failure_typed": true
+}

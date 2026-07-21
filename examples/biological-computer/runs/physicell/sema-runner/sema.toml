@@ -1,0 +1,10 @@
+[package]
+name = "physicell-qualification-runner"
+edition = "2026"
+version = "0.1.0"
+
+[assurance]
+default = "silver"
+
+[interop]
+default_python = "inline"

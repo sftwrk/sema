@@ -8,11 +8,13 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use base64::Engine;
 use num_bigint::BigInt;
 use num_rational::BigRational;
 use num_traits::{FromPrimitive, One, Signed, ToPrimitive, Zero};
 use sema_core::ast::BinOp;
 use sema_core::span::Span;
+use sha2::{Digest, Sha256};
 
 use crate::dict::{DictKey, DictVal};
 use crate::errors::{ExecResult, Flow, RtError};
@@ -27,6 +29,262 @@ const HTTP_BODY_MAX_BYTES: usize = 8 << 20;
 const HTTP_REQUEST_HEADER_MAX_COUNT: usize = 128;
 const HTTP_RESPONSE_HEADER_MAX_COUNT: usize = 64;
 const HTTP_HEADER_VALUE_MAX_BYTES: usize = 8 << 10;
+
+const MAX_HASH_VALUE_BYTES: usize = 8 << 20;
+const MAX_BINARY_BYTES: usize = 8 << 20;
+const MAX_BINARY_ITEMS: usize = 2_000_000;
+
+fn sha256_value(value: &Value) -> Result<String, String> {
+    let mut digest = Sha256::new();
+    match value {
+        Value::Str(text) if text.len() <= MAX_HASH_VALUE_BYTES => digest.update(text.as_bytes()),
+        Value::List(values) if values.borrow().len() <= MAX_HASH_VALUE_BYTES => {
+            for value in values.borrow().iter() {
+                let Value::Int(byte) = value else {
+                    return Err("crypto.sha256 expects str or list[int] bytes".into());
+                };
+                digest.update([u8::try_from(*byte)
+                    .map_err(|_| "crypto.sha256 byte values must be in 0..255")?]);
+            }
+        }
+        Value::Str(_) | Value::List(_) => {
+            return Err(format!(
+                "crypto.sha256 input exceeds the {MAX_HASH_VALUE_BYTES}-byte limit"
+            ))
+        }
+        _ => return Err("crypto.sha256 expects str or list[int] bytes".into()),
+    }
+    Ok(format!("{:x}", digest.finalize()))
+}
+
+fn decode_base64_record(
+    args: &[Value],
+    operation: &str,
+    item_bytes: usize,
+) -> Result<Vec<u8>, String> {
+    if args.len() != 3 {
+        return Err(format!(
+            "binary.{operation} expects payload, expected_sha256, and max_items"
+        ));
+    }
+    let Value::Str(payload) = &args[0] else {
+        return Err(format!("binary.{operation} payload must be str"));
+    };
+    let Value::Str(expected_sha256) = &args[1] else {
+        return Err(format!("binary.{operation} expected_sha256 must be str"));
+    };
+    let Value::Int(max_items) = &args[2] else {
+        return Err(format!("binary.{operation} max_items must be int"));
+    };
+    let max_items = usize::try_from(*max_items)
+        .ok()
+        .filter(|count| *count <= MAX_BINARY_ITEMS)
+        .ok_or_else(|| format!("binary.{operation} max_items must be in 0..={MAX_BINARY_ITEMS}"))?;
+    let max_bytes = max_items
+        .checked_mul(item_bytes)
+        .ok_or_else(|| format!("binary.{operation} max_items overflows byte bounds"))?
+        .min(MAX_BINARY_BYTES);
+    if payload.len() > MAX_BINARY_BYTES {
+        return Err(format!(
+            "binary.{operation} encoded input exceeds the {MAX_BINARY_BYTES}-byte limit"
+        ));
+    }
+    let decoded_upper_bound = payload
+        .len()
+        .checked_add(3)
+        .and_then(|length| length.checked_div(4))
+        .and_then(|groups| groups.checked_mul(3))
+        .ok_or_else(|| format!("binary.{operation} encoded size overflow"))?;
+    if decoded_upper_bound > max_bytes.saturating_add(2) {
+        return Err(format!(
+            "binary.{operation} decoded input exceeds the {max_bytes}-byte operation limit"
+        ));
+    }
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(payload.as_bytes())
+        .map_err(|error| format!("binary.{operation} invalid base64: {error}"))?;
+    if bytes.len() > max_bytes || bytes.len() > MAX_BINARY_BYTES {
+        return Err(format!(
+            "binary.{operation} decoded input exceeds the {max_bytes}-byte operation limit"
+        ));
+    }
+    if bytes.len() % item_bytes != 0 {
+        return Err(format!(
+            "binary.{operation} decoded byte length {} is not divisible by {item_bytes}",
+            bytes.len()
+        ));
+    }
+    if expected_sha256.len() != 64
+        || !expected_sha256
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    {
+        return Err(format!(
+            "binary.{operation} expected_sha256 must be 64 lowercase hexadecimal characters"
+        ));
+    }
+    let digest = format!("{:x}", Sha256::digest(&bytes));
+    if digest.as_str() != expected_sha256.as_str() {
+        return Err(format!(
+            "binary.{operation} decoded SHA-256 differs from the declared digest"
+        ));
+    }
+    Ok(bytes)
+}
+
+fn decode_base64_value(args: &[Value], operation: &str) -> Result<Value, String> {
+    match operation {
+        "decode_bytes" => Ok(Value::list(
+            decode_base64_record(args, operation, 1)?
+                .into_iter()
+                .map(|byte| Value::Int(i64::from(byte)))
+                .collect(),
+        )),
+        "decode_u16_le" => Ok(Value::list(
+            decode_base64_record(args, operation, 2)?
+                .chunks_exact(2)
+                .map(|bytes| Value::Int(i64::from(u16::from_le_bytes([bytes[0], bytes[1]]))))
+                .collect(),
+        )),
+        "decode_f32_le" => {
+            let values = decode_base64_record(args, operation, 4)?
+                .chunks_exact(4)
+                .map(|bytes| f32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+                .map(|value| {
+                    if value.is_finite() {
+                        Ok(Value::Float(f64::from(value)))
+                    } else {
+                        Err(format!("binary.{operation} decoded a non-finite float"))
+                    }
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(Value::list(values))
+        }
+        _ => Err(format!("unknown binary operation binary.{operation}")),
+    }
+}
+
+fn cli_option_values(program_args: &[String], option: &str) -> Result<Vec<String>, String> {
+    if program_args.len() > 1024 {
+        return Err("program argument count exceeds the 1024-item limit".into());
+    }
+    let assignment = format!("{option}=");
+    let mut values = Vec::new();
+    let mut index = 0;
+    while index < program_args.len() {
+        let argument = &program_args[index];
+        if argument == option {
+            let Some(value) = program_args.get(index + 1) else {
+                return Err(format!("{option} requires a value"));
+            };
+            if value.starts_with("--") {
+                return Err(format!("{option} requires a value"));
+            }
+            values.push(value.clone());
+            index += 2;
+            continue;
+        }
+        if let Some(value) = argument.strip_prefix(&assignment) {
+            if value.is_empty() {
+                return Err(format!("{option} requires a value"));
+            }
+            values.push(value.to_string());
+        }
+        index += 1;
+    }
+    Ok(values)
+}
+
+pub(crate) fn cli_scalar(text: &str, template: &Value) -> Result<Value, String> {
+    match template {
+        Value::Int(_) => text
+            .parse::<i64>()
+            .map(Value::Int)
+            .map_err(|_| format!("expected integer argument, got {text:?}")),
+        Value::Float(_) => text
+            .parse::<f64>()
+            .ok()
+            .filter(|value| value.is_finite())
+            .map(Value::Float)
+            .ok_or_else(|| format!("expected finite float argument, got {text:?}")),
+        Value::Bool(_) => match text {
+            "true" | "1" => Ok(Value::Bool(true)),
+            "false" | "0" => Ok(Value::Bool(false)),
+            _ => Err(format!("expected boolean argument, got {text:?}")),
+        },
+        _ => Ok(Value::str(text)),
+    }
+}
+
+pub(crate) fn cli_option(
+    program_args: &[String],
+    option: &str,
+    default: Value,
+) -> Result<Value, String> {
+    let values = cli_option_values(program_args, option)?;
+    if values.is_empty() {
+        return Ok(default);
+    }
+    if let Value::List(defaults) = &default {
+        let template = defaults.borrow().first().cloned().unwrap_or(Value::None);
+        return Ok(Value::list(
+            values
+                .iter()
+                .map(|value| cli_scalar(value, &template))
+                .collect::<Result<Vec<_>, _>>()?,
+        ));
+    }
+    if values.len() != 1 {
+        return Err(format!("{option} may be provided only once"));
+    }
+    cli_scalar(&values[0], &default)
+}
+
+pub(crate) fn cli_typed_option(
+    program_args: &[String],
+    option: &str,
+    missing: Value,
+    template: &Value,
+) -> Result<Value, String> {
+    let values = cli_option_values(program_args, option)?;
+    if values.is_empty() {
+        return Ok(missing);
+    }
+    if values.len() != 1 {
+        return Err(format!("{option} may be provided only once"));
+    }
+    cli_scalar(&values[0], template)
+}
+
+pub(crate) fn cli_collection_option(
+    program_args: &[String],
+    option: &str,
+    element_template: &Value,
+) -> Result<Value, String> {
+    Ok(Value::list(
+        cli_option_values(program_args, option)?
+            .iter()
+            .map(|value| cli_scalar(value, element_template))
+            .collect::<Result<Vec<_>, _>>()?,
+    ))
+}
+
+fn cli_flag(program_args: &[String], option: &str) -> Result<bool, String> {
+    let count = program_args
+        .iter()
+        .filter(|argument| argument.as_str() == option)
+        .count();
+    if count > 1 {
+        return Err(format!("{option} may be provided only once"));
+    }
+    if program_args
+        .iter()
+        .any(|argument| argument.starts_with(&format!("{option}=")))
+    {
+        return Err(format!("{option} does not accept a value"));
+    }
+    Ok(count == 1)
+}
 const HTTP_REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Namespace roots that resolve to a module handle whose members dispatch here.
@@ -38,7 +296,10 @@ const NAMESPACES: &[&str] = &[
     "clock",
     "csv",
     "json",
+    "toml",
+    "crypto",
     "yaml",
+    "binary",
     "monitors",
     "fs",
     "net",
@@ -296,6 +557,17 @@ const BUILTINS: &[&str] = &[
     "flag",
     "embed",
     "file_sha256",
+    "json_read",
+    "json_decode",
+    "json_encode",
+    "toml_read",
+    "toml_decode",
+    "sha256_value",
+    "sha256_json_value",
+    "sha256_file",
+    "base64_decode_bytes",
+    "base64_decode_u16_le",
+    "base64_decode_f32_le",
     "hash_text",
     "hash_int",
     "slug",
@@ -1975,18 +2247,62 @@ pub fn call_builtin(
         "Some" => Ok(Value::some(args.into_iter().next().unwrap_or(Value::None))),
         "Ok" => Ok(Value::ok(args.into_iter().next().unwrap_or(Value::None))),
         "Err" => Ok(Value::err(args.into_iter().next().unwrap_or(Value::None))),
-        // Args-declaration DSL markers (§5.15): `option("--x", default=D)` /
-        // `flag("--x")`. In tier-0 there is no CLI, so an option resolves to
-        // its declared `default` (or unset), a flag to false.
-        "option" => Ok(kwargs
-            .into_iter()
-            .find(|(k, _)| k == "default")
-            .map(|(_, v)| v)
-            .unwrap_or(Value::None)),
-        "flag" => Ok(Value::Bool(false)),
+        // Native typed program arguments are populated only from tokens after
+        // the runner's `--` boundary.
+        "option" => {
+            let option = args.first().map(Value::text).unwrap_or_default();
+            if !option.starts_with("--") || option.len() == 2 {
+                return interp.err_at(ctx, span, "ArgParseError", "option name must start with --");
+            }
+            let default = kwargs
+                .into_iter()
+                .find(|(key, _)| key == "default")
+                .map(|(_, value)| value)
+                .unwrap_or(Value::None);
+            match cli_option(&interp.program_args, &option, default) {
+                Ok(value) => Ok(value),
+                Err(error) => interp.err_at(ctx, span, "ArgParseError", &error),
+            }
+        }
+        "flag" => {
+            let option = args.first().map(Value::text).unwrap_or_default();
+            if !option.starts_with("--") || option.len() == 2 {
+                return interp.err_at(ctx, span, "ArgParseError", "flag name must start with --");
+            }
+            match cli_flag(&interp.program_args, &option) {
+                Ok(value) => Ok(Value::Bool(value)),
+                Err(error) => interp.err_at(ctx, span, "ArgParseError", &error),
+            }
+        }
+        "json_read" => call_namespaced(interp, ctx, "json", "read", args, kwargs, span),
+        "json_decode" => call_namespaced(interp, ctx, "json", "decode", args, kwargs, span),
+        "json_encode" => call_namespaced(interp, ctx, "json", "encode", args, kwargs, span),
+        "toml_read" => call_namespaced(interp, ctx, "toml", "read", args, kwargs, span),
+        "toml_decode" => call_namespaced(interp, ctx, "toml", "decode", args, kwargs, span),
+        "sha256_value" => call_namespaced(interp, ctx, "crypto", "sha256", args, kwargs, span),
+        "sha256_json_value" => {
+            call_namespaced(interp, ctx, "crypto", "sha256_json", args, kwargs, span)
+        }
+        "sha256_file" => {
+            call_namespaced(interp, ctx, "crypto", "file_sha256", args, kwargs, span)
+        }
+        "base64_decode_bytes" => {
+            call_namespaced(interp, ctx, "binary", "decode_bytes", args, kwargs, span)
+        }
+        "base64_decode_u16_le" => {
+            call_namespaced(interp, ctx, "binary", "decode_u16_le", args, kwargs, span)
+        }
+        "base64_decode_f32_le" => {
+            call_namespaced(interp, ctx, "binary", "decode_f32_le", args, kwargs, span)
+        }
         "file_sha256" => {
             interp.check_effect_op(ctx, span, "fs.read")?;
             let p = args.first().map(Value::text).unwrap_or_default();
+            let path = match interp.project_path(&p) {
+                Ok(path) => path,
+                Err(error) => return interp.err_at(ctx, span, "Denied", &error),
+            };
+            interp.check_project_path_scope(ctx, span, "fs.read", &path)?;
             let input = match crate::config::open_confined_project_input(&interp.root, &p, "hash") {
                 Ok(input) => input,
                 Err(error) => return interp.err_at(ctx, span, "Denied", &error),
@@ -2637,7 +2953,12 @@ pub(crate) fn call_namespaced(
                     Err(e) => return interp.err_at(ctx, span, "Denied", &e),
                 };
                 interp.check_project_path_scope(ctx, span, "fs.read", &path)?;
-                match std::fs::read_to_string(&path) {
+                let input =
+                    match crate::config::open_confined_project_input(&interp.root, &p, "file") {
+                        Ok(input) => input,
+                        Err(error) => return interp.err_at(ctx, span, "IoError", &error),
+                    };
+                match input.read_to_string() {
                     Ok(text) => match json::parse(&text) {
                         Ok(value) => Ok(value),
                         Err(error) => interp.err_at(
@@ -2647,12 +2968,7 @@ pub(crate) fn call_namespaced(
                             &format!("json {}: {error}", path.display()),
                         ),
                     },
-                    Err(error) => interp.err_at(
-                        ctx,
-                        span,
-                        "IoError",
-                        &format!("json source not readable: {} ({error})", path.display()),
-                    ),
+                    Err(error) => interp.err_at(ctx, span, "IoError", &error),
                 }
             }
             // Serialize a value to a JSON string; `decode` parses a JSON string back
@@ -2670,6 +2986,81 @@ pub(crate) fn call_namespaced(
                     Err(error) => interp.err_at(ctx, span, "JsonError", &format!("json: {error}")),
                 }
             }
+            ("toml", "parse") | ("toml", "read") => {
+                let relative = args.first().map(Value::text).unwrap_or_default();
+                let path = match interp.project_path(&relative) {
+                    Ok(path) => path,
+                    Err(error) => return interp.err_at(ctx, span, "Denied", &error),
+                };
+                interp.check_project_path_scope(ctx, span, "fs.read", &path)?;
+                let input = match crate::config::open_confined_project_input(
+                    &interp.root,
+                    &relative,
+                    "file",
+                ) {
+                    Ok(input) => input,
+                    Err(error) => return interp.err_at(ctx, span, "IoError", &error),
+                };
+                match input.read_to_string() {
+                    Ok(text) => match crate::toml_codec::parse(&text) {
+                        Ok(value) => Ok(value),
+                        Err(error) => interp.err_at(
+                            ctx,
+                            span,
+                            "TomlError",
+                            &format!("toml {}: {error}", path.display()),
+                        ),
+                    },
+                    Err(error) => interp.err_at(ctx, span, "IoError", &error),
+                }
+            }
+            ("toml", "decode") | ("toml", "loads") => {
+                let text = args.first().map(Value::text).unwrap_or_default();
+                match crate::toml_codec::parse(&text) {
+                    Ok(value) => Ok(value),
+                    Err(error) => interp.err_at(ctx, span, "TomlError", &format!("toml: {error}")),
+                }
+            }
+            ("crypto", "sha256") => {
+                match sha256_value(&args.first().cloned().unwrap_or(Value::None)) {
+                    Ok(digest) => Ok(Value::str(digest)),
+                    Err(error) => interp.err_at(ctx, span, "HashError", &error),
+                }
+            }
+            ("crypto", "sha256_json") => {
+                match json::try_to_json(&args.first().cloned().unwrap_or(Value::None)) {
+                    Ok(encoded) => match sha256_value(&Value::str(encoded)) {
+                        Ok(digest) => Ok(Value::str(digest)),
+                        Err(error) => interp.err_at(ctx, span, "HashError", &error),
+                    },
+                    Err(error) => interp.err_at(ctx, span, "HashError", &error.to_string()),
+                }
+            }
+            ("crypto", "file_sha256") => {
+                interp.check_effect_op(ctx, span, "fs.read")?;
+                let relative = args.first().map(Value::text).unwrap_or_default();
+                let path = match interp.project_path(&relative) {
+                    Ok(path) => path,
+                    Err(error) => return interp.err_at(ctx, span, "Denied", &error),
+                };
+                interp.check_project_path_scope(ctx, span, "fs.read", &path)?;
+                let input = match crate::config::open_confined_project_input(
+                    &interp.root,
+                    &relative,
+                    "hash",
+                ) {
+                    Ok(input) => input,
+                    Err(error) => return interp.err_at(ctx, span, "Denied", &error),
+                };
+                match input.sha256_hex() {
+                    Ok(digest) => Ok(Value::str(digest)),
+                    Err(error) => interp.err_at(ctx, span, "FileHashError", &error),
+                }
+            }
+            ("binary", operation) => match decode_base64_value(&args, operation) {
+                Ok(value) => Ok(value),
+                Err(error) => interp.err_at(ctx, span, "BinaryDecodeError", &error),
+            },
             // YAML config surface (LANGUAGE §5.15): `parse`/`read` load a file,
             // `decode`/`loads` parse a string — same value model as `json`, so both
             // feed the config overlay identically. Malformed YAML errors loudly.

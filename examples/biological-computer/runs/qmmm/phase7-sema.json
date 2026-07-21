@@ -1,0 +1,149 @@
+{
+  "backend_source_path": "foreign/python/qmmm_multicode_backend.py",
+  "backend_source_sha256": "ad0fabd30044b92e0acbabea6df30a6deb16e833d211c56fe5e20443c3008a92",
+  "boundary_identities": [
+    {
+      "id": "A:CYS7:CB-SG",
+      "link_distance_angstrom": 1.34,
+      "link_element": "H",
+      "link_id": "LINK-H:A:CYS7:SG-CB",
+      "mm_atom": "6S34:copy1:A:CYS:7:CB:91",
+      "qm_atom": "6S34:copy1:A:CYS:7:SG:92"
+    },
+    {
+      "id": "B:CYS7:CB-SG",
+      "link_distance_angstrom": 1.34,
+      "link_element": "H",
+      "link_id": "LINK-H:B:CYS7:SG-CB",
+      "mm_atom": "6S34:copy1:B:CYS:7:CB:464",
+      "qm_atom": "6S34:copy1:B:CYS:7:SG:465"
+    }
+  ],
+  "config_sha256": "07d0a81e595b11310deca83f77eae18211af3b3692ed5c6b1305330426f8b599",
+  "direct_oracle_path": "runs/qmmm/phase7-direct.json",
+  "direct_oracle_result_sha256": "c22c96591b365858344d2df780a7b24323c9d77c123e2471e20834967eed0cc8",
+  "direct_parity_pass": true,
+  "direct_residual": 0.0,
+  "embedding_model": "fixed_preregistered_technical_point_charges_not_force_field_validated",
+  "embedding_site_identities": [
+    {
+      "atom": "6S34:copy1:A:CYS:7:CB:91",
+      "charge_e": -0.11,
+      "id": "MM:A:CYS7:CB"
+    },
+    {
+      "atom": "6S34:copy1:B:CYS:7:CB:464",
+      "charge_e": -0.11,
+      "id": "MM:B:CYS7:CB"
+    },
+    {
+      "atom": "6S34:copy1:A:CYS:7:CA:88",
+      "charge_e": 0.1,
+      "id": "MM:A:CYS7:CA"
+    },
+    {
+      "atom": "6S34:copy1:B:CYS:7:CA:461",
+      "charge_e": 0.1,
+      "id": "MM:B:CYS7:CA"
+    }
+  ],
+  "embedding_total_charge_e": -0.01999999999999999,
+  "evidence_class": "insulin_fixed_qmmm_secondary_unavailable",
+  "insulin_partition_validated": true,
+  "link_atom_ids": [
+    "LINK-H:A:CYS7:SG-CB",
+    "LINK-H:B:CYS7:SG-CB"
+  ],
+  "maximum_atomic_charge_residual_e": -1.0,
+  "maximum_energy_residual_hartree": -1.0,
+  "maximum_force_residual_hartree_per_angstrom": -1.0,
+  "multicode_charge_parity_pass": false,
+  "multicode_energy_parity_pass": false,
+  "multicode_force_parity_pass": false,
+  "multicode_reaction_coordinate_parity_pass": false,
+  "multicode_residuals_available": false,
+  "multicode_technical_pass": false,
+  "oracle_source_path": "foreign/python/qmmm_multicode_oracle.py",
+  "oracle_source_sha256": "55526b091009e910b6ea9303fead1f98e6a67b0098c103aedea4f786294c9079",
+  "partition_id": "6s34_interchain_cys_a7_b7_disulfide_fixed_v1",
+  "partition_identity_pass": true,
+  "partition_identity_sha256": "02029befc31f89b678570f88015be0255977ff5d9189bcdc7e5e154bb39f6de0",
+  "pdb_id": "6S34",
+  "phase7_validated": false,
+  "platform": "Darwin-arm64",
+  "primary_backend": "PySCF",
+  "primary_basis": "STO-3G",
+  "primary_charge_sum_residual_e": 1.199040866595169e-14,
+  "primary_converged": true,
+  "primary_energies_hartree": [
+    -787.5527002868301,
+    -787.5550357373778,
+    -787.5564002752819
+  ],
+  "primary_executed": true,
+  "primary_forces_hartree_per_angstrom": [
+    0.09522891167534908,
+    0.06108350299882659,
+    0.030441226897437446
+  ],
+  "primary_method": "RHF",
+  "primary_mulliken_charges_e": [
+    [
+      -0.03689405627211073,
+      -0.0388738335662957,
+      0.037408584779108134,
+      0.038359305059295634
+    ],
+    [
+      -0.036701110378956514,
+      -0.03883224631672988,
+      0.0372984577292107,
+      0.038234898966483466
+    ],
+    [
+      -0.03646269046856787,
+      -0.03875064130575723,
+      0.037146312213274024,
+      0.038067019561039084
+    ]
+  ],
+  "primary_scf_iterations": [
+    8,
+    8,
+    8
+  ],
+  "primary_status": "real_measured",
+  "primary_technical_pass": true,
+  "primary_version": "2.11.0",
+  "profile_id": "6s34_interchain_disulfide_fixed_qmmm_multicode_v1",
+  "qm_atom_ids": [
+    "6S34:copy1:A:CYS:7:SG:92",
+    "6S34:copy1:B:CYS:7:SG:465"
+  ],
+  "qm_charge_e": 0,
+  "reaction_coordinates_angstrom": [
+    2.029032296978363,
+    2.059032296978363,
+    2.089032296978363
+  ],
+  "result_sha256": "c22c96591b365858344d2df780a7b24323c9d77c123e2471e20834967eed0cc8",
+  "schema": "sema.qmmm-multicode-result/v2",
+  "scientific_validated": false,
+  "secondary_atomic_charges_e": [],
+  "secondary_backend": "Psi4",
+  "secondary_converged": false,
+  "secondary_energies_hartree": [],
+  "secondary_executed": false,
+  "secondary_failure_code": "QmmmSecondaryBackendUnavailable",
+  "secondary_forces_hartree_per_angstrom": [],
+  "secondary_observed_version": "unavailable",
+  "secondary_requested_version": "1.9.1",
+  "secondary_status": "unavailable",
+  "secondary_unavailable_reason": "required real Python module 'psi4' is not installed",
+  "sema_contract_source_path": "src/qmmm_multicode.sema",
+  "sema_contract_source_sha256": "a839566e38736806687daf2c9006e8504f993300e3fa22b592f6876d75e8f7e6",
+  "source_reaction_coordinate_angstrom": 2.059032296978363,
+  "spin_multiplicity": 1,
+  "structure_path": "viewer/public/data/structures/6s34.pdb",
+  "structure_sha256": "fa5287079fbb3e3f3a795b47d3597f50270806d639ca485dffe4d7c5b1a732d2"
+}

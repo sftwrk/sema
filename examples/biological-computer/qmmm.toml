@@ -1,0 +1,46 @@
+schema = "sema.qmmm-profile/v1"
+id = "symmetric_proton_transfer_qmmm_v1"
+
+[backend]
+name = "PySCF"
+version = "2.11.0"
+method = "RHF"
+basis = "STO-3G"
+embedding = "electrostatic point charges"
+
+[geometry]
+elements = ["O", "H", "O", "H", "H"]
+positions_angstrom = [
+  [-1.2, 0.0, 0.0],
+  [-1.5, 0.9, 0.0],
+  [1.2, 0.0, 0.0],
+  [1.5, -0.9, 0.0],
+  [0.0, 0.0, 0.0],
+]
+reaction_atom = 4
+
+[partition]
+qm_atoms = [0, 1, 2, 3, 4]
+mm_point_charges_e = [0.2, 0.2]
+mm_point_charge_positions_angstrom = [[0.0, 3.0, 0.0], [0.0, -3.0, 0.0]]
+charge_e = -1
+spin_2s = 0
+link_atoms = 0
+boundary_treatment = "none; no covalent QM/MM boundary"
+
+[reaction]
+coordinate = "central proton x displacement"
+coordinate_min_angstrom = -0.4
+coordinate_max_angstrom = 0.4
+coordinate_points = 9
+finite_difference_step_angstrom = 0.0001
+
+[validation]
+max_energy_symmetry_residual_hartree = 0.00000001
+max_force_antisymmetry_residual_hartree_per_bohr = 0.0000001
+max_center_force_hartree_per_bohr = 0.0000001
+max_gradient_residual_hartree_per_bohr = 0.0001
+max_oracle_energy_residual_hartree = 0.0000000001
+max_oracle_force_residual_hartree_per_bohr = 0.0000000001
+max_oracle_gradient_residual_hartree_per_bohr = 0.0000000001
+max_output_bytes = 1048576

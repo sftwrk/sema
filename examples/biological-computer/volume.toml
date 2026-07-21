@@ -1,0 +1,180 @@
+schema = "sema.biological-volume-profile/v1"
+id = "insulin_multiscale_volume_phantom_v1"
+
+[source]
+path = "runs/mesoscopic/phase8-sema.json"
+result_sha256 = "7e67dda1b141043d19d762f97fb0c777141651eab78db216c644f790b22ab832"
+
+[simulation]
+frames = 24
+frame_interval_s = 0.1
+random_seed = 20260719
+
+[cellular]
+dimensions = [40, 40, 40]
+voxel_size_um = [2.5, 2.5, 2.5]
+cell_segments = 18
+cell_radius_fraction = 0.245
+motion_fraction = 0.026
+signal_amplitude = 0.58
+
+[tissue]
+dimensions = [48, 32, 48]
+voxel_size_um = [50.0, 50.0, 50.0]
+signal_front_width_fraction = 0.16
+
+[scene]
+coordinate_unit = "um"
+extent_um = [1000.0, 700.0, 1000.0]
+islets = 9
+endocrine_cells_per_islet = 180
+exocrine_cells = 900
+adipocytes = 96
+immune_cells = 144
+vessel_segments = 160
+matrix_fibers = 640
+granules = 768
+mitochondria = 192
+surface_receptors = 384
+protein_instances = 256
+max_visible_instances = 16384
+insulin_structure_path = ".sema/cache/references/6S34-assembly1.pdb"
+insulin_structure_sha256 = "fa5287079fbb3e3f3a795b47d3597f50270806d639ca485dffe4d7c5b1a732d2"
+molecular_library_manifest_path = "viewer/public/data/structures/manifest.json"
+molecular_library_manifest_sha256 = "69de73523658a25450429a2af7691216670365fc9996ce8ed71ddd316da711a2"
+
+[[scenario]]
+id = "healthy_fed"
+name = "Healthy · meal response"
+glucose_millimolar = 8.0
+oxygen_fraction = 0.96
+oxygen_kilopascal = 12.0
+cytokine_fraction = 0.03
+insulin_demand_fraction = 0.55
+meal_intensity = 1.0
+exercise_intensity = 0.0
+exogenous_insulin_micro_u_ml_day = 0.0
+immune_shielding = 0.0
+graft_target_mg = 0.0
+physiology_seconds_per_real_second = 300.0
+insulin_sensitivity_ml_micro_u_day = 0.72
+
+[[scenario]]
+id = "autoimmune_attack"
+name = "Type 1 · β-cell immune attack"
+glucose_millimolar = 12.0
+oxygen_fraction = 0.90
+oxygen_kilopascal = 10.5
+cytokine_fraction = 1.2
+insulin_demand_fraction = 0.82
+meal_intensity = 0.2
+exercise_intensity = 0.0
+exogenous_insulin_micro_u_ml_day = 0.0
+immune_shielding = 0.0
+graft_target_mg = 0.0
+physiology_seconds_per_real_second = 21600.0
+insulin_sensitivity_ml_micro_u_day = 0.72
+
+[[scenario]]
+id = "insulin_resistance"
+name = "Type 2 · insulin resistance"
+glucose_millimolar = 15.0
+oxygen_fraction = 0.82
+oxygen_kilopascal = 9.0
+cytokine_fraction = 0.34
+insulin_demand_fraction = 0.94
+meal_intensity = 0.6
+exercise_intensity = 0.0
+exogenous_insulin_micro_u_ml_day = 0.0
+immune_shielding = 0.0
+graft_target_mg = 0.0
+physiology_seconds_per_real_second = 1800.0
+insulin_sensitivity_ml_micro_u_day = 0.16
+
+[[scenario]]
+id = "vascular_hypoxia"
+name = "Perfusion · local hypoxia"
+glucose_millimolar = 6.5
+oxygen_fraction = 0.38
+oxygen_kilopascal = 2.8
+cytokine_fraction = 0.41
+insulin_demand_fraction = 0.61
+meal_intensity = 0.0
+exercise_intensity = 0.0
+exogenous_insulin_micro_u_ml_day = 0.0
+immune_shielding = 0.0
+graft_target_mg = 0.0
+physiology_seconds_per_real_second = 10800.0
+insulin_sensitivity_ml_micro_u_day = 0.72
+
+[[scenario]]
+id = "exercise_hypoglycemia"
+name = "Exercise · insulin-associated hypoglycemia"
+glucose_millimolar = 4.2
+oxygen_fraction = 0.94
+oxygen_kilopascal = 11.5
+cytokine_fraction = 0.03
+insulin_demand_fraction = 0.30
+meal_intensity = 0.0
+exercise_intensity = 1.5
+exogenous_insulin_micro_u_ml_day = 600.0
+immune_shielding = 0.0
+graft_target_mg = 0.0
+physiology_seconds_per_real_second = 600.0
+insulin_sensitivity_ml_micro_u_day = 0.88
+
+[[scenario]]
+id = "insulin_rescue"
+name = "Type 1 · exogenous insulin rescue"
+glucose_millimolar = 7.0
+oxygen_fraction = 0.90
+oxygen_kilopascal = 10.5
+cytokine_fraction = 1.0
+insulin_demand_fraction = 0.65
+meal_intensity = 0.2
+exercise_intensity = 0.0
+exogenous_insulin_micro_u_ml_day = 1200.0
+immune_shielding = 0.0
+graft_target_mg = 0.0
+physiology_seconds_per_real_second = 3600.0
+insulin_sensitivity_ml_micro_u_day = 0.72
+
+[[scenario]]
+id = "beta_transplant"
+name = "Transplant · unshielded β cells"
+glucose_millimolar = 8.0
+oxygen_fraction = 0.88
+oxygen_kilopascal = 9.5
+cytokine_fraction = 0.9
+insulin_demand_fraction = 0.70
+meal_intensity = 0.2
+exercise_intensity = 0.0
+exogenous_insulin_micro_u_ml_day = 0.0
+immune_shielding = 0.0
+graft_target_mg = 120.0
+physiology_seconds_per_real_second = 21600.0
+insulin_sensitivity_ml_micro_u_day = 0.72
+
+[[scenario]]
+id = "immune_shielded_transplant"
+name = "Transplant · immune-shielded β cells"
+glucose_millimolar = 8.0
+oxygen_fraction = 0.88
+oxygen_kilopascal = 9.5
+cytokine_fraction = 0.9
+insulin_demand_fraction = 0.70
+meal_intensity = 0.2
+exercise_intensity = 0.0
+exogenous_insulin_micro_u_ml_day = 0.0
+immune_shielding = 0.92
+graft_target_mg = 120.0
+physiology_seconds_per_real_second = 21600.0
+insulin_sensitivity_ml_micro_u_day = 0.72
+
+[validation]
+max_frames = 64
+max_voxels_per_frame = 131072
+max_output_bytes = 4194304
+min_cellular_occupied_fraction = 0.08
+min_tissue_occupied_fraction = 0.25
+max_rle_bytes_per_channel = 262144

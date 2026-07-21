@@ -1,0 +1,429 @@
+"""Headless, bounded molecular state, topology, and dynamics owned by Sema."""
+
+import math
+from std.binary import decode_bytes, decode_f32_le, decode_u16_le
+from std.crypto import file_sha256, sha256_json
+from std.json import read as read_json
+
+assure silver
+
+
+def molecular_manifest() -> dict[str, any] !{fs.read}:
+    manifest = read_json("viewer/public/data/structures/manifest.json")
+    ensure manifest["schema"] == "sema.molecular-structure-library/v1"
+    ensure len(manifest["entries"]) > 0 and len(manifest["entries"]) <= 32
+    return manifest
+
+
+pub def structure_key_supported(key: str) -> bool !{fs.read}:
+    if len(key) == 0 or len(key) > 64:
+        return false
+    for entry in molecular_manifest()["entries"]:
+        if entry["key"] == key:
+            return true
+    return false
+
+
+def structure_entry(key: str) -> dict[str, any] !{fs.read}:
+    for entry in molecular_manifest()["entries"]:
+        if entry["key"] == key:
+            return entry
+    ensure false
+    return {}
+
+
+def validate_record(record: dict[str, any], encoding: str, components: int, maximum_items: int) -> None !{}:
+    ensure record["encoding"] == encoding
+    ensure record["components"] == components
+    ensure record["items"] > 0 and record["items"] <= maximum_items
+    ensure len(record["sha256"]) == 64
+    ensure len(record["base64"]) > 0 and len(record["base64"]) <= 8388608
+
+
+def atomic_radius(atomic_number: int, radius_kind: str) -> f64 !{}:
+    if atomic_number == 1:
+        return 1.20 if radius_kind == "vdw" else 0.31
+    if atomic_number == 6:
+        return 1.70 if radius_kind == "vdw" else 0.76
+    if atomic_number == 7:
+        return 1.55 if radius_kind == "vdw" else 0.71
+    if atomic_number == 8:
+        return 1.52 if radius_kind == "vdw" else 0.66
+    if atomic_number == 15:
+        return 1.80 if radius_kind == "vdw" else 1.07
+    if atomic_number == 16:
+        return 1.80 if radius_kind == "vdw" else 1.05
+    return 1.80 if radius_kind == "vdw" else 0.80
+
+def atomic_name(atomic_number: int) -> str !{}:
+    if atomic_number == 1:
+        return "Hydrogen"
+    if atomic_number == 6:
+        return "Carbon"
+    if atomic_number == 7:
+        return "Nitrogen"
+    if atomic_number == 8:
+        return "Oxygen"
+    if atomic_number == 9:
+        return "Fluorine"
+    if atomic_number == 11:
+        return "Sodium"
+    if atomic_number == 12:
+        return "Magnesium"
+    if atomic_number == 15:
+        return "Phosphorus"
+    if atomic_number == 16:
+        return "Sulfur"
+    if atomic_number == 17:
+        return "Chlorine"
+    if atomic_number == 20:
+        return "Calcium"
+    if atomic_number == 26:
+        return "Iron"
+    if atomic_number == 30:
+        return "Zinc"
+    return "Unmapped element"
+
+
+def decoded_traces(source: list[dict[str, any]]) -> list[dict[str, any]] !{}:
+    ensure len(source) > 0 and len(source) <= 64
+    mut traces: list[dict[str, any]] = []
+    for trace in source:
+        record = trace["positions_angstrom"]
+        validate_record(record, "base64-<f4", 3, 4096)
+        traces.append({
+            "chain_id": trace["chain_id"],
+            "polymer_type": trace["polymer_type"],
+            "secondary": trace["secondary"],
+            "positions": decode_f32_le(record["base64"], record["sha256"], record["items"] * 3),
+        })
+    return traces
+
+
+def active_bond_pairs(session: dict[str, any]) -> list[int] !{}:
+    mut pairs: list[int] = []
+    for bond_index in range(len(session["active_bonds"])):
+        if session["active_bonds"][bond_index]:
+            pairs.append(session["bond_pairs"][bond_index * 2])
+            pairs.append(session["bond_pairs"][bond_index * 2 + 1])
+    return pairs
+
+
+def topology_digest(session: dict[str, any]) -> str !{}:
+    return sha256_json({
+        "source_sha256": session["source_sha256"],
+        "bonds": active_bond_pairs(session),
+    })
+
+pub def molecular_session_integrity(session: dict[str, any]) -> f64 !{}:
+    mut broken_bonds = 0
+    mut added_bonds = 0
+    for bond_index in range(session["base_bond_count"]):
+        if not session["active_bonds"][bond_index]:
+            broken_bonds = broken_bonds + 1
+    for bond_index in range(session["base_bond_count"], len(session["active_bonds"])):
+        if session["active_bonds"][bond_index]:
+            added_bonds = added_bonds + 1
+    mut squared_displacement = 0.0
+    for coordinate_index in range(len(session["positions"])):
+        displacement = session["positions"][coordinate_index] - session["base_positions"][coordinate_index]
+        squared_displacement = squared_displacement + displacement * displacement
+    rmsd_angstrom = math.sqrt(squared_displacement / len(session["atomic_numbers"]))
+    topology_impact = min(1.0, (broken_bonds + added_bonds) / 16.0)
+    displacement_impact = min(1.0, rmsd_angstrom / max(0.1, session["radius_angstrom"]))
+    return max(0.0, 1.0 - topology_impact * 0.55 - displacement_impact * 0.25)
+
+
+def molecular_public_state(session: dict[str, any]) -> dict[str, any] !{}:
+    return {
+        "schema": "sema.molecular-session/v1",
+        "backend": "Sema",
+        "state_version": session["state_version"],
+        "sequence": session["sequence"],
+        "time_s": session["time_s"],
+        "scientific_validated": false,
+        "integrity": molecular_session_integrity(session),
+        "structure": {
+            "key": session["key"],
+            "label": session["label"],
+            "pdb_id": session["pdb_id"],
+            "source_sha256": session["source_sha256"],
+            "asset_sha256": session["asset_sha256"],
+            "topology_sha256": session["topology_sha256"],
+            "fidelity": session["fidelity"],
+            "biological_match": session["biological_match"],
+            "source_page": session["source_page"],
+            "atomic_numbers": session["atomic_numbers"],
+            "element_names": session["element_names"],
+            "positions": session["positions"],
+            "labels": session["labels"],
+            "bonds": active_bond_pairs(session),
+            "traces": session["traces"],
+            "covalent_radii_angstrom": session["covalent_radii_angstrom"],
+            "vdw_radii_angstrom": session["vdw_radii_angstrom"],
+            "radius_angstrom": session["radius_angstrom"],
+            "unit_scale": session["unit_scale"],
+            "radius_nm": session["radius_nm"],
+            "extent_nm": session["extent_nm"],
+            "center_offset_angstrom": session["center_offset_angstrom"],
+            "base_bond_count": session["base_bond_count"],
+            "bond_capacity": session["base_bond_count"] + 16,
+            "structural_edits": session["structural_edits"],
+            "coordinate_edits": session["coordinate_edits"],
+        },
+        "parameters": {
+            "thermal_scale": session["thermal_scale"],
+            "bond_stiffness": session["bond_stiffness"],
+        },
+    }
+
+
+pub def load_molecular_session(key: str) -> dict[str, any] !{fs.read}:
+    entry = structure_entry(key)
+    asset_path = "viewer/public" + entry["path"]
+    ensure file_sha256(asset_path) == entry["sha256"]
+    source = read_json(asset_path)
+    ensure source["schema"] == "sema.molecular-structure/v1"
+    ensure source["key"] == entry["key"] and source["pdb_id"] == entry["pdb_id"]
+    ensure source["source_sha256"] == entry["source"]["sha256"]
+    atomic_record = source["atomic_numbers"]
+    position_record = source["positions_angstrom"]
+    bond_record = source["bonds"]
+    validate_record(atomic_record, "base64-u1", 1, 4096)
+    validate_record(position_record, "base64-<f4", 3, 4096)
+    validate_record(bond_record, "base64-<u2", 2, 8192)
+    atomic_numbers = decode_bytes(atomic_record["base64"], atomic_record["sha256"], atomic_record["items"])
+    positions = decode_f32_le(position_record["base64"], position_record["sha256"], position_record["items"] * 3)
+    bonds = decode_u16_le(bond_record["base64"], bond_record["sha256"], bond_record["items"] * 2)
+    ensure len(atomic_numbers) == entry["atoms"] and len(source["labels"]) == len(atomic_numbers)
+    ensure len(positions) == len(atomic_numbers) * 3 and len(bonds) == entry["bonds"] * 2
+    mut radius_squared = 0.0
+    mut minimum = [positions[0], positions[1], positions[2]]
+    mut maximum = [positions[0], positions[1], positions[2]]
+    for atom_index in range(len(atomic_numbers)):
+        offset = atom_index * 3
+        candidate = positions[offset] * positions[offset] + positions[offset + 1] * positions[offset + 1] + positions[offset + 2] * positions[offset + 2]
+        radius_squared = max(radius_squared, candidate)
+        for axis in range(3):
+            minimum[axis] = min(minimum[axis], positions[offset + axis])
+            maximum[axis] = max(maximum[axis], positions[offset + axis])
+    radius_angstrom = math.sqrt(radius_squared)
+    ensure radius_angstrom > 0.0
+    mut rest_lengths: list[f64] = []
+    for bond_index in range(len(bonds) // 2):
+        left = bonds[bond_index * 2]
+        right = bonds[bond_index * 2 + 1]
+        ensure left >= 0 and left < len(atomic_numbers) and right >= 0 and right < len(atomic_numbers) and left != right
+        left_offset = left * 3
+        right_offset = right * 3
+        dx = positions[right_offset] - positions[left_offset]
+        dy = positions[right_offset + 1] - positions[left_offset + 1]
+        dz = positions[right_offset + 2] - positions[left_offset + 2]
+        rest_lengths.append(math.sqrt(dx * dx + dy * dy + dz * dz))
+    session = {
+        "key": entry["key"],
+        "label": entry["label"],
+        "pdb_id": entry["pdb_id"],
+        "source_sha256": source["source_sha256"],
+        "asset_sha256": entry["sha256"],
+        "fidelity": entry["fidelity"],
+        "biological_match": entry["biological_match"],
+        "source_page": entry["source_page"],
+        "atomic_numbers": atomic_numbers,
+        "positions": positions,
+        "base_positions": [coordinate for coordinate in positions],
+        "velocities": [0.0 for coordinate in positions],
+        "labels": source["labels"],
+        "bond_pairs": bonds,
+        "active_bonds": [true for bond_index in range(len(bonds) // 2)],
+        "rest_lengths": rest_lengths,
+        "base_bond_count": len(bonds) // 2,
+        "traces": decoded_traces(source["traces"]),
+        "covalent_radii_angstrom": [atomic_radius(atomic_number, "covalent") for atomic_number in atomic_numbers],
+        "vdw_radii_angstrom": [atomic_radius(atomic_number, "vdw") for atomic_number in atomic_numbers],
+        "element_names": [atomic_name(atomic_number) for atomic_number in atomic_numbers],
+        "radius_angstrom": radius_angstrom,
+        "radius_nm": radius_angstrom * 0.1,
+        "extent_nm": [(maximum[axis] - minimum[axis]) * 0.1 for axis in range(3)],
+        "center_offset_angstrom": [0.0, 0.0, 0.0],
+        "unit_scale": 0.1,
+        "thermal_scale": 1.0,
+        "bond_stiffness": 1.0,
+        "structural_edits": 0,
+        "coordinate_edits": 0,
+        "state_version": 0,
+        "sequence": 0,
+        "time_s": 0.0,
+        "topology_sha256": "",
+    }
+    session["topology_sha256"] = topology_digest(session)
+    return session
+
+
+def clone_molecular_session(session: dict[str, any]) -> dict[str, any] !{}:
+    return {
+        "key": session["key"],
+        "label": session["label"],
+        "pdb_id": session["pdb_id"],
+        "source_sha256": session["source_sha256"],
+        "asset_sha256": session["asset_sha256"],
+        "fidelity": session["fidelity"],
+        "biological_match": session["biological_match"],
+        "source_page": session["source_page"],
+        "atomic_numbers": session["atomic_numbers"],
+        "positions": [coordinate for coordinate in session["positions"]],
+        "base_positions": session["base_positions"],
+        "velocities": [velocity for velocity in session["velocities"]],
+        "labels": session["labels"],
+        "bond_pairs": [atom_index for atom_index in session["bond_pairs"]],
+        "active_bonds": [active for active in session["active_bonds"]],
+        "rest_lengths": [length for length in session["rest_lengths"]],
+        "base_bond_count": session["base_bond_count"],
+        "traces": session["traces"],
+        "covalent_radii_angstrom": session["covalent_radii_angstrom"],
+        "vdw_radii_angstrom": session["vdw_radii_angstrom"],
+        "element_names": session["element_names"],
+        "radius_angstrom": session["radius_angstrom"],
+        "unit_scale": session["unit_scale"],
+        "radius_nm": session["radius_nm"],
+        "extent_nm": session["extent_nm"],
+        "center_offset_angstrom": session["center_offset_angstrom"],
+        "thermal_scale": session["thermal_scale"],
+        "bond_stiffness": session["bond_stiffness"],
+        "structural_edits": session["structural_edits"],
+        "coordinate_edits": session["coordinate_edits"],
+        "state_version": session["state_version"],
+        "sequence": session["sequence"],
+        "time_s": session["time_s"],
+        "topology_sha256": session["topology_sha256"],
+    }
+
+
+def find_bond_index(session: dict[str, any], left: int, right: int) -> int !{}:
+    for index in range(len(session["active_bonds"])):
+        first = session["bond_pairs"][index * 2]
+        second = session["bond_pairs"][index * 2 + 1]
+        if session["active_bonds"][index] and ((first == left and second == right) or (first == right and second == left)):
+            return index
+    return -1
+
+
+def operation_valid(session: dict[str, any], operation: dict[str, any]) -> bool !{}:
+    if not operation.has("kind"):
+        return false
+    kind = operation["kind"]
+    if kind == "set_thermal_scale" or kind == "set_bond_stiffness":
+        return operation.has("value") and operation["value"] >= 0.0 and operation["value"] <= 4.0
+    if kind == "translate_atom":
+        if not all(operation.has(field) for field in ["atom_index", "delta_angstrom"]):
+            return false
+        atom_index = operation["atom_index"]
+        delta = operation["delta_angstrom"]
+        return atom_index >= 0 and atom_index < len(session["atomic_numbers"]) and len(delta) == 3 and max(abs(delta[0]), abs(delta[1]), abs(delta[2])) <= 10.0
+    if kind == "remove_bond" or kind == "add_bond":
+        if not operation.has("left") or not operation.has("right"):
+            return false
+        left = operation["left"]
+        right = operation["right"]
+        if left < 0 or left >= len(session["atomic_numbers"]) or right < 0 or right >= len(session["atomic_numbers"]) or left == right:
+            return false
+        existing = find_bond_index(session, left, right)
+        return existing >= 0 if kind == "remove_bond" else existing < 0 and session["structural_edits"] < 16
+    return false
+
+
+def apply_operation(session: dict[str, any], operation: dict[str, any]) -> str !{}:
+    kind = operation["kind"]
+    if kind == "set_thermal_scale":
+        session["thermal_scale"] = operation["value"]
+        return "thermal_scale=" + str(operation["value"])
+    if kind == "set_bond_stiffness":
+        session["bond_stiffness"] = operation["value"]
+        return "bond_stiffness=" + str(operation["value"])
+    if kind == "translate_atom":
+        offset = operation["atom_index"] * 3
+        for axis in range(3):
+            session["positions"][offset + axis] = session["positions"][offset + axis] + operation["delta_angstrom"][axis]
+        session["coordinate_edits"] = session["coordinate_edits"] + 1
+        return "translated_atom=" + str(operation["atom_index"])
+    left = operation["left"]
+    right = operation["right"]
+    if kind == "remove_bond":
+        session["active_bonds"][find_bond_index(session, left, right)] = false
+        session["structural_edits"] = session["structural_edits"] + 1
+        return "removed_bond=" + str(left) + ":" + str(right)
+    left_offset = left * 3
+    right_offset = right * 3
+    dx = session["positions"][right_offset] - session["positions"][left_offset]
+    dy = session["positions"][right_offset + 1] - session["positions"][left_offset + 1]
+    dz = session["positions"][right_offset + 2] - session["positions"][left_offset + 2]
+    session["bond_pairs"].append(left)
+    session["bond_pairs"].append(right)
+    session["active_bonds"].append(true)
+    session["rest_lengths"].append(math.sqrt(dx * dx + dy * dy + dz * dz))
+    session["structural_edits"] = session["structural_edits"] + 1
+    return "added_bond=" + str(left) + ":" + str(right)
+
+
+pub def apply_molecular_program(session: dict[str, any], payload: dict[str, any]) -> dict[str, any] !{}:
+    if not payload.has("state_version") or not payload.has("operations"):
+        return {"ok": false, "error": "MolecularProgramInvalid", "detail": "state_version and operations are required"}
+    if payload["state_version"] != session["state_version"]:
+        return {"ok": false, "error": "MolecularStateConflict", "detail": "molecular state version does not match"}
+    operations = payload["operations"]
+    if len(operations) == 0 or len(operations) > 8:
+        return {"ok": false, "error": "MolecularProgramInvalid", "detail": "operations must contain 1..8 bounded edits"}
+    next_session = clone_molecular_session(session)
+    mut summary: list[str] = []
+    for operation in operations:
+        if not operation_valid(next_session, operation):
+            return {"ok": false, "error": "MolecularProgramInvalid", "detail": "an operation is unsupported, out of bounds, or conflicts with topology"}
+        summary.append(apply_operation(next_session, operation))
+    next_session["state_version"] = next_session["state_version"] + 1
+    next_session["topology_sha256"] = topology_digest(next_session)
+    return {"ok": true, "session": next_session, "summary": summary}
+
+
+pub def step_molecular_session(session: dict[str, any], dt_s: f64) -> dict[str, any] !{}:
+    require dt_s > 0.0 and dt_s <= 0.1
+    atom_count = len(session["atomic_numbers"])
+    mut forces = [0.0 for coordinate in session["positions"]]
+    next_time = session["time_s"] + dt_s
+    thermal = 0.24 * session["thermal_scale"]
+    for atom_index in range(atom_count):
+        offset = atom_index * 3
+        phase = atom_index * 0.754877666 + next_time * (1.7 + (atom_index % 11) * 0.03)
+        forces[offset] = (session["base_positions"][offset] - session["positions"][offset]) * 0.35 + math.sin(phase) * thermal
+        forces[offset + 1] = (session["base_positions"][offset + 1] - session["positions"][offset + 1]) * 0.35 + math.cos(phase * 1.17) * thermal
+        forces[offset + 2] = (session["base_positions"][offset + 2] - session["positions"][offset + 2]) * 0.35 + math.sin(phase * 0.73) * thermal
+    for bond in range(len(session["active_bonds"])):
+        if not session["active_bonds"][bond]:
+            continue
+        left = session["bond_pairs"][bond * 2]
+        right = session["bond_pairs"][bond * 2 + 1]
+        left_offset = left * 3
+        right_offset = right * 3
+        dx = session["positions"][right_offset] - session["positions"][left_offset]
+        dy = session["positions"][right_offset + 1] - session["positions"][left_offset + 1]
+        dz = session["positions"][right_offset + 2] - session["positions"][left_offset + 2]
+        distance = math.sqrt(dx * dx + dy * dy + dz * dz)
+        if distance > 0.000001:
+            spring = (distance - session["rest_lengths"][bond]) * session["bond_stiffness"] * 1.8 / distance
+            forces[left_offset] = forces[left_offset] + dx * spring
+            forces[left_offset + 1] = forces[left_offset + 1] + dy * spring
+            forces[left_offset + 2] = forces[left_offset + 2] + dz * spring
+            forces[right_offset] = forces[right_offset] - dx * spring
+            forces[right_offset + 1] = forces[right_offset + 1] - dy * spring
+            forces[right_offset + 2] = forces[right_offset + 2] - dz * spring
+    mut next_positions: list[f64] = []
+    mut next_velocities: list[f64] = []
+    for coordinate in range(len(session["positions"])):
+        velocity = (session["velocities"][coordinate] + forces[coordinate] * dt_s) * 0.975
+        displacement = clamp(velocity * dt_s, -0.08, 0.08)
+        next_velocities.append(velocity)
+        next_positions.append(session["positions"][coordinate] + displacement)
+    session["positions"] = next_positions
+    session["velocities"] = next_velocities
+    session["time_s"] = next_time
+    session["sequence"] = session["sequence"] + 1
+    return session

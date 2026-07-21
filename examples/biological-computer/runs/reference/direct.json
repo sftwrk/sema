@@ -1,0 +1,55 @@
+{
+  "artifact_sha256": "f5ad30768a7cf3451b3061cb2ecb7f7d1de8c13044534376d26a6653d4cd5717",
+  "clusters": 40,
+  "condition_matched": false,
+  "config_sha256": "3c071c38aead4a5b3556416eba6e9037ad8aa77f96a61b619a9a95c6e133563e",
+  "effective_samples": 266.8070180509585,
+  "engine": "ACEMD",
+  "ensemble_converged": true,
+  "ensemble_rhat": 1.0026871165958715,
+  "ensemble_transitions": 224,
+  "evidence_class": "published_related_reference",
+  "fast_timescale_ps": 69.25372862094581,
+  "fast_timescale_sem_ps": 3.567703205538563,
+  "force_field": "AMBER ff-99SB-ILDN",
+  "integrator": "Langevin",
+  "kmeans_final_shift": 0.0038187973511666744,
+  "kmeans_iterations": 50,
+  "lag_relative_spread_max": 0.027884870919456958,
+  "lag_timescales_ps": {
+    "100": [
+      1405.5102550877327,
+      69.25372862094581
+    ],
+    "20": [
+      1405.3347677696822,
+      67.3439712167657
+    ],
+    "50": [
+      1409.8550317327931,
+      68.86397251819952
+    ]
+  },
+  "license": "CC-BY-4.0",
+  "observable": "backbone phi/psi radians",
+  "primary_lag_frames": 100,
+  "primary_reference": "10.1063/1.4976518",
+  "reference_id": "ala2_mdshare_ff99sbildn_tip3p_v1",
+  "replicas": 3,
+  "reproduced": true,
+  "result_sha256": "ed6e8f7d97b460db8710187ed54967d6e583f57ba7772c7c9905c34b35aae2ed",
+  "right_population_by_replica": [
+    0.032388,
+    0.016456,
+    0.041088
+  ],
+  "right_population_mean": 0.02997733333333333,
+  "right_population_sem": 0.007212081098946253,
+  "samples_per_replica": 250000,
+  "schema": "sema.molecular-reference-result/v1",
+  "slow_timescale_ps": 1405.5102550877327,
+  "slow_timescale_sem_ps": 212.7971437958009,
+  "target_config_sha256": "52209d2c927eb669a9940a90c8f04259ed0f21a619daefe14d5f3c66df3966f9",
+  "temperature_k": 300.0,
+  "water_model": "TIP3P"
+}

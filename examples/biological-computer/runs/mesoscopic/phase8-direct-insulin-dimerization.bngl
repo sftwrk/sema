@@ -1,0 +1,10 @@
+begin parameters
+  kon 1
+  koff 8.8100000000000005
+end parameters
+begin molecule types
+  Insulin(site)
+end molecule types
+begin reaction rules
+  Insulin(site) + Insulin(site) <-> Insulin(site!1).Insulin(site!1) kon,koff
+end reaction rules

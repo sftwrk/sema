@@ -132,8 +132,8 @@ const VM_CONSTRUCT_COVERAGE: &[VmConstructCoverage] = &[
         "assignment target needs object mutation semantics",
     ),
     vm_tree(
-        "statement.assign.tuple",
-        "destructuring remains interpreter-owned",
+        "statement.assign.pattern",
+        "pattern binding remains interpreter-owned",
     ),
     vm_tree("statement.yield", "stream frames remain interpreter-owned"),
     vm_tree(
@@ -515,7 +515,7 @@ fn unsupported_statement(kind: &StmtKind) -> &'static str {
         StmtKind::Assign { target, .. } => match target {
             AssignTarget::Name(_) => "statement.assign.name",
             AssignTarget::Expr(_) => "statement.assign.attribute",
-            AssignTarget::Tuple(_) => "statement.assign.tuple",
+            AssignTarget::Pattern(_) => "statement.assign.pattern",
         },
         StmtKind::Return(_) => "statement.return",
         StmtKind::Yield(_) => "statement.yield",
@@ -654,7 +654,7 @@ impl Compiler {
                         }
                         _ => Err(Unsupported("statement.assign.attribute")),
                     },
-                    AssignTarget::Tuple(_) => Err(Unsupported("statement.assign.tuple")),
+                    AssignTarget::Pattern(_) => Err(Unsupported("statement.assign.pattern")),
                 }
             }
             StmtKind::If { arms, else_ } => {

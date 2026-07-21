@@ -1,0 +1,335 @@
+"""Fail-closed qualification of measured Phase 10 renderer and interaction evidence."""
+
+from std.crypto import file_sha256, sha256_json
+from std.json import decode as decode_json
+from std.toml import read as read_toml
+
+assure silver
+
+
+struct Phase10QualificationResult:
+    schema: str
+    profile_id: str
+    config_sha256: str
+    evidence_sha256: str
+    scene_sha256: str
+    bundle_sha256: str
+    external_reference_sha256: str
+    scientific_result_sha256: str
+    screenshot_sha256: list[str]
+    scale_count: int
+    minimum_average_fps: f64
+    interaction_hz: int
+    canonical_update_hz: int
+    pick_p95_ms: f64
+    dropped_frames: int
+    gpu_allocated_bytes: int
+    gpu_resource_count: int
+    context_loss_recovered: bool
+    semantic_validation_pass: bool
+    viewer_disabled_parity_pass: bool
+    visual_regression_replay_pass: bool
+    profile_validated: bool
+    scientific_validated: bool
+    invariant schema == "sema.phase10-qualification-result/v1"
+    invariant profile_id == "apple_m3_max_chrome_webgl2_v1"
+    invariant len(config_sha256) == 64 and len(evidence_sha256) == 64
+    invariant len(scene_sha256) == 64 and len(bundle_sha256) == 64
+    invariant len(external_reference_sha256) == 64 and len(scientific_result_sha256) == 64
+    invariant len(screenshot_sha256) == 4 and all(len(digest) == 64 for digest in screenshot_sha256)
+    invariant scale_count == 4 and minimum_average_fps >= 30.0
+    invariant interaction_hz == 60 and canonical_update_hz == 10
+    invariant pick_p95_ms >= 0.0 and pick_p95_ms <= 16.67
+    invariant dropped_frames >= 0 and dropped_frames <= 16
+    invariant gpu_allocated_bytes > 0 and gpu_resource_count > 0
+    invariant context_loss_recovered and semantic_validation_pass and viewer_disabled_parity_pass
+    invariant visual_regression_replay_pass
+    invariant profile_validated
+    invariant scientific_validated == false
+
+
+def covers_four_scales(records: list[any], key: str) -> bool !{}:
+    mut atomic = 0
+    mut molecular = 0
+    mut cellular = 0
+    mut tissue = 0
+    for record in records:
+        if record[key] == "atomic":
+            atomic = atomic + 1
+        elif record[key] == "molecular":
+            molecular = molecular + 1
+        elif record[key] == "cellular":
+            cellular = cellular + 1
+        elif record[key] == "tissue":
+            tissue = tissue + 1
+        else:
+            return false
+    return atomic >= 1 and molecular >= 1 and cellular >= 1 and tissue >= 1
+
+
+pub def qualify_phase10(config_path: str = "phase10.toml") -> Phase10QualificationResult !{fs.read}:
+    sem "Validate bounded renderer evidence without promoting modeled biology to scientific evidence"
+    config = read_toml(config_path)
+    ensure len(config) == 12
+    ensure config["schema"] == "sema.phase10-qualification-profile/v1"
+    ensure config["profile_id"] == "apple_m3_max_chrome_webgl2_v1"
+    ensure config["scales"] == ["atomic", "molecular", "cellular", "tissue"]
+    ensure len(config["reference"]) == 5 and len(config["thresholds"]) == 22
+    ensure len(config["artifacts"]) == 2 and len(config["screenshots"]) == 4
+    ensure config["reference"]["role"] == "external_reference_only"
+    ensure config["reference"]["geometry_input"] == false
+    ensure path.is_relative_to(config["evidence_path"], "runs/phase10")
+    ensure path.is_relative_to(config["visual_regression_replay_path"], "runs/phase10")
+    ensure path.is_relative_to(config["scene_path"], "viewer/public/data")
+
+    payload = fs.read_text(config["evidence_path"])?
+    ensure len(payload) > 0 and len(payload) <= config["thresholds"]["maximum_evidence_bytes"]
+    evidence = decode_json(payload)
+    ensure len(evidence) == 16
+    ensure evidence["schema"] == "sema.phase10-render-evidence/v1"
+    ensure evidence["profile_id"] == config["profile_id"]
+    ensure evidence["profile_validated"]
+    ensure evidence["scientific_validated"] == false
+
+    scene_record = evidence["scene"]
+    ensure len(scene_record) == 4
+    ensure scene_record["path"] == config["scene_path"]
+    ensure file_sha256(scene_record["path"]) == scene_record["sha256"]
+    ensure scene_record["sha256"] == config["artifacts"]["scene_sha256"]
+    scene = decode_json(fs.read_text(scene_record["path"])? )
+    ensure scene["schema"] == "sema.multiscale-viewer/v4"
+    canonical_scene = {key: value for key, value in scene.items() if key != "scene_sha256"}
+    ensure sha256_json(canonical_scene) == scene["scene_sha256"]
+    ensure scene_record["canonical_sha256"] == scene["scene_sha256"]
+    ensure scene_record["scientific_result_sha256"] == scene["source"]["result_sha256"]
+
+    bundle = evidence["viewer_bundle"]
+    ensure len(bundle) == 2
+    ensure path.is_relative_to(bundle["path"], config["bundle_root"])
+    ensure bundle["path"].endswith(".js")
+    ensure file_sha256(bundle["path"]) == bundle["sha256"]
+    ensure bundle["sha256"] == config["artifacts"]["bundle_sha256"]
+
+    reference = evidence["external_reference"]
+    ensure len(reference) == 4
+    ensure reference["role"] == config["reference"]["role"]
+    ensure reference["geometry_input"] == false
+    reference_metadata = {key: value for key, value in reference["metadata"].items() if key != "preview_sha256"}
+    ensure reference_metadata == scene["measurement_sources"][0]
+    ensure reference_metadata["id"] == config["reference"]["id"]
+    ensure reference_metadata["fidelity"] == "measured"
+    ensure reference["metadata"]["preview_sha256"] == config["reference"]["preview_sha256"]
+    ensure reference["metadata_sha256"] == sha256_json(reference_metadata)
+    ensure reference["metadata_sha256"] == config["reference"]["metadata_sha256"]
+
+    modeled = evidence["modeled_layers"]
+    ensure len(modeled) == 2
+    ensure any(layer["layer_id"] == "cellular" and layer["scientific_validated"] == false for layer in modeled)
+    ensure any(layer["layer_id"] == "tissue" and layer["scientific_validated"] == false for layer in modeled)
+    ensure all(len(layer) == 2 for layer in modeled)
+
+    thresholds = config["thresholds"]
+    scales = evidence["scale_profiles"]
+    ensure len(scales) == 4 and covers_four_scales(scales, "scale_id")
+    mut minimum_fps = 1000000.0
+    mut dropped_frames = 0
+    mut maximum_gpu_bytes = 0
+    mut maximum_gpu_resources = 0
+    mut total_visible_instances = 0
+    for scale in scales:
+        ensure len(scale) == 12
+        ensure scale["average_fps"] >= thresholds["minimum_scale_fps"]
+        ensure scale["dropped_frames"] >= 0 and scale["dropped_frames"] <= thresholds["maximum_dropped_frames_per_scale"]
+        ensure len(scale["frame_samples_ms"]) >= thresholds["minimum_scale_frame_samples"]
+        ensure len(scale["frame_samples_ms"]) <= thresholds["maximum_scale_frame_samples"]
+        ensure all(sample_ms > 0.0 for sample_ms in scale["frame_samples_ms"])
+        observed_fps = 1000.0 * f64(len(scale["frame_samples_ms"])) / sum(scale["frame_samples_ms"])
+        ensure observed_fps >= thresholds["minimum_scale_fps"]
+        ensure abs(observed_fps - scale["average_fps"]) <= thresholds["maximum_reported_fps_residual"]
+        ensure scale["gpu_allocated_bytes"] > 0 and scale["gpu_resource_count"] > 0
+        ensure scale["visible_instances"] > 0 and scale["visible_instances"] <= scale["max_visible_instances"]
+        ensure len(scale["webgl_renderer"]) > 0
+        ensure scale["fov_value"] > 0.0 and scale["fov_value"] <= thresholds["maximum_fov_um"]
+        ensure scale["fov_unit"] == "micrometer"
+        ensure scale["deterministic_switch_pass"]
+        total_visible_instances = total_visible_instances + scale["visible_instances"]
+        minimum_fps = min(minimum_fps, observed_fps)
+        dropped_frames = dropped_frames + scale["dropped_frames"]
+        maximum_gpu_bytes = max(maximum_gpu_bytes, scale["gpu_allocated_bytes"])
+        maximum_gpu_resources = max(maximum_gpu_resources, scale["gpu_resource_count"])
+
+    interaction = evidence["interaction_profile"]
+    ensure len(interaction) == 2 and interaction["hz"] == thresholds["interaction_hz"]
+    ensure len(interaction["samples"]) >= thresholds["minimum_interaction_samples"]
+    ensure len(interaction["samples"]) <= thresholds["maximum_interaction_samples"]
+    ensure all(sample >= 0.0 for sample in interaction["samples"])
+    mut previous_interaction_ms = -1.0
+    for timestamp_ms in interaction["samples"]:
+        ensure timestamp_ms > previous_interaction_ms
+        previous_interaction_ms = timestamp_ms
+    interaction_interval_ms = (
+        interaction["samples"][len(interaction["samples"]) - 1] - interaction["samples"][0]
+    ) / f64(len(interaction["samples"]) - 1)
+    ensure abs(interaction_interval_ms - 1000.0 / f64(interaction["hz"])) <= thresholds["maximum_interaction_interval_residual_ms"]
+
+    updates = evidence["canonical_updates"]
+    ensure len(updates) == 2 and updates["hz"] == thresholds["canonical_update_hz"]
+    ensure len(updates["samples"]) >= thresholds["minimum_canonical_updates"]
+    ensure len(updates["samples"]) <= thresholds["maximum_canonical_updates"]
+    mut previous_sequence = -1
+    mut previous_update_ms = -1.0
+    for update in updates["samples"]:
+        ensure len(update) == 4
+        ensure update["sequence"] > previous_sequence and update["canonical"]
+        ensure update["timestamp_ms"] > previous_update_ms
+        ensure update["simulation_digest"] == scene_record["scientific_result_sha256"]
+        previous_sequence = update["sequence"]
+        previous_update_ms = update["timestamp_ms"]
+    canonical_interval_ms = (
+        updates["samples"][len(updates["samples"]) - 1]["timestamp_ms"] - updates["samples"][0]["timestamp_ms"]
+    ) / f64(len(updates["samples"]) - 1)
+    ensure abs(canonical_interval_ms - 1000.0 / f64(updates["hz"])) <= thresholds["maximum_canonical_update_interval_residual_ms"]
+
+    pick = evidence["pick_latency"]
+    ensure len(pick) == 2
+    ensure pick["p95_ms"] >= 0.0 and pick["p95_ms"] <= thresholds["maximum_pick_p95_ms"]
+    ensure len(pick["samples_ms"]) >= thresholds["minimum_pick_samples"]
+    ensure len(pick["samples_ms"]) <= thresholds["maximum_pick_samples"]
+    ensure all(sample_ms >= 0.0 for sample_ms in pick["samples_ms"])
+    mut picks_within_reported_p95 = 0
+    for sample_ms in pick["samples_ms"]:
+        if sample_ms <= pick["p95_ms"]:
+            picks_within_reported_p95 = picks_within_reported_p95 + 1
+    ensure picks_within_reported_p95 * 100 >= len(pick["samples_ms"]) * 95
+
+    telemetry = evidence["gpu_telemetry"]
+    ensure len(telemetry) == 2
+    renderer = telemetry["renderer"]
+    ensure len(renderer) == 6
+    ensure len(renderer["version"]) > 0 and len(renderer["shading_language_version"]) > 0
+    ensure len(renderer["vendor"]) > 0 and len(renderer["renderer"]) > 0
+    ensure renderer["max_texture_size"] > 0 and renderer["max_renderbuffer_size"] > 0
+    ensure len(telemetry["samples"]) > 0 and len(telemetry["samples"]) <= thresholds["maximum_gpu_samples"]
+    for sample in telemetry["samples"]:
+        ensure len(sample) == 3
+        ensure sample["timestamp_ms"] >= 0.0
+        ensure sample["allocated_bytes"] > 0 and sample["resource_count"] > 0
+        maximum_gpu_bytes = max(maximum_gpu_bytes, sample["allocated_bytes"])
+        maximum_gpu_resources = max(maximum_gpu_resources, sample["resource_count"])
+
+    context_loss = evidence["context_loss"]
+    ensure len(context_loss) == 6 and context_loss["classification"] == "expected_test"
+    ensure context_loss["negative_observed"] and context_loss["recovered"] and context_loss["resources_reinitialized"]
+    ensure context_loss["digest_before"] == scene_record["scientific_result_sha256"]
+    ensure context_loss["digest_after"] == context_loss["digest_before"]
+
+    screenshots = evidence["screenshots"]
+    ensure len(screenshots) == 4 and covers_four_scales(screenshots, "scale_id")
+    screenshot_digests = []
+    for screenshot in screenshots:
+        ensure len(screenshot) == 3
+        ensure path.is_relative_to(screenshot["path"], config["screenshot_root"])
+        ensure screenshot["path"].endswith(".png")
+        ensure file_sha256(screenshot["path"]) == screenshot["sha256"]
+        ensure screenshot["sha256"] == config["screenshots"][screenshot["scale_id"]]
+        screenshot_digests.append(screenshot["sha256"])
+
+    replay_payload = fs.read_text(config["visual_regression_replay_path"])?
+    ensure len(replay_payload) > 0 and len(replay_payload) <= thresholds["maximum_evidence_bytes"]
+    regression = decode_json(replay_payload)
+    ensure len(regression) == 8
+    ensure regression["schema"] == "sema.phase10-visual-regression-replay/v1"
+    ensure regression["profile_id"] == evidence["profile_id"]
+    ensure len(regression["render_evidence"]) == 2
+    ensure regression["render_evidence"]["path"] == config["evidence_path"]
+    ensure regression["render_evidence"]["sha256"] == file_sha256(config["evidence_path"])
+    ensure regression["scene_sha256"] == scene_record["sha256"]
+    ensure regression["viewer_bundle_sha256"] == bundle["sha256"]
+    ensure regression["visual_regression_replay_pass"]
+    ensure regression["scientific_validated"] == false
+    captures = regression["captures"]
+    ensure len(captures) == 4 and covers_four_scales(captures, "scale_id")
+    for capture in captures:
+        ensure len(capture) == 6
+        baseline = [screenshot for screenshot in screenshots if screenshot["scale_id"] == capture["scale_id"]]
+        ensure len(baseline) == 1
+        ensure capture["baseline_path"] == baseline[0]["path"]
+        ensure capture["baseline_sha256"] == baseline[0]["sha256"]
+        ensure file_sha256(capture["baseline_path"]) == capture["baseline_sha256"]
+        ensure path.is_relative_to(capture["replay_path"], "runs/phase10/visual-regression-replay")
+        ensure capture["replay_path"].endswith(".png")
+        ensure file_sha256(capture["replay_path"]) == capture["replay_sha256"]
+        ensure capture["exact_match"]
+        ensure capture["replay_sha256"] == capture["baseline_sha256"]
+
+    validator = evidence["validator"]
+    ensure len(validator) == 4
+    roundtrips = validator["pick_roundtrips"]
+    ensure len(roundtrips) >= 4 and len(roundtrips) <= thresholds["maximum_pick_roundtrips"]
+    ensure len(roundtrips) == total_visible_instances
+    ensure covers_four_scales(roundtrips, "layer_id")
+    for roundtrip in roundtrips:
+        ensure len(roundtrip) == 10
+        ensure roundtrip["visible"] and roundtrip["roundtrip_pass"]
+        ensure len(roundtrip["primitive_id"]) > 0 and len(roundtrip["semantic_id"]) > 0
+        ensure len(roundtrip["canonical_entity_id"]) > 0 and roundtrip["canonical_entity_id"] != "unknown"
+        ensure len(roundtrip["equation_id"]) > 0 and roundtrip["equation_id"] != "unknown"
+        ensure len(roundtrip["evidence_id"]) == 64
+        ensure roundtrip["source_frame"] >= 0
+        ensure roundtrip["fidelity"] != "unknown" and len(roundtrip["fidelity"]) > 0
+
+    stability = validator["semantic_stability"]
+    ensure len(stability) == thresholds["maximum_semantic_stability_records"]
+    ensure covers_four_scales(stability, "scale_id")
+    for record in stability:
+        ensure len(record) == 8
+        visible_counts = [scale["visible_instances"] for scale in scales if scale["scale_id"] == record["scale_id"]]
+        ensure len(visible_counts) == 1 and record["stable_count"] == visible_counts[0]
+        semantic_ids = [roundtrip["semantic_id"] for roundtrip in roundtrips if roundtrip["layer_id"] == record["scale_id"]]
+        ensure len(semantic_ids) == record["stable_count"]
+        ensure sha256_json(semantic_ids) == record["semantic_ids_sha256"]
+        ensure len(record["semantic_ids_sha256"]) == 64
+        ensure record["replay_semantic_ids_sha256"] == record["semantic_ids_sha256"]
+        ensure record["interpolation_semantic_ids_sha256"] == record["semantic_ids_sha256"]
+        ensure record["lod_semantic_ids_sha256"] == record["semantic_ids_sha256"]
+        ensure record["simulation_digest_before"] == scene_record["scientific_result_sha256"]
+        ensure record["simulation_digest_after"] == record["simulation_digest_before"]
+
+    unsupported = validator["unsupported_layers"]
+    ensure len(unsupported) > 0 and len(unsupported) <= thresholds["maximum_unsupported_layers"]
+    for layer in unsupported:
+        ensure len(layer) == 4
+        ensure len(layer["layer_id"]) > 0
+        ensure layer["canonical_entity_id"] == "unknown"
+        ensure layer["fidelity"] == "unknown" and layer["result"] == "unknown"
+
+    disabled = validator["viewer_disabled_parity"]
+    ensure len(disabled) == 3 and disabled["parity_pass"]
+    ensure disabled["viewer_enabled_digest"] == scene_record["scientific_result_sha256"]
+    ensure disabled["viewer_disabled_digest"] == disabled["viewer_enabled_digest"]
+
+    return Phase10QualificationResult(
+        schema="sema.phase10-qualification-result/v1",
+        profile_id=evidence["profile_id"],
+        config_sha256=file_sha256(config_path),
+        evidence_sha256=file_sha256(config["evidence_path"]),
+        scene_sha256=scene_record["sha256"],
+        bundle_sha256=bundle["sha256"],
+        external_reference_sha256=reference["metadata_sha256"],
+        scientific_result_sha256=scene_record["scientific_result_sha256"],
+        screenshot_sha256=screenshot_digests,
+        scale_count=len(scales),
+        minimum_average_fps=minimum_fps,
+        interaction_hz=interaction["hz"],
+        canonical_update_hz=updates["hz"],
+        pick_p95_ms=pick["p95_ms"],
+        dropped_frames=dropped_frames,
+        gpu_allocated_bytes=maximum_gpu_bytes,
+        gpu_resource_count=maximum_gpu_resources,
+        context_loss_recovered=context_loss["recovered"],
+        semantic_validation_pass=true,
+        viewer_disabled_parity_pass=disabled["parity_pass"],
+        visual_regression_replay_pass=regression["visual_regression_replay_pass"],
+        profile_validated=evidence["profile_validated"],
+        scientific_validated=false,
+    )

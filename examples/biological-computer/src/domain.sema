@@ -26,6 +26,16 @@ enum ReplayClass:
 enum EvidenceKind:
     computational | structural | ensemble | experimental | performance | negative
 
+enum InteractionMethod:
+    classical_fixed_topology | reactive_force_field | learned_potential | quantum | qmmm | particle_reaction_diffusion
+
+enum PropertyValueKind:
+    scalar | vector | tensor | per_atom | categorical | distribution
+
+
+enum ReactionState:
+    proposed | parameterized | computed | validated | blocked
+
 
 struct Vector3:
     x: f64
@@ -124,6 +134,100 @@ struct InteractionTerm:
     invariant len(target_observable) > 0
     invariant len(evidence_ids) <= 128
 
+struct MolecularProperty:
+    id: str
+    entity_id: str
+    property_name: str
+    scope_id: str
+    value_kind: PropertyValueKind
+    values: list[f64]
+    labels: list[str]
+    shape: list[int]
+    unit_symbol: str
+    uncertainty: f64
+    conditions: list[str]
+    method_profile_id: str
+    evidence_ids: list[str]
+    valid: bool
+    invariant len(id) > 0
+    invariant len(entity_id) > 0
+    invariant len(property_name) > 0
+    invariant len(scope_id) > 0
+    invariant len(values) > 0 or len(labels) > 0
+    invariant len(values) <= 1000000
+    invariant len(labels) <= 1000000
+    invariant len(shape) <= 8
+    invariant len(unit_symbol) > 0
+    invariant uncertainty >= 0.0
+    invariant len(conditions) <= 128
+    invariant len(method_profile_id) > 0
+    invariant len(evidence_ids) <= 128
+
+
+struct InteractionProfile:
+    id: str
+    method: InteractionMethod
+    engine: str
+    version: str
+    parameter_sha256: str
+    scope_id: str
+    supported_elements: list[str]
+    properties: list[str]
+    minimum_atoms: int
+    maximum_atoms: int
+    conditions: list[str]
+    supports_topology_change: bool
+    qualified: bool
+    uncertainty_policy: str
+    evidence_ids: list[str]
+    invariant len(id) > 0
+    invariant len(engine) > 0
+    invariant len(version) > 0
+    invariant len(parameter_sha256) == 64
+    invariant len(scope_id) > 0
+    invariant len(supported_elements) > 0 and len(supported_elements) <= 118
+    invariant len(properties) > 0 and len(properties) <= 128
+    invariant minimum_atoms > 0 and maximum_atoms >= minimum_atoms
+    invariant maximum_atoms <= 1000000
+    invariant len(conditions) > 0 and len(conditions) <= 128
+    invariant len(uncertainty_policy) > 0
+    invariant len(evidence_ids) <= 128
+
+
+struct ReactionProposal:
+    id: str
+    reactant_topology_sha256: str
+    product_topology_sha256: str
+    elements: list[str]
+    atom_map: list[int]
+    total_charge: int
+    spin_multiplicity: int
+    profile_id: str
+    scope_id: str
+    conditions: list[str]
+    evidence_ids: list[str]
+    invariant len(id) > 0
+    invariant len(reactant_topology_sha256) == 64
+    invariant len(product_topology_sha256) == 64
+    invariant len(elements) > 0 and len(elements) <= 256
+    invariant len(atom_map) == len(elements)
+    invariant spin_multiplicity > 0
+    invariant len(profile_id) > 0
+    invariant len(scope_id) > 0
+    invariant len(conditions) > 0 and len(conditions) <= 128
+    invariant len(evidence_ids) <= 128
+
+
+struct ReactionDecision:
+    proposal_id: str
+    state: ReactionState
+    admissible: bool
+    profile_id: str
+    reason: str
+    invariant len(proposal_id) > 0
+    invariant len(profile_id) > 0
+    invariant len(reason) > 0
+
 
 struct ObservationFrame:
     schema: str
@@ -196,6 +300,46 @@ def interaction_ownership_valid(terms: list[InteractionTerm]) -> bool !{}:
             right = right + 1
         left = left + 1
     return true
+
+
+def profile_supports_elements(profile: InteractionProfile, elements: list[str]) -> bool !{}:
+    for element in elements:
+        if element not in profile.supported_elements:
+            return false
+    return true
+
+
+def reaction_atom_map_valid(proposal: ReactionProposal) -> bool !{}:
+    mut seen: list[int] = []
+    for atom_index in proposal.atom_map:
+        if atom_index < 0 or atom_index >= len(proposal.atom_map) or atom_index in seen:
+            return false
+        seen.append(atom_index)
+    return true
+
+
+def molecular_property_admissible(property: MolecularProperty, profile: InteractionProfile) -> bool !{}:
+    return property.valid and property.method_profile_id == profile.id and property.scope_id == profile.scope_id and property.conditions == profile.conditions and property.property_name in profile.properties and len(property.evidence_ids) > 0
+
+
+def admit_reaction(proposal: ReactionProposal, profile: InteractionProfile) -> ReactionDecision !{}:
+    if proposal.profile_id != profile.id:
+        return ReactionDecision(proposal_id=proposal.id, state=ReactionState.blocked, admissible=false, profile_id=profile.id, reason="proposal and interaction profile identities differ")
+    if proposal.scope_id != profile.scope_id or proposal.conditions != profile.conditions:
+        return ReactionDecision(proposal_id=proposal.id, state=ReactionState.blocked, admissible=false, profile_id=profile.id, reason="proposal scope or conditions differ from the interaction profile")
+    if len(proposal.elements) < profile.minimum_atoms or len(proposal.elements) > profile.maximum_atoms:
+        return ReactionDecision(proposal_id=proposal.id, state=ReactionState.blocked, admissible=false, profile_id=profile.id, reason="proposal atom count lies outside the interaction profile")
+    if not profile.supports_topology_change:
+        return ReactionDecision(proposal_id=proposal.id, state=ReactionState.blocked, admissible=false, profile_id=profile.id, reason="selected interaction profile cannot change topology")
+    if not profile.qualified:
+        return ReactionDecision(proposal_id=proposal.id, state=ReactionState.blocked, admissible=false, profile_id=profile.id, reason="selected interaction profile is not qualified")
+    if not profile_supports_elements(profile, proposal.elements):
+        return ReactionDecision(proposal_id=proposal.id, state=ReactionState.blocked, admissible=false, profile_id=profile.id, reason="proposal contains elements outside the interaction profile")
+    if not reaction_atom_map_valid(proposal):
+        return ReactionDecision(proposal_id=proposal.id, state=ReactionState.blocked, admissible=false, profile_id=profile.id, reason="proposal atom mapping is not bijective")
+    if len(proposal.evidence_ids) == 0 or len(profile.evidence_ids) == 0:
+        return ReactionDecision(proposal_id=proposal.id, state=ReactionState.blocked, admissible=false, profile_id=profile.id, reason="reaction proposal or interaction profile lacks evidence")
+    return ReactionDecision(proposal_id=proposal.id, state=ReactionState.parameterized, admissible=true, profile_id=profile.id, reason="proposal lies inside the qualified interaction profile")
 
 
 def phase_validated(phase: PhaseEvidence) -> bool !{}:

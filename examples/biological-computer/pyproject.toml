@@ -7,6 +7,7 @@ dependencies = [
   "mace-torch==0.3.16",
   "numpy==2.4.1",
   "openmm==8.5.0",
+  "pyscf==2.11.0",
   "rerun-sdk==0.34.1",
 ]
 

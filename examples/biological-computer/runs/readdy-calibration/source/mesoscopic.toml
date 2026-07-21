@@ -1,0 +1,50 @@
+schema = "sema.mesoscopic-profile/v1"
+id = "insulin_dimer_reaction_diffusion_v1"
+
+[source]
+path = "runs/insulin/human_itc.json"
+result_sha256 = "07d0efe705a83f57b84c6bf577ac29ad6917a7e908400f094cc45ea36b3f1549"
+
+[kinetics]
+association_rate_per_micromolar_s = 1.0
+dissociation_rate_per_s = 8.81
+dissociation_rate_sem_per_s = 1.05
+
+[space]
+length_micrometers = 10.0
+voxels = 64
+monomer_diffusion_micrometers2_per_s = 10.0
+dimer_diffusion_micrometers2_per_s = 6.0
+initial_monomer_mean_micromolar = 20.0
+initial_monomer_modulation = 0.25
+initial_dimer_micromolar = 0.0
+
+[adapters.readdy]
+required_version = "2.0.14"
+source_commit = "00df50ed09207eb1a51168e1faa649cf1abe9dd9"
+wheel_filename = "readdy-2.0.14-cp312-cp312-macosx_14_0_arm64.whl"
+wheel_sha256 = "3d75da7708a97720b19cf0ca72e1d4d3ba3966907e549e6117ad6359e1b8bbd9"
+module_sha256 = "8ea3885ba29f3da5af890cac4c7303f6b2318d935dbdb85be03939b5194c77f7"
+kernel = "SingleCPU"
+particle_count = 32
+reaction_radius_micrometers = 1.0
+product_distance_micrometers = 0.25
+observation_stride = 10000
+
+[adapters.physicell]
+required_version = "1.14.2"
+source_commit = "dbd3499250141b27600e91e501c54c46f68f2763"
+source_url = "https://github.com/MathCancer/PhysiCell/tree/1.14.2"
+requires_native_openmp_compiler = true
+
+[execution]
+dt_s = 0.001
+steps = 10000
+
+[validation]
+max_mass_relative_residual = 0.000000001
+max_equilibrium_kd_relative_residual = 0.01
+max_spatial_cv = 0.001
+max_rate_roundtrip_relative_residual = 0.000000000001
+max_oracle_residual = 0.000000000001
+max_output_bytes = 1048576

@@ -1,0 +1,165 @@
+"""Uncertainty-preserving molecular-to-reaction-diffusion parameter transfer."""
+
+assure silver
+
+
+struct MesoscopicResult:
+    schema: str
+    profile_id: str
+    config_sha256: str
+    source_result_sha256: str
+    source_artifact_sha256: str
+    source_kd_micromolar: f64
+    source_kd_sem_micromolar: f64
+    association_rate_per_micromolar_s: f64
+    dissociation_rate_per_s: f64
+    voxels: int
+    steps: int
+    dt_s: f64
+    simulated_time_s: f64
+    initial_mass_micromolar: f64
+    final_mass_micromolar: f64
+    mass_relative_residual: f64
+    expected_monomer_micromolar: f64
+    expected_dimer_micromolar: f64
+    observed_monomer_micromolar: f64
+    observed_dimer_micromolar: f64
+    observed_kd_micromolar: f64
+    kd_relative_residual: f64
+    spatial_cv: f64
+    dimer_uncertainty_min_micromolar: f64
+    dimer_uncertainty_max_micromolar: f64
+    rate_roundtrip_relative_residual: f64
+    sbml_sha256: str
+    bngl_sha256: str
+    uncertainty_pass: bool
+    interchange_pass: bool
+    transfer_pass: bool
+    reverse_discrepancy_signaled: bool
+    adapter_backend_sha256: str
+    readdy_status: str
+    readdy_unavailable_reason: str
+    readdy_version: str
+    readdy_source_commit: str
+    readdy_wheel_filename: str
+    readdy_wheel_sha256: str
+    readdy_module_sha256: str
+    readdy_platform: str
+    readdy_executed: bool
+    readdy_target_rate_evidence: bool
+    readdy_concentration_evidence: bool
+    readdy_spatial_evidence: bool
+    readdy_uncertainty_evidence: bool
+    readdy_association_events: int
+    readdy_dissociation_events: int
+    readdy_lower_uncertainty_dissociation_events: int
+    readdy_upper_uncertainty_dissociation_events: int
+    readdy_final_monomer_particles: int
+    readdy_final_dimer_particles: int
+    readdy_mass_relative_residual: f64
+    readdy_mean_displacement_micrometers: f64
+    readdy_observation_sha256: str
+    readdy_observation_json: str
+    readdy_validated: bool
+    physicell_status: str
+    physicell_unavailable_reason: str
+    physicell_version: str
+    physicell_source_commit: str
+    physicell_source_url: str
+    physicell_executable: str
+    physicell_executed: bool
+    physicell_target_rate_evidence: bool
+    physicell_concentration_evidence: bool
+    physicell_spatial_evidence: bool
+    physicell_uncertainty_evidence: bool
+    physicell_validated: bool
+    scientific_validated: bool
+    evidence_class: str
+    result_sha256: str
+    direct_oracle_result_sha256: str
+    direct_oracle_path: str
+    direct_residual: f64
+    direct_parity_pass: bool
+    phase8_technical_pass: bool
+    sbml_path: str
+    bngl_path: str
+    result_path: str
+    invariant schema == "sema.mesoscopic-result/v1"
+    invariant len(profile_id) > 0
+    invariant len(config_sha256) == 64
+    invariant len(source_result_sha256) == 64
+    invariant len(source_artifact_sha256) == 64
+    invariant source_kd_micromolar > 0.0
+    invariant source_kd_sem_micromolar >= 0.0
+    invariant association_rate_per_micromolar_s > 0.0
+    invariant dissociation_rate_per_s > 0.0
+    invariant voxels > 2
+    invariant steps > 0
+    invariant dt_s > 0.0
+    invariant simulated_time_s > 0.0
+    invariant initial_mass_micromolar > 0.0
+    invariant final_mass_micromolar > 0.0
+    invariant mass_relative_residual >= 0.0
+    invariant expected_monomer_micromolar >= 0.0
+    invariant expected_dimer_micromolar >= 0.0
+    invariant observed_monomer_micromolar >= 0.0
+    invariant observed_dimer_micromolar > 0.0
+    invariant observed_kd_micromolar > 0.0
+    invariant kd_relative_residual >= 0.0
+    invariant spatial_cv >= 0.0
+    invariant dimer_uncertainty_min_micromolar >= 0.0
+    invariant dimer_uncertainty_max_micromolar >= dimer_uncertainty_min_micromolar
+    invariant rate_roundtrip_relative_residual >= 0.0
+    invariant len(sbml_sha256) == 64
+    invariant len(bngl_sha256) == 64
+    invariant len(adapter_backend_sha256) == 64
+    invariant readdy_status == "qualified" or readdy_status == "failed" or readdy_status == "unavailable"
+    invariant readdy_status == "qualified" or len(readdy_unavailable_reason) > 0
+    invariant len(readdy_source_commit) == 40
+    invariant len(readdy_wheel_filename) > 0
+    invariant len(readdy_wheel_sha256) == 64
+    invariant len(readdy_observation_sha256) == 64
+    invariant len(readdy_observation_json) > 0
+    invariant readdy_association_events >= 0
+    invariant readdy_dissociation_events >= 0
+    invariant readdy_lower_uncertainty_dissociation_events >= 0
+    invariant readdy_upper_uncertainty_dissociation_events >= 0
+    invariant readdy_final_monomer_particles >= 0
+    invariant readdy_final_dimer_particles >= 0
+    invariant readdy_mass_relative_residual >= 0.0
+    invariant readdy_mean_displacement_micrometers >= 0.0
+    invariant not readdy_validated or readdy_executed
+    invariant not readdy_validated or readdy_status == "qualified"
+    invariant not readdy_validated or readdy_target_rate_evidence
+    invariant not readdy_validated or readdy_concentration_evidence
+    invariant not readdy_validated or readdy_spatial_evidence
+    invariant not readdy_validated or readdy_uncertainty_evidence
+    invariant physicell_status == "qualified" or physicell_status == "failed" or physicell_status == "unavailable"
+    invariant physicell_status == "qualified" or len(physicell_unavailable_reason) > 0
+    invariant len(physicell_version) > 0
+    invariant len(physicell_source_commit) == 40
+    invariant len(physicell_source_url) > 0
+    invariant not physicell_validated or physicell_executed
+    invariant not physicell_validated or physicell_target_rate_evidence
+    invariant not physicell_validated or physicell_concentration_evidence
+    invariant not physicell_validated or physicell_spatial_evidence
+    invariant not physicell_validated or physicell_uncertainty_evidence
+    invariant not phase8_technical_pass or transfer_pass
+    invariant not phase8_technical_pass or direct_parity_pass
+    invariant not phase8_technical_pass or readdy_validated
+    invariant not scientific_validated or phase8_technical_pass
+    invariant len(result_sha256) == 64
+    invariant len(direct_oracle_result_sha256) == 64
+    invariant len(direct_oracle_path) > 0
+    invariant direct_residual >= 0.0
+    invariant len(sbml_path) > 0
+    invariant len(bngl_path) > 0
+    invariant len(result_path) > 0
+    invariant evidence_class == "validated_reaction_diffusion_reference" or evidence_class ==    "failed_reaction_diffusion_reference"
+
+
+bridge python.inline mesoscopic_backend from "foreign/python/mesoscopic_backend.py":
+    deps "python>=3.12,<3.13", "numpy==2.4.1"
+    expose:
+        def run_profile(config_path: str, oracle_path: str, output_path: str) -> MesoscopicResult !{ffi.call}:
+            sem "Transfer molecular equilibrium evidence into bounded reaction-diffusion with SBML and BioNetGen round trips"

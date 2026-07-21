@@ -1,0 +1,209 @@
+"""Evidence-bound glucose, insulin, beta-cell, immune, and graft physiology."""
+
+assure silver
+
+
+pub def initial_physiology_parameters() -> dict[str, f64] !{}:
+    return {
+        "glucose_inflow_mg_dl_day": 846.0,
+        "insulin_sensitivity_ml_micro_u_day": 0.72,
+        "glucose_effectiveness_per_day": 1.44,
+        "insulin_secretion_micro_u_ml_day_mg": 43.2,
+        "insulin_clearance_per_day": 432.0,
+        "secretion_half_saturation_mg2_dl2": 2000.0,
+        "beta_death_per_day": 0.06,
+        "beta_growth_dl_mg_day": 0.00084,
+        "beta_glucotoxicity_dl2_mg2_day": 0.0000024,
+        "immune_activation_per_day": 2.4,
+        "immune_clearance_per_day": 1.8,
+        "immune_kill_per_day": 0.22,
+        "cytokine_release_per_day": 1.6,
+        "cytokine_clearance_per_day": 2.2,
+        "regulatory_recovery_per_day": 0.8,
+        "graft_engraftment_per_day": 1.2,
+        "graft_rejection_per_day": 0.28,
+    }
+
+
+pub def physiology_parameter_bounds() -> dict[str, list[f64]] !{}:
+    return {
+        "glucose_inflow_mg_dl_day": [300.0, 1600.0],
+        "insulin_sensitivity_ml_micro_u_day": [0.05, 2.0],
+        "glucose_effectiveness_per_day": [0.1, 4.0],
+        "insulin_secretion_micro_u_ml_day_mg": [5.0, 100.0],
+        "insulin_clearance_per_day": [50.0, 1000.0],
+        "secretion_half_saturation_mg2_dl2": [500.0, 10000.0],
+        "beta_death_per_day": [0.0, 0.5],
+        "beta_growth_dl_mg_day": [0.0, 0.005],
+        "beta_glucotoxicity_dl2_mg2_day": [0.0, 0.0001],
+        "immune_activation_per_day": [0.0, 10.0],
+        "immune_clearance_per_day": [0.0, 10.0],
+        "immune_kill_per_day": [0.0, 1.0],
+        "cytokine_release_per_day": [0.0, 10.0],
+        "cytokine_clearance_per_day": [0.0, 10.0],
+        "regulatory_recovery_per_day": [0.0, 10.0],
+        "graft_engraftment_per_day": [0.0, 10.0],
+        "graft_rejection_per_day": [0.0, 1.0],
+    }
+
+
+pub def physiology_parameter_value_valid(name: str, value: f64) -> bool !{}:
+    bounds = physiology_parameter_bounds()
+    if not bounds.has(name):
+        return false
+    return value >= bounds[name][0] and value <= bounds[name][1]
+
+
+pub def initial_physiology_state() -> dict[str, any] !{}:
+    return {
+        "schema": "sema.metabolic-immune-state/v1",
+        "model_time_days": 0.0,
+        "values": [98.0, 10.0, 120.0, 0.02, 0.01, 0.35, 0.0],
+        "integration_steps_accepted": 0,
+        "integration_steps_rejected": 0,
+        "integration_error_bound": 0.0,
+        "technical_pass": true,
+        "scientific_validated": false,
+    }
+
+
+pub def physiology_equations() -> list[str] !{}:
+    return [
+        "dG/dt = R0 + meal - exercise - (EG0 + SI I) G",
+        "dI/dt = (beta + graft) sigma G^2 / (alpha + G^2) + dose - k I",
+        "dbeta/dt = (r1 G - d0 - r2 G^2 - immune_kill E - hypoxia_loss) beta",
+        "dC/dt = cytokine_release (challenge + E) (1-C) - cytokine_clearance C",
+        "dE/dt = immune_activation C (1-E) - immune_clearance (0.15+R) E",
+        "dR/dt = regulatory_recovery (0.35-R)",
+        "dgraft/dt = engraftment (target-graft) - rejection E (1-shield) graft",
+    ]
+
+
+equation metabolic_immune_rhs(t, state, glucose_inflow, insulin_sensitivity, glucose_effectiveness, insulin_secretion, insulin_clearance, secretion_half_saturation, beta_death, beta_growth, beta_glucotoxicity, immune_activation, immune_clearance, immune_kill, cytokine_release, cytokine_clearance, regulatory_recovery, graft_engraftment, graft_rejection, glucose_target_millimolar, oxygen_kilopascal, cytokine_challenge, meal_intensity, exercise_intensity, exogenous_insulin, immune_shielding, graft_target_mg) -> any:
+    glucose := state[0]
+    insulin := state[1]
+    beta_mass := state[2]
+    cytokine := state[3]
+    immune_effector := state[4]
+    regulatory := state[5]
+    graft_mass := state[6]
+    glucose_target := glucose_target_millimolar * 18.018
+    hypoxia := max(0.0, min(1.0, (5.0 - oxygen_kilopascal) / 5.0))
+    effective_sensitivity := insulin_sensitivity * (1.0 + 0.8 * exercise_intensity)
+    meal_appearance := 120.0 * meal_intensity + 2.4 * (glucose_target - glucose)
+    exercise_disposal := 70.0 * exercise_intensity
+    secretion := (beta_mass + graft_mass) * insulin_secretion * glucose^2 / (secretion_half_saturation + glucose^2)
+    beta_growth_rate := beta_growth * glucose - beta_death - beta_glucotoxicity * glucose^2
+    immune_loss := immune_kill * immune_effector
+    hypoxia_loss := 0.18 * hypoxia
+    return [
+        glucose_inflow + meal_appearance - exercise_disposal - (glucose_effectiveness + effective_sensitivity * insulin) * glucose,
+        secretion + exogenous_insulin - insulin_clearance * insulin,
+        (beta_growth_rate - immune_loss - hypoxia_loss) * beta_mass,
+        cytokine_release * (cytokine_challenge + immune_effector) * (1.0 - cytokine) - cytokine_clearance * cytokine,
+        immune_activation * cytokine * (1.0 - immune_effector) - immune_clearance * (0.15 + regulatory) * immune_effector,
+        regulatory_recovery * (0.35 - regulatory),
+        graft_engraftment * (graft_target_mg - graft_mass) - (graft_rejection * immune_effector * (1.0 - immune_shielding) + hypoxia_loss) * graft_mass,
+    ]
+
+
+equation integrate_metabolic_immune_state(state, horizon_days, rates) -> any:
+    return ode(metabolic_immune_rhs, 0.0, state, horizon_days, 0.00000001, 0.0000000001, 20000, rates, "rk45")
+
+
+def physiology_rates(parameters: dict[str, f64], signals: dict[str, f64]) -> list[f64] !{}:
+    return [
+        parameters["glucose_inflow_mg_dl_day"],
+        parameters["insulin_sensitivity_ml_micro_u_day"],
+        parameters["glucose_effectiveness_per_day"],
+        parameters["insulin_secretion_micro_u_ml_day_mg"],
+        parameters["insulin_clearance_per_day"],
+        parameters["secretion_half_saturation_mg2_dl2"],
+        parameters["beta_death_per_day"],
+        parameters["beta_growth_dl_mg_day"],
+        parameters["beta_glucotoxicity_dl2_mg2_day"],
+        parameters["immune_activation_per_day"],
+        parameters["immune_clearance_per_day"],
+        parameters["immune_kill_per_day"],
+        parameters["cytokine_release_per_day"],
+        parameters["cytokine_clearance_per_day"],
+        parameters["regulatory_recovery_per_day"],
+        parameters["graft_engraftment_per_day"],
+        parameters["graft_rejection_per_day"],
+        signals["glucose"],
+        signals["oxygen"],
+        signals["cytokine"],
+        signals["meal_intensity"],
+        signals["exercise_intensity"],
+        signals["exogenous_insulin_micro_u_ml_day"],
+        signals["immune_shielding"],
+        signals["graft_target_mg"],
+    ]
+
+
+def bounded_physiology_values(values: list[f64]) -> list[f64] !{}:
+    return [
+        max(20.0, min(600.0, values[0])),
+        max(0.0, min(1000.0, values[1])),
+        max(0.01, min(1000.0, values[2])),
+        max(0.0, min(1.0, values[3])),
+        max(0.0, min(1.0, values[4])),
+        max(0.0, min(1.0, values[5])),
+        max(0.0, min(1000.0, values[6])),
+    ]
+
+
+pub def step_physiology_state(state: dict[str, any], dt_s: f64, signals: dict[str, f64], parameters: dict[str, f64]) -> dict[str, any] !{}:
+    sem "Advance published glucose-insulin-beta equations and a bounded immune/graft extension on explicit model time"
+    require state["schema"] == "sema.metabolic-immune-state/v1"
+    require len(state["values"]) == 7 and dt_s >= 0.01 and dt_s <= 0.25
+    horizon_days = dt_s * signals["physiology_seconds_per_real_second"] / 86400.0
+    solved = integrate_metabolic_immune_state(state["values"], horizon_days, physiology_rates(parameters, signals))
+    approximation = solved[0]
+    raw_values = approximation.value
+    values = bounded_physiology_values(raw_values)
+    technical_pass = approximation.converged and approximation.residual <= 1.0 and raw_values[0] >= 20.0 and raw_values[0] <= 600.0 and raw_values[1] >= 0.0 and raw_values[1] <= 1000.0 and raw_values[2] > 0.0 and raw_values[2] <= 1000.0 and raw_values[3] >= 0.0 and raw_values[3] <= 1.0 and raw_values[4] >= 0.0 and raw_values[4] <= 1.0 and raw_values[5] >= 0.0 and raw_values[5] <= 1.0 and raw_values[6] >= 0.0 and raw_values[6] <= 1000.0
+    return {
+        "schema": state["schema"],
+        "model_time_days": state["model_time_days"] + horizon_days,
+        "values": values,
+        "integration_steps_accepted": solved[1],
+        "integration_steps_rejected": solved[2],
+        "integration_error_bound": approximation.residual,
+        "technical_pass": technical_pass,
+        "scientific_validated": false,
+    }
+
+
+pub def physiology_public_state(state: dict[str, any], signals: dict[str, f64], parameters: dict[str, f64]) -> dict[str, any] !{}:
+    values = state["values"]
+    total_beta = values[2] + values[6]
+    return {
+        "schema": "sema.metabolic-immune-observation/v1",
+        "model_id": "topp-2000-plus-bounded-immune-graft-v1",
+        "model_time_days": state["model_time_days"],
+        "state_names": ["glucose", "insulin", "native_beta_mass", "cytokine", "immune_effector", "regulatory_t_cell", "graft_beta_mass"],
+        "state_units": ["mg/dL", "microU/mL", "mg", "fraction", "fraction", "fraction", "mg"],
+        "state": values,
+        "glucose_millimolar": values[0] / 18.018,
+        "insulin_micro_u_ml": values[1],
+        "native_beta_mass_mg": values[2],
+        "graft_beta_mass_mg": values[6],
+        "beta_function_fraction": max(0.0, min(1.5, total_beta / 120.0)),
+        "cytokine_fraction": values[3],
+        "immune_effector_fraction": values[4],
+        "regulatory_fraction": values[5],
+        "oxygen_kilopascal": signals["oxygen"],
+        "meal_intensity": signals["meal_intensity"],
+        "exercise_intensity": signals["exercise_intensity"],
+        "immune_shielding": signals["immune_shielding"],
+        "equations": physiology_equations(),
+        "parameters": parameters,
+        "integration_method": "adaptive RK45",
+        "integration_steps_accepted": state["integration_steps_accepted"],
+        "integration_steps_rejected": state["integration_steps_rejected"],
+        "integration_error_bound": state["integration_error_bound"],
+        "sources": ["Topp et al. 2000 PMID:11013117", "Oresic et al. 2012 DOI:10.1371/journal.pone.0051909"],
+        "technical_pass": state["technical_pass"],
+        "scientific_validated": false,
+    }

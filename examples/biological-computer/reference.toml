@@ -1,0 +1,54 @@
+schema = "sema.molecular-reference/v1"
+id = "ala2_mdshare_ff99sbildn_tip3p_v1"
+license = "CC-BY-4.0"
+
+[artifact]
+url = "https://ftp.imp.fu-berlin.de/pub/cmb-data/alanine-dipeptide-3x250ns-backbone-dihedrals.npz"
+sha256 = "f5ad30768a7cf3451b3061cb2ecb7f7d1de8c13044534376d26a6653d4cd5717"
+bytes = 6000544
+max_bytes = 8388608
+cache_path = ".sema/cache/references/alanine-dipeptide-3x250ns-backbone-dihedrals.npz"
+
+[provenance]
+catalog_url = "https://markovmodel.github.io/mdshare/ALA2/"
+primary_reference = "10.1063/1.4976518"
+secondary_reference = "10.1063/1.5011399"
+engine = "ACEMD"
+force_field = "AMBER ff-99SB-ILDN"
+water_model = "TIP3P"
+integrator = "Langevin"
+temperature_k = 300.0
+step_fs = 2.0
+frame_spacing_ps = 1.0
+box_edge_nm = 2.7222
+waters = 651
+electrostatics = "PME"
+observable = "backbone phi/psi radians"
+
+[target]
+benchmark_config = "benchmark.toml"
+
+[analysis]
+replicas = 3
+samples_per_replica = 250000
+features = 2
+clusters = 40
+training_samples = 40000
+max_kmeans_iterations = 50
+assignment_chunk_samples = 25000
+random_seed = 170101665
+lag_frames = [20, 50, 100]
+primary_lag_frames = 100
+max_output_bytes = 1048576
+ensemble_observable = "phi_positive"
+
+[validation]
+slow_timescale_reference_ps = 1400.0
+fast_timescale_reference_ps = 70.0
+slow_timescale_tolerance_ps = 280.0
+fast_timescale_tolerance_ps = 14.0
+max_lag_relative_spread = 0.05
+min_effective_samples = 200.0
+
+min_ensemble_transitions = 200
+max_ensemble_rhat = 1.01

@@ -1,0 +1,154 @@
+"""Governed proposal-only Cortex bridge with native Sema contract revalidation."""
+
+from biological_computer.programming import programming_capabilities
+
+assure silver
+
+
+bridge python.inline cortex_sdk_backend from "foreign/python/cortex_sdk_backend.py":
+    deps "python>=3.12,<3.13"
+    expose:
+        def propose_cortex_backend(payload: any) -> dict[str, any] !{ffi.call}:
+            sem "Request one bounded proposal from a warm Cortex session without mutating live state"
+
+
+def cortex_units() -> dict[str, str] !{}:
+    return {
+        "glucose": "mmol/L",
+        "oxygen": "kPa",
+        "cytokine": "fraction",
+        "morphology": "relative",
+        "amplitude": "relative",
+        "attraction": "relative",
+        "molecular_temperature": "relative",
+        "bond_stiffness": "relative",
+        "meal_intensity": "relative",
+        "exercise_intensity": "relative",
+        "exogenous_insulin_micro_u_ml_day": "microU/mL/day",
+        "immune_shielding": "fraction",
+        "graft_target_mg": "mg",
+        "physiology_seconds_per_real_second": "model-s/real-s",
+        "glucose_inflow_mg_dl_day": "mg/dL/day",
+        "insulin_sensitivity_ml_micro_u_day": "mL/microU/day",
+        "glucose_effectiveness_per_day": "1/day",
+        "insulin_secretion_micro_u_ml_day_mg": "microU/mL/day/mg",
+        "insulin_clearance_per_day": "1/day",
+        "secretion_half_saturation_mg2_dl2": "mg2/dL2",
+        "beta_death_per_day": "1/day",
+        "beta_growth_dl_mg_day": "dL/mg/day",
+        "beta_glucotoxicity_dl2_mg2_day": "dL2/mg2/day",
+        "immune_activation_per_day": "1/day",
+        "immune_clearance_per_day": "1/day",
+        "immune_kill_per_day": "1/day",
+        "cytokine_release_per_day": "1/day",
+        "cytokine_clearance_per_day": "1/day",
+        "regulatory_recovery_per_day": "1/day",
+        "graft_engraftment_per_day": "1/day",
+        "graft_rejection_per_day": "1/day",
+    }
+
+
+def cortex_operation_error(operation: any) -> str !{}:
+    if not (operation is dict):
+        return "Cortex operation must be an object"
+    if not all(operation.has(field) for field in ["kind", "name", "value", "unit"]):
+        return "Cortex operation is missing a required field"
+    if not (operation["kind"] is str) or not (operation["name"] is str) or not (operation["unit"] is str):
+        return "Cortex operation kind, name, and unit must be strings"
+    kind = operation["kind"]
+    name = operation["name"]
+    capabilities = programming_capabilities()
+    mut bounds: any = None
+    if kind == "set_signal" and capabilities["signals"].has(name):
+        bounds = capabilities["signals"][name]
+    elif kind == "set_parameter" and capabilities["parameters"].has(name):
+        bounds = capabilities["parameters"][name]
+    else:
+        return "Cortex operation kind or name is unsupported"
+    units = cortex_units()
+    if not units.has(name) or operation["unit"] != units[name]:
+        return "Cortex operation unit does not match its Sema contract"
+    if operation["value"] < bounds[0] or operation["value"] > bounds[1]:
+        return "Cortex operation value is outside its Sema bounds"
+    return ""
+
+
+def cortex_proposal_error(proposal: any) -> str !{}:
+    if not (proposal is dict):
+        return "Cortex proposal must be an object"
+    required = ["schema", "provider", "harness", "model", "summary", "rationale", "assumptions", "warnings", "operations", "requires_explicit_apply", "scientific_validated"]
+    if not all(proposal.has(field) for field in required):
+        return "Cortex proposal is missing a required field"
+    if not (proposal["summary"] is str) or not (proposal["rationale"] is str):
+        return "Cortex proposal summary and rationale must be strings"
+    if not (proposal["assumptions"] is list) or not (proposal["warnings"] is list) or not (proposal["operations"] is list):
+        return "Cortex proposal list fields are malformed"
+    if proposal["schema"] != "sema.biological-llm-proposal/v1" or proposal["provider"] != "Cortex":
+        return "Cortex proposal schema or provider identity is invalid"
+    if proposal["harness"] != "omp" or proposal["model"] != "openai-codex/gpt-5.6-sol":
+        return "Cortex proposal harness or model identity is invalid"
+    if proposal["requires_explicit_apply"] != true or proposal["scientific_validated"] != false:
+        return "Cortex proposal safety identity is invalid"
+    if len(proposal["summary"]) == 0 or len(proposal["summary"]) > 240 or len(proposal["rationale"]) == 0 or len(proposal["rationale"]) > 900:
+        return "Cortex proposal summary or rationale is outside its text bound"
+    if len(proposal["assumptions"]) > 4 or len(proposal["warnings"]) > 4:
+        return "Cortex proposal assumptions or warnings exceed their list bound"
+    if any(not (entry is str) or len(entry) == 0 or len(entry) > 180 for entry in proposal["assumptions"]):
+        return "Cortex proposal assumption text is invalid"
+    if any(not (entry is str) or len(entry) == 0 or len(entry) > 180 for entry in proposal["warnings"]):
+        return "Cortex proposal warning text is invalid"
+    operations = proposal["operations"]
+    if len(operations) < 1 or len(operations) > 6:
+        return "Cortex proposal must contain 1..6 operations"
+    for operation in operations:
+        operation_error = cortex_operation_error(operation)
+        if len(operation_error) > 0:
+            return operation_error
+    return ""
+
+
+pub def propose_cortex(payload: any) -> dict[str, any] !{ffi.call}:
+    if not (payload is dict):
+        return {"ok": false, "error": "CortexProposalInvalid", "detail": "Cortex proposal request must be an object"}
+    required = ["prompt", "scenario_id", "program", "physiology"]
+    if not all(payload.has(field) for field in required):
+        return {"ok": false, "error": "CortexProposalInvalid", "detail": "Cortex proposal request is missing a required field"}
+    if not (payload["prompt"] is str) or not (payload["scenario_id"] is str):
+        return {"ok": false, "error": "CortexProposalInvalid", "detail": "prompt and scenario_id must be strings"}
+    if not (payload["program"] is dict) or not (payload["physiology"] is dict):
+        return {"ok": false, "error": "CortexProposalInvalid", "detail": "program and physiology must be objects"}
+    if len(payload["prompt"]) == 0 or len(payload["prompt"]) > 1200:
+        return {"ok": false, "error": "CortexProposalInvalid", "detail": "prompt must contain 1..1200 characters"}
+    if len(payload["scenario_id"]) == 0 or len(payload["scenario_id"]) > 80:
+        return {"ok": false, "error": "CortexProposalInvalid", "detail": "scenario_id must contain 1..80 characters"}
+    if not payload["program"].has("schema") or payload["program"]["schema"] != "sema.biological-program-state/v2":
+        return {"ok": false, "error": "CortexProposalInvalid", "detail": "program must use sema.biological-program-state/v2"}
+    if not payload["physiology"].has("schema") or payload["physiology"]["schema"] != "sema.metabolic-immune-observation/v1":
+        return {"ok": false, "error": "CortexProposalInvalid", "detail": "physiology must use sema.metabolic-immune-observation/v1"}
+    result = cortex_sdk_backend.propose_cortex_backend(payload)
+    if not result.has("ok") or result["ok"] != true:
+        if result.has("error") and result.has("detail"):
+            return {"ok": false, "error": result["error"], "detail": result["detail"]}
+        return {"ok": false, "error": "CortexProposalUnavailable", "detail": "Cortex proposal adapter failed closed"}
+    if not result.has("proposal"):
+        return {"ok": false, "error": "CortexProposalInvalid", "detail": "Cortex proposal adapter returned no proposal"}
+    proposal_error = cortex_proposal_error(result["proposal"])
+    if len(proposal_error) > 0:
+        return {"ok": false, "error": "CortexProposalInvalid", "detail": proposal_error}
+    return {"ok": true, "proposal": result["proposal"]}
+
+
+pub def cortex_capabilities() -> dict[str, any] !{}:
+    return {
+        "schema": "sema.biological-cortex-capabilities/v1",
+        "provider": "Cortex",
+        "harness": "omp",
+        "model": "openai-codex/gpt-5.6-sol",
+        "proposal_endpoint": "/api/sema/cortex/propose",
+        "request_schema": "prompt + scenario_id + sema.biological-program-state/v2 + sema.metabolic-immune-observation/v1",
+        "response_schema": "sema.biological-llm-proposal/v1",
+        "operation_kinds": ["set_signal", "set_parameter"],
+        "max_operations": 6,
+        "requires_explicit_apply": true,
+        "scientific_validated": false,
+    }

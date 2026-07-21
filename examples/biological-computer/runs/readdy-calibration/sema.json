@@ -1,0 +1,797 @@
+{
+  "blockers": [
+    "spatial_pass",
+    "convergence_pass"
+  ],
+  "calibration_lock": {
+    "file_sha256": "45d95b3b6e908eeefafb1165a1dc8e32cc356f613028653135b91cb85d148158",
+    "heldout_inspected_before_lock": false,
+    "lock_sha256": "ef898a2819326706c11b1cfbaa7fed4bd03893eec0ef9677246b9821124efe48",
+    "locked_fission_rate_per_s": 8.81,
+    "locked_fusion_rate_per_s": 460.0,
+    "path": "runs/readdy-calibration/calibration-lock.json",
+    "phase8_source_snapshot_bytes": 1536,
+    "phase8_source_snapshot_path": "runs/readdy-calibration/source/mesoscopic.toml",
+    "phase8_source_snapshot_provenance": "Recovered from current mesoscopic.toml by deleting only the Phase 89 artifact_sha256 line; no old run snapshot existed; independently SHA-256 matched the preregistered lock digest",
+    "phase8_source_snapshot_sha256": "d73f7e256991fbf50a3498a45a054b80d514d8813c0907490cfdecfc0a035140"
+  },
+  "condition_summaries": [
+    {
+      "association_events": 84,
+      "association_rate_per_micromolar_s": 1.0841046034328774,
+      "box_length_micrometers": 0.22,
+      "concentration_requested_micromolar": 7.5,
+      "condition_index": 0,
+      "dissociation_events": 52,
+      "dissociation_rate_per_s": 8.93839383938394,
+      "equilibrium_dimer_relative_error": 0.016629701202777236,
+      "expected_equilibrium_dimer_micromolar": 1.7689214383601777,
+      "kd_micromolar": 8.244955155692558,
+      "observed_equilibrium_dimer_micromolar": 1.739504803389061,
+      "replicates": 3
+    },
+    {
+      "association_events": 347,
+      "association_rate_per_micromolar_s": 0.971694415728338,
+      "box_length_micrometers": 0.28,
+      "concentration_requested_micromolar": 12.5,
+      "condition_index": 1,
+      "dissociation_events": 215,
+      "dissociation_rate_per_s": 9.136106743721582,
+      "equilibrium_dimer_relative_error": 0.029411267333134095,
+      "expected_equilibrium_dimer_micromolar": 3.4743616760983937,
+      "kd_micromolar": 9.4022427172987,
+      "observed_equilibrium_dimer_micromolar": 3.372176296030668,
+      "replicates": 3
+    },
+    {
+      "association_events": 143,
+      "association_rate_per_micromolar_s": 0.8655884664623579,
+      "box_length_micrometers": 0.18,
+      "concentration_requested_micromolar": 18.0,
+      "condition_index": 2,
+      "dissociation_events": 93,
+      "dissociation_rate_per_s": 9.566916983849397,
+      "equilibrium_dimer_relative_error": 0.06194867330331402,
+      "expected_equilibrium_dimer_micromolar": 5.491249536010589,
+      "kd_micromolar": 11.052500529436568,
+      "observed_equilibrium_dimer_micromolar": 5.151073912477294,
+      "replicates": 3
+    }
+  ],
+  "config_sha256": "2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc",
+  "evidence_sha256": "c663bf5183047e41bd0b47740dabd2a8239194b1b906b7f399cae142bfb98d7b",
+  "failure_type": "ReaddyQualificationFailed",
+  "gates": {
+    "concentration_pass": true,
+    "convergence_pass": false,
+    "event_count_pass": true,
+    "kd_pass": true,
+    "rate_pass": true,
+    "spatial_pass": false,
+    "uncertainty_ci_pass": true
+  },
+  "heldout_design": {
+    "conditions": [
+      {
+        "box_length_micrometers": 0.22,
+        "concentration_micromolar": 7.5
+      },
+      {
+        "box_length_micrometers": 0.28,
+        "concentration_micromolar": 12.5
+      },
+      {
+        "box_length_micrometers": 0.18,
+        "concentration_micromolar": 18.0
+      }
+    ],
+    "disjoint_from_training": true,
+    "parameters_locked_before_execution": true,
+    "runs": 9,
+    "seeds": [
+      261101,
+      261102,
+      261103
+    ],
+    "steps_per_run": 10000
+  },
+  "heldout_evidence_manifest": [
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/heldout/heldout-c00-seed261101-fusion460-fission8.81.json",
+      "sha256": "7e4d7cb1703d892b99e9b3491788d1f1e7fb344d00d3f7b274017b86ca2c5ce8"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/heldout/heldout-c00-seed261102-fusion460-fission8.81.json",
+      "sha256": "2ce528a8233937bc3de4960ba3f7c54d7bbdc88d2e2bba95c3ff91312c7f1810"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/heldout/heldout-c00-seed261103-fusion460-fission8.81.json",
+      "sha256": "722dc014244c3c7a2294a129a49bbee682bc9d9edfd63205abd8be7984d738b1"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/heldout/heldout-c01-seed261101-fusion460-fission8.81.json",
+      "sha256": "554b3e104e2d1234a25a5e20994fc1660c09b9b8feda7cb10155742ff7b61af5"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/heldout/heldout-c01-seed261102-fusion460-fission8.81.json",
+      "sha256": "63d44e09e0b14bed7aa6af078adfff3b2143521cc87d467845eb384d00343e92"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/heldout/heldout-c01-seed261103-fusion460-fission8.81.json",
+      "sha256": "f365d9562501e44c9e5736b7b6d4929298a834cdf35ee32f8471107cb94c3e9d"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/heldout/heldout-c02-seed261101-fusion460-fission8.81.json",
+      "sha256": "bffacba8ea5c16d5ec18375f47042c126068e21b591238b1656f7fa7def3a8e8"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/heldout/heldout-c02-seed261102-fusion460-fission8.81.json",
+      "sha256": "62d87402159fa07244530f1b27b8dd95422d7d130e78e000e86c339372a2636e"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/heldout/heldout-c02-seed261103-fusion460-fission8.81.json",
+      "sha256": "507f0bb9bdfd40a856065f38a18493cd58667c7f3aee720654a2a989dcb9f5e7"
+    }
+  ],
+  "heldout_rates": {
+    "association_events": 574,
+    "association_rate_95_ci": [
+      0.8829958190858272,
+      1.0166538580528939
+    ],
+    "association_rate_per_micromolar_s": 0.9569904781881443,
+    "dissociation_events": 360,
+    "dissociation_rate_95_ci": [
+      8.26449802448146,
+      10.359247395070131
+    ],
+    "dissociation_rate_per_s": 9.213853540679162,
+    "kd_95_ci": [
+      8.480420632060405,
+      11.000729492673733
+    ],
+    "kd_micromolar": 9.627946934355723
+  },
+  "package_manifest": {
+    "distribution_files": [
+      {
+        "bytes": 2,
+        "path": "readdy-2.0.14.dist-info/INSTALLER",
+        "sha256": "e6184ce10e266134fdcfa401e8f1a95005bcd4f18d16b62b757323e2833fe9a9"
+      },
+      {
+        "bytes": 2097,
+        "path": "readdy-2.0.14.dist-info/METADATA",
+        "sha256": "3d0d34e04a6e2b4934082f9e4abb4806a83879c21d82ba3c48fe6ccfea525c5b"
+      },
+      {
+        "bytes": 5786,
+        "path": "readdy-2.0.14.dist-info/RECORD",
+        "sha256": "e83e222bc5e3377771cd9b4113507381ac7d51e3cdb0959761ae4187ba2b9edb"
+      },
+      {
+        "bytes": 0,
+        "path": "readdy-2.0.14.dist-info/REQUESTED",
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "bytes": 141,
+        "path": "readdy-2.0.14.dist-info/WHEEL",
+        "sha256": "4c4b3bac477fdc109e5fc8e4c2ccbc56a0573bd36a53d9715672414e92dc35ad"
+      },
+      {
+        "bytes": 71,
+        "path": "readdy-2.0.14.dist-info/licenses/AUTHORS",
+        "sha256": "6a8efaebb1489dd2a6a0d49482ffbe58a3eef56b2bc1931d71163dd6d3508245"
+      },
+      {
+        "bytes": 1530,
+        "path": "readdy-2.0.14.dist-info/licenses/LICENSE",
+        "sha256": "cc3298a57b98db2962ce79fca8f670747e4a5ea8ecb9e7553d54e5446edd6c95"
+      },
+      {
+        "bytes": 70944,
+        "path": "readdy/.dylibs/libaec.0.1.6.dylib",
+        "sha256": "4a68a3fb952f7d774a4fb5b9a86998370a63ad1fdbe089c7759bd0ac60738d5f"
+      },
+      {
+        "bytes": 711168,
+        "path": "readdy/.dylibs/libblosc.1.21.6.dylib",
+        "sha256": "a71fcb55eb967b90d62d8950d4ed577f61cab8f07273ff126242bc2cb9404812"
+      },
+      {
+        "bytes": 4023168,
+        "path": "readdy/.dylibs/libhdf5.320.1.1.dylib",
+        "sha256": "b197507404563734f715fb7cd42b1d7ab78c1df35c019db3139cd735158eab0a"
+      },
+      {
+        "bytes": 437792,
+        "path": "readdy/.dylibs/libhdf5_cpp.320.1.1.dylib",
+        "sha256": "d85c45011eb5b59d62273c507179b54d934a6d8ca45ebc19d8f6d87b58b74cda"
+      },
+      {
+        "bytes": 173648,
+        "path": "readdy/.dylibs/libhdf5_hl.320.0.2.dylib",
+        "sha256": "8ead9d982a5c2ebc94b1b28191216d301f0e830f0bdeecaf16d62060f0606e1f"
+      },
+      {
+        "bytes": 55920,
+        "path": "readdy/.dylibs/libhdf5_hl_cpp.320.0.2.dylib",
+        "sha256": "6b829c264ff1d923bdacd803b68118dd0351edb6e95aef6048e68fe2de70f3b7"
+      },
+      {
+        "bytes": 71376,
+        "path": "readdy/.dylibs/libsz.2.0.1.dylib",
+        "sha256": "f0a3dbe49bb7c0dc2ed06ba16baa02753deb37559e2867aa0eefa2afee207a2c"
+      },
+      {
+        "bytes": 2162,
+        "path": "readdy/__init__.py",
+        "sha256": "8ea3885ba29f3da5af890cac4c7303f6b2318d935dbdb85be03939b5194c77f7"
+      },
+      {
+        "bytes": 2143,
+        "path": "readdy/_internal/__init__.py",
+        "sha256": "33145354bf15f8e6f32baa8d90b153d03340185b46c2d89e1d3dd16068bb8357"
+      },
+      {
+        "bytes": 2431520,
+        "path": "readdy/_internal/readdybinding.cpython-312-darwin.so",
+        "sha256": "a69c78cb162255875b8fc18dfd5a62a7fd80ba23e00e705d0b5f80cc5341b305"
+      },
+      {
+        "bytes": 85,
+        "path": "readdy/_version.py.in",
+        "sha256": "c038808144f01414d0558e48877146992df53fd72e1a7cb12e2611bc0632e125"
+      },
+      {
+        "bytes": 1911,
+        "path": "readdy/api/__init__.py",
+        "sha256": "7f3631c6be547a0bf6294ba8d87194769fdb6772a3f6b1cfae136e6d866890e5"
+      },
+      {
+        "bytes": 2665,
+        "path": "readdy/api/conf/KernelConfiguration.py",
+        "sha256": "3ba20e3620d52a0e054176d4af99033bad4cfb0ee16f4d503996b7553343491f"
+      },
+      {
+        "bytes": 5238,
+        "path": "readdy/api/conf/UnitConfiguration.py",
+        "sha256": "1915d988770a2acfc6cccdcb7997ec7f7077d6cff56cb1e4cc80d5dfa8358ad3"
+      },
+      {
+        "bytes": 2206,
+        "path": "readdy/api/conf/__init__.py",
+        "sha256": "309d4e8b459a389d6c37d72ae0b74291b156a414fe007dfcb51ad1f9faa332ea"
+      },
+      {
+        "bytes": 0,
+        "path": "readdy/api/experimental/__init__.py",
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "bytes": 3611,
+        "path": "readdy/api/experimental/action_factory.py",
+        "sha256": "4a4e6a32a08c462083dbfbbb4be049bd8a2c0bc58f20e913d91e2db61557e73d"
+      },
+      {
+        "bytes": 16989,
+        "path": "readdy/api/reaction_diffusion_system.py",
+        "sha256": "e623a86f7401e4ae2dffb883ded80f21460168900d13815c1fd9cf3ebf2c2dc8"
+      },
+      {
+        "bytes": 1689,
+        "path": "readdy/api/registry/__init__.py",
+        "sha256": "62282b4dc2658a938a4279b4bf7d06b77381f1e102cad9c23c5e85a5a991bc74"
+      },
+      {
+        "bytes": 6025,
+        "path": "readdy/api/registry/compartments.py",
+        "sha256": "fc859ee0ceba1d16671111cbbc3fe7640437aac61b7b60b994d6f3c026125ee5"
+      },
+      {
+        "bytes": 1060,
+        "path": "readdy/api/registry/geometry.py",
+        "sha256": "9d9ab8a96522a7fc58fd99dc795584553435abaed8a49089246e66681c113991"
+      },
+      {
+        "bytes": 16327,
+        "path": "readdy/api/registry/observables.py",
+        "sha256": "468bfae853339b9d2eaa654d1bcf6015be8d47762be971d14872c95a8f18236a"
+      },
+      {
+        "bytes": 14634,
+        "path": "readdy/api/registry/potentials.py",
+        "sha256": "397027684a1f6f6529adecc9cd476965325a5a569f62aaf22064248f057e3c83"
+      },
+      {
+        "bytes": 10802,
+        "path": "readdy/api/registry/reactions.py",
+        "sha256": "488a6b056e304cfed2f9b5c6598f384500c68cecf450235d3439dfd37ea53e2d"
+      },
+      {
+        "bytes": 11288,
+        "path": "readdy/api/registry/topologies.py",
+        "sha256": "d79991fbfcabc5d463566cc93d47c803e80d6a3b0ffdcb16b45effe3ed57e410"
+      },
+      {
+        "bytes": 25469,
+        "path": "readdy/api/simulation.py",
+        "sha256": "992a772f1a63f3d6ec22ee90ae80c6287b0576f244574a0cb2131142ebe49937"
+      },
+      {
+        "bytes": 6263,
+        "path": "readdy/api/topology_reactions.py",
+        "sha256": "8579906312a9067b1b8f2727e54a891d325f15f1492715f00919261c6d9f4229"
+      },
+      {
+        "bytes": 26506,
+        "path": "readdy/api/trajectory.py",
+        "sha256": "658dbfbd8af3a32b6ebabd794351a5e8df1f10bf0aa13c00111c152ca75e9b05"
+      },
+      {
+        "bytes": 5279,
+        "path": "readdy/api/utils.py",
+        "sha256": "b8322dcda019c7f28dce0a35a74b2a601e90a777f442c8d5ccb18e94ba67cbdd"
+      },
+      {
+        "bytes": 10870,
+        "path": "readdy/examples/cytosolic_reactions.py",
+        "sha256": "37cc66a98e1f77c0feb8f8e5995bbe1f51ae66a9e25ace99483750b728207ba3"
+      },
+      {
+        "bytes": 16169,
+        "path": "readdy/examples/min-e_min-d.py",
+        "sha256": "6bf986c23a30cd0be19c6dbc870c7d38d7879c549ad13b5a492433c83809ba69"
+      },
+      {
+        "bytes": 5061,
+        "path": "readdy/examples/two_particles_mini_example.py",
+        "sha256": "f8ae7343055cee857344c2d209a4d852ad1f84e2d97e2e72c0f522adbe658c78"
+      },
+      {
+        "bytes": 1644,
+        "path": "readdy/tests/__init__.py",
+        "sha256": "6b4bd35444e2ea4425afe2c07c5381ce34f738dbd9aacc025645f1e5bfb0a97b"
+      },
+      {
+        "bytes": 6620,
+        "path": "readdy/tests/test_checkpoints.py",
+        "sha256": "dcc42909b637d72ee9680c18c4bdc023cad5610268c1df51b26b4a06cd1c98e0"
+      },
+      {
+        "bytes": 8071,
+        "path": "readdy/tests/test_custom_loop.py",
+        "sha256": "caa9776ff7bdb90d6c982a35bd140b5def1cd6eaf22eb31d887caed1d3f52dae"
+      },
+      {
+        "bytes": 2682,
+        "path": "readdy/tests/test_detailed_balance.py",
+        "sha256": "7c429589a4bcc3a9303b0a9ea435983ba17473f8ef18ecddc27cefb6c46e1e8f"
+      },
+      {
+        "bytes": 1604,
+        "path": "readdy/tests/test_geometry_cfg.py",
+        "sha256": "82e2b67dcde16788eb905733252743b4895fcfc79c15d1b6b4f8bc06eb31831d"
+      },
+      {
+        "bytes": 8032,
+        "path": "readdy/tests/test_io.py",
+        "sha256": "94ef1af31e65b7e2033907929ef7308dde448e41f003bb6290067d02f88f192e"
+      },
+      {
+        "bytes": 5359,
+        "path": "readdy/tests/test_io_utils.py",
+        "sha256": "95c5df737120e7bbfcee1057122c3aedb4adfa7cdb578944613f9e97e9ae8577"
+      },
+      {
+        "bytes": 21857,
+        "path": "readdy/tests/test_observables_io.py",
+        "sha256": "f7923d61749555283cf66a1612bc49dd1242ae6743ea36a0415c8ecc3964db71"
+      },
+      {
+        "bytes": 727,
+        "path": "readdy/tests/test_sanity.py",
+        "sha256": "da9f99e5341e34e2dac6ab143ccf553a2ff582f882140730d1cbec5a6d61fd60"
+      },
+      {
+        "bytes": 3586,
+        "path": "readdy/tests/test_scheme_api.py",
+        "sha256": "295659466d45cad2b2b6717e3e22e5ded91e313f1953a81857fd8af5d5d014cf"
+      },
+      {
+        "bytes": 36164,
+        "path": "readdy/tests/test_toplevel_api.py",
+        "sha256": "88b044592132609fe77c9bd84a3ee967cca4bd5d3573d6301c7763aa5a47e29c"
+      },
+      {
+        "bytes": 3470,
+        "path": "readdy/tests/test_toplevel_registry_compartments.py",
+        "sha256": "d352a28d20ba3a81c706e52d89fea6acdd598d0f4093049148f9c177ac9be5bb"
+      },
+      {
+        "bytes": 3468,
+        "path": "readdy/tests/test_toplevel_registry_reactions.py",
+        "sha256": "fa20782a03c4952b81331dcac2e6148b9265d9b2b28f8bb7884ed97a09d230b3"
+      },
+      {
+        "bytes": 6211,
+        "path": "readdy/tests/test_topology_graphs.py",
+        "sha256": "22f2ba6ca91dab1ca8771f84595883f9616762919430dd2e4140b7d45f05df6e"
+      },
+      {
+        "bytes": 3713,
+        "path": "readdy/tests/test_topology_reaction_count.py",
+        "sha256": "b4df5240cb2689244a9abc681b9fa5e5152e16e93d32b6c884e5c0b40b587864"
+      },
+      {
+        "bytes": 10111,
+        "path": "readdy/tests/test_topology_reactions.py",
+        "sha256": "74c04c295d803887dc57da31f8ec62f13f48b4117293d747462b0b193e92b266"
+      },
+      {
+        "bytes": 758,
+        "path": "readdy/tests/test_trajectory.py",
+        "sha256": "cc4cf00359a41fb9a342f23396ac5e172c07e282d6521ff8122e0dabcdafae39"
+      },
+      {
+        "bytes": 5263,
+        "path": "readdy/tests/test_units.py",
+        "sha256": "3edd5d1cc1673a1cf266431339eb1884c5d5a4c65c3fe8c15f2895ebc26b169c"
+      },
+      {
+        "bytes": 1643,
+        "path": "readdy/util/__init__.py",
+        "sha256": "da127716a99741af1be7a4ee1698592511e07d03278c5c78cf78ecc014bc6c59"
+      },
+      {
+        "bytes": 1010,
+        "path": "readdy/util/frozen_dict.py",
+        "sha256": "018135363dbaa44129df3530e45934364f4e1e756d85786b715a550af48a68b6"
+      },
+      {
+        "bytes": 6489,
+        "path": "readdy/util/io_utils.py",
+        "sha256": "2a9ef62b0c064ad4edd489ceb298b30e27344b1dbbb8b50fa71ba1fe9a678236"
+      },
+      {
+        "bytes": 1974,
+        "path": "readdy/util/observable_utils.py",
+        "sha256": "530014f02a0ff707dd78fb12cfd123599456b7af4d92f8adfaff1c696b900729"
+      },
+      {
+        "bytes": 383,
+        "path": "readdy/util/platform_utils.py",
+        "sha256": "fdc216ba5ff2718c0b1433ef7db42bb6dfeed06c1d9b3a5c8fc81c12510ab1d1"
+      },
+      {
+        "bytes": 1854,
+        "path": "readdy/util/testing_utils.py",
+        "sha256": "a3ccdbf9def966d9786bfde0c7fae4a01e5d16368fe352cba71b6dae4b4dcb8d"
+      },
+      {
+        "bytes": 3297,
+        "path": "readdy/util/topology_utils.py",
+        "sha256": "f3019d85a4edf674f87dd9c29a352410f86b24480c06ac7693e753c1b33f3c45"
+      },
+      {
+        "bytes": 5307,
+        "path": "readdy/util/trajectory_utils.py",
+        "sha256": "436795091f1adb85beee7f3071bce37d31be6d6b5899e8387213bcc0bb66b302"
+      }
+    ],
+    "distribution_tree_sha256": "3224056c6abe65901d0a4333ada3ed294b6ccf52b257e83c3b0cf5c1c00a76ab",
+    "machine": "arm64",
+    "module_path": "/Users/xpitfire/workspace/cortex/sema/examples/biological-computer/.venv/lib/python3.12/site-packages/readdy/__init__.py",
+    "module_sha256": "8ea3885ba29f3da5af890cac4c7303f6b2318d935dbdb85be03939b5194c77f7",
+    "name": "readdy",
+    "native_extension_sha256": [
+      "4a68a3fb952f7d774a4fb5b9a86998370a63ad1fdbe089c7759bd0ac60738d5f",
+      "a71fcb55eb967b90d62d8950d4ed577f61cab8f07273ff126242bc2cb9404812",
+      "b197507404563734f715fb7cd42b1d7ab78c1df35c019db3139cd735158eab0a",
+      "d85c45011eb5b59d62273c507179b54d934a6d8ca45ebc19d8f6d87b58b74cda",
+      "8ead9d982a5c2ebc94b1b28191216d301f0e830f0bdeecaf16d62060f0606e1f",
+      "6b829c264ff1d923bdacd803b68118dd0351edb6e95aef6048e68fe2de70f3b7",
+      "f0a3dbe49bb7c0dc2ed06ba16baa02753deb37559e2867aa0eefa2afee207a2c",
+      "a69c78cb162255875b8fc18dfd5a62a7fd80ba23e00e705d0b5f80cc5341b305"
+    ],
+    "platform": "macOS-26.1-arm64-arm-64bit",
+    "python": "3.12.12",
+    "version": "2.0.14",
+    "wheel_filename": "readdy-2.0.14-cp312-cp312-macosx_14_0_arm64.whl",
+    "wheel_sha256": "3d75da7708a97720b19cf0ca72e1d4d3ba3966907e549e6117ad6359e1b8bbd9"
+  },
+  "phase8_scientific_validation": false,
+  "profile_id": "insulin_dimer_readdy_2_0_14_preregistered_v1",
+  "qualification_pass": false,
+  "result_sha256": "d2c5d826b353173675587def970eff1b065b70153716d1393c07f2a197099556",
+  "runtime_seconds": 9.324799000052735,
+  "schema": "sema.readdy-calibration-result/v1",
+  "scientific_validated": false,
+  "scientific_validation_scope": "Calibration qualification only; independent biological validation remains required",
+  "source_digests": {
+    "molecular_file_sha256": "929dd6651e0e0176a8dd385aed09340f4178dbc0370afc5a8c19788907f45a5b",
+    "molecular_result_sha256": "07d0efe705a83f57b84c6bf577ac29ad6917a7e908400f094cc45ea36b3f1549",
+    "phase8_profile_path": "runs/readdy-calibration/source/mesoscopic.toml",
+    "phase8_profile_provenance": "Recovered from current mesoscopic.toml by deleting only the Phase 89 artifact_sha256 line; no old run snapshot existed; independently SHA-256 matched the preregistered lock digest",
+    "phase8_profile_sha256": "d73f7e256991fbf50a3498a45a054b80d514d8813c0907490cfdecfc0a035140"
+  },
+  "statistics": {
+    "association_relative_error": 0.04300952181185569,
+    "bootstrap_replicates": 1000,
+    "bootstrap_seed": 261199,
+    "dissociation_relative_error": 0.045840356490256716,
+    "kd_relative_error": 0.09284301184514444,
+    "maximum_equilibrium_dimer_relative_error": 0.06194867330331402,
+    "maximum_integrated_autocorrelation_time_samples": 167.51659916106948,
+    "maximum_spatial_axis_ks": 0.34935117918166647,
+    "maximum_spatial_radial_second_moment_residual": 0.002513295368840762,
+    "maximum_split_mean_relative_difference": 0.19011713522794618,
+    "total_effective_samples": 46.91993735118881
+  },
+  "target": {
+    "association_rate_per_micromolar_s": 1.0,
+    "dissociation_rate_per_s": 8.81,
+    "kd_micromolar": 8.81
+  },
+  "training_design": {
+    "conditions": [
+      {
+        "box_length_micrometers": 0.25,
+        "concentration_micromolar": 5.0
+      },
+      {
+        "box_length_micrometers": 0.25,
+        "concentration_micromolar": 10.0
+      },
+      {
+        "box_length_micrometers": 0.2,
+        "concentration_micromolar": 15.0
+      }
+    ],
+    "fission_rate_candidates_per_s": [
+      6.6075,
+      8.81,
+      11.0125
+    ],
+    "fusion_rate_candidates_per_s": [
+      230.0,
+      460.0,
+      920.0
+    ],
+    "runs": 54,
+    "seeds": [
+      260801,
+      260802
+    ],
+    "steps_per_run": 4000
+  },
+  "training_evidence_manifest": [
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c00-seed260801-fusion230-fission6.6075.json",
+      "sha256": "6a81476ee592953602faced4a0f454a61450eefc7e2d35227a663ed4fb72101d"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c00-seed260802-fusion230-fission6.6075.json",
+      "sha256": "9bcea97d925155519420fec46a2f89701376fe84b473751be7cf9eeefd57fdff"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c01-seed260801-fusion230-fission6.6075.json",
+      "sha256": "93337b6ddfce4dddd2d9b248d845378236bfd02a71e4b2d9f557389fe215526e"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c01-seed260802-fusion230-fission6.6075.json",
+      "sha256": "e71c2e13fdd145fc167e3d8826dd4aa039b5b10498588806aa7e9e62f414bff6"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c02-seed260801-fusion230-fission6.6075.json",
+      "sha256": "4374664cad1cb3dcaa4c3274cb76384837d5a6951e256576aa2afa4a246c1ab0"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c02-seed260802-fusion230-fission6.6075.json",
+      "sha256": "65614eae7f673546e6eaf9f7cc4d50bb92b66d69cb9f0a93410b061cabc95c86"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c00-seed260801-fusion230-fission8.81.json",
+      "sha256": "b82ad7281f04447558c2547b6de706c31241de5e88d59a38657b02cd140d97e6"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c00-seed260802-fusion230-fission8.81.json",
+      "sha256": "a25cc39d1fcf6871c67847d249ab9236e83e3aa391a0b789d3d7b7d637496220"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c01-seed260801-fusion230-fission8.81.json",
+      "sha256": "c1d0211ad234efe40cc91613c2f310b97e707fbc96bedb8d70b3d9ef8e5093ad"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c01-seed260802-fusion230-fission8.81.json",
+      "sha256": "37a179973419bf15ff36e0275d49364d590e83213c4080f19845c0fce4aa1eaf"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c02-seed260801-fusion230-fission8.81.json",
+      "sha256": "d20c5dfc42c22938712f9e35d52405838cc53cb04330ac072224cbfa6e93523d"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c02-seed260802-fusion230-fission8.81.json",
+      "sha256": "3e8fe6452fe943ccdba15243463c8e1ed5c683d4ec98f117540e805e1c01a5af"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c00-seed260801-fusion230-fission11.0125.json",
+      "sha256": "7ff3067e3e66bf951c8c5803cbcbc5baa99c4140491caa2d54b8d59841958648"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c00-seed260802-fusion230-fission11.0125.json",
+      "sha256": "9d7c144adf1c76043d17318d3a1eda9d231a220ee6194e27189ae053ce28199d"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c01-seed260801-fusion230-fission11.0125.json",
+      "sha256": "f24b595008e7a264d1f5553fa55c4ff766e197f79028d4ba488071a28d6b7275"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c01-seed260802-fusion230-fission11.0125.json",
+      "sha256": "5b9e0c76daf03547ad5300936f42de092905dda8afdedf5bca4409753659c5b6"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c02-seed260801-fusion230-fission11.0125.json",
+      "sha256": "71658b755d3dc5d30f7513539f74f2f68cffc6cea6eb5335e3ab837dc6620d95"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c02-seed260802-fusion230-fission11.0125.json",
+      "sha256": "a80cf7f3b12f3b2d8467f7df0e2751684cf28241728cfde90b33dbb49d598e27"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c00-seed260801-fusion460-fission6.6075.json",
+      "sha256": "6ada91c8eaaa06c1e37ed75541bad01a80bab26f38835c52c14aefc5f05f6b64"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c00-seed260802-fusion460-fission6.6075.json",
+      "sha256": "908b024116dc9428240a286e69026d9985a3bd98934a6321e5d6920b06d10ae5"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c01-seed260801-fusion460-fission6.6075.json",
+      "sha256": "c483f17fa4821221fe40e8be08d4ec06333141956ec8604f41ccacb5236145f0"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c01-seed260802-fusion460-fission6.6075.json",
+      "sha256": "ffec1c864aceada42e702512d6d1b3b6e6608adb7df9ffab1f81933ac60fa5e3"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c02-seed260801-fusion460-fission6.6075.json",
+      "sha256": "ccc8963e007a341f52df13d2d543d17fe77456371fe23912e9122bc932f0da5b"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c02-seed260802-fusion460-fission6.6075.json",
+      "sha256": "0a269fc3b9b36268f9962f0790a2cd9986affe33c7b667b3b904e3e1084597c4"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c00-seed260801-fusion460-fission8.81.json",
+      "sha256": "12c496ed41f1eddde546fa760c304666eab08b4b71355baa4681998758fcfd3e"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c00-seed260802-fusion460-fission8.81.json",
+      "sha256": "030c915af83551a0fec95ad7223b1c90876b97489498e3993d822706afff4011"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c01-seed260801-fusion460-fission8.81.json",
+      "sha256": "cb114bf1f22eff8cf344309e00a25f42ad7c9991088956fadc05f1d98c85682d"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c01-seed260802-fusion460-fission8.81.json",
+      "sha256": "9eefaaa775003c9940ad46a69d9d876e897901a586623896540e727b5266d21d"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c02-seed260801-fusion460-fission8.81.json",
+      "sha256": "136162b6dc09da173a1eb576fcc36212ca9f613883e57b2ab3d2ac56f8d56b6d"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c02-seed260802-fusion460-fission8.81.json",
+      "sha256": "9ec3996a2e8d2362dd94cd33f57c64e438441629db2e112053eba06ab4255b13"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c00-seed260801-fusion460-fission11.0125.json",
+      "sha256": "b7a421d206062928a997dcb5c2e5631b6aa3080f73007089e583d864434fff8c"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c00-seed260802-fusion460-fission11.0125.json",
+      "sha256": "e7fed0d556d9a569a5923f818a3aeb02e864c4b72686c00e9e2f637dd968d40c"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c01-seed260801-fusion460-fission11.0125.json",
+      "sha256": "8f2ac27ea03d8c1efa7437b6820eea7e2a410a5d5691e20b41cb975fc2b65687"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c01-seed260802-fusion460-fission11.0125.json",
+      "sha256": "29d524f16fbb2cfa511fa1b63b2f15453e3ccba37c596b0aa1de052727c29ae7"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c02-seed260801-fusion460-fission11.0125.json",
+      "sha256": "2f2e504c584044e2156c7f89ad210e3309ee7b0ee96146e25fd518913a7edb7f"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c02-seed260802-fusion460-fission11.0125.json",
+      "sha256": "4cc8c948c905d64dbeebd26453ff9c24c285791bea5d45b629cb31da01a5c51c"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c00-seed260801-fusion920-fission6.6075.json",
+      "sha256": "6846cc7275f89836da41d3f6460555ba96171ffa7241fb347f53efb6bf57ec97"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c00-seed260802-fusion920-fission6.6075.json",
+      "sha256": "fc13bbfa3e759f025c427207215e63eadc68687868adee24b88e01d4141dc6fb"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c01-seed260801-fusion920-fission6.6075.json",
+      "sha256": "4cc8ada17cc7629a689391d1bef438fce0fde035ca5ffc24659513b45190c1e3"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c01-seed260802-fusion920-fission6.6075.json",
+      "sha256": "59c8db018930333f489977841094111ee94e3500a2ed03e370caf88f21c743b4"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c02-seed260801-fusion920-fission6.6075.json",
+      "sha256": "bc5d936103e0b93a78a59118a33609706103b4e7e821bdf602478f1a09c45c4b"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c02-seed260802-fusion920-fission6.6075.json",
+      "sha256": "e735a25b15a46ad6d736177c6c3427bc16bd5a72dd49fca0f1c7dab1762b8d89"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c00-seed260801-fusion920-fission8.81.json",
+      "sha256": "9ff37a4ac54b0b7986e02d6975f038753dc92beadc3d2d458e6474584c860940"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c00-seed260802-fusion920-fission8.81.json",
+      "sha256": "9aa7ebb9f7cced73b1cd4c4c8f7872a4eff5c9ca08aaabb92be025b804ef054c"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c01-seed260801-fusion920-fission8.81.json",
+      "sha256": "eb24fc2ee7f5a94a3fa9ec271894aab1d1faa3258ab4d048bd6993e95335c234"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c01-seed260802-fusion920-fission8.81.json",
+      "sha256": "f82bb0b5e04030a49340b961f3dc2b8a88bf6310c7c2905cf4bb1271f130d704"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c02-seed260801-fusion920-fission8.81.json",
+      "sha256": "f7b6efe4ab97c6022f738448dfaea00581e2330a8f7a4f72aeefe2e91b49042f"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c02-seed260802-fusion920-fission8.81.json",
+      "sha256": "30a301b3fd81da8bd7adc8bdc2ae4b775035eb500a31a3529afcd9be72d1711a"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c00-seed260801-fusion920-fission11.0125.json",
+      "sha256": "42582962e62dfec66ff3a73152ca838926b66d534ac82566a6061b82975bcfae"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c00-seed260802-fusion920-fission11.0125.json",
+      "sha256": "c3b8555b81af18281455609712b5a51cfd62c57af238d1908af9f562cfd1fe06"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c01-seed260801-fusion920-fission11.0125.json",
+      "sha256": "56af3675c22b491d06ffbde665bd631f1efccfd7b67d08c8e108753b857b34f2"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c01-seed260802-fusion920-fission11.0125.json",
+      "sha256": "cab510d9bc31a2694f0ebec1067fab95adb02a7f22af3226d6b7a4f81421eeaf"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c02-seed260801-fusion920-fission11.0125.json",
+      "sha256": "1b3bb321f20f601b6fa2bdcd865f5cfed2f12e86de80a3bcf3f31497bbd0c417"
+    },
+    {
+      "path": "runs/readdy-calibration/evidence/2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc/training/training-c02-seed260802-fusion920-fission11.0125.json",
+      "sha256": "cfdff96ee751dae345617779603fd9dab2068e82aaff7ba56c02c6d217bbdc38"
+    }
+  ],
+  "unit_mapping": {
+    "association_estimator": "k_on = events * 602.214076 * V_um3 / (2 * integral choose(N_M,2) dt)",
+    "avogadro_per_mole": 6.02214076e+23,
+    "derivation": "N_A * 1e-6 mol/L per uM * 1e-15 L/um^3 = 602.214076 particles/(uM*um^3)",
+    "dissociation_estimator": "k_off = events / integral N_D dt",
+    "kd_estimator": "Kd_uM = k_off_s^-1 / k_on_uM^-1_s^-1",
+    "liters_per_cubic_micrometer": 1e-15,
+    "particles_per_micromolar_cubic_micrometer": 602.214076
+  }
+}

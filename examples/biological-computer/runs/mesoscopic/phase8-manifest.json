@@ -1,0 +1,30 @@
+{
+  "artifacts_sha256": {
+    "foreign/python/mesoscopic_backend.py": "ff9ad02173b8a3c9879810b6ca1e4b649082bbd04a352169261ae2800d5c1ee9",
+    "foreign/python/mesoscopic_oracle.py": "a2ab2e9c278812efe51463222b31f2cd8ca8ebb2fd91e6abc29a54bf77a2e7a0",
+    "mesoscopic.toml": "322373667d21afb281aefa748f083b65cc10073e1dd03bb7f8144bc312d0df3b",
+    "runs/insulin/human_itc.json": "929dd6651e0e0176a8dd385aed09340f4178dbc0370afc5a8c19788907f45a5b",
+    "runs/mesoscopic/phase8-direct-insulin-dimerization.bngl": "d7a00ff989bb02fc2e6ed26640d401ba746706e0e7b1c858b80e235db6d4edd5",
+    "runs/mesoscopic/phase8-direct-insulin-dimerization.sbml": "59578c5b5b565683f255386e1388a7a1970ad62d4d237a9c3a6310fec9dd176e",
+    "runs/mesoscopic/phase8-direct.json": "124b5dd861e22c90409ce8da435bb22a7ec19a6103c19b5972e1dea690ac6888",
+    "runs/mesoscopic/phase8-sema-insulin-dimerization.bngl": "d7a00ff989bb02fc2e6ed26640d401ba746706e0e7b1c858b80e235db6d4edd5",
+    "runs/mesoscopic/phase8-sema-insulin-dimerization.sbml": "59578c5b5b565683f255386e1388a7a1970ad62d4d237a9c3a6310fec9dd176e",
+    "runs/mesoscopic/phase8-sema-runner/foreign/python/mesoscopic_bridge.py": "cf99760ccb6f1feee8b9fa8f63a0d9d3387af480ac5e7d6de7bbf1087b4cb289",
+    "runs/mesoscopic/phase8-sema-runner/sema.toml": "7f298bf792ac63361d8a446ae78df4cd2bdef38547b433c8bc3e5a17792669a1",
+    "runs/mesoscopic/phase8-sema-runner/src/main.sema": "abfbc6a2c92fcd76662f73143d125b0eca7ebb689db17e7a12d43555933f1552",
+    "runs/mesoscopic/phase8-sema.json": "0c48b4fc046b8efc693ba5eef4c63f143b5c6d6364e2548e590d184128db0d74",
+    "runs/mesoscopic/phase8-unavailable-direct.json": "b22a5cf7b01433811fd3e754ad1a19086465bd406e6f132264e7997995987f5e",
+    "src/mesoscopic.sema": "93883fe684e28ef70068e74cc00a36e5a5e7e0328761869fe0b598f97b3e2da6"
+  },
+  "direct_result_sha256": "6fd613efeffb0e2e652a1a7ec41510a46961d3ce2cd3bb900222dc85737a6463",
+  "direct_sema_parity_pass": true,
+  "manifest_sha256": "d0d41e2859868f26f6c6b8211efe3b94441b7c8d41ec9022ce02f70df4322c99",
+  "phase8_technical_pass": false,
+  "physicell_status": "unavailable",
+  "profile_id": "insulin_dimer_reaction_diffusion_v1",
+  "readdy_observation_sha256": "aee8f6f8e35ee6302b526e2936cd5f8a1a915c96ebb28dcfdbf6caaa2de7cb2d",
+  "readdy_status": "failed",
+  "schema": "sema.mesoscopic-phase8-manifest/v1",
+  "scientific_validated": false,
+  "sema_result_sha256": "7e67dda1b141043d19d762f97fb0c777141651eab78db216c644f790b22ab832"
+}

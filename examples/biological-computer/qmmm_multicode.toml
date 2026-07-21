@@ -1,0 +1,71 @@
+schema = "sema.qmmm-multicode-profile/v2"
+id = "6s34_interchain_disulfide_fixed_qmmm_multicode_v1"
+
+[source]
+pdb_id = "6S34"
+path = "viewer/public/data/structures/6s34.pdb"
+sha256 = "fa5287079fbb3e3f3a795b47d3597f50270806d639ca485dffe4d7c5b1a732d2"
+max_bytes = 4194304
+
+[identity]
+backend_source_path = "foreign/python/qmmm_multicode_backend.py"
+backend_source_sha256 = "ad0fabd30044b92e0acbabea6df30a6deb16e833d211c56fe5e20443c3008a92"
+sema_contract_source_path = "src/qmmm_multicode.sema"
+sema_contract_source_sha256 = "a839566e38736806687daf2c9006e8504f993300e3fa22b592f6876d75e8f7e6"
+oracle_source_path = "foreign/python/qmmm_multicode_oracle.py"
+oracle_source_sha256 = "55526b091009e910b6ea9303fead1f98e6a67b0098c103aedea4f786294c9079"
+
+[primary]
+backend = "PySCF"
+version = "2.11.0"
+method = "RHF"
+basis = "STO-3G"
+maximum_scf_iterations = 100
+density_tolerance = 0.0000000001
+
+[secondary]
+backend = "Psi4"
+version = "1.9.1"
+python_module = "psi4"
+method = "scf"
+basis = "sto-3g"
+maximum_scf_iterations = 100
+energy_tolerance = 0.0000000001
+density_tolerance = 0.0000000001
+
+[partition]
+id = "6s34_interchain_cys_a7_b7_disulfide_fixed_v1"
+identity_sha256 = "02029befc31f89b678570f88015be0255977ff5d9189bcdc7e5e154bb39f6de0"
+embedding_model = "fixed_preregistered_technical_point_charges_not_force_field_validated"
+qm_charge_e = 0
+spin_multiplicity = 1
+qm_atoms = [
+  { coordinate_set_index = 1, serial = 92, atom_name = "SG", residue_name = "CYS", chain = "A", residue_number = 7, element = "S", alternate_location = "", insertion_code = "" },
+  { coordinate_set_index = 1, serial = 465, atom_name = "SG", residue_name = "CYS", chain = "B", residue_number = 7, element = "S", alternate_location = "", insertion_code = "" },
+]
+boundaries = [
+  { id = "A:CYS7:CB-SG", link_id = "LINK-H:A:CYS7:SG-CB", link_element = "H", link_distance_angstrom = 1.34, maximum_source_bond_angstrom = 2.0, qm_atom = { coordinate_set_index = 1, serial = 92, atom_name = "SG", residue_name = "CYS", chain = "A", residue_number = 7, element = "S", alternate_location = "", insertion_code = "" }, mm_atom = { coordinate_set_index = 1, serial = 91, atom_name = "CB", residue_name = "CYS", chain = "A", residue_number = 7, element = "C", alternate_location = "", insertion_code = "" } },
+  { id = "B:CYS7:CB-SG", link_id = "LINK-H:B:CYS7:SG-CB", link_element = "H", link_distance_angstrom = 1.34, maximum_source_bond_angstrom = 2.0, qm_atom = { coordinate_set_index = 1, serial = 465, atom_name = "SG", residue_name = "CYS", chain = "B", residue_number = 7, element = "S", alternate_location = "", insertion_code = "" }, mm_atom = { coordinate_set_index = 1, serial = 464, atom_name = "CB", residue_name = "CYS", chain = "B", residue_number = 7, element = "C", alternate_location = "", insertion_code = "" } },
+]
+embedding_sites = [
+  { id = "MM:A:CYS7:CB", charge_e = -0.11, atom = { coordinate_set_index = 1, serial = 91, atom_name = "CB", residue_name = "CYS", chain = "A", residue_number = 7, element = "C", alternate_location = "", insertion_code = "" } },
+  { id = "MM:B:CYS7:CB", charge_e = -0.11, atom = { coordinate_set_index = 1, serial = 464, atom_name = "CB", residue_name = "CYS", chain = "B", residue_number = 7, element = "C", alternate_location = "", insertion_code = "" } },
+  { id = "MM:A:CYS7:CA", charge_e = 0.10, atom = { coordinate_set_index = 1, serial = 88, atom_name = "CA", residue_name = "CYS", chain = "A", residue_number = 7, element = "C", alternate_location = "", insertion_code = "" } },
+  { id = "MM:B:CYS7:CA", charge_e = 0.10, atom = { coordinate_set_index = 1, serial = 461, atom_name = "CA", residue_name = "CYS", chain = "B", residue_number = 7, element = "C", alternate_location = "", insertion_code = "" } },
+]
+
+[reaction_coordinate]
+id = "interchain_A7_B7_disulfide_distance"
+source_distance_angstrom = 2.059032296978363
+source_distance_tolerance_angstrom = 0.000000001
+offsets_angstrom = [-0.03, 0.0, 0.03]
+finite_difference_step_angstrom = 0.001
+
+[validation]
+maximum_scan_points = 5
+maximum_charge_sum_residual_e = 0.00000001
+maximum_energy_residual_hartree = 0.000001
+maximum_force_residual_hartree_per_angstrom = 0.00001
+maximum_atomic_charge_residual_e = 0.001
+maximum_direct_residual = 0.0000000001
+max_output_bytes = 1048576

@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- Created with PhysiCell (http://PhysiCell.MathCancer.org/) -->
+<svg 
+ xmlns:dc="http://purl.org/dc/elements/1.1/" 
+ xmlns:cc="http://creativecommons.org/ns#" 
+ xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" 
+ xmlns:svg="http://www.w3.org/2000/svg" 
+ xmlns="http://www.w3.org/2000/svg" 
+ version="1.1" 
+ width="80" 
+ height="85.6" 
+ id="svg2">
+  <rect x="0" y="0" width="80" height="85.6" stroke-width="0.16" stroke="white" fill="white"/>
+  <text x="1" y="2.4"
+   font-family="Arial" font-size="2" fill="black" >
+   Current time: 0 days, 0 hours, and 0.21 minutes, z = 0.00 &#956;m
+  </text>
+  <text x="1" y="4.6"
+   font-family="Arial" font-size="1.9" fill="black" >
+   1 agents
+  </text>
+ <g id="tissue" 
+    transform="translate(0,85.6) scale(1,-1)">
+  <g id="ECM">
+  </g>
+  <g id="cells">
+   <g id="cell0" type="default" dead="false" >
+  <circle cx="54.045" cy="68.2716" r="8.41271" stroke-width="0.5" stroke="black" fill="grey"/>
+  <circle cx="54.045" cy="68.2716" r="5.05167" stroke-width="0.5" stroke="grey" fill="grey"/>
+   </g>
+  </g>
+ </g>
+  <rect x="-122" y="82.8" width="200" height="0.8" stroke-width="0.16" stroke="rgb(255,255,255)" fill="rgb(0,0,0)"/>
+  <text x="-121.5" y="82.3"
+   font-family="Arial" font-size="2" fill="black" >
+   200 &#956;m
+  </text>
+  <text x="2" y="83.6"
+   font-family="Arial" font-size="1.5" fill="black" >
+   0 days, 0 hours, 0 minutes, and 0.0029 seconds
+  </text>
+  <rect x="0" y="5.6" width="80" height="80" stroke-width="0.16" stroke="rgb(0,0,0)" fill="none"/>
+  <rect x="105" y="5.6" width="25" height="55" stroke-width="0.16" stroke="black" fill="none"/>
+</svg>

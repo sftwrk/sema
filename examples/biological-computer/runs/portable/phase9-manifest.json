@@ -1,0 +1,28 @@
+{
+  "artifacts": {
+    ".sema/runs/run-000000000000000018c46b58e8a99140-0001425c-0000000000000000/completion.json": "95854a8247eb47e4ec6623c7d31f7f337b80aab1044858541c96ce471ad1f756",
+    ".sema/runs/run-000000000000000018c46b58e8a99140-0001425c-0000000000000000/journal.jsonl": "3dbb843277d6f45ac77c7a5892f48ae4f0e49112fb0e75511b71e80d6c6c0a75",
+    ".sema/runs/run-000000000000000018c46b58e8a99140-0001425c-0000000000000000/manifest.json": "2439aabbac603ecdbfe093efb2d90e72087728a65ff9fe2ca68f2f029ddad3e3",
+    "foreign/python/portable_backend.py": "1648e1c02fa47ca82f33b68bdb451fba19a93f3ffc59c168b857f8deb929b766",
+    "foreign/python/portable_oracle.py": "109caa4e75d557179f15d31cce61268f2d7c749df4bf11ed8bb68aafcd183455",
+    "portable.toml": "d3c4fd23587f839965dce41e5d68df37bd4ffaecf3a5cbbbaea7fbd7947fb576",
+    "runs/mesoscopic/phase8-sema.json": "0c48b4fc046b8efc693ba5eef4c63f143b5c6d6364e2548e590d184128db0d74",
+    "runs/portable/direct-phase9.evidence/worker-0-final.json": "f12d85d77fc0d7f934f5c602cf03aa5850bb7b7195df9d1acc6bcfc6a15694ed",
+    "runs/portable/direct-phase9.evidence/worker-0-stable.corrupt.json": "f05b1b60b858a70f00b500135fef707a08f0c11429c063b0721cd8eb2bbebc77",
+    "runs/portable/direct-phase9.evidence/worker-0-stable.json": "c40df3ebcb1ea1c6ef3a3defb06404bea22a96e12828ab1a1b1abf145dcac72e",
+    "runs/portable/direct-phase9.evidence/worker-0-step-80.partial": "dc0831759d29621e4325207cc9a9e09a10d6285128c9866909f41ffce8b8a9e2",
+    "runs/portable/direct-phase9.evidence/worker-1-final.json": "239aca4f9ebe1db883ac6905c4903c2068d16991c695484ddf9479697e3ea2ea",
+    "runs/portable/direct-phase9.json": "6a379d5721afeb9c0366ba6f506bf4385d984aaf00ec82b7e9f9cb179711809c",
+    "runs/portable/sema-phase9.evidence/worker-0-final.json": "f12d85d77fc0d7f934f5c602cf03aa5850bb7b7195df9d1acc6bcfc6a15694ed",
+    "runs/portable/sema-phase9.evidence/worker-0-stable.corrupt.json": "f05b1b60b858a70f00b500135fef707a08f0c11429c063b0721cd8eb2bbebc77",
+    "runs/portable/sema-phase9.evidence/worker-0-stable.json": "c40df3ebcb1ea1c6ef3a3defb06404bea22a96e12828ab1a1b1abf145dcac72e",
+    "runs/portable/sema-phase9.evidence/worker-0-step-80.partial": "dc0831759d29621e4325207cc9a9e09a10d6285128c9866909f41ffce8b8a9e2",
+    "runs/portable/sema-phase9.evidence/worker-1-final.json": "239aca4f9ebe1db883ac6905c4903c2068d16991c695484ddf9479697e3ea2ea",
+    "runs/portable/sema-phase9.json": "477fbaef7eba93bd0cdb44a96ccf8665473f30e7e71a9f9b1e05f38bc1776786",
+    "sema.toml": "3ded0a0fd940754f2c48a4289187daa287a774fd9b0df26c79c45a6cfa483071",
+    "src/main.sema": "765d66e79b6624cfe71d38489775188553039e31bc779088becccafe647cde34",
+    "src/portable.sema": "876566f4dbe3a3b68d63ba26b50d759e4bc151fce4adccce42ddef6e9d8b766b"
+  },
+  "manifest_sha256": "3be9086631708e48cb40e437316c6545a8cae21105fa418f60bf70760f452911",
+  "schema": "sema.phase9-portability-manifest/v1"
+}

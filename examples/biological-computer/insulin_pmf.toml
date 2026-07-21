@@ -1,0 +1,93 @@
+schema = "sema.insulin-association-pmf-profile/v1"
+id = "human_insulin_6s34_association_pmf_bounded_v1"
+
+[source]
+pdb_id = "6S34"
+assembly = 1
+url = "https://files.rcsb.org/download/6S34.pdb1"
+path = ".sema/cache/references/6S34-assembly1.pdb"
+sha256 = "fa5287079fbb3e3f3a795b47d3597f50270806d639ca485dffe4d7c5b1a732d2"
+bytes = 232227
+max_bytes = 1048576
+license = "CC0-1.0"
+doi = "10.1002/pro.4009"
+
+[backend]
+engine = "OpenMM"
+version = "8.5.0"
+platform = "CPU"
+threads = 1
+deterministic_forces = true
+estimator = "unbinned-MBAR"
+
+[model]
+force_field = "amber19-all.xml"
+water_model = "amber19/tip3pfb.xml"
+solvent_model = "tip3p"
+temperature_k = 298.15
+ph = 2.5
+ionic_strength_molar = 0.1
+padding_nm = 1.0
+solvation_seed = 260600
+nonbonded_cutoff_nm = 1.0
+friction_per_ps = 1.0
+step_fs = 2.0
+constraints = "HBonds"
+electrostatics = "PME"
+
+[coordinate]
+kind = "periodic-centroid-distance"
+group_a = "model-frame-0 protein atoms"
+group_b = "model-frame-1 protein atoms"
+unit = "nm"
+
+[umbrella]
+centers_nm = [1.80, 2.20, 2.60, 3.00]
+force_constants_kj_mol_nm2 = [1000.0, 1000.0, 1000.0, 1000.0]
+replicas = 2
+seeds = [260621, 260622, 260623, 260624, 260625, 260626, 260627, 260628]
+equilibration_steps = 100
+production_steps = 1000
+sample_stride_steps = 10
+checkpoint_stride_samples = 5
+minimization_tolerance_kj_mol_nm = 100.0
+minimization_max_iterations = 5
+
+[estimator]
+maximum_iterations = 10000
+tolerance = 1e-10
+histogram_bins = 24
+minimum_samples_per_replica = 20
+minimum_adjacent_overlap = 0.03
+maximum_rhat = 1.10
+minimum_total_ess = 100.0
+maximum_integrated_autocorrelation = 10.0
+minimum_independent_replicas = 2
+bound_cutoff_nm = 2.10
+unbound_cutoff_nm = 2.70
+standard_concentration_molar = 1.0
+
+[uncertainty]
+bootstrap_replicates = 200
+bootstrap_seed = 260699
+require_parameter_ensemble = true
+require_model_form_ensemble = true
+require_restraint_release = true
+require_finite_size_series = true
+require_standard_state_correction = true
+require_experimental_exact_condition = true
+experimental_reference = ""
+experimental_reference_sha256 = ""
+
+[limits]
+maximum_atoms = 40000
+maximum_windows = 16
+maximum_replicas = 8
+maximum_total_steps = 100000
+maximum_output_bytes = 1048576
+maximum_sample_bytes = 1048576
+
+[output]
+sample_directory = "runs/insulin-pmf/samples"
+direct_result = "runs/insulin-pmf/direct.json"
+sema_result = "runs/insulin-pmf/sema.json"

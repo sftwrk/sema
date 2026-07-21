@@ -71,6 +71,7 @@ mod stream;
 mod suites_rt;
 mod tensor;
 mod tensor_transform;
+mod toml_codec;
 mod tools;
 mod trace;
 mod typecheck;
@@ -113,7 +114,10 @@ pub use json::{
     try_to_json_with_limits as encode_json_with_limits, JsonEncodeError, JsonLimits,
 };
 pub use lean::{inspect_lean_toolchain, LeanToolchainManifestReport};
-pub use loader::{run_project, run_project_vm, RunOutcome, Session, SessionCall};
+pub use loader::{
+    run_project, run_project_vm, run_project_vm_with_args, run_project_with_args, RunOutcome,
+    Session, SessionCall,
+};
 pub use repl::run_repl;
 pub use replay::{replay_project_against, run_evidence_digest, ReplayComparison, ReplayDigest};
 pub use run_lifecycle::{

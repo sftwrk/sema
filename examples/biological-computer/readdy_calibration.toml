@@ -1,0 +1,77 @@
+schema = "sema.readdy-calibration-profile/v1"
+id = "insulin_dimer_readdy_2_0_14_preregistered_v1"
+
+[source]
+phase8_profile_path = "mesoscopic.toml"
+phase8_profile_sha256 = "d73f7e256991fbf50a3498a45a054b80d514d8813c0907490cfdecfc0a035140"
+molecular_result_path = "runs/insulin/human_itc.json"
+molecular_file_sha256 = "929dd6651e0e0176a8dd385aed09340f4178dbc0370afc5a8c19788907f45a5b"
+molecular_result_sha256 = "07d0efe705a83f57b84c6bf577ac29ad6917a7e908400f094cc45ea36b3f1549"
+
+[target]
+reaction = "2M<->D"
+association_rate_per_micromolar_s = 1.0
+dissociation_rate_per_s = 8.81
+kd_micromolar = 8.81
+avogadro_per_mole = 6.02214076e23
+liters_per_cubic_micrometer = 1.0e-15
+particles_per_micromolar_cubic_micrometer = 602.214076
+
+[engine]
+name = "ReaDDy"
+required_version = "2.0.14"
+kernel = "SingleCPU"
+wheel_filename = "readdy-2.0.14-cp312-cp312-macosx_14_0_arm64.whl"
+wheel_sha256 = "3d75da7708a97720b19cf0ca72e1d4d3ba3966907e549e6117ad6359e1b8bbd9"
+monomer_diffusion_micrometers2_per_s = 10.0
+dimer_diffusion_micrometers2_per_s = 6.0
+reaction_radius_micrometers = 0.012
+product_distance_micrometers = 0.024
+timestep_s = 0.00002
+population_stride_steps = 10
+spatial_stride_steps = 100
+
+[training]
+concentrations_micromolar = [5.0, 10.0, 15.0]
+box_lengths_micrometers = [0.25, 0.25, 0.20]
+seeds = [260801, 260802]
+steps = 4000
+fusion_rate_candidates_per_s = [230.0, 460.0, 920.0]
+fission_rate_candidates_per_s = [6.6075, 8.81, 11.0125]
+selection_objective = "sum_squared_log_event_rate_ratios"
+
+[heldout]
+concentrations_micromolar = [7.5, 12.5, 18.0]
+box_lengths_micrometers = [0.22, 0.28, 0.18]
+seeds = [261101, 261102, 261103]
+steps = 10000
+burn_in_fraction = 0.5
+bootstrap_replicates = 1000
+bootstrap_seed = 261199
+
+[validation]
+maximum_rate_relative_error = 0.40
+maximum_kd_relative_error = 0.50
+maximum_equilibrium_concentration_relative_error = 0.35
+maximum_axis_uniform_ks = 0.15
+maximum_radial_second_moment_residual = 0.06
+maximum_split_mean_relative_difference = 0.35
+minimum_total_effective_samples = 100.0
+minimum_association_events = 100
+minimum_dissociation_events = 100
+require_target_in_95_percent_ci = true
+
+[limits]
+maximum_training_runs = 64
+maximum_heldout_runs = 16
+maximum_steps_per_run = 20000
+maximum_particles_per_run = 256
+maximum_runtime_seconds = 900.0
+maximum_output_bytes = 4194304
+
+[output]
+root = "runs/readdy-calibration"
+evidence_directory = "runs/readdy-calibration/evidence"
+lock_path = "runs/readdy-calibration/calibration-lock.json"
+direct_result = "runs/readdy-calibration/direct.json"
+sema_result = "runs/readdy-calibration/sema.json"

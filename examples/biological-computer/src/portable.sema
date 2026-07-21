@@ -1,0 +1,163 @@
+"""Measured Phase 9 ABI, CPU/MPS, process-loss, and checkpoint evidence."""
+
+assure silver
+
+
+struct PortabilityResult:
+    schema: str
+    profile_id: str
+    profile_identity_sha256: str
+    config_sha256: str
+    source_result_sha256: str
+    source_artifact_sha256: str
+    backend_identity_sha256: str
+    backend_source_sha256: str
+    sema_contract_source_sha256: str
+    numpy_version: str
+    torch_version: str
+    python_version: str
+    cpu_backend: str
+    cpu_device: str
+    gpu_backend: str
+    gpu_device: str
+    mps_available: bool
+    mps_evidence_status: str
+    precision: str
+    batch: int
+    voxels: int
+    steps: int
+    repeats: int
+    concentration_residual_micromolar: f64
+    cpu_mass_relative_residual: f64
+    gpu_mass_relative_residual: f64
+    cpu_p95_latency_ms: f64
+    gpu_p95_latency_ms: f64
+    cpu_throughput_voxel_steps_per_s: f64
+    gpu_throughput_voxel_steps_per_s: f64
+    gpu_allocated_bytes: int
+    gpu_host_transfer_bytes: int
+    abi_scope: str
+    bulk_elements: int
+    bulk_payload_bytes: int
+    bulk_calls: int
+    bulk_p95_latency_ms: f64
+    bulk_checksum_residual: f64
+    bulk_pointer_equal: bool
+    bulk_shares_memory: bool
+    cpu_zero_copy: bool
+    gpu_zero_copy: bool
+    sema_bridge_zero_copy_validated: bool
+    bulk_abi_pass: bool
+    distributed_evidence_kind: str
+    multiprocessing_start_method: str
+    distributed_worker_count: int
+    distributed_partition_batch: int
+    distributed_total_steps: int
+    worker_pids: list[int]
+    survivor_worker_ids: list[int]
+    survivor_worker_pids: list[int]
+    survivor_worker_exitcodes: list[int]
+    killed_worker_id: int
+    killed_worker_pid: int
+    killed_worker_exitcode: int
+    killed_worker_signal: str
+    recovery_worker_pid: int
+    recovery_worker_exitcode: int
+    recovery_resumed_step: int
+    stable_checkpoint_step: int
+    partial_checkpoint_step: int
+    partial_checkpoint_bytes: int
+    partial_checkpoint_intended_bytes: int
+    rejected_checkpoint_count: int
+    rejected_checkpoint_error_codes: list[str]
+    checkpoint_manifest_sha256: str
+    distributed_residual_micromolar: f64
+    corrupt_checkpoint_blocked: bool
+    partial_checkpoint_blocked: bool
+    worker_loss_failure_validated: bool
+    distributed_validated: bool
+    cross_node_distributed_validated: bool
+    checkpoint_pass: bool
+    device_loss_evidence_kind: str
+    device_loss_injection_attempted: bool
+    device_loss_injection_observed: bool
+    device_loss_recovery_pass: bool
+    device_loss_recovery_residual_micromolar: f64
+    device_loss_failure_validated: bool
+    physical_device_loss_observed: bool
+    physical_device_loss_validated: bool
+    scientific_parity_pass: bool
+    cpu_profile_qualified: bool
+    gpu_profile_qualified: bool
+    single_node_portability_pass: bool
+    portable_core_validated: bool
+    direct_parity_pass: bool
+    phase9_validated: bool
+    scientific_validated: bool
+    evidence_class: str
+    direct_oracle_result_sha256: str
+    direct_oracle_artifact_sha256: str
+    direct_oracle_path: str
+    direct_residual: f64
+    result_sha256: str
+    result_path: str
+    invariant schema == "sema.portability-result/v2"
+    invariant len(profile_id) > 0
+    invariant len(profile_identity_sha256) == 64
+    invariant len(config_sha256) == 64
+    invariant len(source_result_sha256) == 64
+    invariant len(source_artifact_sha256) == 64
+    invariant len(backend_identity_sha256) == 64
+    invariant len(backend_source_sha256) == 64
+    invariant len(sema_contract_source_sha256) == 64
+    invariant len(numpy_version) > 0 and len(torch_version) > 0 and len(python_version) > 0
+    invariant cpu_backend == "NumPy" and cpu_device == "cpu"
+    invariant gpu_backend == "PyTorch" and gpu_device == "mps"
+    invariant mps_evidence_status == "real_measured" or mps_evidence_status == "unavailable"
+    invariant precision == "float32"
+    invariant batch > 0 and voxels > 2 and steps > 0 and repeats > 2
+    invariant concentration_residual_micromolar >= 0.0
+    invariant cpu_mass_relative_residual >= 0.0 and gpu_mass_relative_residual >= 0.0
+    invariant cpu_p95_latency_ms > 0.0 and gpu_p95_latency_ms >= 0.0
+    invariant cpu_throughput_voxel_steps_per_s > 0.0 and gpu_throughput_voxel_steps_per_s >= 0.0
+    invariant gpu_allocated_bytes >= 0 and gpu_host_transfer_bytes >= 0
+    invariant abi_scope == "python_buffer_protocol_adapter"
+    invariant bulk_elements > 0 and bulk_payload_bytes > 0 and bulk_calls > 2
+    invariant bulk_p95_latency_ms > 0.0 and bulk_checksum_residual >= 0.0
+    invariant not sema_bridge_zero_copy_validated
+    invariant distributed_evidence_kind == "local_multiprocess_partitioned"
+    invariant multiprocessing_start_method == "spawn" or multiprocessing_start_method == "fork"
+    invariant distributed_worker_count == 2 and len(worker_pids) == distributed_worker_count
+    invariant len(survivor_worker_ids) == distributed_worker_count - 1
+    invariant len(survivor_worker_pids) == len(survivor_worker_ids)
+    invariant len(survivor_worker_exitcodes) == len(survivor_worker_ids)
+    invariant survivor_worker_exitcodes[0] == 0
+    invariant distributed_partition_batch >= distributed_worker_count
+    invariant distributed_total_steps > partial_checkpoint_step
+    invariant killed_worker_pid > 0 and recovery_worker_pid > 0
+    invariant killed_worker_pid != recovery_worker_pid
+    invariant killed_worker_exitcode < 0 and recovery_worker_exitcode == 0
+    invariant killed_worker_signal == "SIGTERM"
+    invariant recovery_resumed_step == stable_checkpoint_step
+    invariant partial_checkpoint_step > stable_checkpoint_step
+    invariant partial_checkpoint_bytes > 0 and partial_checkpoint_bytes < partial_checkpoint_intended_bytes
+    invariant rejected_checkpoint_count == len(rejected_checkpoint_error_codes)
+    invariant len(checkpoint_manifest_sha256) == 64
+    invariant distributed_residual_micromolar >= 0.0
+    invariant not cross_node_distributed_validated
+    invariant device_loss_evidence_kind == "adapter_injected_mps_dispatch_loss" or device_loss_evidence_kind == "unavailable_mps_not_injected"
+    invariant device_loss_recovery_residual_micromolar >= 0.0
+    invariant not physical_device_loss_observed and not physical_device_loss_validated
+    invariant not scientific_validated
+    invariant evidence_class == "validated_phase9_technical_portability" or evidence_class == "incomplete_phase9_technical_portability"
+    invariant len(direct_oracle_result_sha256) == 64
+    invariant len(direct_oracle_artifact_sha256) == 64
+    invariant len(direct_oracle_path) > 0 and direct_residual >= 0.0
+    invariant len(result_sha256) == 64 and len(result_path) > 0
+
+
+bridge python.inline portable_backend from "foreign/python/portable_backend.py":
+    deps "python>=3.12,<3.13"
+    expose:
+        def run_profile(config_path: str, oracle_path: str, output_path: str) -> PortabilityResult !{ffi.call}:
+            sem "Measure digest-bound bulk ABI, equal-tolerance CPU/MPS, and bounded process/checkpoint recovery evidence"

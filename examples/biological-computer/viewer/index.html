@@ -18,9 +18,9 @@
           <span><strong>SEMA</strong><small>BIOLOGICAL COMPUTER</small></span>
         </a>
         <div class="scale-readout" aria-live="polite">
-          <span id="scale-kicker">CURRENT RESOLUTION</span>
-          <strong id="scale-name">ATOMIC</strong>
-          <span id="scale-range">0.1–1 nm</span>
+          <span id="scale-kicker">FIELD OF VIEW</span>
+          <strong id="scale-name">1.00</strong>
+          <span id="scale-range">mm · TISSUE</span>
         </div>
         <div class="source-state">
           <span class="pulse" aria-hidden="true"></span>
@@ -30,17 +30,17 @@
 
       <nav class="scale-rail" aria-label="Semantic scale">
         <div class="rail-title">SCALE / 10<sup>x</sup></div>
-        <button class="scale-stop active" data-scale="atomic" aria-pressed="true">
-          <span class="rail-node"></span><strong>Atomic</strong><small>0.1–1 nm</small>
+        <button class="scale-stop" data-scale="atomic" aria-pressed="false">
+          <span class="rail-node"></span><strong>Atomic</strong><small>0.1–10 nm</small>
         </button>
         <button class="scale-stop" data-scale="molecular" aria-pressed="false">
-          <span class="rail-node"></span><strong>Molecular</strong><small>1–100 nm</small>
+          <span class="rail-node"></span><strong>Molecular</strong><small>1 nm–1 µm</small>
         </button>
-        <button class="scale-stop unavailable" data-scale="cellular" aria-pressed="false">
-          <span class="rail-node"></span><strong>Cellular</strong><small>1–100 µm / no volume</small>
+        <button class="scale-stop" data-scale="cellular" aria-pressed="false">
+          <span class="rail-node"></span><strong>Cellular</strong><small>1–100 µm</small>
         </button>
-        <button class="scale-stop unavailable" data-scale="tissue" aria-pressed="false">
-          <span class="rail-node"></span><strong>Tissue</strong><small>0.1–10 mm / no volume</small>
+        <button class="scale-stop active" data-scale="tissue" aria-pressed="true">
+          <span class="rail-node"></span><strong>Tissue</strong><small>0.1–1 mm</small>
         </button>
         <div class="rail-foot">SCROLL TO TRAVERSE</div>
       </nav>
@@ -48,9 +48,27 @@
       <section class="viewport" aria-label="Interactive three-dimensional molecular scene">
         <div id="stage" class="stage"></div>
         <div class="reticle" aria-hidden="true"><i></i><i></i></div>
+        <div id="selection-indicator" class="selection-indicator" aria-hidden="true" hidden>
+          <span id="selection-label">SELECTED</span>
+        </div>
         <div class="viewport-index" aria-hidden="true">
           <span>Y<sup>+</sup></span><span>OBS / 03</span><span>X<sup>+</sup></span>
         </div>
+        <section class="semantic-lens" aria-label="Field of view and biological focus">
+          <div class="focus-path">
+            <small>SELECTED LINEAGE</small>
+            <strong id="focus-path">PANCREAS › ISLET 01 › β CELL 0001</strong>
+          </div>
+          <label class="scenario-picker">
+            <span>COMPLEXITY SCENARIO</span>
+            <select id="scenario-control" aria-label="Biological complexity scenario"></select>
+          </label>
+          <label class="fov-control">
+            <span>1 nm</span>
+            <input id="fov-control" type="range" min="0" max="600" value="600" aria-label="Field of view from one nanometre to one millimetre" />
+            <span>1 mm</span>
+          </label>
+        </section>
         <div class="scene-label">
           <span id="fidelity-chip" class="fidelity canonical">CANONICAL</span>
           <div>
@@ -58,6 +76,50 @@
             <small id="representation-note">Simulated positions · exact recorded frame</small>
           </div>
         </div>
+        <div class="scene-legend" aria-label="Composition and topology legend">
+          <span id="context-legend" class="context-legend">β cell · insulin / IAPP</span>
+          <span><i class="legend-beta"></i>β · insulin / S</span>
+          <span><i class="legend-alpha"></i>α · glucagon / P</span>
+          <span><i class="legend-delta"></i>δ · somatostatin</span>
+          <span><i class="legend-vessel"></i>vascular lumen</span>
+          <span><i class="legend-carbon"></i>C atom</span>
+          <span><i class="legend-nitrogen"></i>N atom</span>
+          <span><i class="legend-oxygen"></i>O atom</span>
+          <span><i class="legend-sulfur"></i>S atom</span>
+          <button id="atoms-toggle" type="button" aria-pressed="true">ATOMS</button>
+          <button id="bonds-toggle" type="button" aria-pressed="true">BONDS</button>
+          <div id="representation-controls" class="representation-controls" role="group" aria-label="Molecular representation">
+            <button type="button" data-molecular-mode="composite" aria-pressed="true" title="Source surface resolves through backbone geometry into its own atoms and bonds">Structural LOD</button>
+            <button type="button" data-molecular-mode="ball_stick" aria-pressed="false" title="Source-bound atoms and covalent bonds only">Atoms + bonds</button>
+            <button type="button" data-molecular-mode="spacefill" aria-pressed="false" title="Van der Waals radii">Spacefill</button>
+            <button type="button" data-molecular-mode="ribbon" aria-pressed="false" title="Polymer backbone and secondary structure only">Ribbon</button>
+            <button type="button" data-molecular-mode="surface" aria-pressed="false" title="Derived Gaussian molecular envelope only">Surface</button>
+          </div>
+          <label class="ribbon-opacity"><span>Backbone mix</span><input id="ribbon-opacity" type="range" min="0" max="100" step="1" value="28" /><output id="ribbon-opacity-value">28%</output></label>
+          <span id="structure-source" class="structure-source">PDB 6S34 · source-bound coordinates</span>
+        </div>
+        <button id="measurement-open" class="measurement-card" type="button" aria-haspopup="dialog">
+          <img id="measurement-thumb" alt="Measured human pancreatic islet electron microscopy reference" />
+          <span><small>MEASURED REFERENCE · 2.53 nm/px</small><strong>Human islet nanotomy</strong><em>Open source + deep zoom</em></span>
+        </button>
+        <dialog id="measurement-dialog" class="measurement-dialog">
+          <form method="dialog"><button aria-label="Close measured reference">CLOSE</button></form>
+          <div class="measurement-figure">
+            <img id="measurement-image" alt="Published human islet electron micrographs across tissue, cell, organelle, and macromolecular scales" />
+            <div>
+              <small id="measurement-modality">MEASURED · SCANNING-TRANSMISSION ELECTRON MICROSCOPY</small>
+              <h2 id="measurement-title">Human pancreatic islet nanotomy</h2>
+              <p id="measurement-attribution"></p>
+              <dl>
+                <div><dt>Pixel size</dt><dd id="measurement-pixel-size">—</dd></div>
+                <div><dt>Source image</dt><dd id="measurement-image-id">—</dd></div>
+                <div><dt>License</dt><dd id="measurement-license">—</dd></div>
+                <div><dt>Role</dt><dd>Static measured reference, never simulated state</dd></div>
+              </dl>
+              <a id="measurement-deep-zoom" target="_blank" rel="noreferrer">OPEN 47,284 × 47,229 DEEP-ZOOM DATASET ↗</a>
+            </div>
+          </div>
+        </dialog>
         <div id="boundary-message" class="boundary-message" role="status" aria-live="polite"></div>
         <div id="loading" class="loading-state">
           <span class="loading-line"></span>
@@ -70,16 +132,19 @@
       <aside class="evidence-panel" aria-label="Synchronized scientific evidence">
         <div class="panel-heading">
           <span>STATE / EQUATIONS</span>
-          <button id="force-toggle" class="text-button" aria-pressed="false">FORCE VECTORS OFF</button>
+          <button id="force-toggle" class="text-button" aria-pressed="true">SEMA DYNAMICS ON</button>
         </div>
 
         <section class="primary-metric">
           <div><small>POTENTIAL ENERGY</small><strong id="potential-value">—</strong></div>
           <span>kJ mol<sup>−1</sup></span>
+          <div class="energy-status"><output id="energy-delta">Δ —</output><small id="energy-frame">FRAME 000 · INITIAL</small></div>
           <svg id="energy-spark" viewBox="0 0 280 54" preserveAspectRatio="none" aria-label="Potential energy trajectory">
             <path class="spark-area" d=""></path>
             <path class="spark-line" d=""></path>
+            <path class="spark-progress" d=""></path>
             <line class="spark-cursor" x1="0" x2="0" y1="0" y2="54"></line>
+            <circle class="spark-point" cx="0" cy="0" r="2.4"></circle>
           </svg>
         </section>
 
@@ -90,25 +155,121 @@
           <div><small>STATE STEP</small><strong id="step-value">—</strong><span id="time-value">— ps</span></div>
         </section>
 
+        <section class="physiology-strip" aria-label="Mechanistic metabolic and immune state">
+          <div class="section-title"><span>PHYSIOLOGY STATE</span><small id="physiology-solver">SEMA RK45 · INITIALIZING</small></div>
+          <div class="physiology-grid">
+            <div><small>MODEL TIME</small><strong id="physiology-time">—</strong><span>days</span></div>
+            <div><small>GLUCOSE</small><strong id="physiology-glucose">—</strong><span>mmol L<sup>−1</sup></span></div>
+            <div><small>INSULIN</small><strong id="physiology-insulin">—</strong><span>µU mL<sup>−1</sup></span></div>
+            <div><small>β MASS</small><strong id="physiology-beta">—</strong><span>mg native</span></div>
+            <div><small>IMMUNE E</small><strong id="physiology-immune">—</strong><span>fraction</span></div>
+            <div><small>GRAFT</small><strong id="physiology-graft">—</strong><span>mg β cells</span></div>
+          </div>
+        </section>
+
         <section class="equation-terms">
-          <div class="section-title"><span>HAMILTONIAN TERMS</span><small>kJ mol<sup>−1</sup></small></div>
+          <div class="section-title"><span id="dynamics-title">REFERENCE DYNAMICS</span><small id="dynamics-source">CANONICAL ALA2 · kJ mol<sup>−1</sup></small></div>
           <div id="term-list"></div>
+          <div id="interaction-list" hidden></div>
         </section>
 
         <section class="selected-entity">
-          <div class="section-title"><span>ENTITY PROBE</span><small>CLICK ATOM</small></div>
-          <div id="entity-probe" class="empty-probe">No atom selected</div>
+          <div class="section-title"><span>ENTITY PROBE</span><small>DRAG ROTATE · RIGHT-DRAG PAN · DOUBLE-CLICK DESCEND</small></div>
+          <div id="entity-probe" class="empty-probe">Select a cell, organelle, protein, or atom</div>
+        </section>
+
+        <section class="simulation-editor" aria-label="Natural-language simulation editor">
+          <div class="section-title"><span>LIVE BIOLOGICAL EDIT</span><small>SEMA COMPILER · TRANSACTIONAL</small></div>
+          <form id="edit-form">
+            <textarea id="edit-input" maxlength="320" rows="3" aria-label="Describe a biological simulation change" placeholder="Increase glucose to 8 and oxygen to 12"></textarea>
+            <div class="edit-actions">
+              <button id="edit-apply" type="submit">COMPILE + APPLY</button>
+              <button id="edit-propose" class="assistant-button" type="button">ASK GPT-5.6-SOL</button>
+              <button id="edit-reset" class="text-button" type="button">RESET</button>
+            </div>
+          </form>
+          <div class="edit-examples" aria-label="Example simulation edits">
+            <button type="button" data-edit-example="simulate meal">MEAL RESPONSE</button>
+            <button type="button" data-edit-example="simulate autoimmune attack">IMMUNE ATTACK</button>
+            <button type="button" data-edit-example="transplant beta cells">β-CELL GRAFT</button>
+          </div>
+          <article id="assistant-proposal" class="assistant-proposal" hidden>
+            <header><span>CORTEX · GPT-5.6-SOL</span><small>PROPOSAL ONLY · UNVALIDATED</small></header>
+            <strong id="assistant-summary">Awaiting bounded proposal</strong>
+            <p id="assistant-rationale"></p>
+            <ul id="assistant-operations"></ul>
+            <p id="assistant-warning"></p>
+            <footer>
+              <button id="assistant-apply" type="button">APPLY THROUGH SEMA</button>
+              <button id="assistant-dismiss" class="text-button" type="button">DISMISS</button>
+            </footer>
+          </article>
+          <div id="edit-status" class="edit-status" role="status" aria-live="polite">
+            <strong>BASELINE ACTIVE</strong>
+            <small>Bounded inputs enter Sema; source evidence stays immutable.</small>
+            <code id="edit-equation">state ← Sema source baseline</code>
+          </div>
+          <ol id="edit-history" class="edit-history" aria-label="Applied simulation edits"></ol>
+        </section>
+
+        <section class="intervention-console" aria-label="Force, molecule, mutation, and cell-state interventions">
+          <div class="section-title"><span>INTERVENTION CONSOLE</span><small>SEMA CAUSAL MODEL · UNVALIDATED</small></div>
+          <div class="intervention-grid">
+            <label><span>Push / pull <output id="force-magnitude-value">+12 pN</output></span><input id="force-magnitude" type="range" min="-80" max="80" value="12" /></label>
+            <button id="force-tool" type="button">APPLY TO SELECTED ENTITY</button>
+            <label><span>Molecule</span><select id="molecule-kind"><option value="insulin">Insulin</option><option value="glucose">Glucose</option><option value="cytokine">Inflammatory cytokine</option><option value="oxygen">Oxygen</option></select></label>
+            <label><span>Dose µM</span><input id="molecule-dose" type="number" min="0.01" max="100" step="0.01" value="1.00" /></label>
+            <button id="molecule-inject" type="button">INJECT MOLECULES</button>
+            <label><span>Mutation</span><select id="mutation-kind"><option value="ins-b26a">INS B26A</option><option value="kcnj11-gof">KCNJ11 gain-of-function</option><option value="pdx1-loss">PDX1 loss</option><option value="immune-escape">Immune-evasion marker</option></select></label>
+            <label><span>Seed cells</span><input id="mutation-seeds" type="number" min="1" max="32" step="1" value="3" /></label>
+            <button id="mutation-apply" type="button">SEED MUTATION</button>
+            <button id="ablation-apply" class="danger-button" type="button">ABLATE SELECTED CELL</button>
+          </div>
+          <div class="population-readout" aria-live="polite">
+            <span><small>VIABLE</small><strong id="viable-count">—</strong></span>
+            <span><small>MUTATED</small><strong id="mutated-count">—</strong></span>
+            <span><small>ADAPTED</small><strong id="adapted-count">—</strong></span>
+            <span><small>INJECTED</small><strong id="injected-count">0</strong></span>
+          </div>
+          <p id="intervention-status">Select an entity, then apply a bounded intervention. Effects are modeled, not clinical predictions.</p>
+        </section>
+
+        <section id="volume-controls" class="volume-controls">
+          <div class="section-title"><span>SCENE PROBE</span><small id="volume-frame-state">LIVE GPU / 120 HZ</small></div>
+          <label>
+            <span>Tissue cutaway <output id="slice-value">100%</output></span>
+            <input id="slice-control" type="range" min="2" max="100" value="100" />
+          </label>
+          <label>
+            <span>Context opacity <output id="opacity-value">100%</output></span>
+            <input id="opacity-control" type="range" min="10" max="100" value="100" />
+          </label>
+          <label>
+            <span>Population</span>
+            <select id="segment-control" aria-label="Visible biological population">
+              <option value="all">All populations</option>
+              <option value="beta">β cells</option>
+              <option value="alpha">α cells</option>
+              <option value="delta">δ cells</option>
+              <option value="pp">PP / γ cells</option>
+              <option value="acinar">Acinar cells</option>
+              <option value="adipocyte">Adipocytes</option>
+              <option value="immune">Immune cells</option>
+              <option value="vessel">Vasculature</option>
+            </select>
+          </label>
         </section>
 
         <section class="fidelity-ledger">
           <div class="section-title"><span>FIDELITY LEDGER</span><small>FAIL CLOSED</small></div>
           <dl>
             <div><dt>Render loop</dt><dd id="render-rate" class="value-unknown">MEASURING</dd></div>
-            <div><dt>Envelope p95</dt><dd id="projection-latency" class="value-unknown">MEASURING</dd></div>
-            <div><dt>Geometry</dt><dd id="geometry-origin">SIMULATED</dd></div>
-            <div><dt>Atomic</dt><dd class="value-good">CANONICAL</dd></div>
-            <div><dt>Envelope</dt><dd class="value-derived">DERIVED</dd></div>
-            <div><dt>Cell / tissue</dt><dd class="value-unknown">UNKNOWN</dd></div>
+            <div><dt id="projection-label">Selection p95</dt><dd id="projection-latency" class="value-unknown">MEASURING</dd></div>
+            <div><dt>GPU upload</dt><dd id="geometry-origin">MEASURING</dd></div>
+            <div><dt>Model update</dt><dd id="volume-stream-state" class="value-unknown">INACTIVE</dd></div>
+            <div><dt>Protein</dt><dd class="value-good">6S34 · RECONSTRUCTED</dd></div>
+            <div><dt>Cell / tissue</dt><dd class="value-good">IDR0116 · MEASURED REF</dd></div>
+            <div><dt>Scenario</dt><dd id="volume-fidelity" class="value-derived">MODELED</dd></div>
           </dl>
         </section>
       </aside>
@@ -124,6 +285,6 @@
         </div>
       </footer>
     </main>
-    <script type="module" src="/src/main.js"></script>
+    <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

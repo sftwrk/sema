@@ -1,0 +1,49 @@
+schema = "sema.portability-profile/v2"
+id = "insulin_reaction_diffusion_phase9_portability_v2"
+
+[source]
+path = "runs/mesoscopic/phase8-sema.json"
+result_sha256 = "7e67dda1b141043d19d762f97fb0c777141651eab78db216c644f790b22ab832"
+artifact_sha256 = "0c48b4fc046b8efc693ba5eef4c63f143b5c6d6364e2548e590d184128db0d74"
+
+[cpu]
+backend = "NumPy"
+device = "cpu"
+
+[gpu]
+backend = "PyTorch"
+device = "mps"
+
+[benchmark]
+precision = "float32"
+batch = 256
+steps = 500
+warmups = 2
+repeats = 7
+length_micrometers = 10.0
+monomer_diffusion_micrometers2_per_s = 10.0
+dimer_diffusion_micrometers2_per_s = 6.0
+initial_monomer_mean_micromolar = 20.0
+initial_monomer_modulation = 0.25
+initial_dimer_micromolar = 0.0
+
+[abi]
+elements = 262144
+repeats = 7
+
+[distributed]
+workers = 2
+partition_batch = 8
+total_steps = 160
+stable_step = 40
+kill_step = 80
+kill_worker = 0
+timeout_s = 30.0
+
+[validation]
+max_concentration_residual_micromolar = 0.0001
+max_mass_relative_residual = 0.00001
+max_bulk_checksum_residual = 0.0
+max_distributed_residual_micromolar = 0.000000000001
+max_direct_residual = 0.000000000001
+max_output_bytes = 1048576

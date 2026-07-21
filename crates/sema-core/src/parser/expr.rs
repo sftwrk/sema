@@ -1119,43 +1119,21 @@ impl Parser {
     /// `for` patterns reachable from expr.rs (comprehensions).
     pub(crate) fn for_pattern_pub(&mut self) -> Result<Pattern, ParseError> {
         let start = self.span();
-        let first = self.ident("loop variable")?;
-        let binding = |name: String, span| Pattern {
-            span,
-            kind: if name == "_" {
-                PatternKind::Wildcard
-            } else {
-                PatternKind::Bind(name)
-            },
-        };
-        if self.at(&Tok::Comma) && matches!(self.peek_at(1), Tok::Ident(_)) {
-            // A comma may end the comprehension context; only a complete tuple
-            // pattern followed by `in` is consumed here.
-            let save = self.save();
-            let mut patterns = vec![binding(first.clone(), start)];
-            let mut complete = true;
-            while self.at(&Tok::Comma) {
-                self.bump();
-                match self.peek().clone() {
-                    Tok::Ident(name) => {
-                        self.bump();
-                        patterns.push(binding(name, self.prev_span()));
-                    }
-                    _ => {
-                        complete = false;
-                        break;
-                    }
-                }
-            }
-            if complete && self.at(&Tok::Kw(Kw::In)) {
-                return Ok(Pattern {
-                    span: start.merge(self.prev_span()),
-                    kind: PatternKind::Tuple(patterns),
-                });
-            }
-            self.restore(save);
+        let first = self.pattern()?;
+        if !self.eat(&Tok::Comma) {
+            return Ok(first);
         }
-        Ok(binding(first, start))
+        let mut patterns = vec![first];
+        while !self.at(&Tok::Kw(Kw::In)) {
+            patterns.push(self.pattern()?);
+            if !self.eat(&Tok::Comma) {
+                break;
+            }
+        }
+        Ok(Pattern {
+            span: start.merge(self.prev_span()),
+            kind: PatternKind::Tuple(patterns),
+        })
     }
 
     // ---- patterns ------------------------------------------------------

@@ -1,0 +1,41 @@
+schema = "sema.insulin-atomistic-profile/v1"
+id = "human_insulin_6s34_explicit_v1"
+
+[source]
+pdb_id = "6S34"
+assembly = 1
+url = "https://files.rcsb.org/download/6S34.pdb1"
+path = ".sema/cache/references/6S34-assembly1.pdb"
+sha256 = "fa5287079fbb3e3f3a795b47d3597f50270806d639ca485dffe4d7c5b1a732d2"
+bytes = 232227
+max_bytes = 1048576
+license = "CC0-1.0"
+doi = "10.1002/pro.4009"
+
+[model]
+force_field = "amber19-all.xml"
+water_model = "amber19/tip3pfb.xml"
+solvent_model = "tip3p"
+platform = "CPU"
+temperature_k = 298.15
+ph = 2.5
+ionic_strength_molar = 0.1
+padding_nm = 1.0
+nonbonded_cutoff_nm = 1.0
+friction_per_ps = 1.0
+step_fs = 2.0
+steps = 100
+random_seed = 20260719
+minimization_tolerance_kj_mol_nm = 10.0
+minimization_max_iterations = 50
+
+[validation]
+protein_residues = 102
+monomers = 2
+minimum_disulfide_bonds = 6
+maximum_interface_contact_angstrom = 4.5
+maximum_atoms = 40000
+maximum_force_kj_mol_nm = 100000.0
+maximum_steps = 1000
+maximum_minimization_iterations = 1000
+max_output_bytes = 1048576

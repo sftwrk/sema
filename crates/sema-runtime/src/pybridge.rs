@@ -36,7 +36,7 @@ const PYTHON_MODULE_BYTES_MAX: usize = 512;
 const PYTHON_MEMBER_BYTES_MAX: usize = 256;
 
 const WORKER_SRC: &str = r#"
-import sys, json, importlib, math
+import sys, json, importlib, math, os
 from fractions import Fraction
 _json_loads = json.loads
 _json_dumps = json.dumps
@@ -274,16 +274,31 @@ def handle(msg):
         mid = msg["id"]
         if mid not in _mods:
             filename = msg.get("filename", "<sema-bridge>")
-            ns = {"__name__": "sema_bridge_" + str(len(_mods)), "__file__": filename}
-            exec(compile(msg["code"], filename, "exec"), ns)
-            _mods[mid] = ns
+            module_dir = None if filename.startswith("<") else os.path.dirname(os.path.abspath(filename))
+            added = module_dir is not None
+            if added:
+                sys.path.insert(0, module_dir)
+            try:
+                ns = {"__name__": "sema_bridge_" + str(len(_mods)), "__file__": filename}
+                exec(compile(msg["code"], filename, "exec"), ns)
+            finally:
+                if added:
+                    sys.path.remove(module_dir)
+            _mods[mid] = (ns, module_dir)
         return {"value": None}
     if op == "modcall":
-        ns = _mods[msg["id"]]
-        f = ns[msg["name"]]
-        args = resolve(msg.get("args", []))
-        kwargs = resolve(msg.get("kwargs", {}))
-        return marshal(f(*args, **kwargs))
+        ns, module_dir = _mods[msg["id"]]
+        added = module_dir is not None
+        if added:
+            sys.path.insert(0, module_dir)
+        try:
+            f = ns[msg["name"]]
+            args = resolve(msg.get("args", []))
+            kwargs = resolve(msg.get("kwargs", {}))
+            return marshal(f(*args, **kwargs))
+        finally:
+            if added:
+                sys.path.remove(module_dir)
     if op == "str":
         return {"value": str(_objs[msg["handle"]])}
     if op == "free":

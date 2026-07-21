@@ -1966,24 +1966,20 @@ impl Parser {
             let value = self.expr()?;
             self.expect_newline()?;
             let target = match &e.kind {
-                ExprKind::Name(n) => AssignTarget::Name(n.clone()),
-                ExprKind::Tuple(items) => {
-                    let pats = items
-                        .iter()
-                        .map(|it| match &it.kind {
-                            ExprKind::Name(n) => Pattern {
-                                span: it.span,
-                                kind: PatternKind::Bind(n.clone()),
-                            },
-                            _ => Pattern {
-                                span: it.span,
-                                kind: PatternKind::Wildcard,
-                            },
-                        })
-                        .collect();
-                    AssignTarget::Tuple(pats)
+                ExprKind::Name(n) if n == "_" => {
+                    AssignTarget::Pattern(self.assignment_pattern(&e)?)
                 }
-                _ => AssignTarget::Expr(e.clone()),
+                ExprKind::Name(n) => AssignTarget::Name(n.clone()),
+                ExprKind::Tuple(_) | ExprKind::Call { .. } => {
+                    AssignTarget::Pattern(self.assignment_pattern(&e)?)
+                }
+                ExprKind::Attr { .. } | ExprKind::Index { .. } => AssignTarget::Expr(e.clone()),
+                _ => {
+                    return Err(ParseError {
+                        message: "invalid assignment target; expected a name, destructure, attribute, or index".into(),
+                        span: e.span,
+                    });
+                }
             };
             return Ok(StmtKind::Assign {
                 mut_: false,
@@ -2003,21 +1999,18 @@ impl Parser {
                 items.push(self.expr()?);
             }
             if self.eat(&Tok::Assign) {
-                let pats: Result<Vec<Pattern>, ParseError> = items
+                let patterns = items
                     .iter()
-                    .map(|it| match &it.kind {
-                        ExprKind::Name(n) => Ok(Pattern {
-                            span: it.span,
-                            kind: PatternKind::Bind(n.clone()),
-                        }),
-                        _ => Err(self.err("invalid destructuring target")),
-                    })
-                    .collect();
+                    .map(|item| self.assignment_pattern(item))
+                    .collect::<Result<Vec<_>, _>>()?;
                 let value = self.expr()?;
                 self.expect_newline()?;
                 return Ok(StmtKind::Assign {
                     mut_: false,
-                    target: AssignTarget::Tuple(pats?),
+                    target: AssignTarget::Pattern(Pattern {
+                        span: items[0].span.merge(items.last().unwrap().span),
+                        kind: PatternKind::Tuple(patterns),
+                    }),
                     ty: None,
                     value,
                 });
@@ -2039,28 +2032,61 @@ impl Parser {
         Ok(StmtKind::Expr(e))
     }
 
-    fn for_pattern(&mut self) -> Result<Pattern, ParseError> {
-        let start = self.span();
-        let first = self.ident("loop variable")?;
-        let binding = |name: String, span| Pattern {
-            span,
-            kind: if name == "_" {
-                PatternKind::Wildcard
-            } else {
-                PatternKind::Bind(name)
+    fn assignment_pattern(&self, expression: &Expr) -> Result<Pattern, ParseError> {
+        let kind = match &expression.kind {
+            ExprKind::Name(name) if name == "_" => PatternKind::Wildcard,
+            ExprKind::Name(name) => PatternKind::Bind(name.clone()),
+            ExprKind::Lit(literal) => PatternKind::Literal(literal.clone()),
+            ExprKind::Tuple(items) => PatternKind::Tuple(
+                items
+                    .iter()
+                    .map(|item| self.assignment_pattern(item))
+                    .collect::<Result<Vec<_>, _>>()?,
+            ),
+            ExprKind::Attr { .. } => PatternKind::Ctor {
+                path: Self::assignment_pattern_path(expression)
+                    .ok_or_else(|| self.err("invalid destructuring constructor"))?,
+                args: Vec::new(),
+                fields: Vec::new(),
             },
+            ExprKind::Call { func, args } => PatternKind::Ctor {
+                path: Self::assignment_pattern_path(func)
+                    .ok_or_else(|| self.err("invalid destructuring constructor"))?,
+                args: args
+                    .args
+                    .iter()
+                    .map(|item| self.assignment_pattern(item))
+                    .collect::<Result<Vec<_>, _>>()?,
+                fields: args
+                    .kwargs
+                    .iter()
+                    .map(|(name, item)| {
+                        self.assignment_pattern(item)
+                            .map(|pattern| (name.clone(), pattern))
+                    })
+                    .collect::<Result<Vec<_>, _>>()?,
+            },
+            _ => return Err(self.err("invalid destructuring target")),
         };
-        if self.at(&Tok::Comma) {
-            let mut patterns = vec![binding(first, start)];
-            while self.eat(&Tok::Comma) {
-                let name = self.ident("loop variable")?;
-                patterns.push(binding(name, self.prev_span()));
+        Ok(Pattern {
+            span: expression.span,
+            kind,
+        })
+    }
+
+    fn assignment_pattern_path(expression: &Expr) -> Option<Vec<String>> {
+        match &expression.kind {
+            ExprKind::Name(name) => Some(vec![name.clone()]),
+            ExprKind::Attr { obj, name } => {
+                let mut path = Self::assignment_pattern_path(obj)?;
+                path.push(name.clone());
+                Some(path)
             }
-            return Ok(Pattern {
-                span: start.merge(self.prev_span()),
-                kind: PatternKind::Tuple(patterns),
-            });
+            _ => None,
         }
-        Ok(binding(first, start))
+    }
+
+    fn for_pattern(&mut self) -> Result<Pattern, ParseError> {
+        self.for_pattern_pub()
     }
 }

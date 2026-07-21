@@ -1,0 +1,18 @@
+"""Narrow Sema execution harness for the retained Phase 8 profile."""
+
+assure silver
+
+
+bridge python.inline mesoscopic_backend from "foreign/python/mesoscopic_bridge.py":
+    deps "python>=3.12,<3.13", "numpy==2.4.1"
+    expose:
+        def run_profile(config_path: str, oracle_path: str, output_path: str) -> Any !{ffi.call}
+
+
+def main() -> None !{ffi.call, fs.read, fs.write}:
+    result = mesoscopic_backend.run_profile(
+        "/Users/xpitfire/workspace/cortex/sema/examples/biological-computer/mesoscopic.toml",
+        "/Users/xpitfire/workspace/cortex/sema/examples/biological-computer/runs/mesoscopic/phase8-direct.json",
+        "/Users/xpitfire/workspace/cortex/sema/examples/biological-computer/runs/mesoscopic/phase8-sema.json",
+    )
+    print(result)

@@ -1,0 +1,23 @@
+{
+  "artifacts_sha256": {
+    "foreign/python/qmmm_multicode_backend.py": "ad0fabd30044b92e0acbabea6df30a6deb16e833d211c56fe5e20443c3008a92",
+    "foreign/python/qmmm_multicode_oracle.py": "55526b091009e910b6ea9303fead1f98e6a67b0098c103aedea4f786294c9079",
+    "qmmm_multicode.toml": "07d0a81e595b11310deca83f77eae18211af3b3692ed5c6b1305330426f8b599",
+    "runs/qmmm/phase7-direct.json": "a140a2b949217cbf33cf8040296026634ac0cfab0adc7c9622f14cf689d510c1",
+    "runs/qmmm/phase7-sema-runner/foreign/python/qmmm_bridge.py": "e4eaba3805c67a619e571f694cbe544717c96c8297a84a5c2a1e9cdfad0f10aa",
+    "runs/qmmm/phase7-sema-runner/sema.toml": "5361995d91748a28c209382bfe042e75286b5987d9d433a15f33da2d8982f6f8",
+    "runs/qmmm/phase7-sema-runner/src/main.sema": "e53d9fbeceeab1d1ad29419a89054fa0b9e8fa47a2f6330e56cdd14b21c59815",
+    "runs/qmmm/phase7-sema.json": "c8c2f820be94b3ee33ab60b72736a3c85183a7327d3aa0e9bfbe359699c3c0c3",
+    "src/qmmm_multicode.sema": "a839566e38736806687daf2c9006e8504f993300e3fa22b592f6876d75e8f7e6",
+    "viewer/public/data/structures/6s34.pdb": "fa5287079fbb3e3f3a795b47d3597f50270806d639ca485dffe4d7c5b1a732d2"
+  },
+  "direct_result_sha256": "c22c96591b365858344d2df780a7b24323c9d77c123e2471e20834967eed0cc8",
+  "direct_sema_parity_pass": true,
+  "manifest_sha256": "17400c3ebad96a93e5c31361d7b9b8d9a8759719172b720767bf75d6b03882dd",
+  "phase7_validated": false,
+  "profile_id": "6s34_interchain_disulfide_fixed_qmmm_multicode_v1",
+  "schema": "sema.qmmm-phase7-manifest/v1",
+  "scientific_validated": false,
+  "secondary_backend_status": "unavailable",
+  "sema_result_sha256": "c22c96591b365858344d2df780a7b24323c9d77c123e2471e20834967eed0cc8"
+}

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import hashlib
-import importlib.util
 import json
 import math
 import tomllib
@@ -13,30 +12,19 @@ from typing import Any
 import numpy as np
 import openmm
 from openmm import LangevinMiddleIntegrator, Platform, unit
+from coarse_backend import assign_basin, effective_sample_size
+from scientific_backend import (
+    build_simulation,
+    build_system,
+    deterministic_velocities,
+    load_config,
+    peptide_torsion_indices,
+    platform_properties,
+    torsion_radians,
+)
 from openmm.app import Simulation
 
 
-def local_module(name: str) -> Any:
-    path = Path(__file__).resolve().parent / f"{name}.py"
-    spec = importlib.util.spec_from_file_location(f"sema_biological_{name}", path)
-    if spec is None or spec.loader is None:
-        raise RuntimeError(f"BridgeSourceUnavailable: cannot load {path}")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-coarse_backend = local_module("coarse_backend")
-scientific_backend = local_module("scientific_backend")
-assign_basin = coarse_backend.assign_basin
-effective_sample_size = coarse_backend.effective_sample_size
-build_system = scientific_backend.build_system
-build_simulation = scientific_backend.build_simulation
-deterministic_velocities = scientific_backend.deterministic_velocities
-load_config = scientific_backend.load_config
-peptide_torsion_indices = scientific_backend.peptide_torsion_indices
-platform_properties = scientific_backend.platform_properties
-torsion_radians = scientific_backend.torsion_radians
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]

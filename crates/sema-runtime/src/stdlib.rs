@@ -14,6 +14,11 @@ pub const STDLIB: &[(&str, &str)] = &[
         "collections",
         include_str!("../assets/stdlib/sema/collections.sema"),
     ),
+    ("json", include_str!("../assets/stdlib/sema/json.sema")),
+    ("toml", include_str!("../assets/stdlib/sema/toml.sema")),
+    ("crypto", include_str!("../assets/stdlib/sema/crypto.sema")),
+    ("binary", include_str!("../assets/stdlib/sema/binary.sema")),
+    ("files", include_str!("../assets/stdlib/sema/files.sema")),
     ("belief", include_str!("../assets/stdlib/sema/belief.sema")),
     (
         "epistemic",

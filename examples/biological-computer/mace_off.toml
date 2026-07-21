@@ -1,0 +1,62 @@
+schema = "sema.mace-off-profile/v1"
+id = "mace_off23_large_spice_holdout_v1"
+package_version = "0.3.16"
+platform = "CPU"
+device = "cpu"
+default_dtype = "float64"
+checkpoint_license = "Academic Software License"
+usage = "academic-research-only"
+training_domain = "neutral closed-shell H/C/N/O/F/P/S/Cl/Br/I organic systems; SPICE v1 plus published extensions"
+level_of_theory = "omegaB97M-D3(BJ)/def2-TZVPPD"
+reference_doi = "10.17863/CAM.107498"
+publication_doi = "10.1021/jacs.4c07099"
+
+[[models]]
+id = "small"
+url = "https://raw.githubusercontent.com/ACEsuit/mace-off/main/mace_off23/MACE-OFF23_small.model"
+sha256 = "165cce4cfec5a34b9c64d4ebf95de15d71106bb584b7291c8470f0749977c46f"
+bytes = 7347350
+cache_path = ".sema/cache/models/MACE-OFF23_small.model"
+
+[[models]]
+id = "medium"
+url = "https://raw.githubusercontent.com/ACEsuit/mace-off/main/mace_off23/MACE-OFF23_medium.model"
+sha256 = "4842c52ad210d6e1f84d6cf1ffa70fae25a7e0d755ed55cf223f43913f587db7"
+bytes = 18350596
+cache_path = ".sema/cache/models/MACE-OFF23_medium.model"
+
+[[models]]
+id = "large"
+url = "https://raw.githubusercontent.com/ACEsuit/mace-off/main/mace_off23/MACE-OFF23_large.model"
+sha256 = "a29e397dbf3e7a24ac50a9b0dfc919bd5a62efa346f5895a6237b0950c1d76f4"
+bytes = 55492786
+cache_path = ".sema/cache/models/MACE-OFF23_large.model"
+
+[dataset]
+url = "https://api.repository.cam.ac.uk/server/api/core/bitstreams/cb8351dd-f09c-413f-921c-67a702a7f0c5/content"
+sha256 = "0c09cc1d49720ac31c47aeeabaa6692af28607e18ddb85a9c57c729ca0b6e03f"
+bytes = 85448756
+max_bytes = 100663296
+cache_path = ".sema/cache/references/MACE-OFF23-test_large_neut_all.tar.gz"
+member = "test_large_neut_all.xyz"
+license = "MIT"
+member_max_bytes = 314572800
+
+[validation]
+calibration_configurations = 12
+heldout_configurations = 12
+max_atoms = 128
+max_total_configurations_scanned = 2000
+max_energy_rmse_mev_per_atom = 4.0
+max_force_rmse_mev_per_angstrom = 80.0
+minimum_conformal_coverage = 0.8
+conformal_quantile = 0.9
+ood_compression_factor = 0.55
+minimum_ood_uncertainty_ratio = 2.0
+minimum_ood_force_disagreement_mev_per_angstrom = 100.0
+minimum_pair_distance_angstrom = 0.6
+max_translation_energy_residual_ev = 0.00000001
+max_translation_force_residual_ev_per_angstrom = 0.00000001
+max_direct_energy_residual_ev = 0.0000000001
+max_direct_force_residual_ev_per_angstrom = 0.0000000001
+max_output_bytes = 1048576

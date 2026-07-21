@@ -1,0 +1,23 @@
+"""Scoped executable for the digest-bound Phase 9 portability bridge."""
+
+assure silver
+
+
+bridge python.inline portable_backend from "foreign/python/portable_backend.py":
+    deps "python>=3.12,<3.13"
+    expose:
+        def run_profile(config_path: str, oracle_path: str, output_path: str) -> dict[str, any] !{ffi.call}:
+            sem "Execute only the Phase 9 portability profile"
+
+
+def main() -> None !{ffi.call}:
+    result = portable_backend.run_profile(
+        "portable.toml",
+        "runs/portable/direct-phase9.json",
+        "runs/portable/sema-phase9.json",
+    )
+    ensure result["direct_parity_pass"]
+    ensure result["phase9_validated"]
+    ensure not result["scientific_validated"]
+    ensure not result["physical_device_loss_validated"]
+    print("phase9_result_sha256=" + result["result_sha256"])

@@ -1,0 +1,79 @@
+"""Pinned zinc-free human-insulin dimer construction and explicit-solvent technical evidence."""
+
+assure silver
+
+
+struct InsulinAtomisticResult:
+    schema: str
+    profile_id: str
+    config_sha256: str
+    source_sha256: str
+    result_sha256: str
+    result_path: str
+    pdb_id: str
+    assembly: int
+    license: str
+    doi: str
+    backend: str
+    backend_version: str
+    platform: str
+    force_field: str
+    water_model: str
+    temperature_k: f64
+    ph: f64
+    ionic_strength_molar: f64
+    monomers: int
+    protein_residues: int
+    protein_atoms: int
+    atoms: int
+    solvent_atoms: int
+    disulfide_bonds: int
+    interface_contact_angstrom: f64
+    initial_energy_kj_mol: f64
+    final_energy_kj_mol: f64
+    max_force_kj_mol_nm: f64
+    steps: int
+    system_sha256: str
+    final_positions_sha256: str
+    structural_pass: bool
+    technical_pass: bool
+    association_validated: bool
+    evidence_class: str
+    direct_oracle_result_sha256: str
+    direct_oracle_path: str
+    direct_parity_pass: bool
+    invariant schema == "sema.insulin-atomistic-result/v1"
+    invariant len(profile_id) > 0
+    invariant len(config_sha256) == 64
+    invariant len(source_sha256) == 64
+    invariant len(result_sha256) == 64
+    invariant len(result_path) > 0
+    invariant pdb_id == "6S34"
+    invariant assembly == 1
+    invariant license == "CC0-1.0"
+    invariant backend == "OpenMM"
+    invariant platform == "CPU"
+    invariant temperature_k == 298.15
+    invariant ph == 2.5
+    invariant ionic_strength_molar == 0.1
+    invariant monomers == 2
+    invariant protein_residues == 102
+    invariant protein_atoms > 0
+    invariant atoms > protein_atoms
+    invariant solvent_atoms == atoms - protein_atoms
+    invariant disulfide_bonds >= 6
+    invariant interface_contact_angstrom >= 0.0
+    invariant max_force_kj_mol_nm >= 0.0
+    invariant steps > 0 and steps <= 1000
+    invariant len(system_sha256) == 64
+    invariant len(final_positions_sha256) == 64
+    invariant evidence_class == "validated_atomistic_technical" or evidence_class == "failed_atomistic_technical"
+    invariant len(direct_oracle_result_sha256) == 64
+    invariant len(direct_oracle_path) > 0
+
+
+bridge python.inline insulin_structure_backend from "foreign/python/insulin_structure_backend.py":
+    deps "python>=3.12,<3.13", "numpy==2.4.1", "openmm==8.5.0"
+    expose:
+        def run_profile(config_path: str, oracle_path: str, output_path: str) -> InsulinAtomisticResult !{ffi.call}:
+            sem "Construct a pinned zinc-free human-insulin dimer in explicit solvent and verify direct OpenMM parity"

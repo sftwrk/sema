@@ -1054,6 +1054,15 @@ fn check_stmt(
                 }
                 None => actual,
             };
+            if let AssignTarget::Pattern(pattern) = target {
+                validate_pattern(pattern, &binding, reg, out);
+                if !pattern_is_irrefutable(pattern, &binding, reg) {
+                    out.push((
+                        pattern.span,
+                        "destructuring assignment requires an irrefutable pattern; use `match` for conditional patterns".into(),
+                    ));
+                }
+            }
             bind_assign_target(target, binding, reg, env);
         }
         StmtKind::Return(value) => {
@@ -1139,13 +1148,16 @@ fn check_stmt(
             body,
         } => {
             check_expr(iter, reg, env, out);
+            let item_type = iterable_item(infer_expr(iter, reg, env));
+            validate_pattern(pattern, &item_type, reg, out);
+            if !pattern_is_irrefutable(pattern, &item_type, reg) {
+                out.push((
+                    pattern.span,
+                    "`for` requires an irrefutable binding pattern".into(),
+                ));
+            }
             let mut branch = env.clone();
-            bind_pattern(
-                pattern,
-                iterable_item(infer_expr(iter, reg, env)),
-                reg,
-                &mut branch,
-            );
+            bind_pattern(pattern, item_type, reg, &mut branch);
             check_block(body, reg, ret, &mut branch, out);
             merge_loop_env(env, &branch);
         }
@@ -1155,6 +1167,7 @@ fn check_stmt(
             let mut branches = Vec::new();
             for arm in arms {
                 let mut branch = env.clone();
+                validate_pattern(&arm.pattern, &scrutinee_type, reg, out);
                 bind_pattern(&arm.pattern, scrutinee_type.clone(), reg, &mut branch);
                 if let Some(guard) = &arm.guard {
                     check_expr(guard, reg, &branch, out);
@@ -1262,15 +1275,7 @@ fn check_stmt(
 fn bind_assign_target(target: &AssignTarget, ty: Base, reg: &Registry, env: &mut TypeEnv) {
     match target {
         AssignTarget::Name(name) => env.set(name.clone(), ty),
-        AssignTarget::Tuple(patterns) => {
-            let members = match ty {
-                Base::TupleOf(members) if members.len() == patterns.len() => members,
-                other => vec![iterable_item(other); patterns.len()],
-            };
-            for (pattern, member) in patterns.iter().zip(members) {
-                bind_pattern(pattern, member, reg, env);
-            }
-        }
+        AssignTarget::Pattern(pattern) => bind_pattern(pattern, ty, reg, env),
         AssignTarget::Expr(_) => {}
     }
 }
@@ -1353,7 +1358,241 @@ fn bind_pattern(pattern: &Pattern, ty: Base, reg: &Registry, env: &mut TypeEnv) 
                 merge_branch_envs(env, &branches);
             }
         }
-        PatternKind::Wildcard | PatternKind::Literal(_) | PatternKind::Regex(_) => {}
+        PatternKind::Regex(pattern) => {
+            if let Ok(regex) = crate::rex::compile(pattern) {
+                for (name, conversion) in regex.capture_types() {
+                    env.set(
+                        name,
+                        match conversion {
+                            crate::rex::Conv::Str => Base::Str,
+                            crate::rex::Conv::Int => Base::Int,
+                        },
+                    );
+                }
+            }
+        }
+        PatternKind::Wildcard | PatternKind::Literal(_) => {}
+    }
+}
+
+fn constructor_members(
+    ty: &Base,
+    path: &[String],
+    reg: &Registry,
+) -> Result<Option<(bool, Vec<(String, Base)>)>, String> {
+    let variant = path.last().map(String::as_str).unwrap_or_default();
+    let parent_matches = |name: &str| path.len() == 1 || path[path.len() - 2] == name;
+    match ty {
+        Base::Any | Base::Union(_) => Ok(None),
+        Base::Option(item) if variant == "Some" && parent_matches("Option") => {
+            Ok(Some((false, vec![("value".into(), (**item).clone())])))
+        }
+        Base::Result(ok, _) if variant == "Ok" && parent_matches("Result") => {
+            Ok(Some((false, vec![("value".into(), (**ok).clone())])))
+        }
+        Base::Result(_, error) if variant == "Err" && parent_matches("Result") => {
+            Ok(Some((false, vec![("error".into(), (**error).clone())])))
+        }
+        Base::Named(type_name) if reg.structs.contains_key(type_name) && variant == type_name => {
+            Ok(Some((
+                true,
+                reg.structs[type_name]
+                    .iter()
+                    .map(|field| (field.name.clone(), field.ty.clone()))
+                    .collect(),
+            )))
+        }
+        Base::Named(type_name)
+            if reg
+                .enums
+                .get(type_name)
+                .is_some_and(|variants| variants.contains(variant))
+                && parent_matches(type_name) =>
+        {
+            Ok(Some((
+                false,
+                reg.enum_payloads
+                    .get(&(type_name.clone(), variant.into()))
+                    .into_iter()
+                    .flatten()
+                    .map(|(name, ty, _, _)| (name.clone(), ty.clone()))
+                    .collect(),
+            )))
+        }
+        _ => Err(format!(
+            "constructor pattern `{}` cannot match `{}`",
+            path.join("."),
+            show(ty)
+        )),
+    }
+}
+
+fn validate_pattern(pattern: &Pattern, ty: &Base, reg: &Registry, out: &mut Vec<Finding>) {
+    match &pattern.kind {
+        PatternKind::Wildcard | PatternKind::Bind(_) => {}
+        PatternKind::Literal(literal) => {
+            let actual = base_of_lit(literal);
+            if actual.conflicts_with(ty) {
+                out.push((
+                    pattern.span,
+                    format!("pattern `{}` cannot match `{}`", show(&actual), show(ty)),
+                ));
+            }
+        }
+        PatternKind::Regex(source) => {
+            if ty.conflicts_with(&Base::Str) {
+                out.push((
+                    pattern.span,
+                    format!("regex pattern requires `str`, got `{}`", show(ty)),
+                ));
+            }
+            match crate::rex::compile(source) {
+                Ok(regex) => {
+                    let mut captures = BTreeSet::new();
+                    for (name, _) in regex.capture_types() {
+                        if !captures.insert(name.clone()) {
+                            out.push((
+                                pattern.span,
+                                format!("regex pattern binds capture `{name}` more than once"),
+                            ));
+                        }
+                    }
+                }
+                Err(error) => out.push((pattern.span, format!("invalid regex pattern: {error}"))),
+            }
+        }
+        PatternKind::Tuple(patterns) => {
+            let members = match ty {
+                Base::TupleOf(members) if members.len() == patterns.len() => members.clone(),
+                Base::TupleOf(members) => {
+                    out.push((
+                        pattern.span,
+                        format!(
+                            "tuple pattern expects {} values, got {}",
+                            patterns.len(),
+                            members.len()
+                        ),
+                    ));
+                    return;
+                }
+                Base::ListOf(item) => vec![(**item).clone(); patterns.len()],
+                Base::Any | Base::Tuple | Base::List | Base::Union(_) => {
+                    vec![Base::Any; patterns.len()]
+                }
+                other => {
+                    out.push((
+                        pattern.span,
+                        format!("tuple pattern cannot match `{}`", show(other)),
+                    ));
+                    return;
+                }
+            };
+            for (pattern, member) in patterns.iter().zip(&members) {
+                validate_pattern(pattern, member, reg, out);
+            }
+        }
+        PatternKind::Ctor { path, args, fields } => {
+            let members = match constructor_members(ty, path, reg) {
+                Ok(Some((structure, members))) => {
+                    if structure && !args.is_empty() {
+                        out.push((
+                            pattern.span,
+                            "struct patterns require named fields; positional fields are not allowed".into(),
+                        ));
+                    }
+                    members
+                }
+                Ok(None) => return,
+                Err(error) => {
+                    out.push((pattern.span, error));
+                    return;
+                }
+            };
+            if args.len() > members.len() {
+                out.push((
+                    pattern.span,
+                    format!(
+                        "constructor pattern has {} positional fields, but only {} exist",
+                        args.len(),
+                        members.len()
+                    ),
+                ));
+            }
+            for (argument, (_, member)) in args.iter().zip(&members) {
+                validate_pattern(argument, member, reg, out);
+            }
+            let mut claimed = members
+                .iter()
+                .take(args.len())
+                .map(|(name, _)| name.clone())
+                .collect::<BTreeSet<_>>();
+            for (name, field) in fields {
+                let Some((_, member)) = members.iter().find(|(member, _)| member == name) else {
+                    out.push((
+                        field.span,
+                        format!("constructor pattern has no field `{name}`"),
+                    ));
+                    continue;
+                };
+                if !claimed.insert(name.clone()) {
+                    out.push((
+                        field.span,
+                        format!("constructor pattern binds field `{name}` more than once"),
+                    ));
+                    continue;
+                }
+                validate_pattern(field, member, reg, out);
+            }
+        }
+        PatternKind::Or(patterns) => {
+            let mut expected = None;
+            for alternative in patterns {
+                validate_pattern(alternative, ty, reg, out);
+                let mut bindings = TypeEnv::default();
+                bind_pattern(alternative, ty.clone(), reg, &mut bindings);
+                if expected
+                    .as_ref()
+                    .is_some_and(|expected| expected != &bindings.locals)
+                {
+                    out.push((
+                        alternative.span,
+                        "or-pattern alternatives must bind the same names at the same types".into(),
+                    ));
+                } else if expected.is_none() {
+                    expected = Some(bindings.locals);
+                }
+            }
+        }
+    }
+}
+
+fn pattern_is_irrefutable(pattern: &Pattern, ty: &Base, reg: &Registry) -> bool {
+    match &pattern.kind {
+        PatternKind::Wildcard | PatternKind::Bind(_) => true,
+        PatternKind::Tuple(patterns) => match ty {
+            Base::TupleOf(members) if patterns.len() == members.len() => patterns
+                .iter()
+                .zip(members)
+                .all(|(pattern, member)| pattern_is_irrefutable(pattern, member, reg)),
+            _ => false,
+        },
+        PatternKind::Ctor { path, args, fields } if args.is_empty() => {
+            let Ok(Some((true, members))) = constructor_members(ty, path, reg) else {
+                return false;
+            };
+            let mut seen = BTreeSet::new();
+            fields.iter().all(|(name, pattern)| {
+                seen.insert(name)
+                    && members
+                        .iter()
+                        .find(|(member, _)| member == name)
+                        .is_some_and(|(_, member)| pattern_is_irrefutable(pattern, member, reg))
+            })
+        }
+        PatternKind::Literal(_)
+        | PatternKind::Regex(_)
+        | PatternKind::Ctor { .. }
+        | PatternKind::Or(_) => false,
     }
 }
 
@@ -1408,6 +1647,13 @@ fn check_match_exhaustiveness(
     for arm in arms.iter().filter(|arm| arm.guard.is_none()) {
         record_pattern_coverage(&arm.pattern, &mut covered, &mut catch_all);
     }
+    if arms
+        .iter()
+        .filter(|arm| arm.guard.is_none())
+        .any(|arm| pattern_is_irrefutable(&arm.pattern, scrutinee, reg))
+    {
+        return;
+    }
     if catch_all {
         return;
     }
@@ -1423,6 +1669,13 @@ fn check_match_exhaustiveness(
             Some(variants) => variants.clone(),
             None => return,
         },
+        Base::Str => {
+            out.push((
+                span,
+                "non-exhaustive match for `str`; add an unguarded wildcard or binding case".into(),
+            ));
+            return;
+        }
         _ => return,
     };
     let missing = expected.difference(&covered).cloned().collect::<Vec<_>>();
@@ -2799,13 +3052,10 @@ fn check_expr(expression: &Expr, reg: &Registry, env: &TypeEnv, out: &mut Vec<Fi
             ..
         } => {
             check_expr(iter, reg, env, out);
+            let item_type = iterable_item(infer_expr(iter, reg, env));
+            validate_pattern(pattern, &item_type, reg, out);
             let mut child = env.clone();
-            bind_pattern(
-                pattern,
-                iterable_item(infer_expr(iter, reg, env)),
-                reg,
-                &mut child,
-            );
+            bind_pattern(pattern, item_type, reg, &mut child);
             check_expr(key, reg, &child, out);
             if let Some(value) = value {
                 check_expr(value, reg, &child, out);
@@ -3688,7 +3938,7 @@ fn stmt_binds_name(stmt: &Stmt, name: &str) -> bool {
     match &stmt.kind {
         StmtKind::Assign { target, .. } => match target {
             AssignTarget::Name(target) => target == name,
-            AssignTarget::Tuple(patterns) => patterns.iter().any(|p| pattern_binds_name(p, name)),
+            AssignTarget::Pattern(pattern) => pattern_binds_name(pattern, name),
             AssignTarget::Expr(_) => false,
         },
         StmtKind::If { arms, else_ } => {

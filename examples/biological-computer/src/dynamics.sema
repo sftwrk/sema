@@ -1,0 +1,374 @@
+"""Sema-owned multiscale dynamics, model admission, control, and solver evidence."""
+
+from std.adaptive_dynamics import ActivationDecision, ModelDescriptor, ModelLifecycle, SelectionPolicy, activate_validated, validate_candidate
+from std.epistemic import Assumption, Evidence, ValidityRegion
+
+assure silver
+
+
+struct ControlIntent:
+    id: str
+    natural_language: str
+    target_tissue_response: f64
+    maximum_cellular_gain: f64
+    effort_penalty: f64
+    horizon_s: f64
+    evidence_ids: list[str]
+    invariant len(id) > 0
+    invariant len(natural_language) > 0
+    invariant target_tissue_response >= 0.0 and target_tissue_response <= 1.0
+    invariant maximum_cellular_gain > 0.0 and maximum_cellular_gain <= 1.0
+    invariant effort_penalty > 0.0
+    invariant horizon_s > 0.0 and horizon_s <= 1000.0
+    invariant len(evidence_ids) > 0 and len(evidence_ids) <= 128
+
+
+struct AdaptationSummary:
+    active_model_id: str
+    candidate_model_id: str
+    selected_model_id: str
+    activated: bool
+    reason: str
+    evidence_ids: list[str]
+    invariant len(active_model_id) > 0
+    invariant len(candidate_model_id) > 0
+    invariant len(selected_model_id) > 0
+    invariant len(reason) > 0
+    invariant len(evidence_ids) > 0 and len(evidence_ids) <= 128
+
+
+struct DynamicsResult:
+    schema: str
+    contract_id: str
+    semantics: str
+    formal_equations: list[str]
+    state_names: list[str]
+    state_units: list[str]
+    final_state: list[f64]
+    cellular_gain: f64
+    target_tissue_response: f64
+    tissue_target_error: f64
+    initial_molecular_mass_micromolar: f64
+    final_molecular_mass_micromolar: f64
+    molecular_mass_relative_residual: f64
+    integration_error_bound: f64
+    integration_steps_accepted: int
+    integration_steps_rejected: int
+    integration_method: str
+    optimizer_status: str
+    optimizer_scope: str
+    optimizer_objective: f64
+    optimizer_iterations: int
+    adaptation: AdaptationSummary
+    evidence_ids: list[str]
+    technical_pass: bool
+    scientific_validated: bool
+    invariant schema == "sema.multiscale-dynamics-result/v1"
+    invariant len(contract_id) > 0
+    invariant len(semantics) > 0
+    invariant len(formal_equations) == 4
+    invariant len(state_names) == 4 and len(state_units) == 4 and len(final_state) == 4
+    invariant cellular_gain >= 0.0 and cellular_gain <= 1.0
+    invariant tissue_target_error >= 0.0
+    invariant initial_molecular_mass_micromolar > 0.0
+    invariant final_molecular_mass_micromolar > 0.0
+    invariant molecular_mass_relative_residual >= 0.0
+    invariant integration_error_bound >= 0.0
+    invariant integration_steps_accepted > 0 and integration_steps_rejected >= 0
+    invariant len(integration_method) > 0
+    invariant len(optimizer_status) > 0 and len(optimizer_scope) > 0
+    invariant optimizer_iterations >= 0
+    invariant len(evidence_ids) > 0 and len(evidence_ids) <= 128
+    invariant scientific_validated == false
+
+
+struct PopulationState:
+    schema: str
+    total_cells: int
+    viable_cells: int
+    dead_cells: int
+    mutated_cells: int
+    adapted_cells: int
+    injected_micromolar: f64
+    applied_force_pn: f64
+    stress_fraction: f64
+    injected_molecule: str
+    mutation_label: str
+    last_intervention: str
+    affected_index: int
+    affected_kind: str
+    event_count: int
+    scientific_validated: bool
+    invariant schema == "sema.biological-population-state/v2"
+    invariant total_cells > 0 and viable_cells >= 0 and viable_cells + dead_cells == total_cells
+    invariant mutated_cells >= 0 and mutated_cells <= viable_cells
+    invariant adapted_cells >= 0 and adapted_cells <= viable_cells
+    invariant injected_micromolar >= 0.0 and injected_micromolar <= 1000.0
+    invariant abs(applied_force_pn) <= 80.0
+    invariant stress_fraction >= 0.0 and stress_fraction <= 1.0
+    invariant len(injected_molecule) > 0 and len(mutation_label) > 0 and len(last_intervention) > 0
+    invariant affected_index >= -1 and affected_index < 16384
+    invariant affected_kind == "none" or affected_kind == "population" or affected_kind == "tissue-cell" or affected_kind == "vessel" or affected_kind == "granule" or affected_kind == "mitochondrion" or affected_kind == "receptor" or affected_kind == "protein" or affected_kind == "protein-atom" or affected_kind == "source-atom" or affected_kind == "membrane" or affected_kind == "nucleus" or affected_kind == "cytoskeleton" or affected_kind == "endoplasmic-reticulum" or affected_kind == "lipid-droplet" or affected_kind == "vessel-wall" or affected_kind == "vessel-lumen" or affected_kind == "erythrocyte"
+    invariant event_count >= 0
+    invariant scientific_validated == false
+
+
+struct DynamicsStep:
+    schema: str
+    sequence: int
+    state_version: int
+    equation_id: str
+    equation_version: int
+    model_id: str
+    semantics: str
+    state: list[f64]
+    target_tissue_response: f64
+    cellular_gain: f64
+    molecular_integrity: f64
+    dt_s: f64
+    molecular_mass_relative_residual: f64
+    integration_error_bound: f64
+    integration_steps_accepted: int
+    integration_steps_rejected: int
+    optimizer_status: str
+    optimizer_scope: str
+    evidence_ids: list[str]
+    physiology: dict[str, any]
+    population: PopulationState
+    technical_pass: bool
+    scientific_validated: bool
+    invariant schema == "sema.multiscale-dynamics-step/v1"
+    invariant sequence >= 0 and state_version >= 1
+    invariant equation_id == "insulin-association-cell-tissue-control"
+    invariant equation_version == 1
+    invariant len(model_id) > 0 and len(semantics) > 0
+    invariant len(state) == 4
+    invariant target_tissue_response >= 0.0 and target_tissue_response <= 1.0
+    invariant cellular_gain >= 0.0 and cellular_gain <= 1.0
+    invariant molecular_integrity >= 0.0 and molecular_integrity <= 1.0
+    invariant dt_s >= 0.01 and dt_s <= 0.25
+    invariant molecular_mass_relative_residual >= 0.0
+    invariant integration_error_bound >= 0.0
+    invariant integration_steps_accepted > 0 and integration_steps_rejected >= 0
+    invariant optimizer_status == "Optimal" and optimizer_scope == "global-convex"
+    invariant len(evidence_ids) > 0 and len(evidence_ids) <= 128
+    invariant physiology["schema"] == "sema.metabolic-immune-observation/v1" and physiology["technical_pass"]
+    invariant scientific_validated == false
+
+
+def initial_population_state(total_cells: int) -> PopulationState !{}:
+    require total_cells > 0 and total_cells <= 16384
+    return PopulationState(schema="sema.biological-population-state/v2", total_cells=total_cells, viable_cells=total_cells, dead_cells=0, mutated_cells=0, adapted_cells=0, injected_micromolar=0.0, applied_force_pn=0.0, stress_fraction=0.0, injected_molecule="none", mutation_label="none", last_intervention="baseline", affected_index=-1, affected_kind="none", event_count=0, scientific_validated=false)
+
+
+def apply_biological_intervention(state: PopulationState, kind: str, target_index: int, target_kind: str, magnitude: f64, amount: f64, molecule: str, mutation: str, seed_cells: int) -> PopulationState !{}:
+    sem "Apply a bounded force, molecule injection, mutation seed, or ablation to Sema-owned population state"
+    require kind == "force" or kind == "inject" or kind == "mutate" or kind == "ablate"
+    require target_index >= -1 and target_index < 16384
+    require target_kind == "population" or target_kind == "tissue-cell" or target_kind == "vessel" or target_kind == "granule" or target_kind == "mitochondrion" or target_kind == "receptor" or target_kind == "protein" or target_kind == "protein-atom" or target_kind == "source-atom" or target_kind == "membrane" or target_kind == "nucleus" or target_kind == "cytoskeleton" or target_kind == "endoplasmic-reticulum" or target_kind == "lipid-droplet" or target_kind == "vessel-wall" or target_kind == "vessel-lumen" or target_kind == "erythrocyte"
+    require magnitude >= -80.0 and magnitude <= 80.0
+    require amount >= 0.0 and amount <= 100.0
+    require seed_cells >= 0 and seed_cells <= 32
+    viable = state.viable_cells
+    dead = state.dead_cells
+    mutated = state.mutated_cells
+    adapted = state.adapted_cells
+    injected = state.injected_micromolar
+    force = state.applied_force_pn
+    stress = state.stress_fraction
+    injected_molecule = state.injected_molecule
+    mutation_label = state.mutation_label
+    if kind == "force":
+        ensure target_index >= 0 and abs(magnitude) > 0.0
+        ensure target_kind != "population"
+        force = magnitude
+        stress = min(1.0, stress + abs(magnitude) / 800.0)
+        if abs(magnitude) >= 20.0:
+            adapted = min(viable, adapted + 1)
+    elif kind == "inject":
+        ensure molecule == "insulin" or molecule == "glucose" or molecule == "cytokine" or molecule == "oxygen"
+        ensure amount > 0.0
+        injected = min(1000.0, injected + amount)
+        injected_molecule = molecule
+        if molecule == "cytokine":
+            stress = min(1.0, stress + amount / 200.0)
+        elif molecule == "oxygen":
+            stress = max(0.0, stress - amount / 300.0)
+    elif kind == "mutate":
+        ensure len(mutation) > 0 and seed_cells > 0
+        ensure target_kind == "population" or target_kind == "tissue-cell"
+        mutated = min(viable, mutated + seed_cells)
+        mutation_label = mutation
+        stress = min(1.0, stress + f64(seed_cells) / f64(state.total_cells))
+    else:
+        ensure target_index >= 0 and viable > 0
+        ensure target_kind == "tissue-cell"
+        dead = min(state.total_cells, dead + 1)
+        viable = state.total_cells - dead
+        mutated = min(mutated, viable)
+        adapted = min(adapted, viable)
+        stress = min(1.0, stress + 0.04)
+    return PopulationState(schema=state.schema, total_cells=state.total_cells, viable_cells=viable, dead_cells=dead, mutated_cells=mutated, adapted_cells=adapted, injected_micromolar=injected, applied_force_pn=force, stress_fraction=stress, injected_molecule=injected_molecule, mutation_label=mutation_label, last_intervention=kind, affected_index=target_index, affected_kind=target_kind, event_count=state.event_count + 1, scientific_validated=false)
+
+
+def advance_population_dynamics(state: PopulationState, dt_s: f64, cellular_signal: f64, tissue_response: f64, beta_function_fraction: f64, immune_effector_fraction: f64) -> PopulationState !{}:
+    sem "Advance bounded mutation propagation, stress, adaptation, molecule clearance, and physiology-coupled cell viability"
+    require dt_s >= 0.01 and dt_s <= 0.25
+    require cellular_signal >= 0.0 and cellular_signal <= 1.0 and tissue_response >= 0.0 and tissue_response <= 1.0
+    require beta_function_fraction >= 0.0 and beta_function_fraction <= 1.5
+    require immune_effector_fraction >= 0.0 and immune_effector_fraction <= 1.0
+    events = state.event_count + 1
+    immune_stress = immune_effector_fraction * 0.35
+    stress = max(0.0, min(1.0, state.stress_fraction + dt_s * immune_stress - dt_s * (0.01 + tissue_response * 0.02)))
+    injected = max(0.0, state.injected_micromolar * (1.0 - dt_s * 0.025))
+    force = state.applied_force_pn
+    if force > 0.0:
+        force = max(0.0, force - dt_s * 2.0)
+    elif force < 0.0:
+        force = min(0.0, force + dt_s * 2.0)
+    viable = state.viable_cells
+    dead = state.dead_cells
+    mutated = state.mutated_cells
+    adapted = state.adapted_cells
+    if mutated > 0 and mutated < viable and stress > 0.03 and events % 20 == 0:
+        mutated = mutated + 1
+    if stress > 0.05 and adapted < viable and events % 25 == 0:
+        adapted = adapted + 1
+    target_beta_deaths = int(f64(state.total_cells) * 0.24 * (1.0 - min(1.0, beta_function_fraction)))
+    if (dead < target_beta_deaths or immune_effector_fraction > 0.6) and viable > 0 and events % 10 == 0:
+        dead = dead + 1
+        viable = state.total_cells - dead
+        mutated = min(mutated, viable)
+        adapted = min(adapted, viable)
+    return PopulationState(schema=state.schema, total_cells=state.total_cells, viable_cells=viable, dead_cells=dead, mutated_cells=mutated, adapted_cells=adapted, injected_micromolar=injected, applied_force_pn=force, stress_fraction=stress, injected_molecule=state.injected_molecule, mutation_label=state.mutation_label, last_intervention="advance", affected_index=state.affected_index, affected_kind=state.affected_kind, event_count=events, scientific_validated=false)
+
+
+def dynamics_equations() -> list[str] !{}:
+    return ["d[M]/dt = -2 k_on [M]^2 + 2 k_off [D]", "d[D]/dt = k_on [M]^2 - k_off [D]", "d[C]/dt = u I [D]/([M]+2[D]) - k_C C", "d[T]/dt = g_T C - k_T T"]
+
+
+equation insulin_signal_rhs(t, state, association_rate, dissociation_rate, cellular_gain, molecular_integrity, cellular_decay, tissue_gain, tissue_decay) -> any:
+    association_flux := association_rate * state[0]^2
+    dissociation_flux := dissociation_rate * state[1]
+    molecular_mass := state[0] + 2.0 * state[1]
+    dimer_fraction := state[1] / molecular_mass
+    return [
+        0.0 - 2.0 * association_flux + 2.0 * dissociation_flux,
+        association_flux - dissociation_flux,
+        cellular_gain * molecular_integrity * dimer_fraction - cellular_decay * state[2],
+        tissue_gain * state[2] - tissue_decay * state[3],
+    ]
+
+
+equation optimize_cellular_gain(dimer_fraction, target, maximum_gain, effort_penalty, cellular_decay, tissue_gain, tissue_decay) -> any:
+    response_gain := tissue_gain * dimer_fraction / (cellular_decay * tissue_decay)
+    quadratic := 2.0 * (response_gain^2 + effort_penalty)
+    linear := 0.0 - 2.0 * response_gain * target
+    return quadratic_program([[quadratic]], [linear], [[1.0], [-1.0]], [maximum_gain, 0.0])
+
+
+equation integrate_insulin_signal(monomer, dimer, horizon, association_rate, dissociation_rate, cellular_gain, cellular_decay, tissue_gain, tissue_decay) -> any:
+    return ode(insulin_signal_rhs, 0.0, [monomer, dimer, 0.0, 0.0], horizon, 0.000000001, 0.000000000001, 100000, [association_rate, dissociation_rate, cellular_gain, 1.0, cellular_decay, tissue_gain, tissue_decay], "rk45")
+
+
+equation integrate_insulin_live_state(state, horizon, association_rate, dissociation_rate, cellular_gain, molecular_integrity, cellular_decay, tissue_gain, tissue_decay) -> any:
+    return ode(insulin_signal_rhs, 0.0, state, horizon, 0.000000001, 0.000000000001, 10000, [association_rate, dissociation_rate, cellular_gain, molecular_integrity, cellular_decay, tissue_gain, tissue_decay], "rk45")
+
+
+def admit_association_model(profile_id: str, association_rate: f64, dissociation_rate: f64, reference_error: f64, candidate_error: f64, evidence_id: str, observed_at: f64) -> AdaptationSummary !{}:
+    sem "Activate a reaction model only after held-out evidence clears error, dwell-time, and hysteresis gates"
+    require len(profile_id) > 0 and association_rate > 0.0 and dissociation_rate > 0.0
+    require reference_error > 0.0 and candidate_error >= 0.0 and observed_at >= 1.0
+    require len(evidence_id) == 64
+    validity = ValidityRegion(label=profile_id, in_scope=true, distance_to_boundary=0.0, checked_at=observed_at)
+    assumption = Assumption(id="well-mixed-insulin-association", statement="The qualified mesoscopic profile defines a bounded well-mixed association model", active=true, checked_at=observed_at, evidence_ids=[evidence_id])
+    active = ModelDescriptor(id="preregistered-insulin-association-v0", family="mass-action-association", version=1, lifecycle=ModelLifecycle.active, parameter_names=["association_rate", "dissociation_rate"], parameters=[association_rate, dissociation_rate], structure_signature="M + M <-> D", assumptions=[assumption], validity=validity, fit_error=reference_error, validation_error=reference_error, created_at=0.0, activated_step=0)
+    candidate = ModelDescriptor(id=profile_id, family="mass-action-association", version=2, lifecycle=ModelLifecycle.proposed, parameter_names=["association_rate", "dissociation_rate"], parameters=[association_rate, dissociation_rate], structure_signature="M + M <-> D", assumptions=[assumption], validity=validity, fit_error=candidate_error, validation_error=candidate_error, created_at=observed_at, activated_step=0)
+    evidence = Evidence(id=evidence_id, source=profile_id, observed_at=observed_at, reliability=1.0, summary="Direct parity, mass conservation, and interchange validation", provenance=[evidence_id])
+    policy = SelectionPolicy(min_validation_improvement=0.1, max_validation_error=0.000001, max_invariant_violations=0, min_dwell_steps=1, hysteresis_margin=0.000001, required_horizon_steps=1)
+    validation = validate_candidate(active, candidate, candidate_error, candidate_error, 0, [evidence], observed_at, policy)
+    decision = activate_validated(active, validation.model, 1, 1, [evidence], policy)
+    match decision:
+        case ActivationDecision.activated(previous, current, transition):
+            return AdaptationSummary(active_model_id=previous.id, candidate_model_id=candidate.id, selected_model_id=current.id, activated=true, reason=transition.reason, evidence_ids=[evidence_id])
+        case ActivationDecision.blocked(reason, transition):
+            return AdaptationSummary(active_model_id=active.id, candidate_model_id=candidate.id, selected_model_id=active.id, activated=false, reason=reason, evidence_ids=[evidence_id])
+
+
+def run_multiscale_dynamics(profile_id: str, monomer_micromolar: f64, dimer_micromolar: f64, association_rate: f64, dissociation_rate: f64, intent: ControlIntent, adaptation: AdaptationSummary) -> DynamicsResult !{}:
+    sem "Compile a typed natural-language control intent into a globally solved gain, then integrate the admitted cross-scale equations"
+    require len(profile_id) > 0 and monomer_micromolar > 0.0 and dimer_micromolar > 0.0
+    require association_rate > 0.0 and dissociation_rate > 0.0
+    require adaptation.activated and adaptation.selected_model_id == profile_id
+    initial_mass = monomer_micromolar + 2.0 * dimer_micromolar
+    dimer_fraction = dimer_micromolar / initial_mass
+    cellular_decay = 1.0
+    tissue_gain = 0.2
+    tissue_decay = 0.5
+    optimized = optimize_cellular_gain(dimer_fraction, intent.target_tissue_response, intent.maximum_cellular_gain, intent.effort_penalty, cellular_decay, tissue_gain, tissue_decay)
+    ensure optimized.status == "Optimal" and optimized.scope == "global-convex"
+    cellular_gain = optimized.solution[0]
+    solved = integrate_insulin_signal(monomer_micromolar, dimer_micromolar, intent.horizon_s, association_rate, dissociation_rate, cellular_gain, cellular_decay, tissue_gain, tissue_decay)
+    approximation = solved[0]
+    final_state = [approximation.value[0], approximation.value[1], approximation.value[2], approximation.value[3]]
+    final_mass = final_state[0] + 2.0 * final_state[1]
+    mass_residual = abs(final_mass - initial_mass) / initial_mass
+    target_error = abs(final_state[3] - intent.target_tissue_response)
+    technical_pass = approximation.converged and optimized.status == "Optimal" and optimized.scope == "global-convex" and mass_residual <= 0.00000001 and approximation.residual <= 1.0 and target_error <= 0.005 and final_state[0] > 0.0 and final_state[1] > 0.0 and final_state[2] >= 0.0 and final_state[2] <= 1.0 and final_state[3] >= 0.0 and final_state[3] <= 1.0
+    return DynamicsResult(schema="sema.multiscale-dynamics-result/v1", contract_id="insulin-association-cell-tissue-control-v1", semantics=intent.natural_language, formal_equations=["d[M]/dt = -2 k_on [M]^2 + 2 k_off [D]", "d[D]/dt = k_on [M]^2 - k_off [D]", "d[C]/dt = u [D]/([M]+2[D]) - k_C C", "d[T]/dt = g_T C - k_T T"], state_names=["insulin_monomer", "insulin_dimer", "cellular_signal", "tissue_response"], state_units=["micromolar", "micromolar", "fraction", "fraction"], final_state=final_state, cellular_gain=cellular_gain, target_tissue_response=intent.target_tissue_response, tissue_target_error=target_error, initial_molecular_mass_micromolar=initial_mass, final_molecular_mass_micromolar=final_mass, molecular_mass_relative_residual=mass_residual, integration_error_bound=approximation.residual, integration_steps_accepted=solved[1], integration_steps_rejected=solved[2], integration_method=approximation.method, optimizer_status=optimized.status, optimizer_scope=optimized.scope, optimizer_objective=optimized.objective, optimizer_iterations=optimized.iterations, adaptation=adaptation, evidence_ids=intent.evidence_ids, technical_pass=technical_pass, scientific_validated=false)
+
+
+def step_multiscale_dynamics(sequence: int, state_version: int, model_id: str, state: list[f64], population: PopulationState, physiology: dict[str, any], dt_s: f64, target_tissue_response: f64, maximum_cellular_gain: f64, effort_penalty: f64, molecular_integrity: f64, association_rate: f64, dissociation_rate: f64, evidence_ids: list[str]) -> DynamicsStep !{}:
+    sem "Advance one viewer frame only through admitted molecular, cellular, tissue, and physiology equations"
+    require sequence >= 0 and state_version >= 0
+    require len(model_id) > 0 and len(state) == 4
+    require state[0] > 0.0 and state[1] > 0.0 and state[2] >= 0.0 and state[2] <= 1.0 and state[3] >= 0.0 and state[3] <= 1.0
+    require physiology["schema"] == "sema.metabolic-immune-observation/v1" and physiology["technical_pass"]
+    require dt_s >= 0.01 and dt_s <= 0.25
+    require target_tissue_response >= 0.0 and target_tissue_response <= 1.0
+    require maximum_cellular_gain > 0.0 and maximum_cellular_gain <= 1.0 and effort_penalty > 0.0
+    require molecular_integrity >= 0.0 and molecular_integrity <= 1.0
+    require association_rate > 0.0 and dissociation_rate > 0.0
+    require len(evidence_ids) > 0 and len(evidence_ids) <= 128
+    population_next = advance_population_dynamics(population, dt_s, state[2], state[3], physiology["beta_function_fraction"], physiology["immune_effector_fraction"])
+    effective_integrity = max(0.0, molecular_integrity - population_next.stress_fraction * 0.08)
+    effective_target = target_tissue_response
+    initial_mass = state[0] + 2.0 * state[1]
+    dimer_fraction = state[1] / initial_mass
+    cellular_decay = 1.0
+    tissue_gain = 0.2
+    tissue_decay = 0.5
+    optimized = optimize_cellular_gain(dimer_fraction * effective_integrity, effective_target, maximum_cellular_gain, effort_penalty, cellular_decay, tissue_gain, tissue_decay)
+    ensure optimized.status == "Optimal" and optimized.scope == "global-convex"
+    cellular_gain = optimized.solution[0]
+    solved = integrate_insulin_live_state(state, dt_s, association_rate, dissociation_rate, cellular_gain, effective_integrity, cellular_decay, tissue_gain, tissue_decay)
+    approximation = solved[0]
+    next_state = [approximation.value[0], approximation.value[1], approximation.value[2], approximation.value[3]]
+    final_mass = next_state[0] + 2.0 * next_state[1]
+    mass_residual = abs(final_mass - initial_mass) / initial_mass
+    technical_pass = approximation.converged and mass_residual <= 0.00000001 and approximation.residual <= 1.0 and next_state[0] > 0.0 and next_state[1] > 0.0 and next_state[2] >= 0.0 and next_state[2] <= 1.0 and next_state[3] >= 0.0 and next_state[3] <= 1.0
+    return DynamicsStep(
+        schema="sema.multiscale-dynamics-step/v1",
+        sequence=sequence,
+        state_version=state_version + 1,
+        equation_id="insulin-association-cell-tissue-control",
+        equation_version=1,
+        model_id=model_id,
+        semantics="Sema RK45 molecular signaling coupled to glucose-insulin-beta and immune-graft physiology",
+        state=next_state,
+        target_tissue_response=effective_target,
+        cellular_gain=cellular_gain,
+        molecular_integrity=effective_integrity,
+        dt_s=dt_s,
+        molecular_mass_relative_residual=mass_residual,
+        integration_error_bound=max(approximation.residual, physiology["integration_error_bound"]),
+        integration_steps_accepted=solved[1] + physiology["integration_steps_accepted"],
+        integration_steps_rejected=solved[2] + physiology["integration_steps_rejected"],
+        optimizer_status=optimized.status,
+        optimizer_scope=optimized.scope,
+        evidence_ids=evidence_ids,
+        physiology=physiology,
+        population=population_next,
+        technical_pass=technical_pass,
+        scientific_validated=false,
+    )

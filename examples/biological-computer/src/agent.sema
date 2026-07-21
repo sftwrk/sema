@@ -1,0 +1,98 @@
+"""Proposal-only agent contract for bounded biological programming."""
+
+from std.crypto import sha256_json
+from biological_computer.programming import compile_biological_command
+
+assure silver
+
+
+pub def propose_agent_program(payload: dict[str, any]) -> dict[str, any] !{}:
+    required = ["agent_id", "request_id", "objective", "commands", "max_compute_units", "evidence_ids"]
+    if not all(payload.has(field) for field in required):
+        return {"ok": false, "error": "AgentProposalInvalid", "detail": "agent proposal is missing a required field"}
+    if len(payload["agent_id"]) == 0 or len(payload["agent_id"]) > 128:
+        return {"ok": false, "error": "AgentProposalInvalid", "detail": "agent_id must contain 1..128 characters"}
+    if len(payload["request_id"]) == 0 or len(payload["request_id"]) > 128:
+        return {"ok": false, "error": "AgentProposalInvalid", "detail": "request_id must contain 1..128 characters"}
+    if len(payload["objective"]) == 0 or len(payload["objective"]) > 512:
+        return {"ok": false, "error": "AgentProposalInvalid", "detail": "objective must contain 1..512 characters"}
+    commands = payload["commands"]
+    if len(commands) == 0 or len(commands) > 4:
+        return {"ok": false, "error": "AgentProposalInvalid", "detail": "commands must contain 1..4 bounded programs"}
+    if payload["max_compute_units"] <= 0 or payload["max_compute_units"] > 32:
+        return {"ok": false, "error": "AgentProposalInvalid", "detail": "max_compute_units must be within 1..32"}
+    if len(payload["evidence_ids"]) == 0 or len(payload["evidence_ids"]) > 16:
+        return {"ok": false, "error": "AgentProposalInvalid", "detail": "evidence_ids must contain 1..16 digests"}
+    if not all(len(evidence_id) == 64 for evidence_id in payload["evidence_ids"]):
+        return {"ok": false, "error": "AgentProposalInvalid", "detail": "every evidence id must be a 64-character digest"}
+    mut operations: list[dict[str, any]] = []
+    for command in commands:
+        compiled = compile_biological_command(command)
+        if not compiled["ok"]:
+            return {"ok": false, "error": compiled["error"], "detail": compiled["detail"]}
+        for operation in compiled["operations"]:
+            operations.append(operation)
+    if len(operations) == 0 or len(operations) > 8 or len(operations) > payload["max_compute_units"]:
+        return {"ok": false, "error": "AgentProposalInvalid", "detail": "compiled operations exceed the declared compute or instruction bound"}
+    if len(operations) > 1 and any(operation["kind"] == "reset_program" for operation in operations):
+        return {"ok": false, "error": "AgentProposalInvalid", "detail": "reset_program must be proposed alone"}
+    proposal = {
+        "agent_id": payload["agent_id"],
+        "request_id": payload["request_id"],
+        "objective": payload["objective"],
+        "commands": commands,
+        "operations": operations,
+        "evidence_ids": payload["evidence_ids"],
+    }
+    return {
+        "ok": true,
+        "schema": "sema.biological-agent-proposal/v1",
+        "backend": "Sema",
+        "proposal_id": sha256_json(proposal),
+        "status": "proposed",
+        "operations": operations,
+        "compute_units": len(operations),
+        "evidence_ids": payload["evidence_ids"],
+        "requires_explicit_commit": true,
+        "safety_class": "simulation_only",
+        "scientific_validated": false,
+    }
+
+
+pub def agent_capabilities() -> dict[str, any] !{}:
+    return {
+        "schema": "sema.biological-agent-capabilities/v1",
+        "mode": "proposal_only",
+        "max_commands": 4,
+        "max_operations": 8,
+        "max_compute_units": 32,
+        "commit_endpoint": "/api/sema/program",
+        "proposal_endpoint": "/api/sema/agent/propose",
+        "training_contract": "versioned_state_and_evidence_bound",
+    }
+
+
+test "agent proposals are bounded evidence-bound and never self-commit":
+    evidence_id = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    proposal = propose_agent_program({
+        "agent_id": "training-agent-01",
+        "request_id": "episode-0001",
+        "objective": "Adjust bounded simulator signals",
+        "commands": ["set glucose to 8", "inhibit cytokine release"],
+        "max_compute_units": 4,
+        "evidence_ids": [evidence_id],
+    })
+    ensure proposal["ok"]
+    ensure proposal["compute_units"] == 2
+    ensure proposal["requires_explicit_commit"]
+    ensure proposal["scientific_validated"] == false
+    rejected = propose_agent_program({
+        "agent_id": "training-agent-01",
+        "request_id": "episode-0002",
+        "objective": "Attempt an invalid mixed reset",
+        "commands": ["reset", "stiffen bonds"],
+        "max_compute_units": 4,
+        "evidence_ids": [evidence_id],
+    })
+    ensure not rejected["ok"]
+    ensure rejected["error"] == "AgentProposalInvalid"

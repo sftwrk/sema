@@ -1,0 +1,13 @@
+"""Bounded native SHA-256 helpers."""
+
+pub def sha256_text(text: str) -> str !{}:
+    return sha256_value(text)
+
+pub def sha256_bytes(data: list[int]) -> str !{}:
+    return sha256_value(data)
+
+pub def sha256_json(value: Any) -> str !{}:
+    return sha256_json_value(value)
+
+pub def file_sha256(pathname: str) -> str !{fs.read}:
+    return sha256_file(pathname)

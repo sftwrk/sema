@@ -1,0 +1,78 @@
+"""Fixed-partition electrostatic-embedding QM/MM technical evidence."""
+
+assure silver
+
+
+struct QmmmResult:
+    schema: str
+    profile_id: str
+    config_sha256: str
+    backend: str
+    backend_version: str
+    method: str
+    basis: str
+    embedding: str
+    qm_atoms: int
+    mm_point_charges: int
+    charge_e: int
+    spin_2s: int
+    link_atoms: int
+    boundary_treatment: str
+    reaction_coordinate: str
+    coordinate_angstrom: list[f64]
+    energies_hartree: list[f64]
+    forces_hartree_per_bohr: list[f64]
+    reaction_span_kj_mol: f64
+    energy_symmetry_residual_hartree: f64
+    force_antisymmetry_residual_hartree_per_bohr: f64
+    center_force_hartree_per_bohr: f64
+    gradient_residual_hartree_per_bohr: f64
+    symmetry_pass: bool
+    gradient_pass: bool
+    technical_pass: bool
+    evidence_class: str
+    adaptive_partition: bool
+    multicode_validated: bool
+    result_sha256: str
+    direct_oracle_result_sha256: str
+    direct_oracle_path: str
+    direct_energy_residual_hartree: f64
+    direct_force_residual_hartree_per_bohr: f64
+    direct_gradient_residual_hartree_per_bohr: f64
+    direct_parity_pass: bool
+    result_path: str
+    invariant schema == "sema.qmmm-result/v1"
+    invariant len(profile_id) > 0
+    invariant len(config_sha256) == 64
+    invariant len(backend) > 0 and len(backend_version) > 0
+    invariant len(method) > 0 and len(basis) > 0
+    invariant len(embedding) > 0
+    invariant qm_atoms > 0
+    invariant mm_point_charges > 0
+    invariant spin_2s >= 0
+    invariant link_atoms >= 0
+    invariant len(boundary_treatment) > 0
+    invariant len(reaction_coordinate) > 0
+    invariant len(coordinate_angstrom) > 2
+    invariant len(coordinate_angstrom) == len(energies_hartree)
+    invariant len(coordinate_angstrom) == len(forces_hartree_per_bohr)
+    invariant reaction_span_kj_mol >= 0.0
+    invariant energy_symmetry_residual_hartree >= 0.0
+    invariant force_antisymmetry_residual_hartree_per_bohr >= 0.0
+    invariant center_force_hartree_per_bohr >= 0.0
+    invariant gradient_residual_hartree_per_bohr >= 0.0
+    invariant len(result_sha256) == 64
+    invariant len(direct_oracle_result_sha256) == 64
+    invariant len(direct_oracle_path) > 0
+    invariant direct_energy_residual_hartree >= 0.0
+    invariant direct_force_residual_hartree_per_bohr >= 0.0
+    invariant direct_gradient_residual_hartree_per_bohr >= 0.0
+    invariant len(result_path) > 0
+    invariant evidence_class == "validated_fixed_partition_technical" or evidence_class ==    "failed_fixed_partition_technical"
+
+
+bridge python.inline qmmm_backend from "foreign/python/qmmm_backend.py":
+    deps "python>=3.12,<3.13"
+    expose:
+        def run_profile(config_path: str, oracle_path: str, output_path: str) -> QmmmResult !{ffi.call}:
+            sem "Run a fixed quantum partition with electrostatic embedding and direct energy-force parity"

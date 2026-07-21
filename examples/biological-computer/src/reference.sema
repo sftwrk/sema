@@ -1,0 +1,80 @@
+"""Pinned condition-matched public molecular reference and published-timescale reproduction."""
+
+assure silver
+
+
+struct MolecularReferenceResult:
+    schema: str
+    reference_id: str
+    config_sha256: str
+    artifact_sha256: str
+    target_config_sha256: str
+    result_sha256: str
+    result_path: str
+    license: str
+    primary_reference: str
+    engine: str
+    force_field: str
+    water_model: str
+    integrator: str
+    temperature_k: f64
+    observable: str
+    replicas: int
+    samples_per_replica: int
+    clusters: int
+    primary_lag_frames: int
+    slow_timescale_ps: f64
+    fast_timescale_ps: f64
+    slow_timescale_sem_ps: f64
+    fast_timescale_sem_ps: f64
+    right_population_mean: f64
+    right_population_sem: f64
+    right_population_by_replica: list[f64]
+    ensemble_transitions: int
+    ensemble_rhat: f64
+    ensemble_converged: bool
+    effective_samples: f64
+    lag_relative_spread_max: f64
+    kmeans_iterations: int
+    kmeans_final_shift: f64
+    reproduced: bool
+    condition_matched: bool
+    evidence_class: str
+    invariant schema == "sema.molecular-reference-result/v1"
+    invariant len(reference_id) > 0
+    invariant len(config_sha256) == 64
+    invariant len(artifact_sha256) == 64
+    invariant len(target_config_sha256) == 64
+    invariant len(result_sha256) == 64
+    invariant len(result_path) > 0
+    invariant license == "CC-BY-4.0"
+    invariant engine == "ACEMD"
+    invariant force_field == "AMBER ff-99SB-ILDN"
+    invariant water_model == "TIP3P"
+    invariant integrator == "Langevin"
+    invariant temperature_k == 300.0
+    invariant replicas == 3
+    invariant samples_per_replica == 250000
+    invariant clusters == 40
+    invariant primary_lag_frames == 100
+    invariant slow_timescale_ps > 0.0
+    invariant fast_timescale_ps > 0.0
+    invariant slow_timescale_sem_ps >= 0.0
+    invariant fast_timescale_sem_ps >= 0.0
+    invariant right_population_mean >= 0.0 and right_population_mean <= 1.0
+    invariant right_population_sem >= 0.0
+    invariant len(right_population_by_replica) == replicas
+    invariant ensemble_transitions >= 0
+    invariant ensemble_rhat >= 0.0
+    invariant effective_samples >= 0.0
+    invariant lag_relative_spread_max >= 0.0
+    invariant kmeans_iterations > 0 and kmeans_iterations <= 50
+    invariant kmeans_final_shift >= 0.0
+    invariant evidence_class == "condition_matched_public_reference" or evidence_class == "published_related_reference" or evidence_class == "failed_reference_reproduction"
+
+
+bridge python.inline molecular_reference from "foreign/python/reference_backend.py":
+    deps "python>=3.12,<3.13"
+    expose:
+        def run_reference(config_path: str, output_path: str) -> MolecularReferenceResult !{ffi.call}:
+            sem "Reproduce published alanine relaxation timescales from a hash-pinned public ensemble"

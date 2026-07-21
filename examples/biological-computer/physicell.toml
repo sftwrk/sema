@@ -1,0 +1,102 @@
+schema = "sema.physicell-profile/v1"
+id = "physicell_1_14_2_arm64_phase8_field_coupling_v1"
+
+[release]
+version = "1.14.2"
+url = "https://github.com/MathCancer/PhysiCell/releases/download/1.14.2/template-macos.tar.gz"
+api_url = "https://api.github.com/repos/MathCancer/PhysiCell/releases/tags/1.14.2"
+release_id = 195728373
+release_name = "Version 1.14.2"
+published_at = "2025-01-20T22:24:51Z"
+asset_id = 233689828
+asset_name = "template-macos.tar.gz"
+asset_uploader = "drbergman"
+asset_created_at = "2025-03-01T17:02:35Z"
+bytes = 2371922
+sha256 = "8cd4248774cf3fcb92c766df730132e5066566bd63d0a858f8d1ecb7734d4e0f"
+
+[provenance]
+tag_commit = "dbd3499250141b27600e91e501c54c46f68f2763"
+source_url = "https://github.com/MathCancer/PhysiCell/tree/1.14.2"
+workflow_url = "https://raw.githubusercontent.com/MathCancer/PhysiCell/dbd3499250141b27600e91e501c54c46f68f2763/.github/workflows/build_binaries.yml"
+workflow_sha256 = "0828e1d77e6e4a756e0726364d371135860610208a284767c2b6badf83a09f10"
+license = "BSD-3-Clause"
+
+[cache]
+directory = ".physicell-cache"
+archive = "template-macos.tar.gz"
+model_directory = "template-1.14.2-macos-universal"
+manifest = "manifest.json"
+
+[fetch_manifest]
+schema = "sema.physicell-fetch/v1"
+remote_verification_required = true
+maximum_bytes = 65536
+
+[binary]
+path = "project"
+bytes = 7656072
+sha256 = "b763745d0701726bab94ff809ddc04313dc730b578c52ec325048add5a1fcd41"
+architectures = ["x86_64", "arm64"]
+host_architecture = "arm64"
+arm64_dependencies = ["/usr/lib/libSystem.B.dylib"]
+
+[source]
+phase8_path = "runs/mesoscopic/phase8-sema.json"
+phase8_artifact_sha256 = "0c48b4fc046b8efc693ba5eef4c63f143b5c6d6364e2548e590d184128db0d74"
+phase8_result_sha256 = "7e67dda1b141043d19d762f97fb0c777141651eab78db216c644f790b22ab832"
+phase8_profile_id = "insulin_dimer_reaction_diffusion_v1"
+phase8_initial_mass_micromolar = 20.0
+phase8_target_monomer_micromolar = 7.438610189122118
+phase8_target_dimer_micromolar = 6.280694905438944
+phase8_lower_dimer_micromolar = 6.11693001709487
+phase8_lower_monomer_micromolar = 7.766139965810259
+phase8_upper_dimer_micromolar = 6.459911309076062
+phase8_upper_monomer_micromolar = 7.080177381847877
+
+[simulation]
+space_units = "micron"
+time_units = "min"
+concentration_units = "micromolar"
+x_min = -40.0
+x_max = 40.0
+y_min = -40.0
+y_max = 40.0
+z_min = -10.0
+z_max = 10.0
+voxel_size_micrometers = 20.0
+max_time_min = 0.2
+dt_diffusion_min = 0.01
+dt_mechanics_min = 0.1
+dt_phenotype_min = 0.1
+save_interval_min = 0.2
+omp_threads = 2
+random_seed = 1729
+monomer_diffusion_micrometers2_per_min = 10.0
+dimer_diffusion_micrometers2_per_min = 6.0
+monomer_decay_per_min = 0.0
+dimer_decay_per_min = 0.0
+coupling_cells = 1
+monomer_uptake_per_min = 0.25
+dimer_net_export_micromolar_micrometer3_per_min = 250.0
+
+[limits]
+network_timeout_s = 60.0
+inspect_timeout_s = 5.0
+run_timeout_s = 20.0
+download_bytes = 4194304
+expanded_bytes = 16777216
+archive_entries = 32
+metadata_bytes = 262144
+workflow_bytes = 65536
+captured_output_bytes = 262144
+run_output_bytes = 8388608
+result_output_bytes = 1048576
+
+[validation]
+max_initial_concentration_residual_micromolar = 0.000000001
+max_uniform_spatial_cv = 0.000000001
+max_mass_relative_residual = 0.000000001
+minimum_coupled_spatial_cv = 0.000000001
+minimum_coupled_field_delta_micromolar = 0.000000001
+max_direct_residual = 0.000000000001

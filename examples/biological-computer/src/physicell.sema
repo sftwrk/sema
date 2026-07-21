@@ -1,0 +1,191 @@
+"""Pinned official PhysiCell 1.14.2 Apple-arm64 executable and stock XML field-coupling evidence."""
+
+assure silver
+
+
+struct PhysiCellFieldMetrics:
+    mean_micromolar: f64
+    minimum_micromolar: f64
+    maximum_micromolar: f64
+    spatial_cv: f64
+    field_mass_micromolar_micrometer3: f64
+
+
+struct PhysiCellSubstrateCellMetrics:
+    uptake_rates_per_min: list[list[f64]]
+    net_export_rates_micromolar_micrometer3_per_min: list[list[f64]]
+    internalized_total_micromolar_micrometer3: list[f64]
+
+
+struct PhysiCellSnapshot:
+    voxels: int
+    cells: int
+    total_volume_micrometer3: f64
+    substrates: list[str]
+    fields: dict[str, PhysiCellFieldMetrics]
+    cell_substrates: PhysiCellSubstrateCellMetrics
+
+
+struct PhysiCellScenario:
+    name: str
+    coupled: bool
+    configured_monomer_micromolar: f64
+    configured_dimer_micromolar: f64
+    initial: PhysiCellSnapshot
+    final: PhysiCellSnapshot
+
+
+struct PhysiCellScenarioExecution:
+    name: str
+    wall_runtime_s: f64
+    captured_output_bytes: int
+    output_files: int
+    output_bytes: int
+    initial_xml_sha256: str
+    initial_mat_sha256: str
+    initial_cell_mat_sha256: str
+    final_xml_sha256: str
+    final_mat_sha256: str
+    final_cell_mat_sha256: str
+
+
+struct PhysiCellExecution:
+    scenario_executions: list[PhysiCellScenarioExecution]
+    total_wall_runtime_s: f64
+    total_output_bytes: int
+    total_output_files: int
+
+
+struct PhysiCellResult:
+    schema: str
+    profile_id: str
+    config_sha256: str
+    config_path: str
+    phase8_result_sha256: str
+    phase8_artifact_sha256: str
+    release_version: str
+    release_asset_sha256: str
+    release_asset_bytes: int
+    release_asset_id: int
+    tag_commit: str
+    license: str
+    workflow_sha256: str
+    fetch_manifest_schema: str
+    fetch_manifest_path: str
+    fetch_manifest_sha256: str
+    fetch_evidence_sha256: str
+    fetch_remote_verified: bool
+    fetch_manifest_pass: bool
+    binary_sha256: str
+    binary_bytes: int
+    binary_architectures: list[str]
+    host_architecture: str
+    arm64_dependencies: list[str]
+    initial_concentration_residual_micromolar: f64
+    uniform_spatial_cv: f64
+    mass_relative_residual: f64
+    coupled_monomer_mean_delta_micromolar: f64
+    coupled_dimer_mean_delta_micromolar: f64
+    coupled_spatial_cv: f64
+    coupled_external_monomer_mass_delta_micromolar_micrometer3: f64
+    coupled_internalized_monomer_delta_micromolar_micrometer3: f64
+    coupled_external_dimer_mass_delta_micromolar_micrometer3: f64
+    coupled_internalized_dimer_delta_micromolar_micrometer3: f64
+    coupled_mass_transfer_relative_residual: f64
+    executable_pass: bool
+    platform_pass: bool
+    config_xml_field_coupling_pass: bool
+    field_output_pass: bool
+    concentration_transfer_pass: bool
+    spatial_transfer_pass: bool
+    mass_transfer_pass: bool
+    uncertainty_bound_transfer_pass: bool
+    cell_secretion_uptake_coupling_pass: bool
+    failure_contract_pass: bool
+    missing_failure_typed: bool
+    corrupt_failure_typed: bool
+    wrong_arch_failure_typed: bool
+    timeout_failure_typed: bool
+    oversized_output_failure_typed: bool
+    manifest_missing_failure_typed: bool
+    manifest_unverified_failure_typed: bool
+    manifest_tampered_failure_typed: bool
+    corrupt_asset_failure_typed: bool
+    corrupt_binary_failure_typed: bool
+    typed_failure_classes: list[str]
+    target_rate_evidence: bool
+    insulin_reaction_supported: bool
+    scientific_uncertainty_evidence: bool
+    scientific_validated: bool
+    technical_qualified: bool
+    evidence_class: str
+    unsupported_semantics: list[str]
+    integration_guidance: list[str]
+    scenarios: list[PhysiCellScenario]
+    execution: PhysiCellExecution
+    result_sha256: str
+    mode: str
+    direct_parity_pass: bool
+    direct_result_sha256: str
+    direct_residual: f64
+    direct_artifact_sha256: str
+    artifact_directory: str
+    result_path: str
+    invariant schema == "sema.physicell-result/v1"
+    invariant len(profile_id) > 0
+    invariant len(config_sha256) == 64
+    invariant len(phase8_result_sha256) == 64 and len(phase8_artifact_sha256) == 64
+    invariant release_version == "1.14.2"
+    invariant release_asset_bytes == 2371922 and release_asset_id == 233689828
+    invariant len(release_asset_sha256) == 64 and len(workflow_sha256) == 64
+    invariant len(tag_commit) == 40 and license == "BSD-3-Clause"
+    invariant fetch_manifest_schema == "sema.physicell-fetch/v1"
+    invariant len(fetch_manifest_path) > 0
+    invariant len(fetch_manifest_sha256) == 64 and len(fetch_evidence_sha256) == 64
+    invariant fetch_remote_verified and fetch_manifest_pass
+    invariant binary_bytes == 7656072 and len(binary_sha256) == 64
+    invariant len(binary_architectures) == 2
+    invariant host_architecture == "arm64"
+    invariant len(arm64_dependencies) == 1
+    invariant arm64_dependencies[0] == "/usr/lib/libSystem.B.dylib"
+    invariant initial_concentration_residual_micromolar >= 0.0
+    invariant uniform_spatial_cv >= 0.0 and mass_relative_residual >= 0.0
+    invariant coupled_monomer_mean_delta_micromolar < 0.0
+    invariant coupled_dimer_mean_delta_micromolar > 0.0 and coupled_spatial_cv > 0.0
+    invariant coupled_external_monomer_mass_delta_micromolar_micrometer3 < 0.0
+    invariant coupled_internalized_monomer_delta_micromolar_micrometer3 > 0.0
+    invariant coupled_external_dimer_mass_delta_micromolar_micrometer3 > 0.0
+    invariant coupled_internalized_dimer_delta_micromolar_micrometer3 < 0.0
+    invariant coupled_mass_transfer_relative_residual >= 0.0
+    invariant executable_pass and platform_pass and config_xml_field_coupling_pass
+    invariant field_output_pass and concentration_transfer_pass and spatial_transfer_pass
+    invariant mass_transfer_pass and uncertainty_bound_transfer_pass
+    invariant cell_secretion_uptake_coupling_pass and failure_contract_pass
+    invariant missing_failure_typed and corrupt_failure_typed and wrong_arch_failure_typed
+    invariant timeout_failure_typed and oversized_output_failure_typed
+    invariant manifest_missing_failure_typed and manifest_unverified_failure_typed
+    invariant manifest_tampered_failure_typed
+    invariant corrupt_asset_failure_typed and corrupt_binary_failure_typed
+    invariant len(typed_failure_classes) == 6
+    invariant not target_rate_evidence and not insulin_reaction_supported
+    invariant not scientific_uncertainty_evidence and not scientific_validated
+    invariant technical_qualified
+    invariant evidence_class == "validated_stock_prebuilt_field_coupling"
+    invariant len(unsupported_semantics) == 4
+    invariant len(integration_guidance) == 3
+    invariant len(scenarios) == 4
+    invariant len(execution.scenario_executions) == 4
+    invariant execution.total_wall_runtime_s > 0.0
+    invariant execution.total_output_bytes > 0 and execution.total_output_files > 0
+    invariant mode == "sema" and direct_parity_pass
+    invariant len(direct_result_sha256) == 64 and len(direct_artifact_sha256) == 64
+    invariant direct_residual >= 0.0
+    invariant len(result_sha256) == 64
+    invariant len(artifact_directory) > 0 and len(result_path) > 0
+
+
+bridge python.inline physicell_backend from "foreign/python/physicell_backend.py":
+    deps "python>=3.12,<3.13"
+    expose:
+        def run_profile(config_path: str, mode: str, direct_path: str, output_path: str) -> PhysiCellResult !{ffi.call}:
+            sem "Run the real pinned universal PhysiCell binary on arm64, parse MultiCellDS/BioFVM outputs, and preserve explicit stock-template semantic limits"

@@ -1,0 +1,26 @@
+"""Scoped executable for pinned Phase 7 insulin QM/MM evidence."""
+
+assure silver
+
+
+bridge python.inline qmmm_backend from "foreign/python/qmmm_bridge.py":
+    deps "python>=3.12,<3.13", "numpy==2.4.1", "pyscf==2.11.0"
+    expose:
+        def run_profile(config_path: str, oracle_path: str, output_path: str) -> dict[str, any] !{ffi.call}:
+            sem "Execute only the pinned 6S34 insulin fixed-partition QM/MM profile"
+
+
+def main() -> None !{ffi.call}:
+    result = qmmm_backend.run_profile(
+        "qmmm_multicode.toml",
+        "runs/qmmm/phase7-direct.json",
+        "runs/qmmm/phase7-sema.json",
+    )
+    ensure result["direct_parity_pass"]
+    ensure result["primary_technical_pass"]
+    ensure result["insulin_partition_validated"]
+    ensure result["secondary_status"] == "unavailable"
+    ensure not result["multicode_technical_pass"]
+    ensure not result["phase7_validated"]
+    ensure not result["scientific_validated"]
+    print("phase7_result_sha256=" + result["result_sha256"])

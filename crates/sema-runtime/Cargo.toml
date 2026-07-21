@@ -22,6 +22,8 @@ rusqlite = { version = "0.32", features = ["bundled", "hooks"] }
 # call its symbols; `sha2` verifies a linked artifact's declared sha256.
 libloading = "0.8"
 sha2 = "0.10"
+base64 = "0.22"
+toml = "0.9"
 # Reuse rustls' already-linked, assembly-optimized SHA-256 implementation for
 # the per-event journal chain. The digest bytes remain standard SHA-256.
 ring = "0.17"

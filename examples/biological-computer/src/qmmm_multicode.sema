@@ -1,0 +1,132 @@
+"""Pinned 6S34 insulin fixed-partition QM/MM evidence with honest second-code gating."""
+
+assure silver
+
+
+struct QmmmMulticodeResult:
+    schema: str
+    profile_id: str
+    config_sha256: str
+    backend_source_path: str
+    backend_source_sha256: str
+    sema_contract_source_path: str
+    sema_contract_source_sha256: str
+    oracle_source_path: str
+    oracle_source_sha256: str
+    structure_path: str
+    structure_sha256: str
+    pdb_id: str
+    partition_id: str
+    partition_identity_sha256: str
+    qm_atom_ids: list[str]
+    boundary_identities: Any
+    link_atom_ids: list[str]
+    embedding_site_identities: Any
+    embedding_model: str
+    embedding_total_charge_e: f64
+    qm_charge_e: int
+    spin_multiplicity: int
+    source_reaction_coordinate_angstrom: f64
+    reaction_coordinates_angstrom: list[f64]
+    primary_backend: str
+    primary_version: str
+    primary_method: str
+    primary_basis: str
+    primary_status: str
+    primary_executed: bool
+    primary_energies_hartree: list[f64]
+    primary_forces_hartree_per_angstrom: list[f64]
+    primary_mulliken_charges_e: Any
+    primary_scf_iterations: list[int]
+    primary_converged: bool
+    primary_charge_sum_residual_e: f64
+    secondary_backend: str
+    secondary_requested_version: str
+    secondary_observed_version: str
+    secondary_status: str
+    secondary_failure_code: str
+    secondary_unavailable_reason: str
+    secondary_executed: bool
+    secondary_energies_hartree: list[f64]
+    secondary_forces_hartree_per_angstrom: list[f64]
+    secondary_atomic_charges_e: Any
+    secondary_converged: bool
+    partition_identity_pass: bool
+    primary_technical_pass: bool
+    multicode_energy_parity_pass: bool
+    multicode_force_parity_pass: bool
+    multicode_charge_parity_pass: bool
+    multicode_reaction_coordinate_parity_pass: bool
+    multicode_technical_pass: bool
+    insulin_partition_validated: bool
+    phase7_validated: bool
+    multicode_residuals_available: bool
+    maximum_energy_residual_hartree: f64
+    maximum_force_residual_hartree_per_angstrom: f64
+    maximum_atomic_charge_residual_e: f64
+    scientific_validated: bool
+    evidence_class: str
+    platform: str
+    result_sha256: str
+    direct_oracle_result_sha256: str
+    direct_oracle_path: str
+    direct_residual: f64
+    direct_parity_pass: bool
+    result_path: str
+    invariant schema == "sema.qmmm-multicode-result/v2"
+    invariant len(profile_id) > 0
+    invariant len(config_sha256) == 64
+    invariant len(backend_source_sha256) == 64
+    invariant len(sema_contract_source_sha256) == 64
+    invariant len(oracle_source_sha256) == 64
+    invariant len(structure_sha256) == 64
+    invariant pdb_id == "6S34"
+    invariant len(partition_identity_sha256) == 64
+    invariant len(qm_atom_ids) == 2
+    invariant len(boundary_identities) == 2
+    invariant len(link_atom_ids) == 2
+    invariant len(embedding_site_identities) > 0
+    invariant qm_charge_e == 0
+    invariant spin_multiplicity == 1
+    invariant source_reaction_coordinate_angstrom > 0.0
+    invariant len(reaction_coordinates_angstrom) > 0 and len(reaction_coordinates_angstrom) <= 5
+    invariant primary_backend == "PySCF"
+    invariant primary_version == "2.11.0"
+    invariant primary_status == "real_measured" or primary_status == "execution_failed"
+    invariant len(primary_energies_hartree) == len(reaction_coordinates_angstrom)
+    invariant len(primary_forces_hartree_per_angstrom) == len(reaction_coordinates_angstrom)
+    invariant len(primary_mulliken_charges_e) == len(reaction_coordinates_angstrom)
+    invariant primary_charge_sum_residual_e >= 0.0
+    invariant secondary_backend == "Psi4"
+    invariant secondary_status == "real_measured" or secondary_status == "unavailable" or secondary_status == "version_mismatch" or secondary_status == "execution_failed"
+    invariant not multicode_technical_pass or (secondary_executed and secondary_converged)
+    invariant not multicode_technical_pass or (multicode_energy_parity_pass and multicode_force_parity_pass and multicode_charge_parity_pass and multicode_reaction_coordinate_parity_pass)
+    invariant multicode_residuals_available == multicode_reaction_coordinate_parity_pass
+    invariant multicode_residuals_available or maximum_energy_residual_hartree == -1.0
+    invariant multicode_residuals_available or maximum_force_residual_hartree_per_angstrom == -1.0
+    invariant multicode_residuals_available or maximum_atomic_charge_residual_e == -1.0
+    invariant not multicode_residuals_available or maximum_energy_residual_hartree >= 0.0
+    invariant not multicode_residuals_available or maximum_force_residual_hartree_per_angstrom >= 0.0
+    invariant not multicode_residuals_available or maximum_atomic_charge_residual_e >= 0.0
+    invariant phase7_validated == (multicode_technical_pass and direct_parity_pass)
+    invariant not scientific_validated
+    invariant len(result_sha256) == 64
+    invariant len(direct_oracle_result_sha256) == 64
+    invariant len(direct_oracle_path) > 0
+    invariant direct_residual >= 0.0
+    invariant len(result_path) > 0
+
+
+bridge python.inline qmmm_multicode_backend from "foreign/python/qmmm_multicode_backend.py":
+    deps "python>=3.12,<3.13", "numpy==2.4.1", "pyscf==2.11.0"
+    expose:
+        def run_profile(config_path: str, oracle_path: str, output_path: str) -> QmmmMulticodeResult !{ffi.call}:
+            sem "Run pinned 6S34 insulin fixed-partition QM/MM and require a real independent second code before the Phase 7 multicode gate can pass"
+
+
+pub def run_profile(
+    config_path: str,
+    oracle_path: str,
+    output_path: str,
+) -> QmmmMulticodeResult !{ffi.call, fs.read, fs.write}:
+    return qmmm_multicode_backend.run_profile(config_path, oracle_path, output_path)
