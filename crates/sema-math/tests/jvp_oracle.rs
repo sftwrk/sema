@@ -12,6 +12,8 @@ use sema_core::math_ast::{EqItemKind, EquationDef};
 use sema_core::parser;
 use sema_math::{EvalCtx, MathError, MathValue};
 
+mod common;
+
 const CASES: usize = 256;
 const SEED: u64 = 0x5345_4D41_4A56_5031;
 const TIMEOUT: Duration = Duration::from_secs(20);
@@ -110,13 +112,7 @@ fn corpus() -> Vec<Case> {
 }
 
 fn python() -> Option<OsString> {
-    for variable in ["SEMA_AD_PYTHON", "SEMA_PYTHON"] {
-        if let Some(path) = std::env::var_os(variable) {
-            return Some(path);
-        }
-    }
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.venv/bin/python3");
-    path.is_file().then(|| path.into_os_string())
+    common::oracle_python_or_explain(Some("SEMA_AD_PYTHON"), &["torch"])
 }
 
 fn csv(values: &[f64]) -> String {
@@ -228,7 +224,7 @@ fn engine(case: &Case) -> Result<Vec<f64>, MathError> {
 fn public_jvp_matches_pinned_pytorch() {
     let Some(python) = python() else {
         assert!(
-            std::env::var_os("SEMA_REQUIRE_PYTHON_PARITY") != Some("1".into()),
+            !common::require_parity(),
             "pinned PyTorch JVP oracle is required"
         );
         return;

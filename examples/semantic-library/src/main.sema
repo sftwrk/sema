@@ -4,17 +4,17 @@ from semantic_library.policies import LibrarySynthesis
 
 assure gold
 
-def sample_citation() -> Citation !{}:
+pub def sample_citation() -> Citation !{}:
     return Citation(title="Scheduler Design", authors=["A. Example"], year=2026, uri="doi:mock")
 
-def sample_claim() -> Claim !{}:
+pub def sample_claim() -> Claim !{}:
     return Claim(id="claim-1", text="Schedulers coordinate work safely.", citation=sample_citation(), status=ClaimStatus.supported)
 
-def read_book(path: str) -> Book !{fs.read}:
+pub def read_book(path: str) -> Book !{fs.read}:
     chapter = Chapter(title="Runtime Scheduling", body="Schedulers coordinate work safely.", claims=[sample_claim()])
     return Book(title="Runtime Systems", audience=Audience.technical, chapters=[chapter], bibliography=[sample_citation()])
 
-def read_paper(path: str) -> Paper !{fs.read}:
+pub def read_paper(path: str) -> Paper !{fs.read}:
     return Paper(title="New Scheduler Design", abstract="A scheduler design.", body="Schedulers coordinate work safely.", claims=[sample_claim()], audience=Audience.technical)
 
 @LibrarySynthesis

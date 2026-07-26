@@ -1,0 +1,5 @@
+bridge python.inline sample:
+    first, timeout_ms, last = payload
+    expose:
+        def ping() -> i64 !{ffi.call}:
+            sem "scratch"

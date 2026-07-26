@@ -2,14 +2,17 @@
 //! plus release-scale canonical typed-key evidence (PRODUCTION-READINESS.md §W2).
 //!
 //! # Oracle pin
-//! - Interpreter: `/Users/xpitfire/workspace/cortex/.venv/bin/python3`
-//!   (CPython 3.12.12, conda-forge; `sys.version` and machine architecture are
-//!   captured from the live subprocess and printed in `W2-EVIDENCE`). A
-//!   cross-architecture oracle is rejected because platform libm may differ by
-//!   an ULP even when each implementation matches native CPython.
-//! - Override for other machines: `SEMA_W2_PYTHON=<path>`. A missing oracle
-//!   skips with an explicit cause unless `SEMA_REQUIRE_PYTHON_PARITY=1`, in
-//!   which case the gate fails; release evidence runs export that variable.
+//! - Interpreter: named by `SEMA_W2_PYTHON`; there is no compiled-in default.
+//!   Differential evidence only means something against an interpreter the
+//!   operator names, and a developer-specific absolute path would make the gate
+//!   unrunnable on every other machine. Expect CPython 3.12.x; `sys.version`
+//!   and machine architecture are captured from the live subprocess and printed
+//!   in `W2-EVIDENCE`. A cross-architecture oracle is rejected because platform
+//!   libm may differ by an ULP even when each implementation matches native
+//!   CPython.
+//! - An unset or unusable oracle skips with an explicit cause unless
+//!   `SEMA_REQUIRE_PYTHON_PARITY=1`, in which case the gate fails; release
+//!   evidence runs export both variables.
 //!
 //! # Determinism
 //! - Seed: splitmix64, `SEED = 0x53454D41_57324731` ("SEMA""W2G1"). Case `i`
@@ -51,15 +54,15 @@
 //! distinctness is a Sema-domain contract and is asserted in the typed-key
 //! evidence instead.
 
-use std::collections::hash_map::DefaultHasher;
 use std::fs;
-use std::hash::{Hash, Hasher};
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::time::Instant;
 
-const PINNED_PYTHON: &str = "/Users/xpitfire/workspace/cortex/.venv/bin/python3";
+mod common;
+
+const W2_PYTHON_ENV: &str = "SEMA_W2_PYTHON";
 const SEED: u64 = 0x53454D41_57324731;
 const GAMMA: u64 = 0x9E3779B97F4A7C15;
 const MIX1: u64 = 0xBF58476D1CE4E5B9;
@@ -629,11 +632,7 @@ fn gate_source(start: usize, end: usize, drill: bool) -> String {
 // ---------------------------------------------------------------------------
 
 fn project(name: &str, source: &str) -> PathBuf {
-    let mut hash = DefaultHasher::new();
-    (name, source).hash(&mut hash);
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join("numeric-release-gate")
-        .join(format!("{name}-{:x}", hash.finish()));
+    let root = common::fixture_root("numeric-release-gate").join(name);
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(root.join("src/main.sema"), source).unwrap();
@@ -696,7 +695,21 @@ fn normalized_arch(arch: &str) -> String {
 }
 
 fn python_binary() -> Option<(String, String)> {
-    let candidate = std::env::var("SEMA_W2_PYTHON").unwrap_or_else(|_| PINNED_PYTHON.to_string());
+    // No compiled-in interpreter path: an unset variable is "no oracle
+    // configured", which flows into the same explicit-cause skip as a broken
+    // one, so the lane can never quietly measure against an arbitrary Python.
+    let Some(candidate) = std::env::var(W2_PYTHON_ENV).ok() else {
+        assert_ne!(
+            std::env::var("SEMA_REQUIRE_PYTHON_PARITY").as_deref(),
+            Ok("1"),
+            "{W2_PYTHON_ENV} is unset but the Python parity lane is required"
+        );
+        eprintln!(
+            "W2-SKIP: no Python oracle configured; set {W2_PYTHON_ENV} to a CPython 3.12 \
+             interpreter of this machine's architecture (NOT green evidence)"
+        );
+        return None;
+    };
     let present = Command::new(&candidate)
         .arg("--version")
         .output()

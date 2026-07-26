@@ -4,7 +4,7 @@ from sdk_multimodal.ai import backend_profile, caption, ocr, vqa, transcribe, sp
 
 assure silver
 
-def exercise_fixture(out_path: str) -> list[str] !{proc.run, fs.read, fs.write, ffi.call}:
+def exercise_fixture(out_path: str) !{proc.run, fs.read, fs.write, ffi.call}:
     description = caption("text.png")
     text = ocr("text.png")
     answer = vqa("text.png", "what color is the box?")
@@ -12,7 +12,7 @@ def exercise_fixture(out_path: str) -> list[str] !{proc.run, fs.read, fs.write, 
     transcript = transcribe(out_path)
     return [description, text, answer, transcript]
 
-def main() -> None !{proc.run, fs.read, fs.write, ffi.call, observe.record}:
+def main() !{proc.run, fs.read, fs.write, ffi.call, observe.record}:
     results = exercise_fixture("spoken.wav")
     log.info("multimodal bridge", profile=backend_profile())
     log.info("caption", text=results[0])

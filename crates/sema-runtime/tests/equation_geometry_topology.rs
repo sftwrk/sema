@@ -1,15 +1,11 @@
 //! Bounded geometry, sphere-manifold, and simplicial-topology parity across both engines.
 
 use std::fs;
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
 
-static NEXT: AtomicU64 = AtomicU64::new(0);
+mod common;
 
 fn run(source: &str, vm: bool) -> Result<String, String> {
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join("equation-geometry-topology")
-        .join(NEXT.fetch_add(1, Ordering::Relaxed).to_string());
+    let root = common::fixture_root("equation-geometry-topology");
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(root.join("src/main.sema"), source).unwrap();
     sema_runtime::run_project_vm(&root, vm).map(|outcome| outcome.main_result.display())

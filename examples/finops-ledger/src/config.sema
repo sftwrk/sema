@@ -4,7 +4,7 @@ assure gold
 
 args LedgerCli:
     config: str = option("--config", default="config/ledger.yaml")
-    tenant: str = option("--tenant")
+    tenant: str = option("--tenant", default="demo-tenant")
     dry_run: bool = flag("--dry-run")
     overrides: list[ConfigPatch] = option("--set")
 
@@ -12,7 +12,7 @@ config LedgerConfig:
     source yaml LedgerCli.config optional
     source env prefix "FINOPS_"
     source cli LedgerCli.overrides
-    tenant: str sem "Tenant id used for ledger reads and regulatory routing"
+    tenant: str = LedgerCli.tenant sem "Tenant id used for ledger reads and regulatory routing"
     dry_run: bool = LedgerCli.dry_run
     paths:
         inbound_dir: str = "inbound/statements"
@@ -25,7 +25,7 @@ config LedgerConfig:
             max_tokens: int = 2048 where value > 0
     require tenant == LedgerCli.tenant
 
-component LedgerRuntime:
+pub component LedgerRuntime:
     sem "Scoped dependency object for one reconciliation invocation"
     lifetime scoped(run)
     inject:
@@ -38,7 +38,7 @@ provide configured_anomaly_writer(cfg: LedgerConfig) -> ModelClient lifetime sin
     sem "Attach validated sampling config to the pinned anomaly writer model"
     return anomaly_writer.with(cfg.models.anomaly_writer)
 
-container LedgerApp:
+pub container LedgerApp:
     args LedgerCli
     config LedgerConfig
     bind ModelClient named "anomaly_writer" = configured_anomaly_writer(LedgerConfig)

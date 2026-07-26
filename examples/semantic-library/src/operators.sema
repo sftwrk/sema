@@ -56,7 +56,7 @@ simulate operator -(book: Book, paper: Paper) -> Book !{model.invoke, model.embe
     )
 
 @LibrarySynthesis
-def integrate(book: Book, paper: Paper) -> Book !{model.invoke, model.embed, fs.write, observe.record}:
+pub def integrate(book: Book, paper: Paper) -> Book !{model.invoke, model.embed, fs.write, observe.record}:
     overlap = claim_overlap(book, paper)
     mut integrated = book
     if overlap.score > 0.95:
@@ -69,14 +69,14 @@ def integrate(book: Book, paper: Paper) -> Book !{model.invoke, model.embed, fs.
     return integrated
 
 @LibrarySynthesis
-def redact(book: Book, paper: Paper) -> Book !{model.invoke, model.embed, fs.write, observe.record}:
+pub def redact(book: Book, paper: Paper) -> Book !{model.invoke, model.embed, fs.write, observe.record}:
     result = book - paper
     redacted_path = validate f"out/library/{slug(book.title)}-redacted.json":
         ensure path.is_relative_to(value, "out/library") and not path.contains_parent_ref(value)
     write_book(redacted_path, result)
     return result
 
-def write_book(path: str, book: Book) -> None !{fs.write}:
+def write_book(path: str, book: Book) !{fs.write}:
     fs.write(path, json.stringify(book))
 
 monitor integration_drift on integrate:

@@ -3,13 +3,12 @@
 //! and collector buffering + export.
 
 use std::fs;
-use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 
+mod common;
+
 fn proj(src: &str) -> PathBuf {
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    src.hash(&mut h);
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("suites{:x}", h.finish()));
+    let root = common::fixture_root("suites");
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(root.join("src/main.sema"), src).unwrap();

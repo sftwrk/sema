@@ -5,7 +5,7 @@ from std.adaptive_dynamics import RegimeStatus
 from std.epistemic import EpistemicDecision, EpistemicStatus, Horizon, decide, evaluate_guarantee, known_value
 
 
-def forecast_decision(forecast: StepForecast, residual: f64, horizon: Horizon, regime: RegimeStatus, required_horizon_steps: int, error_limit: f64) -> ControlDecision !{}:
+pub def forecast_decision(forecast: StepForecast, residual: f64, horizon: Horizon, regime: RegimeStatus, required_horizon_steps: int, error_limit: f64) -> ControlDecision !{}:
     require residual >= 0.0 and required_horizon_steps >= 0 and error_limit > 0.0
     shifted = regime == RegimeStatus.shifted or regime == RegimeStatus.suspected
     uncertainty = shifted_uncertainty(forecast.numerical_error) if shifted else stable_uncertainty(forecast.numerical_error)

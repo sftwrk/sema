@@ -2,7 +2,7 @@ from hybrid_interop.domain import DocumentInput, LanguageTag, LocaleProfile, Ris
 
 assure gold
 
-bridge python.inline text_features from "foreign/python/text_features.py":
+pub bridge python.inline text_features from "foreign/python/text_features.py":
     deps "python>=3.12,<3.13"
 
     expose:
@@ -12,13 +12,13 @@ bridge python.inline text_features from "foreign/python/text_features.py":
             ensure result.token_count >= 1
             check semantics("features are supported by the document text", doc, result, alpha=0.02)
 
-bridge js.component web_risk from "foreign/ts/web_risk.ts":
+pub bridge js.component web_risk from "foreign/ts/web_risk.ts":
     expose def classify_prompt_risk(doc: DocumentInput) -> WebRisk !{ffi.call}:
         sem "Run TypeScript prompt-risk scoring in the governed component tier"
         ensure 0.0 <= result.score <= 1.0
         check semantics("risk reasons cite signals present in the document", doc, result, alpha=0.02)
 
-bridge c.abi simd_distance from "foreign/c/simd_distance.c":
+pub bridge c.abi simd_distance from "foreign/c/simd_distance.c":
     # The runtime compiles one preprocessed snapshot with the system C compiler,
     # loads a private per-run artifact, and reuses it only in memory. A prebuilt
     # dynamic-library `link` requires SHA-256 and is loaded from verified bytes.
@@ -27,7 +27,7 @@ bridge c.abi simd_distance from "foreign/c/simd_distance.c":
         sem "Call a C ABI cosine-distance kernel over validated embeddings"
         ensure 0.0 <= result <= 2.0
 
-bridge python.isolated title_glue:
+pub bridge python.isolated title_glue:
     expose def normalize_title(raw: str) -> str !{ffi.call}:
         sem "Normalize title whitespace and map blank input to the stable Untitled display label"
         ensure len(result) > 0

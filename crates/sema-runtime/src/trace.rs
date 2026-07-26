@@ -216,9 +216,14 @@ fn signature(f: &FnDef) -> String {
     if let Some(ret) = &f.ret {
         s.push_str(&format!(" -> {}", render_type(ret)));
     }
-    if let Some(effs) = &f.effects {
-        let items: Vec<String> = effs.iter().map(|e| e.path.join(".")).collect();
-        s.push_str(&format!(" !{{{}}}", items.join(", ")));
+    match &f.effects {
+        EffectRow::Inferred => {}
+        EffectRow::Declared(effs) => {
+            let items: Vec<String> = effs.iter().map(|e| e.path.join(".")).collect();
+            s.push_str(&format!(" !{{{}}}", items.join(", ")));
+        }
+        // The wildcard row has no entries to join; it renders as it is written.
+        EffectRow::Wildcard(_) => s.push_str(" !{*}"),
     }
     s
 }

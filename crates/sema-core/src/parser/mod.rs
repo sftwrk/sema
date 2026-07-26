@@ -16,6 +16,7 @@ use crate::lexer;
 use crate::math_ast::MathExpr;
 use crate::span::Span;
 use crate::token::{Kw, Tok, Token};
+use sema_syntax::effect::WILDCARD_ROW;
 
 #[derive(Debug, Clone)]
 pub struct ParseError {
@@ -63,41 +64,6 @@ pub fn parse_math_expression(src: &str) -> Result<MathExpr, ParseError> {
     }
     Ok(expression)
 }
-
-/// Suite constructs recognized at declaration position: `kw [name] <head>:`.
-const SUITE_KWS: &[&str] = &[
-    "policy",
-    "monitor",
-    "worker",
-    "event",
-    "subscriber",
-    "template",
-    "context",
-    "args",
-    "config",
-    "container",
-    "component",
-    "collector",
-    "protocol",
-    "supervise",
-    "service",
-    "scope",
-    "trait",
-];
-
-/// Statement-position directive words that take a `: block` suite.
-const BLOCK_DIRECTIVES: &[&str] = &[
-    "on",
-    "role",
-    "heal",
-    "handle",
-    "expose",
-    "inject",
-    "examples",
-    "allow",
-    "deny",
-    "transition",
-];
 
 pub(crate) struct Parser {
     toks: Vec<Token>,
@@ -289,7 +255,7 @@ impl Parser {
         let pub_ = self.eat_ident("pub");
 
         let kind = match self.peek().clone() {
-            Tok::Kw(Kw::From) | Tok::Kw(Kw::Import) => self.import_decl(pub_, "")?,
+            Tok::Kw(Kw::From) | Tok::Kw(Kw::Import) => self.import_decl(pub_, Membrane::Plain)?,
             Tok::Kw(Kw::Def) => {
                 DeclKind::Def(Box::new(self.fn_def(decorators, pub_, false, false)?))
             }
@@ -322,7 +288,12 @@ impl Parser {
         let kind = match word {
             "native" | "ported" if matches!(self.peek_at(1), Tok::Kw(Kw::Import)) => {
                 self.bump();
-                self.import_decl(pub_, word)?
+                let membrane = if word == "native" {
+                    Membrane::Native
+                } else {
+                    Membrane::Ported
+                };
+                self.import_decl(pub_, membrane)?
             }
             "ported" if matches!(self.peek_at(1), Tok::Kw(Kw::Def)) => {
                 self.bump();
@@ -351,6 +322,7 @@ impl Parser {
             "simulate" => {
                 self.bump();
                 if self.eat_ident("operator") {
+                    self.reject_pub(pub_, "operator")?;
                     DeclKind::Operator(Box::new(self.operator_decl(true)?))
                 } else if self.eat_ident("stream") {
                     DeclKind::Def(Box::new(self.fn_def(decorators, pub_, true, true)?))
@@ -364,6 +336,7 @@ impl Parser {
             }
             "operator" => {
                 self.bump();
+                self.reject_pub(pub_, "operator")?;
                 DeclKind::Operator(Box::new(self.operator_decl(false)?))
             }
             "assure" if matches!(self.peek_at(1), Tok::Ident(_)) => {
@@ -396,7 +369,7 @@ impl Parser {
                 self.expect_tok(&Tok::LParen, "'('")?;
                 let args = self.call_args()?;
                 self.expect_newline()?;
-                DeclKind::Model { name, args }
+                DeclKind::Model { pub_, name, args }
             }
             "policy" if matches!(self.peek_at(1), Tok::Ident(a) if a == "attach") => {
                 self.bump();
@@ -407,7 +380,7 @@ impl Parser {
             }
             "bridge" => {
                 self.bump();
-                DeclKind::Bridge(Box::new(self.bridge_decl()?))
+                DeclKind::Bridge(Box::new(self.bridge_decl(pub_)?))
             }
             // `trait Name [(Super1, Super2)]:` — a first-class construct (§3.9),
             // not a generic suite, so supertraits and default methods get real
@@ -419,7 +392,18 @@ impl Parser {
                     && matches!(self.peek_at(2), Tok::LParen) =>
             {
                 self.bump();
-                DeclKind::Equation(Box::new(self.equation_decl()?))
+                DeclKind::Equation(Box::new(self.equation_decl(pub_)?))
+            }
+            // Same soft-keyword shape as `equation`: only a `theorem Name(`
+            // head is a declaration, so `theorem` stays usable as an ordinary
+            // identifier everywhere else.
+            "theorem"
+                if matches!(self.peek_at(1), Tok::Ident(_))
+                    && matches!(self.peek_at(2), Tok::LParen) =>
+            {
+                self.bump();
+                self.reject_pub(pub_, "theorem")?;
+                DeclKind::Theorem(Box::new(self.theorem_decl()?))
             }
             "provide" => {
                 self.bump();
@@ -432,7 +416,9 @@ impl Parser {
             {
                 DeclKind::Stmt(self.stmt()?)
             }
-            _ if SUITE_KWS.contains(&word) && self.suite_head_follows(word) => {
+            // A suite keyword only opens a suite when a suite head follows;
+            // otherwise the word is an ordinary identifier and falls through.
+            _ if SuiteKind::from_str(word).is_some() && self.suite_head_follows(word) => {
                 self.suite_decl(pub_, word)?
             }
             _ => {
@@ -451,6 +437,20 @@ impl Parser {
         })
     }
 
+    /// Reject `pub` on a declaration that binds no importable name, instead of
+    /// accepting the marker and silently dropping it. `operator` dispatches on
+    /// its symbol and `theorem` is a static proof obligation with no runtime
+    /// value (LANGUAGE §5.18, D109), so neither can ever be the target of an
+    /// import and neither has a public surface to mark.
+    fn reject_pub(&self, pub_: bool, kw: &str) -> Result<(), ParseError> {
+        if pub_ {
+            return Err(self.err(&format!(
+                "`{kw}` binds no importable name, so it cannot be `pub`"
+            )));
+        }
+        Ok(())
+    }
+
     /// Does `kw ...` look like a suite head rather than an expression?
     /// Accepts: `kw:` (scope), `kw Name:`, `kw Name on ...:`, `kw Name at ...:`,
     /// `kw Name(params) ...:`, `kw mode.name Name ...:` (bridge handled apart).
@@ -467,7 +467,7 @@ impl Parser {
         }
     }
 
-    fn import_decl(&mut self, pub_: bool, membrane: &str) -> Result<DeclKind, ParseError> {
+    fn import_decl(&mut self, pub_: bool, membrane: Membrane) -> Result<DeclKind, ParseError> {
         match self.bump() {
             Tok::Kw(Kw::Import) => {
                 // `import a.b [as x]` — also `native import "header.h" as x`.
@@ -497,7 +497,7 @@ impl Parser {
                     module,
                     names: None,
                     alias,
-                    membrane: membrane.to_string(),
+                    membrane,
                 })
             }
             Tok::Kw(Kw::From) => {
@@ -522,7 +522,7 @@ impl Parser {
                     module,
                     names: Some(names),
                     alias: None,
-                    membrane: membrane.to_string(),
+                    membrane,
                 })
             }
             _ => unreachable!(),
@@ -612,9 +612,9 @@ impl Parser {
         };
         let effects = if self.at(&Tok::Bang) {
             self.bump();
-            Some(self.effect_row()?)
+            self.effect_row()?
         } else {
-            None
+            EffectRow::Inferred
         };
         // `from "path"` on ported defs — record the translated-source path.
         let from = if self.eat(&Tok::Kw(Kw::From)) {
@@ -676,9 +676,9 @@ impl Parser {
             None
         };
         let effects = if self.eat(&Tok::Bang) {
-            Some(self.effect_row()?)
+            self.effect_row()?
         } else {
-            None
+            EffectRow::Inferred
         };
         let by = if self.eat_ident("by") {
             Some(self.expr()?)
@@ -788,23 +788,27 @@ impl Parser {
     /// kept as an explicit hook for clarity.
     fn eat_newlines_in_brackets(&mut self) {}
 
-    pub(crate) fn effect_row(&mut self) -> Result<Vec<Effect>, ParseError> {
+    /// The `!{...}` row after a consumed `!`.
+    ///
+    /// A `*` entry makes the WHOLE row a wildcard, which is how every consumer
+    /// has always read it (the old `row_is_wildcard` was an `.any()` over the
+    /// entries). The loop still runs to the closing brace so a mixed
+    /// `!{*, fs.read}` parses exactly as before; the star simply subsumes the
+    /// named entries instead of sitting beside them as a magic star-path entry.
+    pub(crate) fn effect_row(&mut self) -> Result<EffectRow, ParseError> {
         self.expect_tok(&Tok::LBrace, "'{' opening the effect row")?;
         let mut effects = Vec::new();
+        let mut wildcard = None;
         loop {
             if self.eat(&Tok::RBrace) {
                 break;
             }
             let start = self.span();
-            // `!{*}` — the explicit all-effects wildcard (§3.6). Stored as the
-            // sentinel path `["*"]`; grade-gated by `sema check`.
+            // `!{*}` — the explicit all-effects wildcard (§3.6), grade-gated by
+            // `sema check`. The first star's span is the one diagnostics point at.
             if self.at(&Tok::Star) {
                 self.bump();
-                effects.push(Effect {
-                    span: start.merge(self.prev_span()),
-                    path: vec!["*".to_string()],
-                    args: Vec::new(),
-                });
+                wildcard.get_or_insert_with(|| start.merge(self.prev_span()));
                 if !self.eat(&Tok::Comma) {
                     self.expect_tok(&Tok::RBrace, "'}' closing the effect row")?;
                     break;
@@ -829,7 +833,10 @@ impl Parser {
                 break;
             }
         }
-        Ok(effects)
+        Ok(match wildcard {
+            Some(span) => EffectRow::Wildcard(span),
+            None => EffectRow::Declared(effects),
+        })
     }
 
     fn struct_decl(&mut self, pub_: bool) -> Result<DeclKind, ParseError> {
@@ -960,7 +967,7 @@ impl Parser {
         self.expect_tok(&Tok::Colon, "':' opening the trait body")?;
         let body = self.block()?;
         Ok(DeclKind::Trait(Box::new(SuiteDecl {
-            kw: "trait".to_string(),
+            kw: SuiteKind::Trait,
             pub_,
             name,
             on: if supers.is_empty() {
@@ -1032,9 +1039,9 @@ impl Parser {
         };
         let effects = if self.at(&Tok::Bang) {
             self.bump();
-            Some(self.effect_row()?)
+            self.effect_row()?
         } else {
-            None
+            EffectRow::Inferred
         };
         let by = if self.eat_ident("by") {
             Some(self.expr()?)
@@ -1054,7 +1061,7 @@ impl Parser {
         })
     }
 
-    fn bridge_decl(&mut self) -> Result<BridgeDecl, ParseError> {
+    fn bridge_decl(&mut self, pub_: bool) -> Result<BridgeDecl, ParseError> {
         // mode is a dotted ident: python.inline, js.component, c.abi ...
         let mode = self.qualified("bridge mode")?.join(".");
         let name = self.ident("bridge name")?;
@@ -1069,6 +1076,7 @@ impl Parser {
         self.expect_tok(&Tok::Colon, "':'")?;
         let items = self.block()?;
         Ok(BridgeDecl {
+            pub_,
             mode,
             name,
             from,
@@ -1104,7 +1112,7 @@ impl Parser {
             type_params: Vec::new(),
             params,
             ret,
-            effects: None,
+            effects: EffectRow::Inferred,
             by: None,
             from: None,
             body,
@@ -1120,11 +1128,13 @@ impl Parser {
     }
 
     fn suite_decl(&mut self, pub_: bool, word: &str) -> Result<DeclKind, ParseError> {
+        let kw = SuiteKind::from_str(word)
+            .expect("suite_decl is reached only through a recognized suite keyword");
         self.bump(); // the suite keyword
         let mut name = String::new();
         let mut on = None;
         let mut at = None;
-        if word != "scope" {
+        if kw != SuiteKind::Scope {
             name = self.ident("name")?;
             if self.eat_ident("on") {
                 on = Some(self.qualified("target path")?);
@@ -1163,7 +1173,7 @@ impl Parser {
                         type_params: Vec::new(),
                         params,
                         ret: head_ret,
-                        effects: None,
+                        effects: EffectRow::Inferred,
                         by: None,
                         from: None,
                         body: Vec::new(),
@@ -1173,7 +1183,7 @@ impl Parser {
             );
         }
         Ok(DeclKind::Suite(Box::new(SuiteDecl {
-            kw: word.to_string(),
+            kw,
             pub_,
             name,
             on,
@@ -1575,7 +1585,7 @@ impl Parser {
                 self.bump();
                 let body = self.block()?;
                 return Ok(StmtKind::Directive {
-                    name: "scope".to_string(),
+                    name: Directive::Scope,
                     args: Vec::new(),
                     kwargs: Vec::new(),
                     body: Some(body),
@@ -1645,7 +1655,7 @@ impl Parser {
                 | Tok::Kw(Kw::False)
                 | Tok::Kw(Kw::Def)
                 | Tok::Kw(Kw::From)
-        ) || (matches!(self.peek(), Tok::Ident(w) if BLOCK_DIRECTIVES.contains(&w.as_str()))
+        ) || (matches!(self.peek(), Tok::Ident(w) if Directive::from_str(w).takes_block())
             && matches!(self.peek_at(1), Tok::Colon))
     }
 
@@ -1653,13 +1663,16 @@ impl Parser {
     /// kwargs, `except`/`where` markers, optional trailing `: block`.
     fn directive_stmt(&mut self, name: &str) -> Result<StmtKind, ParseError> {
         self.bump(); // directive name
-        let name = name.to_string();
+        let name = Directive::from_str(name);
         let mut args = Vec::new();
         let mut kwargs = Vec::new();
         let mut body = None;
         // Preserve the two-token selector in `use tools [fn, ...]` instead of
         // letting expression postfix parsing reinterpret it as `tools[...]`.
-        if name == "use" && self.at_ident("tools") && matches!(self.peek_at(1), Tok::LBracket) {
+        if name == Directive::Use
+            && self.at_ident("tools")
+            && matches!(self.peek_at(1), Tok::LBracket)
+        {
             let span = self.span();
             self.bump();
             args.push(Expr {
@@ -1777,19 +1790,37 @@ impl Parser {
                 }
                 Tok::Bang => {
                     self.bump();
-                    let row = self.effect_row()?;
-                    for eff in row {
-                        let span = eff.span;
-                        kwargs.push((
+                    // An inline row on a directive (`allow !{fs.read}`): every
+                    // entry becomes one `effect=<path>` kwarg, and a wildcard row
+                    // keeps its historical single-`*` spelling.
+                    match self.effect_row()? {
+                        // `effect_row` yields only the two written forms; the
+                        // `!` above is what proves a row was written.
+                        EffectRow::Inferred => {}
+                        EffectRow::Declared(row) => {
+                            for eff in row {
+                                let span = eff.span;
+                                kwargs.push((
+                                    "effect".to_string(),
+                                    Expr {
+                                        span,
+                                        kind: ExprKind::Name(eff.path.join(".")),
+                                    },
+                                ));
+                            }
+                        }
+                        EffectRow::Wildcard(span) => kwargs.push((
                             "effect".to_string(),
                             Expr {
                                 span,
-                                kind: ExprKind::Name(eff.path.join(".")),
+                                kind: ExprKind::Name(WILDCARD_ROW.to_string()),
                             },
-                        ));
+                        )),
                     }
                 }
-                Tok::Ident(_) if name != "bind" && matches!(self.peek_at(1), Tok::Assign) => {
+                Tok::Ident(_)
+                    if name != Directive::Bind && matches!(self.peek_at(1), Tok::Assign) =>
+                {
                     let k = self.ident("kwarg name")?;
                     self.bump(); // '='
                     let v = self.expr()?;
@@ -1819,7 +1850,7 @@ impl Parser {
         if matches!(self.peek(), Tok::Newline) {
             let body = self.block()?;
             return Ok(StmtKind::Directive {
-                name,
+                name: Directive::from_str(&name),
                 args: Vec::new(),
                 kwargs: Vec::new(),
                 body: Some(body),
@@ -1846,7 +1877,7 @@ impl Parser {
                 })
                 .collect();
             return Ok(StmtKind::Directive {
-                name: "transition".to_string(),
+                name: Directive::Transition,
                 args: vec![Expr {
                     span: start,
                     kind: ExprKind::Name(name),
@@ -1953,7 +1984,7 @@ impl Parser {
         }
         self.expect_newline()?;
         Ok(StmtKind::Directive {
-            name: "effect_item".to_string(),
+            name: Directive::EffectItem,
             args: items,
             kwargs,
             body: None,
@@ -1973,10 +2004,15 @@ impl Parser {
                 ExprKind::Tuple(_) | ExprKind::Call { .. } => {
                     AssignTarget::Pattern(self.assignment_pattern(&e)?)
                 }
-                ExprKind::Attr { .. } | ExprKind::Index { .. } => AssignTarget::Expr(e.clone()),
+                // A slice target (`xs[a:b] = [...]`) splices the receiver in
+                // place, so it is an in-place mutation of an evaluated object
+                // exactly like attribute and index assignment (§3.1).
+                ExprKind::Attr { .. } | ExprKind::Index { .. } | ExprKind::Slice { .. } => {
+                    AssignTarget::Expr(e.clone())
+                }
                 _ => {
                     return Err(ParseError {
-                        message: "invalid assignment target; expected a name, destructure, attribute, or index".into(),
+                        message: "invalid assignment target; expected a name, destructure, attribute, index, or slice".into(),
                         span: e.span,
                     });
                 }

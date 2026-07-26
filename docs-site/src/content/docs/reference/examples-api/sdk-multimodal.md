@@ -2,7 +2,7 @@
 title: "sdk-multimodal"
 description: "Multimodal messages through the SDK — images and text as first-class content."
 sidebar:
-  order: 33
+  order: 36
 ---
 
 > Multimodal messages through the SDK — images and text as first-class content.
@@ -26,7 +26,7 @@ from sdk_multimodal.ai import backend_profile, caption, ocr, vqa, transcribe, sp
 
 assure silver
 
-def exercise_fixture(out_path: str) -> list[str] !{proc.run, fs.read, fs.write, ffi.call}:
+def exercise_fixture(out_path: str) !{proc.run, fs.read, fs.write, ffi.call}:
     description = caption("text.png")
     text = ocr("text.png")
     answer = vqa("text.png", "what color is the box?")
@@ -34,7 +34,7 @@ def exercise_fixture(out_path: str) -> list[str] !{proc.run, fs.read, fs.write, 
     transcript = transcribe(out_path)
     return [description, text, answer, transcript]
 
-def main() -> None !{proc.run, fs.read, fs.write, ffi.call, observe.record}:
+def main() !{proc.run, fs.read, fs.write, ffi.call, observe.record}:
     results = exercise_fixture("spoken.wav")
     log.info("multimodal bridge", profile=backend_profile())
     log.info("caption", text=results[0])
@@ -63,53 +63,53 @@ test "checked-in fixture exercises every multimodal bridge operation":
 import python
 import tools
 
-def backend_profile() -> str !{proc.run, ffi.call}:
+pub def backend_profile() -> str !{proc.run, ffi.call}:
     sem "Report the explicit fixture or real multimodal bridge profile"
     return python.call("multimodal_bridge", "profile", [])
 
 # ---- text ----------------------------------------------------------------
 
-def chat(prompt: str) -> str !{model.invoke}:
+def chat(prompt: str) !{model.invoke, ffi.call}:
     sem "Generate a natural-language response with the configured text model"
     return tools.run(prompt, []).get("answer")
 
-def ask(question: str, toolset: list) -> str !{model.invoke}:
+def ask(question: str, toolset: list) !{model.invoke, ffi.call}:
     sem "Answer a question, letting the model call the given Sema functions as tools"
     return tools.run(question, toolset).get("answer")
 
 # ---- embeddings ----------------------------------------------------------
 
-def embed_text(text: str) -> list[f64] !{model.embed}:
+def embed_text(text: str) !{model.embed}:
     sem "Embed text into a vector with the configured embedding model"
     return embed(text)
 
-def similarity(a: str, b: str) -> f64 !{model.embed}:
+def similarity(a: str, b: str) !{model.embed}:
     sem "Cosine similarity of two texts' embeddings"
     return (a ~= b).score
 
 # ---- vision (reuses a small HF caption/vision model) ---------------------
 
-def caption(image_path: str) -> str !{proc.run, fs.read, ffi.call}:
+pub def caption(image_path: str) -> str !{proc.run, fs.read, ffi.call}:
     sem "Describe an image in natural language"
     return python.call("multimodal_bridge", "caption", [image_path])
 
-def vqa(image_path: str, question: str) -> str !{proc.run, fs.read, ffi.call}:
+pub def vqa(image_path: str, question: str) -> str !{proc.run, fs.read, ffi.call}:
     sem "Answer a question about an image"
     return python.call("multimodal_bridge", "vqa", [image_path, question])
 
 # ---- OCR -----------------------------------------------------------------
 
-def ocr(image_path: str) -> str !{proc.run, fs.read, ffi.call}:
+pub def ocr(image_path: str) -> str !{proc.run, fs.read, ffi.call}:
     sem "Extract text from an image (OCR)"
     return python.call("multimodal_bridge", "ocr", [image_path])
 
 # ---- speech --------------------------------------------------------------
 
-def transcribe(audio_path: str) -> str !{proc.run, fs.read, ffi.call}:
+pub def transcribe(audio_path: str) -> str !{proc.run, fs.read, ffi.call}:
     sem "Transcribe speech from an audio file to text (STT)"
     return python.call("multimodal_bridge", "transcribe", [audio_path])
 
-def speak(text: str, out_path: str) -> str !{proc.run, fs.write, ffi.call}:
+pub def speak(text: str, out_path: str) -> str !{proc.run, fs.write, ffi.call}:
     sem "Synthesize speech audio from text (TTS); returns the output path"
     return python.call("multimodal_bridge", "speak", [text, out_path])
 ```
@@ -131,7 +131,7 @@ def backend_profile() -> str !{proc.run, ffi.call}
 # `def chat`
 
 ```sema
-def chat(prompt: str) -> str !{model.invoke}
+def chat(prompt: str) !{model.invoke, ffi.call}
 ```
 
 **Parameters**
@@ -140,14 +140,12 @@ def chat(prompt: str) -> str !{model.invoke}
 |---|---|
 | `prompt` | `str` |
 
-**Returns** `str`
-
-**Effects** `!{model.invoke}`
+**Effects** `!{model.invoke, ffi.call}`
 
 # `def ask`
 
 ```sema
-def ask(question: str, toolset: list) -> str !{model.invoke}
+def ask(question: str, toolset: list) !{model.invoke, ffi.call}
 ```
 
 **Parameters**
@@ -157,14 +155,12 @@ def ask(question: str, toolset: list) -> str !{model.invoke}
 | `question` | `str` |
 | `toolset` | `list` |
 
-**Returns** `str`
-
-**Effects** `!{model.invoke}`
+**Effects** `!{model.invoke, ffi.call}`
 
 # `def embed_text`
 
 ```sema
-def embed_text(text: str) -> list[f64] !{model.embed}
+def embed_text(text: str) !{model.embed}
 ```
 
 **Parameters**
@@ -173,14 +169,12 @@ def embed_text(text: str) -> list[f64] !{model.embed}
 |---|---|
 | `text` | `str` |
 
-**Returns** `list[f64]`
-
 **Effects** `!{model.embed}`
 
 # `def similarity`
 
 ```sema
-def similarity(a: str, b: str) -> f64 !{model.embed}
+def similarity(a: str, b: str) !{model.embed}
 ```
 
 **Parameters**
@@ -189,8 +183,6 @@ def similarity(a: str, b: str) -> f64 !{model.embed}
 |---|---|
 | `a` | `str` |
 | `b` | `str` |
-
-**Returns** `f64`
 
 **Effects** `!{model.embed}`
 
@@ -283,7 +275,7 @@ def speak(text: str, out_path: str) -> str !{proc.run, fs.write, ffi.call}
 # `def exercise_fixture`
 
 ```sema
-def exercise_fixture(out_path: str) -> list[str] !{proc.run, fs.read, fs.write, ffi.call}
+def exercise_fixture(out_path: str) !{proc.run, fs.read, fs.write, ffi.call}
 ```
 
 **Parameters**
@@ -292,17 +284,13 @@ def exercise_fixture(out_path: str) -> list[str] !{proc.run, fs.read, fs.write, 
 |---|---|
 | `out_path` | `str` |
 
-**Returns** `list[str]`
-
 **Effects** `!{proc.run, fs.read, fs.write, ffi.call}`
 
 # `def main`
 
 ```sema
-def main() -> None !{proc.run, fs.read, fs.write, ffi.call, observe.record}
+def main() !{proc.run, fs.read, fs.write, ffi.call, observe.record}
 ```
-
-**Returns** `None`
 
 **Effects** `!{proc.run, fs.read, fs.write, ffi.call, observe.record}`
 

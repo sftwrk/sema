@@ -8,7 +8,7 @@ the separator as a parameter).
 
 from std.document import Report, render
 
-def main() -> str !{}:
+def main() !{}:
     nl = "\\n"
     sections_text = "## Alpha" + nl + "" + nl + "Body A [1]." + nl + "" + nl + "## Beta" + nl + "" + nl + "Body B [2]."
     r = Report(

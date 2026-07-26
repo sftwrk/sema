@@ -60,7 +60,7 @@ agent verifier(paper: Paper) -> Verification by verifier_model:
     budget model_calls=1, tokens=512
     ensure result.passed == true
 
-def proof_auditor(issue: ScientificIssue) -> AgentSpec[ScientificIssue, ProofFinding] !{}:
+def proof_auditor(issue: ScientificIssue) !{}:
     return AgentSpec(name="proof_auditor", input_type="ScientificIssue", output_type="ProofFinding",
                      sem="Redo the derivation, isolate the failed premise, and return a sound correction",
                      model="proof_model", tools=[], completion="contract", model_calls=2, tokens=1024)
@@ -81,7 +81,7 @@ circuit publish(state: ExperimentState) -> Paper !{agent.spawn, model.invoke}:
         return draft
     return Paper(title="No correction required", body=state.observation)
 
-def main() -> Paper !{agent.spawn, model.invoke}:
+def main() !{agent.spawn, model.invoke}:
     result = publish(ExperimentState(theorem="H", observation="counterexample"))
     print(result.title)
     return result
@@ -182,7 +182,7 @@ agent verifier(paper: Paper) -> Verification
 # `def proof_auditor`
 
 ```sema
-def proof_auditor(issue: ScientificIssue) -> AgentSpec[ScientificIssue, ProofFinding] !{}
+def proof_auditor(issue: ScientificIssue) !{}
 ```
 
 **Parameters**
@@ -190,8 +190,6 @@ def proof_auditor(issue: ScientificIssue) -> AgentSpec[ScientificIssue, ProofFin
 | name | type |
 |---|---|
 | `issue` | `ScientificIssue` |
-
-**Returns** `AgentSpec[ScientificIssue, ProofFinding]`
 
 **Effects** `!{}`
 
@@ -214,10 +212,8 @@ circuit publish(state: ExperimentState) -> Paper !{agent.spawn, model.invoke}
 # `def main`
 
 ```sema
-def main() -> Paper !{agent.spawn, model.invoke}
+def main() !{agent.spawn, model.invoke}
 ```
-
-**Returns** `Paper`
 
 **Effects** `!{agent.spawn, model.invoke}`
 

@@ -13,6 +13,8 @@ use sema_math::{
     uniform_log_likelihood, uniform_moments, uniform_pdf, uniform_ppf,
 };
 
+mod common;
+
 const CASES: usize = 64;
 const OUTCOMES_PER_CASE: usize = 47;
 const TIMEOUT: Duration = Duration::from_secs(30);
@@ -214,16 +216,17 @@ fn actual(case: &Case) -> Vec<f64> {
 }
 
 fn python() -> Option<OsString> {
-    std::env::var_os("SEMA_PYTHON").or_else(|| {
-        let path =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.venv/bin/python3");
-        path.is_file().then(|| path.into_os_string())
-    })
+    common::oracle_python_or_explain(None, &["numpy", "scipy"])
 }
 
 #[test]
 fn bounded_distribution_inference_matches_pinned_numpy_and_scipy() {
-    let python = python().expect("missing pinned distribution Python oracle");
+    let Some(python) = python() else {
+        // Unconfigured oracle: `oracle_python_or_explain` already printed the
+        // cause, so skip rather than fail. A CONFIGURED-but-unusable
+        // interpreter panics inside that helper and never reaches here.
+        return;
+    };
     let corpus = corpus();
     let unique = SystemTime::now()
         .duration_since(UNIX_EPOCH)

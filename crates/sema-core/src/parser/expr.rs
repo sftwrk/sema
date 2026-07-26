@@ -1300,9 +1300,9 @@ impl Parser {
                 let ret = self.type_()?;
                 let effects = if self.at(&Tok::Bang) {
                     self.bump();
-                    Some(self.effect_row()?)
+                    self.effect_row()?
                 } else {
-                    None
+                    EffectRow::Inferred
                 };
                 return Ok(Type {
                     span: start.merge(self.prev_span()),

@@ -6,6 +6,14 @@
 
 use crate::span::Span;
 
+pub use sema_syntax::{Directive, Membrane, SuiteKind};
+
+/// A callable's declared effect row over this crate's [`Effect`] entries.
+/// The three states — omitted, spelled out, wildcard — are
+/// [`sema_syntax::EffectRow`]'s variants; see that type for why they cannot be
+/// an `Option<Vec<_>>`.
+pub type EffectRow = sema_syntax::EffectRow<Effect>;
+
 #[derive(Debug, Clone)]
 pub struct Module {
     pub decls: Vec<Decl>,
@@ -25,8 +33,9 @@ pub enum DeclKind {
         module: Vec<String>,
         names: Option<Vec<(String, Option<String>)>>, // None = whole-module import
         alias: Option<String>,
-        /// "native" | "ported" | "" (plain)
-        membrane: String,
+        /// How the import reaches its target: through the package graph, or
+        /// through the `native`/`ported` foreign membrane.
+        membrane: Membrane,
     },
     Def(Box<FnDef>),
     /// A typed, capability-bearing model actor. Its function-shaped signature
@@ -41,6 +50,7 @@ pub enum DeclKind {
     Impl(Box<ImplDecl>),
     /// `model name = model(...)` or `name = model(...)`.
     Model {
+        pub_: bool,
         name: String,
         args: CallArgs,
     },
@@ -70,6 +80,9 @@ pub enum DeclKind {
     Provide(Box<FnDef>),
     /// `equation name(params) [-> T]: math block` (LANGUAGE §5.28).
     Equation(Box<crate::math_ast::EquationDef>),
+    /// `theorem name(params): math block` — a proposition elaborated to Lean 4
+    /// (LANGUAGE D109). Shares the equation body grammar; see `TheoremDef`.
+    Theorem(Box<crate::math_ast::TheoremDef>),
     /// Module-level constant binding or expression statement.
     Stmt(Stmt),
 }
@@ -109,8 +122,9 @@ pub struct FnDef {
     pub type_params: Vec<TypeParam>,
     pub params: Vec<Param>,
     pub ret: Option<Type>,
-    /// Effect row, if declared: `!{model.embed, fs.read("a/**")}`.
-    pub effects: Option<Vec<Effect>>,
+    /// Effect row: `!{model.embed, fs.read("a/**")}`, the explicit pure `!{}`,
+    /// the `!{*}` wildcard, or omitted (inferred, fail-closed).
+    pub effects: EffectRow,
     pub by: Option<Expr>,
     /// `ported def f(...) from "path"` — the translated-source path. When set,
     /// the effect row is derived from the differential-tested port (INTEROP),
@@ -162,26 +176,11 @@ pub enum ParamKind {
 pub struct Effect {
     pub span: Span,
     /// e.g. ["model", "embed"] or ["clock"] or ["ffi", "call"]. The `!{*}`
-    /// wildcard is stored as the single segment `["*"]` (a real effect can
-    /// never be lexed as `*`, so the sentinel is unambiguous).
+    /// wildcard is not an entry: it is `EffectRow::Wildcard`, so no path here
+    /// can ever be the old single-star sentinel path.
     pub path: Vec<String>,
     /// Effect instance arguments: `fs.read("assets/**")`.
     pub args: Vec<Expr>,
-}
-
-impl Effect {
-    /// The `!{*}` wildcard entry — "all effects" (§3.6). A loud, graded escape
-    /// hatch (allowed only at `assure bronze`), NOT the meaning of an omitted
-    /// row: silence is inferred/fail-closed, never a grant of everything.
-    pub fn is_wildcard(&self) -> bool {
-        self.path.len() == 1 && self.path[0] == "*"
-    }
-}
-
-/// True when an effect row (the `Vec<Effect>` inside a declared `!{...}`)
-/// carries the `!{*}` wildcard.
-pub fn row_is_wildcard(effects: &[Effect]) -> bool {
-    effects.iter().any(Effect::is_wildcard)
 }
 
 #[derive(Debug, Clone)]
@@ -238,13 +237,14 @@ pub struct OperatorDecl {
     pub op: String,
     pub params: Vec<Param>,
     pub ret: Option<Type>,
-    pub effects: Option<Vec<Effect>>,
+    pub effects: EffectRow,
     pub by: Option<Expr>,
     pub body: Block,
 }
 
 #[derive(Debug, Clone)]
 pub struct BridgeDecl {
+    pub pub_: bool,
     pub mode: String,
     pub name: String,
     pub from: Option<String>,
@@ -254,7 +254,7 @@ pub struct BridgeDecl {
 /// Generic soft-keyword suite: `kw name <head>: body`.
 #[derive(Debug, Clone)]
 pub struct SuiteDecl {
-    pub kw: String,
+    pub kw: SuiteKind,
     pub pub_: bool,
     pub name: String,
     /// `on <qualified>` for monitors/subscribers; `at <expr>` for services;
@@ -363,7 +363,7 @@ pub enum StmtKind {
     /// `expose ...`, `use template t(...)`, `restart kwargs`, `handle x: b`,
     /// `bind T = e`, `state a | b`, transitions, etc.
     Directive {
-        name: String,
+        name: Directive,
         /// Positional argument expressions (parsed loosely, spans kept).
         args: Vec<Expr>,
         /// `k=v` pairs after or among args.
@@ -386,12 +386,7 @@ pub fn callable_signature_preamble_len(body: &[Stmt]) -> usize {
             StmtKind::Expr(expression) => {
                 matches!(&expression.kind, ExprKind::Lit(Lit::Str(_)))
             }
-            StmtKind::Directive { name, .. } => {
-                matches!(
-                    name.as_str(),
-                    "budget" | "differential" | "repair" | "symbol" | "use"
-                )
-            }
+            StmtKind::Directive { name, .. } => name.in_preamble(),
             _ => false,
         })
         .count()
@@ -500,7 +495,7 @@ pub enum TypeKind {
     Fn {
         params: Vec<Type>,
         ret: Box<Type>,
-        effects: Option<Vec<Effect>>,
+        effects: EffectRow,
     },
     /// `None` in `Option`-position annotations etc.
     None,
@@ -548,16 +543,22 @@ impl Type {
                     .collect::<Vec<_>>()
                     .join(", ");
                 let mut rendered = format!("({params}) -> {}", ret.canonical());
-                if let Some(effects) = effects {
-                    rendered.push_str(" !{");
-                    rendered.push_str(
-                        &effects
-                            .iter()
-                            .map(|effect| effect.path.join("."))
-                            .collect::<Vec<_>>()
-                            .join(", "),
-                    );
-                    rendered.push('}');
+                match effects {
+                    EffectRow::Inferred => {}
+                    EffectRow::Declared(effects) => {
+                        rendered.push_str(" !{");
+                        rendered.push_str(
+                            &effects
+                                .iter()
+                                .map(|effect| effect.path.join("."))
+                                .collect::<Vec<_>>()
+                                .join(", "),
+                        );
+                        rendered.push('}');
+                    }
+                    // The wildcard renders as it is written; it has no entries
+                    // to join, which is exactly why it is not one.
+                    EffectRow::Wildcard(_) => rendered.push_str(" !{*}"),
                 }
                 rendered
             }

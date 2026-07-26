@@ -14,7 +14,7 @@ clustering, and are proven identical (`equiv_purify`). The native `semantic.clus
 /`dedup` verbs (design ⑧) supply the clustering in practice; they are tested
 behaviorally in Sema.
 
-Run via the sanctioned venv:  .venv/bin/python3 purify_ref.py
+Run via the operator-named interpreter:  "$SEMA_PYTHON" purify_ref.py
 """
 from __future__ import annotations
 

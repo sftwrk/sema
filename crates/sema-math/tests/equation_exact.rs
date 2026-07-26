@@ -1,9 +1,12 @@
 //! Equation exact-integer/rational acceptance gate (PRODUCTION-READINESS §2:
 //! equation `MathKind::Int` arbitrary precision, exact decimal literals,
-//! exact rounding). Oracle: CPython `int`/`fractions.Fraction` via one pinned
-//! interpreter subprocess (`.venv/bin/python3`, python 3.x + sympy 1.14.0
-//! environment; only the standard library is imported). A run that skips the
-//! oracle is NOT green — the test fails closed when the interpreter is absent.
+//! exact rounding). Oracle: CPython `int`/`fractions.Fraction` via one
+//! operator-named interpreter subprocess (`SEMA_PYTHON`; only the standard
+//! library is imported). There is no compiled-in interpreter path: the gate
+//! skips when none is named and fails when one is named but unusable.
+//! `SEMA_REQUIRE_PYTHON_PARITY=1`, which the release gate sets
+//! (`scripts/run_scientific_release_gates.sh`), refuses the skip — so a run
+//! that skips this oracle is still NOT green in CI.
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -13,6 +16,9 @@ use sema_core::ast::DeclKind;
 use sema_core::math_ast::{EqItemKind, EquationDef};
 use sema_core::parser;
 use sema_math::{EvalCtx, MathError, MathValue};
+
+#[macro_use]
+mod common;
 
 fn equation(src: &str) -> EquationDef {
     let module = parser::parse(src).expect("parse");
@@ -245,13 +251,6 @@ fn resource_ceilings_are_typed() {
 
 // ---- Python int/Fraction differential oracle -------------------------------
 
-fn oracle_python() -> PathBuf {
-    if let Some(path) = std::env::var_os("SEMA_PYTHON") {
-        return path.into();
-    }
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../.venv/bin/python3")
-}
-
 const ORACLE_SCRIPT: &str = r#"
 import sys
 from fractions import Fraction
@@ -310,13 +309,7 @@ fn rational_src(numer: &str, denom: &str) -> String {
 
 #[test]
 fn python_fraction_oracle_parity() {
-    let oracle_python = oracle_python();
-    assert!(
-        oracle_python.exists(),
-        "pinned Python oracle interpreter missing at {}; \
-         a skipped oracle is not a green run (PRODUCTION-READINESS §3.2)",
-        oracle_python.display()
-    );
+    let oracle_python = PathBuf::from(oracle_or_skip!(None, &[]));
 
     // Seeded numerator/denominator pools: i64 boundaries, >2^53, 30+ digit
     // integers, small rationals, negatives, and decimal-literal fractions.

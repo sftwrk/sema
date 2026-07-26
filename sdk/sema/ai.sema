@@ -15,67 +15,67 @@ import tools
 
 # ---- text ----------------------------------------------------------------
 
-def chat(prompt: str) -> str !{model.invoke}:
+pub def chat(prompt: str) -> str !{model.invoke, ffi.call}:
     sem "Generate a natural-language response with the configured text model"
     return tools.run(prompt, []).get("answer")
 
-def ask(question: str, toolset: list) -> str !{model.invoke}:
+pub def ask(question: str, toolset: list) -> str !{model.invoke, ffi.call}:
     sem "Answer a question, letting the model call the given Sema functions as tools"
     return tools.run(question, toolset).get("answer")
 
-def complete(prompt: str, max_tokens: int) -> str !{model.invoke}:
+pub def complete(prompt: str, max_tokens: int) -> str !{model.invoke}:
     sem "Raw text completion with the configured model (no tools)"
     return generate(prompt, max_tokens)
 
-def chat_stream(prompt: str, max_tokens: int) -> list[str] !{model.invoke}:
+pub def chat_stream(prompt: str, max_tokens: int) -> list[str] !{model.invoke}:
     sem "Stream a completion token-by-token; prints live and returns the chunks"
     return generate_stream(prompt, max_tokens)
 
-def chat_batch(prompts: list, max_tokens: int) -> list[str] !{model.invoke}:
+pub def chat_batch(prompts: list, max_tokens: int) -> list[str] !{model.invoke}:
     sem "Answer many prompts at once; auto-distributed across model resources"
     return generate_batch(prompts, max_tokens)
 
 # ---- embeddings ----------------------------------------------------------
 
-def embed_text(text: str) -> list[f64] !{model.embed}:
+pub def embed_text(text: str) -> list[f64] !{model.embed}:
     sem "Embed text into a vector with the configured embedding model"
     return embed(text)
 
-def similarity(a: str, b: str) -> f64 !{model.embed}:
+pub def similarity(a: str, b: str) -> f64 !{model.embed}:
     sem "Cosine similarity of two texts' embeddings"
     return (a ~= b).score
 
 # ---- vision (reuses a small HF caption/vision model) ---------------------
 
-def caption(image_path: str) -> str !{proc.run, fs.read}:
+pub def caption(image_path: str) -> str !{proc.run, fs.read, ffi.call}:
     sem "Describe an image in natural language"
     return python.call("sema_lang_sdk.vision", "caption", [image_path])
 
-def vqa(image_path: str, question: str) -> str !{proc.run, fs.read}:
+pub def vqa(image_path: str, question: str) -> str !{proc.run, fs.read, ffi.call}:
     sem "Answer a question about an image"
     return python.call("sema_lang_sdk.vision", "vqa", [image_path, question])
 
 # ---- OCR -----------------------------------------------------------------
 
-def ocr(image_path: str) -> str !{proc.run, fs.read}:
+pub def ocr(image_path: str) -> str !{proc.run, fs.read, ffi.call}:
     sem "Extract text from an image (OCR)"
     return python.call("sema_lang_sdk.ocr", "read", [image_path])
 
 # ---- speech --------------------------------------------------------------
 
-def transcribe(audio_path: str) -> str !{proc.run, fs.read}:
+pub def transcribe(audio_path: str) -> str !{proc.run, fs.read, ffi.call}:
     sem "Transcribe speech from an audio file to text (STT)"
     return python.call("sema_lang_sdk.stt", "transcribe", [audio_path])
 
-def speak(text: str, out_path: str) -> str !{proc.run, fs.write}:
+pub def speak(text: str, out_path: str) -> str !{proc.run, fs.write, ffi.call}:
     sem "Synthesize speech audio from text (TTS); returns the output path"
     return python.call("sema_lang_sdk.tts", "speak", [text, out_path])
 
-def transcribe_streaming(audio_path: str) -> list[str] !{model.invoke, fs.read}:
+pub def transcribe_streaming(audio_path: str) -> list[str] !{model.invoke, fs.read}:
     sem "Transcribe audio progressively, one 30s window at a time (native Whisper)"
     return transcribe_stream(audio_path)
 
-def speak_streaming(text: str, out_dir: str) -> list[str] !{proc.run, fs.write}:
+pub def speak_streaming(text: str, out_dir: str) -> list[str] !{proc.run, fs.write, ffi.call}:
     sem "Stream TTS sentence-by-sentence so playback can start on the first one"
     mut paths: list[str] = []
     mut i = 0
@@ -91,11 +91,11 @@ def speak_streaming(text: str, out_dir: str) -> list[str] !{proc.run, fs.write}:
 # A text model can still "see" and "hear": compose() resolves image/audio parts
 # to text via the configured vision/STT models before the model call.
 
-def chat_mm(messages: list) -> str !{model.invoke, fs.read}:
+pub def chat_mm(messages: list) -> str !{model.invoke, fs.read}:
     sem "Chat with a list of multimodal messages; resolves image/audio to text"
     return generate(compose(messages), 256)
 
-def voice_reply(audio_in: str, reply_wav: str) -> str !{model.invoke, fs.read, fs.write}:
+pub def voice_reply(audio_in: str, reply_wav: str) -> str !{model.invoke, proc.run, fs.read, fs.write, ffi.call}:
     sem "Speech-to-speech: transcribe audio in, generate a reply, synthesize it out"
     said = compose([message("user", [audio(audio_in)])])
     answer = generate(said, 256)

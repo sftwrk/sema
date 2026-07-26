@@ -3,20 +3,15 @@
 //! default-method bodies lean on. Runtime behavior is asserted end-to-end and
 //! the static conformance obligations are asserted via `sema check`.
 
-use std::collections::hash_map::DefaultHasher;
 use std::fs;
-use std::hash::{Hash, Hasher};
-use std::path::PathBuf;
 
 use sema_runtime::check::{check_project, Diagnostic, Severity};
 
+mod common;
+
 /// Run a whole `main.sema` and return `main()`'s displayed result.
 fn run(src: &str) -> Result<String, String> {
-    let mut h = DefaultHasher::new();
-    src.hash(&mut h);
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join("traits")
-        .join(format!("r{:x}", h.finish()));
+    let root = common::fixture_root("traits");
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(root.join("src/main.sema"), src).unwrap();
@@ -25,11 +20,7 @@ fn run(src: &str) -> Result<String, String> {
 
 /// Static-check a whole `main.sema`, returning its diagnostics.
 fn check(src: &str) -> Vec<Diagnostic> {
-    let mut h = DefaultHasher::new();
-    src.hash(&mut h);
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join("traits-chk")
-        .join(format!("c{:x}", h.finish()));
+    let root = common::fixture_root("traits-chk");
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(root.join("src/main.sema"), src).unwrap();

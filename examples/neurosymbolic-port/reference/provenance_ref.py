@@ -6,7 +6,7 @@ helpers: assign each unique source
 URL a stable global id (first-seen order), then rewrite each search result's
 local `[n]` citation markers to the global ids by exact-position splice.
 
-Run via the sanctioned venv:  .venv/bin/python3 provenance_ref.py
+Run via the operator-named interpreter:  "$SEMA_PYTHON" provenance_ref.py
 """
 from __future__ import annotations
 

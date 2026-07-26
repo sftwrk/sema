@@ -10,7 +10,7 @@ not hand-built pickle paths.
 The golden reports the computed results for a repeated-key sequence plus the miss
 count (how many times the body actually ran).
 
-Run via the sanctioned venv:  .venv/bin/python3 cache_ref.py
+Run via the operator-named interpreter:  "$SEMA_PYTHON" cache_ref.py
 """
 from __future__ import annotations
 

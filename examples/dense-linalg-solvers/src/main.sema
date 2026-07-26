@@ -43,7 +43,7 @@ test "least squares returns the minimum-norm solution and diagnostics":
 test "rank deficiency has an explicit infinite condition number":
     check singular_condition() == math.inf
 
-def main() -> dict !{}:
+def main() !{}:
     profile = rectangular_profile()
     fit = minimum_norm_fit()[0]
     return {

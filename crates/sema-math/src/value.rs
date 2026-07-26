@@ -9,7 +9,7 @@ use std::rc::Rc;
 use num_bigint::BigInt;
 use num_rational::BigRational;
 use num_traits::{One, ToPrimitive, Zero};
-use sema_core::math_ast::{EqItem, MathExpr};
+use sema_core::math_ast::{EquationDef, MathExpr};
 
 use crate::approx_domains::Complex64;
 
@@ -157,8 +157,24 @@ pub struct FuncVal {
 pub enum FuncBody {
     /// `f(x) := <expr>`
     Expr(MathExpr),
-    /// `equation f(..): <items>`
-    Block(Vec<EqItem>),
+    /// `equation f(..): <items>`. Holds the shared `EquationDef` rather than a
+    /// copy of its `body`, so registering an equation is a refcount bump
+    /// instead of a deep clone of the whole body AST.
+    Block(Rc<EquationDef>),
+    /// A scientific unary kernel (`sin`, `sqrt`, …) lifted into a value by
+    /// `∘`. Bare kernel names are not values anywhere else in the language —
+    /// they are only callable — so composition is the sole constructor.
+    Native {
+        canonical: &'static str,
+        kernel: fn(f64) -> f64,
+    },
+    /// `f ∘ g`: apply `inner` first, then feed its single result to `outer`
+    /// (see `EvalCtx::eval_compose` for the full semantics). Both halves are
+    /// shared, so building a composition never copies a body.
+    Compose {
+        outer: Rc<FuncVal>,
+        inner: Rc<FuncVal>,
+    },
 }
 
 #[derive(Debug, Clone)]

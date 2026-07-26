@@ -1,0 +1,37 @@
+# Theorems (§5.28, D109): `theorem name(params):` states a proposition in the
+# equation notation and computes no value, so it takes no `-> type`. Bodies
+# below are taken from examples/lean-theorems/src/main.sema — typed parameters,
+# a quantified body over a half-open range, and the long-arrow spellings
+# `⟹`/`⟺` the reference lexer normalizes to `⇒`/`⇔`.
+
+theorem succ_bound(x: int, y: int):
+    x < y ⟹ x + 1 ≤ y
+
+
+theorem div_mod_reconstructs(n: int):
+    2 * (n // 2) + n % 2 = n
+
+
+theorem nat_is_non_negative(n: nat):
+    n ≥ 0
+
+
+# A `Range` binder domain is half-open, so the quantifier carries `0 ≤ i` and
+# `i < n` inside the `∀`.
+theorem range_is_half_open(n: int):
+    ∀ i ∈ 0..n : i < n
+
+
+theorem positive_iff_at_least_one(x: int):
+    x > 0 ⟺ x ≥ 1
+
+
+# No parameters and no quantifiers: the proposition is closed.
+theorem product_is_exact():
+    7 * 6 = 42
+
+
+# `theorem` is a soft keyword, so it stays an ordinary identifier everywhere a
+# `theorem Name(` head does not follow.
+def cite(theorem: str) -> str !{}:
+    return theorem

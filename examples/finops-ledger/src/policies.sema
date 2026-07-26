@@ -1,6 +1,6 @@
 from finops_ledger.domain import BankLine, SuspiciousActivityDraft
 
-policy LedgerOps:
+pub policy LedgerOps:
     allow:
         fs.read("inbound/**"), fs.read("state/**"), fs.write("state/**"), fs.write("out/metrics/**")
         env.read                       # FINOPS_-prefixed config overrides (config `source env`)
@@ -24,7 +24,7 @@ policy LedgerOps:
             policy.change("LedgerOps")
     justification "Bank files and payment memos are untrusted; reconciliation must be deterministic and auditable."
 
-policy RegulatedExport:
+pub policy RegulatedExport:
     allow:
         fs.write("out/regulatory/**")
         net.connect("regulator-gateway.internal:443")
@@ -53,7 +53,7 @@ policy AnalystWorkbench:
             fetch("https://paste.example/case")
     justification "Analyst review can inspect cases but cannot exfiltrate or execute generated material."
 
-def replace_digits_after_prefix(text: str, prefix: str, replacement: str) -> str !{}:
+pub def replace_digits_after_prefix(text: str, prefix: str, replacement: str) -> str !{}:
     require prefix != "" and replacement != ""
     mut out = ""
     mut redact = false
@@ -74,7 +74,7 @@ def replace_digits_after_prefix(text: str, prefix: str, replacement: str) -> str
         i = i + 1
     return out
 
-def redact_account_number(text: str) -> str !{}:
+pub def redact_account_number(text: str) -> str !{}:
     ensure len(result) == len(text)
     return replace_digits_after_prefix(text, "acct", "*")
 

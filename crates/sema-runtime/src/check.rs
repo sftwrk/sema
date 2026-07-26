@@ -10,6 +10,10 @@ use sema_core::ast::*;
 use sema_core::parser;
 use sema_core::span::{SourceMap, Span};
 
+use crate::effect_infer::EffectSummary;
+use crate::effects::{self, RowVerdict};
+use crate::visibility::{self, ModuleSurface};
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Severity {
     Error,
@@ -81,13 +85,23 @@ pub fn check_file(path: &Path) -> Vec<Diagnostic> {
     let mut diags = Vec::new();
     duplicate_defs(&file, &src, &module, &mut diags);
     let grade = module_grade(&file, &src, &module, Grade::Bronze, &mut diags);
-    effect_rows(&file, &src, &module, grade, &mut diags);
+    // Single-file view: inference sees only this module, so a call into a
+    // sibling is undetermined here and determined by `check_project`. That can
+    // only ask for a row the project check does not, never the reverse.
+    let effects = crate::typecheck::infer_effects(&[&module]);
+    effect_rows(&file, &src, &module, grade, &effects, 0, &mut diags);
     agentic_declarations(&file, &src, &module, grade, &mut diags);
     contract_positions(&file, &src, &module, &mut diags);
     decorator_contracts(&file, &src, &module, &mut diags);
     policy_examples(&file, &src, &module, &mut diags);
+    theorem_elaboration(&file, &src, &module, &mut diags);
     effect_row_typos(&file, &src, &module, &mut diags);
     unrecognized_directives(&file, &src, &module, &mut diags);
+    // Single-file view: the whole-project type checker (which owns the rest of
+    // the return-type rules) does not run here, so the two that need nothing
+    // beyond this module are reported directly. `check_project` gets all of
+    // them from `typecheck::check` instead, so neither is reported twice.
+    exported_return_types(&file, &src, &module, &mut diags);
     crate::totality::verify_module(&file, &src, &module, &mut diags);
     // Single-file view: check conformance/bounds against what this file can see
     // (no cross-module traits), so unknown-name warnings are suppressed.
@@ -104,6 +118,7 @@ pub fn check_project(root: &Path) -> Result<Vec<Diagnostic>, String> {
     let root = canonical_root.as_path();
     let mut modules: Vec<(String, String, String, Module)> = Vec::new(); // (module, file, src, ast)
     let mut diags = Vec::new();
+    let mut grades: Vec<Grade> = Vec::new();
     let manifest_grade = manifest_grade(root)?;
 
     let discovered = crate::loader::discover_project_modules(root, true)?;
@@ -114,11 +129,12 @@ pub fn check_project(root: &Path) -> Result<Vec<Diagnostic>, String> {
             Ok(module) => {
                 duplicate_defs(&file, &src, &module, &mut diags);
                 let grade = module_grade(&file, &src, &module, manifest_grade, &mut diags);
-                effect_rows(&file, &src, &module, grade, &mut diags);
+                grades.push(grade);
                 agentic_declarations(&file, &src, &module, grade, &mut diags);
                 contract_positions(&file, &src, &module, &mut diags);
                 decorator_contracts(&file, &src, &module, &mut diags);
                 policy_examples(&file, &src, &module, &mut diags);
+                theorem_elaboration(&file, &src, &module, &mut diags);
                 effect_row_typos(&file, &src, &module, &mut diags);
                 unrecognized_directives(&file, &src, &module, &mut diags);
                 crate::totality::verify_module(&file, &src, &module, &mut diags);
@@ -134,102 +150,434 @@ pub fn check_project(root: &Path) -> Result<Vec<Diagnostic>, String> {
     }
 
     // Trait/conformance checking has the full project in view (§3.9): a trait
-    // in one module can be implemented by a type in another. Gather the global
-    // trait registry + per-type provided methods once, then check each module.
-    let all_mods: Vec<&Module> = modules.iter().map(|(_, _, _, m)| m).collect();
-    let traits = gather_traits(&all_mods);
-    let provided = gather_provided(&all_mods);
+    // in one module can be implemented by a type in another. Stdlib modules the
+    // project imports join that view too — otherwise `struct T (Monoid)` against
+    // a `std.algebra` trait reads as a conformance to an unknown trait and skips
+    // every obligation, laws included.
+    let project_mods: Vec<&Module> = modules.iter().map(|(_, _, _, m)| m).collect();
+    let imported_stdlib = imported_stdlib_modules(&modules);
+    let mut trait_mods = project_mods.clone();
+    trait_mods.extend(imported_stdlib.iter().map(|(_, module)| module));
+    let traits = gather_traits(&trait_mods);
+    let provided = gather_provided(&trait_mods);
     for (_, file, src, module) in &modules {
         conformance(file, src, module, &traits, &provided, true, &mut diags);
     }
 
     // Static type checking (§3.1): conservative, whole-project — call arity,
     // struct fields, and literal/return base mismatches, only where certain.
-    // Findings come back per module (same order) so each maps to its own file.
-    let per_module = crate::typecheck::check(&all_mods);
+    // Findings come back per module (same order) so each maps to its own file;
+    // stdlib modules stay out of this pass, which reports against project files.
+    let (per_module, effects) = crate::typecheck::check_and_infer(&project_mods);
     for ((_, file, src, _), findings) in modules.iter().zip(per_module) {
         for (span, msg) in findings {
             diags.push(Diagnostic::new(file, src, span, msg));
         }
     }
 
+    // §3.6: which callables still owe an explicit row is decided from the same
+    // whole-project inference, so it runs after the pass that produces it.
+    for (index, ((_, file, src, module), grade)) in modules.iter().zip(&grades).enumerate() {
+        effect_rows(file, src, module, *grade, &effects, index, &mut diags);
+    }
+
     provider_collisions(&modules, &mut diags);
 
-    // Exported names per module.
-    let mut exports: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    for (name, _, _, module) in &modules {
-        exports.insert(name.clone(), top_level_names(module));
-    }
-    let project_package = root
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("app")
-        .replace('-', "_");
-    let mut short_candidates = BTreeMap::<String, Vec<String>>::new();
-    for name in exports.keys().filter(|name| name.contains('.')) {
-        if let Some(stem) = name.rsplit('.').next() {
-            short_candidates
-                .entry(stem.to_string())
-                .or_default()
-                .push(name.clone());
-        }
-    }
-    let short_aliases = short_candidates
-        .into_iter()
-        .filter_map(|(stem, candidates)| {
-            if candidates.len() == 1 && !exports.contains_key(&stem) {
-                Some((stem, candidates[0].clone()))
-            } else {
-                None
-            }
-        })
-        .collect::<BTreeMap<_, _>>();
+    import_visibility(root, &modules, &imported_stdlib, &mut diags);
+    Ok(diags)
+}
 
-    // Import resolution.
-    for (_, file, src, module) in &modules {
+type CheckedModules = [(String, String, String, Module)];
+
+/// Parse the stdlib modules the project imports, paired with the stem they are
+/// importable under.
+///
+/// Two passes need them: trait/conformance checking, so a project implementing
+/// a `std.*` trait is held to its obligations, and import resolution, so a
+/// `std.*` import is held to the shipped module's public surface (§5.18) at
+/// check time instead of only at load time. Only imported stems are parsed:
+/// the stdlib is twenty-odd modules and `check` runs on every keystroke through
+/// the LSP. A stdlib module that fails to parse is skipped — that is a compiler
+/// bug, not a diagnostic to hang on a user's file.
+fn imported_stdlib_modules(modules: &CheckedModules) -> Vec<(&'static str, Module)> {
+    let mut stems = BTreeSet::new();
+    for (_, _, _, module) in modules {
         for decl in &module.decls {
             let DeclKind::Import {
                 module: path,
-                names,
                 membrane,
                 ..
             } = &decl.kind
             else {
                 continue;
             };
-            if !membrane.is_empty() {
-                continue; // native/ported packages are external
+            if membrane.is_foreign() {
+                continue; // native/ported leave the Sema package graph
             }
-            let Some(names) = names else { continue };
-            let qualified = if path.first().map(String::as_str) == Some(project_package.as_str()) {
-                path[1..].join(".")
-            } else {
-                path.join(".")
-            };
-            let source_mod = if exports.contains_key(&qualified) {
-                qualified
-            } else if let Some(target) = short_aliases.get(&qualified) {
-                target.clone()
-            } else {
-                path.last().cloned().unwrap_or_default()
-            };
-            // Only check imports that target a sibling module in this project.
-            let Some(exported) = exports.get(&source_mod) else {
-                continue;
-            };
-            for (n, _) in names {
-                if !exported.contains(n) {
-                    diags.push(Diagnostic::new(
-                        file,
-                        src,
-                        decl.span,
-                        format!("`{n}` is not exported by module `{source_mod}`"),
-                    ));
-                }
+            if let Some(stem) = visibility::stdlib_stem(path) {
+                stems.insert(stem.to_string());
             }
         }
     }
-    Ok(diags)
+    // §5.46: a project module of the same stem shadows the shipped one, so the
+    // stdlib module is not the one that loads and must not be consulted by any
+    // pass. Applying that here keeps one place deciding it for both consumers.
+    let project: BTreeSet<&str> = modules.iter().map(|(name, ..)| name.as_str()).collect();
+    crate::stdlib::STDLIB
+        .iter()
+        .filter(|(stem, _)| stems.contains(*stem) && !project.contains(*stem))
+        .filter_map(|(stem, source)| Some((*stem, parser::parse(source).ok()?)))
+        .collect()
+}
+
+/// Cross-module import resolution and visibility (§5.18): every name a module
+/// imports must be part of the target's public surface, `x.N` through a
+/// namespace alias obeys the same rule, and the import graph must be acyclic.
+///
+/// The embedded stdlib is not on disk, so it is never one of `modules` — but
+/// the loader does resolve `std.…` imports against it and does enforce §5.18
+/// there, so a project importing a private stdlib name used to pass `check`
+/// and die at load. Its public *surface* therefore joins the lookup table
+/// below. Nothing else does: stdlib modules stay out of `modules`, so no
+/// per-file pass reads their bodies, no diagnostic can be attributed to a file
+/// the user did not write, and they are never nodes of the import graph.
+///
+/// Imports that leave the project by any other route — installed packages and
+/// `native`/`ported` membranes — still resolve to no surface here and are
+/// checked at load time, where the full package graph is in view.
+fn import_visibility(
+    root: &Path,
+    modules: &CheckedModules,
+    stdlib: &[(&'static str, Module)],
+    diags: &mut Vec<Diagnostic>,
+) {
+    let surfaces: BTreeMap<&str, ModuleSurface> = modules
+        .iter()
+        .map(|(name, _, _, module)| (name.as_str(), visibility::surface(module)))
+        .collect();
+    // Shadowed stems are already gone (`imported_stdlib_modules`), so every
+    // entry here is a module the loader would really bind.
+    let stdlib: BTreeMap<&str, ModuleSurface> = stdlib
+        .iter()
+        .map(|(stem, module)| (*stem, visibility::surface(module)))
+        .collect();
+    let project_package = root
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("app")
+        .replace('-', "_");
+    // A module grouped into a subfolder keeps its folder-qualified id but stays
+    // importable by its bare stem when that stem is unambiguous (D80).
+    let mut candidates = BTreeMap::<&str, Vec<&str>>::new();
+    for name in surfaces.keys().filter(|name| name.contains('.')) {
+        if let Some(stem) = name.rsplit('.').next() {
+            candidates.entry(stem).or_default().push(name);
+        }
+    }
+    let short_aliases: BTreeMap<&str, &str> = candidates
+        .into_iter()
+        .filter_map(|(stem, found)| match found.as_slice() {
+            [only] if !surfaces.contains_key(stem) => Some((stem, *only)),
+            _ => None,
+        })
+        .collect();
+
+    let mut graph = visibility::ImportGraph::new();
+    for (name, file, src, module) in modules {
+        let mut imports = BTreeSet::new();
+        let mut namespaces = BTreeMap::new();
+        for decl in &module.decls {
+            let DeclKind::Import {
+                module: path,
+                names,
+                alias,
+                membrane,
+                ..
+            } = &decl.kind
+            else {
+                continue;
+            };
+            if membrane.is_foreign() {
+                continue; // native/ported enter through a membrane, not the package graph
+            }
+            let Some((source, surface)) =
+                resolve_surface(path, &project_package, &surfaces, &short_aliases, &stdlib)
+            else {
+                continue;
+            };
+            // Only project modules are graph nodes: the stdlib is a leaf of the
+            // package graph here, and cycle detection stays a project question.
+            if surfaces.contains_key(source) {
+                imports.insert(source.to_string());
+            }
+            let Some(names) = names else {
+                // `import a.b [as x]` — members are checked at each use site.
+                if let Some(bind) = alias.as_ref().or_else(|| path.last()) {
+                    namespaces.insert(bind.clone(), (source, surface));
+                }
+                continue;
+            };
+            for (imported, _) in names {
+                // A private name and a missing one are different mistakes: one
+                // is a visibility fix, the other a typo.
+                let message = if surface.public.contains(imported) {
+                    continue;
+                } else if surface.is_private(imported) {
+                    visibility::private_import_error(imported, source)
+                } else {
+                    format!("`{imported}` is not exported by module `{source}`")
+                };
+                diags.push(Diagnostic::new(file, src, decl.span, message));
+            }
+        }
+        namespace_members(file, src, module, &namespaces, diags);
+        graph.insert(name.clone(), imports);
+    }
+
+    let Some(cycle) = visibility::find_import_cycle(&graph) else {
+        return;
+    };
+    // Anchor the cycle on the import that closes it in the first module named,
+    // so the diagnostic points at an edge the author can actually cut.
+    let Some((_, file, src, module)) = modules.iter().find(|(name, ..)| *name == cycle[0]) else {
+        return;
+    };
+    let closing = module.decls.iter().find(|decl| {
+        let DeclKind::Import {
+            module: path,
+            membrane,
+            ..
+        } = &decl.kind
+        else {
+            return false;
+        };
+        !membrane.is_foreign()
+            && resolve_module(path, &project_package, &surfaces, &short_aliases)
+                == cycle.get(1).map(String::as_str)
+    });
+    let span = closing.map_or(Span::dummy(), |decl| decl.span);
+    diags.push(Diagnostic::new(
+        file,
+        src,
+        span,
+        visibility::import_cycle_error(&cycle),
+    ));
+}
+
+/// Resolve an import path to a module of this project, or `None` when it names
+/// something outside it.
+fn resolve_module<'a>(
+    path: &[String],
+    project_package: &str,
+    surfaces: &BTreeMap<&'a str, ModuleSurface>,
+    short_aliases: &BTreeMap<&'a str, &'a str>,
+) -> Option<&'a str> {
+    // The package name is the import root, so `pkg.a.b` and `a.b` are the same
+    // module (§5.18).
+    let qualified = match path.split_first() {
+        Some((head, rest)) if head == project_package => rest.join("."),
+        _ => path.join("."),
+    };
+    surfaces
+        .get_key_value(qualified.as_str())
+        .map(|(name, _)| *name)
+        .or_else(|| short_aliases.get(qualified.as_str()).copied())
+        .or_else(|| {
+            let leaf = path.last()?.as_str();
+            surfaces.get_key_value(leaf).map(|(name, _)| *name)
+        })
+}
+
+/// The module an import path names, paired with the public surface `check`
+/// holds it to: a module of this project, or — for an explicit `std.<stem>`
+/// path — the embedded stdlib module the loader would bind.
+///
+/// Project modules are tried first, which is exactly §5.46's shadowing rule:
+/// `src/json.sema` wins over `std.json`. `std.…` is the only form that is
+/// unambiguous from here — `loader::import_source` resolves it before it
+/// consults the installed-package alias table, which `check` does not build.
+/// A *bare* stem is therefore left unresolved, as it always was: it may name
+/// an installed package that outranks the stdlib at load time, and guessing
+/// would trade this blind spot for a false positive.
+fn resolve_surface<'s>(
+    path: &[String],
+    project_package: &str,
+    surfaces: &'s BTreeMap<&'s str, ModuleSurface>,
+    short_aliases: &BTreeMap<&'s str, &'s str>,
+    stdlib: &'s BTreeMap<&'s str, ModuleSurface>,
+) -> Option<(&'s str, &'s ModuleSurface)> {
+    if let Some(name) = resolve_module(path, project_package, surfaces, short_aliases) {
+        return Some((name, &surfaces[name]));
+    }
+    stdlib
+        .get_key_value(visibility::stdlib_stem(path)?)
+        .map(|(stem, surface)| (*stem, surface))
+}
+
+/// `import a.b as x` then `x.N`: the member must be part of `a.b`'s public
+/// surface, the same rule `from a.b import N` obeys (§5.18).
+///
+/// Only the module-private case is reported. An *unknown* member is left
+/// alone: a namespace handle also exposes bindings a module's top level
+/// creates while it runs, which no static surface can enumerate.
+fn namespace_members(
+    file: &str,
+    src: &str,
+    module: &Module,
+    namespaces: &BTreeMap<String, (&str, &ModuleSurface)>,
+    diags: &mut Vec<Diagnostic>,
+) {
+    if namespaces.is_empty() {
+        return;
+    }
+    let live: BTreeSet<&str> = namespaces.keys().map(String::as_str).collect();
+    let mut report = |namespace: &str, name: &str, span: Span| {
+        let (source, surface) = namespaces[namespace];
+        if surface.is_private(name) {
+            diags.push(Diagnostic::new(
+                file,
+                src,
+                span,
+                visibility::private_member_error(namespace, name, source),
+            ));
+        }
+    };
+    for decl in &module.decls {
+        match &decl.kind {
+            DeclKind::Def(def) | DeclKind::Provide(def) => scan_fn(def, &live, &mut report),
+            DeclKind::Agent(agent) => scan_fn(&agent.callable, &live, &mut report),
+            DeclKind::Circuit(circuit) => scan_fn(&circuit.callable, &live, &mut report),
+            DeclKind::Struct(decl) => {
+                // Field defaults and `where` clauses are expressions too.
+                for expr in decl.fields.iter().filter_map(|f| f.default.as_ref()) {
+                    scan_expr(expr, &live, &mut report);
+                }
+                for expr in decl.fields.iter().filter_map(|f| f.where_.as_ref()) {
+                    scan_expr(expr, &live, &mut report);
+                }
+                scan_scope(&decl.items, &live, &mut report)
+            }
+            DeclKind::Enum(decl) => {
+                for expr in decl
+                    .variants
+                    .iter()
+                    .flat_map(|variant| &variant.params)
+                    .filter_map(|param| param.default.as_ref())
+                {
+                    scan_expr(expr, &live, &mut report);
+                }
+                scan_scope(&decl.items, &live, &mut report)
+            }
+            DeclKind::Trait(decl) | DeclKind::Suite(decl) => {
+                // A service's `at <endpoint>` head is an expression.
+                if let Some(at) = &decl.at {
+                    scan_expr(at, &live, &mut report);
+                }
+                scan_scope(&decl.body, &live, &mut report)
+            }
+            DeclKind::Impl(decl) => scan_scope(&decl.items, &live, &mut report),
+            DeclKind::Bridge(decl) => scan_scope(&decl.items, &live, &mut report),
+            DeclKind::Operator(decl) => scan_scope(&decl.body, &live, &mut report),
+            DeclKind::Test { body, .. } => scan_scope(body, &live, &mut report),
+            DeclKind::Stmt(stmt) => scan_scope(std::slice::from_ref(stmt), &live, &mut report),
+            _ => {}
+        }
+    }
+}
+
+/// A function body is a scope that also binds the parameters. Decorator
+/// arguments and parameter defaults are evaluated outside that scope, so they
+/// are scanned against the enclosing alias set.
+fn scan_fn(def: &FnDef, live: &BTreeSet<&str>, report: &mut impl FnMut(&str, &str, Span)) {
+    for args in def.decorators.iter().filter_map(|d| d.args.as_ref()) {
+        for expr in args.args.iter().chain(args.kwargs.iter().map(|(_, e)| e)) {
+            scan_expr(expr, live, report);
+        }
+    }
+    for expr in def.params.iter().filter_map(|param| param.default.as_ref()) {
+        scan_expr(expr, live, report);
+    }
+    let inner = live
+        .iter()
+        .copied()
+        .filter(|alias| !def.params.iter().any(|param| param.name == *alias))
+        .collect();
+    scan_scope(&def.body, &inner, report);
+}
+
+/// Report every `alias.member` inside one expression tree.
+fn scan_expr(expr: &Expr, live: &BTreeSet<&str>, report: &mut impl FnMut(&str, &str, Span)) {
+    crate::totality::walk_expr(expr, &mut |expr| {
+        let ExprKind::Attr { obj, name } = &expr.kind else {
+            return;
+        };
+        let ExprKind::Name(namespace) = &obj.kind else {
+            return;
+        };
+        if live.contains(namespace.as_str()) {
+            report(namespace, name, expr.span);
+        }
+    });
+}
+
+/// Report `alias.member` uses of the namespace aliases still live in this
+/// scope. A scope that rebinds an alias name drops it, and each nested `def`
+/// is scanned as its own scope, so one function's local never suppresses the
+/// check in a sibling.
+fn scan_scope(block: &[Stmt], live: &BTreeSet<&str>, report: &mut impl FnMut(&str, &str, Span)) {
+    let live: BTreeSet<&str> = live
+        .iter()
+        .copied()
+        .filter(|alias| {
+            !block.iter().any(|stmt| {
+                !matches!(&stmt.kind, StmtKind::Def(_))
+                    && crate::typecheck::stmt_binds_name(stmt, alias)
+            })
+        })
+        .collect();
+    if live.is_empty() {
+        return;
+    }
+    for stmt in block {
+        if let StmtKind::Def(def) = &stmt.kind {
+            scan_fn(def, &live, report);
+            continue;
+        }
+        crate::totality::walk_stmt_exprs(stmt, &mut |expr| {
+            let ExprKind::Attr { obj, name } = &expr.kind else {
+                return;
+            };
+            let ExprKind::Name(namespace) = &obj.kind else {
+                return;
+            };
+            if live.contains(namespace.as_str()) {
+                report(namespace, name, expr.span);
+            }
+        });
+        for inner in nested_blocks(stmt) {
+            scan_scope(inner, &live, report);
+        }
+    }
+}
+
+/// The sub-blocks a compound statement owns, excluding `def` bodies — those
+/// are separate scopes handled by [`scan_fn`].
+fn nested_blocks(stmt: &Stmt) -> Vec<&Block> {
+    match &stmt.kind {
+        StmtKind::If { arms, else_ } => arms.iter().map(|(_, block)| block).chain(else_).collect(),
+        StmtKind::While { body, .. }
+        | StmtKind::LoopUntil { body, .. }
+        | StmtKind::For { body, .. }
+        | StmtKind::With { body, .. } => vec![body],
+        StmtKind::Match { arms, .. } => arms.iter().map(|arm| &arm.body).collect(),
+        StmtKind::Expect { body, excepts, .. } => std::iter::once(body)
+            .chain(excepts.iter().map(|arm| &arm.body))
+            .collect(),
+        StmtKind::Directive {
+            body: Some(body), ..
+        } => vec![body],
+        _ => Vec::new(),
+    }
 }
 
 fn contract_positions(file: &str, src: &str, module: &Module, diags: &mut Vec<Diagnostic>) {
@@ -278,7 +626,10 @@ fn contract_positions(file: &str, src: &str, module: &Module, diags: &mut Vec<Di
                 }
             }
             DeclKind::Bridge(bridge) => {
-                check_bridge_exposed_bodies(&bridge.items, file, src, diags)
+                check_bridge_exposed_bodies(&bridge.items, file, src, diags);
+                if let Err(error) = crate::interop::bridge_request_timeout(bridge) {
+                    diags.push(Diagnostic::new(file, src, error.span, error.message));
+                }
             }
             DeclKind::Test { name, body } => {
                 check_nonboundary_requires(&format!("test {name:?}"), body, file, src, diags)
@@ -303,7 +654,7 @@ fn check_bridge_exposed_bodies(body: &[Stmt], file: &str, src: &str, diags: &mut
                 name,
                 body: Some(body),
                 ..
-            } if name == "expose" => {
+            } if name == &Directive::Expose => {
                 for statement in body {
                     if let StmtKind::Def(def) = &statement.kind {
                         check_bridge_exposed_def(def, file, src, diags);
@@ -474,12 +825,12 @@ fn collect_result_bindings(body: &[Stmt], bindings: &mut Vec<Span>) {
                 name,
                 body: Some(body),
                 ..
-            } if name == "scope" => collect_result_bindings(body, bindings),
+            } if name == &Directive::Scope => collect_result_bindings(body, bindings),
             StmtKind::Directive {
                 name,
                 body: Some(body),
                 ..
-            } if name == "supervise" => {
+            } if name == &Directive::Supervise => {
                 for statement in body.iter().filter(|statement| !supervise_config(statement)) {
                     collect_result_bindings(std::slice::from_ref(statement), bindings);
                 }
@@ -591,12 +942,12 @@ fn collect_executable_requires(body: &[Stmt], requires: &mut Vec<Span>) {
                 name,
                 body: Some(body),
                 ..
-            } if name == "scope" => collect_executable_requires(body, requires),
+            } if name == &Directive::Scope => collect_executable_requires(body, requires),
             StmtKind::Directive {
                 name,
                 body: Some(body),
                 ..
-            } if name == "supervise" => {
+            } if name == &Directive::Supervise => {
                 for statement in body.iter().filter(|statement| !supervise_config(statement)) {
                     collect_executable_requires(std::slice::from_ref(statement), requires);
                 }
@@ -613,7 +964,10 @@ fn supervise_config(statement: &Stmt) -> bool {
     matches!(
         &statement.kind,
         StmtKind::Directive { name, .. }
-            if matches!(name.as_str(), "restart" | "fallback" | "heal" | "on_error")
+            if matches!(
+                name,
+                Directive::Restart | Directive::Fallback | Directive::Heal | Directive::OnError
+            )
     )
 }
 
@@ -711,51 +1065,28 @@ fn function_grade(def: &FnDef, floor: Grade) -> Grade {
         .fold(floor, Grade::max)
 }
 
-// Directives legitimately reachable inside an executable `def`/`simulate def`
-// body (directly or via `supervise`/`scope` nesting). Anything else in that
-// position parses into an inert directive that has no runtime effect — almost
-// always a typo (`esnure false`) or a misplaced suite clause (`allow:` in a
-// def). Suite bodies (policy/container/collector/monitor/template/…) are not
-// `def`s and are never walked, so their directives are not flagged.
-const KNOWN_DEF_DIRECTIVES: &[&str] = &[
-    // Executed / handled in def, simulate, and ported-def bodies.
-    "supervise",
-    "scope",
-    "solve",
-    // solve-block clauses: the backtracking solver executes both
-    // (tests/solver.rs); the lint recurses into `solve:` bodies, so they
-    // must be whitelisted or proven-live syntax gets a false warning.
-    "var",
-    "constraint",
-    "budget",
-    "use",
-    "repair",
-    "differential",
-    // supervise / heal block clauses. `lane` and `enter` were removed from
-    // this list on purpose: the runtime only journals them as generic
-    // directives inside def bodies (no semantics), so accepting them silently
-    // was itself the §3.6 no-op footgun. `lane` remains a real clause in
-    // `worker` profiles (suite bodies are not walked by this lint).
-    "heal",
-    "restart",
-    "fallback",
-    "rollout",
-    // template / event body clauses (harmless to accept in def position too).
-    "role",
-    "text",
-    "on",
-    "handle",
-];
-
-/// Warn on directive-shaped statements in a `def` body that no runtime handler
-/// recognizes — surfacing the permissive parser's silent-no-op footgun (§5.9).
+/// Warn on directive-shaped statements in an executable body that no runtime
+/// handler recognizes — surfacing the permissive parser's silent-no-op footgun
+/// (§5.9). Every body the interpreter actually executes is walked: `def`,
+/// `provide` (a `def` under another head), `agent`, `circuit`, and `test`.
+/// A `test` body is executed by `sema check`/`assure`, so an inert directive
+/// there is a *silently unverified claim* — `assert x == y` parses, journals a
+/// directive, and asserts nothing. Suite bodies (policy/container/collector/
+/// monitor/template/…) are declarative config, not executed statement streams,
+/// and stay out.
 fn unrecognized_directives(file: &str, src: &str, module: &Module, diags: &mut Vec<Diagnostic>) {
     for decl in &module.decls {
         match &decl.kind {
-            DeclKind::Def(def) => check_dir_block(&def.body, file, src, false, diags),
+            DeclKind::Def(def) | DeclKind::Provide(def) => {
+                check_dir_block(&def.body, file, src, false, diags)
+            }
+            DeclKind::Agent(agent) => {
+                check_dir_block(&agent.callable.body, file, src, false, diags)
+            }
             DeclKind::Circuit(circuit) => {
                 check_dir_block(&circuit.callable.body, file, src, false, diags)
             }
+            DeclKind::Test { body, .. } => check_dir_block(body, file, src, false, diags),
             _ => {}
         }
     }
@@ -778,7 +1109,10 @@ fn check_dir_stmt(stmt: &Stmt, file: &str, src: &str, in_heal: bool, diags: &mut
         StmtKind::Directive {
             name, kwargs, body, ..
         } => {
-            if !KNOWN_DEF_DIRECTIVES.contains(&name.as_str()) {
+            // `Directive::in_def_body` is the one definition of what may legally
+            // appear here; anything else parses into an inert directive with no
+            // runtime effect, which is the §5.9 silent-no-op footgun.
+            if !name.in_def_body() {
                 diags.push(Diagnostic::warn(
                     file,
                     src,
@@ -790,14 +1124,14 @@ fn check_dir_stmt(stmt: &Stmt, file: &str, src: &str, in_heal: bool, diags: &mut
             // `rollout` has semantics (journaled stages) only inside `heal:`;
             // `restart window=` and `heal window=`/`scope=` are recorded in
             // the journal but not enforced yet. `heal budget=` IS enforced.
-            match name.as_str() {
-                "rollout" if !in_heal => diags.push(Diagnostic::warn(
+            match name {
+                Directive::Rollout if !in_heal => diags.push(Diagnostic::warn(
                     file,
                     src,
                     stmt.span,
                     "`rollout` stages are recorded only inside a `heal:` block; here it is parsed but ignored — move it under `heal:`".to_string(),
                 )),
-                "restart" if kwargs.iter().any(|(k, _)| k == "window") => {
+                Directive::Restart if kwargs.iter().any(|(k, _)| k == "window") => {
                     diags.push(Diagnostic::warn(
                         file,
                         src,
@@ -805,7 +1139,7 @@ fn check_dir_stmt(stmt: &Stmt, file: &str, src: &str, in_heal: bool, diags: &mut
                         "`restart window=` is recorded in the journal but not enforced yet (§5.11 target); only `limit=` bounds the retries".to_string(),
                     ))
                 }
-                "heal" => {
+                Directive::Heal => {
                     for key in ["window", "scope"] {
                         if kwargs.iter().any(|(k, _)| k == key) {
                             diags.push(Diagnostic::warn(
@@ -820,7 +1154,7 @@ fn check_dir_stmt(stmt: &Stmt, file: &str, src: &str, in_heal: bool, diags: &mut
                 _ => {}
             }
             if let Some(b) = body {
-                check_dir_block(b, file, src, in_heal || name == "heal", diags);
+                check_dir_block(b, file, src, in_heal || name == &Directive::Heal, diags);
             }
         }
         StmtKind::If { arms, else_ } => {
@@ -851,18 +1185,32 @@ fn check_dir_stmt(stmt: &Stmt, file: &str, src: &str, in_heal: bool, diags: &mut
     }
 }
 
+/// §3.6: which callables still owe a human-written `!{...}` row.
+///
+/// An omitted row is *inferred* (`crate::effect_infer`), so demanding one on
+/// every callable would be demanding a token that says nothing — which is how
+/// 80% of the corpus ended up carrying `!{}`. A row is required only where the
+/// omission actually hides something:
+///
+/// * the inferred row is non-empty — a real capability boundary a human should
+///   own and a reviewer should see at the signature;
+/// * the callable is part of the module's public surface (§5.18) — the row is
+///   part of a contract other modules depend on, so it cannot be re-derived
+///   from a body they never read;
+/// * inference could not determine the row — what cannot be proven degrades to
+///   *annotation required*, never to pure.
+///
+/// A module-private callable with a provably empty row needs no annotation.
 fn effect_rows(
     file: &str,
     src: &str,
     module: &Module,
     base_grade: Grade,
+    effects: &EffectSummary,
+    index: usize,
     diags: &mut Vec<Diagnostic>,
 ) {
-    let mut defs: Vec<&FnDef> = Vec::new();
-    for decl in &module.decls {
-        collect_fndefs_decl(&decl.kind, &mut defs);
-    }
-    for def in defs {
+    for (def, public) in crate::visibility::callables(module) {
         let grade = function_grade(def, base_grade);
         // Exempt from the explicit-row requirement: interface signatures
         // (row lives on the `impl`), `simulate`/`by` model-backed defs (row
@@ -872,7 +1220,7 @@ fn effect_rows(
             continue;
         }
         match &def.effects {
-            Some(effects) if row_is_wildcard(effects) => {
+            EffectRow::Wildcard(_) => {
                 if grade.requires_explicit_rows() {
                     diags.push(Diagnostic::new(
                         file,
@@ -896,191 +1244,96 @@ fn effect_rows(
                     ));
                 }
             }
-            None if grade.requires_explicit_rows() => {
-                diags.push(Diagnostic::new(
-                    file,
-                    src,
-                    def.span,
-                    format!(
-                        "`{}()` has no effect row; `assure {}` requires an explicit `!{{...}}` (use `!{{}}` for pure). An omitted row is inferred, never a wildcard",
-                        def.name,
-                        grade.label()
-                    ),
-                ));
+            EffectRow::Inferred if grade.requires_explicit_rows() => {
+                if let Some(reason) =
+                    crate::effect_infer::required_row_reason(effects.row(index, def.span), public)
+                {
+                    diags.push(Diagnostic::new(
+                        file,
+                        src,
+                        def.span,
+                        format!(
+                            "`{}()` has no effect row; `assure {}` requires an explicit `!{{...}}` here because {reason}",
+                            def.name,
+                            grade.label()
+                        ),
+                    ));
+                }
             }
-            _ => {}
+            // A declared row *wider* than the inferred one is left alone. It is
+            // often a deliberate capability ceiling, and on the real corpus the
+            // warning is noise: 39 of 30 projects' module-private defs would
+            // fire, 12 of them `bridge`-exposed bodies whose foreign demand
+            // inference cannot see at all — so the fix-it would tell the author
+            // to delete a load-bearing row.
+            EffectRow::Inferred | EffectRow::Declared(_) => {}
         }
     }
 }
 
-fn collect_fndefs_decl<'a>(kind: &'a DeclKind, out: &mut Vec<&'a FnDef>) {
-    match kind {
-        // `provide` has no effect-row slot in the grammar (§5.15) — a DI
-        // provider cannot declare one, so it is not walked here.
-        DeclKind::Def(d) => {
-            out.push(d);
-            collect_fndefs_block(&d.body, out);
-        }
-        DeclKind::Provide(d) => collect_fndefs_block(&d.body, out),
-        DeclKind::Agent(a) => collect_fndefs_block(&a.callable.body, out),
-        DeclKind::Circuit(c) => {
-            out.push(&c.callable);
-            collect_fndefs_block(&c.callable.body, out);
-        }
-        DeclKind::Struct(s) => collect_fndefs_block(&s.items, out),
-        DeclKind::Enum(e) => collect_fndefs_block(&e.items, out),
-        DeclKind::Trait(t) => collect_fndefs_block(&t.body, out),
-        DeclKind::Impl(i) => collect_fndefs_block(&i.items, out),
-        DeclKind::Bridge(b) => collect_fndefs_block(&b.items, out),
-        DeclKind::Suite(s) => collect_fndefs_block(&s.body, out),
-        DeclKind::Operator(operator) => collect_fndefs_block(&operator.body, out),
-        DeclKind::Test { body, .. } => collect_fndefs_block(body, out),
-        DeclKind::Stmt(statement) => collect_fndefs_block(std::slice::from_ref(statement), out),
-        _ => {}
-    }
-}
+/// §3.1: the return-type rules a single module can decide on its own.
+///
+/// A `def` that omits `-> T` has its return type inferred from its body, which
+/// is a whole-project job and lives in `crate::typecheck`. Two of the rules
+/// need nothing but this module, though — an exported name has no body worth
+/// reading because the annotation is the contract, and a generator's return
+/// type is not what its body yields — so they are reported here for the
+/// single-file view, which runs no type checking at all. `check_project` takes
+/// every return-type diagnostic from the type checker instead, so nothing is
+/// reported twice.
+fn exported_return_types(file: &str, src: &str, module: &Module, diags: &mut Vec<Diagnostic>) {
+    use crate::return_inference::{classify, required_message, Inferability};
 
-fn collect_fndefs_block<'a>(block: &'a [Stmt], out: &mut Vec<&'a FnDef>) {
-    for stmt in block {
-        match &stmt.kind {
-            StmtKind::Def(d) => {
-                out.push(d);
-                collect_fndefs_block(&d.body, out);
-            }
-            StmtKind::If { arms, else_ } => {
-                for (_, body) in arms {
-                    collect_fndefs_block(body, out);
-                }
-                if let Some(body) = else_ {
-                    collect_fndefs_block(body, out);
-                }
-            }
-            StmtKind::While { body, .. }
-            | StmtKind::LoopUntil { body, .. }
-            | StmtKind::For { body, .. }
-            | StmtKind::With { body, .. } => collect_fndefs_block(body, out),
-            StmtKind::Match { arms, .. } => {
-                for arm in arms {
-                    collect_fndefs_block(&arm.body, out);
-                }
-            }
-            StmtKind::Expect { body, excepts, .. } => {
-                collect_fndefs_block(body, out);
-                for arm in excepts {
-                    collect_fndefs_block(&arm.body, out);
-                }
-            }
-            StmtKind::Directive {
-                body: Some(body), ..
-            } => collect_fndefs_block(body, out),
-            _ => {}
-        }
-    }
-}
-
-/// Built-in effect namespaces (mirrors `loader::is_effect_path` + the
-/// governance capability map). Rows are OPEN vocabulary — custom namespaces
-/// are a feature (§3.6 "Custom capabilities") — so this list exists only to
-/// catch near-miss typos of the built-ins, which would otherwise become
-/// silently-inert custom markers.
-const BUILTIN_EFFECT_NAMESPACES: &[&str] = &[
-    "fs", "net", "code", "proc", "observe", "memory", "event", "env", "config", "package", "ui",
-    "model", "db", "policy", "clock", "random", "ffi", "human", "agent",
-];
-
-/// Canonical row-level operations per built-in namespace (the codomain of the
-/// runtime's effect derivation plus the governance map). Unknown ops on a
-/// BUILT-IN namespace are near-certain typos (`fs.raed`): the row would
-/// declare authority nothing ever checks.
-fn builtin_row_ops(ns: &str) -> Option<&'static [&'static str]> {
-    Some(match ns {
-        "fs" => &["read", "write"],
-        "net" => &["connect", "listen", "send"],
-        "code" => &["exec", "patch", "gen"],
-        "proc" => &["run", "spawn"],
-        "db" => &["read", "write"],
-        "env" => &["read", "write"],
-        "memory" => &["read", "write"],
-        "model" => &["invoke", "embed", "load"],
-        "ui" => &["render", "notify"],
-        "human" => &["approve"],
-        "observe" => &["record", "export"],
-        "event" => &["emit"],
-        "config" => &["read"],
-        "package" => &["install"],
-        "clock" => &["read"],
-        "ffi" => &["call"],
-        "agent" => &["spawn"],
-        "policy" => &["change"],
-        _ => return None,
-    })
-}
-
-/// Levenshtein distance — used only to detect one-edit typos.
-fn edit_distance(a: &str, b: &str) -> usize {
-    let a: Vec<char> = a.chars().collect();
-    let b: Vec<char> = b.chars().collect();
-    let mut prev: Vec<usize> = (0..=b.len()).collect();
-    let mut current = vec![0usize; b.len() + 1];
-    for (i, ca) in a.iter().enumerate() {
-        current[0] = i + 1;
-        for (j, cb) in b.iter().enumerate() {
-            let cost = usize::from(ca != cb);
-            current[j + 1] = (prev[j + 1] + 1).min(current[j] + 1).min(prev[j] + cost);
-        }
-        std::mem::swap(&mut prev, &mut current);
-    }
-    prev[b.len()]
-}
-
-/// Warn on effect-row entries that look like typos of built-in capabilities:
-/// an unknown namespace one edit away from a built-in, or an unknown operation
-/// on a built-in namespace. Genuinely custom capabilities (distinct names,
-/// e.g. `mysql.query`) pass silently — the row vocabulary is open by design.
-fn effect_row_typos(file: &str, src: &str, module: &Module, diags: &mut Vec<Diagnostic>) {
-    let mut defs: Vec<&FnDef> = Vec::new();
+    let surface = visibility::surface(module);
     for decl in &module.decls {
-        collect_fndefs_decl(&decl.kind, &mut defs);
-    }
-    for def in defs {
-        let Some(effects) = &def.effects else {
+        let DeclKind::Def(def) = &decl.kind else {
             continue;
         };
-        for effect in effects {
+        if def.ret.is_some() {
+            continue;
+        }
+        if let Inferability::Required(reason) = classify(def, surface.public.contains(&def.name)) {
+            diags.push(Diagnostic::new(
+                file,
+                src,
+                def.span,
+                required_message(&def.name, reason),
+            ));
+        }
+    }
+}
+
+/// Warn on effect-row entries that look like typos of built-in capabilities, as
+/// judged by the one effect vocabulary (`effects::classify`): an unknown
+/// namespace one edit away from a built-in, an unknown operation on a built-in
+/// namespace, or an operation on a namespace that has none. Genuinely custom
+/// capabilities (distinct names, e.g. `mysql.query`) pass silently — the row
+/// vocabulary is open by design (§3.6 "Custom capabilities"), so this check only
+/// catches near-misses that would become silently-inert custom markers.
+fn effect_row_typos(file: &str, src: &str, module: &Module, diags: &mut Vec<Diagnostic>) {
+    for (def, _) in crate::visibility::callables(module) {
+        // Only a spelled-out row can carry a typo: an omitted row names nothing
+        // and the wildcard names everything, neither by a misspellable path.
+        for effect in def.effects.effects() {
             let path = effect.path.join(".");
-            if path == "*" {
-                continue;
-            }
-            let ns = effect.path.first().map(String::as_str).unwrap_or("");
-            if let Some(ops) = builtin_row_ops(ns) {
-                if let Some(op) = effect.path.get(1) {
-                    if !ops.contains(&op.as_str()) {
-                        diags.push(Diagnostic::warn(
-                            file,
-                            src,
-                            effect.span,
-                            format!(
-                                "effect `{path}` in `{}()` names an unknown operation on the built-in namespace `{ns}` (canonical: {}) — nothing checks this authority; likely a typo",
-                                def.name,
-                                ops.join(", ")
-                            ),
-                        ));
-                    }
-                }
-            } else if let Some(builtin) = BUILTIN_EFFECT_NAMESPACES
-                .iter()
-                .find(|builtin| edit_distance(ns, builtin) <= 1)
-            {
-                diags.push(Diagnostic::warn(
-                    file,
-                    src,
-                    effect.span,
-                    format!(
-                        "effect namespace `{ns}` in `{}()` is one edit away from the built-in `{builtin}` — likely a typo (custom capability names are allowed; pick a distinct name to silence this)",
-                        def.name
-                    ),
-                ));
-            }
+            let message = match effects::classify(&path) {
+                RowVerdict::Accepted => continue,
+                RowVerdict::UnknownOp { ns, canonical } => format!(
+                    "effect `{path}` in `{}()` names an unknown operation on the built-in namespace `{ns}` (canonical: {}) — nothing checks this authority; likely a typo",
+                    def.name,
+                    canonical.join(", ")
+                ),
+                RowVerdict::AtomicWithOp { ns } => format!(
+                    "effect `{path}` in `{}()` qualifies the built-in namespace `{ns}`, which authorises no operations — nothing checks this authority; write `!{{{ns}}}`",
+                    def.name
+                ),
+                RowVerdict::NamespaceTypo { builtin } => format!(
+                    "effect namespace `{}` in `{}()` is one edit away from the built-in `{builtin}` — likely a typo (custom capability names are allowed; pick a distinct name to silence this)",
+                    effect.path.first().map(String::as_str).unwrap_or(""),
+                    def.name
+                ),
+            };
+            diags.push(Diagnostic::warn(file, src, effect.span, message));
         }
     }
 }
@@ -1127,7 +1380,7 @@ fn decorator_contracts(file: &str, src: &str, module: &Module, diags: &mut Vec<D
         .decls
         .iter()
         .filter_map(|declaration| match &declaration.kind {
-            DeclKind::Suite(service) if service.kw == "service" => Some(&service.body),
+            DeclKind::Suite(service) if service.kw == SuiteKind::Service => Some(&service.body),
             _ => None,
         })
         .flatten()
@@ -1162,7 +1415,9 @@ fn decorator_contracts(file: &str, src: &str, module: &Module, diags: &mut Vec<D
                 valid.insert(def.name.clone());
                 declared.insert(def.name.clone());
             }
-            DeclKind::Suite(suite) if matches!(suite.kw.as_str(), "policy" | "container") => {
+            DeclKind::Suite(suite)
+                if matches!(suite.kw, SuiteKind::Policy | SuiteKind::Container) =>
+            {
                 valid.insert(suite.name.clone());
                 declared.insert(suite.name.clone());
             }
@@ -1392,12 +1647,48 @@ fn policy_examples(file: &str, src: &str, module: &Module, diags: &mut Vec<Diagn
         let DeclKind::Suite(s) = &decl.kind else {
             continue;
         };
-        if s.kw != "policy" {
+        if s.kw != SuiteKind::Policy {
             continue;
         }
         let policy = crate::loader::parse_policy(s);
         if let Err(message) = crate::loader::verify_policy_examples(&policy) {
             diags.push(Diagnostic::new(file, src, decl.span, message));
+        }
+    }
+}
+
+/// The only shape the Lean adapter accepts: one unindented top-level
+/// declaration per line (`lean::verified_fragment`).
+const LEAN_DECL_PREFIX: &str = "theorem ";
+
+/// Every `theorem` must elaborate to the bounded Lean 4 fragment before it can
+/// ever be checked (LANGUAGE D109). Elaboration is pure and spawns no process,
+/// so `sema check` runs it here: a construct the fragment cannot express is
+/// reported at its own span now, instead of as an opaque kernel failure later.
+///
+/// Producer/checker split, as in `sema-math`'s proof pipeline: the elaborator
+/// is the producer and this pass is the checker, so the output invariants are
+/// re-derived here rather than taken on the producer's word.
+fn theorem_elaboration(file: &str, src: &str, module: &Module, diags: &mut Vec<Diagnostic>) {
+    for decl in &module.decls {
+        let DeclKind::Theorem(theorem) = &decl.kind else {
+            continue;
+        };
+        match crate::lean::elaborate::elaborate(theorem) {
+            Ok(lean) => {
+                if lean.source.contains('\n') || !lean.source.starts_with(LEAN_DECL_PREFIX) {
+                    diags.push(Diagnostic::new(
+                        file,
+                        src,
+                        decl.span,
+                        format!(
+                            "elaborated Lean for theorem `{}` (discharged `{}`) is not a single top-level declaration: {}",
+                            lean.name, lean.tactic, lean.source
+                        ),
+                    ));
+                }
+            }
+            Err(error) => diags.push(Diagnostic::new(file, src, error.span, error.message)),
         }
     }
 }
@@ -1415,6 +1706,9 @@ fn decl_name_span(decl: &Decl) -> Option<(String, Span)> {
         DeclKind::Bridge(b) => b.name.clone(),
         DeclKind::Suite(s) => s.name.clone(),
         DeclKind::Equation(eq) => eq.name.clone(),
+        // Two theorems of one name would elaborate to two `theorem foo` lines,
+        // which Lean rejects; catch the collision in Sema instead.
+        DeclKind::Theorem(theorem) => theorem.name.clone(),
         _ => return None,
     };
     Some((name, decl.span))
@@ -1455,6 +1749,10 @@ struct TraitSpec {
     required: BTreeSet<String>,
     /// Default (provided-body) method names.
     provided: BTreeSet<String>,
+    /// Declared return type of each method that annotates one, canonicalised.
+    /// Lets trait-law validation reject `law l: compare(a, a)` — a property
+    /// whose whole value is an `int` — with certainty.
+    returns: BTreeMap<String, String>,
 }
 
 fn gather_traits(modules: &[&Module]) -> BTreeMap<String, TraitSpec> {
@@ -1466,12 +1764,16 @@ fn gather_traits(modules: &[&Module]) -> BTreeMap<String, TraitSpec> {
             };
             let mut required = BTreeSet::new();
             let mut provided = BTreeSet::new();
+            let mut returns = BTreeMap::new();
             for stmt in &t.body {
                 if let StmtKind::Def(d) = &stmt.kind {
                     if d.sig_only {
                         required.insert(d.name.clone());
                     } else {
                         provided.insert(d.name.clone());
+                    }
+                    if let Some(ret) = &d.ret {
+                        returns.insert(d.name.clone(), ret.canonical());
                     }
                 }
             }
@@ -1481,11 +1783,36 @@ fn gather_traits(modules: &[&Module]) -> BTreeMap<String, TraitSpec> {
                     supertraits: t.on.clone().unwrap_or_default(),
                     required,
                     provided,
+                    returns,
                 },
             );
         }
     }
     map
+}
+
+/// The declared return type of `method` on `trait_name` or any of its
+/// transitive supertraits, canonicalised. The nearest declaration wins.
+fn trait_method_return(
+    trait_name: &str,
+    method: &str,
+    traits: &BTreeMap<String, TraitSpec>,
+) -> Option<String> {
+    let mut seen = BTreeSet::new();
+    let mut queue = vec![trait_name.to_string()];
+    while let Some(name) = queue.pop() {
+        if !seen.insert(name.clone()) {
+            continue;
+        }
+        let Some(spec) = traits.get(&name) else {
+            continue;
+        };
+        if let Some(ret) = spec.returns.get(method) {
+            return Some(ret.clone());
+        }
+        queue.extend(spec.supertraits.iter().cloned());
+    }
+    None
 }
 
 /// Per-type set of method names the program defines (struct/enum bodies plus
@@ -1647,6 +1974,14 @@ fn conformance(
                         }
                     }
                 }
+                // Law well-formedness is local to the trait body, so it holds
+                // in the single-file view too (§3.9).
+                crate::trait_law::validate(
+                    &t.body,
+                    &t.name,
+                    &|method| trait_method_return(&t.name, method, traits),
+                    &mut |span, message| diags.push(Diagnostic::new(file, src, span, message)),
+                );
             }
             DeclKind::Def(d) => {
                 bound_names(
@@ -1694,54 +2029,6 @@ fn bound_names(
     }
 }
 
-fn top_level_names(module: &Module) -> BTreeSet<String> {
-    let mut set = BTreeSet::new();
-    for decl in &module.decls {
-        match &decl.kind {
-            DeclKind::Def(d) | DeclKind::Provide(d) => {
-                set.insert(d.name.clone());
-            }
-            DeclKind::Agent(a) => {
-                set.insert(a.callable.name.clone());
-            }
-            DeclKind::Circuit(c) => {
-                set.insert(c.callable.name.clone());
-            }
-            DeclKind::Struct(s) => {
-                set.insert(s.name.clone());
-            }
-            DeclKind::Enum(e) => {
-                set.insert(e.name.clone());
-            }
-            DeclKind::Trait(t) => {
-                set.insert(t.name.clone());
-            }
-            DeclKind::Model { name, .. } => {
-                set.insert(name.clone());
-            }
-            DeclKind::Bridge(b) => {
-                set.insert(b.name.clone());
-            }
-            DeclKind::Suite(s) => {
-                set.insert(s.name.clone());
-                // policy-embedded helper functions are exported too
-                if s.kw == "policy" {
-                    for stmt in &s.body {
-                        if let StmtKind::Def(d) = &stmt.kind {
-                            set.insert(d.name.clone());
-                        }
-                    }
-                }
-            }
-            DeclKind::Equation(eq) => {
-                set.insert(eq.name.clone());
-            }
-            _ => {}
-        }
-    }
-    set
-}
-
 /// Agent/circuit-specific static guarantees. Authority is derived for agents,
 /// so author-written rows are rejected; bounded recursion is mandatory at
 /// silver/gold wherever a circuit can spawn dynamic children.
@@ -1776,7 +2063,7 @@ fn agentic_declarations(
                         format!("agent `{}` requires a `by <model>` binding", def.name),
                     ));
                 }
-                if def.effects.is_some() {
+                if def.effects.is_declared() {
                     diags.push(Diagnostic::new(file, src, def.span, format!("agent `{}` effects are derived from its model, tools, and delegation pool; remove the authored effect row", def.name)));
                 }
                 if grade.requires_explicit_rows() && !has_budget(def, "model_calls") {
@@ -1797,7 +2084,8 @@ fn agentic_declarations(
                         | StmtKind::Require(_)
                         | StmtKind::Ensure(_)
                         | StmtKind::Check(_) => {}
-                        StmtKind::Directive { name, .. } if matches!(name.as_str(), "use" | "budget") => {}
+                        StmtKind::Directive { name, .. }
+                            if matches!(name, Directive::Use | Directive::Budget) => {}
                         _ => diags.push(Diagnostic::new(file, src, stmt.span, format!("agent `{}` body may contain only sem/use/budget and completion contracts", def.name))),
                     }
                 }
@@ -1834,8 +2122,9 @@ fn agentic_declarations(
                 if dynamic {
                     let declares_spawn = def
                         .effects
-                        .as_ref()
-                        .is_some_and(|row| row.iter().any(|e| e.path.join(".") == "agent.spawn"));
+                        .effects()
+                        .iter()
+                        .any(|e| e.path.join(".") == "agent.spawn");
                     if !declares_spawn {
                         diags.push(Diagnostic::new(
                             file,
@@ -1865,7 +2154,7 @@ fn has_budget(def: &FnDef, key: &str) -> bool {
     def.body.iter().any(|stmt| {
         matches!(&stmt.kind,
             StmtKind::Directive { name, kwargs, .. }
-                if name == "budget" && kwargs.iter().any(|(name, _)| name == key)
+                if name == &Directive::Budget && kwargs.iter().any(|(name, _)| name == key)
         )
     })
 }
@@ -1887,6 +2176,32 @@ mod tests {
         let diagnostics = check_file(&path);
         let _ = std::fs::remove_file(path);
         diagnostics
+    }
+
+    /// `sema check` elaborates every `theorem` without spawning Lean, so an
+    /// untranslatable construct is a diagnostic at its own span.
+    #[test]
+    fn theorem_outside_the_lean_fragment_is_a_static_error() {
+        let diagnostics =
+            diagnostics("theorem witness(n: int):\n    ∃ i ∈ int : i > n\n\ndef main() -> int !{}:\n    return 1\n");
+        let found = diagnostics
+            .iter()
+            .find(|diagnostic| diagnostic.message.contains("existentials"))
+            .expect("existential rejection");
+        assert_eq!(found.severity, Severity::Error);
+        // Span points at the quantifier on line 2, not at the declaration head.
+        assert_eq!(found.line, 2);
+        assert!(diagnostics
+            .iter()
+            .all(|diagnostic| !diagnostic.message.contains("has no member")));
+    }
+
+    #[test]
+    fn translatable_theorems_pass_check_cleanly() {
+        let diagnostics = diagnostics(
+            "theorem succ_bound(x: int, y: int):\n    x < y ⟹ x + 1 ≤ y\n\ndef main() -> int !{}:\n    return 1\n",
+        );
+        assert!(diagnostics.is_empty(), "{:?}", diagnostics[0].message);
     }
 
     #[test]
@@ -2001,6 +2316,34 @@ mod tests {
     }
 
     #[test]
+    fn inert_directives_inside_test_bodies_are_flagged() {
+        // A `test` body is executed, so an inert directive there is a silently
+        // unverified claim: `assert x == y` parses as a generic directive,
+        // journals a name, and asserts nothing. `ensure` is the real construct.
+        let source =
+            "def one() -> int !{}:\n    return 1\n\ntest \"one is one\":\n    assert one() == 1\n";
+        let messages: Vec<String> = diagnostics(source)
+            .iter()
+            .map(|d| d.message.clone())
+            .collect();
+        assert!(
+            messages
+                .iter()
+                .any(|m| m.contains("unrecognized") && m.contains("`assert`")),
+            "an inert `assert` in a test body must be flagged: {messages:?}"
+        );
+        // The real construct stays clean.
+        let fixed =
+            "def one() -> int !{}:\n    return 1\n\ntest \"one is one\":\n    ensure one() == 1\n";
+        assert!(
+            !diagnostics(fixed)
+                .iter()
+                .any(|d| d.message.contains("unrecognized")),
+            "`ensure` in a test body must not warn"
+        );
+    }
+
+    #[test]
     fn partial_supervise_clauses_warn_recorded_not_enforced() {
         let source = "def robust(x: int) -> int !{}:\n    supervise cycle:\n        restart limit=2, window=\"30s\"\n        rollout shadow -> canary -> full\n        heal budget=1, window=\"1h\", scope=patch:\n            require true\n            rollout shadow -> full\n        fallback 0\n        return x\n    return 0\n";
         let messages: Vec<String> = diagnostics(source)
@@ -2049,5 +2392,23 @@ mod tests {
         assert!(!diagnostics(custom)
             .iter()
             .any(|d| d.message.contains("typo") || d.message.contains("edit away")));
+    }
+
+    #[test]
+    fn builtin_effect_rows_do_not_warn_end_to_end() {
+        // Regressions from the three drifted vocabulary copies: `random` has no
+        // operations (it was read as an unknown namespace and matched itself),
+        // and `event.subscribe` is auto-granted by the governor (it was missing
+        // from the checker's copy of the `event` operations).
+        let rows = "def f() -> int !{random}:\n    return 1\n\ndef g() -> int !{event.subscribe}:\n    return 2\n\ndef h() -> int !{clock, clock.read}:\n    return 3\n";
+        let complaints: Vec<String> = diagnostics(rows)
+            .iter()
+            .map(|d| d.message.clone())
+            .filter(|m| m.contains("typo") || m.contains("authorises no operations"))
+            .collect();
+        assert!(
+            complaints.is_empty(),
+            "built-in effect rows must be clean: {complaints:?}"
+        );
     }
 }

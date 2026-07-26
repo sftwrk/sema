@@ -23,6 +23,6 @@ def seam(rounds: int) -> int !{model.invoke, model.embed}:
 
 def main() -> int !{model.invoke, model.embed}:
     result = seam(250)
-    require result == 12994
+    ensure result == 12994
     print("seam.checksum", result)
     return result

@@ -6,6 +6,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use sema_math::{mixed_integer_program, nonlinear_program, quadratic_program, ProgramStatus};
 
+mod common;
+
 const CASES: usize = 64;
 const TIMEOUT: Duration = Duration::from_secs(60);
 const ORACLE: &str = r#"
@@ -218,16 +220,17 @@ fn render(values: &[f64]) -> String {
 }
 
 fn python() -> Option<OsString> {
-    std::env::var_os("SEMA_PYTHON").or_else(|| {
-        let path =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.venv/bin/python3");
-        path.is_file().then(|| path.into_os_string())
-    })
+    common::oracle_python_or_explain(None, &["numpy", "scipy"])
 }
 
 #[test]
 fn bounded_qp_nlp_and_mip_match_pinned_scipy() {
-    let python = python().expect("missing pinned mathematical-programming Python oracle");
+    let Some(python) = python() else {
+        // Unconfigured oracle: `oracle_python_or_explain` already printed the
+        // cause, so skip rather than fail. A CONFIGURED-but-unusable
+        // interpreter panics inside that helper and never reaches here.
+        return;
+    };
     let corpus = corpus();
     let unique = SystemTime::now()
         .duration_since(UNIX_EPOCH)

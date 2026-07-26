@@ -1,10 +1,9 @@
 //! Focused Python differential gate for public arbitrary-precision integers.
 
-use std::collections::hash_map::DefaultHasher;
 use std::fs;
-use std::hash::{Hash, Hasher};
-use std::path::PathBuf;
 use std::process::Command;
+
+mod common;
 
 fn python() -> Option<&'static str> {
     ["python3", "python"].into_iter().find(|binary| {
@@ -16,11 +15,7 @@ fn python() -> Option<&'static str> {
 }
 
 fn sema(expression: &str, vm: bool) -> Result<String, String> {
-    let mut hash = DefaultHasher::new();
-    (expression, vm).hash(&mut hash);
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join("bigint-parity")
-        .join(format!("c{:x}", hash.finish()));
+    let root = common::fixture_root("bigint-parity");
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(

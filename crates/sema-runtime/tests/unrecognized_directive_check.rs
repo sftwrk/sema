@@ -3,12 +3,13 @@
 //! (a typo, or a misplaced suite clause) parses but does nothing — now a warning.
 
 use std::fs;
-use std::path::PathBuf;
 
 use sema_runtime::check::{check_project, Severity};
 
+mod common;
+
 fn warnings(name: &str, src: &str) -> Vec<String> {
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let root = common::fixture_root("unrecognized-directive-check").join(name);
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(root.join("src/main.sema"), src).unwrap();

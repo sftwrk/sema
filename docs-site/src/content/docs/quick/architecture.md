@@ -173,7 +173,7 @@ Rules that keep it that way:
 - **Never ship `!{*}` in application code.** It is the loud escape hatch —
   flagged at check time, refused under any restricting policy. The one
   legitimate home is generic higher-order code that truly cannot know its
-  callees' rows (`stdlib/sema/circuits.sema` uses it for combinators like
+  callees' rows (`crates/sema-runtime/assets/stdlib/sema/circuits.sema` uses it for combinators like
   `pipeline`); your modules are not that.
 - **Review heuristic:** diff the effect rows before the bodies. A PR that turns
   a `!{}` module into a `!{net.connect}` module is an architecture change

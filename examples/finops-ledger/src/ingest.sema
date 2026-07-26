@@ -6,7 +6,7 @@ native import python.isolated.csv as csv
 
 assure gold
 
-struct ParsedStatement:
+pub struct ParsedStatement:
     sem "A normalized bank-statement batch parsed from an external file"
     account_id: str
     lines: list[BankLine]
@@ -34,7 +34,7 @@ simulate def classify_statement_row(raw: str, source_file: str) -> BankLine by s
         alpha=0.01,
     )
 
-def parse_statement_memo(raw: str) -> ParsedMemo !{model.invoke}:
+def parse_statement_memo(raw: str) !{model.invoke}:
     sem "Use ordered regex cases to carve deterministic information out of noisy bank memos"
     match raw:
         case re"^ACH CREDIT (?P<counterparty>[A-Z0-9 .-]+) REF (?P<ref>[A-Z0-9-]+)$":
@@ -67,7 +67,7 @@ def parse_statement_memo(raw: str) -> ParsedMemo !{model.invoke}:
             )
 
 @LedgerOps
-def parse_statement_file(path: str) -> ParsedStatement !{fs.read, ffi.call, model.invoke, observe.record}:
+pub def parse_statement_file(path: str) -> ParsedStatement !{fs.read, ffi.call, model.invoke, observe.record}:
     # The CSV parser is isolated because bank files are adversarial inputs and
     # Python cannot preserve Sema confinement in-process.
     rows = csv.read_rows(path)
@@ -91,7 +91,7 @@ struct SnapshotRow:
     booked_epoch_s: i64 sem "Posting time in epoch seconds" where value >= 0
     memo: str sem "Human-entered ledger memo"
 
-def import_ledger_snapshot(path: str) -> Result[list[LedgerEntry], ContractViolation] !{fs.read}:
+pub def import_ledger_snapshot(path: str) -> Result[list[LedgerEntry], ContractViolation] !{fs.read}:
     # json.read yields the prelude JsonValue sum; rows leave it only through the
     # SnapshotRow typed boundary (LANGUAGE §3.1) — never via stringly
     # subscripting. `?` propagates the first row that fails its field contracts.

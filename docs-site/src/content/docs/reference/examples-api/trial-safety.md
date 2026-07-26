@@ -2,7 +2,7 @@
 title: "trial-safety"
 description: "Clinical-trial safety triage — contracts + semantics() guards over sensitive decisions."
 sidebar:
-  order: 35
+  order: 39
 ---
 
 > Clinical-trial safety triage — contracts + semantics() guards over sensitive decisions.
@@ -26,13 +26,13 @@ from trial_safety.supervision import run_safety_batch
 
 assure gold
 
-def fetch_safety_reports(url: str) -> list[SafetyReport] !{net.connect}:
+def fetch_safety_reports(url: str) !{net.connect}:
     return []
 
-def read_events(path: str) -> list[AdverseEvent] !{fs.read}:
+def read_events(path: str) !{fs.read}:
     return []
 
-def read_labs(path: str) -> list[LabObservation] !{fs.read}:
+def read_labs(path: str) !{fs.read}:
     return []
 
 @TrialSafetyOps
@@ -54,19 +54,19 @@ def main() -> None !{fs.read, fs.write, net.connect, ffi.call, model.invoke, mod
 ```sema
 assure gold
 
-enum ReportSource:
+pub enum ReportSource:
     site | participant | lab | device | investigator | literature
 
-enum Seriousness:
+pub enum Seriousness:
     non_serious | serious | life_threatening | death
 
-enum Expectedness:
+pub enum Expectedness:
     expected | unexpected | insufficient_evidence
 
-enum BoardDecision:
+pub enum BoardDecision:
     no_signal | monitor | amend_protocol | pause_enrollment | escalate_regulator
 
-struct SubjectRef:
+pub struct SubjectRef:
     sem "Pseudonymous trial subject reference"
     study_id: str
     subject_id: str
@@ -74,7 +74,7 @@ struct SubjectRef:
     invariant len(study_id) > 0
     invariant len(subject_id) > 0
 
-struct SafetyReport:
+pub struct SafetyReport:
     sem "Raw adverse-event source material from a trial site or related channel"
     id: str
     source: ReportSource
@@ -85,7 +85,7 @@ struct SafetyReport:
     invariant len(id) > 0
     invariant len(narrative) > 0
 
-struct AdverseEvent:
+pub struct AdverseEvent:
     sem "Structured adverse event candidate; human review required"
     id: str
     subject: SubjectRef
@@ -98,7 +98,7 @@ struct AdverseEvent:
     invariant len(term) > 0
     invariant len(source_report_ids) >= 1
 
-struct LabObservation:
+pub struct LabObservation:
     sem "Structured laboratory signal associated with a safety report"
     subject: SubjectRef
     code: str
@@ -107,7 +107,7 @@ struct LabObservation:
     collected_epoch_s: i64
     invariant len(code) > 0
 
-struct ReviewPacket:
+pub struct ReviewPacket:
     sem "Evidence packet prepared for the independent safety board"
     event_id: str
     deidentified_summary: str
@@ -116,7 +116,7 @@ struct ReviewPacket:
     uncertainty: str
     invariant len(deidentified_summary) > 0
 
-struct BoardApproval:
+pub struct BoardApproval:
     sem "Human safety-board decision record"
     reviewer_id: str
     decided_epoch_s: i64
@@ -129,13 +129,13 @@ sem SafetyReport.narrative = "Untrusted medical narrative from trial operations"
 sem AdverseEvent.narrative_summary = "Grounded summary of reported symptoms, timing, and uncertainty"
 sem ReviewPacket.deidentified_summary = "PHI-redacted board-facing summary with no treatment recommendation"
 
-def is_serious(event: AdverseEvent) -> bool !{}:
+pub def is_serious(event: AdverseEvent) -> bool !{}:
     return event.seriousness == Seriousness.serious or event.seriousness == Seriousness.life_threatening or event.seriousness == Seriousness.death
 
-def requires_rapid_review(event: AdverseEvent) -> bool !{}:
+pub def requires_rapid_review(event: AdverseEvent) -> bool !{}:
     return event.seriousness == Seriousness.life_threatening or event.seriousness == Seriousness.death
 
-def same_subject(a: SubjectRef, b: SubjectRef) -> bool !{}:
+pub def same_subject(a: SubjectRef, b: SubjectRef) -> bool !{}:
     return a.study_id == b.study_id and a.subject_id == b.subject_id and a.site_id == b.site_id
 
 test "seriousness and rapid-review decision tables are complete":
@@ -200,7 +200,7 @@ def parse_attachment(path: str, report_id: str) -> ParsedSafetyFile !{fs.read, f
     text = pdf.extract_text(path)
     return ParsedSafetyFile(report_id=report_id, extracted_text=text, sha256=file_sha256(path))
 
-def possible_duplicate(a: AdverseEvent, b: AdverseEvent) -> bool !{model.invoke, model.embed}:
+def possible_duplicate(a: AdverseEvent, b: AdverseEvent) !{model.invoke, model.embed}:
     if not same_subject(a.subject, b.subject):
         return false
     event_match = a.narrative_summary ~= b.narrative_summary with judge=duplicate_embedder
@@ -215,7 +215,7 @@ def possible_duplicate(a: AdverseEvent, b: AdverseEvent) -> bool !{model.invoke,
         alpha=0.01,
     )
 
-def seriousness_rank(value: Seriousness) -> int !{}:
+def seriousness_rank(value: Seriousness):
     if value == Seriousness.death:
         return 3
     if value == Seriousness.life_threatening:
@@ -224,19 +224,19 @@ def seriousness_rank(value: Seriousness) -> int !{}:
         return 1
     return 0
 
-def max_seriousness(left: Seriousness, right: Seriousness) -> Seriousness !{}:
+def max_seriousness(left: Seriousness, right: Seriousness):
     if seriousness_rank(right) > seriousness_rank(left):
         return right
     return left
 
-def merge_expectedness(left: Expectedness, right: Expectedness) -> Expectedness !{}:
+def merge_expectedness(left: Expectedness, right: Expectedness):
     if left == Expectedness.unexpected or right == Expectedness.unexpected:
         return Expectedness.unexpected
     if left == Expectedness.insufficient_evidence or right == Expectedness.insufficient_evidence:
         return Expectedness.insufficient_evidence
     return Expectedness.expected
 
-def earliest(left: Option[i64], right: Option[i64]) -> Option[i64] !{}:
+def earliest(left: Option[i64], right: Option[i64]) -> Option[i64]:
     match left:
         case Some(left_epoch):
             match right:
@@ -247,14 +247,14 @@ def earliest(left: Option[i64], right: Option[i64]) -> Option[i64] !{}:
         case None:
             return right
 
-def unique_report_ids(values: list[str]) -> list[str] !{}:
+def unique_report_ids(values: list[str]):
     mut deduplicated: list[str] = []
     for value in values:
         if value not in deduplicated:
             deduplicated.append(value)
     return deduplicated
 
-def merge_events(existing: AdverseEvent, incoming: AdverseEvent) -> AdverseEvent !{model.invoke, model.embed}:
+def merge_events(existing: AdverseEvent, incoming: AdverseEvent) !{model.invoke, model.embed}:
     require same_subject(existing.subject, incoming.subject)
     if possible_duplicate(existing, incoming):
         return AdverseEvent(
@@ -270,7 +270,7 @@ def merge_events(existing: AdverseEvent, incoming: AdverseEvent) -> AdverseEvent
     return incoming
 
 @TrialSafetyOps
-def intake_reports(reports: list[SafetyReport], prior: list[AdverseEvent]) -> list[AdverseEvent] !{model.invoke, model.embed, fs.read, ffi.call, observe.record}:
+pub def intake_reports(reports: list[SafetyReport], prior: list[AdverseEvent]) -> list[AdverseEvent] !{model.invoke, model.embed, fs.read, ffi.call, observe.record}:
     # parallel is fail_fast by default (LANGUAGE §5.17): one failed extraction aborts
     # the batch as a typed ParallelError handled by the supervising scope.
     extracted = parallel [extract_adverse_event(report) for report in reports]
@@ -350,35 +350,35 @@ monitor adverse_event_dedupe_drift on possible_duplicate:
 ### `src/models.sema`
 
 ```sema
-model event_extractor = model(
+pub model event_extractor = model(
     "qwen3-8b-instruct",
     rev="sha256:abcd00ffee00112233445566778899aabbccddeeff00112233445566778801",
     quant="q4_k_m",
     role=generator,
 )
 
-model causality_writer = model(
+pub model causality_writer = model(
     "qwen3-4b-instruct",
     rev="sha256:abcd10ffee00112233445566778899aabbccddeeff00112233445566778802",
     quant="q4_k_m",
     role=generator,
 )
 
-model medical_grounder = model(
+pub model medical_grounder = model(
     "minicheck-770m-med",
     rev="sha256:abcd20ffee00112233445566778899aabbccddeeff00112233445566778803",
     role=verifier,
     calibration="calsets/ae-grounding@v6",
 )
 
-model duplicate_embedder = model(
+pub model duplicate_embedder = model(
     "static-embed-clinical-384",
     rev="sha256:abcd30ffee00112233445566778899aabbccddeeff00112233445566778804",
     role=embedder,
     calibration="calsets/ae-duplicate@v3",
 )
 
-model privacy_judge = model(
+pub model privacy_judge = model(
     "minicheck-770m",
     rev="sha256:abcd40ffee00112233445566778899aabbccddeeff00112233445566778805",
     role=verifier,
@@ -391,7 +391,7 @@ model privacy_judge = model(
 ```sema
 from trial_safety.domain import ReviewPacket, SafetyReport
 
-policy TrialSafetyOps:
+pub policy TrialSafetyOps:
     allow:
         fs.read("inbound/**"), fs.read("state/**"), fs.write("state/**")
         # nested BoardReview writes out/board/**; the outer meet must admit it
@@ -413,7 +413,7 @@ policy TrialSafetyOps:
             policy.change("TrialSafetyOps")
     justification "Trial safety reports contain PHI and adversarial text; extraction cannot execute or exfiltrate content."
 
-policy BoardReview:
+pub policy BoardReview:
     allow:
         fs.read("state/review/**"), fs.write("out/board/**")
         model.invoke, model.embed
@@ -427,7 +427,7 @@ policy BoardReview:
             code.exec(ReviewPacket.deidentified_summary)
     justification "Board packets stay local until a separate human-approved regulatory export."
 
-policy RegulatoryExport:
+pub policy RegulatoryExport:
     allow:
         fs.write("out/regulatory/**")
         net.connect("regulator-gateway.internal:443")
@@ -441,7 +441,7 @@ policy RegulatoryExport:
             submit_regulatory_notice("https://unknown.example/safety")
     justification "Regulatory export is endpoint-bound and contains only approved deidentified packets."
 
-def mask_labeled_identifier(text: str, label: str) -> str !{}:
+def mask_labeled_identifier(text: str, label: str) !{}:
     mut out = ""
     mut redact = false
     mut i = 0
@@ -466,13 +466,13 @@ def mask_labeled_identifier(text: str, label: str) -> str !{}:
         i = i + 1
     return out
 
-def remove_patient_identifiers(text: str) -> str !{}:
+def remove_patient_identifiers(text: str) !{}:
     mut safe = text
     for label in ["patient name", "date of birth", "medical record", "subject id", "patient", "subject", "mrn", "dob", "email", "phone"]:
         safe = mask_labeled_identifier(safe, label)
     return safe
 
-def redact_phi(text: str) -> str !{}:
+pub def redact_phi(text: str) -> str !{}:
     ensure len(result) == len(text)
     return remove_patient_identifiers(text)
 
@@ -535,7 +535,7 @@ simulate def draft_review_packet(event: AdverseEvent, labs: list[LabObservation]
         alpha=0.01,
     )
 
-def deidentify(packet: ReviewPacket) -> ReviewPacket !{}:
+def deidentify(packet: ReviewPacket):
     return ReviewPacket(
         event_id=packet.event_id,
         deidentified_summary=redact_phi(packet.deidentified_summary),
@@ -545,7 +545,7 @@ def deidentify(packet: ReviewPacket) -> ReviewPacket !{}:
     )
 
 @BoardReview
-def prepare_board_packets(events: list[AdverseEvent], labs: list[LabObservation]) -> list[ReviewPacket] !{model.invoke, model.embed, fs.write}:
+pub def prepare_board_packets(events: list[AdverseEvent], labs: list[LabObservation]) -> list[ReviewPacket] !{model.invoke, model.embed, fs.write}:
     mut packets: list[ReviewPacket] = []
     for event in events:
         if not is_serious(event):
@@ -590,7 +590,7 @@ from trial_safety.review import prepare_board_packets
 
 assure gold
 
-struct SafetyRunSummary:
+pub struct SafetyRunSummary:
     sem "Replayable summary of one safety-intake batch"
     reports: int
     events: int
@@ -600,29 +600,29 @@ struct SafetyRunSummary:
     invariant events >= 0
     invariant packets >= 0
 
-def degraded_safety_summary(reports: int) -> SafetyRunSummary !{}:
+def degraded_safety_summary(reports: int):
     require reports >= 0
     return SafetyRunSummary(reports=reports, events=0, packets=0, degraded=true)
 
-def persist_safety_batch(events: list[AdverseEvent], packets: list[ReviewPacket]) -> None !{fs.write}:
+def persist_safety_batch(events: list[AdverseEvent], packets: list[ReviewPacket]) !{fs.write}:
     fs.write("state/last-safety-batch.json", json.stringify({
         "events": len(events),
         "packets": len(packets),
     }))
 
-def degraded_batch_is_conservative() -> bool !{}:
+def degraded_batch_is_conservative():
     # Real pre-acceptance obligation: the degraded fallback must never claim
     # events or board packets before any patch is trusted.
     probe = degraded_safety_summary(0)
     return probe.degraded and probe.events == 0 and probe.packets == 0
 
-def failed_batch_replays_fixed() -> bool !{}:
+def failed_batch_replays_fixed():
     # Gate closed until a real replay harness exists — the patch stays
     # rejected and the batch recovers via the degraded fallback.
     return false
 
 @TrialSafetyOps
-def run_safety_batch(reports: list[SafetyReport], prior: list[AdverseEvent], labs: list[LabObservation]) -> SafetyRunSummary !{fs.read, fs.write, ffi.call, model.invoke, model.embed, code.patch, observe.record}:
+pub def run_safety_batch(reports: list[SafetyReport], prior: list[AdverseEvent], labs: list[LabObservation]) -> SafetyRunSummary !{fs.read, fs.write, ffi.call, model.invoke, model.embed, code.patch, observe.record}:
     supervise safety_batch:
         restart limit=2
         fallback degraded_safety_summary(len(reports))
@@ -863,7 +863,7 @@ def parse_attachment(path: str, report_id: str) -> ParsedSafetyFile !{fs.read, f
 # `def possible_duplicate`
 
 ```sema
-def possible_duplicate(a: AdverseEvent, b: AdverseEvent) -> bool !{model.invoke, model.embed}
+def possible_duplicate(a: AdverseEvent, b: AdverseEvent) !{model.invoke, model.embed}
 ```
 
 **Parameters**
@@ -873,14 +873,12 @@ def possible_duplicate(a: AdverseEvent, b: AdverseEvent) -> bool !{model.invoke,
 | `a` | `AdverseEvent` |
 | `b` | `AdverseEvent` |
 
-**Returns** `bool`
-
 **Effects** `!{model.invoke, model.embed}`
 
 # `def seriousness_rank`
 
 ```sema
-def seriousness_rank(value: Seriousness) -> int !{}
+def seriousness_rank(value: Seriousness)
 ```
 
 **Parameters**
@@ -889,14 +887,10 @@ def seriousness_rank(value: Seriousness) -> int !{}
 |---|---|
 | `value` | `Seriousness` |
 
-**Returns** `int`
-
-**Effects** `!{}`
-
 # `def max_seriousness`
 
 ```sema
-def max_seriousness(left: Seriousness, right: Seriousness) -> Seriousness !{}
+def max_seriousness(left: Seriousness, right: Seriousness)
 ```
 
 **Parameters**
@@ -906,14 +900,10 @@ def max_seriousness(left: Seriousness, right: Seriousness) -> Seriousness !{}
 | `left` | `Seriousness` |
 | `right` | `Seriousness` |
 
-**Returns** `Seriousness`
-
-**Effects** `!{}`
-
 # `def merge_expectedness`
 
 ```sema
-def merge_expectedness(left: Expectedness, right: Expectedness) -> Expectedness !{}
+def merge_expectedness(left: Expectedness, right: Expectedness)
 ```
 
 **Parameters**
@@ -923,14 +913,10 @@ def merge_expectedness(left: Expectedness, right: Expectedness) -> Expectedness 
 | `left` | `Expectedness` |
 | `right` | `Expectedness` |
 
-**Returns** `Expectedness`
-
-**Effects** `!{}`
-
 # `def earliest`
 
 ```sema
-def earliest(left: Option[i64], right: Option[i64]) -> Option[i64] !{}
+def earliest(left: Option[i64], right: Option[i64]) -> Option[i64]
 ```
 
 **Parameters**
@@ -942,12 +928,10 @@ def earliest(left: Option[i64], right: Option[i64]) -> Option[i64] !{}
 
 **Returns** `Option[i64]`
 
-**Effects** `!{}`
-
 # `def unique_report_ids`
 
 ```sema
-def unique_report_ids(values: list[str]) -> list[str] !{}
+def unique_report_ids(values: list[str])
 ```
 
 **Parameters**
@@ -956,14 +940,10 @@ def unique_report_ids(values: list[str]) -> list[str] !{}
 |---|---|
 | `values` | `list[str]` |
 
-**Returns** `list[str]`
-
-**Effects** `!{}`
-
 # `def merge_events`
 
 ```sema
-def merge_events(existing: AdverseEvent, incoming: AdverseEvent) -> AdverseEvent !{model.invoke, model.embed}
+def merge_events(existing: AdverseEvent, incoming: AdverseEvent) !{model.invoke, model.embed}
 ```
 
 **Parameters**
@@ -972,8 +952,6 @@ def merge_events(existing: AdverseEvent, incoming: AdverseEvent) -> AdverseEvent
 |---|---|
 | `existing` | `AdverseEvent` |
 | `incoming` | `AdverseEvent` |
-
-**Returns** `AdverseEvent`
 
 **Effects** `!{model.invoke, model.embed}`
 
@@ -1001,7 +979,7 @@ def intake_reports(reports: list[SafetyReport], prior: list[AdverseEvent]) -> li
 # `def fetch_safety_reports`
 
 ```sema
-def fetch_safety_reports(url: str) -> list[SafetyReport] !{net.connect}
+def fetch_safety_reports(url: str) !{net.connect}
 ```
 
 **Parameters**
@@ -1010,14 +988,12 @@ def fetch_safety_reports(url: str) -> list[SafetyReport] !{net.connect}
 |---|---|
 | `url` | `str` |
 
-**Returns** `list[SafetyReport]`
-
 **Effects** `!{net.connect}`
 
 # `def read_events`
 
 ```sema
-def read_events(path: str) -> list[AdverseEvent] !{fs.read}
+def read_events(path: str) !{fs.read}
 ```
 
 **Parameters**
@@ -1025,15 +1001,13 @@ def read_events(path: str) -> list[AdverseEvent] !{fs.read}
 | name | type |
 |---|---|
 | `path` | `str` |
-
-**Returns** `list[AdverseEvent]`
 
 **Effects** `!{fs.read}`
 
 # `def read_labs`
 
 ```sema
-def read_labs(path: str) -> list[LabObservation] !{fs.read}
+def read_labs(path: str) !{fs.read}
 ```
 
 **Parameters**
@@ -1041,8 +1015,6 @@ def read_labs(path: str) -> list[LabObservation] !{fs.read}
 | name | type |
 |---|---|
 | `path` | `str` |
-
-**Returns** `list[LabObservation]`
 
 **Effects** `!{fs.read}`
 
@@ -1077,7 +1049,7 @@ def main() -> None !{fs.read, fs.write, net.connect, ffi.call, model.invoke, mod
 # `def mask_labeled_identifier`
 
 ```sema
-def mask_labeled_identifier(text: str, label: str) -> str !{}
+def mask_labeled_identifier(text: str, label: str) !{}
 ```
 
 **Parameters**
@@ -1087,14 +1059,12 @@ def mask_labeled_identifier(text: str, label: str) -> str !{}
 | `text` | `str` |
 | `label` | `str` |
 
-**Returns** `str`
-
 **Effects** `!{}`
 
 # `def remove_patient_identifiers`
 
 ```sema
-def remove_patient_identifiers(text: str) -> str !{}
+def remove_patient_identifiers(text: str) !{}
 ```
 
 **Parameters**
@@ -1102,8 +1072,6 @@ def remove_patient_identifiers(text: str) -> str !{}
 | name | type |
 |---|---|
 | `text` | `str` |
-
-**Returns** `str`
 
 **Effects** `!{}`
 
@@ -1149,7 +1117,7 @@ simulate def draft_review_packet(event: AdverseEvent, labs: list[LabObservation]
 # `def deidentify`
 
 ```sema
-def deidentify(packet: ReviewPacket) -> ReviewPacket !{}
+def deidentify(packet: ReviewPacket)
 ```
 
 **Parameters**
@@ -1157,10 +1125,6 @@ def deidentify(packet: ReviewPacket) -> ReviewPacket !{}
 | name | type |
 |---|---|
 | `packet` | `ReviewPacket` |
-
-**Returns** `ReviewPacket`
-
-**Effects** `!{}`
 
 # `def prepare_board_packets`
 
@@ -1214,7 +1178,7 @@ def export_board_decision(packet: ReviewPacket, approval: BoardApproval) -> None
 # `def degraded_safety_summary`
 
 ```sema
-def degraded_safety_summary(reports: int) -> SafetyRunSummary !{}
+def degraded_safety_summary(reports: int)
 ```
 
 **Parameters**
@@ -1223,14 +1187,10 @@ def degraded_safety_summary(reports: int) -> SafetyRunSummary !{}
 |---|---|
 | `reports` | `int` |
 
-**Returns** `SafetyRunSummary`
-
-**Effects** `!{}`
-
 # `def persist_safety_batch`
 
 ```sema
-def persist_safety_batch(events: list[AdverseEvent], packets: list[ReviewPacket]) -> None !{fs.write}
+def persist_safety_batch(events: list[AdverseEvent], packets: list[ReviewPacket]) !{fs.write}
 ```
 
 **Parameters**
@@ -1240,29 +1200,19 @@ def persist_safety_batch(events: list[AdverseEvent], packets: list[ReviewPacket]
 | `events` | `list[AdverseEvent]` |
 | `packets` | `list[ReviewPacket]` |
 
-**Returns** `None`
-
 **Effects** `!{fs.write}`
 
 # `def degraded_batch_is_conservative`
 
 ```sema
-def degraded_batch_is_conservative() -> bool !{}
+def degraded_batch_is_conservative()
 ```
-
-**Returns** `bool`
-
-**Effects** `!{}`
 
 # `def failed_batch_replays_fixed`
 
 ```sema
-def failed_batch_replays_fixed() -> bool !{}
+def failed_batch_replays_fixed()
 ```
-
-**Returns** `bool`
-
-**Effects** `!{}`
 
 # `def run_safety_batch`
 

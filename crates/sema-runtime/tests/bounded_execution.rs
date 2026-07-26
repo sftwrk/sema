@@ -8,9 +8,10 @@ use std::process::Command;
 use std::thread;
 use std::time::Duration;
 
+mod common;
+
 fn project(name: &str, main: &str, files: &[(&str, &str)]) -> PathBuf {
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("bounded-{name}-{}", std::process::id()));
+    let root = common::fixture_root("bounded").join(name);
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(root.join("src/main.sema"), main).unwrap();

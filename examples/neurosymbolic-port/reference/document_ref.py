@@ -11,7 +11,7 @@ regex repair of freeform LLM markdown (contrast `assemble_basic_answer`, which
 Newlines are represented as the two-char sequence \\n so the golden stays a single
 line for the key=value harness. The Sema port emits the same.
 
-Run via the sanctioned venv:  .venv/bin/python3 document_ref.py
+Run via the operator-named interpreter:  "$SEMA_PYTHON" document_ref.py
 """
 from __future__ import annotations
 

@@ -324,6 +324,11 @@ impl<'a> Lexer<'a> {
                     '≠' => Tok::NotEq,
                     '∑' => Tok::Math('Σ'),
                     '∏' => Tok::Math('Π'),
+                    // `⟹`/`⟺` (LaTeX \Longrightarrow / \Longleftrightarrow) are
+                    // the long-arrow spellings of implication and equivalence.
+                    // Normalized here so every downstream match sees one form.
+                    '⟹' => Tok::Math('⇒'),
+                    '⟺' => Tok::Math('⇔'),
                     '∀' | '∃' | 'Σ' | 'Π' | '∫' | '∮' | '⋃' | '⋂' | '∇' | '∂' | 'Δ' | '√' | '∛'
                     | '∈' | '∉' | '⊆' | '⊂' | '⊇' | '∪' | '∩' | '∖' | '△' | '∧' | '∨' | '¬'
                     | '⊕' | '⇒' | '⇔' | '⟨' | '⟩' | '‖' | '⊗' | '⊙' | '∘' | '×' | '∞' => {

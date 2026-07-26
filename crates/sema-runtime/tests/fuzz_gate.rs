@@ -33,6 +33,8 @@ use std::time::Instant;
 
 use sema_runtime::{encode_json, parse_json_with_limits, JsonLimits, Session};
 
+mod common;
+
 /// Root seed, documented for reproducibility: "SEMA" (0x53454D41) + runtime
 /// gate revision tag.
 const BASE_SEED: u64 = 0x53454D41_00020001;
@@ -648,9 +650,7 @@ fn json_default_limit_boundaries_reject_loudly() {
 // ---------------------------------------------------------------------------
 
 fn temp_root(name: &str) -> PathBuf {
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join("fuzz-gate")
-        .join(format!("{name}-{}", std::process::id()));
+    let root = common::fixture_root("fuzz-gate").join(name);
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join("src")).expect("create temp project");
     root

@@ -3,11 +3,12 @@
 //! is verified on-device.
 
 use std::fs;
-use std::path::PathBuf;
+
+mod common;
 
 #[test]
 fn vqa_errors_gracefully_without_model() {
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("vqanative");
+    let root = common::fixture_root("vqanative");
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(root.join("x.png"), b"input").unwrap();

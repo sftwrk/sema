@@ -2,7 +2,7 @@
 title: "finite-sets-logic"
 description: "The finite-sets-logic worked example."
 sidebar:
-  order: 19
+  order: 20
 ---
 
 > The finite-sets-logic worked example.
@@ -31,7 +31,7 @@ strong-Kleene `logical_*` operations or compare it explicitly.
 
 assure silver
 
-def classify(value: int) -> Truth !{}:
+def classify(value: int):
     if value == 2:
         return Truth.unknown("classification for 2 is pending")
     return Truth.true
@@ -57,7 +57,7 @@ test "unknown quantifier results are never false by coercion":
     check logical_and(verdict, false) == Truth.false
     check logical_or(verdict, true) == Truth.true
 
-def main() -> str !{observe.record}:
+def main() !{observe.record}:
     values = {1, 2, 3}
     verdict = forall(values, classify)
     ensure verdict == Truth.unknown("classification for 2 is pending")
@@ -80,7 +80,7 @@ strong-Kleene `logical_*` operations or compare it explicitly.
 # `def classify`
 
 ```sema
-def classify(value: int) -> Truth !{}
+def classify(value: int)
 ```
 
 **Parameters**
@@ -89,17 +89,11 @@ def classify(value: int) -> Truth !{}
 |---|---|
 | `value` | `int` |
 
-**Returns** `Truth`
-
-**Effects** `!{}`
-
 # `def main`
 
 ```sema
-def main() -> str !{observe.record}
+def main() !{observe.record}
 ```
-
-**Returns** `str`
 
 **Effects** `!{observe.record}`
 

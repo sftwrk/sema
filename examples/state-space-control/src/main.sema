@@ -16,15 +16,15 @@ equation controllability_determinant(a: any, b: any) -> any:
     return b[0][0] * ab[1][0] - b[1][0] * ab[0][0]
 
 
-def state_step(system: StateSpace, state: any, control: any) -> any !{}:
+def state_step(system: StateSpace, state: any, control: any):
     return matmul(system.a, state) + matmul(system.b, control)
 
 
-def observe(system: StateSpace, state: any, control: any) -> any !{}:
+def observe(system: StateSpace, state: any, control: any):
     return matmul(system.c, state) + matmul(system.d, control)
 
 
-def main() -> None !{}:
+def main() !{}:
     system = StateSpace(
         a=tensor([[1.0, 0.1], [0.0, 1.0]]),
         b=tensor([[0.005], [0.1]]),

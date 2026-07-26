@@ -1,8 +1,8 @@
 //! Equivalence tests for the neurosymbolic port (examples/neurosymbolic-port).
 //!
 //! Each pattern has two implementations: the faithful stdlib Python reference
-//! under `reference/*.py` (the "old SymbolicAI / deep-research" side, run via
-//! `.venv/bin/python3` to produce `reference/golden/*.txt`), and the Sema port
+//! under `reference/*.py` (the "old SymbolicAI / deep-research" side, run under
+//! the operator-named `SEMA_PYTHON` to produce `reference/golden/*.txt`), and the Sema port
 //! whose `main()` emits the same `key=value` vector. These tests run the Sema
 //! project and assert its output matches the committed golden — proving the two
 //! are equivalent on the deterministic cores (belief math, usage accounting,
@@ -14,6 +14,8 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+
+mod common;
 
 fn port_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/neurosymbolic-port")
@@ -146,7 +148,7 @@ fn disk_cache_persists_across_runs() {
     // ③ cross-run — std.cache.memoize_disk persists results under .sema/cache/, so
     // a second process reuses them (the body runs once across both runs).
     use std::fs;
-    let root = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("diskcache");
+    let root = common::fixture_root("diskcache");
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).unwrap();
     let src = "from std.cache import memoize_disk\n\

@@ -7,7 +7,7 @@ Beta(1,1); `prior_with(a, b)` sets any prior — nothing about the distribution 
 hardcoded in the runtime.
 """
 
-struct Belief:
+pub struct Belief:
     alpha: f64
     beta: f64
     history: list[f64]
@@ -38,9 +38,9 @@ struct Belief:
         return (self.alpha * self.beta) / (ab * ab * (ab + 1.0))
 
 # Uniform prior Beta(1, 1).
-def prior() -> Belief !{}:
+pub def prior() -> Belief !{}:
     return prior_with(1.0, 1.0)
 
 # Parametrized prior — caller chooses the pseudo-counts.
-def prior_with(alpha: f64, beta: f64) -> Belief !{}:
+def prior_with(alpha: f64, beta: f64):
     return Belief(alpha=alpha, beta=beta, history=[alpha / (alpha + beta)])

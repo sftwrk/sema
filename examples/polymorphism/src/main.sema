@@ -23,7 +23,7 @@ struct Version (Ord):
     """Ordered by major, then minor."""
     major: int
     minor: int
-    def compare(self, other: Version) -> int !{}:
+    def compare(self, other: Version) -> int:
         return (self.major - other.major) if self.major != other.major else (self.minor - other.minor)
 
 # Out-of-line conformance: `Money` is declared plainly, then retrofitted to
@@ -32,7 +32,7 @@ struct Money:
     minor_units: int
 
 impl Ord for Money:
-    def compare(self, other: Money) -> int !{}:
+    def compare(self, other: Money) -> int:
         return self.minor_units - other.minor_units
 
 # An enum conforms to the very same trait; `less`/`max2`/`clamp` graft onto it.
@@ -40,35 +40,35 @@ enum Severity (Ord):
     low
     medium
     high
-    def rank(self) -> int !{}:
+    def rank(self) -> int:
         return 0 if self == Severity.low else (1 if self == Severity.medium else 2)
     def compare(self, other: Severity) -> int !{}:
         return self.rank() - other.rank()
 
-def latest_version() -> Version !{}:
+def latest_version():
     ensure result.major == 2
     ensure result.minor == 0
     return maximum([Version(major=1, minor=4), Version(major=2, minor=0), Version(major=1, minor=9)])
 
-def maximum_money(prices: list[Money]) -> Money !{}:
+def maximum_money(prices: list[Money]):
     require len(prices) > 0
     return maximum(prices)
 
-def highest_severity() -> Severity !{}:
+def highest_severity():
     ensure result == Severity.high
     return maximum([Severity.low, Severity.high, Severity.medium])
 
-def clamped_version(value: Version, lower: Version, upper: Version) -> Version !{}:
+def clamped_version(value: Version, lower: Version, upper: Version) !{}:
     return value.clamp(lower, upper)
 
-def rendered_report() -> str !{}:
+def rendered_report():
     ensure result == "Report|----|- alpha|- beta"
     return render_all([Text(body="Report"), Rule(width=4), Bullet(item="alpha"), Bullet(item="beta")])
 
-def rendered_rule_count(items: list[Renderer]) -> int !{}:
+def rendered_rule_count(items: list[Renderer]):
     return count_rules(items)
 
-def default_methods_hold() -> bool !{}:
+def default_methods_hold() !{}:
     ensure result == true
     lower = Version(major=1, minor=9)
     upper = Version(major=2, minor=0)
@@ -110,7 +110,7 @@ test "is narrowing counts one Rule":
 test "Ord defaults provide less and eq":
     ensure default_methods_hold() == true
 
-def main() -> str !{}:
+def main() !{}:
     ensure result == "latest=2.0 dearest=1799 cheaper=[1299, 999] top=high clamped=2.0 rendered=Report|----|- alpha|- beta rules=1"
     # Bounded generic over a user struct.
     latest = latest_version()

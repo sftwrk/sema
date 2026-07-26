@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::io;
 use std::thread;
 
-use sema_core::ast::{ComprehensionKind, Expr, ExprKind};
+use sema_core::ast::{ComprehensionKind, EffectRow, Expr, ExprKind};
 use sema_core::span::Span;
 
 use crate::circuit::LeafStart;
@@ -120,9 +120,14 @@ impl Interp {
         if !agent.semantic_source.is_empty() || !agent.dynamic_tools.is_empty() {
             return None;
         }
-        let effects = match self.derived_agent_effects(ctx, &agent.decl.callable, &[]) {
-            Ok(effects) => effects,
+        let derived = match self.derived_agent_effects(ctx, &agent.decl.callable, &[]) {
+            Ok(row) => row,
             Err(error) => return Some(Err(error)),
+        };
+        // Only a spelled-out row can be shown parallel-safe. A wildcard grants
+        // every capability and an inferred row declares none: both fail closed.
+        let EffectRow::Declared(effects) = &derived else {
+            return None;
         };
         if !effects
             .iter()

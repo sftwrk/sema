@@ -5,12 +5,15 @@
 use std::ffi::OsString;
 use std::io::Write;
 use std::process::{Command, Stdio};
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use sema_core::ast::DeclKind;
 use sema_core::math_ast::{EqItemKind, EquationDef};
 use sema_core::parser;
 use sema_math::{ode_rk45, EvalCtx, MathValue, NumericsError, OdeSolution};
+
+mod common;
 
 const SCIPY_VERSION: &str = "1.17.1";
 const NUMPY_VERSION: &str = "2.4.6";
@@ -124,41 +127,27 @@ impl Rng {
 }
 
 fn oracle_python() -> Option<OsString> {
-    let mut candidates = ["SEMA_NUMERICS_PYTHON", "SEMA_PYTHON"]
-        .into_iter()
-        .filter_map(std::env::var_os)
-        .collect::<Vec<_>>();
-    candidates.push(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../.venv/bin/python3")
-            .into_os_string(),
-    );
-    candidates.into_iter().find(|candidate| {
-        Command::new(candidate)
-            .arg("--version")
-            .output()
-            .is_ok_and(|output| output.status.success())
-    })
+    common::oracle_python_or_explain(Some("SEMA_NUMERICS_PYTHON"), &["numpy", "scipy"])
 }
 
 fn require_oracle() -> bool {
-    std::env::var_os("SEMA_REQUIRE_PYTHON_PARITY").is_some_and(|value| value == "1")
+    common::require_parity()
 }
 
-fn equation(src: &str) -> EquationDef {
+fn equation(src: &str) -> Rc<EquationDef> {
     equations(src)
         .into_iter()
         .next()
         .expect("equation declaration")
 }
 
-fn equations(src: &str) -> Vec<EquationDef> {
+fn equations(src: &str) -> Vec<Rc<EquationDef>> {
     parser::parse(src)
         .expect("parse numerical equations")
         .decls
         .into_iter()
         .filter_map(|declaration| match declaration.kind {
-            DeclKind::Equation(equation) => Some(*equation),
+            DeclKind::Equation(equation) => Some(Rc::new(*equation)),
             _ => None,
         })
         .collect()
@@ -466,7 +455,7 @@ fn scipy_1_17_1_numerics_oracle() {
     let Some(python) = oracle_python() else {
         assert!(
             !require_oracle(),
-            "required SciPy oracle unavailable via SEMA_NUMERICS_PYTHON, SEMA_PYTHON, or repository .venv"
+            "required SciPy oracle unavailable via SEMA_NUMERICS_PYTHON or SEMA_PYTHON"
         );
         eprintln!("CASCALC-EVIDENCE gate=scipy-numerics SKIP cause=python-oracle-unavailable");
         return;

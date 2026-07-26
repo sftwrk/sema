@@ -1,23 +1,30 @@
 //! Bounded dense-complex tensor gate: construction, pointwise kernels, VM parity,
 //! typed failures, and pinned NumPy/PyTorch differential evidence.
 
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::Write;
-use std::path::PathBuf;
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use sema_runtime::Value;
 
-static NEXT: AtomicU64 = AtomicU64::new(0);
+mod common;
+
+/// The one resolver both pinned oracles share.
+///
+/// Only an operator-named interpreter is authorized; the NumPy preflight
+/// names a broken install here instead of letting it surface as an
+/// unattributed traceback from inside the oracle script.
+fn oracle_python() -> Option<OsString> {
+    common::oracle_python_or_explain(None, &["numpy"])
+}
+
 const OPS: [&str; 12] = [
     "add", "sub", "mul", "div", "neg", "abs", "sqrt", "exp", "log", "sin", "cos", "tan",
 ];
 
 fn run(source: &str, vm: bool) -> Result<Value, String> {
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join("complex-tensor")
-        .join(NEXT.fetch_add(1, Ordering::Relaxed).to_string());
+    let root = common::fixture_root("complex-tensor");
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(root.join("src/main.sema"), source).unwrap();
     sema_runtime::run_project_vm(&root, vm).map(|outcome| outcome.main_result)
@@ -152,7 +159,7 @@ fn sema_expression(case: &Case) -> String {
     format!("{left} {op} {right}")
 }
 
-fn oracle(cases: &[Case]) -> Vec<(String, Vec<usize>, Vec<(f64, f64)>)> {
+fn oracle(python: &OsStr, cases: &[Case]) -> Vec<(String, Vec<usize>, Vec<(f64, f64)>)> {
     const SCRIPT: &str = r#"
 import numpy as np, torch, sys
 assert np.__version__ == '2.4.6', np.__version__
@@ -176,12 +183,7 @@ for line in sys.stdin:
     flat = np.asarray(n).ravel().tolist()
     print(('f64' if op == 'abs' else 'complex') + '|' + ','.join(map(str, n.shape)) + '|' + ';'.join(repr(float(x.real))+','+repr(float(x.imag)) for x in flat))
 "#;
-    let python = std::env::var_os("SEMA_PYTHON")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../.venv/bin/python3")
-        });
-    let mut child = Command::new(&python)
+    let mut child = Command::new(python)
         .args(["-c", SCRIPT])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -243,7 +245,6 @@ for line in sys.stdin:
 #[test]
 fn complex_tensor_kernels_match_pinned_numpy_and_pytorch_in_tree_and_vm() {
     let cases = cases();
-    let expected = oracle(&cases);
     let expressions = cases
         .iter()
         .map(sema_expression)
@@ -260,6 +261,15 @@ fn complex_tensor_kernels_match_pinned_numpy_and_pytorch_in_tree_and_vm() {
     };
     let (tree, vm) = (tree.borrow(), vm.borrow());
     assert_eq!(tree.len(), 96);
+    let Some(python) = oracle_python() else {
+        assert!(
+            !common::require_parity(),
+            "{}",
+            common::unconfigured_cause(None)
+        );
+        return;
+    };
+    let expected = oracle(&python, &cases);
     for (index, ((tree, vm), (expected_dtype, expected_shape, expected_values))) in
         tree.iter().zip(vm.iter()).zip(expected).enumerate()
     {
@@ -274,7 +284,10 @@ fn complex_tensor_kernels_match_pinned_numpy_and_pytorch_in_tree_and_vm() {
     }
 }
 
-fn reduction_oracle(matrices: &[[(f64, f64); 4]]) -> Vec<(Vec<usize>, Vec<(f64, f64)>)> {
+fn reduction_oracle(
+    python: &OsStr,
+    matrices: &[[(f64, f64); 4]],
+) -> Vec<(Vec<usize>, Vec<(f64, f64)>)> {
     const SCRIPT: &str = r#"
 import numpy as np, torch, sys
 assert np.__version__ == '2.4.6', np.__version__
@@ -307,12 +320,7 @@ tout = torch.where(torch.tensor(mask), torch.tensor(ntrue), torch.tensor(nfalse)
 assert np.array_equal(nout, tout.numpy())
 print(','.join(map(str, nout.shape)) + '|' + ';'.join(repr(float(x.real))+','+repr(float(x.imag)) for x in nout.ravel().tolist()))
 "#;
-    let python = std::env::var_os("SEMA_PYTHON")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../.venv/bin/python3")
-        });
-    let mut child = Command::new(&python)
+    let mut child = Command::new(python)
         .args(["-c", SCRIPT])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -393,8 +401,16 @@ fn complex_reductions_and_where_match_pinned_numpy_and_pytorch_in_tree_and_vm() 
         }
     }
     expressions.push("where(tensor([[true], [false]], dtype=\"bool\"), tensor([[complex(1, 2), complex(-3, 0.5)]], dtype=\"complex\"), complex(0.25, -0.75))".into());
-    let expected = reduction_oracle(&matrices);
     assert_eq!(expressions.len(), 145);
+    let Some(python) = oracle_python() else {
+        assert!(
+            !common::require_parity(),
+            "{}",
+            common::unconfigured_cause(None)
+        );
+        return;
+    };
+    let expected = reduction_oracle(&python, &matrices);
     assert_eq!(expected.len(), expressions.len());
     let source = format!(
         "def main() -> any !{{}}:\n    return [\n        {}\n    ]\n",

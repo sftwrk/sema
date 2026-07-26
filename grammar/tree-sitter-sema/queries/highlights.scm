@@ -57,6 +57,17 @@
 (template_definition
   name: (identifier) @function)
 
+(equation_definition
+  name: (identifier) @function)
+
+; A theorem names a proposition rather than a value, but it is still a named,
+; parameterized declaration, so it reads like its `equation` sibling.
+(theorem_definition
+  name: (identifier) @function)
+
+(law_clause
+  name: (identifier) @property)
+
 (call
   function: (identifier) @function.call)
 
@@ -153,7 +164,7 @@
 [
   "def" "operator" "struct" "enum" "trait" "impl" "return" "yield" "pass" "break"
   "continue" "if" "elif" "else" "while" "loop" "until" "max_iters" "for" "in"
-  "match" "case" "with" "mut" "from" "import" "as" "lambda" "equation"
+  "match" "case" "with" "mut" "from" "import" "as" "lambda" "equation" "theorem"
 ] @keyword
 
 [
@@ -169,7 +180,7 @@
 ] @keyword
 
 [
-  "require" "ensure" "invariant" "check" "budget" "repair" "use" "symbol"
+  "require" "ensure" "invariant" "check" "budget" "repair" "use" "symbol" "law"
   "differential" "against" "by" "where" "coerce" "solve" "var" "constraint"
 ] @keyword
 
@@ -186,7 +197,7 @@
 [
   "lane" "workers" "batch" "merge" "on_error" "export" "strict" "mode"
   "source" "prefix" "env" "cli" "lifetime" "named" "bind" "expose" "deps"
-  "link" "checksum" "begin" "end" "at" "infix" "precedence"
+  "link" "checksum" "timeout_ms" "begin" "end" "at" "infix" "precedence"
 ] @keyword
 
 [

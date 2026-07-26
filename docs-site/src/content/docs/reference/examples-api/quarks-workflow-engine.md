@@ -2,7 +2,7 @@
 title: "quarks-workflow-engine"
 description: "The quarks-workflow-engine worked example."
 sidebar:
-  order: 28
+  order: 31
 ---
 
 > The quarks-workflow-engine worked example.
@@ -46,7 +46,7 @@ assure silver
 
 # -- frozen graph: a data projection of app/assets/graphs/research-default/graph.yaml --
 
-def phase_order() -> list[str] !{}:
+def phase_order():
     return [
         "user_input",
         "knowledge_acquisition",
@@ -65,7 +65,7 @@ def phase_order() -> list[str] !{}:
         "packaging_release",
     ]
 
-def deps_of(phase: str) -> list[str] !{}:
+def deps_of(phase: str):
     require phase in phase_order()
     if phase == "user_input":
         return []
@@ -99,18 +99,18 @@ def deps_of(phase: str) -> list[str] !{}:
 
 # -- shared fixture constants (mirrored verbatim by the upstream oracle) --
 
-def fix_plan_fixture() -> list[str] !{}:
+def fix_plan_fixture():
     return [
         "Add an ablation over the core hyperparameters.",
         "Add the missing baseline comparison to the experiments.",
     ]
 
-def loop_reason_fixture() -> str !{}:
+def loop_reason_fixture():
     return "The manuscript needs another revision pass."
 
 # -- deterministic mock model seam --
 
-def phase_result(scenario: str, phase: str, iteration: int) -> str !{}:
+def phase_result(scenario: str, phase: str, iteration: int):
     """One phase turn: 'verdict|decision|targets' — the decision table is the
     deterministic mock of the review model; every phase passes its contract."""
     if phase != "review_feedback":
@@ -124,7 +124,7 @@ def phase_result(scenario: str, phase: str, iteration: int) -> str !{}:
     return "passed|approve|"
 
 @provides("agent.execute")
-def scripted_harness(packet: dict[str, any]) -> str !{}:
+def scripted_harness(packet: dict[str, any]) -> str:
     return phase_result(
         packet["inputs"]["scenario"],
         packet["inputs"]["phase"],
@@ -138,25 +138,25 @@ agent execute_phase(scenario: str, phase: str, iteration: int) -> str by workflo
 
 # -- pure engine core: scheduler, invalidation, list helpers --
 
-def appended(items: list[str], item: str) -> list[str] !{}:
+def appended(items: list[str], item: str):
     mut result = []
     for value in items:
         result.append(value)
     result.append(item)
     return result
 
-def appended_unique(items: list[str], item: str) -> list[str] !{}:
+def appended_unique(items: list[str], item: str):
     if item in items:
         return items
     return appended(items, item)
 
-def copied(items: list[str]) -> list[str] !{}:
+def copied(items: list[str]):
     mut result = []
     for value in items:
         result.append(value)
     return result
 
-def first_n(items: list[str], count: int) -> list[str] !{}:
+def first_n(items: list[str], count: int):
     require count >= 0
     mut prefix = []
     for value in items:
@@ -164,17 +164,17 @@ def first_n(items: list[str], count: int) -> list[str] !{}:
             prefix.append(value)
     return prefix
 
-def subset_of(items: list[str], container: list[str]) -> bool !{}:
+def subset_of(items: list[str], container: list[str]):
     for item in items:
         if item in container:
             continue
         return false
     return true
 
-def is_complete(completed: list[str]) -> bool !{}:
+def is_complete(completed: list[str]):
     return subset_of(phase_order(), completed)
 
-def next_ready(completed: list[str]) -> str !{}:
+def next_ready(completed: list[str]):
     for phase in phase_order():
         if phase in completed:
             continue
@@ -182,13 +182,13 @@ def next_ready(completed: list[str]) -> str !{}:
             return phase
     return ""
 
-def earliest_target(targets: list[str]) -> str !{}:
+def earliest_target(targets: list[str]):
     for phase in phase_order():
         if phase in targets:
             return phase
     return ""
 
-def dropped_after_invalidation(frontier: str, completed: list[str]) -> list[str] !{}:
+def dropped_after_invalidation(frontier: str, completed: list[str]):
     """The frontier plus its transitive downstream among the completed phases, in
     completed order (a candidate drops when the frontier or an already-dropped
     phase is among its dependencies)."""
@@ -206,7 +206,7 @@ def dropped_after_invalidation(frontier: str, completed: list[str]) -> list[str]
             dropped.append(phase)
     return dropped
 
-def kept_after_invalidation(dropped: list[str], completed: list[str]) -> list[str] !{}:
+def kept_after_invalidation(dropped: list[str], completed: list[str]):
     mut kept = []
     for phase in completed:
         if phase in dropped:
@@ -216,32 +216,32 @@ def kept_after_invalidation(dropped: list[str], completed: list[str]) -> list[st
 
 # -- canonical JSON rendering (sorted keys, compact separators) --
 
-def jstr(text: str) -> str !{}:
+def jstr(text: str):
     return "\"" + text + "\""
 
-def jlist(items: list[str]) -> str !{}:
+def jlist(items: list[str]):
     return "[" + ",".join(items) + "]"
 
-def jstrs(items: list[str]) -> str !{}:
+def jstrs(items: list[str]):
     mut rendered = []
     for item in items:
         rendered.append(jstr(item))
     return jlist(rendered)
 
-def render_execution(iteration: int, phase: str, segment: int, seq: int) -> str !{}:
+def render_execution(iteration: int, phase: str, segment: int, seq: int):
     mut out = "{\"iteration\":" + str(iteration)
     out = out + ",\"phase\":" + jstr(phase)
     out = out + ",\"segment\":" + str(segment)
     out = out + ",\"seq\":" + str(seq)
     return out + ",\"verdict\":\"passed\"}"
 
-def render_invalidation(dropped: list[str], frontier: str, iteration: int, kept: list[str]) -> str !{}:
+def render_invalidation(dropped: list[str], frontier: str, iteration: int, kept: list[str]):
     mut out = "{\"dropped\":" + jstrs(dropped)
     out = out + ",\"frontier\":" + jstr(frontier)
     out = out + ",\"iteration\":" + str(iteration)
     return out + ",\"kept\":" + jstrs(kept) + "}"
 
-def render_context(iteration: int, prior: list[str], resume_target: str, targets: list[str]) -> str !{}:
+def render_context(iteration: int, prior: list[str], resume_target: str, targets: list[str]):
     mut out = "{\"fix_plan\":" + jstrs(fix_plan_fixture())
     out = out + ",\"iteration\":" + str(iteration)
     out = out + ",\"loop_reason\":" + jstr(loop_reason_fixture())
@@ -249,15 +249,15 @@ def render_context(iteration: int, prior: list[str], resume_target: str, targets
     out = out + ",\"resume_target_phase\":" + jstr(resume_target)
     return out + ",\"targets\":" + jstrs(targets) + "}"
 
-def render_rehydration(checkpoint: str, segment: int) -> str !{}:
+def render_rehydration(checkpoint: str, segment: int):
     return "{\"checkpoint\":" + jstr(checkpoint) + ",\"segment\":" + str(segment) + "}"
 
-def render_settle(kind: str, reason: str) -> str !{}:
+def render_settle(kind: str, reason: str):
     if reason == "":
         return "{\"kind\":" + jstr(kind) + "}"
     return "{\"kind\":" + jstr(kind) + ",\"reason\":" + jstr(reason) + "}"
 
-def render_trace(scenario: str, checkpoints: list[str], completed: list[str], executions: list[str], invalidations: list[str], contexts: list[str], loop_budget: int, loop_iterations: int, rehydrations: list[str], settle: str, status: str) -> str !{}:
+def render_trace(scenario: str, checkpoints: list[str], completed: list[str], executions: list[str], invalidations: list[str], contexts: list[str], loop_budget: int, loop_iterations: int, rehydrations: list[str], settle: str, status: str):
     mut out = "{\"checkpoints\":" + jstrs(checkpoints)
     out = out + ",\"completed_phases\":" + jstrs(completed)
     out = out + ",\"executions\":" + jlist(executions)
@@ -272,7 +272,7 @@ def render_trace(scenario: str, checkpoints: list[str], completed: list[str], ex
 
 # -- the durable run driver --
 
-def run_scenario(scenario: str, profile: str, loop_budget: int, seg1_budget: int) -> str !{model.invoke}:
+def run_scenario(scenario: str, profile: str, loop_budget: int, seg1_budget: int) !{model.invoke}:
     """Drive one run of the 15-phase graph under the pinned engine semantics.
 
     ``seg1_budget`` > 0 splits the drive into two segments with a process-restart
@@ -378,7 +378,7 @@ circuit run_suite() -> list[str] !{model.invoke}:
     lines.append(run_scenario("strict_no_target", "strict", 3, 0))
     return lines
 
-def main() -> str !{model.invoke}:
+def main() !{model.invoke}:
     return "\n".join(run_suite())
 
 # -- tests: the pure engine core --
@@ -455,17 +455,13 @@ upstream RunService. The deterministic mock model seam is the in-module
 # `def phase_order`
 
 ```sema
-def phase_order() -> list[str] !{}
+def phase_order()
 ```
-
-**Returns** `list[str]`
-
-**Effects** `!{}`
 
 # `def deps_of`
 
 ```sema
-def deps_of(phase: str) -> list[str] !{}
+def deps_of(phase: str)
 ```
 
 **Parameters**
@@ -474,34 +470,22 @@ def deps_of(phase: str) -> list[str] !{}
 |---|---|
 | `phase` | `str` |
 
-**Returns** `list[str]`
-
-**Effects** `!{}`
-
 # `def fix_plan_fixture`
 
 ```sema
-def fix_plan_fixture() -> list[str] !{}
+def fix_plan_fixture()
 ```
-
-**Returns** `list[str]`
-
-**Effects** `!{}`
 
 # `def loop_reason_fixture`
 
 ```sema
-def loop_reason_fixture() -> str !{}
+def loop_reason_fixture()
 ```
-
-**Returns** `str`
-
-**Effects** `!{}`
 
 # `def phase_result`
 
 ```sema
-def phase_result(scenario: str, phase: str, iteration: int) -> str !{}
+def phase_result(scenario: str, phase: str, iteration: int)
 ```
 
 **Parameters**
@@ -512,17 +496,13 @@ def phase_result(scenario: str, phase: str, iteration: int) -> str !{}
 | `phase` | `str` |
 | `iteration` | `int` |
 
-**Returns** `str`
-
-**Effects** `!{}`
-
 One phase turn: 'verdict|decision|targets' — the decision table is the
 deterministic mock of the review model; every phase passes its contract.
 
 # `def scripted_harness`
 
 ```sema
-def scripted_harness(packet: dict[str, any]) -> str !{}
+def scripted_harness(packet: dict[str, any]) -> str
 ```
 
 **Parameters**
@@ -532,8 +512,6 @@ def scripted_harness(packet: dict[str, any]) -> str !{}
 | `packet` | `dict[str, any]` |
 
 **Returns** `str`
-
-**Effects** `!{}`
 
 # `agent execute_phase`
 
@@ -554,7 +532,7 @@ agent execute_phase(scenario: str, phase: str, iteration: int) -> str
 # `def appended`
 
 ```sema
-def appended(items: list[str], item: str) -> list[str] !{}
+def appended(items: list[str], item: str)
 ```
 
 **Parameters**
@@ -563,15 +541,11 @@ def appended(items: list[str], item: str) -> list[str] !{}
 |---|---|
 | `items` | `list[str]` |
 | `item` | `str` |
-
-**Returns** `list[str]`
-
-**Effects** `!{}`
 
 # `def appended_unique`
 
 ```sema
-def appended_unique(items: list[str], item: str) -> list[str] !{}
+def appended_unique(items: list[str], item: str)
 ```
 
 **Parameters**
@@ -581,14 +555,10 @@ def appended_unique(items: list[str], item: str) -> list[str] !{}
 | `items` | `list[str]` |
 | `item` | `str` |
 
-**Returns** `list[str]`
-
-**Effects** `!{}`
-
 # `def copied`
 
 ```sema
-def copied(items: list[str]) -> list[str] !{}
+def copied(items: list[str])
 ```
 
 **Parameters**
@@ -597,14 +567,10 @@ def copied(items: list[str]) -> list[str] !{}
 |---|---|
 | `items` | `list[str]` |
 
-**Returns** `list[str]`
-
-**Effects** `!{}`
-
 # `def first_n`
 
 ```sema
-def first_n(items: list[str], count: int) -> list[str] !{}
+def first_n(items: list[str], count: int)
 ```
 
 **Parameters**
@@ -614,14 +580,10 @@ def first_n(items: list[str], count: int) -> list[str] !{}
 | `items` | `list[str]` |
 | `count` | `int` |
 
-**Returns** `list[str]`
-
-**Effects** `!{}`
-
 # `def subset_of`
 
 ```sema
-def subset_of(items: list[str], container: list[str]) -> bool !{}
+def subset_of(items: list[str], container: list[str])
 ```
 
 **Parameters**
@@ -631,14 +593,10 @@ def subset_of(items: list[str], container: list[str]) -> bool !{}
 | `items` | `list[str]` |
 | `container` | `list[str]` |
 
-**Returns** `bool`
-
-**Effects** `!{}`
-
 # `def is_complete`
 
 ```sema
-def is_complete(completed: list[str]) -> bool !{}
+def is_complete(completed: list[str])
 ```
 
 **Parameters**
@@ -646,15 +604,11 @@ def is_complete(completed: list[str]) -> bool !{}
 | name | type |
 |---|---|
 | `completed` | `list[str]` |
-
-**Returns** `bool`
-
-**Effects** `!{}`
 
 # `def next_ready`
 
 ```sema
-def next_ready(completed: list[str]) -> str !{}
+def next_ready(completed: list[str])
 ```
 
 **Parameters**
@@ -663,14 +617,10 @@ def next_ready(completed: list[str]) -> str !{}
 |---|---|
 | `completed` | `list[str]` |
 
-**Returns** `str`
-
-**Effects** `!{}`
-
 # `def earliest_target`
 
 ```sema
-def earliest_target(targets: list[str]) -> str !{}
+def earliest_target(targets: list[str])
 ```
 
 **Parameters**
@@ -679,14 +629,10 @@ def earliest_target(targets: list[str]) -> str !{}
 |---|---|
 | `targets` | `list[str]` |
 
-**Returns** `str`
-
-**Effects** `!{}`
-
 # `def dropped_after_invalidation`
 
 ```sema
-def dropped_after_invalidation(frontier: str, completed: list[str]) -> list[str] !{}
+def dropped_after_invalidation(frontier: str, completed: list[str])
 ```
 
 **Parameters**
@@ -696,10 +642,6 @@ def dropped_after_invalidation(frontier: str, completed: list[str]) -> list[str]
 | `frontier` | `str` |
 | `completed` | `list[str]` |
 
-**Returns** `list[str]`
-
-**Effects** `!{}`
-
 The frontier plus its transitive downstream among the completed phases, in
 completed order (a candidate drops when the frontier or an already-dropped
 phase is among its dependencies).
@@ -707,7 +649,7 @@ phase is among its dependencies).
 # `def kept_after_invalidation`
 
 ```sema
-def kept_after_invalidation(dropped: list[str], completed: list[str]) -> list[str] !{}
+def kept_after_invalidation(dropped: list[str], completed: list[str])
 ```
 
 **Parameters**
@@ -717,14 +659,10 @@ def kept_after_invalidation(dropped: list[str], completed: list[str]) -> list[st
 | `dropped` | `list[str]` |
 | `completed` | `list[str]` |
 
-**Returns** `list[str]`
-
-**Effects** `!{}`
-
 # `def jstr`
 
 ```sema
-def jstr(text: str) -> str !{}
+def jstr(text: str)
 ```
 
 **Parameters**
@@ -733,14 +671,10 @@ def jstr(text: str) -> str !{}
 |---|---|
 | `text` | `str` |
 
-**Returns** `str`
-
-**Effects** `!{}`
-
 # `def jlist`
 
 ```sema
-def jlist(items: list[str]) -> str !{}
+def jlist(items: list[str])
 ```
 
 **Parameters**
@@ -748,15 +682,11 @@ def jlist(items: list[str]) -> str !{}
 | name | type |
 |---|---|
 | `items` | `list[str]` |
-
-**Returns** `str`
-
-**Effects** `!{}`
 
 # `def jstrs`
 
 ```sema
-def jstrs(items: list[str]) -> str !{}
+def jstrs(items: list[str])
 ```
 
 **Parameters**
@@ -765,14 +695,10 @@ def jstrs(items: list[str]) -> str !{}
 |---|---|
 | `items` | `list[str]` |
 
-**Returns** `str`
-
-**Effects** `!{}`
-
 # `def render_execution`
 
 ```sema
-def render_execution(iteration: int, phase: str, segment: int, seq: int) -> str !{}
+def render_execution(iteration: int, phase: str, segment: int, seq: int)
 ```
 
 **Parameters**
@@ -784,14 +710,10 @@ def render_execution(iteration: int, phase: str, segment: int, seq: int) -> str 
 | `segment` | `int` |
 | `seq` | `int` |
 
-**Returns** `str`
-
-**Effects** `!{}`
-
 # `def render_invalidation`
 
 ```sema
-def render_invalidation(dropped: list[str], frontier: str, iteration: int, kept: list[str]) -> str !{}
+def render_invalidation(dropped: list[str], frontier: str, iteration: int, kept: list[str])
 ```
 
 **Parameters**
@@ -803,14 +725,10 @@ def render_invalidation(dropped: list[str], frontier: str, iteration: int, kept:
 | `iteration` | `int` |
 | `kept` | `list[str]` |
 
-**Returns** `str`
-
-**Effects** `!{}`
-
 # `def render_context`
 
 ```sema
-def render_context(iteration: int, prior: list[str], resume_target: str, targets: list[str]) -> str !{}
+def render_context(iteration: int, prior: list[str], resume_target: str, targets: list[str])
 ```
 
 **Parameters**
@@ -822,14 +740,10 @@ def render_context(iteration: int, prior: list[str], resume_target: str, targets
 | `resume_target` | `str` |
 | `targets` | `list[str]` |
 
-**Returns** `str`
-
-**Effects** `!{}`
-
 # `def render_rehydration`
 
 ```sema
-def render_rehydration(checkpoint: str, segment: int) -> str !{}
+def render_rehydration(checkpoint: str, segment: int)
 ```
 
 **Parameters**
@@ -839,14 +753,10 @@ def render_rehydration(checkpoint: str, segment: int) -> str !{}
 | `checkpoint` | `str` |
 | `segment` | `int` |
 
-**Returns** `str`
-
-**Effects** `!{}`
-
 # `def render_settle`
 
 ```sema
-def render_settle(kind: str, reason: str) -> str !{}
+def render_settle(kind: str, reason: str)
 ```
 
 **Parameters**
@@ -856,14 +766,10 @@ def render_settle(kind: str, reason: str) -> str !{}
 | `kind` | `str` |
 | `reason` | `str` |
 
-**Returns** `str`
-
-**Effects** `!{}`
-
 # `def render_trace`
 
 ```sema
-def render_trace(scenario: str, checkpoints: list[str], completed: list[str], executions: list[str], invalidations: list[str], contexts: list[str], loop_budget: int, loop_iterations: int, rehydrations: list[str], settle: str, status: str) -> str !{}
+def render_trace(scenario: str, checkpoints: list[str], completed: list[str], executions: list[str], invalidations: list[str], contexts: list[str], loop_budget: int, loop_iterations: int, rehydrations: list[str], settle: str, status: str)
 ```
 
 **Parameters**
@@ -882,14 +788,10 @@ def render_trace(scenario: str, checkpoints: list[str], completed: list[str], ex
 | `settle` | `str` |
 | `status` | `str` |
 
-**Returns** `str`
-
-**Effects** `!{}`
-
 # `def run_scenario`
 
 ```sema
-def run_scenario(scenario: str, profile: str, loop_budget: int, seg1_budget: int) -> str !{model.invoke}
+def run_scenario(scenario: str, profile: str, loop_budget: int, seg1_budget: int) !{model.invoke}
 ```
 
 **Parameters**
@@ -900,8 +802,6 @@ def run_scenario(scenario: str, profile: str, loop_budget: int, seg1_budget: int
 | `profile` | `str` |
 | `loop_budget` | `int` |
 | `seg1_budget` | `int` |
-
-**Returns** `str`
 
 **Effects** `!{model.invoke}`
 
@@ -925,10 +825,8 @@ circuit run_suite() -> list[str] !{model.invoke}
 # `def main`
 
 ```sema
-def main() -> str !{model.invoke}
+def main() !{model.invoke}
 ```
-
-**Returns** `str`
 
 **Effects** `!{model.invoke}`
 

@@ -23,6 +23,6 @@ test "matmul checksum holds for a small case":
 
 def main() -> float !{observe.record}:
     total = kernel(24, 200)
-    require total == 193924800.0
+    ensure total == 193924800.0
     print("kernel.checksum", total)
     return total

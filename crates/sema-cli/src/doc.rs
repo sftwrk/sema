@@ -281,8 +281,8 @@ fn render_callable(kind: &str, f: &FnDef, doc: &str, total_ok: bool) -> String {
     if let Some(ret) = &f.ret {
         s.push_str(&format!("**Returns** `{}`\n\n", render_type(ret)));
     }
-    if let Some(effs) = &f.effects {
-        s.push_str(&format!("**Effects** `{}`\n\n", render_effects(effs)));
+    if let Some(effs) = render_effects(&f.effects) {
+        s.push_str(&format!("**Effects** `{effs}`\n\n"));
     }
     if sema_runtime::totality::claims_total(f) {
         // Never render intent as proof: the badge re-runs the verifier at
@@ -394,8 +394,8 @@ fn signature_as(kind: &str, f: &FnDef) -> String {
     if let Some(ret) = &f.ret {
         s.push_str(&format!(" -> {}", render_type(ret)));
     }
-    if let Some(effs) = &f.effects {
-        s.push_str(&format!(" {}", render_effects(effs)));
+    if let Some(effs) = render_effects(&f.effects) {
+        s.push_str(&format!(" {effs}"));
     }
     s
 }
@@ -432,9 +432,8 @@ fn render_type(t: &Type) -> String {
                 .map(render_type)
                 .collect::<Vec<_>>()
                 .join(", ");
-            let e = effects
-                .as_ref()
-                .map(|e| format!(" {}", render_effects(e)))
+            let e = render_effects(effects)
+                .map(|row| format!(" {row}"))
                 .unwrap_or_default();
             format!("({ps}) -> {}{e}", render_type(ret))
         }
@@ -442,9 +441,18 @@ fn render_type(t: &Type) -> String {
     }
 }
 
-fn render_effects(effs: &[Effect]) -> String {
-    let items: Vec<String> = effs.iter().map(|e| e.path.join(".")).collect();
-    format!("!{{{}}}", items.join(", "))
+/// The row exactly as it is written — `!{a, b}`, the pure `!{}`, or `!{*}`.
+/// `None` for an omitted row: there is nothing declared to document, which is
+/// what the old `Option<Vec<Effect>>` guard expressed.
+fn render_effects(row: &EffectRow) -> Option<String> {
+    match row {
+        EffectRow::Inferred => None,
+        EffectRow::Declared(effs) => {
+            let items: Vec<String> = effs.iter().map(|e| e.path.join(".")).collect();
+            Some(format!("!{{{}}}", items.join(", ")))
+        }
+        EffectRow::Wildcard(_) => Some("!{*}".to_string()),
+    }
 }
 
 // ---- native-module reflection (registry-driven) -----------------------------

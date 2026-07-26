@@ -8,6 +8,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use sema_runtime::check::{check_project, Severity};
 use sema_runtime::Value;
 
+mod common;
+
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
 fn project(source: &str, python: Option<&Path>) -> PathBuf {
@@ -34,19 +36,9 @@ fn project(source: &str, python: Option<&Path>) -> PathBuf {
     root
 }
 
+/// Interpreter the operator authorized for the pinned-SymPy CAS gate.
 fn pinned_python() -> Option<PathBuf> {
-    std::env::var_os("SEMA_PYTHON")
-        .map(PathBuf::from)
-        .filter(|path| path.is_file())
-        .or_else(|| {
-            let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../.venv/bin/python3");
-            path.is_file().then_some(path)
-        })
-        .or_else(|| {
-            let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("../../.github/science-oracles/.venv/bin/python3");
-            path.is_file().then_some(path)
-        })
+    common::oracle_python_or_explain(None, &["sympy"]).map(PathBuf::from)
 }
 
 fn result_output(value: &Value) -> String {

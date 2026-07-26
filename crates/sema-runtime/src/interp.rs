@@ -24,6 +24,12 @@ use crate::value::*;
 /// Deterministic "now" so run output never depends on wall clock
 /// (2026-01-01T00:00:00Z).
 pub const FIXED_EPOCH: i64 = 1_767_225_600;
+/// Cap on retained non-aborting contract failures. `check` records on every
+/// evaluation, so an unbounded list would grow without limit inside a hot loop
+/// during an ordinary `sema run`. Assurance only needs "did any contract fail,
+/// and why" — it drains before each `test` block and reports the first reason —
+/// so a small cap preserves the whole signal at fixed cost.
+const MAX_TRACKED_CONTRACT_FAILURES: usize = 8;
 
 pub struct StructInfo {
     pub decl: Rc<StructDecl>,
@@ -59,6 +65,11 @@ pub struct TraitInfo {
     /// Every method declared in the trait body, required and default alike;
     /// `def.sig_only` distinguishes them.
     pub methods: Vec<Rc<FnDef>>,
+    /// `law <name>: <property>` clauses from the trait body (§3.9). A law is a
+    /// universally quantified property over the implementing type; `sema
+    /// assure` property-tests each one against every conforming type declared
+    /// in the project. See `trait_law` for the binding convention.
+    pub laws: Vec<Rc<crate::trait_law::TraitLaw>>,
     pub module: String,
 }
 
@@ -134,7 +145,15 @@ pub struct Interp {
     /// Registered protocols: session-type state machines (§5.12).
     pub protocols: BTreeMap<String, crate::suites_rt::ProtocolDef>,
     /// All `equation` declarations in the program (for cross-equation calls).
-    pub equations: Vec<Rc<sema_core::math_ast::EquationDef>>,
+    /// Mutated only through `push_equation`, which bumps `equations_generation`
+    /// so the `math_ctx` table cache cannot go stale.
+    pub(crate) equations: Vec<Rc<sema_core::math_ast::EquationDef>>,
+    /// Bumped on every `equations` mutation; the validity token for
+    /// `math_funcs`.
+    pub(crate) equations_generation: u64,
+    /// Equation table shared by every `EvalCtx`, tagged with the generation it
+    /// was built from. See `Interp::math_ctx` for the full cache invariant.
+    pub(crate) math_funcs: std::cell::RefCell<Option<(u64, Rc<sema_math::FuncTable>)>>,
     /// Struct/impl instance methods: type name -> method name -> (def, module).
     /// Backs `x.method()` dispatch and the semantic coercion protocol (§5.30).
     pub methods: BTreeMap<String, BTreeMap<String, (Rc<FnDef>, String)>>,
@@ -195,6 +214,12 @@ pub struct Interp {
     /// Verification executes programs repeatedly; keep their stdout/stderr in
     /// the journal without flooding the assurance report or mutation loop.
     pub(crate) suppress_program_output: bool,
+    /// Contract verdicts that recorded a failure *without* aborting. `check`
+    /// records and continues by design (see [`Interp::run_check`]), so a false
+    /// `check` never reaches the caller as an `Err`. Assurance drains this to
+    /// classify a `test` block that ran to completion yet falsified a contract;
+    /// without it a failing `check` is indistinguishable from a clean run.
+    pub(crate) contract_failures: Vec<String>,
     /// Opt-in bytecode VM (§5.36): when set, compilable functions run on the VM
     /// instead of the tree-walker (identical semantics, less overhead).
     pub use_vm: bool,
@@ -2853,33 +2878,51 @@ impl Interp {
     }
 
     pub fn run_check(&mut self, ctx: &Ctx, e: &Expr) -> ExecResult<()> {
-        // `check` records; it never aborts execution (STATUS design note).
+        // `check` records; it never aborts execution (STATUS design note). The
+        // journal is the durable evidence, but assurance cannot re-read it
+        // mid-run, so every false verdict is also pushed to `contract_failures`
+        // for the reporter to drain.
         match &e.kind {
             ExprKind::Semantics(args) => {
                 let (verdict, _) = self.eval_semantics(ctx, args, "check", e.span)?;
                 if !verdict {
+                    let expr = self.span_text(&ctx.module, e.span);
                     self.journal.record_at(
                         "check.failed",
-                        &[("expr", self.span_text(&ctx.module, e.span))],
+                        &[("expr", expr.clone())],
                         &ctx.module,
                         e.span,
                     );
+                    self.record_contract_failure(format!(
+                        "semantic check `{expr}` recorded ok=false"
+                    ));
                 }
             }
             _ => {
                 let ok = self.eval_truth(ctx, e)?;
+                let expr = self.span_text(&ctx.module, e.span);
                 self.journal.record_at(
                     "check",
-                    &[
-                        ("expr", self.span_text(&ctx.module, e.span)),
-                        ("ok", ok.to_string()),
-                    ],
+                    &[("expr", expr.clone()), ("ok", ok.to_string())],
                     &ctx.module,
                     e.span,
                 );
+                if !ok {
+                    self.record_contract_failure(format!("check `{expr}` recorded ok=false"));
+                }
             }
         }
         Ok(())
+    }
+
+    /// Retain a non-aborting contract failure for assurance, up to
+    /// [`MAX_TRACKED_CONTRACT_FAILURES`]. Past the cap the failure is still
+    /// journalled; only the in-memory copy is dropped, and the list stays
+    /// non-empty, so "a contract failed" is never lost.
+    fn record_contract_failure(&mut self, detail: String) {
+        if self.contract_failures.len() < MAX_TRACKED_CONTRACT_FAILURES {
+            self.contract_failures.push(detail);
+        }
     }
 
     fn record_tap(&mut self, ctx: &Ctx, sink: &Expr, v: &Value) -> ExecResult<()> {

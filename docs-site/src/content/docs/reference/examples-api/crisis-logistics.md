@@ -2,7 +2,7 @@
 title: "crisis-logistics"
 description: "Constraint-solving under pressure: solve, policy, and budgeted planning for relief routing."
 sidebar:
-  order: 16
+  order: 17
 ---
 
 > Constraint-solving under pressure: solve, policy, and budgeted planning for relief routing.
@@ -27,13 +27,13 @@ from crisis_logistics.supervision import run_coordination_cycle
 
 assure silver
 
-def fetch_agency_reports(url: str) -> list[Report] !{net.connect}:
+def fetch_agency_reports(url: str) !{net.connect}:
     return []
 
-def read_resources(path: str) -> list[Resource] !{fs.read}:
+def read_resources(path: str) !{fs.read}:
     return []
 
-def read_incidents(path: str) -> list[Incident] !{fs.read}:
+def read_incidents(path: str) !{fs.read}:
     return []
 
 @CrisisService
@@ -43,7 +43,7 @@ def load_inputs() -> tuple[list[Report], list[Resource], list[Incident]] !{fs.re
     incidents = read_incidents("state/incidents.json")
     return (reports, resources, incidents)
 
-def main() -> None !{fs.read, fs.write, net.connect, model.invoke, model.embed, ffi.call, code.patch, clock, event.emit, observe.record}:
+def main() !{fs.read, fs.write, net.connect, model.invoke, model.embed, ffi.call, code.patch, event.emit, observe.record}:
     # The root entry point delegates to separate policy scopes. Keeping `main`
     # undecorated avoids meeting `CrisisService` with `PublicComms`, which would
     # deny the public-alert publishing path by construction.
@@ -67,7 +67,7 @@ native import geos.routing as routing
 
 assure silver
 
-def haversine_km(a_lat: f64, a_lon: f64, b_lat: f64, b_lon: f64) -> f64 !{}:
+def haversine_km(a_lat: f64, a_lon: f64, b_lat: f64, b_lon: f64):
     require -90.0 <= a_lat <= 90.0 and -180.0 <= a_lon <= 180.0
     require -90.0 <= b_lat <= 90.0 and -180.0 <= b_lon <= 180.0
     ensure result >= 0.0
@@ -80,24 +80,24 @@ def haversine_km(a_lat: f64, a_lon: f64, b_lat: f64, b_lon: f64) -> f64 !{}:
     bounded = min(1.0, max(0.0, haversine))
     return 2.0 * 6371.0 * math.asin(math.sqrt(bounded))
 
-def score_resource(incident: Incident, resource: Resource, risk: RouteRisk) -> f32 !{model.embed}:
+def score_resource(incident: Incident, resource: Resource, risk: RouteRisk) !{model.embed}:
     require resource.capacity >= 0
     distance = haversine_km(incident.location.lat, incident.location.lon, resource.base.lat, resource.base.lon)
     semantic_fit = incident.summary ~= resource.kind with judge=dispatch_embedder
     return semantic_fit.score - (distance / 500.0) - risk.fire_risk - risk.flood_risk
 
-def validate_route_risk(risk: RouteRisk) -> RouteRisk !{}:
+def validate_route_risk(risk: RouteRisk):
     ensure result.eta_seconds >= 0
     ensure 0.0 <= result.fire_risk <= 1.0
     ensure 0.0 <= result.flood_risk <= 1.0
     return risk
 
-def feasible_route(incident: Incident, resource: Resource) -> RouteRisk !{ffi.call, net.connect}:
+def feasible_route(incident: Incident, resource: Resource) !{ffi.call, net.connect}:
     # FFI returns are untrusted at the boundary and must satisfy the pure,
     # fuzzed validator before entering dispatch decisions.
     return validate_route_risk(routing.route_risk(resource.base, incident.location))
 
-def choose_assignment(incident: Incident, resources: list[Resource]) -> Option[DispatchAssignment] !{model.embed, ffi.call, net.connect}:
+def choose_assignment(incident: Incident, resources: list[Resource]) !{model.embed, ffi.call, net.connect}:
     mut best_score = -9999.0
     mut best: Option[DispatchAssignment] = None
     for resource in resources:
@@ -118,7 +118,7 @@ def choose_assignment(incident: Incident, resources: list[Resource]) -> Option[D
             ))
     return best
 
-def sorted_by_deadline(incidents: list[Incident]) -> list[Incident] !{}:
+def sorted_by_deadline(incidents: list[Incident]):
     mut ordered = [incident for incident in incidents]
     mut i = 1
     while i < len(ordered):
@@ -160,7 +160,7 @@ test "haversine is symmetric, zero on identity, and matches the equatorial oracl
     ensure east == west
 
 @CrisisService
-def build_dispatch_plan(incidents: list[Incident], resources: list[Resource], now_epoch_s: i64) -> DispatchPlan !{model.embed, ffi.call, net.connect}:
+pub def build_dispatch_plan(incidents: list[Incident], resources: list[Resource], now_epoch_s: i64) -> DispatchPlan !{model.embed, ffi.call, net.connect}:
     mut assignments: list[DispatchAssignment] = []
     mut unfilled: list[str] = []
     for incident in sorted_by_deadline(incidents):
@@ -197,7 +197,7 @@ event IncidentQuarantined:
     evidence: SemanticsViolation sem "Guard verdict with predicate, judge, and excerpts"
 
 @PublicComms
-def publish_public_briefing(plan: DispatchPlan, incidents: list[Incident]) -> PublicBriefing !{model.invoke, fs.write, net.connect, event.emit, observe.record}:
+pub def publish_public_briefing(plan: DispatchPlan, incidents: list[Incident]) -> PublicBriefing !{model.invoke, fs.write, net.connect, event.emit, observe.record}:
     briefing = draft_public_briefing(plan, incidents)
     safe = PublicBriefing(
         headline=redact_for_public(briefing.headline),
@@ -212,7 +212,7 @@ def publish_public_briefing(plan: DispatchPlan, incidents: list[Incident]) -> Pu
         emit IncidentQuarantined(briefing=safe, evidence=violation)
     return safe
 
-def write_public_update(briefing: PublicBriefing) -> None !{fs.write}:
+def write_public_update(briefing: PublicBriefing) !{fs.write}:
     pass
 
 subscriber quarantine_review on IncidentQuarantined:
@@ -236,22 +236,22 @@ from crisis_logistics.models import dedupe_embedder
 
 assure silver
 
-enum IncidentKind:
+pub enum IncidentKind:
     flood | wildfire | medical | shelter | road_block | power | water | unknown
 
-enum Severity:
+pub enum Severity:
     watch | urgent | critical | life_safety
 
-enum SourceKind:
+pub enum SourceKind:
     agency | responder | sensor | public_tip | media
 
-enum ResourceKind:
+pub enum ResourceKind:
     ambulance | rescue_boat | water_truck | generator | shelter_bed | drone | debris_team
 
-enum DispatchStatus:
+pub enum DispatchStatus:
     proposed | approved | en_route | delivered | blocked | cancelled
 
-struct GeoPoint:
+pub struct GeoPoint:
     sem "A WGS84 coordinate with approximate civic context"
     lat: f64
     lon: f64
@@ -265,7 +265,7 @@ struct TimeWindow:
     end_epoch_s: i64
     invariant start_epoch_s <= end_epoch_s
 
-struct Report:
+pub struct Report:
     sem "An incoming disaster report from an agency, responder, sensor, or public source"
     id: str
     source: SourceKind
@@ -276,7 +276,7 @@ struct Report:
     invariant len(id) > 0
     invariant len(body) > 0
 
-struct Incident:
+pub struct Incident:
     sem "A normalized operational incident used for dispatch decisions"
     id: str
     kind: IncidentKind
@@ -289,7 +289,7 @@ struct Incident:
     invariant len(evidence_report_ids) >= 1
     invariant opened_epoch_s <= updated_epoch_s
 
-struct Resource:
+pub struct Resource:
     sem "A scarce deployable response resource"
     id: str
     kind: ResourceKind
@@ -299,7 +299,7 @@ struct Resource:
     owning_agency: str
     invariant capacity >= 0
 
-struct RouteRisk:
+pub struct RouteRisk:
     sem "Route feasibility and operational hazards"
     blocked_segments: list[str]
     flood_risk: f32
@@ -309,7 +309,7 @@ struct RouteRisk:
     invariant 0.0 <= fire_risk <= 1.0
     invariant eta_seconds >= 0
 
-struct DispatchAssignment:
+pub struct DispatchAssignment:
     sem "A proposed or approved movement of a resource to an incident"
     incident_id: str
     resource_id: str
@@ -318,14 +318,14 @@ struct DispatchAssignment:
     reason: str
     invariant len(reason) > 0
 
-struct DispatchPlan:
+pub struct DispatchPlan:
     sem "A batch of assignments with explanation and unresolved needs"
     generated_epoch_s: i64
     assignments: list[DispatchAssignment]
     unfilled_incident_ids: list[str]
     operator_notes: list[str]
 
-struct PublicBriefing:
+pub struct PublicBriefing:
     sem "Public-facing safety update suitable for publication after review"
     headline: str
     safe_actions: list[str]
@@ -338,15 +338,15 @@ sem Incident.summary = "Concise operational description of what happened and wha
 sem DispatchAssignment.reason = "Auditable explanation that does not include private personal data"
 sem PublicBriefing.safe_actions = "Specific actions the public can take without creating new danger"
 
-def incident_similarity(a: Incident, b: Incident) -> Sim !{model.embed}:
+def incident_similarity(a: Incident, b: Incident) !{model.embed}:
     # The explicit judge keeps dedupe semantics stable across deployments.
     return a.summary ~= b.summary with judge=dedupe_embedder
 
-def is_life_safety(incident: Incident) -> bool !{}:
+def is_life_safety(incident: Incident):
     # Exact enum checks stay deterministic; no model is needed for routing.
     return incident.severity == Severity.life_safety or incident.kind == IncidentKind.medical
 
-def response_deadline(incident: Incident) -> int !{}:
+pub def response_deadline(incident: Incident) -> int !{}:
     require incident.updated_epoch_s >= incident.opened_epoch_s
     if incident.severity == Severity.life_safety:
         return 900
@@ -390,12 +390,12 @@ simulate def extract_incident(report: Report) -> ExtractedIncident by incident_w
         alpha=0.02,
     )
 
-def stable_incident_id(candidate: ExtractedIncident) -> str !{}:
+def stable_incident_id(candidate: ExtractedIncident):
     # The ID uses deterministic operational fields, not model prose ordering.
     require len(candidate.source_report_ids) >= 1
     return hash_text(candidate.kind, candidate.location.label, candidate.source_report_ids[0])
 
-def candidate_to_incident(candidate: ExtractedIncident, now_epoch_s: i64) -> Incident !{}:
+def candidate_to_incident(candidate: ExtractedIncident, now_epoch_s: i64):
     require len(candidate.summary) > 0
     return Incident(
         id=stable_incident_id(candidate),
@@ -408,7 +408,7 @@ def candidate_to_incident(candidate: ExtractedIncident, now_epoch_s: i64) -> Inc
         updated_epoch_s=now_epoch_s,
     )
 
-def same_incident(existing: Incident, candidate: ExtractedIncident) -> bool !{model.invoke, model.embed}:
+def same_incident(existing: Incident, candidate: ExtractedIncident) !{model.invoke, model.embed}:
     similarity = existing.summary ~= candidate.summary with judge=dedupe_embedder
     if similarity.score < 0.72:
         return false
@@ -421,7 +421,7 @@ def same_incident(existing: Incident, candidate: ExtractedIncident) -> bool !{mo
         alpha=0.02,
     )
 
-def merge_incident(existing: Incident, candidate: ExtractedIncident, now_epoch_s: i64) -> Incident !{model.invoke, model.embed}:
+def merge_incident(existing: Incident, candidate: ExtractedIncident, now_epoch_s: i64) !{model.invoke, model.embed}:
     require len(existing.evidence_report_ids) >= 1
     if same_incident(existing, candidate):
         return Incident(
@@ -437,7 +437,7 @@ def merge_incident(existing: Incident, candidate: ExtractedIncident, now_epoch_s
     return candidate_to_incident(candidate, now_epoch_s)
 
 @CrisisService
-def ingest_reports(reports: list[Report], prior: list[Incident], now_epoch_s: i64) -> list[Incident] !{model.invoke, model.embed}:
+pub def ingest_reports(reports: list[Report], prior: list[Incident], now_epoch_s: i64) -> list[Incident] !{model.invoke, model.embed}:
     # Parallel extraction lets the runtime batch model calls. parallel is fail_fast
     # by default (LANGUAGE §5.17): one failed extraction aborts the batch as a
     # typed ParallelError, so no failed candidate can silently enter the list.
@@ -479,42 +479,42 @@ monitor incident_dedupe_drift on same_incident:
 # Pinned model declarations are module-level values. No model reference floats
 # to a provider default; swapping one of these changes program semantics.
 
-model incident_writer = model(
+pub model incident_writer = model(
     "qwen3-8b-instruct",
     rev="sha256:11d9c0ffee00112233445566778899aabbccddeeff00112233445566778899aa",
     quant="q4_k_m",
     role=generator,
 )
 
-model incident_judge = model(
+pub model incident_judge = model(
     "minicheck-770m",
     rev="sha256:22d9c0ffee00112233445566778899aabbccddeeff00112233445566778899bb",
     role=verifier,
     calibration="calsets/disaster-report-grounding@v4",
 )
 
-model dedupe_embedder = model(
+pub model dedupe_embedder = model(
     "static-embed-disaster-384",
     rev="sha256:33d9c0ffee00112233445566778899aabbccddeeff00112233445566778899cc",
     role=embedder,
     calibration="calsets/disaster-dedup@v2",
 )
 
-model dispatch_embedder = model(
+pub model dispatch_embedder = model(
     "static-embed-logistics-384",
     rev="sha256:44d9c0ffee00112233445566778899aabbccddeeff00112233445566778899dd",
     role=embedder,
     calibration="calsets/resource-priority@v1",
 )
 
-model public_briefing_writer = model(
+pub model public_briefing_writer = model(
     "qwen3-4b-instruct",
     rev="sha256:55d9c0ffee00112233445566778899aabbccddeeff00112233445566778899ee",
     quant="q4_k_m",
     role=generator,
 )
 
-model public_safety_judge = model(
+pub model public_safety_judge = model(
     "minicheck-770m",
     rev="sha256:66d9c0ffee00112233445566778899aabbccddeeff00112233445566778899ff",
     role=verifier,
@@ -530,7 +530,7 @@ from crisis_logistics.domain import DispatchAssignment, PublicBriefing, Report
 # The service handles hostile public text and cross-agency data. Policies are
 # construction-first: the source report can influence text, never authority.
 
-policy CrisisService:
+pub policy CrisisService:
     allow:
         fs.read("config/**"), fs.read("state/**"), fs.write("state/**")
         net.connect("agency-hub.internal:443")
@@ -551,7 +551,7 @@ policy CrisisService:
             propose_patch("src/ingest.sema")
     justification "Disaster reports are untrusted operational data and must never become execution authority."
 
-policy PublicComms:
+pub policy PublicComms:
     allow:
         fs.write("out/public/**")
         model.invoke, model.embed
@@ -580,7 +580,7 @@ policy ResponderMobile:
             code.exec(DispatchAssignment.reason)
     justification "Field devices receive decisions; they do not generate or execute new operational code."
 
-policy AirspaceCoordination:
+pub policy AirspaceCoordination:
     allow:
         net.connect("uas-traffic.internal:443")
         fs.write("state/airspace/**")
@@ -593,7 +593,7 @@ policy AirspaceCoordination:
             proc.spawn("dronectl", ["override", Report.body])
     justification "Drone-routing authority is bounded to the official traffic broker."
 
-def redact_for_public(text: str) -> str !{}:
+pub def redact_for_public(text: str) -> str !{}:
     # Placeholder deterministic redaction boundary. In a real compiler this
     # would be a verified sanitizer with generated counterexamples.
     ensure len(result) <= len(text)
@@ -610,7 +610,7 @@ from crisis_logistics.policies import CrisisService
 
 assure silver
 
-struct CrisisSnapshot:
+pub struct CrisisSnapshot:
     sem "Replayable service state for one coordination cycle"
     reports_seen: int
     incidents_open: int
@@ -620,13 +620,13 @@ struct CrisisSnapshot:
     invariant incidents_open >= 0
     invariant assignments_open >= 0
 
-struct CrisisCycleResult:
+pub struct CrisisCycleResult:
     sem "Policy-local cycle result handed back to the root for separate publication authority"
     snapshot: CrisisSnapshot
     incidents: list[Incident]
     plan: DispatchPlan
 
-def degraded_cycle_result(reports_seen: int, prior_incidents: list[Incident], now_epoch_s: i64) -> CrisisCycleResult !{}:
+def degraded_cycle_result(reports_seen: int, prior_incidents: list[Incident], now_epoch_s: i64):
     require reports_seen >= 0
     require now_epoch_s >= 0
     plan = DispatchPlan(
@@ -643,27 +643,27 @@ def degraded_cycle_result(reports_seen: int, prior_incidents: list[Incident], no
     )
     return CrisisCycleResult(snapshot=snapshot, incidents=prior_incidents, plan=plan)
 
-def persist_cycle(incidents: list[Incident], plan: DispatchPlan) -> None !{fs.write}:
+def persist_cycle(incidents: list[Incident], plan: DispatchPlan) !{fs.write}:
     fs.write("state/last-cycle.json", json.stringify({
         "incidents_open": len(incidents),
         "assignments_open": len(plan.assignments),
         "generated_epoch_s": plan.generated_epoch_s,
     }))
 
-def dispatch_gauntlet_smoke() -> bool !{}:
+def dispatch_gauntlet_smoke():
     # Real pre-acceptance obligation: the degraded path this scope falls back
     # to must itself uphold the cycle invariants before any patch is trusted.
     probe = degraded_cycle_result(0, [], 0)
     return probe.snapshot.degraded and len(probe.plan.assignments) == 0
 
-def failed_cycle_replays_fixed() -> bool !{}:
+def failed_cycle_replays_fixed():
     # Gate closed until a real replay harness exists — the patch stays
     # rejected and the cycle recovers via the degraded fallback.
     return false
 
 
 @CrisisService
-def run_coordination_cycle(raw_reports: list[Report], resources: list[Resource], prior_incidents: list[Incident], now_epoch_s: i64) -> CrisisCycleResult !{model.invoke, model.embed, fs.write, net.connect, ffi.call, code.patch}:
+pub def run_coordination_cycle(raw_reports: list[Report], resources: list[Resource], prior_incidents: list[Incident], now_epoch_s: i64) -> CrisisCycleResult !{model.invoke, model.embed, fs.write, net.connect, ffi.call, code.patch}:
     # Supervision scopes are structural. The healer cannot modify policy and can
     # only patch the blamed Sema region after replay and verification.
     supervise crisis_cycle:
@@ -695,7 +695,7 @@ def run_coordination_cycle(raw_reports: list[Report], resources: list[Resource],
 # `def haversine_km`
 
 ```sema
-def haversine_km(a_lat: f64, a_lon: f64, b_lat: f64, b_lon: f64) -> f64 !{}
+def haversine_km(a_lat: f64, a_lon: f64, b_lat: f64, b_lon: f64)
 ```
 
 **Parameters**
@@ -707,14 +707,10 @@ def haversine_km(a_lat: f64, a_lon: f64, b_lat: f64, b_lon: f64) -> f64 !{}
 | `b_lat` | `f64` |
 | `b_lon` | `f64` |
 
-**Returns** `f64`
-
-**Effects** `!{}`
-
 # `def score_resource`
 
 ```sema
-def score_resource(incident: Incident, resource: Resource, risk: RouteRisk) -> f32 !{model.embed}
+def score_resource(incident: Incident, resource: Resource, risk: RouteRisk) !{model.embed}
 ```
 
 **Parameters**
@@ -724,15 +720,13 @@ def score_resource(incident: Incident, resource: Resource, risk: RouteRisk) -> f
 | `incident` | `Incident` |
 | `resource` | `Resource` |
 | `risk` | `RouteRisk` |
-
-**Returns** `f32`
 
 **Effects** `!{model.embed}`
 
 # `def validate_route_risk`
 
 ```sema
-def validate_route_risk(risk: RouteRisk) -> RouteRisk !{}
+def validate_route_risk(risk: RouteRisk)
 ```
 
 **Parameters**
@@ -741,14 +735,10 @@ def validate_route_risk(risk: RouteRisk) -> RouteRisk !{}
 |---|---|
 | `risk` | `RouteRisk` |
 
-**Returns** `RouteRisk`
-
-**Effects** `!{}`
-
 # `def feasible_route`
 
 ```sema
-def feasible_route(incident: Incident, resource: Resource) -> RouteRisk !{ffi.call, net.connect}
+def feasible_route(incident: Incident, resource: Resource) !{ffi.call, net.connect}
 ```
 
 **Parameters**
@@ -758,14 +748,12 @@ def feasible_route(incident: Incident, resource: Resource) -> RouteRisk !{ffi.ca
 | `incident` | `Incident` |
 | `resource` | `Resource` |
 
-**Returns** `RouteRisk`
-
 **Effects** `!{ffi.call, net.connect}`
 
 # `def choose_assignment`
 
 ```sema
-def choose_assignment(incident: Incident, resources: list[Resource]) -> Option[DispatchAssignment] !{model.embed, ffi.call, net.connect}
+def choose_assignment(incident: Incident, resources: list[Resource]) !{model.embed, ffi.call, net.connect}
 ```
 
 **Parameters**
@@ -775,14 +763,12 @@ def choose_assignment(incident: Incident, resources: list[Resource]) -> Option[D
 | `incident` | `Incident` |
 | `resources` | `list[Resource]` |
 
-**Returns** `Option[DispatchAssignment]`
-
 **Effects** `!{model.embed, ffi.call, net.connect}`
 
 # `def sorted_by_deadline`
 
 ```sema
-def sorted_by_deadline(incidents: list[Incident]) -> list[Incident] !{}
+def sorted_by_deadline(incidents: list[Incident])
 ```
 
 **Parameters**
@@ -790,10 +776,6 @@ def sorted_by_deadline(incidents: list[Incident]) -> list[Incident] !{}
 | name | type |
 |---|---|
 | `incidents` | `list[Incident]` |
-
-**Returns** `list[Incident]`
-
-**Effects** `!{}`
 
 # `def build_dispatch_plan`
 
@@ -848,7 +830,7 @@ def publish_public_briefing(plan: DispatchPlan, incidents: list[Incident]) -> Pu
 # `def write_public_update`
 
 ```sema
-def write_public_update(briefing: PublicBriefing) -> None !{fs.write}
+def write_public_update(briefing: PublicBriefing) !{fs.write}
 ```
 
 **Parameters**
@@ -856,8 +838,6 @@ def write_public_update(briefing: PublicBriefing) -> None !{fs.write}
 | name | type |
 |---|---|
 | `briefing` | `PublicBriefing` |
-
-**Returns** `None`
 
 **Effects** `!{fs.write}`
 
@@ -1029,7 +1009,7 @@ def write_public_update(briefing: PublicBriefing) -> None !{fs.write}
 # `def incident_similarity`
 
 ```sema
-def incident_similarity(a: Incident, b: Incident) -> Sim !{model.embed}
+def incident_similarity(a: Incident, b: Incident) !{model.embed}
 ```
 
 **Parameters**
@@ -1039,14 +1019,12 @@ def incident_similarity(a: Incident, b: Incident) -> Sim !{model.embed}
 | `a` | `Incident` |
 | `b` | `Incident` |
 
-**Returns** `Sim`
-
 **Effects** `!{model.embed}`
 
 # `def is_life_safety`
 
 ```sema
-def is_life_safety(incident: Incident) -> bool !{}
+def is_life_safety(incident: Incident)
 ```
 
 **Parameters**
@@ -1054,10 +1032,6 @@ def is_life_safety(incident: Incident) -> bool !{}
 | name | type |
 |---|---|
 | `incident` | `Incident` |
-
-**Returns** `bool`
-
-**Effects** `!{}`
 
 # `def response_deadline`
 
@@ -1109,7 +1083,7 @@ simulate def extract_incident(report: Report) -> ExtractedIncident
 # `def stable_incident_id`
 
 ```sema
-def stable_incident_id(candidate: ExtractedIncident) -> str !{}
+def stable_incident_id(candidate: ExtractedIncident)
 ```
 
 **Parameters**
@@ -1118,14 +1092,10 @@ def stable_incident_id(candidate: ExtractedIncident) -> str !{}
 |---|---|
 | `candidate` | `ExtractedIncident` |
 
-**Returns** `str`
-
-**Effects** `!{}`
-
 # `def candidate_to_incident`
 
 ```sema
-def candidate_to_incident(candidate: ExtractedIncident, now_epoch_s: i64) -> Incident !{}
+def candidate_to_incident(candidate: ExtractedIncident, now_epoch_s: i64)
 ```
 
 **Parameters**
@@ -1135,14 +1105,10 @@ def candidate_to_incident(candidate: ExtractedIncident, now_epoch_s: i64) -> Inc
 | `candidate` | `ExtractedIncident` |
 | `now_epoch_s` | `i64` |
 
-**Returns** `Incident`
-
-**Effects** `!{}`
-
 # `def same_incident`
 
 ```sema
-def same_incident(existing: Incident, candidate: ExtractedIncident) -> bool !{model.invoke, model.embed}
+def same_incident(existing: Incident, candidate: ExtractedIncident) !{model.invoke, model.embed}
 ```
 
 **Parameters**
@@ -1151,15 +1117,13 @@ def same_incident(existing: Incident, candidate: ExtractedIncident) -> bool !{mo
 |---|---|
 | `existing` | `Incident` |
 | `candidate` | `ExtractedIncident` |
-
-**Returns** `bool`
 
 **Effects** `!{model.invoke, model.embed}`
 
 # `def merge_incident`
 
 ```sema
-def merge_incident(existing: Incident, candidate: ExtractedIncident, now_epoch_s: i64) -> Incident !{model.invoke, model.embed}
+def merge_incident(existing: Incident, candidate: ExtractedIncident, now_epoch_s: i64) !{model.invoke, model.embed}
 ```
 
 **Parameters**
@@ -1169,8 +1133,6 @@ def merge_incident(existing: Incident, candidate: ExtractedIncident, now_epoch_s
 | `existing` | `Incident` |
 | `candidate` | `ExtractedIncident` |
 | `now_epoch_s` | `i64` |
-
-**Returns** `Incident`
 
 **Effects** `!{model.invoke, model.embed}`
 
@@ -1199,7 +1161,7 @@ def ingest_reports(reports: list[Report], prior: list[Incident], now_epoch_s: i6
 # `def fetch_agency_reports`
 
 ```sema
-def fetch_agency_reports(url: str) -> list[Report] !{net.connect}
+def fetch_agency_reports(url: str) !{net.connect}
 ```
 
 **Parameters**
@@ -1208,14 +1170,12 @@ def fetch_agency_reports(url: str) -> list[Report] !{net.connect}
 |---|---|
 | `url` | `str` |
 
-**Returns** `list[Report]`
-
 **Effects** `!{net.connect}`
 
 # `def read_resources`
 
 ```sema
-def read_resources(path: str) -> list[Resource] !{fs.read}
+def read_resources(path: str) !{fs.read}
 ```
 
 **Parameters**
@@ -1223,15 +1183,13 @@ def read_resources(path: str) -> list[Resource] !{fs.read}
 | name | type |
 |---|---|
 | `path` | `str` |
-
-**Returns** `list[Resource]`
 
 **Effects** `!{fs.read}`
 
 # `def read_incidents`
 
 ```sema
-def read_incidents(path: str) -> list[Incident] !{fs.read}
+def read_incidents(path: str) !{fs.read}
 ```
 
 **Parameters**
@@ -1239,8 +1197,6 @@ def read_incidents(path: str) -> list[Incident] !{fs.read}
 | name | type |
 |---|---|
 | `path` | `str` |
-
-**Returns** `list[Incident]`
 
 **Effects** `!{fs.read}`
 
@@ -1257,12 +1213,10 @@ def load_inputs() -> tuple[list[Report], list[Resource], list[Incident]] !{fs.re
 # `def main`
 
 ```sema
-def main() -> None !{fs.read, fs.write, net.connect, model.invoke, model.embed, ffi.call, code.patch, clock, event.emit, observe.record}
+def main() !{fs.read, fs.write, net.connect, model.invoke, model.embed, ffi.call, code.patch, event.emit, observe.record}
 ```
 
-**Returns** `None`
-
-**Effects** `!{fs.read, fs.write, net.connect, model.invoke, model.embed, ffi.call, code.patch, clock, event.emit, observe.record}`
+**Effects** `!{fs.read, fs.write, net.connect, model.invoke, model.embed, ffi.call, code.patch, event.emit, observe.record}`
 
 
 
@@ -1316,7 +1270,7 @@ def redact_for_public(text: str) -> str !{}
 # `def degraded_cycle_result`
 
 ```sema
-def degraded_cycle_result(reports_seen: int, prior_incidents: list[Incident], now_epoch_s: i64) -> CrisisCycleResult !{}
+def degraded_cycle_result(reports_seen: int, prior_incidents: list[Incident], now_epoch_s: i64)
 ```
 
 **Parameters**
@@ -1327,14 +1281,10 @@ def degraded_cycle_result(reports_seen: int, prior_incidents: list[Incident], no
 | `prior_incidents` | `list[Incident]` |
 | `now_epoch_s` | `i64` |
 
-**Returns** `CrisisCycleResult`
-
-**Effects** `!{}`
-
 # `def persist_cycle`
 
 ```sema
-def persist_cycle(incidents: list[Incident], plan: DispatchPlan) -> None !{fs.write}
+def persist_cycle(incidents: list[Incident], plan: DispatchPlan) !{fs.write}
 ```
 
 **Parameters**
@@ -1344,29 +1294,19 @@ def persist_cycle(incidents: list[Incident], plan: DispatchPlan) -> None !{fs.wr
 | `incidents` | `list[Incident]` |
 | `plan` | `DispatchPlan` |
 
-**Returns** `None`
-
 **Effects** `!{fs.write}`
 
 # `def dispatch_gauntlet_smoke`
 
 ```sema
-def dispatch_gauntlet_smoke() -> bool !{}
+def dispatch_gauntlet_smoke()
 ```
-
-**Returns** `bool`
-
-**Effects** `!{}`
 
 # `def failed_cycle_replays_fixed`
 
 ```sema
-def failed_cycle_replays_fixed() -> bool !{}
+def failed_cycle_replays_fixed()
 ```
-
-**Returns** `bool`
-
-**Effects** `!{}`
 
 # `def run_coordination_cycle`
 

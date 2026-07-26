@@ -6,7 +6,7 @@ omitted — it is not part of the numeric contract). This is the "old Python
 version" side of the equivalence test: it emits key=value golden lines that the
 Sema port (`../belief/src/main.sema`) must reproduce.
 
-Run via the sanctioned venv:  .venv/bin/python3 belief_ref.py
+Run via the operator-named interpreter:  "$SEMA_PYTHON" belief_ref.py
 """
 from __future__ import annotations
 

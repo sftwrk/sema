@@ -4,16 +4,27 @@ use std::fs;
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use sema_runtime::Value;
 
-static NEXT: AtomicU64 = AtomicU64::new(0);
+mod common;
+
+/// Area override naming this file's oracle interpreter; `SEMA_PYTHON` is the
+/// fallback. Nothing else is consulted, so a parity result always names the
+/// interpreter an operator authorized.
+const W2_PYTHON_VAR: &str = "SEMA_W2_PYTHON";
+
+/// The one resolver every oracle below shares.
+///
+/// `modules` is per-script — only the quaternion gate imports SymPy — so a
+/// machine that can run the stdlib gates is never failed for lacking a package
+/// they never import.
+fn oracle_python(modules: &[&str]) -> Option<PathBuf> {
+    common::oracle_python_or_explain(Some(W2_PYTHON_VAR), modules).map(PathBuf::from)
+}
 
 fn project(source: &str) -> PathBuf {
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join("scientific-domains")
-        .join(NEXT.fetch_add(1, Ordering::Relaxed).to_string());
+    let root = common::fixture_root("scientific-domains");
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(root.join("src/main.sema"), source).unwrap();
     root
@@ -490,7 +501,9 @@ fn quaternion_matches_sympy_for_320_seeded_algebra_and_rotation_cases() {
             cases.push(QuaternionCase { op, a, b });
         }
     }
-    let expected = python_quaternion_oracle(&cases);
+    let Some(expected) = python_quaternion_oracle(&cases) else {
+        return;
+    };
     let expressions = cases
         .iter()
         .map(quaternion_case_expression)
@@ -875,7 +888,9 @@ fn decimal_matches_python_for_240_seeded_context_cases() {
             });
         }
     }
-    let expected = python_decimal_oracle(&cases);
+    let Some(expected) = python_decimal_oracle(&cases) else {
+        return;
+    };
     let expressions = cases
         .iter()
         .map(decimal_case_expression)
@@ -926,7 +941,9 @@ fn interval_contains_python_results_for_1216_seeded_cases() {
         }
     }
 
-    let expected = python_interval_oracle(&cases);
+    let Some(expected) = python_interval_oracle(&cases) else {
+        return;
+    };
     let expressions = cases
         .iter()
         .map(interval_case_expression)
@@ -990,7 +1007,9 @@ fn complex_matches_python_cmath_for_320_seeded_cases() {
         }
     }
 
-    let expected = python_oracle(&cases);
+    let Some(expected) = python_oracle(&cases) else {
+        return;
+    };
     let expressions = cases
         .iter()
         .map(case_expression)
@@ -1041,14 +1060,15 @@ fn case_expression(case: &Case) -> String {
     }
 }
 
-fn python_oracle(cases: &[Case]) -> Vec<(f64, f64)> {
-    let python = std::env::var_os("SEMA_W2_PYTHON")
-        .map(PathBuf::from)
-        .or_else(|| {
-            let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../.venv/bin/python3");
-            path.exists().then_some(path)
-        })
-        .unwrap_or_else(|| PathBuf::from("python3"));
+fn python_oracle(cases: &[Case]) -> Option<Vec<(f64, f64)>> {
+    let Some(python) = oracle_python(&[]) else {
+        assert!(
+            !common::require_parity(),
+            "{}",
+            common::unconfigured_cause(Some(W2_PYTHON_VAR))
+        );
+        return None;
+    };
     let version = Command::new(&python)
         .arg("--version")
         .output()
@@ -1107,14 +1127,16 @@ for line in sys.stdin:
         "Python cmath oracle failed: {}",
         String::from_utf8_lossy(&output.stderr)
     );
-    String::from_utf8(output.stdout)
-        .unwrap()
-        .lines()
-        .map(|line| {
-            let (real, imag) = line.split_once(' ').unwrap();
-            (real.parse().unwrap(), imag.parse().unwrap())
-        })
-        .collect()
+    Some(
+        String::from_utf8(output.stdout)
+            .unwrap()
+            .lines()
+            .map(|line| {
+                let (real, imag) = line.split_once(' ').unwrap();
+                (real.parse().unwrap(), imag.parse().unwrap())
+            })
+            .collect(),
+    )
 }
 
 fn interval_case_expression(case: &IntervalCase) -> String {
@@ -1129,14 +1151,15 @@ fn interval_case_expression(case: &IntervalCase) -> String {
     }
 }
 
-fn python_interval_oracle(cases: &[IntervalCase]) -> Vec<f64> {
-    let python = std::env::var_os("SEMA_W2_PYTHON")
-        .map(PathBuf::from)
-        .or_else(|| {
-            let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../.venv/bin/python3");
-            path.exists().then_some(path)
-        })
-        .unwrap_or_else(|| PathBuf::from("python3"));
+fn python_interval_oracle(cases: &[IntervalCase]) -> Option<Vec<f64>> {
+    let Some(python) = oracle_python(&[]) else {
+        assert!(
+            !common::require_parity(),
+            "{}",
+            common::unconfigured_cause(Some(W2_PYTHON_VAR))
+        );
+        return None;
+    };
     let script = r#"import math, sys
 ops = {
     'add': lambda a,b: a+b, 'sub': lambda a,b: a-b,
@@ -1172,11 +1195,13 @@ for line in sys.stdin:
         python.display(),
         cases.len()
     );
-    String::from_utf8(output.stdout)
-        .unwrap()
-        .lines()
-        .map(|line| line.parse().unwrap())
-        .collect()
+    Some(
+        String::from_utf8(output.stdout)
+            .unwrap()
+            .lines()
+            .map(|line| line.parse().unwrap())
+            .collect(),
+    )
 }
 
 fn quaternion_case_expression(case: &QuaternionCase) -> String {
@@ -1201,14 +1226,15 @@ fn quaternion_case_expression(case: &QuaternionCase) -> String {
     }
 }
 
-fn python_quaternion_oracle(cases: &[QuaternionCase]) -> Vec<Vec<f64>> {
-    let python = std::env::var_os("SEMA_W2_PYTHON")
-        .map(PathBuf::from)
-        .or_else(|| {
-            let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../.venv/bin/python3");
-            path.exists().then_some(path)
-        })
-        .unwrap_or_else(|| PathBuf::from("python3"));
+fn python_quaternion_oracle(cases: &[QuaternionCase]) -> Option<Vec<Vec<f64>>> {
+    let Some(python) = oracle_python(&["sympy"]) else {
+        assert!(
+            !common::require_parity(),
+            "{}",
+            common::unconfigured_cause(Some(W2_PYTHON_VAR))
+        );
+        return None;
+    };
     let script = r#"import sys
 from sympy.algebras.quaternion import Quaternion
 for line in sys.stdin:
@@ -1263,15 +1289,17 @@ for line in sys.stdin:
         python.display(),
         cases.len()
     );
-    String::from_utf8(output.stdout)
-        .unwrap()
-        .lines()
-        .map(|line| {
-            line.split_whitespace()
-                .map(|value| value.parse().unwrap())
-                .collect()
-        })
-        .collect()
+    Some(
+        String::from_utf8(output.stdout)
+            .unwrap()
+            .lines()
+            .map(|line| {
+                line.split_whitespace()
+                    .map(|value| value.parse().unwrap())
+                    .collect()
+            })
+            .collect(),
+    )
 }
 
 fn modint_case_expression(case: &ModIntCase) -> String {
@@ -1303,10 +1331,14 @@ fn python_modint_constructor_oracle(cases: &[ModIntConstructorCase]) -> Option<V
     python_modint_oracle_lines(&lines)
 }
 
+/// `SEMA_W2_PYTHON` selects here too, ahead of `SEMA_PYTHON`; the script below
+/// re-asserts the CPython 3.12.12 pin, so an override naming some other
+/// interpreter fails loudly rather than quietly comparing against the wrong
+/// upstream.
 fn python_modint_oracle_lines(cases: &[String]) -> Option<Vec<Value>> {
-    let Some(python) = std::env::var_os("SEMA_PYTHON").map(PathBuf::from) else {
+    let Some(python) = oracle_python(&[]) else {
         assert!(
-            !std::env::var_os("SEMA_REQUIRE_PYTHON_PARITY").is_some_and(|value| value == "1"),
+            !common::require_parity(),
             "SEMA_PYTHON must name the pinned CPython 3.12.12 oracle"
         );
         eprintln!("MODINT-EVIDENCE: skipped because SEMA_PYTHON is unset outside release mode");
@@ -1401,14 +1433,15 @@ fn decimal_case_expression(case: &DecimalCase) -> String {
     }
 }
 
-fn python_decimal_oracle(cases: &[DecimalCase]) -> Vec<String> {
-    let python = std::env::var_os("SEMA_W2_PYTHON")
-        .map(PathBuf::from)
-        .or_else(|| {
-            let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../.venv/bin/python3");
-            path.exists().then_some(path)
-        })
-        .unwrap_or_else(|| PathBuf::from("python3"));
+fn python_decimal_oracle(cases: &[DecimalCase]) -> Option<Vec<String>> {
+    let Some(python) = oracle_python(&[]) else {
+        assert!(
+            !common::require_parity(),
+            "{}",
+            common::unconfigured_cause(Some(W2_PYTHON_VAR))
+        );
+        return None;
+    };
     let script = r#"import decimal, sys
 roundings = {'half_even': decimal.ROUND_HALF_EVEN, 'half_up': decimal.ROUND_HALF_UP}
 for line in sys.stdin:
@@ -1455,11 +1488,13 @@ for line in sys.stdin:
         python.display(),
         cases.len()
     );
-    String::from_utf8(output.stdout)
-        .unwrap()
-        .lines()
-        .map(str::to_string)
-        .collect()
+    Some(
+        String::from_utf8(output.stdout)
+            .unwrap()
+            .lines()
+            .map(str::to_string)
+            .collect(),
+    )
 }
 
 #[test]

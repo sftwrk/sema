@@ -121,6 +121,19 @@ pub fn verify_module(file: &str, src: &str, module: &Module, diags: &mut Vec<Dia
             }
         }
     }
+    // §3.6 made the omitted row inferrable, so `ensure total` no longer has to
+    // insist on the literal `!{}`: a row inference *proves* empty is the same
+    // property the explicit token was standing in for. Computed once, and only
+    // when some claiming def actually omits its row — the walk is not free, and
+    // `verify_module` runs per module at load time as well as at check time.
+    // Deliberately module-local, so `sema check` and the loader reach the same
+    // verdict on the same file (a cross-module callee is then undetermined,
+    // which refuses the claim rather than granting it).
+    let inferred = cx
+        .claiming
+        .iter()
+        .any(|def| matches!(def.effects, EffectRow::Inferred))
+        .then(|| crate::typecheck::infer_effects(&[module]));
     for def in &cx.claiming {
         // `ensure total` is claimed by NAME — a binding called `total` in
         // scope would make the clause ambiguous (assertion on the variable
@@ -143,6 +156,7 @@ pub fn verify_module(file: &str, src: &str, module: &Module, diags: &mut Vec<Dia
             file,
             src,
             cx: &cx,
+            inferred: inferred.as_ref(),
             diags,
         }
         .verify_def(def);
@@ -295,6 +309,9 @@ struct Verifier<'a, 'd> {
     file: &'a str,
     src: &'a str,
     cx: &'a ModuleCx<'a>,
+    /// Module-local effect inference, present only when some claiming def
+    /// omitted its row.
+    inferred: Option<&'a crate::effect_infer::EffectSummary>,
     diags: &'d mut Vec<Diagnostic>,
 }
 
@@ -322,17 +339,41 @@ impl<'a, 'd> Verifier<'a, 'd> {
             );
             return;
         }
-        // 2. Explicit empty effect row.
+        // 2. Empty effect row — declared, or proven empty by inference.
         match &def.effects {
-            Some(row) if row.is_empty() => {}
-            Some(_) => {
-                self.err(def.span, format!("{claim}: the effect row must be the explicit deterministic core `!{{}}` — capability operations can block, fail, or diverge"));
+            EffectRow::Declared(row) if row.is_empty() => {}
+            // A non-empty row and the all-effects wildcard fail alike: both
+            // claim capability, and capability is what totality rules out.
+            EffectRow::Declared(_) | EffectRow::Wildcard(_) => {
+                self.err(def.span, format!("{claim}: the effect row must be the deterministic core `!{{}}` — capability operations can block, fail, or diverge"));
                 return;
             }
-            None => {
-                self.err(def.span, format!("{claim}: declare the explicit `!{{}}` row; totality is a public claim and its purity half is not inferred"));
-                return;
-            }
+            // An omitted row is inferred (§3.6), and a row inference *proves*
+            // empty is exactly the property `!{}` was standing in for — so it
+            // satisfies the claim. Anything inference could not determine does
+            // not: totality is a public claim, and an unproven row is not a
+            // proof of purity.
+            EffectRow::Inferred => match self.inferred.and_then(|rows| rows.row(0, def.span)) {
+                Some(row) if row.is_provably_pure() => {}
+                Some(crate::effect_infer::InferredRow::Row(row)) => {
+                    self.err(def.span, format!(
+                        "{claim}: inference derives the effect row `!{{{}}}` — capability operations can block, fail, or diverge",
+                        row.iter().cloned().collect::<Vec<_>>().join(", ")
+                    ));
+                    return;
+                }
+                Some(crate::effect_infer::InferredRow::Unknown(reason, _)) => {
+                    self.err(def.span, format!(
+                        "{claim}: declare the explicit `!{{}}` row — inference cannot prove this body pure ({})",
+                        crate::effect_infer::describe(*reason)
+                    ));
+                    return;
+                }
+                None => {
+                    self.err(def.span, format!("{claim}: declare the explicit `!{{}}` row; totality is a public claim and its purity half was not inferred here"));
+                    return;
+                }
+            },
         }
         // 3. Exact-fragment signature: every param and the return annotated.
         for param in &def.params {
@@ -1379,7 +1420,7 @@ fn names_unassigned(expr: &Expr, assigned: &BTreeSet<String>) -> bool {
 }
 
 /// Depth-first statement walker (blocks of every compound form).
-fn walk_stmts(block: &[Stmt], visit: &mut impl FnMut(&Stmt)) {
+pub(crate) fn walk_stmts(block: &[Stmt], visit: &mut impl FnMut(&Stmt)) {
     for stmt in block {
         visit(stmt);
         match &stmt.kind {
@@ -1415,7 +1456,7 @@ fn walk_stmts(block: &[Stmt], visit: &mut impl FnMut(&Stmt)) {
 
 /// Every sub-expression of a statement (shallow visit hook per expression
 /// tree; `walk_expr` recurses inside each).
-fn walk_stmt_exprs(stmt: &Stmt, visit: &mut impl FnMut(&Expr)) {
+pub(crate) fn walk_stmt_exprs(stmt: &Stmt, visit: &mut impl FnMut(&Expr)) {
     let mut on = |e: &Expr| walk_expr(e, visit);
     match &stmt.kind {
         StmtKind::Expr(e)
@@ -1478,7 +1519,7 @@ fn walk_stmt_exprs(stmt: &Stmt, visit: &mut impl FnMut(&Expr)) {
 }
 
 /// Depth-first expression walker.
-fn walk_expr(expr: &Expr, visit: &mut impl FnMut(&Expr)) {
+pub(crate) fn walk_expr(expr: &Expr, visit: &mut impl FnMut(&Expr)) {
     visit(expr);
     match &expr.kind {
         ExprKind::FString(parts) => {
@@ -1707,14 +1748,30 @@ mod tests {
             .any(|m| m.contains("max_iters")));
     }
 
+    /// §3.6: the claim needs an *empty* row, not a *written* one. Inference
+    /// proving the row empty is the same property `!{}` was standing in for, so
+    /// it satisfies the claim; a row inference cannot prove does not.
     #[test]
-    fn missing_or_nonempty_row_is_rejected() {
-        let src = "def f(n: int) -> int:\n    ensure total\n    return n\n";
-        assert!(totality_errors(src).iter().any(|m| m.contains("!{}")));
-        let src2 = "def f(n: int) -> int !{fs.read}:\n    ensure total\n    return n\n";
-        assert!(totality_errors(src2)
+    fn the_row_must_be_empty_declared_or_proven() {
+        let omitted = "def f(n: int) -> int:\n    ensure total\n    return n\n";
+        assert!(
+            totality_errors(omitted).is_empty(),
+            "{:?}",
+            totality_errors(omitted)
+        );
+        let effectful = "def f(n: int) -> int !{fs.read}:\n    ensure total\n    return n\n";
+        assert!(totality_errors(effectful)
             .iter()
             .any(|m| m.contains("deterministic core")));
+        let unprovable =
+            "def f(n: int, g: (int) -> int) -> int:\n    ensure total\n    return g(n)\n";
+        assert!(
+            totality_errors(unprovable)
+                .iter()
+                .any(|m| m.contains("cannot prove this body pure")),
+            "{:?}",
+            totality_errors(unprovable)
+        );
     }
 
     #[test]

@@ -38,11 +38,16 @@ is involved. A missing package or version drift is a test failure.
 uv venv ~/.cache/sema-autogen-oracle/venv
 uv pip install --python ~/.cache/sema-autogen-oracle/venv/bin/python3 \
   autogen-agentchat==0.7.5 autogen-core==0.7.5 autogen-ext==0.7.5
+export SEMA_AUTOGEN_PYTHON=~/.cache/sema-autogen-oracle/venv/bin/python3
 cargo test -q -p sema-runtime --test autogen_parity -- --nocapture
 sema check examples/autogen-arithmetic-agent
 SEMA_STRICT=1 sema run examples/autogen-arithmetic-agent
 sema assure examples/autogen-arithmetic-agent --grade silver
 ```
 
-Set `SEMA_AUTOGEN_PYTHON` to another interpreter only when it contains those
-three exact pins. The parity test has no skip path.
+The gate searches no interpreter it was not given: `SEMA_AUTOGEN_PYTHON`, then
+`SEMA_PYTHON`, and nothing else. Point either at an interpreter carrying those
+three exact pins. With neither set the parity test skips and prints the cause;
+with one set but unusable it fails loudly, naming the interpreter, the variable
+that selected it, and the Python error. `SEMA_REQUIRE_PYTHON_PARITY=1` — which
+the release gate exports — turns the skip itself into a failure.

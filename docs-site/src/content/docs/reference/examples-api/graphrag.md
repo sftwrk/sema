@@ -2,7 +2,7 @@
 title: "graphrag"
 description: "Graph-structured retrieval-augmented generation with semantic operations over a knowledge graph."
 sidebar:
-  order: 21
+  order: 22
 ---
 
 > Graph-structured retrieval-augmented generation with semantic operations over a knowledge graph.
@@ -41,7 +41,7 @@ from graphrag.api import handle, json_ints, json_floats, json_answer
 
 _CACHE = dict([])
 
-def load_corpus() -> list[str] !{fs.read}:
+def load_corpus() !{fs.read}:
     raw = io.lines("corpus.txt")
     lines = []
     for l in raw:
@@ -49,18 +49,18 @@ def load_corpus() -> list[str] !{fs.read}:
             lines.append(l)
     return lines
 
-def get_index() -> GraphRAG !{fs.read}:
+def get_index() !{fs.read}:
     if not _CACHE.has("g"):
         _CACHE.set("g", build_index(load_corpus(), 96, 32, 3))
     return _CACHE.get("g")
 
-def api_query(q: str) -> str !{fs.read}:
+def api_query(q: str) !{fs.read}:
     return json_answer(get_index().query(q, 3))
 
-def api_search(q: str) -> str !{fs.read}:
+def api_search(q: str) !{fs.read}:
     return "{\"ids\": " + json_ints(get_index().full_text_search(q)) + "}"
 
-def main() -> None !{fs.read, net.connect, net.listen, observe.record, clock.read, env.read, ui.render}:
+def main() !{fs.read, net.connect, net.listen, observe.record, clock.read, env.read, ui.render}:
     dim = 96
     kdim = 32
     kn = 3
@@ -134,7 +134,7 @@ def main() -> None !{fs.read, net.connect, net.listen, observe.record, clock.rea
 from graphrag.types import Answer
 from graphrag.store import GraphRAG
 
-def json_ints(ids: list[int]) -> str !{}:
+pub def json_ints(ids: list[int]) -> str !{}:
     out = "["
     i = 0
     for x in ids:
@@ -144,7 +144,7 @@ def json_ints(ids: list[int]) -> str !{}:
         i = i + 1
     return out + "]"
 
-def json_floats(xs: list[f64]) -> str !{}:
+pub def json_floats(xs: list[f64]) -> str !{}:
     out = "["
     i = 0
     for x in xs:
@@ -154,11 +154,11 @@ def json_floats(xs: list[f64]) -> str !{}:
         i = i + 1
     return out + "]"
 
-def json_answer(a: Answer) -> str !{}:
+pub def json_answer(a: Answer) -> str !{}:
     txt = a.answer.replace("\"", "'")
     return "{\"answer\": \"" + txt + "\", \"sources\": " + json_ints(a.sources) + "}"
 
-def qparam(query: str, key: str) -> str !{}:
+def qparam(query: str, key: str) !{}:
     for p in query.split("&"):
         kv = p.split("=")
         if kv.first() == key:
@@ -168,7 +168,7 @@ def qparam(query: str, key: str) -> str !{}:
     return ""
 
 # GET /query?q=...  -> {answer, sources};  GET /search?q=... -> {query, ids}
-def handle(g: GraphRAG, req: dict) -> str !{}:
+pub def handle(g: GraphRAG, req: dict) -> str !{}:
     q = qparam(req.get("query"), "q")
     if len(q) == 0:
         return "{\"error\": \"missing q parameter\"}"
@@ -197,7 +197,7 @@ import math
 
 # ---- feature-hashing embedding (dim D) -----------------------------------
 
-def embed(text: str, dim: int) -> list[f64] !{}:
+pub def embed(text: str, dim: int) -> list[f64] !{}:
     v = [0.0] * dim                    # native fill, not an append loop
     for w in words(text):
         b = hash_int(w) % dim
@@ -206,7 +206,7 @@ def embed(text: str, dim: int) -> list[f64] !{}:
 
 # Normalize via native tensor ops: one dot for the norm, one scalar division
 # for the whole vector (no interpreted per-element loop).
-def l2norm(v: list[f64]) -> list[f64] !{}:
+def l2norm(v: list[f64]) -> list[f64]:
     t = tensor(v)
     n = math.sqrt(dot(t, t))
     if n == 0.0:
@@ -215,12 +215,12 @@ def l2norm(v: list[f64]) -> list[f64] !{}:
 
 # ---- deterministic Johnson-Lindenstrauss projection (D -> K) --------------
 
-def proj_entry(i: int, j: int, kdim: int) -> f64 !{}:
+def proj_entry(i: int, j: int, kdim: int):
     h = hash_int("proj:" + str(i) + ":" + str(j))
     u = (h % 1000003) / 1000003.0
     return (u * 2.0 - 1.0) / math.sqrt(float(kdim))
 
-def build_proj(kdim: int, dim: int) -> list[list[f64]] !{}:
+pub def build_proj(kdim: int, dim: int) -> list[list[f64]] !{}:
     p = []
     for i in range(kdim):
         row = []
@@ -230,7 +230,7 @@ def build_proj(kdim: int, dim: int) -> list[list[f64]] !{}:
     return p
 
 # Interpreted reference projection (kept for benchmarking vs the native path).
-def project_loop(v: list[f64], proj: list[list[f64]], kdim: int, dim: int) -> list[f64] !{}:
+def project_loop(v: list[f64], proj: list[list[f64]], kdim: int, dim: int):
     out = []
     for i in range(kdim):
         s = 0.0
@@ -243,10 +243,10 @@ def project_loop(v: list[f64], proj: list[list[f64]], kdim: int, dim: int) -> li
 # Native path: the whole K x D projection runs as one Rust-speed matmul on
 # tensors. Same arithmetic (i-outer/j-inner) as project_loop, so bit-identical.
 # `v` may be a list or a tensor; matmul coerces either.
-def project(v, proj_t, kdim: int, dim: int) !{}:
+pub def project(v, proj_t, kdim: int, dim: int) -> Tensor !{}:
     return matmul(proj_t, v)
 
-def round6(x: f64) -> f64 !{}:
+pub def round6(x: f64) -> f64 !{}:
     return round(x * 1000000.0) / 1000000.0
 
 test "embedding normalization and projection agree across native and reference paths":
@@ -275,7 +275,7 @@ test "embedding normalization and projection agree across native and reference p
 import math
 from graphrag.types import Scored
 
-def cosine(a: list[f64], b: list[f64]) -> f64 !{}:
+pub def cosine(a: list[f64], b: list[f64]) -> f64 !{}:
     na = math.sqrt(dot(a, a))
     nb = math.sqrt(dot(b, b))
     if na == 0.0 or nb == 0.0:
@@ -285,10 +285,10 @@ def cosine(a: list[f64], b: list[f64]) -> f64 !{}:
 # Descending by score, ties broken by ascending id — the stdlib sort provides
 # exactly this total order (a Scored has .score and .id), so we use it directly
 # instead of hand-rolling a comparator loop.
-def rank(items: list[Scored]) -> list[Scored] !{}:
+pub def rank(items: list[Scored]) -> list[Scored] !{}:
     return sort_by_score_desc(items)
 
-def take(items: list[Scored], n: int) -> list[Scored] !{}:
+pub def take(items: list[Scored], n: int) -> list[Scored] !{}:
     out = []
     i = 0
     for it in items:
@@ -317,7 +317,7 @@ from graphrag.types import Chunk, Scored, Answer
 from graphrag.embed import embed, project, build_proj, round6
 from graphrag.similarity import cosine, rank, take
 
-struct GraphRAG:
+pub struct GraphRAG:
     chunks: list[Chunk]
     adj: dict                 # str(id) -> list[int]  (kNN neighbours)
     proj: Tensor              # projection matrix, K rows x D cols
@@ -374,7 +374,7 @@ struct GraphRAG:
                 hits.append(c.id)
         return hits
 
-def add_unique(seen: dict, out: list[int], id: int) -> None !{}:
+def add_unique(seen: dict, out: list[int], id: int):
     k = str(id)
     if not seen.has(k):
         seen.set(k, true)
@@ -382,7 +382,7 @@ def add_unique(seen: dict, out: list[int], id: int) -> None !{}:
 
 # Build the whole index: embed + project every chunk, then a kNN graph over the
 # full-dimensional cosine similarity.
-def build_index(lines: list[str], dim: int, kdim: int, kn: int) -> GraphRAG !{}:
+pub def build_index(lines: list[str], dim: int, kdim: int, kn: int) -> GraphRAG !{}:
     proj = tensor(build_proj(kdim, dim))   # K x D projection matrix as a tensor
     chunks = []
     cid = 0
@@ -433,17 +433,17 @@ test "index construction, graph uniqueness, retrieval, and lexical search are bo
 # a single source of truth for the record shapes (demonstrates cross-module
 # struct sharing, §5.35 modularity).
 
-struct Chunk:
+pub struct Chunk:
     id: int
     text: str
     vec: list[f64]      # full embedding, dim D
     pvec: list[f64]     # projected embedding, dim K
 
-struct Scored:
+pub struct Scored:
     id: int
     score: f64
 
-struct Answer:
+pub struct Answer:
     answer: str
     sources: list[int]
     scores: list[f64]
@@ -504,7 +504,7 @@ def json_answer(a: Answer) -> str !{}
 # `def qparam`
 
 ```sema
-def qparam(query: str, key: str) -> str !{}
+def qparam(query: str, key: str) !{}
 ```
 
 **Parameters**
@@ -513,8 +513,6 @@ def qparam(query: str, key: str) -> str !{}
 |---|---|
 | `query` | `str` |
 | `key` | `str` |
-
-**Returns** `str`
 
 **Effects** `!{}`
 
@@ -559,7 +557,7 @@ def embed(text: str, dim: int) -> list[f64] !{}
 # `def l2norm`
 
 ```sema
-def l2norm(v: list[f64]) -> list[f64] !{}
+def l2norm(v: list[f64]) -> list[f64]
 ```
 
 **Parameters**
@@ -570,12 +568,10 @@ def l2norm(v: list[f64]) -> list[f64] !{}
 
 **Returns** `list[f64]`
 
-**Effects** `!{}`
-
 # `def proj_entry`
 
 ```sema
-def proj_entry(i: int, j: int, kdim: int) -> f64 !{}
+def proj_entry(i: int, j: int, kdim: int)
 ```
 
 **Parameters**
@@ -585,10 +581,6 @@ def proj_entry(i: int, j: int, kdim: int) -> f64 !{}
 | `i` | `int` |
 | `j` | `int` |
 | `kdim` | `int` |
-
-**Returns** `f64`
-
-**Effects** `!{}`
 
 # `def build_proj`
 
@@ -610,7 +602,7 @@ def build_proj(kdim: int, dim: int) -> list[list[f64]] !{}
 # `def project_loop`
 
 ```sema
-def project_loop(v: list[f64], proj: list[list[f64]], kdim: int, dim: int) -> list[f64] !{}
+def project_loop(v: list[f64], proj: list[list[f64]], kdim: int, dim: int)
 ```
 
 **Parameters**
@@ -622,14 +614,10 @@ def project_loop(v: list[f64], proj: list[list[f64]], kdim: int, dim: int) -> li
 | `kdim` | `int` |
 | `dim` | `int` |
 
-**Returns** `list[f64]`
-
-**Effects** `!{}`
-
 # `def project`
 
 ```sema
-def project(v, proj_t, kdim: int, dim: int) !{}
+def project(v, proj_t, kdim: int, dim: int) -> Tensor !{}
 ```
 
 **Parameters**
@@ -640,6 +628,8 @@ def project(v, proj_t, kdim: int, dim: int) !{}
 | `proj_t` | `any` |
 | `kdim` | `int` |
 | `dim` | `int` |
+
+**Returns** `Tensor`
 
 **Effects** `!{}`
 
@@ -666,27 +656,23 @@ def round6(x: f64) -> f64 !{}
 # `def load_corpus`
 
 ```sema
-def load_corpus() -> list[str] !{fs.read}
+def load_corpus() !{fs.read}
 ```
-
-**Returns** `list[str]`
 
 **Effects** `!{fs.read}`
 
 # `def get_index`
 
 ```sema
-def get_index() -> GraphRAG !{fs.read}
+def get_index() !{fs.read}
 ```
-
-**Returns** `GraphRAG`
 
 **Effects** `!{fs.read}`
 
 # `def api_query`
 
 ```sema
-def api_query(q: str) -> str !{fs.read}
+def api_query(q: str) !{fs.read}
 ```
 
 **Parameters**
@@ -694,15 +680,13 @@ def api_query(q: str) -> str !{fs.read}
 | name | type |
 |---|---|
 | `q` | `str` |
-
-**Returns** `str`
 
 **Effects** `!{fs.read}`
 
 # `def api_search`
 
 ```sema
-def api_search(q: str) -> str !{fs.read}
+def api_search(q: str) !{fs.read}
 ```
 
 **Parameters**
@@ -711,17 +695,13 @@ def api_search(q: str) -> str !{fs.read}
 |---|---|
 | `q` | `str` |
 
-**Returns** `str`
-
 **Effects** `!{fs.read}`
 
 # `def main`
 
 ```sema
-def main() -> None !{fs.read, net.connect, net.listen, observe.record, clock.read, env.read, ui.render}
+def main() !{fs.read, net.connect, net.listen, observe.record, clock.read, env.read, ui.render}
 ```
-
-**Returns** `None`
 
 **Effects** `!{fs.read, net.connect, net.listen, observe.record, clock.read, env.read, ui.render}`
 
@@ -798,7 +778,7 @@ def take(items: list[Scored], n: int) -> list[Scored] !{}
 # `def add_unique`
 
 ```sema
-def add_unique(seen: dict, out: list[int], id: int) -> None !{}
+def add_unique(seen: dict, out: list[int], id: int)
 ```
 
 **Parameters**
@@ -808,10 +788,6 @@ def add_unique(seen: dict, out: list[int], id: int) -> None !{}
 | `seen` | `dict` |
 | `out` | `list[int]` |
 | `id` | `int` |
-
-**Returns** `None`
-
-**Effects** `!{}`
 
 # `def build_index`
 

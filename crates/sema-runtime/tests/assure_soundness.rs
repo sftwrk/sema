@@ -37,7 +37,7 @@ fn module_gold_cannot_silently_run_as_cli_silver() {
         "assure gold\n\ndef identity(x: int) -> int !{}:\n    ensure result == x\n    return x\n\ndef main() -> None !{}:\n    pass\n",
     )]);
 
-    let report = run_assure(&root, "silver").unwrap();
+    let report = run_assure(&root, None).unwrap();
 
     assert_eq!(report.grade, "gold");
     assert!(report.mutation.is_some(), "module Gold must run mutation");
@@ -54,7 +54,7 @@ fn manifest_and_function_gold_cannot_silently_run_as_cli_silver() {
         "[package]\nname = \"manifest-grade\"\n\n[assurance]\ndefault = \"gold\"\n",
     )
     .unwrap();
-    let manifest_report = run_assure(&manifest_root, "silver").unwrap();
+    let manifest_report = run_assure(&manifest_root, None).unwrap();
     assert_eq!(manifest_report.grade, "gold");
     assert!(manifest_report.mutation.is_some());
 
@@ -62,7 +62,7 @@ fn manifest_and_function_gold_cannot_silently_run_as_cli_silver() {
         "main.sema",
         "@assure(gold)\ndef identity(x: int) -> int !{}:\n    ensure result == x\n    return x\n\ndef main() -> None !{}:\n    pass\n",
     )]);
-    let function_report = run_assure(&function_root, "silver").unwrap();
+    let function_report = run_assure(&function_root, None).unwrap();
     assert_eq!(function_report.grade, "gold");
     assert_eq!(function_report.mutation_targets.len(), 1);
     assert_eq!(
@@ -84,7 +84,7 @@ fn nested_helper_require_failure_is_a_counterexample() {
         "def positive_only(x: int) -> int !{}:\n    require x > 0\n    return x\n\ndef broken(x: int) -> int !{}:\n    ensure true\n    return positive_only(x)\n\ndef main() -> None !{}:\n    pass\n",
     )]);
 
-    let report = run_assure(&root, "silver").unwrap();
+    let report = run_assure(&root, Some(sema_runtime::Grade::Silver)).unwrap();
     let counterexample = property(&report, "broken")
         .2
         .as_deref()
@@ -104,7 +104,7 @@ fn nested_statement_ensure_does_not_launder_property_coverage() {
         "def identity(x: int) -> int !{}:\n    if false:\n        ensure false\n    return x\n\ndef main() -> None !{}:\n    pass\n",
     )]);
 
-    let report = run_assure(&root, "silver").unwrap();
+    let report = run_assure(&root, Some(sema_runtime::Grade::Silver)).unwrap();
 
     assert!(report.properties.is_empty());
     assert_eq!(report.status, "amber");
@@ -122,7 +122,7 @@ fn agent_and_circuit_contracts_are_discovered_and_fuzzed() {
     )]);
     fs::write(root.join("sema.toml"), "[engine]\ndeterministic = true\n").unwrap();
 
-    let report = run_assure(&root, "silver").unwrap();
+    let report = run_assure(&root, Some(sema_runtime::Grade::Silver)).unwrap();
 
     assert!(property(&report, "broken_agent").2.is_some());
     assert!(property(&report, "broken_circuit").2.is_some());
@@ -136,7 +136,7 @@ fn user_decorated_function_contract_is_discovered_and_fuzzed() {
         "def PassThrough(fn, args) -> any !{}:\n    return call(fn, args)\n\n@PassThrough\ndef broken(value: int) -> int !{}:\n    ensure false\n    return value\n\ndef main() -> None !{}:\n    pass\n",
     )]);
 
-    let report = run_assure(&root, "silver").unwrap();
+    let report = run_assure(&root, Some(sema_runtime::Grade::Silver)).unwrap();
 
     assert!(property(&report, "broken").2.is_some());
     assert!(!report.pass);
@@ -149,7 +149,7 @@ fn short_circuiting_decorator_cannot_bypass_the_inner_contract() {
         "def ShortCircuit(fn, args) -> any !{}:\n    return 0\n\n@ShortCircuit\ndef broken(value: int) -> int !{}:\n    ensure false\n    return value\n\ndef main() -> None !{}:\n    pass\n",
     )]);
 
-    let report = run_assure(&root, "silver").unwrap();
+    let report = run_assure(&root, Some(sema_runtime::Grade::Silver)).unwrap();
 
     assert!(property(&report, "broken").2.is_some());
     assert!(!report.pass);
@@ -162,7 +162,7 @@ fn decorated_self_referential_function_contracts_pass_all_cases() {
         "def PassThrough(fn, args) -> any !{}:\n    return call(fn, args)\n\n@PassThrough\ndef identity(value: int) -> int !{}:\n    require value == identity(value)\n    ensure result == identity(value)\n    return value\n\ndef main() -> None !{}:\n    pass\n",
     )]);
 
-    let report = run_assure(&root, "silver").unwrap();
+    let report = run_assure(&root, Some(sema_runtime::Grade::Silver)).unwrap();
 
     assert_eq!(property(&report, "identity").1, 64);
     assert_eq!(property(&report, "identity").2, None);
@@ -176,7 +176,7 @@ fn decorated_self_referential_method_contracts_pass_all_cases() {
         "def PassThrough(fn, args) -> any !{}:\n    return call(fn, args)\n\nstruct Box:\n    value: int\n    @PassThrough\n    def identity(self, input: int) -> int !{}:\n        require input == self.identity(input)\n        ensure result == self.identity(input)\n        return input\n\ndef main() -> None !{}:\n    pass\n",
     )]);
 
-    let report = run_assure(&root, "silver").unwrap();
+    let report = run_assure(&root, Some(sema_runtime::Grade::Silver)).unwrap();
 
     assert_eq!(property(&report, "Box.identity").1, 64);
     assert_eq!(property(&report, "Box.identity").2, None);
@@ -208,7 +208,7 @@ fn struct_enum_and_impl_method_contracts_are_discovered() {
         ),
     )]);
 
-    let report = run_assure(&root, "silver").unwrap();
+    let report = run_assure(&root, Some(sema_runtime::Grade::Silver)).unwrap();
 
     for name in ["Box.broken", "Mode.broken", "Box.broken_impl"] {
         assert!(
@@ -227,7 +227,7 @@ fn simulate_function_contract_is_executed_when_a_backend_is_configured() {
     )]);
     fs::write(root.join("sema.toml"), "[engine]\ndeterministic = true\n").unwrap();
 
-    let report = run_assure(&root, "silver").unwrap();
+    let report = run_assure(&root, Some(sema_runtime::Grade::Silver)).unwrap();
 
     assert!(property(&report, "broken").2.is_some());
     assert!(!report.pass);
@@ -250,7 +250,7 @@ fn operator_and_template_contracts_are_discovered() {
         ),
     )]);
 
-    let report = run_assure(&root, "silver").unwrap();
+    let report = run_assure(&root, Some(sema_runtime::Grade::Silver)).unwrap();
 
     assert!(property(&report, "operator +").2.is_some());
     assert!(property(&report, "template broken_template").2.is_some());
@@ -265,7 +265,7 @@ fn simulate_operator_direct_preconditions_filter_generated_inputs() {
     )]);
     fs::write(root.join("sema.toml"), "[engine]\ndeterministic = true\n").unwrap();
 
-    let report = run_assure(&root, "silver").unwrap();
+    let report = run_assure(&root, Some(sema_runtime::Grade::Silver)).unwrap();
 
     assert_eq!(property(&report, "operator +").1, 64);
     assert_eq!(property(&report, "operator +").2, None);
@@ -291,7 +291,7 @@ fn property_fuzzed_context_transition_supplies_contract_evidence() {
     )]);
     fs::write(root.join("sema.toml"), "[engine]\ndeterministic = true\n").unwrap();
 
-    let report = run_assure(&root, "silver").unwrap();
+    let report = run_assure(&root, Some(sema_runtime::Grade::Silver)).unwrap();
 
     assert_eq!(property(&report, "operator +").1, 64);
     assert!(report.pass, "inadequacies: {:?}", report.inadequacies);
@@ -303,7 +303,7 @@ fn context_coverage_is_independent_of_module_discovery_order() {
         (
             "alpha.sema",
             concat!(
-                "context WorkflowContext:\n",
+                "pub context WorkflowContext:\n",
                 "    model fixture_model\n",
                 "    state idle | done\n",
                 "    transition idle -> done on advance(value: int):\n",
@@ -323,7 +323,7 @@ fn context_coverage_is_independent_of_module_discovery_order() {
     ]);
     fs::write(root.join("sema.toml"), "[engine]\ndeterministic = true\n").unwrap();
 
-    let report = run_assure(&root, "silver").unwrap();
+    let report = run_assure(&root, Some(sema_runtime::Grade::Silver)).unwrap();
 
     assert_eq!(property(&report, "operator +").1, 64);
     assert!(report.pass, "inadequacies: {:?}", report.inadequacies);
@@ -347,7 +347,7 @@ fn unreferenced_context_transition_remains_inadequate() {
         ),
     )]);
 
-    let report = run_assure(&root, "silver").unwrap();
+    let report = run_assure(&root, Some(sema_runtime::Grade::Silver)).unwrap();
 
     assert_eq!(report.status, "amber");
     assert!(report.inadequacies.iter().any(|(name, detail)| {
@@ -377,7 +377,7 @@ fn duplicate_context_events_remain_ambiguous_after_property_fuzzing() {
     )]);
     fs::write(root.join("sema.toml"), "[engine]\ndeterministic = true\n").unwrap();
 
-    let report = run_assure(&root, "silver").unwrap();
+    let report = run_assure(&root, Some(sema_runtime::Grade::Silver)).unwrap();
 
     assert_eq!(property(&report, "operator +").1, 64);
     assert_eq!(report.status, "amber");
@@ -394,7 +394,7 @@ fn unsupported_nested_property_is_explicitly_amber_not_silently_absent() {
         "def outer(value: int) -> int !{}:\n    def inner(item: int) -> int !{}:\n        ensure false\n        return item\n    return value\n\ndef main() -> None !{}:\n    pass\n",
     )]);
 
-    let report = run_assure(&root, "silver").unwrap();
+    let report = run_assure(&root, Some(sema_runtime::Grade::Silver)).unwrap();
 
     assert_eq!(report.status, "amber");
     assert!(report.inadequacies.iter().any(|(name, detail)| {
@@ -410,7 +410,7 @@ fn nested_test_property_is_explicitly_amber_not_silently_absent() {
         "test \"definition\":\n    def broken(value: int) -> int !{}:\n        ensure false\n        return value\n\ndef main() -> None !{}:\n    pass\n",
     )]);
 
-    let report = run_assure(&root, "silver").unwrap();
+    let report = run_assure(&root, Some(sema_runtime::Grade::Silver)).unwrap();
 
     assert_eq!(report.status, "amber");
     assert!(report.inadequacies.iter().any(|(name, detail)| {
@@ -432,7 +432,7 @@ fn duplicate_module_local_type_names_use_the_declaring_module() {
         ("main.sema", "def main() -> None !{}:\n    pass\n"),
     ]);
 
-    let report = run_assure(&root, "silver").unwrap();
+    let report = run_assure(&root, Some(sema_runtime::Grade::Silver)).unwrap();
 
     assert_eq!(property(&report, "alpha_value").2, None);
     assert_eq!(property(&report, "beta_value").2, None);
@@ -456,7 +456,7 @@ fn struct_generators_honor_simple_length_and_numeric_refinements() {
         ),
     )]);
 
-    let report = run_assure(&root, "silver").unwrap();
+    let report = run_assure(&root, Some(sema_runtime::Grade::Silver)).unwrap();
 
     assert_eq!(property(&report, "validate").1, 64);
     assert_eq!(property(&report, "validate").2, None);
@@ -470,7 +470,7 @@ fn embedding_inputs_have_a_bounded_nonempty_generator() {
         "def accepts_embedding(value: Embedding) -> bool !{}:\n    ensure result\n    return true\n\ndef main() -> None !{}:\n    pass\n",
     )]);
 
-    let report = run_assure(&root, "silver").unwrap();
+    let report = run_assure(&root, Some(sema_runtime::Grade::Silver)).unwrap();
 
     assert_eq!(
         property(&report, "accepts_embedding").2,
@@ -500,7 +500,7 @@ fn import_alias_wins_over_a_colliding_physical_module_name() {
         ("main.sema", "def main() -> None !{}:\n    pass\n"),
     ]);
 
-    let report = run_assure(&root, "silver").unwrap();
+    let report = run_assure(&root, Some(sema_runtime::Grade::Silver)).unwrap();
 
     assert_eq!(property(&report, "imported_value").2, None);
     assert!(report.pass, "properties: {:?}", report.properties);
@@ -513,7 +513,7 @@ fn contracts_are_not_counted_as_mutation_sites() {
         "def identity(x: int) -> int !{}:\n    ensure true\n    return x\n\ndef main() -> None !{}:\n    pass\n",
     )]);
 
-    let report = run_assure(&root, "gold").unwrap();
+    let report = run_assure(&root, Some(sema_runtime::Grade::Gold)).unwrap();
 
     assert_eq!(report.mutation, Some((0, 0)));
     assert!(
@@ -529,7 +529,7 @@ fn constructor_keyword_arguments_are_mutated_as_implementation() {
         "struct Boxed:\n    value: int\n\ndef increment(x: int) -> Boxed !{}:\n    ensure result.value == x + 1\n    return Boxed(value=x + 1)\n\ndef main() -> None !{}:\n    pass\n",
     )]);
 
-    let report = run_assure(&root, "gold").unwrap();
+    let report = run_assure(&root, Some(sema_runtime::Grade::Gold)).unwrap();
 
     assert_eq!(report.mutation, Some((2, 2)));
     assert!(report.pass, "properties: {:?}", report.properties);
@@ -542,7 +542,9 @@ fn maximum_integer_mutation_never_panics() {
         "def maximum() -> int !{}:\n    ensure result == 9223372036854775807\n    return 9223372036854775807\n\ndef main() -> None !{}:\n    pass\n",
     )]);
 
-    let outcome = catch_unwind(AssertUnwindSafe(|| run_assure(&root, "gold")));
+    let outcome = catch_unwind(AssertUnwindSafe(|| {
+        run_assure(&root, Some(sema_runtime::Grade::Gold))
+    }));
     let report = outcome
         .expect("assurance must not panic while mutating i64::MAX")
         .expect("assurance should return a report");
@@ -561,7 +563,7 @@ fn capped_mutation_reports_the_full_eligible_population() {
     );
     let root = project(&[("main.sema", &source)]);
 
-    let report = run_assure(&root, "gold").unwrap();
+    let report = run_assure(&root, Some(sema_runtime::Grade::Gold)).unwrap();
 
     let (_, sampled) = report.mutation.expect("Gold sampled mutants");
     let eligible = report.mutation_eligible.expect("eligible population");
@@ -577,7 +579,7 @@ fn nested_function_defaults_and_bodies_share_one_mutation_order() {
         "def outer() -> int !{}:\n    def inner(ignored: int = 7) -> int !{}:\n        return 1\n    return inner()\n\ntest \"body result\":\n    ensure outer() == 1\n\ndef main() -> None !{}:\n    pass\n",
     )]);
 
-    let report = run_assure(&root, "gold").unwrap();
+    let report = run_assure(&root, Some(sema_runtime::Grade::Gold)).unwrap();
 
     assert_eq!(report.mutation_eligible, Some(2));
     assert_eq!(report.mutation, Some((1, 2)));
@@ -601,7 +603,7 @@ fn function_gold_cannot_borrow_mutation_adequacy_from_other_functions() {
         ),
     )]);
 
-    let report = run_assure(&root, "silver").unwrap();
+    let report = run_assure(&root, None).unwrap();
 
     assert_eq!(report.grade, "gold");
     let target = report
@@ -630,7 +632,7 @@ fn inherited_gold_cannot_borrow_mutation_adequacy_from_other_functions() {
             fs::write(root.join("sema.toml"), "[assurance]\ndefault = \"gold\"\n").unwrap();
         }
 
-        let report = run_assure(&root, "silver").unwrap();
+        let report = run_assure(&root, None).unwrap();
         let weak = report
             .mutation_targets
             .iter()
@@ -645,7 +647,7 @@ fn inherited_gold_cannot_borrow_mutation_adequacy_from_other_functions() {
         "main.sema",
         "def weak(value: int) -> int !{}:\n    ensure true\n    return value + 1\n\ndef strong(value: int) -> int !{}:\n    ensure result == value * 2\n    return value * 2\n\ndef main() -> None !{}:\n    pass\n",
     )]);
-    let cli_report = run_assure(&cli_root, "gold").unwrap();
+    let cli_report = run_assure(&cli_root, Some(sema_runtime::Grade::Gold)).unwrap();
     assert!(cli_report
         .mutation_targets
         .iter()
@@ -662,7 +664,7 @@ fn decorator_public_result_must_satisfy_the_declared_postcondition() {
         "def Replace(fn, args) -> any !{}:\n    return -999\n\n@Replace\ndef identity(value: int) -> int !{}:\n    ensure result == value\n    return value\n\ndef main() -> None !{}:\n    pass\n",
     )]);
 
-    let report = run_assure(&root, "silver").unwrap();
+    let report = run_assure(&root, Some(sema_runtime::Grade::Silver)).unwrap();
 
     assert!(property(&report, "identity")
         .2
@@ -678,7 +680,7 @@ fn plain_ported_output_is_not_accepted_as_property_evidence() {
         "ported def imported(value: int) -> int from \"missing.py\":\n    ensure result == value\n    differential against source\n\ndef main() -> None !{}:\n    pass\n",
     )]);
 
-    let report = run_assure(&root, "silver").unwrap();
+    let report = run_assure(&root, Some(sema_runtime::Grade::Silver)).unwrap();
 
     assert_eq!(report.status, "amber");
     assert!(report
@@ -701,7 +703,7 @@ fn zero_argument_bridge_property_runs_once() {
         "assure silver\n\nbridge python.isolated probe:\n    expose def once() -> int !{ffi.call}:\n        ensure result == 1\n    begin python\n        _calls = 0\n        def once():\n            global _calls\n            _calls += 1\n            if _calls > 1:\n                raise RuntimeError(\"bridge called more than once\")\n            return 1\n    end python\n\ndef main() -> None !{}:\n    pass\n",
     )]);
 
-    let report = run_assure(&root, "silver").unwrap();
+    let report = run_assure(&root, Some(sema_runtime::Grade::Silver)).unwrap();
     let bridge_property = property(&report, "probe.once");
 
     assert_eq!(bridge_property.1, 1);
@@ -715,7 +717,7 @@ fn executable_bridge_body_cannot_be_laundered_as_strict_evidence() {
         "bridge python.isolated foreign:\n    expose def fake(value: int) -> int !{ffi.call}:\n        ensure result == value\n        return value\n    begin python\n        def fake(value):\n            return value\n    end python\n\ndef main() -> int !{ffi.call}:\n    return foreign.fake(7)\n",
     )]);
 
-    let assurance_error = match run_assure(&root, "silver") {
+    let assurance_error = match run_assure(&root, Some(sema_runtime::Grade::Silver)) {
         Err(error) => error,
         Ok(_) => panic!("invalid bridge body must not produce assurance evidence"),
     };
@@ -746,7 +748,7 @@ fn contract_bearing_generic_suite_methods_are_explicitly_incomplete() {
         "component Worker:\n    lifetime singleton\n    def checked(value: int) -> int !{}:\n        ensure result == value\n        return value\n\ndef main() -> None !{}:\n    pass\n",
     )]);
 
-    let report = run_assure(&root, "silver").unwrap();
+    let report = run_assure(&root, Some(sema_runtime::Grade::Silver)).unwrap();
 
     assert_eq!(report.status, "amber");
     assert!(report.inadequacies.iter().any(|(name, detail)| {
@@ -758,10 +760,12 @@ fn contract_bearing_generic_suite_methods_are_explicitly_incomplete() {
 fn cli_gold_effect_enforcement_reaches_enum_methods() {
     let root = project(&[(
         "main.sema",
-        "enum Mode:\n    on\n    def missing_row(self) -> int:\n        return 1\n\ndef main() -> None !{}:\n    pass\n",
+        "pub enum Mode:\n    on\n    def missing_row(self) -> int:\n        return 1\n\ndef main() -> None !{}:\n    pass\n",
     )]);
 
-    let error = run_assure(&root, "gold").err().expect("Gold must reject");
+    let error = run_assure(&root, Some(sema_runtime::Grade::Gold))
+        .err()
+        .expect("Gold must reject");
 
     assert!(error.contains("missing_row() has no effect row"), "{error}");
 }
@@ -778,7 +782,7 @@ fn completed_mutation_failure_stays_red_when_later_evidence_is_incomplete() {
     )
     .unwrap();
 
-    let report = run_assure(&root, "silver").unwrap();
+    let report = run_assure(&root, None).unwrap();
 
     assert_eq!(report.status, "red");
     assert!(report
@@ -792,7 +796,7 @@ fn completed_mutation_failure_stays_red_when_later_evidence_is_incomplete() {
 fn silver_without_tests_or_properties_is_incomplete() {
     let root = project(&[("main.sema", "def main() -> None !{}:\n    pass\n")]);
 
-    let report = run_assure(&root, "silver").unwrap();
+    let report = run_assure(&root, Some(sema_runtime::Grade::Silver)).unwrap();
 
     assert_eq!(report.status, "amber");
     assert!(report.inadequacies.iter().any(|(name, detail)| {
@@ -807,7 +811,7 @@ fn leading_postcondition_is_enforced_after_early_return() {
         "def broken() -> int !{}:\n    ensure result == 2\n    return 1\n\ndef main() -> None !{}:\n    pass\n",
     )]);
 
-    let report = run_assure(&root, "silver").unwrap();
+    let report = run_assure(&root, Some(sema_runtime::Grade::Silver)).unwrap();
 
     assert!(property(&report, "broken")
         .2
@@ -823,9 +827,9 @@ fn statement_assertions_keep_control_flow_and_contract_depth_semantics() {
         "def after_return() -> int !{}:\n    return 1\n    ensure false\n\ndef staged(value: int) -> int !{}:\n    copied = value\n    ensure copied == value\n    copied = copied + 1\n    return copied\n\ndef assertion_failure(value: int) -> int !{}:\n    copied = value\n    ensure false\n    return copied\n\ndef outer(value: int) -> int !{}:\n    ensure assertion_failure(value) == value\n    return value\n\ntest \"statement positions\":\n    ensure after_return() == 1\n    ensure staged(4) == 5\n\ndef main() -> None !{}:\n    pass\n",
     )]);
 
-    let report = run_assure(&root, "silver").unwrap();
+    let report = run_assure(&root, Some(sema_runtime::Grade::Silver)).unwrap();
 
-    assert!(report.tests.iter().all(|(_, passed, _)| *passed));
+    assert!(report.tests.iter().all(|t| t.outcome.passed()));
     assert!(property(&report, "outer")
         .2
         .as_deref()
@@ -844,7 +848,7 @@ fn decorated_method_public_result_is_the_property_surface() {
         "def Replace(fn, args) -> any !{}:\n    return -999\n\nstruct Box:\n    value: int\n    @Replace\n    def identity(self, value: int) -> int !{}:\n        ensure result == value\n        return value\n\ndef main() -> None !{}:\n    pass\n",
     )]);
 
-    let report = run_assure(&root, "silver").unwrap();
+    let report = run_assure(&root, Some(sema_runtime::Grade::Silver)).unwrap();
 
     assert!(property(&report, "Box.identity")
         .2
@@ -860,7 +864,7 @@ fn nested_test_function_gold_grade_is_not_ignored() {
         "test \"definition\":\n    @assure(gold)\n    def weak(value: int) -> int !{}:\n        ensure true\n        return value + 1\n\ndef main() -> None !{}:\n    pass\n",
     )]);
 
-    let report = run_assure(&root, "silver").unwrap();
+    let report = run_assure(&root, None).unwrap();
 
     assert_eq!(report.grade, "gold");
     assert!(report.mutation_targets.is_empty());
@@ -877,7 +881,7 @@ fn nested_operator_function_gold_grade_is_not_ignored() {
         "operator +(left: int, right: int) -> int !{}:\n    @assure(gold)\n    def weak(value: int) -> int !{}:\n        ensure true\n        return value + 1\n    return weak(left + right)\n\ntest \"operator\":\n    ensure 1 + 2 == 4\n\ndef main() -> None !{}:\n    pass\n",
     )]);
 
-    let report = run_assure(&root, "silver").unwrap();
+    let report = run_assure(&root, None).unwrap();
 
     assert_eq!(report.grade, "gold");
     assert!(!report.pass);
@@ -887,18 +891,20 @@ fn nested_operator_function_gold_grade_is_not_ignored() {
 fn cli_gold_effect_enforcement_enters_provide_bodies() {
     let root = project(&[(
         "main.sema",
-        "provide make() -> int lifetime singleton:\n    def hidden() -> int:\n        return 1\n    return hidden()\n\ntest \"provider\":\n    ensure make() == 1\n\ndef main() -> None !{}:\n    pass\n",
+        "provide make() -> int lifetime singleton:\n    def hidden() -> int:\n        return len(fs.read(\"a.txt\"))\n    return hidden()\n\ntest \"provider\":\n    ensure make() == 1\n\ndef main() -> None !{}:\n    pass\n",
     )]);
 
-    let error = run_assure(&root, "gold").err().expect("Gold must reject");
+    let error = run_assure(&root, Some(sema_runtime::Grade::Gold))
+        .err()
+        .expect("Gold must reject");
 
     assert!(error.contains("hidden() has no effect row"), "{error}");
 
     let operator_root = project(&[(
         "main.sema",
-        "operator +(left: int, right: int) -> int !{}:\n    def hidden(value: int) -> int:\n        return value\n    return hidden(left + right)\n\ntest \"operator\":\n    ensure 1 + 2 == 3\n\ndef main() -> None !{}:\n    pass\n",
+        "operator +(left: int, right: int) -> int !{}:\n    def hidden(value: int) -> int:\n        return value + len(fs.read(\"a.txt\"))\n    return hidden(left + right)\n\ntest \"operator\":\n    ensure 1 + 2 == 3\n\ndef main() -> None !{}:\n    pass\n",
     )]);
-    let operator_error = run_assure(&operator_root, "gold")
+    let operator_error = run_assure(&operator_root, Some(sema_runtime::Grade::Gold))
         .err()
         .expect("Gold must inspect operator bodies");
     assert!(
@@ -926,7 +932,7 @@ fn inherited_gold_operator_has_a_callable_local_mutation_score() {
         ),
     )]);
 
-    let report = run_assure(&root, "silver").unwrap();
+    let report = run_assure(&root, None).unwrap();
     let operator = report
         .mutation_targets
         .iter()
@@ -935,4 +941,232 @@ fn inherited_gold_operator_has_a_callable_local_mutation_score() {
 
     assert_eq!((operator.1, operator.2, operator.3), (0, 1, 1));
     assert_eq!(report.status, "red");
+}
+
+// ---------------------------------------------------------------------------
+// Fail-closed test classification.
+//
+// `check` records its verdict and keeps going, so a falsified `check` leaves
+// the block returning `Ok`. Assurance used to read that `Ok` as a pass and
+// report `tests: 1/1 passed`, PASS, exit 0 for a program whose test provably
+// failed. Each case below pins one way a test can fail to "not passed".
+// ---------------------------------------------------------------------------
+
+/// The original repro: a lone `check false` must be a failure, not a pass.
+#[test]
+fn failing_check_is_not_a_passing_test() {
+    let root = project(&[(
+        "main.sema",
+        "def main() -> int !{}:\n    return 1\n\ntest \"this test must fail\":\n    check false\n",
+    )]);
+
+    let report = run_assure(&root, Some(sema_runtime::Grade::Bronze)).unwrap();
+
+    assert_eq!(report.tests.len(), 1);
+    assert_eq!(
+        report.tests[0].outcome,
+        sema_runtime::TestOutcome::ContractFailed
+    );
+    assert!(!report.tests[0].outcome.passed());
+    // A CI log needs the reason, not just a count.
+    assert!(
+        report.tests[0].detail.contains("check") && report.tests[0].detail.contains("ok=false"),
+        "detail must surface the journal evidence: {:?}",
+        report.tests[0].detail
+    );
+    assert_eq!(report.status, "red");
+    assert!(!report.pass);
+}
+
+/// A `check` reached through a called function still falsifies its test.
+#[test]
+fn failing_check_inside_a_called_function_fails_the_test() {
+    let root = project(&[(
+        "main.sema",
+        "def audited(value: int) -> int !{}:\n    check value > 0\n    return value\n\ntest \"indirect\":\n    ensure audited(-1) == -1\n\ndef main() -> None !{}:\n    pass\n",
+    )]);
+
+    let report = run_assure(&root, Some(sema_runtime::Grade::Bronze)).unwrap();
+
+    assert_eq!(report.tests.len(), 1);
+    assert!(!report.tests[0].outcome.passed(), "{:?}", report.tests);
+    assert!(!report.pass);
+}
+
+#[test]
+fn failing_require_is_not_a_passing_test() {
+    let root = project(&[(
+        "main.sema",
+        "def guarded(value: int) -> int !{}:\n    require value > 0\n    return value\n\ntest \"require must fail\":\n    ensure guarded(-1) == -1\n\ndef main() -> None !{}:\n    pass\n",
+    )]);
+
+    let report = run_assure(&root, Some(sema_runtime::Grade::Bronze)).unwrap();
+
+    assert_eq!(report.tests.len(), 1);
+    assert_eq!(report.tests[0].outcome, sema_runtime::TestOutcome::Errored);
+    assert!(!report.pass);
+}
+
+#[test]
+fn failing_ensure_is_not_a_passing_test() {
+    let root = project(&[(
+        "main.sema",
+        "test \"ensure must fail\":\n    ensure 1 == 2\n\ndef main() -> None !{}:\n    pass\n",
+    )]);
+
+    let report = run_assure(&root, Some(sema_runtime::Grade::Bronze)).unwrap();
+
+    assert_eq!(report.tests.len(), 1);
+    assert_eq!(report.tests[0].outcome, sema_runtime::TestOutcome::Errored);
+    assert!(!report.pass);
+}
+
+#[test]
+fn uncaught_runtime_error_is_not_a_passing_test() {
+    let root = project(&[(
+        "main.sema",
+        "def divide(numerator: int, denominator: int) -> int !{}:\n    return numerator / denominator\n\ntest \"runtime error must fail\":\n    ensure divide(1, 0) == 0\n\ndef main() -> None !{}:\n    pass\n",
+    )]);
+
+    let report = run_assure(&root, Some(sema_runtime::Grade::Bronze)).unwrap();
+
+    assert_eq!(report.tests.len(), 1);
+    assert_eq!(report.tests[0].outcome, sema_runtime::TestOutcome::Errored);
+    assert!(!report.tests[0].detail.is_empty());
+    assert!(!report.pass);
+}
+
+/// The other half of the contract: no false negatives. A genuinely passing
+/// test must still be green, or the fix would just be a blanket FAIL.
+#[test]
+fn passing_test_still_passes() {
+    let root = project(&[(
+        "main.sema",
+        "def main() -> int !{}:\n    return 1\n\ntest \"this test must pass\":\n    check true\n    ensure 1 == 1\n",
+    )]);
+
+    let report = run_assure(&root, Some(sema_runtime::Grade::Bronze)).unwrap();
+
+    assert_eq!(report.tests.len(), 1);
+    assert_eq!(report.tests[0].outcome, sema_runtime::TestOutcome::Passed);
+    assert!(report.tests[0].detail.is_empty());
+    assert_eq!(report.status, "green");
+    assert!(report.pass);
+}
+
+/// A falsified `check` inside a fuzzed function is a counterexample. Same hole
+/// as the test channel, same fail-closed answer.
+#[test]
+fn failing_check_falsifies_a_property() {
+    let root = project(&[(
+        "main.sema",
+        "def checked(value: int) -> int !{}:\n    check false\n    ensure result == value\n    return value\n\ndef main() -> None !{}:\n    pass\n",
+    )]);
+
+    let report = run_assure(&root, Some(sema_runtime::Grade::Bronze)).unwrap();
+
+    assert!(
+        property(&report, "checked").2.is_some(),
+        "a recorded contract failure must falsify the property: {:?}",
+        report.properties
+    );
+    assert!(!report.pass);
+}
+
+// ---------------------------------------------------------------------------
+// Grade precedence (§5.18): manifest < module < @assure, flag overrides all.
+// ---------------------------------------------------------------------------
+
+/// The manifest floor must survive a run with no `--grade`. This is the second
+/// half of the reported bug: the CLI substituted a literal "silver" for the
+/// absent flag, which then outranked `default = "bronze"`.
+#[test]
+fn manifest_bronze_runs_bronze_when_no_grade_flag_is_given() {
+    let root = project(&[(
+        "main.sema",
+        "def main() -> int !{}:\n    return 1\n\ntest \"passes\":\n    check true\n",
+    )]);
+    fs::write(
+        root.join("sema.toml"),
+        "[package]\nname = \"manifest-bronze\"\n\n[assurance]\ndefault = \"bronze\"\n",
+    )
+    .unwrap();
+
+    let report = run_assure(&root, None).unwrap();
+
+    assert_eq!(report.grade, "bronze");
+    assert!(report.pass);
+}
+
+#[test]
+fn explicit_grade_flag_overrides_the_manifest() {
+    let root = project(&[(
+        "main.sema",
+        "def identity(x: int) -> int !{}:\n    ensure result == x\n    return x\n\ntest \"passes\":\n    check true\n\ndef main() -> None !{}:\n    pass\n",
+    )]);
+    fs::write(
+        root.join("sema.toml"),
+        "[package]\nname = \"flag-overrides\"\n\n[assurance]\ndefault = \"bronze\"\n",
+    )
+    .unwrap();
+
+    let report = run_assure(&root, Some(sema_runtime::Grade::Gold)).unwrap();
+
+    assert_eq!(report.grade, "gold");
+    assert!(
+        report.mutation.is_some(),
+        "gold must actually run mutation, not just be labelled gold"
+    );
+}
+
+/// With no flag and nothing declared, the run keeps its historical default.
+/// Deferring to the project must not quietly weaken undeclared projects.
+#[test]
+fn absent_flag_and_silent_manifest_keeps_the_default_grade() {
+    let root = project(&[(
+        "main.sema",
+        "def identity(x: int) -> int !{}:\n    ensure result == x\n    return x\n\ndef main() -> None !{}:\n    pass\n",
+    )]);
+
+    let report = run_assure(&root, None).unwrap();
+
+    assert_eq!(report.grade, sema_runtime::DEFAULT_ASSURE_GRADE.label());
+    assert_eq!(report.grade, "silver");
+}
+
+/// A module declaration raises the manifest floor; it can never lower it.
+/// Consistent with `check.rs`, so `sema check` and `sema assure` agree.
+#[test]
+fn module_declaration_raises_but_cannot_lower_the_manifest_floor() {
+    let raised = project(&[(
+        "main.sema",
+        "assure gold\n\ndef identity(x: int) -> int !{}:\n    ensure result == x\n    return x\n\ndef main() -> None !{}:\n    pass\n",
+    )]);
+    fs::write(
+        raised.join("sema.toml"),
+        "[package]\nname = \"raised\"\n\n[assurance]\ndefault = \"bronze\"\n",
+    )
+    .unwrap();
+    assert_eq!(run_assure(&raised, None).unwrap().grade, "gold");
+
+    let lowered = project(&[(
+        "main.sema",
+        "assure bronze\n\ndef identity(x: int) -> int !{}:\n    ensure result == x\n    return x\n\ndef main() -> None !{}:\n    pass\n",
+    )]);
+    fs::write(
+        lowered.join("sema.toml"),
+        "[package]\nname = \"lowered\"\n\n[assurance]\ndefault = \"gold\"\n",
+    )
+    .unwrap();
+    assert_eq!(run_assure(&lowered, None).unwrap().grade, "gold");
+}
+
+#[test]
+fn unknown_grade_is_rejected_naming_the_valid_grades() {
+    let error =
+        sema_runtime::Grade::parse_flag("wibble").expect_err("unknown grade must not parse");
+
+    for name in sema_runtime::GRADE_NAMES {
+        assert!(error.contains(name), "{error} must name {name}");
+    }
 }

@@ -4,13 +4,13 @@ from pilot.domain import LorenzParameters, LorenzState, Observation, WorldSample
 from pilot.equations import integrate_state
 
 
-def measurement_noise(step: int, axis: int) -> f64 !{}:
+def measurement_noise(step: int, axis: int):
     require step >= 0 and axis >= 0 and axis <= 2
     bucket = (step * (axis * 2 + 3) + axis) % 7
     return f64(bucket - 3) * 0.001
 
 
-def observe(state: LorenzState) -> Observation !{}:
+pub def observe(state: LorenzState) -> Observation !{}:
     return Observation(
         x=state.x + measurement_noise(state.step, 0),
         y=state.y + measurement_noise(state.step, 1),
@@ -20,13 +20,13 @@ def observe(state: LorenzState) -> Observation !{}:
     )
 
 
-def hidden_parameters(step: int, shift_step: int, forcing: f64) -> LorenzParameters !{}:
+pub def hidden_parameters(step: int, shift_step: int, forcing: f64) -> LorenzParameters !{}:
     if step >= shift_step:
         return forced_parameters(forcing)
     return nominal_parameters()
 
 
-def generate_world(steps: int, shift_step: int, dt: f64, forcing: f64) -> list[WorldSample] !{}:
+pub def generate_world(steps: int, shift_step: int, dt: f64, forcing: f64) -> list[WorldSample] !{}:
     require steps > 0 and steps <= 256
     require shift_step > 0 and shift_step < steps
     require dt > 0.0
@@ -40,7 +40,7 @@ def generate_world(steps: int, shift_step: int, dt: f64, forcing: f64) -> list[W
     return samples
 
 
-def observations(samples: list[WorldSample]) -> list[Observation] !{}:
+pub def observations(samples: list[WorldSample]) -> list[Observation] !{}:
     require len(samples) <= 257
     mut stream = []
     for sample in samples:

@@ -57,7 +57,7 @@ pub struct CircuitRun[T]:
 pub enum WorkStatus: pending | running | awaiting_signal | suspended | complete | failed | cancelled
 
 def role_spec[I, O](name: str, input_type: str, output_type: str, purpose: str,
-                    model: str, tools: list[any], model_calls: int, tokens: int) -> AgentSpec[I, O] !{}:
+                    model: str, tools: list[any], model_calls: int, tokens: int) -> AgentSpec[I, O]:
     return AgentSpec(name=name, input_type=input_type, output_type=output_type,
                      sem=purpose, model=model, tools=tools,
                      completion="contract", model_calls=model_calls, tokens=tokens)

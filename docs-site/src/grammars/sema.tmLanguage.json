@@ -597,6 +597,23 @@
           }
         },
         {
+          "comment": "theorem declaration (§5.28, D109): states a proposition, so it has no `-> type` and rejects `pub`",
+          "match": "^\\s*(theorem)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": { "name": "keyword.declaration.sema" },
+            "2": { "name": "entity.name.function.sema" }
+          }
+        },
+        {
+          "comment": "trait law clause (§3.9): `law <name>: <property over Self>`",
+          "match": "^\\s*(law)\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*(:)",
+          "captures": {
+            "1": { "name": "keyword.declaration.sema" },
+            "2": { "name": "entity.name.tag.law.sema" },
+            "3": { "name": "punctuation.separator.sema" }
+          }
+        },
+        {
           "comment": "model pin declarations",
           "match": "^\\s*(model)\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*(=)",
           "captures": {
@@ -680,7 +697,7 @@
       "patterns": [
         {
           "name": "keyword.control.flow.sema",
-          "match": "\\b(if|elif|else|while|for|in|return|match|case|with|pass|break|continue|yield|lambda|loop|until|max_iters|meter)\\b"
+          "match": "\\b(if|elif|else|while|for|in|return|match|case|with|pass|break|continue|yield|lambda|loop|until|max_iters)\\b"
         },
         {
           "name": "keyword.control.import.sema",
@@ -801,7 +818,7 @@
         {
           "comment": "equation math operators (§5.28)",
           "name": "keyword.operator.math.sema",
-          "match": ":=|\\.\\.|[¬²×ΔΠΣ⇒⇔∀∂∃∇∈∉∘√∞∧∨∩∪∖△∫∮≠≤≥⊂⊆⊇⊕⊗⊙⋂⋃⟨⟩‖→]"
+          "match": ":=|\\.\\.|[¬²×＋÷ΔΠΣ∑∏⇒⇔⟹⟺∀∂∃∇∈∉∘√∛∞∧∨∩∪∖△∫∮≠≤≥⊂⊆⊇⊕⊗⊙⋂⋃⟨⟩‖→]"
         },
         {
           "name": "keyword.operator.pipeline.sema",

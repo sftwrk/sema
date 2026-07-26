@@ -3,11 +3,12 @@
 //! through the caption/transcribe seams (here via @provides), never fabricated.
 
 use std::fs;
-use std::path::PathBuf;
+
+mod common;
 
 #[test]
 fn compose_resolves_parts_to_prompt() {
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("mm");
+    let root = common::fixture_root("mm");
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(root.join("notes.txt"), "file body here").unwrap();
@@ -36,7 +37,7 @@ fn compose_resolves_parts_to_prompt() {
 
 #[test]
 fn content_builders_are_typed() {
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("mm_content");
+    let root = common::fixture_root("mm_content");
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(

@@ -9,7 +9,7 @@ single-line form for tests or real newlines for output.
 
 from std.collections import join_str
 
-struct Report:
+pub struct Report:
     title: str
     context: str
     confidence: f64          # < 0 means "no confidence section"
@@ -20,13 +20,13 @@ struct Report:
     conclusion: str
 
 # Format a number to exactly one decimal place (e.g. 87.0 -> "87.0").
-def fmt1(x: f64) -> str !{}:
+def fmt1(x: f64):
     tenths = round(x * 10.0)
     whole = floor(tenths / 10.0)
     frac = tenths - whole * 10
     return str(whole) + "." + str(frac)
 
-def render(r: Report, nl: str) -> str !{}:
+pub def render(r: Report, nl: str) -> str !{}:
     mut parts: list[str] = ["# " + r.title, "", "_" + r.context + "_", "", "---", ""]
     if r.confidence >= 0.0:
         parts.append("Confidence: **" + fmt1(r.confidence * 100.0) + "%**")

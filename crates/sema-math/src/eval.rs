@@ -13,7 +13,35 @@ use sema_core::math_ast::*;
 use crate::matrix::*;
 use crate::value::*;
 
+/// Describe a non-callable `∘` operand. Array-shaped operands get an explicit
+/// redirect: `∘` is morphism composition, and the elementwise product they are
+/// most likely reaching for is `⊙` (`MathBin::Hadamard`), a distinct operator.
+///
+/// `List`/`Tuple` are included because equation source has no matrix literal:
+/// a matrix is written `[[1, 2], [3, 4]]` and coerced at the use site, so a
+/// matrix operand of `∘` almost always arrives here still shaped as a list.
+/// `⊙` accepts exactly these same shapes, so the redirect is actionable.
+fn compose_operand_hint(value: &MathValue) -> String {
+    match value {
+        MathValue::Matrix { .. }
+        | MathValue::ComplexMatrix { .. }
+        | MathValue::SparseMatrix(_)
+        | MathValue::Vector(_)
+        | MathValue::ComplexVector(_)
+        | MathValue::List(_)
+        | MathValue::Tuple(_) => format!(
+            "{} (∘ composes functions; use ⊙ for the elementwise Hadamard product)",
+            value.type_name()
+        ),
+        _ => value.type_name().to_string(),
+    }
+}
+
 const MAX_DOMAIN_ELEMENTS: i128 = 1_000_000;
+/// Parameter name given to a native kernel lifted into a value by `∘`. It is
+/// never bound (the `Native` arm of `apply` consumes the argument directly);
+/// it exists so the lifted callable reports arity 1 like any other unary.
+const NATIVE_COMPOSE_PARAM: &str = "x";
 
 pub enum ItemOutcome {
     Bound(String, MathValue),
@@ -23,43 +51,78 @@ pub enum ItemOutcome {
 
 pub struct EvalCtx {
     pub(crate) vars: BTreeMap<String, MathValue>,
-    pub(crate) funcs: BTreeMap<String, Rc<FuncVal>>,
+    /// Functions defined *during* this evaluation (`f(x) := ...` block items).
+    /// Shadows `base_funcs` and is never written back, so per-evaluation
+    /// definitions cannot leak into the shared program table.
+    pub(crate) funcs: FuncTable,
+    /// Top-level program equations, built once and shared by every context
+    /// created from the same program (see `with_funcs`).
+    pub(crate) base_funcs: Rc<FuncTable>,
 }
 
 pub(crate) type R<T> = Result<T, MathError>;
 
+/// Name -> callable for top-level equations.
+pub type FuncTable = BTreeMap<String, Rc<FuncVal>>;
+
+/// The mathematical constants every equation scope opens with (§5.28).
+pub(crate) fn constant_vars() -> BTreeMap<String, MathValue> {
+    let mut vars = BTreeMap::new();
+    vars.insert("pi".into(), MathValue::Num(std::f64::consts::PI));
+    vars.insert("π".into(), MathValue::Num(std::f64::consts::PI));
+    vars.insert("e".into(), MathValue::Num(std::f64::consts::E));
+    vars.insert("ℯ".into(), MathValue::Num(std::f64::consts::E));
+    vars.insert("tau".into(), MathValue::Num(std::f64::consts::TAU));
+    vars.insert("τ".into(), MathValue::Num(std::f64::consts::TAU));
+    vars.insert("inf".into(), MathValue::Num(f64::INFINITY));
+    vars.insert("infinity".into(), MathValue::Num(f64::INFINITY));
+    let imaginary_unit = MathValue::Complex(crate::Complex64::new(0.0, 1.0).expect("i is finite"));
+    vars.insert("imaginary_unit".into(), imaginary_unit.clone());
+    vars.insert("ⅈ".into(), imaginary_unit);
+    vars
+}
+
+/// Build the callable for a top-level equation. Shares `def` instead of
+/// copying its body, so cost is one allocation regardless of body AST size.
+pub fn func_val(def: &Rc<EquationDef>) -> Rc<FuncVal> {
+    Rc::new(FuncVal {
+        params: def.params.iter().map(|p| p.name.clone()).collect(),
+        param_types: def.params.iter().map(|p| p.ty.clone()).collect(),
+        ret: def.ret.clone(),
+        body: FuncBody::Block(def.clone()),
+    })
+}
+
 impl EvalCtx {
     pub fn new() -> EvalCtx {
-        let mut vars = BTreeMap::new();
-        vars.insert("pi".into(), MathValue::Num(std::f64::consts::PI));
-        vars.insert("π".into(), MathValue::Num(std::f64::consts::PI));
-        vars.insert("e".into(), MathValue::Num(std::f64::consts::E));
-        vars.insert("ℯ".into(), MathValue::Num(std::f64::consts::E));
-        vars.insert("tau".into(), MathValue::Num(std::f64::consts::TAU));
-        vars.insert("τ".into(), MathValue::Num(std::f64::consts::TAU));
-        vars.insert("inf".into(), MathValue::Num(f64::INFINITY));
-        vars.insert("infinity".into(), MathValue::Num(f64::INFINITY));
-        let imaginary_unit =
-            MathValue::Complex(crate::Complex64::new(0.0, 1.0).expect("i is finite"));
-        vars.insert("imaginary_unit".into(), imaginary_unit.clone());
-        vars.insert("ⅈ".into(), imaginary_unit);
+        EvalCtx::with_funcs(Rc::new(FuncTable::new()))
+    }
+
+    /// Context over an already-built equation table. The table is shared, not
+    /// copied, so this is O(1) in the number of program equations.
+    pub fn with_funcs(base_funcs: Rc<FuncTable>) -> EvalCtx {
         EvalCtx {
-            vars,
-            funcs: BTreeMap::new(),
+            vars: constant_vars(),
+            funcs: FuncTable::new(),
+            base_funcs,
         }
     }
 
+    /// Resolve a callable: block-local definitions shadow program equations.
+    pub(crate) fn func(&self, name: &str) -> Option<Rc<FuncVal>> {
+        self.funcs
+            .get(name)
+            .or_else(|| self.base_funcs.get(name))
+            .cloned()
+    }
+
+    pub(crate) fn has_func(&self, name: &str) -> bool {
+        self.funcs.contains_key(name) || self.base_funcs.contains_key(name)
+    }
+
     /// Register a top-level equation as a callable.
-    pub fn register(&mut self, def: &EquationDef) {
-        self.funcs.insert(
-            def.name.clone(),
-            Rc::new(FuncVal {
-                params: def.params.iter().map(|p| p.name.clone()).collect(),
-                param_types: def.params.iter().map(|p| p.ty.clone()).collect(),
-                ret: def.ret.clone(),
-                body: FuncBody::Block(def.body.clone()),
-            }),
-        );
+    pub fn register(&mut self, def: &Rc<EquationDef>) {
+        self.funcs.insert(def.name.clone(), func_val(def));
     }
 
     pub fn set_var(&mut self, name: &str, v: MathValue) {
@@ -103,13 +166,9 @@ impl EvalCtx {
 
     /// Call a registered function by name.
     pub fn call(&mut self, name: &str, args: Vec<MathValue>) -> R<MathValue> {
-        let f = self
-            .funcs
-            .get(name)
-            .cloned()
-            .ok_or_else(|| MathError::Undefined {
-                name: name.to_string(),
-            })?;
+        let f = self.func(name).ok_or_else(|| MathError::Undefined {
+            name: name.to_string(),
+        })?;
         self.apply(&f, args)
     }
 
@@ -119,6 +178,25 @@ impl EvalCtx {
                 expected: format!("{} equation arguments", f.params.len()),
                 got: format!("{} arguments", args.len()),
             });
+        }
+        // Callables that only `∘` can build own no parameter scope: they
+        // consume the argument vector directly instead of binding names, so
+        // they are dispatched before the annotation/scope machinery below.
+        match &f.body {
+            FuncBody::Native { canonical, kernel } => {
+                let arg = args
+                    .into_iter()
+                    .next()
+                    .expect("native composition operands are unary by construction");
+                return map_scientific_unary(canonical, *kernel, arg);
+            }
+            // Right-to-left application. Recursion depth equals the length of
+            // the `∘` chain, which is bounded by the source expression.
+            FuncBody::Compose { outer, inner } => {
+                let intermediate = self.apply(inner, args)?;
+                return self.apply(outer, vec![intermediate]);
+            }
+            FuncBody::Expr(_) | FuncBody::Block(_) => {}
         }
         let args = f
             .params
@@ -132,16 +210,16 @@ impl EvalCtx {
         // Functions are pure and self-contained: fresh var scope with params
         // bound, sharing the global function table + constants.
         let saved = std::mem::take(&mut self.vars);
-        self.vars = EvalCtx::new().vars; // constants only
+        self.vars = constant_vars(); // constants only
         for (p, a) in f.params.iter().zip(args.into_iter()) {
             self.vars.insert(p.clone(), a);
         }
         let out = (|| match &f.body {
             FuncBody::Expr(e) => self.eval(e),
-            FuncBody::Block(items) => {
+            FuncBody::Block(def) => {
                 let mut last = MathValue::Bool(true);
                 let mut result = None;
-                for it in items {
+                for it in &def.body {
                     match self.run_item(it)? {
                         ItemOutcome::Returned(v) => {
                             result = Some(v);
@@ -151,6 +229,10 @@ impl EvalCtx {
                     }
                 }
                 Ok(result.unwrap_or(last))
+            }
+            // Dispatched above, before any parameter was bound.
+            FuncBody::Native { .. } | FuncBody::Compose { .. } => {
+                unreachable!("`∘`-built callables return before the scope prologue")
             }
         })();
         self.vars = saved;
@@ -177,7 +259,7 @@ impl EvalCtx {
                 .vars
                 .get(n)
                 .cloned()
-                .or_else(|| self.funcs.get(n).map(|f| MathValue::Func(f.clone())))
+                .or_else(|| self.func(n).map(MathValue::Func))
                 .ok_or_else(|| MathError::Undefined { name: n.clone() }),
             MathKind::List(items) => Ok(MathValue::List(self.eval_all(items)?)),
             MathKind::Tuple(items) => Ok(MathValue::Tuple(self.eval_all(items)?)),
@@ -413,6 +495,10 @@ impl EvalCtx {
                 let left = explicit_truth(&self.eval(le)?)?;
                 return Ok(MathValue::Truth(left.xor(explicit_truth(&self.eval(re)?)?)));
             }
+            // `∘` is the one binary operator whose operands are callables
+            // rather than values, so it resolves them itself instead of
+            // falling through to the eager `self.eval` pair below.
+            Compose => return self.eval_compose(le, re),
             _ => {}
         }
         let l = self.eval(le)?;
@@ -453,6 +539,78 @@ impl EvalCtx {
             expected: "compatible numeric operands".into(),
             got: format!("{} {} {}", l.type_name(), bin_sym(op), r.type_name()),
         })
+    }
+
+    /// `f ∘ g` (LANGUAGE §5.28) — build the composed callable, do not apply it.
+    ///
+    /// **Application order is right-to-left**, the standard mathematical
+    /// reading: `(f ∘ g)(x) = f(g(x))`. `g` runs first and its result becomes
+    /// the argument of `f`.
+    ///
+    /// **Lazy.** This returns a value; nothing is evaluated until the result is
+    /// called. `f ∘ g ∘ h` therefore costs three `Rc` allocations and zero
+    /// applications, and each operand keeps sharing its original body.
+    ///
+    /// **Arity.** The composition inherits `g`'s parameter list, so
+    /// `(f ∘ g)(x, y) = f(g(x, y))` is well-formed. `f` must take exactly one
+    /// argument, because `g` yields exactly one value; any other arity is a
+    /// typed error here, at composition time, rather than at application time.
+    ///
+    /// **Associativity.** `∘` parses left-associatively, so `f ∘ g ∘ h` builds
+    /// `(f ∘ g) ∘ h`. Applying it runs `h`, then `g`, then `f` — the same order
+    /// as `f ∘ (g ∘ h)`, so the two groupings are observationally equal.
+    ///
+    /// **Matrices are rejected**, not treated as an elementwise product: `⊙`
+    /// (`MathBin::Hadamard`) already spells that, and aliasing `∘` onto it
+    /// would leave morphism composition with no spelling at all.
+    fn eval_compose(&mut self, le: &MathExpr, re: &MathExpr) -> R<MathValue> {
+        let outer = self.callable_operand(le, "left")?;
+        let inner = self.callable_operand(re, "right")?;
+        if outer.params.len() != 1 {
+            return Err(MathError::ShapeError {
+                expected:
+                    "left operand of ∘ to take exactly 1 argument, the result of the right operand"
+                        .into(),
+                got: format!("a callable taking {} arguments", outer.params.len()),
+            });
+        }
+        Ok(MathValue::Func(Rc::new(FuncVal {
+            params: inner.params.clone(),
+            param_types: inner.param_types.clone(),
+            ret: outer.ret.clone(),
+            body: FuncBody::Compose { outer, inner },
+        })))
+    }
+
+    /// Resolve one `∘` operand to a callable.
+    ///
+    /// A bare name is looked up as a variable or equation *first*, so a user
+    /// definition always shadows; only an otherwise-unresolvable name is
+    /// lifted from the scientific unary kernel table. That lift is confined to
+    /// this operator on purpose: `MathKind::Name` never yields a native kernel
+    /// as a value, and widening it here would make `sin` a first-class value
+    /// everywhere. Kernels of other arities stay non-composable, since only
+    /// the unary table carries an arity this operator can honour.
+    fn callable_operand(&mut self, e: &MathExpr, side: &str) -> R<Rc<FuncVal>> {
+        if let MathKind::Name(name) = &e.kind {
+            if !self.vars.contains_key(name) && !self.has_func(name) {
+                if let Some((canonical, kernel)) = scientific_unary(name) {
+                    return Ok(Rc::new(FuncVal {
+                        params: vec![NATIVE_COMPOSE_PARAM.to_string()],
+                        param_types: vec![None],
+                        ret: None,
+                        body: FuncBody::Native { canonical, kernel },
+                    }));
+                }
+            }
+        }
+        match self.eval(e)? {
+            MathValue::Func(f) => Ok(f),
+            other => Err(MathError::DTypeError {
+                expected: format!("a callable as the {side} operand of ∘"),
+                got: compose_operand_hint(&other),
+            }),
+        }
     }
 
     /// Scalar/vector/matrix arithmetic dispatch.
@@ -847,7 +1005,18 @@ impl EvalCtx {
             }
         };
         // User-defined function?
-        if let Some(f) = self.funcs.get(&name).cloned() {
+        if let Some(f) = self.func(&name) {
+            let argv = self.eval_all(args)?;
+            return self.apply(&f, argv);
+        }
+        // A variable holding a callable is callable. `∘` is the operator that
+        // makes this common — `twice := f ∘ g` then `twice(x)` — but any
+        // `h := some_equation` binding lands here too. Checked after the
+        // equation table (so named equations keep winning) and before the
+        // builtins (so a local binding shadows a kernel, matching how `∘`
+        // resolves its own operands). A non-callable variable falls through to
+        // the builtin path, which reports the name as undefined as before.
+        if let Some(MathValue::Func(f)) = self.vars.get(&name).cloned() {
             let argv = self.eval_all(args)?;
             return self.apply(&f, argv);
         }
@@ -1752,14 +1921,19 @@ impl EvalCtx {
                 ]))
             }
             "mutual_information" | "MI" => {
-                let MathValue::Matrix { rows, cols, data } = &a[0] else {
+                // The joint matrix arrives in the nested-list spelling every
+                // other dense kernel accepts (`det([[1.0, 2.0], [3.0, 4.0]])`),
+                // because an equation list literal always evaluates to
+                // `MathValue::List` — never to `Matrix`. Share their checked
+                // conversion so the registry's canonical example dispatches.
+                let Some((rows, cols, joint)) = crate::matrix::checked_matrix(&a[0], name)? else {
                     return Err(MathError::ShapeError {
                         expected: "rank-2 finite joint-probability matrix".into(),
                         got: a[0].type_name().into(),
                     });
                 };
                 Ok(MathValue::Num(crate::mutual_information(
-                    *rows, *cols, data,
+                    rows, cols, &joint,
                 )?))
             }
             "bayes_update" => Ok(MathValue::Vector(crate::bayes_update(
@@ -3386,4 +3560,185 @@ fn integer_data(name: &str, args: &[MathValue], index: usize) -> R<Vec<i64>> {
 
 fn integer_list(values: Vec<i64>) -> MathValue {
     MathValue::List(values.into_iter().map(MathValue::Int).collect())
+}
+
+#[cfg(test)]
+mod compose_tests {
+    use super::*;
+    use sema_core::{ast::DeclKind, parser};
+
+    /// Register every top-level equation in `program`, then evaluate `probe()`.
+    /// Returns the raw result so error cases can assert on the typed variant.
+    fn probe(program: &str) -> R<MathValue> {
+        let module = parser::parse(program).expect("parse test program");
+        let mut ctx = EvalCtx::new();
+        for decl in module.decls {
+            if let DeclKind::Equation(definition) = decl.kind {
+                ctx.register(&Rc::new(*definition));
+            }
+        }
+        ctx.call("probe", vec![])
+    }
+
+    fn probe_int(program: &str) -> i64 {
+        match probe(program).expect("composition evaluates") {
+            MathValue::Int(value) => value,
+            other => panic!("expected an int, got {}", other.type_name()),
+        }
+    }
+
+    /// `Result::expect_err` needs `MathValue: Debug`, which the value type
+    /// deliberately does not derive; unwrap the error side by hand instead.
+    fn probe_err(program: &str) -> MathError {
+        match probe(program) {
+            Err(error) => error,
+            Ok(value) => panic!("expected a typed error, got {}", value.type_name()),
+        }
+    }
+
+    /// `inc` and `ten` do not commute, so the two orderings distinguish
+    /// right-to-left from left-to-right rather than merely agreeing.
+    const UNARY_PAIR: &str = "\
+equation inc(x):
+    return x + 1
+
+equation ten(x):
+    return x * 10
+
+";
+
+    #[test]
+    fn composition_applies_right_to_left() {
+        let right_to_left = format!("{UNARY_PAIR}equation probe():\n    return (inc ∘ ten)(2)\n");
+        // ten(2) = 20 runs first, then inc(20) = 21.
+        assert_eq!(probe_int(&right_to_left), 21);
+
+        let flipped = format!("{UNARY_PAIR}equation probe():\n    return (ten ∘ inc)(2)\n");
+        // inc(2) = 3 runs first, then ten(3) = 30.
+        assert_eq!(probe_int(&flipped), 30);
+    }
+
+    #[test]
+    fn three_way_composition_associates() {
+        let groupings = [
+            "((inc ∘ ten) ∘ inc)(2)",
+            "(inc ∘ (ten ∘ inc))(2)",
+            "(inc ∘ ten ∘ inc)(2)",
+        ];
+        for grouping in groupings {
+            let program = format!("{UNARY_PAIR}equation probe():\n    return {grouping}\n");
+            // inc(2) = 3, ten(3) = 30, inc(30) = 31 under every grouping.
+            assert_eq!(probe_int(&program), 31, "grouping {grouping}");
+        }
+    }
+
+    #[test]
+    fn composition_with_native_unary_kernel_applies() {
+        let program = "\
+equation square(x):
+    return x * x
+
+equation probe():
+    return (sqrt ∘ square)(7)
+";
+        // square(7) = 49, then the native sqrt kernel yields 7.0.
+        match probe(program).expect("native composition evaluates") {
+            MathValue::Num(value) => assert!((value - 7.0).abs() < 1e-12, "got {value}"),
+            other => panic!("expected a num, got {}", other.type_name()),
+        }
+    }
+
+    /// A user equation named like a kernel must win: the kernel lift is only a
+    /// fallback for names that resolve to nothing else.
+    #[test]
+    fn user_equation_shadows_a_native_kernel_in_composition() {
+        let program = "\
+equation sqrt(x):
+    return x + 100
+
+equation probe():
+    return (sqrt ∘ sqrt)(1)
+";
+        assert_eq!(probe_int(program), 201);
+    }
+
+    #[test]
+    fn composition_arity_mismatch_is_typed() {
+        let program = "\
+equation add(x, y):
+    return x + y
+
+equation ten(x):
+    return x * 10
+
+equation probe():
+    return (add ∘ ten)(2)
+";
+        let error = probe_err(program);
+        let MathError::ShapeError { expected, got } = error else {
+            panic!("expected a ShapeError, got {error}");
+        };
+        assert!(expected.contains("exactly 1 argument"), "{expected}");
+        assert!(got.contains('2'), "{got}");
+    }
+
+    #[test]
+    fn composing_a_non_callable_is_typed() {
+        let program = "\
+equation ten(x):
+    return x * 10
+
+equation probe():
+    return (3 ∘ ten)(2)
+";
+        let error = probe_err(program);
+        let MathError::DTypeError { expected, got } = error else {
+            panic!("expected a DTypeError, got {error}");
+        };
+        assert!(expected.contains("left operand"), "{expected}");
+        assert_eq!(got, "int");
+    }
+
+    #[test]
+    fn matrix_composition_is_rejected_with_the_hadamard_hint() {
+        let program = "\
+equation probe():
+    return [[1, 2], [3, 4]] ∘ [[5, 6], [7, 8]]
+";
+        let error = probe_err(program);
+        let MathError::DTypeError { got, .. } = error else {
+            panic!("expected a DTypeError, got {error}");
+        };
+        assert!(
+            got.contains('⊙'),
+            "hint must name the Hadamard operator: {got}"
+        );
+    }
+
+    /// Building a composition must not apply it: a component that fails on
+    /// every input still composes cleanly, and only calling it raises.
+    #[test]
+    fn composition_is_lazy() {
+        let program = "\
+equation boom(x):
+    return x / 0
+
+equation ten(x):
+    return x * 10
+
+equation probe():
+    return (boom ∘ ten) == (boom ∘ ten)
+";
+        assert!(matches!(probe(program), Ok(MathValue::Bool(_))));
+    }
+
+    /// A composition is a first-class value, so binding it and calling the
+    /// binding must behave exactly like applying it inline.
+    #[test]
+    fn a_bound_composition_is_callable_by_name() {
+        let program = format!(
+            "{UNARY_PAIR}equation probe():\n    twice := inc ∘ ten\n    return twice(2) - (inc ∘ ten)(2)\n"
+        );
+        assert_eq!(probe_int(&program), 0);
+    }
 }

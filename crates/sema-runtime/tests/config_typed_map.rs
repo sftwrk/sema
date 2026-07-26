@@ -1,9 +1,10 @@
 use std::fs;
-use std::path::PathBuf;
+
+mod common;
 
 #[test]
 fn config_sources_reject_typed_maps_recursively() {
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("config-typed-map");
+    let root = common::fixture_root("config-typed-map");
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(

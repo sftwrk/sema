@@ -5,16 +5,13 @@ use std::cell::RefCell;
 use std::fs;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use sema_runtime::{DictVal, Value};
 
-static NEXT: AtomicU64 = AtomicU64::new(0);
+mod common;
 
 fn project() -> PathBuf {
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join("external-coercion")
-        .join(NEXT.fetch_add(1, Ordering::Relaxed).to_string());
+    let root = common::fixture_root("external-coercion");
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(
         root.join("src/main.sema"),

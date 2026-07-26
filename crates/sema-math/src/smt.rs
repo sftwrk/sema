@@ -11,11 +11,12 @@
 //! - [`emit`] lowers a claim into a canonical exact linear IR and a canonical
 //!   SMT-LIB2 script (deterministic: variables in lexicographic byte order,
 //!   atoms normalized to `term <cmp> 0`).
-//! - [`z3run`] drives the *untrusted* external producer: the pinned Z3 binary
-//!   (`SEMA_Z3` override, else `/Users/xpitfire/miniforge3/bin/z3`); absent ⇒
-//!   typed `Unknown("z3-unavailable…")`, fail closed. Every invocation is
-//!   bounded (soft `-t` per query, hard `-T` per process, script and output
-//!   byte ceilings).
+//! - [`z3run`] drives the *untrusted* external producer: the Z3 binary the
+//!   operator authorizes through `SEMA_Z3`. There is no compiled-in default
+//!   path and no PATH fallback; unconfigured ⇒ typed
+//!   `Unknown("z3-unavailable…")`, fail closed. Every invocation is bounded
+//!   (soft `-t` per query, hard `-T` per process, script and output byte
+//!   ceilings).
 //! - [`native_proof`] proves only formulas that survive exhaustive replay in a
 //!   bounded propositional kernel after exact linear normalization. This is
 //!   sound for every theory valuation because every such valuation induces one
@@ -78,8 +79,11 @@ pub const MAX_NATIVE_PROOF_NODES: usize = 4_096;
 /// Stable identity of the bounded native proof calculus.
 pub const NATIVE_PROOF_KERNEL: &str = "sema-native-qf-linear-tautology-v1";
 
-/// Pinned solver binary; `SEMA_Z3` overrides. Absent ⇒ typed unavailability.
-const PINNED_Z3: &str = "/Users/xpitfire/miniforge3/bin/z3";
+/// Environment variable naming the operator-authorized solver binary.
+const Z3_ENV_OVERRIDE: &str = "SEMA_Z3";
+/// Typed unavailability reported when no solver binary is authorized.
+pub const Z3_UNAVAILABLE_REASON: &str =
+    "z3-unavailable: no solver configured; set SEMA_Z3 to the path of a z3 binary";
 
 /// Selected quantifier-free logic. The caller chooses the domain; the same
 /// syntactic claim can be a theorem over one sort and false over the other
@@ -1480,22 +1484,33 @@ pub struct Z3Solver {
 }
 
 impl Z3Solver {
-    /// Select `SEMA_Z3` or the pinned path without touching the filesystem or
-    /// starting a process, so callers can authorize the exact resource first.
-    pub fn configured_path() -> PathBuf {
-        std::env::var_os("SEMA_Z3")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from(PINNED_Z3))
+    /// Pathname of the solver the operator authorized, selected without
+    /// touching the filesystem or starting a process, so callers can
+    /// authorize that exact resource first.
+    ///
+    /// Resolution is deliberately two-step:
+    /// 1. `SEMA_Z3` — used verbatim as the solver pathname.
+    /// 2. `None` — nothing is configured, which is typed unavailability
+    ///    ([`Z3_UNAVAILABLE_REASON`]), never a panic.
+    ///
+    /// There is intentionally no compiled-in default and no `PATH` fallback:
+    /// an SMT report only means something when the operator can name the exact
+    /// binary that produced it, and adopting whatever `z3` happens to sit on
+    /// `PATH` would silently substitute an unauthorized prover.
+    pub fn configured_path() -> Option<PathBuf> {
+        std::env::var_os(Z3_ENV_OVERRIDE).map(PathBuf::from)
     }
 
-    /// Resolve `SEMA_Z3` (override) or the pinned binary. No PATH fallback:
-    /// an absent binary is a typed `z3-unavailable` error, fail closed.
+    /// Resolve and identity-check the solver named by
+    /// [`Z3Solver::configured_path`]. Unconfigured or absent ⇒ typed
+    /// `z3-unavailable` error, fail closed.
     pub fn resolve() -> Result<Z3Solver, String> {
-        Z3Solver::resolve_with_override(Some(Self::configured_path()))
+        Z3Solver::resolve_with_override(None)
     }
 
-    /// [`Z3Solver::resolve`] with an explicit override (tests use this instead
-    /// of mutating the process environment).
+    /// [`Z3Solver::resolve`] pinned to an explicit path (tests use this
+    /// instead of mutating the process environment); `None` defers to
+    /// [`Z3Solver::configured_path`].
     pub fn resolve_with_override(override_path: Option<PathBuf>) -> Result<Z3Solver, String> {
         let mut executor = HostZ3Executor;
         Self::resolve_with_timeout_and_executor(
@@ -1532,10 +1547,13 @@ impl Z3Solver {
         timeout: Duration,
         executor: &mut dyn Z3ProcessExecutor,
     ) -> Result<Z3Solver, String> {
-        let path = override_path.unwrap_or_else(|| PathBuf::from(PINNED_Z3));
+        let path = match override_path.or_else(Self::configured_path) {
+            Some(path) => path,
+            None => return Err(Z3_UNAVAILABLE_REASON.to_string()),
+        };
         if !path.is_file() {
             return Err(format!(
-                "z3-unavailable: solver binary {} not found (set SEMA_Z3 to override)",
+                "z3-unavailable: solver binary {} not found (set {Z3_ENV_OVERRIDE} to a z3 binary)",
                 path.display()
             ));
         }
@@ -1689,6 +1707,42 @@ enum Z3ProcessEvent {
     Error(String),
 }
 
+/// Concurrency contract.
+///
+/// Four threads take part. Three detached workers each own exactly one pipe and
+/// report through `event_tx`; the caller owns the child, the deadline, and the
+/// reap. The stdout/stderr readers stream until EOF, bounded by
+/// `limits.stdout_bytes`/`limits.stderr_bytes`; the stdin writer pushes
+/// `input` once. Each signals `Complete` on success, or `Error` for a read
+/// failure, a write failure, or an over-limit stream.
+///
+/// No required `Complete` can be dropped. Every worker sends at most one event
+/// and returns on the next statement, so at most three events ever exist for a
+/// capacity-4 channel and `try_send` can never fail with `Full`.
+/// `required_completions` therefore counts real terminations, not best-effort
+/// pings.
+///
+/// The call is bounded unconditionally. `recv_timeout` counts down to one
+/// deadline derived from `started`, so every early exit returns by
+/// `limits.timeout`. The joins after the loop cannot reintroduce a stall: a
+/// worker signals `Complete` only immediately before returning, and the direct
+/// child is `SIGKILL`ed before `wait`, which no child can catch or defer.
+///
+/// Workers are deliberately NOT bounded. Every early return drops the worker
+/// handles instead of joining them, because joining would let a solver that
+/// withholds EOF drag the call past its own deadline — the exact attack
+/// `escaped_pipe_holder_cannot_extend_the_call_deadline` pins down. The
+/// consequence is that a descendant which escapes the process group (`setsid`)
+/// while holding a pipe end can keep one worker parked in `read`/`write_all`
+/// after this function has returned. Such a worker leaks until that descendant
+/// exits; its buffer stays bounded by `limits`, and it can never influence a
+/// verdict, because the caller has already returned a typed error. Bounding the
+/// workers themselves needs `O_NONBLOCK` pipes driven by `poll`, which this
+/// crate does not do today.
+///
+/// Descendant containment is Unix-only: `isolate_z3_process_group` and
+/// `kill_z3_process_group` are no-ops elsewhere, so on non-Unix hosts only the
+/// direct child is terminated.
 fn run_z3_process(
     path: &std::path::Path,
     args: &[String],
@@ -2355,6 +2409,14 @@ mod z3_process_tests {
         }
     }
 
+    // Each fake solver is a brand-new executable file, and some hosts screen
+    // such a file on its first `execve`. Measured on Darwin 25.1/arm64: the
+    // first exec of a freshly written `#!/bin/sh` script stalled 61-160 s,
+    // while re-exec of the same file returned in 0 s. While a host is in that
+    // state every test needing a fake to actually emit output fails with
+    // `z3-timeout`, and the tests that only assert a timeout still pass — that
+    // split is the tell for a host property rather than a defect in
+    // `run_z3_process`. A warm host runs this whole module in ~2 s.
     fn executable(source: &str) -> FakeSolver {
         let serial = NEXT_FAKE.fetch_add(1, Ordering::Relaxed);
         let dir =

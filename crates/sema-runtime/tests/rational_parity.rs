@@ -1,17 +1,13 @@
 //! Public exact-rational (`QQ`) semantics and Python `fractions.Fraction` parity.
 
-use std::collections::hash_map::DefaultHasher;
 use std::fs;
-use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 use std::process::Command;
 
+mod common;
+
 fn project(name: &str, source: &str, files: &[(&str, &str)]) -> PathBuf {
-    let mut hash = DefaultHasher::new();
-    (name, source, files).hash(&mut hash);
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join("rational-parity")
-        .join(format!("{name}-{:x}", hash.finish()));
+    let root = common::fixture_root("rational-parity").join(name);
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(root.join("src/main.sema"), source).unwrap();

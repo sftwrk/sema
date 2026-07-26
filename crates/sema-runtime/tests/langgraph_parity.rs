@@ -6,17 +6,24 @@
 //! checkpoints, node caching, one retried worker with its failed write rolled
 //! back, a typed approval `interrupt()`/`Command(resume=..)` flow, and
 //! replay/fork from a historical checkpoint. This test executes that oracle
-//! (no skip path: an unavailable oracle fails the test), executes the Sema
-//! fixture across the same scenario matrix, and compares canonical final
-//! state, canonical worker event sequences, and counters.
+//! under the interpreter an operator names, executes the Sema fixture across
+//! the same scenario matrix, and compares canonical final state, canonical
+//! worker event sequences, and counters.
+//!
+//! There is no compiled-in interpreter path: an unconfigured machine SKIPS
+//! with a printed cause, a configured-but-unusable interpreter FAILS loudly
+//! naming itself and the Python error, and `SEMA_REQUIRE_PYTHON_PARITY=1`
+//! refuses the skip. See `tests/common/mod.rs`.
 
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use sema_runtime::{encode_json, parse_json, Value};
+
+#[macro_use]
+mod common;
 
 const SOURCE: &str = include_str!("../../../examples/langgraph-orchestrator-worker/src/main.sema");
 const CONFIG: &str = include_str!("../../../examples/langgraph-orchestrator-worker/sema.toml");
@@ -24,8 +31,6 @@ const PINNED_LANGGRAPH: &str = "1.2.9";
 const PINNED_LANGCHAIN_CORE: &str = "1.4.9";
 const TOPIC: &str = "Reliable agent workflows";
 const FLAKY_SECTION: usize = 1;
-static NEXT: AtomicU64 = AtomicU64::new(0);
-
 // --- fixture constants mirrored from src/main.sema and reference/oracle.py --
 
 fn plan_sections(count: usize, forked: bool) -> Vec<String> {
@@ -52,10 +57,7 @@ fn project(scenario: &str) -> PathBuf {
         SOURCE.len(),
         "scenario spellings keep spans stable"
     );
-    let id = NEXT.fetch_add(1, Ordering::Relaxed);
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join("langgraph-parity")
-        .join(id.to_string());
+    let root = common::fixture_root("langgraph-parity");
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(root.join("src/main.sema"), source).unwrap();
@@ -86,52 +88,48 @@ fn fork_plan(root: &Path) {
 
 // --- oracle ------------------------------------------------------------------
 
-/// Execute the pinned LangGraph oracle. There is intentionally NO skip path:
-/// if no interpreter can execute the pinned upstream, the parity gate fails.
-fn oracle_document() -> Value {
+/// Area override naming this gate's interpreter; falls back to `SEMA_PYTHON`.
+const LANGGRAPH_PYTHON_VAR: &str = "SEMA_LANGGRAPH_PYTHON";
+
+/// The variable that selected the bound interpreter, asked of the same
+/// resolver that chose it so a failure cites the operator's actual decision
+/// rather than re-deriving the precedence rule here.
+fn selecting_var() -> &'static str {
+    match common::oracle_python(Some(LANGGRAPH_PYTHON_VAR)) {
+        common::OracleChoice::Configured { variable, .. } => variable,
+        // Callers only run after `oracle_or_skip!` bound an interpreter.
+        common::OracleChoice::Unconfigured { .. } => unreachable!("interpreter already bound"),
+    }
+}
+
+/// Execute the pinned LangGraph oracle under the one authorized interpreter.
+///
+/// An unavailable pin is never a reason to look elsewhere: the operator named
+/// this interpreter, so a failure here means *it* is unusable and the gate
+/// must say so rather than silently degrade.
+fn oracle_document(python: &Path) -> Value {
     let oracle = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../examples/langgraph-orchestrator-worker/reference/oracle.py");
-    let mut candidates = Vec::new();
-    if let Ok(explicit) = std::env::var("SEMA_LANGGRAPH_PYTHON") {
-        candidates.push(PathBuf::from(explicit));
+    let origin = common::oracle_origin(python.as_os_str(), selecting_var());
+    let output = Command::new(python)
+        .arg(&oracle)
+        .output()
+        .unwrap_or_else(|error| panic!("LangGraph oracle spawn failed: {origin}: {error}"));
+    if output.status.success() {
+        let stdout = String::from_utf8(output.stdout).expect("oracle emits UTF-8");
+        return parse_json(stdout.trim()).expect("oracle emits canonical JSON");
     }
-    // The cortex monorepo venv that pins langgraph, relative to this crate.
-    candidates.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../.venv/bin/python3"));
-    candidates.push(PathBuf::from("python3"));
-
-    let mut causes = Vec::new();
-    for python in &candidates {
-        let output = match Command::new(python).arg(&oracle).output() {
-            Ok(output) => output,
-            Err(error) => {
-                causes.push(format!("{}: spawn failed: {error}", python.display()));
-                continue;
-            }
-        };
-        if output.status.success() {
-            let stdout = String::from_utf8(output.stdout).expect("oracle emits UTF-8");
-            return parse_json(stdout.trim()).expect("oracle emits canonical JSON");
-        }
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        if stderr.contains("ModuleNotFoundError") || stderr.contains("pinned oracle mismatch") {
-            causes.push(format!(
-                "{}: pinned langgraph unavailable: {}",
-                python.display(),
-                stderr.lines().last().unwrap_or_default()
-            ));
-            continue;
-        }
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if stderr.contains("ModuleNotFoundError")
+        || stderr.contains("No module named")
+        || stderr.contains("pinned oracle mismatch")
+    {
         panic!(
-            "LangGraph oracle failed under {}:\n{stderr}",
-            python.display()
+            "oracle interpreter lacks pinned langgraph=={PINNED_LANGGRAPH} \
+             langchain-core=={PINNED_LANGCHAIN_CORE}: {origin}\n{stderr}"
         );
     }
-    panic!(
-        "no interpreter executes the pinned LangGraph oracle (langgraph=={PINNED_LANGGRAPH}); \
-         install it (`pip install langgraph=={PINNED_LANGGRAPH} langchain-core=={PINNED_LANGCHAIN_CORE}`) \
-         or set SEMA_LANGGRAPH_PYTHON. Causes:\n{}",
-        causes.join("\n")
-    )
+    panic!("LangGraph oracle failed: {origin}\n{stderr}");
 }
 
 // --- canonical-value helpers ---------------------------------------------------
@@ -387,7 +385,10 @@ fn manifests(root: &Path) -> Vec<String> {
 
 #[test]
 fn pinned_langgraph_oracle_and_sema_circuits_agree() {
-    let oracle = oracle_document();
+    // `&[]` modules: reference/oracle.py self-reports its pinned-package
+    // state, so the preflight only has to prove the interpreter runs at all.
+    let python = PathBuf::from(oracle_or_skip!(Some(LANGGRAPH_PYTHON_VAR), &[]));
+    let oracle = oracle_document(&python);
 
     // The oracle must have EXECUTED the pinned upstream, not modeled it.
     let meta = field(&oracle, "oracle");

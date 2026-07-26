@@ -5,7 +5,7 @@ from finops_ledger.reporting import prepare_case_drafts
 
 assure gold
 
-struct LedgerRunSummary:
+pub struct LedgerRunSummary:
     sem "Replayable summary of one reconciliation batch"
     statement_lines: int
     decisions: int
@@ -15,7 +15,7 @@ struct LedgerRunSummary:
     invariant decisions >= 0
     invariant drafts >= 0
 
-def degraded_summary(statement_lines: int) -> LedgerRunSummary !{}:
+def degraded_summary(statement_lines: int):
     require statement_lines >= 0
     return LedgerRunSummary(
         statement_lines=statement_lines,
@@ -24,19 +24,19 @@ def degraded_summary(statement_lines: int) -> LedgerRunSummary !{}:
         degraded=true,
     )
 
-def degraded_summary_is_safe() -> bool !{}:
+pub def degraded_summary_is_safe() -> bool !{}:
     # Real pre-acceptance obligation: the degraded fallback must never claim
     # decisions or drafts before any patch is trusted.
     probe = degraded_summary(0)
     return probe.degraded and probe.decisions == 0 and probe.drafts == 0
 
-def failed_batch_replays_fixed() -> bool !{}:
+pub def failed_batch_replays_fixed() -> bool !{}:
     # Gate closed until a real replay harness exists — the patch stays
     # rejected and the batch recovers via the degraded fallback.
     return false
 
 @LedgerOps
-def run_reconciliation_batch(statement_path: str, ledger_path: str) -> LedgerRunSummary !{fs.read, fs.write, ffi.call, model.invoke, model.embed, net.connect, code.patch, observe.record}:
+pub def run_reconciliation_batch(statement_path: str, ledger_path: str) -> LedgerRunSummary !{fs.read, fs.write, ffi.call, model.invoke, model.embed, net.connect, code.patch, observe.record}:
     supervise ledger_batch:
         restart limit=2
         fallback degraded_summary(0)

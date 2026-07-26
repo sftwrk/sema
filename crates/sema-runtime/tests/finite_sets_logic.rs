@@ -1,22 +1,19 @@
 //! Bounded FiniteSet / reason-carrying three-valued logic release slice.
 
-use std::ffi::OsString;
 use std::fs;
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use sema_runtime::{run_project_vm, TruthValue, Value};
 
-static NEXT: AtomicU64 = AtomicU64::new(0);
+#[macro_use]
+mod common;
 
 fn project(source: &str) -> PathBuf {
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join("finite-sets-logic")
-        .join(NEXT.fetch_add(1, Ordering::Relaxed).to_string());
+    let root = common::fixture_root("finite-sets-logic");
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(root.join("src/main.sema"), source).unwrap();
     root
@@ -402,14 +399,6 @@ def main() -> any !{}:
     assert!(error.contains("4096-element limit"), "{error}");
 }
 
-fn python() -> OsString {
-    std::env::var_os("SEMA_PYTHON").unwrap_or_else(|| {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../.venv/bin/python3")
-            .into_os_string()
-    })
-}
-
 #[test]
 fn seeded_python_sympy_and_pytorch_oracle_matches_both_engines() {
     const CASES: usize = 128;
@@ -429,6 +418,7 @@ for left, right in states:
     a, b = torch.tensor(left), torch.tensor(right)
     print(f"T|{int(torch.logical_and(a,b))}|{int(torch.logical_or(a,b))}|{int(torch.logical_xor(a,b))}")
 "#;
+    let python = oracle_or_skip!(None, &["sympy", "torch"]);
     let mut state = 0x5e7_f1a17_2026_0711_u64;
     let mut sets = Vec::new();
     for _ in 0..CASES {
@@ -446,7 +436,7 @@ for left, right in states:
         };
         sets.push((next_set(), next_set()));
     }
-    let mut child = Command::new(python())
+    let mut child = Command::new(&python)
         .arg("-c")
         .arg(ORACLE)
         .stdin(Stdio::piped())

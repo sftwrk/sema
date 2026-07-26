@@ -8,12 +8,10 @@
 //!                  at every subsequent load (survives restart). `code.revert()`
 //!                  durably clears the overlay.
 
-use std::collections::hash_map::DefaultHasher;
 use std::fs;
-use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 
-static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+mod common;
 
 /// A greeting whose body a run rewrites, plus a `main` that patches it once.
 const APP: &str = "\
@@ -25,15 +23,7 @@ def main() -> None !{code.patch}:
 ";
 
 fn project(apply: &str) -> PathBuf {
-    let mut h = DefaultHasher::new();
-    (
-        apply,
-        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
-    )
-        .hash(&mut h);
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join("ledger")
-        .join(format!("l{:x}", h.finish()));
+    let root = common::fixture_root("ledger");
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(root.join("src/main.sema"), APP).unwrap();

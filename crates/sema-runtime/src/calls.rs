@@ -627,7 +627,7 @@ impl Interp {
                     &format!("enum {name} is not callable"),
                 ),
             },
-            Value::Suite(s) if s.kw == "template" => {
+            Value::Suite(s) if s.kw == SuiteKind::Template => {
                 let name = s.name.clone();
                 self.eval_template(&name, args)
             }
@@ -817,7 +817,7 @@ impl Interp {
             let name = dec.name.last().cloned().unwrap_or_default();
             match ctx.env.get(&name) {
                 Some(Value::Policy(p)) => self.policies.push(p),
-                Some(Value::Suite(s)) if s.kw == "container" => {
+                Some(Value::Suite(s)) if s.kw == SuiteKind::Container => {
                     self.active_container = Some(s.name.clone());
                 }
                 _ => {}
@@ -1154,7 +1154,7 @@ impl Interp {
 
     pub fn materialize_suite(&mut self, v: Value) -> ExecResult<Value> {
         if let Value::Suite(s) = &v {
-            if s.kw == "config" || s.kw == "args" {
+            if matches!(s.kw, SuiteKind::Config | SuiteKind::Args) {
                 let name = s.name.clone();
                 return self.suite_instance(&name);
             }
@@ -1752,7 +1752,7 @@ impl Interp {
                     }
                 }
             }
-            Value::Suite(service) if service.kw == "service" => {
+            Value::Suite(service) if service.kw == SuiteKind::Service => {
                 self.call_service(ctx, &service.name, m, args, kwargs, span)
             }
             Value::Tensor(_) => {
@@ -2159,7 +2159,7 @@ impl Interp {
                 }
                 // Component method: run with injected fields in scope.
                 let (decl, module) = match self.suites.get(&ty) {
-                    Some(info) if info.decl.kw == "component" => {
+                    Some(info) if info.decl.kw == SuiteKind::Component => {
                         (info.decl.clone(), info.module.clone())
                     }
                     _ => {
@@ -2515,8 +2515,8 @@ impl Interp {
                 }
                 Ok(Value::Builtin(Rc::from(format!("{ns}.{name}").as_str())))
             }
-            Value::Suite(s) => match s.kw.as_str() {
-                "config" | "args" => {
+            Value::Suite(s) => match s.kw {
+                SuiteKind::Config | SuiteKind::Args => {
                     let inst = self.suite_instance(&s.name)?;
                     self.eval_attr(ctx, &inst, name, span)
                 }
@@ -2723,21 +2723,27 @@ impl Interp {
     // Policies over effect rows
     // ------------------------------------------------------------------
 
+    /// Policy admissibility of a function's OWN declared row at entry — not a
+    /// call's demand, so this does not go through `crate::effect_demand`.
+    ///
+    /// Note it polices the row's *authored* path (`proc.spawn`) while
+    /// [`effect_row_paths`] canonicalizes the same row for the effect stack
+    /// (`proc.run`), so a policy forbidding `proc.run` does not deny an
+    /// `!{proc.spawn}` row here. The per-operation gate still catches the
+    /// actual crossing. Pre-existing; left alone deliberately.
     fn check_effects(&mut self, ctx: &Ctx, def: &FnDef) -> ExecResult<()> {
-        let Some(effects) = &def.effects else {
+        let effects = match &def.effects {
             // Omitted row (§3.6): the effect set is *inferred*, fail-closed —
             // never a wildcard grant. There is nothing declared to police at
             // this entry gate; actual effectful operations remain gated per
             // operation, and `sema check` enforces the grade requirement
             // (an explicit row is mandatory at `assure silver`+).
-            return Ok(());
-        };
-        for eff in effects {
+            EffectRow::Inferred => return Ok(()),
             // `!{*}` claims *all* effects: it cannot be admitted under any
             // policy that forbids or restricts capability (fail-closed). It is
             // usable only under an empty/unrestricting policy stack — the
             // `assure bronze` escape hatch.
-            if eff.is_wildcard() {
+            EffectRow::Wildcard(_) => {
                 for policy in self.policies.clone() {
                     if let Some(reason) = wildcard_deny_reason(&policy) {
                         self.journal.decision(
@@ -2765,8 +2771,11 @@ impl Interp {
                     "effect",
                     &[("path", "*".to_string()), ("fn", def.name.clone())],
                 );
-                continue;
+                return Ok(());
             }
+            EffectRow::Declared(effects) => effects,
+        };
+        for eff in effects {
             let path = eff.path.join(".");
             for policy in self.policies.clone() {
                 if let Some(reason) = deny_reason(&policy, &path) {
@@ -3304,9 +3313,9 @@ impl Interp {
                 let v = self.eval(ctx, value)?;
                 let mut previous_container = None;
                 let activates_container =
-                    matches!(&v, Value::Suite(suite) if suite.kw == "container");
+                    matches!(&v, Value::Suite(suite) if suite.kw == SuiteKind::Container);
                 if let Value::Suite(suite) = &v {
-                    if suite.kw == "container" {
+                    if suite.kw == SuiteKind::Container {
                         previous_container = self.active_container.replace(suite.name.clone());
                     }
                 }
@@ -3459,7 +3468,7 @@ impl Interp {
             .suites
             .values()
             .filter(|s| {
-                s.decl.kw == "subscriber"
+                s.decl.kw == SuiteKind::Subscriber
                     && s.decl.on.as_ref().map_or(false, |on| {
                         on.last().map(String::as_str) == Some(event_name.as_str())
                     })
@@ -3473,7 +3482,7 @@ impl Interp {
                     args,
                     body: Some(body),
                     ..
-                } if name == "handle" => {
+                } if name == &Directive::Handle => {
                     let bind = args
                         .first()
                         .and_then(|a| match &a.kind {
@@ -3544,7 +3553,7 @@ impl Interp {
             match &stmt.kind {
                 StmtKind::Directive {
                     name, kwargs, args, ..
-                } if name == "restart" => {
+                } if name == &Directive::Restart => {
                     if let Some((_, e)) = kwargs.iter().find(|(k, _)| k == "limit") {
                         restart_limit = self
                             .eval(ctx, e)
@@ -3555,19 +3564,19 @@ impl Interp {
                     }
                     let _ = args;
                 }
-                StmtKind::Directive { name, args, .. } if name == "fallback" => {
+                StmtKind::Directive { name, args, .. } if name == &Directive::Fallback => {
                     fallback = args.first().cloned();
                 }
                 StmtKind::Directive {
                     name, kwargs, body, ..
-                } if name == "heal" => {
+                } if name == &Directive::Heal => {
                     heal = Some((stmt.span, kwargs, body.as_ref()));
                 }
                 // Other config directives (on_error/...) are journaled.
-                StmtKind::Directive { name, .. } if matches!(name.as_str(), "on_error") => {
+                StmtKind::Directive { name, .. } if matches!(name, Directive::OnError) => {
                     self.journal.record(
                         "supervise.config",
-                        &[("scope", label.clone()), ("directive", name.clone())],
+                        &[("scope", label.clone()), ("directive", name.to_string())],
                     );
                 }
                 _ => work.push(stmt),
@@ -3827,7 +3836,7 @@ impl Interp {
                             all_pass = false;
                         }
                     }
-                    StmtKind::Directive { name, .. } if name == "rollout" => {
+                    StmtKind::Directive { name, .. } if name == &Directive::Rollout => {
                         let raw = self.span_text(&ctx.module, stmt.span);
                         let r = raw.trim_start_matches("rollout").trim().to_string();
                         if !r.is_empty() {
@@ -3924,21 +3933,21 @@ impl Interp {
     pub fn exec_directive(
         &mut self,
         ctx: &Ctx,
-        name: &str,
+        name: &Directive,
         args: &[Expr],
         _kwargs: &[(String, Expr)],
         body: Option<&Block>,
         _span: Span,
     ) -> ExecResult<()> {
         match name {
-            "supervise" => self.exec_supervise(ctx, args, body),
-            "scope" => {
+            Directive::Supervise => self.exec_supervise(ctx, args, body),
+            Directive::Scope => {
                 if let Some(body) = body {
                     self.exec_block(ctx, body)?;
                 }
                 Ok(())
             }
-            "role" => {
+            Directive::Role => {
                 let role = args
                     .first()
                     .map(|a| self.span_text(&ctx.module, a.span))
@@ -3961,7 +3970,7 @@ impl Interp {
                 }
                 Ok(())
             }
-            "text" => {
+            Directive::Text => {
                 if self.template_sink.is_some() {
                     let v = match args.first() {
                         Some(e) => self.eval(ctx, e)?.text(),
@@ -3974,7 +3983,7 @@ impl Interp {
                 Ok(())
             }
             // Neurosymbolic constraint solving (§5.51): `solve:` / `solve all:`.
-            "solve" if body.is_some() => {
+            Directive::Solve if body.is_some() => {
                 let all = args
                     .iter()
                     .any(|a| matches!(&a.kind, ExprKind::Name(n) if n == "all"));
@@ -4101,7 +4110,7 @@ impl Interp {
         let Some(info) = self.suites.get(context_name) else {
             return Ok(None);
         };
-        if info.decl.kw != "context" {
+        if info.decl.kw != SuiteKind::Context {
             return Ok(None);
         }
         let decl = info.decl.clone();
@@ -4123,7 +4132,7 @@ impl Interp {
                 name, args, kwargs, ..
             } = &stmt.kind
             {
-                if name == "slot" {
+                if name == &Directive::Slot {
                     let slot_name = args
                         .first()
                         .map(|a| self.span_text(&mctx.module, a.span))
@@ -4146,7 +4155,7 @@ impl Interp {
                 ..
             } = &stmt.kind
             {
-                if name != "transition" {
+                if name != &Directive::Transition {
                     continue;
                 }
                 let on = kwargs
@@ -4170,7 +4179,7 @@ impl Interp {
                     match &tstmt.kind {
                         StmtKind::Directive {
                             name, args, kwargs, ..
-                        } if name == "replace" => {
+                        } if name == &Directive::Replace => {
                             let slot_name = args
                                 .get(1)
                                 .map(|a| self.span_text(&scope.module, a.span))
@@ -4262,12 +4271,12 @@ impl Interp {
     ) -> ExecResult<Value> {
         if named.is_none() {
             if let Some(info) = self.suites.get(ty_name) {
-                match info.decl.kw.as_str() {
-                    "component" => {
+                match info.decl.kw {
+                    SuiteKind::Component => {
                         let (decl, module) = (info.decl.clone(), info.module.clone());
                         return self.build_component(ctx, &decl, &module, span);
                     }
-                    "config" | "args" => return self.suite_instance(ty_name),
+                    SuiteKind::Config | SuiteKind::Args => return self.suite_instance(ty_name),
                     _ => {}
                 }
             }
@@ -4278,7 +4287,7 @@ impl Interp {
             None => self
                 .suites
                 .values()
-                .filter(|s| s.decl.kw == "container")
+                .filter(|s| s.decl.kw == SuiteKind::Container)
                 .map(|s| s.decl.name.clone())
                 .collect(),
         };
@@ -4286,7 +4295,7 @@ impl Interp {
             let Some(info) = self.suites.get(&cname) else {
                 continue;
             };
-            if info.decl.kw != "container" {
+            if info.decl.kw != SuiteKind::Container {
                 continue;
             }
             let (decl, module) = (info.decl.clone(), info.module.clone());
@@ -4301,7 +4310,7 @@ impl Interp {
                 else {
                     continue;
                 };
-                if name != "bind" {
+                if name != &Directive::Bind {
                     continue;
                 }
                 let bound_ty = args.first().and_then(|a| match &a.kind {
@@ -4329,7 +4338,7 @@ impl Interp {
                 // `bind LedgerRuntime lifetime scoped(run)` without provider:
                 // fall back to component construction.
                 if let Some(info) = self.suites.get(ty_name) {
-                    if info.decl.kw == "component" {
+                    if info.decl.kw == SuiteKind::Component {
                         let (d, m) = (info.decl.clone(), info.module.clone());
                         return self.build_component(ctx, &d, &m, span);
                     }
@@ -4359,7 +4368,7 @@ impl Interp {
                 ..
             } = &stmt.kind
             {
-                if name == "inject" {
+                if name == &Directive::Inject {
                     for field_stmt in body {
                         if let StmtKind::Field(f) = &field_stmt.kind {
                             let ty = type_last_name(&f.ty);
@@ -4389,7 +4398,7 @@ impl Interp {
             let StmtKind::Directive { name, args, .. } = &statement.kind else {
                 continue;
             };
-            if name != "args" {
+            if name != &Directive::Args {
                 continue;
             }
             let Some(Expr {
@@ -4432,7 +4441,7 @@ impl Interp {
             name,
             &decl.body,
             &ConfigOverlay::default(),
-            decl.kw == "config",
+            decl.kw == SuiteKind::Config,
         )?;
         self.di_cache.insert(key, v.clone());
         Ok(v)
@@ -4467,10 +4476,6 @@ impl Interp {
         inherited: &ConfigOverlay,
         is_config: bool,
     ) -> ExecResult<Value> {
-        const GROUP_EXCLUDES: &[&str] = &[
-            "source", "lifetime", "inject", "expose", "bind", "args", "config", "export", "queue",
-            "handle",
-        ];
         // 1. Build this level's overlay from its `source` directives. File sources
         //    (yaml/json/toml) are kept apart from env/cli so an unknown *file* key
         //    can be flagged (a typo guard); env/cli overlay only declared paths.
@@ -4481,7 +4486,7 @@ impl Interp {
                 name, args, kwargs, ..
             } = &stmt.kind
             {
-                if name == "source" {
+                if name == &Directive::Source {
                     let loaded = self.load_source(ctx, args, stmt.span)?;
                     // `source ... as <alias>` nests the overlay under <alias>, so
                     // multiple sources/configs never collide at the root.
@@ -4630,21 +4635,26 @@ impl Interp {
                     name,
                     body: Some(group),
                     ..
-                } if !GROUP_EXCLUDES.contains(&name.as_str()) => {
+                } if name.is_config_group() => {
+                    // Any directive with a body that is not one of the reserved
+                    // config clauses declares a nested group named after itself;
+                    // `Directive::is_config_group` is the one definition of that
+                    // rule (it replaced the local `GROUP_EXCLUDES` table).
+                    let group_name = name.as_str();
                     let child = ConfigOverlay {
-                        merged: ov_child(&merged, name),
-                        file: ov_child(&file, name),
+                        merged: ov_child(&merged, group_name),
+                        file: ov_child(&file, group_name),
                     };
                     let nested = self.build_config_group(
                         &scope,
-                        &format!("{ty}.{name}"),
+                        &format!("{ty}.{group_name}"),
                         group,
                         &child,
                         is_config,
                     )?;
-                    scope.env.declare(name, nested.clone());
-                    fields.insert(name.clone(), nested);
-                    declared.insert(name.clone());
+                    scope.env.declare(group_name, nested.clone());
+                    fields.insert(group_name.to_string(), nested);
+                    declared.insert(group_name.to_string());
                 }
                 StmtKind::Directive { .. } => {}
                 StmtKind::Require(e) => requires.push(e.clone()),
@@ -5152,51 +5162,25 @@ fn wildcard_deny_reason(policy: &PolicyVal) -> Option<String> {
     None
 }
 
+/// Canonical effect paths the callee demands. An omitted row yields nothing to
+/// enforce here, exactly as before — but it is `Unknown`, not proven purity;
+/// the actual operations stay gated per operation (see `crate::effect_demand`).
 fn effect_row_paths(def: &FnDef) -> Vec<String> {
-    def.effects
-        .as_ref()
-        .map(|effects| {
-            effects
-                .iter()
-                .map(|eff| {
-                    if eff.is_wildcard() {
-                        "*".to_string()
-                    } else {
-                        crate::governor::canonical_effect(&eff.path.join("."))
-                    }
-                })
-                .collect()
-        })
-        .unwrap_or_default()
+    crate::effect_demand::required_effects(&crate::effect_demand::Callee::definition(def))
+        .enforceable()
+        .iter()
+        .map(|effect| effect.path().to_string())
+        .collect()
 }
 
+/// The same demand, keeping each effect's endpoint scopes (`fs.read("a/**")`)
+/// so scoped authority survives the call.
 fn effect_row_scopes(def: &FnDef) -> Vec<(String, Vec<String>)> {
-    def.effects
-        .as_ref()
-        .map(|effects| {
-            effects
-                .iter()
-                .map(|effect| {
-                    let path = if effect.is_wildcard() {
-                        "*".to_string()
-                    } else {
-                        crate::governor::canonical_effect(&effect.path.join("."))
-                    };
-                    let args = effect
-                        .args
-                        .iter()
-                        .filter_map(|arg| match &arg.kind {
-                            ExprKind::Lit(Lit::Str(value)) | ExprKind::Name(value) => {
-                                Some(value.clone())
-                            }
-                            _ => None,
-                        })
-                        .collect();
-                    (path, args)
-                })
-                .collect()
-        })
-        .unwrap_or_default()
+    crate::effect_demand::required_effects(&crate::effect_demand::Callee::definition(def))
+        .enforceable()
+        .iter()
+        .map(|effect| (effect.path().to_string(), effect.scopes().to_vec()))
+        .collect()
 }
 
 fn row_declares(row: &[String], path: &str) -> bool {
@@ -5356,7 +5340,7 @@ fn find_bridge_def(decl: &BridgeDecl, name: &str) -> Option<FnDef> {
                 name: dname,
                 body: Some(body),
                 ..
-            } if dname == "expose" => {
+            } if dname == &Directive::Expose => {
                 for inner in body {
                     if let StmtKind::Def(d) = &inner.kind {
                         if d.name == name {

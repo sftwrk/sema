@@ -6,7 +6,7 @@ Accumulate token usage across calls and price it. Replaces hand-rolled
 automatic accounting see the `with meter as u:` scope, §3.6.)
 """
 
-struct Usage:
+pub struct Usage:
     prompt_tokens: int
     completion_tokens: int
     reasoning_tokens: int
@@ -26,16 +26,16 @@ struct Usage:
             cost_estimate=self.cost_estimate + o.cost_estimate,
         )
 
-struct Pricing:
+pub struct Pricing:
     input: f64
     cached_input: f64
     output: f64
     calls: f64
 
-def zero() -> Usage !{}:
+pub def zero() -> Usage !{}:
     return Usage(prompt_tokens=0, completion_tokens=0, reasoning_tokens=0, cached_tokens=0, total_calls=0, total_tokens=0, cost_estimate=0.0)
 
-def estimate_cost(u: Usage, p: Pricing) -> f64 !{}:
+pub def estimate_cost(u: Usage, p: Pricing) -> f64 !{}:
     input_cost = (u.prompt_tokens - u.cached_tokens) * p.input
     cached_input_cost = u.cached_tokens * p.cached_input
     output_cost = u.completion_tokens * p.output

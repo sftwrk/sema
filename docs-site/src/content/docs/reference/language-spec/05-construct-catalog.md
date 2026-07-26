@@ -99,7 +99,7 @@ types kept their ordinary behavior. Sema keeps that idea but makes it typed, eff
 policy-confined, and contract-gated.
 
 ```sema
-operator +(left: Money, right: Money) -> Money !{}:
+operator +(left: Money, right: Money) -> Money:
     require left.currency == right.currency
     return Money(currency=left.currency, minor_units=left.minor_units + right.minor_units)
 
@@ -739,16 +739,16 @@ codebase growth beyond these paths is future work contingent on the Q4 feedback 
 not a silent omission.
 
 ```sema
-def gates_hold() -> bool !{}:
+def gates_hold() -> bool:
     # An ordinary user predicate — evaluated and journaled per gate as
     # decision:heal.gate. Conservative until a real replay harness exists:
     # a failing gate rejects the patch, loudly.
     return false
 
-def cached_summaries() -> str !{}:
+def cached_summaries() -> str:
     return "FALLBACK-VALUE"                      # contract-declared degraded mode
 
-def ingest_batch() -> str !{}:
+def ingest_batch() -> str:
     require 1 == 2                               # the fault under supervision
     return "never"
 
@@ -1008,6 +1008,11 @@ assignment (`a, b = pair`, `Money(currency=c, minor_units=m) = price`) is bindin
 irrefutable pattern; a refutable pattern at assignment position is a compile error directing
 to `match`.
 
+Comprehension patterns use filtering semantics: a non-match skips that element, and captures
+live in a fresh per-element scope so a failed or later match cannot observe an earlier
+element's bindings. Statement `for` patterns are binding patterns and must be irrefutable;
+use a comprehension or `match` when iteration should filter by shape.
+
 `sql"..."` returns a typed `SqlQuery`, not `str`. Interpolation holes are bound parameters by
 default. Identifier and fragment interpolation are separate capabilities:
 `sql.ident(trusted_name)` and `sql.fragment(validated_fragment)`. A raw string cannot be
@@ -1185,7 +1190,7 @@ component TrainerRuntime:
         cfg: TrainConfig
         writer: ModelClient named "writer"
         telemetry: Telemetry
-    def checkpoint_dir() -> Path !{}:
+    def checkpoint_dir() -> Path:
         return cfg.paths.checkpoint_dir
 
 provide writer_model(cfg: TrainConfig) -> ModelClient lifetime singleton:
@@ -1206,6 +1211,14 @@ def main() -> None !{fs.read, fs.write, model.invoke}:
 
 **Static semantics.** `args` declares the command-line interface as typed data; the compiler
 generates parsing, help text, defaults, and shell-completion metadata from the declaration.
+Arguments are materialized only after the complete command line passes
+preflight validation, before module top-level code executes. Scalar
+`str`/`int`/`float`/`bool` options are coerced to their declared types;
+`list[T]` and `set[T]` options collect repeated flags in order before element
+coercion; `Option[T]` may be absent. Unknown flags, duplicate scalar flags,
+missing values, invalid typed values, and absent required options raise
+`ArgParseError` with the generated accepted-option synopsis. `--help` prints
+that same generated synopsis without loading the project.
 `config` declares a typed configuration tree with ordered sources. Defaults are lowest
 precedence; file sources (`yaml`, `json`, `toml`) override defaults; environment and CLI
 overrides have higher precedence only at declared paths. Every config leaf has type, semantic
@@ -1355,10 +1368,10 @@ worker ReconcileWorkers:
 def reconcile_statement(lines: list[BankLine], ledger: list[LedgerEntry]) -> list[ReconciliationDecision] !{model.embed, observe.record}:
     return parallel lines map line => decide_match(line, ledger) by ReconcileWorkers
 
-def first_exact_match(bank: BankLine, ledger: list[LedgerEntry]) -> Option[LedgerEntry] !{}:
+def first_exact_match(bank: BankLine, ledger: list[LedgerEntry]) -> Option[LedgerEntry]:
     return parallel ledger find entry => exact_amount_match(bank, entry) ordered
 
-def total_amount(lines: list[BankLine]) -> Money !{}:
+def total_amount(lines: list[BankLine]) -> Money:
     return parallel lines reduce Money.zero with (acc, line) => acc + line.amount ordered
 
 def stream_incidents(reports: list[Report]) -> Stream[ExtractedIncident] !{model.invoke}:
@@ -1459,9 +1472,25 @@ public surface. This defines the terms the rest of the spec already uses: the **
 signature** (§5.4) is the signature of a `pub` declaration including its contract clauses —
 the cache key of the verification economy; the **module** is the attachment unit for
 `assure` grades, module-level policies (§5.8), and derived-monitor SMG budgets (§5.9).
-Grade precedence is manifest `[assurance] default` &lt; module `assure` declaration &lt;
-per-function `@assure`. Cyclic imports are compile errors. `native import` / `ported
+Grade precedence is a **floor**, not most-specific-wins: the effective grade is the
+strongest of the manifest `[assurance] default`, the module `assure` declaration, and a
+per-function `@assure`. Each level may *raise* the bar and none may lower it, so a single
+module declaring `assure bronze` cannot weaken a gold project. An explicit `sema assure
+--grade G` overrides all three, but it does not relax the static check gate: `sema check`
+still runs at the project's own declared floor, so `--grade bronze` cannot waive what a
+project demands of itself. Cyclic imports are compile errors. `native import` / `ported
 import` (§5.10) share this resolution but enter through membranes.
+
+**Granularity.** Visibility is per *declaration*, and members follow their container: a
+`pub enum` exports its variants, a `pub struct` its fields, a `pub trait` its members, and
+a method reached through `impl` is visible exactly when the type or trait it is attached to
+is. There is no per-field, per-variant, or per-method marker. Every declaration kind that
+binds an importable name carries the marker — `def`/`provide`, `agent`, `circuit`,
+`struct`, `enum`, `trait`, the soft-keyword suites (a `pub policy` also exports the
+functions declared inside it), `model`, `bridge`, `equation`, and `import` (the re-export
+form). The two kinds that bind no importable name **reject** `pub` rather than accepting a
+marker that would mean nothing: `operator`, which dispatches on its symbol, and `theorem`,
+which is a static proof obligation with no runtime value.
 
 **Dynamic semantics.** Module initialization is deterministic and effect-checked: top-level
 statements run once, in dependency order, under the module's policy attachment; a module
@@ -2439,7 +2468,7 @@ equation ridge_loss(w: Vec[f64], X: Matrix[f64], y: Vec[f64], lam: f64) -> f64:
 equation fit(X: Matrix[f64], y: Vec[f64], lam: f64) -> Approx[Vec[f64]]:
     return argmin_{w ∈ Reals(cols(X))} ridge_loss(w, X, y, lam)
 
-def step(w: Vec[f64], lr: f64) -> Vec[f64] !{}:
+def step(w: Vec[f64], lr: f64) -> Vec[f64] !{}:   # row explicit: an `equation` callee is opaque to inference
     equation:
         g := ∇ridge_loss(w, data.X, data.y, 0.01)     # bindings flow outward
     return w - lr * g
@@ -2539,12 +2568,12 @@ LLMs and humans write idiomatic code on day one.
 inc = lambda x: x + 1                          # lambda alongside `x => x + 1`
 scaled = lambda x, k: x * k
 
-def total(*nums) -> int !{}:                   # *args -> tuple of surplus positionals
+def total(*nums) -> int:                       # *args -> tuple of surplus positionals
     mut acc = 0
     for n in nums: acc = acc + n
     return acc
 
-def configured(**opts) -> Config !{}:          # **kwargs -> dict of surplus keywords
+def configured(**opts) -> Config:              # **kwargs -> dict of surplus keywords
     return Config.from_options(opts)
 
 merged = [1, ...base, 4]                        # ... spread inside list/set literals
@@ -2552,7 +2581,7 @@ all_args = f(...prefix, x)                      # ... spread into call positiona
 
 struct Box[T]:                                  # generic type parameters
     value: T
-def apply_twice[T](f: (T) -> T, x: T) -> T !{}:
+def apply_twice[T](f: (T) -> T, x: T) -> T !{}:  # row explicit: the call goes through a function value
     return f(f(x))
 ```
 
@@ -2656,7 +2685,7 @@ struct Image:
 struct Doc:
     title: str
     body: str
-    def sem_text(self) -> str !{}:                    # textual representation
+    def sem_text(self) -> str:                        # textual representation
         return f"{self.title}: {self.body}"
 
 similar = img_a ~= img_b        # embeds each Image, cosine-compares the vectors
@@ -3123,7 +3152,7 @@ layer over this seam: `serve(app, port)` / `serve_on(app, host, port)`, a method
 ```sema
 import http
 
-def handle(req: dict) -> dict !{}:
+def handle(req: dict) -> dict:
     if req["path"] == "/health":
         return {"status": 200, "content_type": "application/json", "body": "{\"ok\": true}"}
     return {"status": 404, "body": "not found"}
@@ -3617,7 +3646,7 @@ package module of the same name. **Verified:** a native package installed with
 `sema add` is imported and run from a separate project.
 
 **The standard library is written in Sema.** A `std` package ships embedded in the
-compiler (its source lives in `stdlib/sema/*.sema`), available to every project
+compiler (its source lives in `crates/sema-runtime/assets/stdlib/sema/*.sema`), available to every project
 with no installation: `from std.belief import Belief`, `from std.cache import
 memoize`, `from std.document import Report, render`, `from std.agent_loop import
 loop_until`, and more (belief, usage, provenance, collections, agent-loop,
@@ -3648,7 +3677,7 @@ debugger draws on, §5.48):
 ```sema
 """Geometry helpers."""
 
-def norm(x: f64, y: f64) -> f64 !{}:
+def norm(x: f64, y: f64) -> f64:
     """
     The Euclidean norm of a 2-D vector: $\|v\|_2 = \sqrt{x^2 + y^2}$.
 
@@ -3997,7 +4026,8 @@ def timed(fn, args) -> any !{clock}:
     log.info("timing", ms=clock.now() - start)
     return result
 
-def retry(fn, args, times: int) -> any !{}:    # a decorator that takes arguments
+def retry(fn, args, times: int) -> any !{}:    # decorator with arguments; row explicit
+                                               # because `call(fn, args)` is a function value
     mut last: any = none
     for _ in range(0, times):
         expect r = call(fn, args):
@@ -4059,7 +4089,7 @@ recursion re-enters the decorator:
 struct Cache:
     hits: int
     @counted            # a user decorator
-    def lookup(self, key: str) -> str !{}:
+    def lookup(self, key: str) -> str !{}:     # decorated: the row is the wrapper's contract
         self.hits = self.hits + 1     # mutation persists
         return store.get(key)
 ```

@@ -11,7 +11,10 @@ use num_rational::BigRational;
 use num_traits::One;
 
 use sema_core::math_ast::{EqItem, EqItemKind, EquationDef, MathExpr, MathKind};
-use sema_math::{BezoutCertificate, EvalCtx, ItemOutcome, MathError, MathValue, ProofResult, Sym};
+use sema_math::{
+    func_val, BezoutCertificate, EvalCtx, FuncTable, ItemOutcome, MathError, MathValue,
+    ProofResult, Sym,
+};
 
 use crate::domains::DomainVal;
 use crate::errors::{ExecResult, Flow, RtError};
@@ -408,14 +411,43 @@ pub(crate) fn from_math_result(result: Result<MathValue, MathError>) -> ExecResu
 }
 
 impl Interp {
-    /// Build a math context with every program equation registered. Shared
-    /// with the `latex` module, which lowers equation values symbolically.
+    /// Build a math context over the program's equations. Shared with the
+    /// `latex` module, which lowers equation values symbolically.
+    ///
+    /// The table is built once and shared behind an `Rc`, so this is O(1) in
+    /// the number of program equations rather than re-registering every
+    /// equation on every call. The returned context owns its own `vars` and its
+    /// own block-local `funcs` overlay, so bindings made while evaluating never
+    /// leak into the shared table or into the next context.
+    ///
+    /// Cache invariant: the cached table is valid exactly while
+    /// `equations_generation` is unchanged. `push_equation` is the sole mutator
+    /// of `self.equations` and bumps that counter, so a stale table is
+    /// unobservable. Live patching cannot invalidate it either —
+    /// `install_patch_source` installs only defs, structs, enums and impls, and
+    /// ignores `DeclKind::Equation`.
     pub(crate) fn math_ctx(&self) -> EvalCtx {
-        let mut ctx = EvalCtx::new();
-        for eq in &self.equations {
-            ctx.register(eq);
+        let mut cached = self.math_funcs.borrow_mut();
+        if let Some((generation, table)) = cached.as_ref() {
+            if *generation == self.equations_generation {
+                return EvalCtx::with_funcs(Rc::clone(table));
+            }
         }
-        ctx
+        let table: Rc<FuncTable> = Rc::new(
+            self.equations
+                .iter()
+                .map(|eq| (eq.name.clone(), func_val(eq)))
+                .collect(),
+        );
+        *cached = Some((self.equations_generation, Rc::clone(&table)));
+        EvalCtx::with_funcs(table)
+    }
+
+    /// The only way to add an equation: keeps `equations_generation` in step so
+    /// the `math_ctx` cache rebuilds on next use.
+    pub(crate) fn push_equation(&mut self, def: Rc<EquationDef>) {
+        self.equations.push(def);
+        self.equations_generation += 1;
     }
 
     /// Call an `equation` as a function (Value::Equation call site).

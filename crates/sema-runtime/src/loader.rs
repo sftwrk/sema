@@ -18,6 +18,7 @@ use sema_core::ast::*;
 use sema_core::parser;
 
 use crate::debug_snapshot::{PatchMode, SnapshotModule, SourceOrigin, SourceSnapshotRequest};
+use crate::effects::is_effect_path;
 use crate::engine::DeterministicEngine;
 use crate::env::Env;
 use crate::errors::Flow;
@@ -973,7 +974,7 @@ fn enqueue_installed_imports(
         else {
             continue;
         };
-        if !membrane.is_empty() {
+        if membrane.is_foreign() {
             continue;
         }
         let Some((index, requested)) = installed_import(path, project_package, origin, catalog)?
@@ -1371,6 +1372,8 @@ impl Interp {
             collectors: BTreeMap::new(),
             protocols: BTreeMap::new(),
             equations: Vec::new(),
+            equations_generation: 0,
+            math_funcs: std::cell::RefCell::new(None),
             methods: BTreeMap::new(),
             journal,
             engine: DeterministicEngine::new(config.seed),
@@ -1382,6 +1385,7 @@ impl Interp {
             // Strict mode surfaces recoverable degradations as errors (§5.40).
             strict: std::env::var("SEMA_STRICT").ok().as_deref() == Some("1"),
             suppress_program_output: false,
+            contract_failures: Vec::new(),
             policies: Vec::new(),
             effect_stack: Vec::new(),
             effect_scope_stack: Vec::new(),
@@ -1463,7 +1467,7 @@ impl Interp {
             let arg_suites = interp
                 .suites
                 .values()
-                .filter(|suite| suite.decl.kw == "args")
+                .filter(|suite| suite.decl.kw == SuiteKind::Args)
                 .collect::<Vec<_>>();
             let mut specs = BTreeMap::new();
             for suite in &arg_suites {
@@ -1539,8 +1543,27 @@ impl Interp {
             // Pass 2a: resolve imports so an *imported* decorator (e.g.
             // `from std.cache import memoize`) is in scope when decorators are applied.
             load_stage = "import_resolution";
-            for (name, module) in &modules {
-                interp.resolve_imports(name, module, &module_aliases)?;
+            // §5.18: the package graph must be acyclic, and resolving imports in
+            // dependency order lets a `pub from` re-export chain of any depth
+            // bind in a single pass.
+            let surfaces: BTreeMap<String, crate::visibility::ModuleSurface> = modules
+                .iter()
+                .map(|(name, module)| (name.clone(), crate::visibility::surface(module)))
+                .collect();
+            let graph = interp.import_graph(&modules, &module_aliases);
+            if let Some(cycle) = crate::visibility::find_import_cycle(&graph) {
+                return Err(crate::visibility::import_cycle_error(&cycle));
+            }
+            let ids = modules
+                .iter()
+                .map(|(name, _)| name.clone())
+                .collect::<Vec<_>>();
+            let resolve_order = crate::visibility::import_order(&ids, &graph)
+                .into_iter()
+                .filter_map(|id| modules.iter().find(|(name, _)| *name == id))
+                .collect::<Vec<_>>();
+            for (name, module) in resolve_order.iter().copied() {
+                interp.resolve_imports(name, module, &module_aliases, &surfaces)?;
             }
             // Pass 2b: wrap functions carrying user-defined decorators (§5.53) into
             // decorator chains, now that every function AND imported decorator is bound.
@@ -1560,8 +1583,8 @@ impl Interp {
             }
             // Pass 2c: re-resolve imports so a module importing an already-decorated
             // function picks up the decorated value (idempotent for plain names).
-            for (name, module) in &modules {
-                interp.resolve_imports(name, module, &module_aliases)?;
+            for (name, module) in resolve_order.iter().copied() {
+                interp.resolve_imports(name, module, &module_aliases, &surfaces)?;
             }
             // Pass 2d: replay the durable patch ledger (§5.11 `persistent` mode) so
             // persisted self-heal patches are in force before any code runs — the
@@ -1814,7 +1837,7 @@ impl Interp {
                     }
                     self.record_conformances(&e.name, &e.traits);
                 }
-                DeclKind::Model { name, args } => {
+                DeclKind::Model { name, args, .. } => {
                     let id = args.args.first().map(|e| expr_str(e)).unwrap_or_default();
                     let role = args
                         .kwargs
@@ -1906,13 +1929,14 @@ impl Interp {
                         TraitInfo {
                             supertraits,
                             methods,
+                            laws: crate::trait_law::declared(&t.body),
                             module: module_name.to_string(),
                         },
                     );
                 }
                 DeclKind::Equation(eq) => {
                     let rc = Rc::new((**eq).clone());
-                    self.equations.push(rc.clone());
+                    self.push_equation(rc.clone());
                     env.declare(&eq.name, Value::Equation(rc));
                 }
                 DeclKind::Impl(imp) => {
@@ -1929,7 +1953,11 @@ impl Interp {
                         self.record_conformances(&ty, std::slice::from_ref(tn));
                     }
                 }
-                DeclKind::Import { .. }
+                // A `theorem` is a static proof obligation, not a runtime
+                // binding: it has no value, so unlike `equation` it declares no
+                // callable. `sema check` elaborates it to Lean instead.
+                DeclKind::Theorem(_)
+                | DeclKind::Import { .. }
                 | DeclKind::Assure { .. }
                 | DeclKind::PolicyAttach { .. }
                 | DeclKind::Test { .. }
@@ -2014,7 +2042,7 @@ impl Interp {
                 module: module_name.to_string(),
             },
         );
-        if s.kw == "service" {
+        if s.kw == SuiteKind::Service {
             let service = crate::service::build_service_info(s, &self.wire_catalog)
                 .map_err(|error| format!("ServiceDefinitionError: {error}"))?;
             if self.services.insert(s.name.clone(), service).is_some() {
@@ -2025,7 +2053,7 @@ impl Interp {
             }
         }
         // A monitor `on <fn>` binds a monitor to that function's output.
-        if s.kw == "monitor" {
+        if s.kw == SuiteKind::Monitor {
             if let Some(on) = &s.on {
                 let target = on.last().cloned().unwrap_or_default();
                 self.monitors
@@ -2036,24 +2064,24 @@ impl Interp {
         }
         // Collectors buffer tapped values (§5.16); protocols are state machines
         // (§5.12) — build their runtime state at registration.
-        if s.kw == "collector" {
+        if s.kw == SuiteKind::Collector {
             self.register_collector(s, module_name);
         }
-        if s.kw == "protocol" {
+        if s.kw == SuiteKind::Protocol {
             self.register_protocol(s);
         }
-        let value = if s.kw == "policy" {
+        let value = if s.kw == SuiteKind::Policy {
             Value::Policy(Rc::new(parse_policy(s)))
         } else {
             Value::Suite(Rc::new(SuiteVal {
-                kw: s.kw.clone(),
+                kw: s.kw,
                 name: s.name.clone(),
                 module: module_name.to_string(),
             }))
         };
         env.declare(&s.name, value);
         // Policy-embedded named functions (e.g. `redact_phi`) are also exports.
-        if s.kw == "policy" {
+        if s.kw == SuiteKind::Policy {
             for stmt in &s.body {
                 if let StmtKind::Def(def) = &stmt.kind {
                     env.declare(
@@ -2075,6 +2103,7 @@ impl Interp {
         module_name: &str,
         module: &Module,
         module_aliases: &BTreeMap<String, String>,
+        surfaces: &BTreeMap<String, crate::visibility::ModuleSurface>,
     ) -> Result<(), String> {
         let env = self
             .module_envs
@@ -2094,25 +2123,9 @@ impl Interp {
             };
             let leaf = path.last().cloned().unwrap_or_default();
             let qualified = path.join(".");
-            let source_mod = if matches!(path.first().map(String::as_str), Some("std")) {
-                leaf.clone()
-            } else if path.first().map(String::as_str) == Some(self.pkg.as_str()) {
-                let project_module = path[1..].join(".");
-                module_aliases
-                    .get(&project_module)
-                    .cloned()
-                    .unwrap_or(project_module)
-            } else if let Some(target) = module_aliases.get(&qualified) {
-                target.clone()
-            } else if self.module_envs.contains_key(&qualified) {
-                qualified.clone()
-            } else if path.len() == 1 {
-                leaf.clone()
-            } else {
-                qualified.clone()
-            };
+            let source_mod = self.import_source(path, module_aliases);
             // Foreign and builtin namespaces retain module-handle dispatch.
-            if !membrane.is_empty() {
+            if membrane.is_foreign() {
                 let bind = alias.clone().unwrap_or_else(|| leaf.clone());
                 env.declare(&bind, Value::Module(Rc::from(leaf.as_str())));
                 continue;
@@ -2122,11 +2135,20 @@ impl Interp {
             if names.is_none() {
                 let bind = alias.clone().unwrap_or_else(|| leaf.clone());
                 if let Some(source) = self.module_envs.get(&source_mod) {
+                    // Only the public surface is reachable through a namespace
+                    // handle: §5.18 gives no syntax for naming a private member,
+                    // so a private name is simply absent from the handle.
+                    let surface = surfaces.get(&source_mod);
+                    let fields = source
+                        .locals()
+                        .into_iter()
+                        .filter(|(name, _)| surface.is_none_or(|surface| !surface.is_private(name)))
+                        .collect();
                     env.declare(
                         &bind,
                         Value::Struct(Rc::new(StructVal {
                             ty: format!("module<{source_mod}>"),
-                            fields: RefCell::new(source.locals().into_iter().collect()),
+                            fields: RefCell::new(fields),
                         })),
                     );
                 } else if path.len() == 1 {
@@ -2144,6 +2166,18 @@ impl Interp {
             })?;
             for (n, a) in names {
                 let bind = a.clone().unwrap_or_else(|| n.clone());
+                // A name that exists but is not `pub` is a visibility mistake;
+                // a name that does not exist is a typo. §5.18 requires the two
+                // to be distinguishable, so they get distinct errors.
+                if surfaces
+                    .get(&source_mod)
+                    .is_some_and(|surface| surface.is_private(n))
+                {
+                    return Err(format!(
+                        "{} (imported by '{module_name}')",
+                        crate::visibility::private_import_error(n, &source_mod)
+                    ));
+                }
                 let value = src_env.get(n).ok_or_else(|| {
                     format!(
                         "module '{qualified}' has no exported name '{n}' (imported by '{module_name}')"
@@ -2153,6 +2187,61 @@ impl Interp {
             }
         }
         Ok(())
+    }
+
+    /// Resolve an import path to the id of a loaded module: `std.x` and bare
+    /// stems resolve by leaf, the project package name is the import root, and
+    /// an installed package resolves through its alias table.
+    fn import_source(&self, path: &[String], module_aliases: &BTreeMap<String, String>) -> String {
+        let qualified = path.join(".");
+        if let Some(stem) = crate::visibility::stdlib_stem(path) {
+            return stem.to_string();
+        }
+        if path.first().map(String::as_str) == Some(self.pkg.as_str()) {
+            let project_module = path[1..].join(".");
+            return module_aliases
+                .get(&project_module)
+                .cloned()
+                .unwrap_or(project_module);
+        }
+        if let Some(target) = module_aliases.get(&qualified) {
+            return target.clone();
+        }
+        if self.module_envs.contains_key(&qualified) || path.len() > 1 {
+            return qualified;
+        }
+        path.last().cloned().unwrap_or_default()
+    }
+
+    /// Sema-to-Sema import edges among loaded modules (§5.18). Membrane imports
+    /// leave the package graph, and an unresolved target is reported by
+    /// `resolve_imports`, so neither contributes an edge.
+    fn import_graph(
+        &self,
+        modules: &[(String, Module)],
+        module_aliases: &BTreeMap<String, String>,
+    ) -> crate::visibility::ImportGraph {
+        modules
+            .iter()
+            .map(|(name, module)| {
+                let edges = module
+                    .decls
+                    .iter()
+                    .filter_map(|decl| match &decl.kind {
+                        DeclKind::Import {
+                            module: path,
+                            membrane,
+                            ..
+                        } if !membrane.is_foreign() => {
+                            Some(self.import_source(path, module_aliases))
+                        }
+                        _ => None,
+                    })
+                    .filter(|target| target != name && self.module_envs.contains_key(target))
+                    .collect();
+                (name.clone(), edges)
+            })
+            .collect()
     }
 
     fn run_module_top_level(&mut self, module_name: &str, module: &Module) -> Result<(), String> {
@@ -2200,7 +2289,7 @@ pub(crate) fn parse_policy(s: &SuiteDecl) -> PolicyVal {
             ..
         } = &stmt.kind
         {
-            if name == "examples" {
+            if name == &Directive::Examples {
                 for inner in body {
                     collect_examples(&inner.kind, &mut examples_allow, &mut examples_deny);
                 }
@@ -2229,9 +2318,9 @@ fn collect_examples(kind: &StmtKind, allow: &mut Vec<EffectPat>, deny: &mut Vec<
     else {
         return;
     };
-    let target = match name.as_str() {
-        "allow" => &mut *allow,
-        "deny" => &mut *deny,
+    let target = match name {
+        Directive::Allow => &mut *allow,
+        Directive::Deny => &mut *deny,
         _ => return,
     };
     for st in body {
@@ -2243,34 +2332,6 @@ fn collect_examples(kind: &StmtKind, allow: &mut Vec<EffectPat>, deny: &mut Vec<
             }
         }
     }
-}
-
-/// The effect namespaces a policy governs (§3.6) — an example whose outer call is
-/// one of these is a *direct effect* we can verify against the policy; anything
-/// else (a call to a user function) needs effect inference and is skipped.
-fn is_effect_path(path: &str) -> bool {
-    let ns = path.split('.').next().unwrap_or("");
-    matches!(
-        ns,
-        "fs" | "net"
-            | "code"
-            | "proc"
-            | "observe"
-            | "memory"
-            | "event"
-            | "env"
-            | "config"
-            | "package"
-            | "ui"
-            | "model"
-            | "db"
-            | "policy"
-            | "clock"
-            | "random"
-            | "ffi"
-            | "human"
-            | "agent"
-    )
 }
 
 /// Whether a policy admits an effect instance (capability path + optional
@@ -2362,9 +2423,9 @@ fn collect_policy_rule(kind: &StmtKind, allow: &mut Vec<EffectPat>, forbid: &mut
     else {
         return;
     };
-    match name.as_str() {
-        "allow" | "forbid" => {
-            let target = if name == "allow" {
+    match name {
+        Directive::Allow | Directive::Forbid => {
+            let target = if matches!(name, Directive::Allow) {
                 &mut *allow
             } else {
                 &mut *forbid
@@ -2394,11 +2455,11 @@ fn collect_policy_rule(kind: &StmtKind, allow: &mut Vec<EffectPat>, forbid: &mut
                             }
                         }
                         StmtKind::Directive {
-                            name: inner,
+                            name: Directive::EffectItem,
                             args,
                             kwargs,
                             ..
-                        } if inner == "effect_item" => {
+                        } => {
                             for a in args {
                                 if let Some(p) = effect_pat(a, kwargs) {
                                     target.push(p);

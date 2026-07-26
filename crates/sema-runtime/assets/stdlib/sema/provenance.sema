@@ -7,17 +7,17 @@ result's local `[n]` citation markers to those global ids. Replaces a hand-rolle
 
 from std.collections import join_str, dedup_ints
 
-struct Cit:
+pub struct Cit:
     url: str
     start: int
     end: int
 
-struct Doc:
+pub struct Doc:
     text: str
     citations: list[Cit]
 
 # Stable global id per unique URL (first-seen order); returns the id dict.
-def build_url_to_id(docs: list[Doc]) -> dict !{}:
+pub def build_url_to_id(docs: list[Doc]) -> dict !{}:
     mut ids = {}
     mut next_id = 1
     for d in docs:
@@ -28,7 +28,7 @@ def build_url_to_id(docs: list[Doc]) -> dict !{}:
     return ids
 
 # Citations in ascending start order (insertion sort — robust to input order).
-def by_start(cits: list[Cit]) -> list[Cit] !{}:
+def by_start(cits: list[Cit]):
     mut xs = cits
     mut i = 1
     while i < len(xs):
@@ -42,7 +42,7 @@ def by_start(cits: list[Cit]) -> list[Cit] !{}:
     return xs
 
 # Rewrite local markers to global ids, assembled left-to-right.
-def rewrite(text: str, cits: list[Cit], ids: dict) -> str !{}:
+pub def rewrite(text: str, cits: list[Cit], ids: dict) -> str !{}:
     if len(cits) == 0:
         return text
     mut out = ""
@@ -56,7 +56,7 @@ def rewrite(text: str, cits: list[Cit], ids: dict) -> str !{}:
 # unique) — for a final rendered artifact that numbers only the cited sources.
 # Completes the citation lifecycle: build_url_to_id (local→global) → rewrite →
 # dense_renumber (global→dense). Replaces a hand-rolled `renumber_sources`.
-def dense_renumber(used_ids: list[int]) -> dict !{}:
+def dense_renumber(used_ids: list[int]):
     mut m = {}
     mut i = 1
     for cid in dedup_ints(sorted(used_ids)):

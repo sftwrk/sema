@@ -61,6 +61,32 @@ whole-project pass (a function typed in one module is checked at its call sites 
 grown incrementally toward full local inference — the linter a type system would give you,
 today, with zero false positives on the example corpus.
 
+**Return-type inference.** `-> T` is required on a module's **public surface** (§5.18) and
+optional on everything private to it. On an exported symbol the annotation is the API
+contract that docs (§5.23), the LSP, and cross-module checking read, so omitting it is a
+compile error naming the requirement; on a private helper it restates what the body already
+says, so `sema check` derives it instead by joining the types of every `return` plus — when
+control can reach the end of the body — the implicit fall-off, which yields `None`. The
+inferred type is published to callers in the same module exactly as a written one would be.
+
+Inference is refused rather than guessed wherever the answer is not forced by the body, and
+every refusal is a compile error naming the fix:
+- *Two `return`s that no single type admits* — reported at the later one, naming both types.
+  Widening to `any` would hand callers a type that documents nothing and checks nothing.
+- *A value on one path and nothing on another* — a bare `return`, or an end of body control
+  can reach, beside a `return <expr>`. `Option[T]` and `T | None` are different types
+  (§3.1, §5.20), so which one is meant is the author's call, not the checker's.
+- *Recursion* — any def in a cycle of un-annotated defs. Resolving one needs a fixed point
+  over the type lattice; annotating any single member of the cycle frees the rest.
+- *Generators* — `stream def`, or any body containing `yield`. A generator returns the
+  `Stream[U]` it produces (§5.6), which is not what its `return`s or `yield`s evaluate to.
+
+A body the checker cannot read at all — `simulate`, `by <model>`, `ported ... from`, a
+signature-only method, or a decorated def, whose decorator *replaces* the call's result
+(§5.53) — is typed `any` as before: nothing is inferred and nothing new is rejected. An
+`impl` method may omit `-> T` and inherit the return type its trait declares, and the body is
+then checked against it: the trait signature is the authority on the contract (§3.9).
+
 **Runtime call boundary.** An ordinary `def` binds positional arguments, keyword arguments,
 defaults, `*args`, and `**kwargs` before executing its body. Supported concrete annotations
 are checked at entry and return (including lossless `int` to `f64` widening), while erased
@@ -322,7 +348,7 @@ Filesystem instances are matched only after the runtime resolves the actual
 project-relative path through the path jail and symlink boundary. A literal
 segment is exact, `*` matches one complete path segment, and `**` matches zero or
 more complete segments; neither wildcard is a substring match. `path.exists`,
-`io` file operations, and the file-backed `csv`/`json`/`yaml` readers use the
+`io` file operations, and the file-backed `csv`/`json`/`yaml`/`toml` readers use the
 same gate as `fs.*`. `fs.copy` requires source `fs.read` plus destination
 `fs.write`; `fs.move`/`rename` check both mutated names as `fs.write`.
 
@@ -344,12 +370,20 @@ Authority is always conspicuous, never the silent default (object-capability
 discipline; `unsafe`-style opt-in). Two rules make this enforceable rather than
 aspirational:
 
-- **`assure silver`+ requires an explicit row** on every declared function (`sema check`
-  errors otherwise). Inference stays an `assure bronze` ergonomic; the published surface
-  — the verification cache key (§3.4) and the caller contract — must state the row so a
-  later `code.exec` shows up as a *signature diff*, not a silent change. Exempt because
-  their row is derived elsewhere: `simulate`/`by` model-backed defs (§5.22),
-  `ported def ... from` ports (INTEROP), and `provide` (no row slot, §5.15).
+- **`assure silver`+ requires an explicit row where the omission hides something.**
+  Inference is real (`sema check` derives each row from the call graph and checks it),
+  so the mandate applies only when it would buy something: the inferred row is
+  **non-empty** (a capability boundary belongs at the signature), the callable is on
+  the module's **public surface** (§5.18 — the verification cache key (§3.4) and the
+  caller contract must state the row, so a later `code.exec` shows up as a *signature
+  diff*), or inference could **not determine** the row (dynamic dispatch, a call
+  through a function-typed value, a foreign boundary — what cannot be proven degrades
+  to *annotation required*). A module-private callable with a provably empty row needs
+  no annotation. Exempt outright because their row is derived elsewhere rather than
+  inferred — this is why a `ported def` is undetermined without ever being asked to
+  annotate: `simulate`/`by` model-backed defs (§5.22), `ported def ... from` ports
+  (INTEROP, row derived from the differential-tested port), and `provide` (no row
+  slot, §5.15).
 - **`!{*}` is the explicit all-effects top** (`⊤`) — a loud, greppable escape hatch for
   spikes and REPL work, *not* the meaning of silence. `sema check` warns on it at `bronze`
   and errors at `silver`+, and the runtime refuses to admit a `!{*}` row under any policy
@@ -370,6 +404,18 @@ canonical vocabulary above, and the fixed-op library namespaces (`json`, `csv`,
 `http`, `sql`, `monitors`) likewise reject unknown ops. Intentionally *dynamic*
 namespaces (`log` by level, `tools`/`mcp`/`skills`/`stream` by name) stay open by
 design. Typos are caught, not swallowed.
+
+**Bounded data and file utilities.** The embedded `std.json`, `std.toml`,
+`std.crypto`, and `std.files` modules expose the same native runtime operations
+without a foreign-language bridge. `std.json` provides `read`, `decode`, and
+`encode`; `std.toml` provides `read` and `decode`; `std.crypto` provides
+`sha256_text`, `sha256_bytes`, `sha256_json`, and `file_sha256`; and `std.files`
+provides pure lexical joining/basename plus project-confined text reads/writes,
+existence checks, and directory creation. JSON/TOML parsing, serialization, hashing, and file
+reads have hard size/depth/value bounds. File operations resolve through the
+project path jail, reject symlink escapes, and remain governed by `fs.read` or
+`fs.write`. `path.is_relative_to(path, base)` is lexical and component-aware:
+`runs_evil` is not below `runs`, and any parent traversal is rejected.
 
 Statement position is likewise guarded: the permissive parser accepts an unknown
 `word …:` as an inert directive (the tier-0 declarative-config escape), so a typo
@@ -556,7 +602,7 @@ tier** is claimed with a signature contract — no new keyword, the claim
 vocabulary is contracts (§5.4), exactly like `ensure semantics(...)`:
 
 ```sema
-def mean_floor(xs: list[int]) -> int !{}:
+def mean_floor(xs: list[int]) -> int:
     require len(xs) > 0
     ensure total
     return sum(xs) // len(xs)
@@ -584,7 +630,9 @@ claim is actually provable:
   (`list`/`tuple`/`dict`/`set` over exact types), and user structs/enums
   whose fields are recursively exact. **Floats are excluded**: Sema floats
   raise typed errors on non-finite results (§ Numerics), so even `+` is
-  partial there. The effect row must be the explicit `!{}`.
+  partial there. The effect row must be **empty** — either the declared `!{}` or an
+  omitted row inference *proves* empty (§3.6); a row inference cannot determine is
+  not a proof of purity and is refused.
 - **Termination**: `while` is rejected; `loop until` requires `max_iters`;
   `for`/comprehension iterables must be provably finite (literals, `range`,
   exact-collection parameters, locals only ever bound to finite collections,
@@ -690,13 +738,51 @@ trait Mergeable:
     def combine(self, other: Self) -> Self !{}                     # required
     law associative: combine(combine(a, b), c) == combine(a, combine(b, c))
 
-struct Money (Mergeable, Semantic):
+pub struct Money (Mergeable, Semantic):
     currency: Currency
     minor_units: i64
     def combine(self, other: Money) -> Money !{}:
         require self.currency == other.currency
         return Money(currency=self.currency, minor_units=self.minor_units + other.minor_units)
 ```
+
+**Laws: what a `law` clause means.** A law is a *universally quantified property over the
+implementing type*. `law associative: combine(combine(a, b), c) == combine(a, combine(b, c))`
+has three free identifiers and no binder, so the binding convention is fixed by these rules,
+applied in order:
+
+1. A name that is a method of the trait — or of one of its supertraits — is a **method
+   reference**, callable receiver-first: `combine(a, b)` means `a.combine(b)`. The explicit
+   `a.combine(b)` form is equally valid, and is the only form available for a method taking
+   `*args`/`**kwargs`.
+2. A name bound by a binder *inside* the property — a lambda parameter, a comprehension
+   pattern — belongs to that binder, over exactly the subexpression it governs.
+3. A name that resolves in the **trait's declaring module** (a module-level binding, an
+   import, a prelude name) keeps that meaning. Laws are written next to their trait, so that
+   is the scope their author was in.
+4. Every remaining free name is **implicitly universally quantified over `Self`**. Distinct
+   names quantify independently: `a`, `b` and `c` above are three separate draws.
+
+Rule 3 outranks rule 4 deliberately — a law that wants to name a constant must be able to.
+The property must be truth-valued: a `bool`, or a definite `Truth` from the three-valued
+connectives (`⇒`, `⇔`, `¬`). A law that is not a boolean-valued expression — an `int`, a
+list, a bare identifier — is a `sema check` error at the property's own span.
+
+**How laws are discharged.** `sema assure` (§5.7) instantiates every law of a trait, and of
+its supertraits, against every type the project declares as conforming — through the header
+list or through `impl Trait for Type` — and property-tests it: 64 generated cases per law,
+the same budget an `ensure` postcondition gets, drawn by the same type-directed generators.
+A law with no free identifiers is a closed proposition and runs once. Results are reported
+per `(trait, law, type)` and are of exactly three kinds:
+
+- **no counterexample found in N cases** — falsification evidence, *not* a proof;
+- **falsified**, with the generated assignment that refutes it;
+- **not exercised**, with the reason — most often that `Self` cannot be generated (a
+  function-valued field, say). A law that never ran is never reported as a law that held; it
+  is inadequate evidence, which is amber, never green.
+
+A falsified law fails `assure` exactly where a falsified `ensure` does, and a mutant that
+breaks a law is a killed mutant.
 
 **Default (provided) methods.** A trait method that carries a body is a default: it is
 written once and grafted onto every conforming type that does not override it (the type's
@@ -756,6 +842,8 @@ struct Rule (Renderer):
 
 def render_all(items: list[Renderer]) -> str !{}:    # one list, many concrete types
     return "\n".join([it.render() for it in items])  # dispatched dynamically
+# The row stays explicit here: `it.render()` is resolved by runtime type, so
+# inference cannot determine the row and §3.6 asks for the annotation.
 ```
 
 Method calls on a trait-object value resolve against the concrete runtime type (the same
@@ -779,9 +867,10 @@ with `impl Trait for Type:` — the out-of-line form is how FFI/opaque values ga
 adapters (§3.2) and how prelude types conform retroactively. **Conformance is checked**
 (§5.7 static leg): a type that declares a user-defined trait but leaves a required method
 unimplemented — its own or a supertrait's, and not covered by a default — is a hard `sema
-check` error naming the missing methods. Trait `law` clauses feed the L1 property engine: an
-`unordered` parallel reduce (§5.17) demands `Mergeable` with a killed-mutant record for
-`associative`, which is what "proved associative" concretely means. Core prelude traits:
+check` error naming the missing methods. Trait `law` clauses feed the L1 property engine
+(see "How laws are discharged" above): an `unordered` parallel reduce (§5.17) demands
+`Mergeable` with a killed-mutant record for `associative` — the strongest thing the engine
+can say, which is "no counterexample survived", never "proved". Core prelude traits:
 `Semantic` (embedding + canonical flattening), `Iterable`/`Iterator` (§3.1), `Hashable`,
 `Eq`/`Ord`, `Mergeable`. Blanket implementations and specialization are excluded from v0.1
 (coherence: at most one `impl` per (trait, type) pair, orphan rule as in Rust).

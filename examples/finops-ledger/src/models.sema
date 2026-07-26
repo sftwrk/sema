@@ -2,35 +2,35 @@
 # explanation, and report grounding. This prevents a convenient generator from
 # silently becoming a verifier.
 
-model statement_reader = model(
+pub model statement_reader = model(
     "qwen3-8b-instruct",
     rev="sha256:aa10c0ffee00112233445566778899aabbccddeeff0011223344556677889901",
     quant="q4_k_m",
     role=generator,
 )
 
-model anomaly_writer = model(
+pub model anomaly_writer = model(
     "qwen3-4b-instruct",
     rev="sha256:bb10c0ffee00112233445566778899aabbccddeeff0011223344556677889902",
     quant="q4_k_m",
     role=generator,
 )
 
-model report_grounder = model(
+pub model report_grounder = model(
     "minicheck-770m",
     rev="sha256:cc10c0ffee00112233445566778899aabbccddeeff0011223344556677889903",
     role=verifier,
     calibration="calsets/finops-grounding@v5",
 )
 
-model counterparty_embedder = model(
+pub model counterparty_embedder = model(
     "static-embed-ledger-384",
     rev="sha256:dd10c0ffee00112233445566778899aabbccddeeff0011223344556677889904",
     role=embedder,
     calibration="calsets/counterparty-match@v2",
 )
 
-model policy_judge = model(
+pub model policy_judge = model(
     "minicheck-770m",
     rev="sha256:ee10c0ffee00112233445566778899aabbccddeeff0011223344556677889905",
     role=verifier,

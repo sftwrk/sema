@@ -4,13 +4,13 @@ from trial_safety.supervision import run_safety_batch
 
 assure gold
 
-def fetch_safety_reports(url: str) -> list[SafetyReport] !{net.connect}:
+def fetch_safety_reports(url: str) !{net.connect}:
     return []
 
-def read_events(path: str) -> list[AdverseEvent] !{fs.read}:
+def read_events(path: str) !{fs.read}:
     return []
 
-def read_labs(path: str) -> list[LabObservation] !{fs.read}:
+def read_labs(path: str) !{fs.read}:
     return []
 
 @TrialSafetyOps

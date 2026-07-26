@@ -957,11 +957,9 @@ impl AstNodeCollector<'_> {
                         self.walk_expr(default, parent)?;
                     }
                 }
-                if let Some(effects) = &operator.effects {
-                    for effect in effects {
-                        for argument in &effect.args {
-                            self.walk_expr(argument, parent)?;
-                        }
+                for effect in operator.effects.effects() {
+                    for argument in &effect.args {
+                        self.walk_expr(argument, parent)?;
                     }
                 }
                 if let Some(by) = &operator.by {
@@ -977,6 +975,18 @@ impl AstNodeCollector<'_> {
                     }
                 }
                 for item in &equation.body {
+                    self.walk_equation_item(item, parent)?;
+                }
+            }
+            // A theorem body is an equation block, so the debugger walks it the
+            // same way; only its parameter defaults and body items hold exprs.
+            DeclKind::Theorem(theorem) => {
+                for param in &theorem.params {
+                    if let Some(default) = &param.default {
+                        self.walk_expr(default, parent)?;
+                    }
+                }
+                for item in &theorem.body {
                     self.walk_equation_item(item, parent)?;
                 }
             }
@@ -997,11 +1007,9 @@ impl AstNodeCollector<'_> {
                 self.walk_expr(default, parent)?;
             }
         }
-        if let Some(effects) = &definition.effects {
-            for effect in effects {
-                for argument in &effect.args {
-                    self.walk_expr(argument, parent)?;
-                }
+        for effect in definition.effects.effects() {
+            for argument in &effect.args {
+                self.walk_expr(argument, parent)?;
             }
         }
         if let Some(by) = &definition.by {
@@ -1406,11 +1414,12 @@ fn declaration_identity(kind: &DeclKind) -> (String, String) {
         DeclKind::Operator(operator) => ("operator".into(), operator.op.clone()),
         DeclKind::Bridge(bridge) => ("bridge".into(), bridge.name.clone()),
         DeclKind::Suite(suite) => (
-            fallback(suite.kw.clone(), "suite"),
+            fallback(suite.kw.as_str().to_string(), "suite"),
             fallback(suite.name.clone(), "suite"),
         ),
         DeclKind::Provide(definition) => ("provide".into(), definition.name.clone()),
         DeclKind::Equation(equation) => ("equation".into(), equation.name.clone()),
+        DeclKind::Theorem(theorem) => ("theorem".into(), theorem.name.clone()),
         DeclKind::Stmt(_) => ("statement".into(), "<module>".into()),
     }
 }
@@ -1683,7 +1692,7 @@ fn sync_snapshot_directory(_path: &Path) -> Result<(), String> {
 mod tests {
     use std::sync::atomic::{AtomicU64, Ordering};
 
-    use sema_core::ast::{Decl, DeclKind, Stmt, StmtKind};
+    use sema_core::ast::{Decl, DeclKind, Membrane, Stmt, StmtKind};
     use sema_core::parser;
 
     use super::*;
@@ -1941,7 +1950,7 @@ mod tests {
                 module: vec!["x".repeat(MAX_DECLARATION_NAME_CHARS)],
                 names: None,
                 alias: None,
-                membrane: String::new(),
+                membrane: Membrane::Plain,
             },
         };
         let stdlib_declarations = crate::stdlib::STDLIB

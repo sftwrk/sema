@@ -55,7 +55,7 @@ overrides a package module of the same name**.
 ### The standard library is written in Sema
 
 The `std` package ships embedded in the compiler — its source lives in
-`stdlib/sema/*.sema` — and is available to every project with no installation:
+`crates/sema-runtime/assets/stdlib/sema/*.sema` — and is available to every project with no installation:
 
 ```sema
 from std.belief import Belief

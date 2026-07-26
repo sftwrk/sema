@@ -1336,7 +1336,66 @@ mod tests {
     use super::*;
 
     use num_bigint::BigInt;
+    use std::ffi::OsString;
+    use std::path::Path;
     use std::process::Command;
+
+    /// Interpreter override that authorizes the NumPy oracle gates below.
+    const PYTHON_VAR: &str = "SEMA_PYTHON";
+
+    /// Set to `1` to turn an unconfigured machine's skip into a hard failure.
+    const REQUIRE_PARITY_VAR: &str = "SEMA_REQUIRE_PYTHON_PARITY";
+
+    /// Whether the operator demands parity evidence, which makes a skip a failure.
+    fn require_parity() -> bool {
+        std::env::var_os(REQUIRE_PARITY_VAR).is_some_and(|value| value == "1")
+    }
+
+    /// The one-line cause to print, or assert on, when nothing is configured.
+    ///
+    /// Mirrors `unconfigured_cause` in `tests/common/mod.rs`; it names the
+    /// gate's own oracle so an operator reading a bare skip line knows which
+    /// interpreter this file wants.
+    fn unconfigured_cause() -> String {
+        format!(
+            "no oracle interpreter configured; set {PYTHON_VAR} to a Python interpreter that can run this NumPy gate"
+        )
+    }
+
+    /// Resolve the operator-authorized NumPy oracle interpreter, or explain why
+    /// this gate has none.
+    ///
+    /// Same policy as `tests/common/mod.rs` (no compiled-in default; configured
+    /// but unusable fails hard; unconfigured skips unless parity is required),
+    /// carried locally because a unit test inside the library cannot reach an
+    /// integration-test module.
+    fn numpy_oracle_python() -> Option<OsString> {
+        /// Reading `numpy.__version__` — not merely importing — is what the
+        /// oracle scripts do, so an installed-but-broken package is caught and
+        /// named here instead of surfacing later as an unattributed traceback.
+        const PROBE: &str =
+            "import sys\nsys.stdout.write(sys.version)\nimport numpy\nnumpy.__version__\n";
+
+        let Some(python) = std::env::var_os(PYTHON_VAR) else {
+            eprintln!("skipped: {}", unconfigured_cause());
+            return None;
+        };
+        // The interpreter's own error is never swallowed: it is the actionable
+        // half of the panic, and this frame supplies the other half.
+        let error = match Command::new(&python).args(["-c", PROBE]).output() {
+            Ok(output) if output.status.success() => return Some(python),
+            Ok(output) => format!(
+                "{}\n{}",
+                output.status,
+                String::from_utf8_lossy(&output.stderr).trim()
+            ),
+            Err(error) => format!("spawn failed: {error}"),
+        };
+        panic!(
+            "oracle interpreter unusable: python={} selected_by={PYTHON_VAR} modules=[\"numpy\"]\n{error}",
+            Path::new(&python).display()
+        );
+    }
 
     #[test]
     fn constructor_enforces_shape_rank_and_element_limits() {
@@ -1430,15 +1489,14 @@ for i in range(240):
     out = (a + b, a - b, a * b)[i % 3]
     print(",".join(map(str, out.shape)) + "|" + ",".join(map(repr, out.ravel().tolist())))
 "#;
-        let python = std::env::var_os("SEMA_PYTHON").unwrap_or_else(|| {
-            let candidate =
-                std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.venv/bin/python3");
-            if candidate.is_file() {
-                candidate.into_os_string()
-            } else {
-                "python3".into()
-            }
-        });
+        let Some(python) = numpy_oracle_python() else {
+            assert!(
+                !require_parity(),
+                "NumPy broadcasting parity required: {}",
+                unconfigured_cause()
+            );
+            return;
+        };
         let output = Command::new(python).args(["-c", SCRIPT]).output().unwrap();
         assert!(
             output.status.success(),
@@ -1526,15 +1584,14 @@ for i in range(360):
     axis_text = "none" if axis is None else str(axis)
     print(op + ";" + axis_text + ";" + str(int(keepdims)) + "|" + ",".join(map(str, out.shape)) + "|" + ",".join(map(repr, out.ravel().tolist())))
 "#;
-        let python = std::env::var_os("SEMA_PYTHON").unwrap_or_else(|| {
-            let candidate =
-                std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.venv/bin/python3");
-            if candidate.is_file() {
-                candidate.into_os_string()
-            } else {
-                "python3".into()
-            }
-        });
+        let Some(python) = numpy_oracle_python() else {
+            assert!(
+                !require_parity(),
+                "NumPy reduction parity required: {}",
+                unconfigured_cause()
+            );
+            return;
+        };
         let output = Command::new(python).args(["-c", SCRIPT]).output().unwrap();
         assert!(
             output.status.success(),
@@ -1664,15 +1721,14 @@ for i in range(360):
         out = np.all(values, axis=axis, keepdims=keepdims) if all_op else np.any(values, axis=axis, keepdims=keepdims)
         print("R|" + shape_text(out) + "|" + ",".join("1" if x else "0" for x in np.asarray(out).ravel().tolist()))
 "#;
-        let python = std::env::var_os("SEMA_PYTHON").unwrap_or_else(|| {
-            let candidate =
-                std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.venv/bin/python3");
-            if candidate.is_file() {
-                candidate.into_os_string()
-            } else {
-                "python3".into()
-            }
-        });
+        let Some(python) = numpy_oracle_python() else {
+            assert!(
+                !require_parity(),
+                "NumPy boolean tensor parity required: {}",
+                unconfigured_cause()
+            );
+            return;
+        };
         let output = Command::new(python).args(["-c", SCRIPT]).output().unwrap();
         assert!(
             output.status.success(),

@@ -19,20 +19,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use sema_runtime::native_registry::{self, Availability, MemberKind, NativeModule};
 
+mod common;
+
 static NEXT: AtomicU64 = AtomicU64::new(0);
+
+/// Interpreter the operator authorized for the pinned-SymPy CAS rows.
 fn pinned_python() -> Option<PathBuf> {
-    std::env::var_os("SEMA_PYTHON")
-        .map(PathBuf::from)
-        .filter(|path| path.is_file())
-        .or_else(|| {
-            let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../.venv/bin/python3");
-            path.is_file().then_some(path)
-        })
-        .or_else(|| {
-            let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("../../.github/science-oracles/.venv/bin/python3");
-            path.is_file().then_some(path)
-        })
+    common::oracle_python_or_explain(None, &["sympy"]).map(PathBuf::from)
 }
 
 fn run_program(source: &str) -> Result<String, String> {

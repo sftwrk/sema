@@ -11,6 +11,8 @@ use sema_math::{
     MAX_BEZOUT_INPUT_BITS,
 };
 
+mod common;
+
 const CASES: usize = 512;
 const TIMEOUT: Duration = Duration::from_secs(20);
 const ORACLE: &str = r#"
@@ -55,18 +57,17 @@ fn corpus() -> Vec<(BigInt, BigInt)> {
 }
 
 fn python() -> Option<OsString> {
-    for variable in ["SEMA_BEZOUT_PYTHON", "SEMA_PYTHON"] {
-        if let Some(path) = std::env::var_os(variable) {
-            return Some(path);
-        }
-    }
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.venv/bin/python3");
-    path.is_file().then(|| path.into_os_string())
+    common::oracle_python_or_explain(Some("SEMA_BEZOUT_PYTHON"), &["sympy"])
 }
 
 #[test]
 fn replayable_bezout_certificates_match_pinned_sympy() {
-    let python = python().expect("missing pinned Bézout Python oracle");
+    let Some(python) = python() else {
+        // Unconfigured oracle: `oracle_python_or_explain` already printed the
+        // cause, so skip rather than fail. A CONFIGURED-but-unusable
+        // interpreter panics inside that helper and never reaches here.
+        return;
+    };
     let cases = corpus();
     let unique = SystemTime::now()
         .duration_since(UNIX_EPOCH)

@@ -309,12 +309,15 @@ fn complex_elementary_projection_and_polar_spellings_cross_both_engines() {
     let tree = run(source, false).unwrap();
     let vm = run(source, true).unwrap();
     assert_eq!(tree, vm);
+    // Scalar complex renders through the domain formatter (`complex(3.0, -4.0)`),
+    // as pinned by `complex_dense_products_and_solve_cross_the_boundary` above;
+    // the compact `complex(3, -4)` spelling is the tensor-ELEMENT formatter.
     assert!(
-        tree.starts_with("(complex(3, -4), complex(3, -4), complex(3, -4), 3"),
+        tree.starts_with("(complex(3.0, -4.0), complex(3.0, -4.0), complex(3.0, -4.0), 3.0, 3.0"),
         "{tree}"
     );
-    assert!(tree.contains(", 4, 4, (5"), "{tree}");
-    assert!(tree.contains("0.927295"), "{tree}");
+    // atan2(4, 3) is not required to be correctly rounded, so pin its prefix.
+    assert!(tree.contains(", 4.0, 4.0, (5.0, 0.927295"), "{tree}");
 }
 
 #[test]

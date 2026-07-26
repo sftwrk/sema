@@ -232,11 +232,11 @@ fn validate_staged_fn(def: &FnDef) -> Option<String> {
         return Some("staged functions require fully typed inputs and output".to_string());
     }
     match &def.effects {
-        None => Some("staged functions require an explicit effect row".to_string()),
-        Some(row) if row.iter().any(|effect| effect.path == ["*"]) => {
+        EffectRow::Inferred => Some("staged functions require an explicit effect row".to_string()),
+        EffectRow::Wildcard(_) => {
             Some("staged functions cannot use the wildcard effect row".to_string())
         }
-        _ => None,
+        EffectRow::Declared(_) => None,
     }
 }
 
@@ -246,7 +246,7 @@ fn agent_tool_names(def: &FnDef) -> Result<Vec<String>, String> {
         let StmtKind::Directive { name, args, .. } = &stmt.kind else {
             continue;
         };
-        if name != "use"
+        if name != &Directive::Use
             || !matches!(args.first().map(|expr| &expr.kind), Some(ExprKind::Name(name)) if name == "tools")
         {
             continue;
@@ -269,7 +269,7 @@ fn agent_tool_names(def: &FnDef) -> Result<Vec<String>, String> {
 
 fn literal_budget(def: &FnDef, key: &str) -> Option<i64> {
     def.body.iter().find_map(|stmt| match &stmt.kind {
-        StmtKind::Directive { name, kwargs, .. } if name == "budget" => kwargs
+        StmtKind::Directive { name, kwargs, .. } if name == &Directive::Budget => kwargs
             .iter()
             .find(|(name, _)| name == key)
             .and_then(|(_, expr)| match expr.kind {

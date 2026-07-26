@@ -18,6 +18,8 @@ use sema_math::{
     prime_count, prime_nth,
 };
 
+mod common;
+
 const TIMEOUT: Duration = Duration::from_secs(60);
 const PRIME_NTH_CASES: usize = 260;
 const PRIME_COUNT_CASES: usize = 260;
@@ -244,18 +246,17 @@ fn parse_real_list(field: &str) -> Vec<f64> {
 }
 
 fn python() -> Option<OsString> {
-    for variable in ["SEMA_SCIENTIFIC_PYTHON", "SEMA_PYTHON"] {
-        if let Some(path) = std::env::var_os(variable) {
-            return Some(path);
-        }
-    }
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.venv/bin/python3");
-    path.is_file().then(|| path.into_os_string())
+    common::oracle_python_or_explain(Some("SEMA_SCIENTIFIC_PYTHON"), &["numpy", "scipy", "sympy"])
 }
 
 #[test]
 fn nth_prime_prime_count_and_interpolation_match_pinned_oracles() {
-    let python = python().expect("missing pinned scientific Python oracle");
+    let Some(python) = python() else {
+        // Unconfigured oracle: `oracle_python_or_explain` already printed the
+        // cause, so skip rather than fail. A CONFIGURED-but-unusable
+        // interpreter panics inside that helper and never reaches here.
+        return;
+    };
     let prime_nth_cases = prime_nth_corpus();
     let prime_count_cases = prime_count_corpus();
     let exact_cases = exact_interpolation_corpus();

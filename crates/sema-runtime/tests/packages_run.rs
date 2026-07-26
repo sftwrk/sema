@@ -5,6 +5,8 @@
 use std::fs;
 use std::path::PathBuf;
 
+mod common;
+
 fn write(path: &PathBuf, content: &str) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, content).unwrap();
@@ -12,7 +14,7 @@ fn write(path: &PathBuf, content: &str) {
 
 #[test]
 fn imports_resolve_from_installed_package() {
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("pkgproj");
+    let root = common::fixture_root("pkgproj");
     let _ = fs::remove_dir_all(&root);
     #[cfg(unix)]
     {
@@ -29,7 +31,7 @@ fn imports_resolve_from_installed_package() {
     // An installed Sema package under .sema/packages/greetings.
     write(
         &root.join(".sema/packages/greetings/src/greet.sema"),
-        "def hello(name: str) -> str !{}:\n    return \"Hi, \" + name\n",
+        "pub def hello(name: str) -> str !{}:\n    return \"Hi, \" + name\n",
     );
     // A project that imports from it.
     write(

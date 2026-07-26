@@ -1,10 +1,9 @@
 //! Arithmetic/collection safety (§5.40): public ints promote past i64 while
 //! unbounded work, invalid domains, and division by zero still fail loudly.
 
-use std::collections::hash_map::DefaultHasher;
 use std::fs;
-use std::hash::{Hash, Hasher};
-use std::path::PathBuf;
+
+mod common;
 
 fn run(body: &str) -> Result<String, String> {
     run_typed_with_vm(body, "int", false)
@@ -21,11 +20,7 @@ fn run_typed(body: &str, return_type: &str) -> Result<String, String> {
 fn run_typed_with_vm(body: &str, return_type: &str, vm: bool) -> Result<String, String> {
     let source = format!("def main() -> {return_type} !{{}}:\n    return {body}\n");
     // Unique per process and source so concurrent Cargo invocations cannot share fixtures.
-    let mut h = DefaultHasher::new();
-    source.hash(&mut h);
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join("arith")
-        .join(format!("p{}-c{:x}", std::process::id(), h.finish()));
+    let root = common::fixture_root("arith");
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(root.join("src/main.sema"), source).unwrap();
@@ -222,8 +217,8 @@ fn math_domain_errors_raise_not_nan() {
         "math.log(-1.0)",
         "math.exp(1000.0)",
     ];
-    for (i, expr) in cases.iter().enumerate() {
-        let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("mathdom{i}"));
+    for expr in cases {
+        let root = common::fixture_root("mathdom");
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(root.join("src")).unwrap();
         fs::write(
@@ -240,7 +235,7 @@ fn math_domain_errors_raise_not_nan() {
         );
     }
     // Valid math still works.
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("mathok");
+    let root = common::fixture_root("mathok");
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(
@@ -259,7 +254,7 @@ fn math_domain_errors_raise_not_nan() {
 
 #[test]
 fn len_of_unsized_type_raises() {
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("arith_len");
+    let root = common::fixture_root("arith_len");
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(

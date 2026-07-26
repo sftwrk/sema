@@ -244,10 +244,10 @@ impl EvalCtx {
         // The iterated map is a function reference: a user equation or a
         // builtin (e.g. `Fix(cos, 1.0)`).
         let fref: FnRef = match &args[0].kind {
-            MathKind::Name(n) if self.funcs.contains_key(n) => {
-                FnRef::User(self.funcs.get(n).unwrap().clone())
-            }
-            MathKind::Name(n) => FnRef::Builtin(n.clone()),
+            MathKind::Name(n) => match self.func(n) {
+                Some(f) => FnRef::User(f),
+                None => FnRef::Builtin(n.clone()),
+            },
             _ => match self.eval(&args[0])? {
                 MathValue::Func(f) => FnRef::User(f),
                 _ => {

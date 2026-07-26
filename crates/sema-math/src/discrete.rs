@@ -235,7 +235,7 @@ pub(crate) fn is_discrete_builtin(name: &str) -> bool {
 
 fn discrete_callback(context: &mut EvalCtx, expression: &MathExpr) -> R<Rc<FuncVal>> {
     match &expression.kind {
-        MathKind::Name(name) => context.funcs.get(name).cloned(),
+        MathKind::Name(name) => context.func(name),
         _ => match context.eval(expression)? {
             MathValue::Func(callback) => Some(callback),
             _ => None,

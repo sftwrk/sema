@@ -18,7 +18,7 @@ equation integrate_lorenz(x, y, z, dt, sigma, rho, beta, forcing) -> any:
     return ode(lorenz_rhs, 0.0, [x, y, z], dt, 1e-9, 1e-12, 10000, [sigma, rho, beta, forcing], "rk45")
 
 
-def integrate_state(state: LorenzState, dt: f64, parameters: LorenzParameters) -> StepForecast !{}:
+pub def integrate_state(state: LorenzState, dt: f64, parameters: LorenzParameters) -> StepForecast !{}:
     require dt > 0.0
     solution = integrate_lorenz(state.x, state.y, state.z, dt, parameters.sigma, parameters.rho, parameters.beta, parameters.forcing)
     approximate = solution[0]
@@ -31,29 +31,29 @@ def integrate_state(state: LorenzState, dt: f64, parameters: LorenzParameters) -
     )
 
 
-def predict_observation(previous: Observation, dt: f64, parameters: LorenzParameters) -> StepForecast !{}:
+pub def predict_observation(previous: Observation, dt: f64, parameters: LorenzParameters) -> StepForecast !{}:
     return integrate_state(observation_state(previous), dt, parameters)
 
 
-def state_distance(left: LorenzState, right: LorenzState) -> f64 !{}:
+pub def state_distance(left: LorenzState, right: LorenzState) -> f64 !{}:
     dx = left.x - right.x
     dy = left.y - right.y
     dz = left.z - right.z
     return math.sqrt(dx * dx + dy * dy + dz * dz)
 
 
-def observation_distance(state: LorenzState, observation: Observation) -> f64 !{}:
+def observation_distance(state: LorenzState, observation: Observation):
     dx = state.x - observation.x
     dy = state.y - observation.y
     dz = state.z - observation.z
     return math.sqrt(dx * dx + dy * dy + dz * dz)
 
 
-def forecast_residual(previous: Observation, current: Observation, dt: f64, parameters: LorenzParameters) -> f64 !{}:
+pub def forecast_residual(previous: Observation, current: Observation, dt: f64, parameters: LorenzParameters) -> f64 !{}:
     return observation_distance(predict_observation(previous, dt, parameters).state, current)
 
 
-def derivative_dimensions_valid() -> bool !{}:
+def derivative_dimensions_valid() !{}:
     state_dimension = dimensionless()
     independent_dimension = time_dimension()
     derivative_dimension = divide_dimensions(state_dimension, independent_dimension)

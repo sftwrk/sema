@@ -1,17 +1,17 @@
-model coherence_judge = model(
+pub model coherence_judge = model(
     "minicheck-770m",
     rev="sha256:77a1c0ffee00112233445566778899aabbccddeeff00112233445566778899aa",
     role=verifier,
     calibration="calsets/hybrid-interop/coherence@v1",
 )
 
-model explanation_writer = model(
+pub model explanation_writer = model(
     "qwen3-4b-instruct",
     rev="sha256:88b2c0ffee00112233445566778899aabbccddeeff00112233445566778899bb",
     role=generator,
 )
 
-model document_embedder = model(
+pub model document_embedder = model(
     "bge-small-en-v1.5",
     rev="sha256:99c3c0ffee00112233445566778899aabbccddeeff00112233445566778899cc",
     role=embedder,

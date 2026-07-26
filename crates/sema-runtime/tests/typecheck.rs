@@ -3,10 +3,11 @@
 //! uncertain/generative code alone.
 
 use std::fs;
-use std::path::PathBuf;
+
+mod common;
 
 fn check(src: &str) -> Vec<String> {
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("tc{}", src.len()));
+    let root = common::fixture_root("tc");
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(root.join("src/main.sema"), src).unwrap();

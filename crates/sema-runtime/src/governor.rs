@@ -26,6 +26,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::Duration;
 
+use crate::effects::BENIGN_EFFECTS;
 use crate::interp::Interp;
 use crate::value::{EffectPat, PolicyVal, Value};
 
@@ -36,22 +37,6 @@ const FLOOR_MAX_BYTES: u64 = 32;
 const FLOOR_LOCK_ATTEMPTS: usize = 200;
 const GOVERNOR_FRAME_MAX_BYTES: usize = 64 * 1024;
 static FLOOR_NONCE: AtomicU64 = AtomicU64::new(0);
-
-/// Host-free effects (journaled / in-process): auto-granted under every non-admin
-/// posture so ordinary programs (logging, clock, in-process memory, terminal
-/// render, config, events) run without enumerating each one.
-const BENIGN_EFFECTS: &[&str] = &[
-    "observe.record",
-    "observe.export",
-    "clock.read",
-    "memory.read",
-    "memory.write",
-    "config.read",
-    "ui.render",
-    "ui.notify",
-    "event.emit",
-    "event.subscribe",
-];
 
 /// Default destructive-command denylist for a snapshot-less `--posture` run.
 /// Assembled via `concat!` (identical runtime value) so the source text does not
@@ -273,6 +258,8 @@ fn build_root(posture_id: &str, p: &Posture) -> Seeded {
     let admin = p.capabilities.iter().any(|capability| capability == "*");
     let mut allow: Vec<EffectPat> = Vec::new();
     if !admin {
+        // Host-free effects, from the one effect vocabulary (`crate::effects`):
+        // the exact fully-qualified paths `deny_reason` matches against.
         for e in BENIGN_EFFECTS {
             allow.push(EffectPat {
                 path: e.to_string(),

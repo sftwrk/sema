@@ -5,14 +5,14 @@ from robotics_cell.policies import CellRuntime
 
 assure gold
 
-struct CellRunSummary:
+pub struct CellRunSummary:
     sem "Summary of one supervised cell execution"
     order_id: str
     completed: bool
     faulted: bool
     recovery_ticket: Option[RecoveryPlan]
 
-def cell_recovery_invariants_hold(summary: CellRunSummary) -> bool !{}:
+def cell_recovery_invariants_hold(summary: CellRunSummary) -> bool:
     # Real pre-acceptance obligation: a completed summary must never carry a
     # fault or a recovery ticket before any patch is trusted.
     if not summary.completed:
@@ -25,13 +25,13 @@ def cell_recovery_invariants_hold(summary: CellRunSummary) -> bool !{}:
         case None:
             return true
 
-def failed_order_replays_fixed() -> bool !{}:
+def failed_order_replays_fixed():
     # Gate closed until a real replay harness exists — the patch stays
     # rejected and the cell recovers via safe_stop.
     return false
 
 @CellRuntime
-def run_supervised_order(order: WorkOrder, pick: Pose, place: Pose) -> CellRunSummary !{ffi.call, net.connect, model.invoke, model.embed, fs.write, code.patch}:
+pub def run_supervised_order(order: WorkOrder, pick: Pose, place: Pose) -> CellRunSummary !{ffi.call, net.connect, model.invoke, model.embed, fs.write, code.patch}:
     supervise robot_cell:
         restart limit=1
         fallback safe_stop()
@@ -44,15 +44,15 @@ def run_supervised_order(order: WorkOrder, pick: Pose, place: Pose) -> CellRunSu
         execute_order(order, pick, place)
         return completed_summary(order.id)
 
-def handle_fault(order: WorkOrder, fault: FaultEvent, frames: list[TelemetryFrame]) -> CellRunSummary !{ffi.call, model.invoke, model.embed, fs.write}:
+def handle_fault(order: WorkOrder, fault: FaultEvent, frames: list[TelemetryFrame]) !{ffi.call, model.invoke, model.embed, fs.write}:
     safe_stop()
     ticket = draft_recovery_ticket(fault, frames)
     return fault_summary(order.id, ticket)
 
-def completed_summary(order_id: str) -> CellRunSummary !{}:
+def completed_summary(order_id: str):
     return CellRunSummary(order_id=order_id, completed=true, faulted=false, recovery_ticket=None)
 
-def fault_summary(order_id: str, ticket: RecoveryPlan) -> CellRunSummary !{}:
+def fault_summary(order_id: str, ticket: RecoveryPlan):
     return CellRunSummary(order_id=order_id, completed=false, faulted=true, recovery_ticket=Some(ticket))
 
 test "supervision summaries distinguish completion from operator recovery":

@@ -23,6 +23,7 @@ pub fn call_native(
 ) -> ExecResult<Value> {
     let mut bridge_target = interp.bridge_target_for(&ctx.module, name, def.span);
     if let Some(target) = bridge_target.as_mut() {
+        interp.validate_bridge_timeout(ctx, target)?;
         if let Err(error) = crate::interop::validate_bridge_call(target, params, def) {
             return interp.err_at(ctx, def.span, "BridgeArgumentError", &error);
         }

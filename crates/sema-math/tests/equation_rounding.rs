@@ -1,3 +1,9 @@
+//! Equation rounding gate. Oracle: CPython `Fraction`/f64 bit patterns via one
+//! operator-named interpreter subprocess (`SEMA_PYTHON`). There is no
+//! compiled-in interpreter path: the gate skips when none is named and fails
+//! when one is named but unusable. `SEMA_REQUIRE_PYTHON_PARITY=1`, which the
+//! release gate sets, refuses the skip.
+
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -6,6 +12,9 @@ use sema_core::ast::DeclKind;
 use sema_core::math_ast::EqItemKind;
 use sema_core::parser;
 use sema_math::{EvalCtx, MathError, MathValue};
+
+#[macro_use]
+mod common;
 
 fn call(name: &str, value: MathValue) -> Result<MathValue, MathError> {
     let module = parser::parse(&format!(
@@ -43,13 +52,6 @@ fn canonical_exact(value: &MathValue) -> String {
         MathValue::Exact(value) => format!("{}/{}", value.numer(), value.denom()),
         other => panic!("expected exact rounding result, got {other:?}"),
     }
-}
-
-fn oracle_python() -> PathBuf {
-    if let Some(path) = std::env::var_os("SEMA_PYTHON") {
-        return path.into();
-    }
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../.venv/bin/python3")
 }
 
 const ORACLE_SCRIPT: &str = r#"
@@ -200,12 +202,7 @@ fn nonfinite_shape_and_work_failures_are_typed() {
 
 #[test]
 fn pinned_cpython_fraction_and_f64_bit_oracle() {
-    let python = oracle_python();
-    assert!(
-        python.exists(),
-        "pinned Python oracle missing at {}; set SEMA_PYTHON to CPython 3.12",
-        python.display()
-    );
+    let python = PathBuf::from(oracle_or_skip!(None, &[]));
     let operations = ["floor", "ceil", "round", "trunc", "fract"];
     let mut rng = Rng(0x5EED_2026_0712);
     let mut exacts = vec![

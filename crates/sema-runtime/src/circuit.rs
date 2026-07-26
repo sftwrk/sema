@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Instant;
 
-use sema_core::ast::{ExprKind, FnDef, Lit, StmtKind, Type, TypeKind};
+use sema_core::ast::{Directive, ExprKind, FnDef, Lit, StmtKind, Type, TypeKind};
 use sema_core::span::Span;
 
 use crate::circuit_store::{atomic_write, new_run_id, safe_id};
@@ -1403,7 +1403,7 @@ pub fn resume_project(root: &Path, run_id: &str) -> Result<crate::loader::RunOut
 
 pub(crate) fn budget(def: &FnDef, key: &str) -> Option<u64> {
     def.body.iter().find_map(|stmt| match &stmt.kind {
-        StmtKind::Directive { name, kwargs, .. } if name == "budget" => kwargs
+        StmtKind::Directive { name, kwargs, .. } if name == &Directive::Budget => kwargs
             .iter()
             .find(|(name, _)| name == key)
             .and_then(|(_, expr)| match expr.kind {

@@ -9,9 +9,25 @@ use crate::span::Span;
 #[derive(Debug, Clone)]
 pub struct EquationDef {
     pub span: Span,
+    pub pub_: bool,
     pub name: String,
     pub params: Vec<Param>,
     pub ret: Option<crate::ast::Type>,
+    pub body: Vec<EqItem>,
+}
+
+/// `theorem name(params): eq_block` — a proposition written in equation
+/// notation and discharged through the Lean 4 bridge (LANGUAGE D109).
+///
+/// Deliberately not an `EquationDef` with a `Prop` return type: a theorem has
+/// no value and no return type, and its body must reduce to exactly one
+/// proposition. Keeping it a distinct node means the elaborator never has to
+/// guess whether an equation body was meant as a value or as a claim.
+#[derive(Debug, Clone)]
+pub struct TheoremDef {
+    pub span: Span,
+    pub name: String,
+    pub params: Vec<Param>,
     pub body: Vec<EqItem>,
 }
 

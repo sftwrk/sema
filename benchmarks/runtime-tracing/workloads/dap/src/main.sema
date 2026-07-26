@@ -23,6 +23,6 @@ test "integer kernel remains deterministic":
 
 def main() -> int !{observe.record}:
     result = kernel(2000)
-    require result == 799406
+    ensure result == 799406
     print("dap.checksum", result)
     return result

@@ -1,4 +1,4 @@
-policy TrustedBridge:
+pub policy TrustedBridge:
     allow:
         ffi.call
         model.embed, model.invoke

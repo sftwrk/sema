@@ -1,11 +1,11 @@
-model recovery_writer = model(
+pub model recovery_writer = model(
     "qwen3-4b-instruct",
     rev="sha256:1010c0ffee00112233445566778899aabbccddeeff001122334455667788aa",
     quant="q4_k_m",
     role=generator,
 )
 
-model safety_judge = model(
+pub model safety_judge = model(
     "minicheck-770m",
     rev="sha256:2020c0ffee00112233445566778899aabbccddeeff001122334455667788bb",
     role=verifier,

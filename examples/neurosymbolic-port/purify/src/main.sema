@@ -23,7 +23,7 @@ struct Purified:
 # Merge each cluster into one fact whose citations are the union of the cluster's,
 # renumbering facts 1..N. (The merge *decision* is the LLM's job; this is the
 # deterministic bookkeeping the pipeline depends on.)
-def purify(facts: list[Fact], clustering: list[list[int]]) -> Purified !{}:
+def purify(facts: list[Fact], clustering: list[list[int]]) !{}:
     mut new_facts: list[Fact] = []
     mut cmap: list[list[int]] = []
     for group in clustering:
@@ -36,7 +36,7 @@ def purify(facts: list[Fact], clustering: list[list[int]]) -> Purified !{}:
         cmap.append(deduped)
     return Purified(facts=new_facts, citation_map=cmap)
 
-def main() -> str !{}:
+def main() !{}:
     facts = [
         Fact(subject="A", value="X", citation_id=10),
         Fact(subject="B", value="Y", citation_id=11),

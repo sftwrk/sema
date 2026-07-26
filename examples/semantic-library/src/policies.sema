@@ -1,6 +1,6 @@
 from semantic_library.domain import Book, Paper
 
-policy LibrarySynthesis:
+pub policy LibrarySynthesis:
     allow:
         model.invoke, model.embed
         observe.record

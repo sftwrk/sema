@@ -1832,6 +1832,7 @@ dependencies = [
 name = "sema-core"
 version = "0.1.0"
 dependencies = [
+ "sema-syntax",
  "unicode-ident",
 ]
 
@@ -1892,6 +1893,7 @@ dependencies = [
  "sema-core",
  "sema-math",
  "sema-model",
+ "sema-syntax",
  "serde_json",
  "sha2",
  "tempfile",
@@ -1900,6 +1902,10 @@ dependencies = [
  "ureq",
  "url",
 ]
+
+[[package]]
+name = "sema-syntax"
+version = "0.1.0"
 
 [[package]]
 name = "seq-macro"

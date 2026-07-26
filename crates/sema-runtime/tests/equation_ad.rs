@@ -1,10 +1,8 @@
 //! Public equation forward-AD contracts across tree-walker and bytecode VM.
 
 use std::fs;
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
 
-static NEXT: AtomicU64 = AtomicU64::new(0);
+mod common;
 
 fn run(expression: &str, vm: bool) -> Result<String, String> {
     run_source(
@@ -16,9 +14,7 @@ fn run(expression: &str, vm: bool) -> Result<String, String> {
 }
 
 fn run_source(source: String, vm: bool) -> Result<String, String> {
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join("equation-ad")
-        .join(NEXT.fetch_add(1, Ordering::Relaxed).to_string());
+    let root = common::fixture_root("equation-ad");
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(root.join("src/main.sema"), source).unwrap();
     sema_runtime::run_project_vm(&root, vm).map(|outcome| outcome.main_result.display())

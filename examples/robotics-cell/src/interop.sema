@@ -9,7 +9,7 @@ native import robot.vendor.vision as vision
 
 assure gold
 
-def trapezoid_profile(distance_mm: f64, vmax_mm_s: f64, accel_mm_s2: f64) -> list[f64] !{}:
+pub def trapezoid_profile(distance_mm: f64, vmax_mm_s: f64, accel_mm_s2: f64) -> list[f64] !{}:
     require distance_mm >= 0.0
     require vmax_mm_s > 0.0 and accel_mm_s2 > 0.0
     ensure len(result) == 3 or len(result) == 4
@@ -25,23 +25,23 @@ def trapezoid_profile(distance_mm: f64, vmax_mm_s: f64, accel_mm_s2: f64) -> lis
     return [0.0, accel_time, accel_time + cruise_time, 2.0 * accel_time + cruise_time]
 
 @CellRuntime
-def inverse_kinematics(target: Pose) -> JointVector !{ffi.call}:
+pub def inverse_kinematics(target: Pose) -> JointVector !{ffi.call}:
     require within_cell_bounds(target)
     return validate_joint_vector(motion.inverse_kinematics(target))
 
-def validate_joint_vector(joints: JointVector) -> JointVector !{}:
+def validate_joint_vector(joints: JointVector):
     require len(joints.values_rad) == 6
     return joints
 
 @CellRuntime
-def send_motion_plan(plan: MotionPlan) -> None !{ffi.call, net.connect}:
+pub def send_motion_plan(plan: MotionPlan) -> None !{ffi.call, net.connect}:
     # The PLC call is the actual actuation boundary. It only accepts verified
     # MotionPlan values, not model-generated recovery text.
     require len(plan.segments) >= 1
     plc.submit_motion(plan)
 
 @OfflineSafeMode
-def safe_stop() -> None !{ffi.call}:
+pub def safe_stop() -> None !{ffi.call}:
     hardware_safe_stop()
 
 @CellRuntime
@@ -57,7 +57,7 @@ def read_telemetry() -> TelemetryFrame !{ffi.call, net.connect}:
     )
     return validate_telemetry_frame(frame)
 
-def validate_telemetry_frame(frame: TelemetryFrame) -> TelemetryFrame !{}:
+def validate_telemetry_frame(frame: TelemetryFrame):
     require frame.epoch_us >= 0
     return frame
 

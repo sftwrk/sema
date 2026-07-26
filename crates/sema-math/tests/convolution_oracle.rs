@@ -6,6 +6,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use sema_math::{convolution, MathValue};
 
+mod common;
+
 const CASES: usize = 512;
 const TIMEOUT: Duration = Duration::from_secs(20);
 const ORACLE: &str = r#"
@@ -59,16 +61,17 @@ fn render(values: &[f64]) -> String {
 }
 
 fn python() -> Option<OsString> {
-    std::env::var_os("SEMA_PYTHON").or_else(|| {
-        let path =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.venv/bin/python3");
-        path.is_file().then(|| path.into_os_string())
-    })
+    common::oracle_python_or_explain(None, &["numpy"])
 }
 
 #[test]
 fn full_convolution_matches_pinned_numpy_for_512_cases() {
-    let python = python().expect("missing pinned convolution Python oracle");
+    let Some(python) = python() else {
+        // Unconfigured oracle: `oracle_python_or_explain` already printed the
+        // cause, so skip rather than fail. A CONFIGURED-but-unusable
+        // interpreter panics inside that helper and never reaches here.
+        return;
+    };
     let corpus = corpus();
     let unique = SystemTime::now()
         .duration_since(UNIX_EPOCH)

@@ -26,10 +26,10 @@ simulate def draft_suspicious_activity(decision: ReconciliationDecision, bank: B
         alpha=0.01,
     )
 
-def needs_activity_review(decision: ReconciliationDecision) -> bool !{}:
+pub def needs_activity_review(decision: ReconciliationDecision) -> bool !{}:
     return decision.risk_tier == RiskTier.high or decision.risk_tier == RiskTier.severe
 
-def sanitize_draft(draft: SuspiciousActivityDraft) -> SuspiciousActivityDraft !{}:
+pub def sanitize_draft(draft: SuspiciousActivityDraft) -> SuspiciousActivityDraft !{}:
     return SuspiciousActivityDraft(
         subject_counterparty_id=draft.subject_counterparty_id,
         summary=redact_account_number(draft.summary),
@@ -39,7 +39,7 @@ def sanitize_draft(draft: SuspiciousActivityDraft) -> SuspiciousActivityDraft !{
     )
 
 @RegulatedExport
-def export_after_approval(draft: SuspiciousActivityDraft, approval: AnalystApproval) -> None !{fs.write, net.connect, model.invoke}:
+def export_after_approval(draft: SuspiciousActivityDraft, approval: AnalystApproval) -> None !{fs.write, net.connect, model.invoke, observe.record}:
     # Human approval is the only path from generated draft to export. The
     # semantic guard verifies scope and tone but does not replace the approval.
     safe = sanitize_draft(draft)
@@ -59,7 +59,7 @@ def export_after_approval(draft: SuspiciousActivityDraft, approval: AnalystAppro
         quarantine(safe, evidence=violation)
 
 @RegulatedExport
-def prepare_case_drafts(decisions: list[ReconciliationDecision], lines: list[BankLine], ledger: list[LedgerEntry]) -> list[SuspiciousActivityDraft] !{model.invoke, model.embed}:
+pub def prepare_case_drafts(decisions: list[ReconciliationDecision], lines: list[BankLine], ledger: list[LedgerEntry]) -> list[SuspiciousActivityDraft] !{model.invoke, model.embed}:
     mut drafts: list[SuspiciousActivityDraft] = []
     for decision in decisions:
         if not needs_activity_review(decision):

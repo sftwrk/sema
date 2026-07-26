@@ -11,6 +11,8 @@ use num_rational::BigRational;
 use num_traits::{One, ToPrimitive, Zero};
 use sema_math::{limit_rational, taylor_series_rational, LimitSide, LimitVerdict, Sym};
 
+mod common;
+
 const REQUIRED_SYMPY: &str = "1.14.0";
 const POLYNOMIAL_CASES: usize = 10_000;
 const LIMIT_CASES: usize = 500;
@@ -155,25 +157,11 @@ impl fmt::Display for GateFailure {
 impl std::error::Error for GateFailure {}
 
 fn oracle_python() -> Option<OsString> {
-    let mut candidates = ["SEMA_CAS_PYTHON", "SEMA_PYTHON"]
-        .into_iter()
-        .filter_map(std::env::var_os)
-        .collect::<Vec<_>>();
-    candidates.push(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../.venv/bin/python3")
-            .into_os_string(),
-    );
-    candidates.into_iter().find(|candidate| {
-        Command::new(candidate)
-            .arg("--version")
-            .output()
-            .is_ok_and(|output| output.status.success())
-    })
+    common::oracle_python_or_explain(Some("SEMA_CAS_PYTHON"), &["sympy"])
 }
 
 fn require_oracle() -> bool {
-    std::env::var_os("SEMA_REQUIRE_PYTHON_PARITY").is_some_and(|value| value == "1")
+    common::require_parity()
 }
 
 #[derive(Clone)]
@@ -731,7 +719,7 @@ fn sympy_polynomial_oracle_parity() -> Result<(), GateFailure> {
     let Some(python) = oracle_python() else {
         if require_oracle() {
             return Err(GateFailure::OracleMissing {
-                searched: "SEMA_CAS_PYTHON, SEMA_PYTHON, and the repository .venv",
+                searched: "SEMA_CAS_PYTHON and SEMA_PYTHON",
             });
         }
         eprintln!(

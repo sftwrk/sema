@@ -9,6 +9,8 @@ use std::time::{Duration, Instant};
 
 use sema_math::{linear_program, LpStatus};
 
+mod common;
+
 const SCIPY_VERSION: &str = "1.17.1";
 const NUMPY_VERSION: &str = "2.4.6";
 const ORACLE_TIMEOUT_SECS: u64 = 120;
@@ -74,25 +76,11 @@ impl Rng {
 }
 
 fn oracle_python() -> Option<OsString> {
-    let mut candidates = ["SEMA_LP_PYTHON", "SEMA_PYTHON"]
-        .into_iter()
-        .filter_map(std::env::var_os)
-        .collect::<Vec<_>>();
-    candidates.push(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../.venv/bin/python3")
-            .into_os_string(),
-    );
-    candidates.into_iter().find(|candidate| {
-        Command::new(candidate)
-            .arg("--version")
-            .output()
-            .is_ok_and(|output| output.status.success())
-    })
+    common::oracle_python_or_explain(Some("SEMA_LP_PYTHON"), &["numpy", "scipy"])
 }
 
 fn require_oracle() -> bool {
-    std::env::var_os("SEMA_REQUIRE_PYTHON_PARITY").is_some_and(|value| value == "1")
+    common::require_parity()
 }
 
 fn corpus() -> Vec<Case> {
@@ -170,7 +158,7 @@ fn bounded_lp_matches_pinned_scipy_for_500_classified_cases() {
     let Some(python) = oracle_python() else {
         assert!(
             !require_oracle(),
-            "required SciPy LP oracle unavailable via SEMA_LP_PYTHON, SEMA_PYTHON, or repository .venv"
+            "required SciPy LP oracle unavailable via SEMA_LP_PYTHON or SEMA_PYTHON"
         );
         eprintln!("CASCALC-EVIDENCE gate=scipy-lp SKIP cause=python-oracle-unavailable");
         return;

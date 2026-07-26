@@ -9,6 +9,8 @@ use sema_math::{
     normal_sf, MathError,
 };
 
+mod common;
+
 const CASES: usize = 1_024;
 const PPF_CASES: usize = 1_024;
 const LOG_PPF_CASES: usize = 1_024;
@@ -217,11 +219,7 @@ fn log_ppf_corpus() -> Vec<(f64, f64, f64)> {
 }
 
 fn python() -> Option<OsString> {
-    std::env::var_os("SEMA_PYTHON").or_else(|| {
-        let path =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.venv/bin/python3");
-        path.is_file().then(|| path.into_os_string())
-    })
+    common::oracle_python_or_explain(None, &["scipy", "mpmath"])
 }
 
 fn close(actual: f64, expected: f64, conditioning: f64) -> bool {
@@ -285,7 +283,12 @@ fn assert_normal_logppf_matches_pinned_scipy(
 
 #[test]
 fn bounded_normal_functions_match_pinned_scipy() {
-    let python = python().expect("missing pinned Normal-distribution Python oracle");
+    let Some(python) = python() else {
+        // Unconfigured oracle: `oracle_python_or_explain` already printed the
+        // cause, so skip rather than fail. A CONFIGURED-but-unusable
+        // interpreter panics inside that helper and never reaches here.
+        return;
+    };
     let corpus = corpus();
     let ppf_corpus = ppf_corpus();
     let log_ppf_corpus = log_ppf_corpus();
