@@ -10,6 +10,8 @@ use sema_math::{
     sphere_distance, sphere_exp, sphere_geodesic, sphere_log, sphere_project, sphere_tangent,
 };
 
+mod common;
+
 const CASES: usize = 32;
 const TIMEOUT: Duration = Duration::from_secs(60);
 const ORACLE: &str = r#"
@@ -134,11 +136,7 @@ for index in range(32):
 "#;
 
 fn python() -> Option<OsString> {
-    std::env::var_os("SEMA_PYTHON").or_else(|| {
-        let path =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.venv/bin/python3");
-        path.is_file().then(|| path.into_os_string())
-    })
+    common::oracle_python_or_explain(None, &["numpy", "scipy"])
 }
 
 fn floats(text: &str) -> Vec<f64> {
@@ -194,12 +192,20 @@ fn facets_for(index: usize) -> Vec<Vec<usize>> {
 
 #[test]
 fn bounded_geometry_manifolds_and_topology_match_pinned_numpy_scipy() {
-    let python = python().expect("missing pinned geometry Python oracle");
+    let Some(python) = python() else {
+        // Unconfigured oracle: `oracle_python_or_explain` already printed the
+        // cause, so skip rather than fail. A CONFIGURED-but-unusable
+        // interpreter panics inside that helper and never reaches here.
+        return;
+    };
     let unique = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-    let directory = std::env::temp_dir().join(format!("sema-geometry-oracle-{unique}"));
+    let directory = std::env::temp_dir().join(format!(
+        "sema-geometry-oracle-{}-{unique}",
+        std::process::id()
+    ));
     fs::create_dir_all(&directory).unwrap();
     let output = directory.join("output.txt");
     let error = directory.join("error.txt");

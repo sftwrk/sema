@@ -1,0 +1,5586 @@
+{
+ "schema": "sema.circuitframe-assembly/v1",
+ "configuration_variant": "circuitframe",
+ "generated_by": "magna_ev_digital_twin.assembly.assembly_export",
+ "provenance": "assumed \u2014 representative assembly model authored in Sema, not supplier CAD",
+ "frame": {
+  "origin": "ground plane at mid-wheelbase",
+  "x": "forward",
+  "y": "left",
+  "z": "up",
+  "front_axle_x_m": 1.445,
+  "rear_axle_x_m": -1.445,
+  "half_track_m": 0.8175,
+  "wheel_radius_m": 0.3695,
+  "wheelbase_m": 2.89,
+  "length_m": 4.751,
+  "width_m": 1.921,
+  "height_m": 1.624,
+  "nose_x_m": 2.311,
+  "tail_x_m": -2.44,
+  "ride_height_m": 0.167
+ },
+ "mass_properties": {
+  "total_mass_kg": 2108.2,
+  "sprung_mass_kg": 1896.8,
+  "unsprung_mass_kg": 211.4,
+  "cg_x_m": 0.0214,
+  "cg_y_m": 0.0098,
+  "cg_z_m": 0.5564,
+  "ixx_kg_m2": 418.3,
+  "iyy_kg_m2": 1655.6,
+  "izz_kg_m2": 1740.1,
+  "front_axle_load_kg": 1069.7,
+  "rear_axle_load_kg": 1038.5,
+  "front_mass_fraction": 0.5074,
+  "wheelbase_m": 2.89,
+  "cg_height_m": 0.5564,
+  "part_count": 38,
+  "instance_count": 757,
+  "closure_residual_kg": 0.0
+ },
+ "placements": [
+  {
+   "part_id": "body-shell",
+   "name": "Painted body shell",
+   "group": "body",
+   "pattern": "single",
+   "instances": 1,
+   "mass_kg": 236.0,
+   "centre": [
+    -0.06,
+    0.0,
+    0.95
+   ],
+   "extent": [
+    4.62,
+    1.86,
+    1.1
+   ],
+   "span": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "instance_centres": [
+    [
+     -0.06,
+     0.0,
+     0.95
+    ]
+   ],
+   "unsprung_fraction": 0.0
+  },
+  {
+   "part_id": "floor-pan",
+   "name": "Structural floor pan",
+   "group": "chassis",
+   "pattern": "single",
+   "instances": 1,
+   "mass_kg": 82.0,
+   "centre": [
+    0.0,
+    0.0,
+    0.24
+   ],
+   "extent": [
+    3.3,
+    1.52,
+    0.09
+   ],
+   "span": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "instance_centres": [
+    [
+     0.0,
+     0.0,
+     0.24
+    ]
+   ],
+   "unsprung_fraction": 0.0
+  },
+  {
+   "part_id": "front-subframe",
+   "name": "Front subframe",
+   "group": "chassis",
+   "pattern": "single",
+   "instances": 1,
+   "mass_kg": 31.0,
+   "centre": [
+    1.34,
+    0.0,
+    0.34
+   ],
+   "extent": [
+    0.86,
+    1.42,
+    0.22
+   ],
+   "span": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "instance_centres": [
+    [
+     1.34,
+     0.0,
+     0.34
+    ]
+   ],
+   "unsprung_fraction": 0.0
+  },
+  {
+   "part_id": "rear-subframe",
+   "name": "Rear subframe",
+   "group": "chassis",
+   "pattern": "single",
+   "instances": 1,
+   "mass_kg": 34.0,
+   "centre": [
+    -1.36,
+    0.0,
+    0.36
+   ],
+   "extent": [
+    0.92,
+    1.42,
+    0.24
+   ],
+   "span": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "instance_centres": [
+    [
+     -1.36,
+     0.0,
+     0.36
+    ]
+   ],
+   "unsprung_fraction": 0.0
+  },
+  {
+   "part_id": "sill-panels",
+   "name": "Structural sill conductor panels",
+   "group": "electrical",
+   "pattern": "lateral_pair",
+   "instances": 2,
+   "mass_kg": 26.0,
+   "centre": [
+    0.0,
+    0.79,
+    0.33
+   ],
+   "extent": [
+    2.94,
+    0.13,
+    0.19
+   ],
+   "span": [
+    0.0,
+    1.58,
+    0.0
+   ],
+   "instance_centres": [
+    [
+     0.0,
+     0.79,
+     0.33
+    ],
+    [
+     0.0,
+     -0.79,
+     0.33
+    ]
+   ],
+   "unsprung_fraction": 0.0
+  },
+  {
+   "part_id": "battery-enclosure",
+   "name": "Structural battery enclosure",
+   "group": "energy",
+   "pattern": "single",
+   "instances": 1,
+   "mass_kg": 118.0,
+   "centre": [
+    -0.02,
+    0.0,
+    0.3
+   ],
+   "extent": [
+    2.86,
+    1.48,
+    0.15
+   ],
+   "span": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "instance_centres": [
+    [
+     -0.02,
+     0.0,
+     0.3
+    ]
+   ],
+   "unsprung_fraction": 0.0
+  },
+  {
+   "part_id": "battery-modules",
+   "name": "Battery modules",
+   "group": "energy",
+   "pattern": "distributed",
+   "instances": 24,
+   "mass_kg": 438.0,
+   "centre": [
+    -0.02,
+    0.0,
+    0.32
+   ],
+   "extent": [
+    2.7,
+    1.36,
+    0.11
+   ],
+   "span": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "instance_centres": [
+    [
+     -0.02,
+     0.0,
+     0.32
+    ]
+   ],
+   "unsprung_fraction": 0.0
+  },
+  {
+   "part_id": "battery-management",
+   "name": "Battery management master",
+   "group": "control",
+   "pattern": "single",
+   "instances": 1,
+   "mass_kg": 6.0,
+   "centre": [
+    -1.22,
+    0.32,
+    0.42
+   ],
+   "extent": [
+    0.14,
+    0.09,
+    0.03
+   ],
+   "span": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "instance_centres": [
+    [
+     -1.22,
+     0.32,
+     0.42
+    ]
+   ],
+   "unsprung_fraction": 0.0
+  },
+  {
+   "part_id": "hv-junction",
+   "name": "HV junction and protection unit",
+   "group": "electrical",
+   "pattern": "single",
+   "instances": 1,
+   "mass_kg": 13.0,
+   "centre": [
+    0.94,
+    -0.34,
+    0.46
+   ],
+   "extent": [
+    0.3,
+    0.22,
+    0.16
+   ],
+   "span": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "instance_centres": [
+    [
+     0.94,
+     -0.34,
+     0.46
+    ]
+   ],
+   "unsprung_fraction": 0.0
+  },
+  {
+   "part_id": "charge-port",
+   "name": "CCS charge port",
+   "group": "energy",
+   "pattern": "single",
+   "instances": 1,
+   "mass_kg": 4.0,
+   "centre": [
+    -1.92,
+    -0.86,
+    0.86
+   ],
+   "extent": [
+    0.16,
+    0.1,
+    0.2
+   ],
+   "span": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "instance_centres": [
+    [
+     -1.92,
+     -0.86,
+     0.86
+    ]
+   ],
+   "unsprung_fraction": 0.0
+  },
+  {
+   "part_id": "onboard-charger",
+   "name": "On-board charger",
+   "group": "energy",
+   "pattern": "single",
+   "instances": 1,
+   "mass_kg": 14.0,
+   "centre": [
+    -1.28,
+    0.42,
+    0.5
+   ],
+   "extent": [
+    0.34,
+    0.26,
+    0.14
+   ],
+   "span": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "instance_centres": [
+    [
+     -1.28,
+     0.42,
+     0.5
+    ]
+   ],
+   "unsprung_fraction": 0.0
+  },
+  {
+   "part_id": "dc-dc",
+   "name": "High-to-low voltage converter",
+   "group": "energy",
+   "pattern": "single",
+   "instances": 1,
+   "mass_kg": 8.0,
+   "centre": [
+    1.06,
+    0.36,
+    0.48
+   ],
+   "extent": [
+    0.26,
+    0.2,
+    0.12
+   ],
+   "span": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "instance_centres": [
+    [
+     1.06,
+     0.36,
+     0.48
+    ]
+   ],
+   "unsprung_fraction": 0.0
+  },
+  {
+   "part_id": "front-inverter",
+   "name": "Front inverter",
+   "group": "drive",
+   "pattern": "single",
+   "instances": 1,
+   "mass_kg": 11.0,
+   "centre": [
+    1.28,
+    -0.22,
+    0.52
+   ],
+   "extent": [
+    0.3,
+    0.26,
+    0.16
+   ],
+   "span": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "instance_centres": [
+    [
+     1.28,
+     -0.22,
+     0.52
+    ]
+   ],
+   "unsprung_fraction": 0.0
+  },
+  {
+   "part_id": "rear-inverter",
+   "name": "Rear inverter",
+   "group": "drive",
+   "pattern": "single",
+   "instances": 1,
+   "mass_kg": 12.0,
+   "centre": [
+    -1.3,
+    -0.2,
+    0.54
+   ],
+   "extent": [
+    0.32,
+    0.26,
+    0.16
+   ],
+   "span": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "instance_centres": [
+    [
+     -1.3,
+     -0.2,
+     0.54
+    ]
+   ],
+   "unsprung_fraction": 0.0
+  },
+  {
+   "part_id": "front-motor",
+   "name": "Front electric drive motor",
+   "group": "drive",
+   "pattern": "single",
+   "instances": 1,
+   "mass_kg": 58.0,
+   "centre": [
+    1.44,
+    0.0,
+    0.4
+   ],
+   "extent": [
+    0.32,
+    0.52,
+    0.32
+   ],
+   "span": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "instance_centres": [
+    [
+     1.44,
+     0.0,
+     0.4
+    ]
+   ],
+   "unsprung_fraction": 0.0
+  },
+  {
+   "part_id": "rear-motor",
+   "name": "Rear electric drive motor",
+   "group": "drive",
+   "pattern": "single",
+   "instances": 1,
+   "mass_kg": 71.0,
+   "centre": [
+    -1.46,
+    0.0,
+    0.42
+   ],
+   "extent": [
+    0.36,
+    0.56,
+    0.34
+   ],
+   "span": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "instance_centres": [
+    [
+     -1.46,
+     0.0,
+     0.42
+    ]
+   ],
+   "unsprung_fraction": 0.0
+  },
+  {
+   "part_id": "reduction-gears",
+   "name": "Single-speed reduction gears",
+   "group": "drive",
+   "pattern": "longitudinal_pair",
+   "instances": 2,
+   "mass_kg": 42.0,
+   "centre": [
+    -1.46,
+    0.3,
+    0.38
+   ],
+   "extent": [
+    0.2,
+    0.26,
+    0.28
+   ],
+   "span": [
+    2.89,
+    0.0,
+    0.0
+   ],
+   "instance_centres": [
+    [
+     1.445,
+     0.3,
+     0.38
+    ],
+    [
+     -1.445,
+     0.3,
+     0.38
+    ]
+   ],
+   "unsprung_fraction": 0.0
+  },
+  {
+   "part_id": "wheels",
+   "name": "Aerodynamic alloy wheels",
+   "group": "motion",
+   "pattern": "corner_quad",
+   "instances": 4,
+   "mass_kg": 52.0,
+   "centre": [
+    1.445,
+    0.8175,
+    0.3695
+   ],
+   "extent": [
+    0.62,
+    0.22,
+    0.62
+   ],
+   "span": [
+    2.89,
+    1.635,
+    0.0
+   ],
+   "instance_centres": [
+    [
+     1.445,
+     0.8175,
+     0.3695
+    ],
+    [
+     1.445,
+     -0.8175,
+     0.3695
+    ],
+    [
+     -1.445,
+     0.8175,
+     0.3695
+    ],
+    [
+     -1.445,
+     -0.8175,
+     0.3695
+    ]
+   ],
+   "unsprung_fraction": 1.0
+  },
+  {
+   "part_id": "tires",
+   "name": "Road tires",
+   "group": "motion",
+   "pattern": "corner_quad",
+   "instances": 4,
+   "mass_kg": 48.0,
+   "centre": [
+    1.445,
+    0.8175,
+    0.3695
+   ],
+   "extent": [
+    0.739,
+    0.255,
+    0.739
+   ],
+   "span": [
+    2.89,
+    1.635,
+    0.0
+   ],
+   "instance_centres": [
+    [
+     1.445,
+     0.8175,
+     0.3695
+    ],
+    [
+     1.445,
+     -0.8175,
+     0.3695
+    ],
+    [
+     -1.445,
+     0.8175,
+     0.3695
+    ],
+    [
+     -1.445,
+     -0.8175,
+     0.3695
+    ]
+   ],
+   "unsprung_fraction": 1.0
+  },
+  {
+   "part_id": "suspension",
+   "name": "Air spring and multi-link suspension",
+   "group": "motion",
+   "pattern": "corner_quad",
+   "instances": 4,
+   "mass_kg": 104.0,
+   "centre": [
+    1.445,
+    0.66,
+    0.4
+   ],
+   "extent": [
+    0.42,
+    0.44,
+    0.52
+   ],
+   "span": [
+    2.89,
+    1.32,
+    0.0
+   ],
+   "instance_centres": [
+    [
+     1.445,
+     0.66,
+     0.4
+    ],
+    [
+     1.445,
+     -0.66,
+     0.4
+    ],
+    [
+     -1.445,
+     0.66,
+     0.4
+    ],
+    [
+     -1.445,
+     -0.66,
+     0.4
+    ]
+   ],
+   "unsprung_fraction": 0.45
+  },
+  {
+   "part_id": "steering",
+   "name": "Electric steering system",
+   "group": "motion",
+   "pattern": "single",
+   "instances": 1,
+   "mass_kg": 23.0,
+   "centre": [
+    1.2,
+    0.0,
+    0.42
+   ],
+   "extent": [
+    0.14,
+    1.18,
+    0.14
+   ],
+   "span": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "instance_centres": [
+    [
+     1.2,
+     0.0,
+     0.42
+    ]
+   ],
+   "unsprung_fraction": 0.0
+  },
+  {
+   "part_id": "brakes",
+   "name": "Brake-by-wire corner modules",
+   "group": "motion",
+   "pattern": "corner_quad",
+   "instances": 4,
+   "mass_kg": 76.0,
+   "centre": [
+    1.445,
+    0.72,
+    0.3695
+   ],
+   "extent": [
+    0.36,
+    0.14,
+    0.36
+   ],
+   "span": [
+    2.89,
+    1.44,
+    0.0
+   ],
+   "instance_centres": [
+    [
+     1.445,
+     0.72,
+     0.3695
+    ],
+    [
+     1.445,
+     -0.72,
+     0.3695
+    ],
+    [
+     -1.445,
+     0.72,
+     0.3695
+    ],
+    [
+     -1.445,
+     -0.72,
+     0.3695
+    ]
+   ],
+   "unsprung_fraction": 0.85
+  },
+  {
+   "part_id": "thermal-loop",
+   "name": "Battery and powertrain thermal loop",
+   "group": "thermal",
+   "pattern": "distributed",
+   "instances": 1,
+   "mass_kg": 31.0,
+   "centre": [
+    0.3,
+    0.0,
+    0.44
+   ],
+   "extent": [
+    3.2,
+    1.2,
+    0.1
+   ],
+   "span": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "instance_centres": [
+    [
+     0.3,
+     0.0,
+     0.44
+    ]
+   ],
+   "unsprung_fraction": 0.0
+  },
+  {
+   "part_id": "heat-pump",
+   "name": "Cabin and battery heat pump",
+   "group": "thermal",
+   "pattern": "single",
+   "instances": 1,
+   "mass_kg": 24.0,
+   "centre": [
+    1.62,
+    0.3,
+    0.62
+   ],
+   "extent": [
+    0.34,
+    0.3,
+    0.3
+   ],
+   "span": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "instance_centres": [
+    [
+     1.62,
+     0.3,
+     0.62
+    ]
+   ],
+   "unsprung_fraction": 0.0
+  },
+  {
+   "part_id": "front-zone-controller",
+   "name": "Front zone controller",
+   "group": "control",
+   "pattern": "single",
+   "instances": 1,
+   "mass_kg": 2.2,
+   "centre": [
+    1.62,
+    -0.42,
+    0.66
+   ],
+   "extent": [
+    0.13,
+    0.1,
+    0.03
+   ],
+   "span": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "instance_centres": [
+    [
+     1.62,
+     -0.42,
+     0.66
+    ]
+   ],
+   "unsprung_fraction": 0.0
+  },
+  {
+   "part_id": "rear-zone-controller",
+   "name": "Rear zone controller",
+   "group": "control",
+   "pattern": "single",
+   "instances": 1,
+   "mass_kg": 2.2,
+   "centre": [
+    -1.72,
+    -0.4,
+    0.62
+   ],
+   "extent": [
+    0.13,
+    0.1,
+    0.03
+   ],
+   "span": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "instance_centres": [
+    [
+     -1.72,
+     -0.4,
+     0.62
+    ]
+   ],
+   "unsprung_fraction": 0.0
+  },
+  {
+   "part_id": "cabin-zone-controller",
+   "name": "Cabin zone controller",
+   "group": "control",
+   "pattern": "single",
+   "instances": 1,
+   "mass_kg": 1.8,
+   "centre": [
+    0.42,
+    -0.52,
+    0.74
+   ],
+   "extent": [
+    0.12,
+    0.09,
+    0.03
+   ],
+   "span": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "instance_centres": [
+    [
+     0.42,
+     -0.52,
+     0.74
+    ]
+   ],
+   "unsprung_fraction": 0.0
+  },
+  {
+   "part_id": "central-compute",
+   "name": "Central vehicle compute",
+   "group": "control",
+   "pattern": "single",
+   "instances": 1,
+   "mass_kg": 5.0,
+   "centre": [
+    0.86,
+    0.0,
+    0.62
+   ],
+   "extent": [
+    0.26,
+    0.22,
+    0.06
+   ],
+   "span": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "instance_centres": [
+    [
+     0.86,
+     0.0,
+     0.62
+    ]
+   ],
+   "unsprung_fraction": 0.0
+  },
+  {
+   "part_id": "lv-battery",
+   "name": "Low-voltage battery",
+   "group": "energy",
+   "pattern": "single",
+   "instances": 1,
+   "mass_kg": 12.0,
+   "centre": [
+    1.7,
+    0.46,
+    0.52
+   ],
+   "extent": [
+    0.22,
+    0.16,
+    0.18
+   ],
+   "span": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "instance_centres": [
+    [
+     1.7,
+     0.46,
+     0.52
+    ]
+   ],
+   "unsprung_fraction": 0.0
+  },
+  {
+   "part_id": "sensors",
+   "name": "Vehicle sensing suite",
+   "group": "control",
+   "pattern": "distributed",
+   "instances": 28,
+   "mass_kg": 18.0,
+   "centre": [
+    0.2,
+    0.0,
+    1.14
+   ],
+   "extent": [
+    4.3,
+    1.8,
+    0.9
+   ],
+   "span": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "instance_centres": [
+    [
+     0.2,
+     0.0,
+     1.14
+    ]
+   ],
+   "unsprung_fraction": 0.0
+  },
+  {
+   "part_id": "lamps",
+   "name": "Exterior lighting",
+   "group": "electrical",
+   "pattern": "distributed",
+   "instances": 6,
+   "mass_kg": 16.0,
+   "centre": [
+    0.0,
+    0.0,
+    0.86
+   ],
+   "extent": [
+    4.5,
+    1.84,
+    0.24
+   ],
+   "span": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "instance_centres": [
+    [
+     0.0,
+     0.0,
+     0.86
+    ]
+   ],
+   "unsprung_fraction": 0.0
+  },
+  {
+   "part_id": "glazing",
+   "name": "Laminated glazing",
+   "group": "body",
+   "pattern": "distributed",
+   "instances": 6,
+   "mass_kg": 47.0,
+   "centre": [
+    -0.1,
+    0.0,
+    1.28
+   ],
+   "extent": [
+    3.3,
+    1.6,
+    0.62
+   ],
+   "span": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "instance_centres": [
+    [
+     -0.1,
+     0.0,
+     1.28
+    ]
+   ],
+   "unsprung_fraction": 0.0
+  },
+  {
+   "part_id": "closures",
+   "name": "Doors and closures",
+   "group": "body",
+   "pattern": "distributed",
+   "instances": 6,
+   "mass_kg": 112.0,
+   "centre": [
+    -0.1,
+    0.0,
+    0.92
+   ],
+   "extent": [
+    4.3,
+    1.9,
+    0.96
+   ],
+   "span": [
+    3.82,
+    1.86,
+    0.22
+   ],
+   "instance_centres": [
+    [
+     0.62,
+     0.93,
+     0.92
+    ],
+    [
+     0.62,
+     -0.93,
+     0.92
+    ],
+    [
+     -0.6,
+     0.93,
+     0.92
+    ],
+    [
+     -0.6,
+     -0.93,
+     0.92
+    ],
+    [
+     1.8,
+     0.0,
+     0.94
+    ],
+    [
+     -2.02,
+     0.0,
+     1.14
+    ]
+   ],
+   "unsprung_fraction": 0.0
+  },
+  {
+   "part_id": "seats",
+   "name": "Seats and occupant structures",
+   "group": "cabin",
+   "pattern": "distributed",
+   "instances": 5,
+   "mass_kg": 96.0,
+   "centre": [
+    -0.1,
+    0.0,
+    0.76
+   ],
+   "extent": [
+    2.1,
+    1.44,
+    0.72
+   ],
+   "span": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "instance_centres": [
+    [
+     -0.1,
+     0.0,
+     0.76
+    ]
+   ],
+   "unsprung_fraction": 0.0
+  },
+  {
+   "part_id": "interior",
+   "name": "Interior, HMI and trim",
+   "group": "cabin",
+   "pattern": "distributed",
+   "instances": 1,
+   "mass_kg": 118.0,
+   "centre": [
+    0.1,
+    0.0,
+    0.82
+   ],
+   "extent": [
+    3.0,
+    1.62,
+    0.9
+   ],
+   "span": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "instance_centres": [
+    [
+     0.1,
+     0.0,
+     0.82
+    ]
+   ],
+   "unsprung_fraction": 0.0
+  },
+  {
+   "part_id": "restraints",
+   "name": "Restraints and airbags",
+   "group": "safety",
+   "pattern": "distributed",
+   "instances": 1,
+   "mass_kg": 34.0,
+   "centre": [
+    0.3,
+    0.0,
+    0.98
+   ],
+   "extent": [
+    3.0,
+    1.6,
+    0.6
+   ],
+   "span": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "instance_centres": [
+    [
+     0.3,
+     0.0,
+     0.98
+    ]
+   ],
+   "unsprung_fraction": 0.0
+  },
+  {
+   "part_id": "fasteners-seals",
+   "name": "Fasteners, adhesives and seals",
+   "group": "manufacturing",
+   "pattern": "distributed",
+   "instances": 620,
+   "mass_kg": 63.0,
+   "centre": [
+    0.0,
+    0.0,
+    0.72
+   ],
+   "extent": [
+    4.4,
+    1.84,
+    1.3
+   ],
+   "span": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "instance_centres": [
+    [
+     0.0,
+     0.0,
+     0.72
+    ]
+   ],
+   "unsprung_fraction": 0.0
+  },
+  {
+   "part_id": "service-links",
+   "name": "Harness and serviceable connector set",
+   "group": "electrical",
+   "pattern": "distributed",
+   "instances": 18,
+   "mass_kg": 19.0,
+   "centre": [
+    0.0,
+    0.0,
+    0.5
+   ],
+   "extent": [
+    4.2,
+    1.7,
+    0.9
+   ],
+   "span": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "instance_centres": [
+    [
+     0.0,
+     0.0,
+     0.5
+    ]
+   ],
+   "unsprung_fraction": 0.0
+  }
+ ],
+ "ports": [
+  {
+   "id": "suspension.mechanical.fl-lca-rail",
+   "part": "suspension",
+   "kind": "mechanical",
+   "mate_port": "front-subframe.mechanical.fl-lca-boss",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "front-subframe.mechanical.fl-lca-boss",
+   "part": "front-subframe",
+   "kind": "mechanical",
+   "mate_port": "suspension.mechanical.fl-lca-rail",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "suspension.mechanical.fl-uca-rail",
+   "part": "suspension",
+   "kind": "mechanical",
+   "mate_port": "front-subframe.mechanical.fl-uca-boss",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "front-subframe.mechanical.fl-uca-boss",
+   "part": "front-subframe",
+   "kind": "mechanical",
+   "mate_port": "suspension.mechanical.fl-uca-rail",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "suspension.mechanical.fl-damper-top",
+   "part": "suspension",
+   "kind": "mechanical",
+   "mate_port": "body-shell.mechanical.fl-turret",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "body-shell.mechanical.fl-turret",
+   "part": "body-shell",
+   "kind": "mechanical",
+   "mate_port": "suspension.mechanical.fl-damper-top",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "wheels.mechanical.fl-stud-circle",
+   "part": "wheels",
+   "kind": "mechanical",
+   "mate_port": "suspension.mechanical.fl-hub-flange",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "suspension.mechanical.fl-hub-flange",
+   "part": "suspension",
+   "kind": "mechanical",
+   "mate_port": "wheels.mechanical.fl-stud-circle",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "tires.mechanical.fl-bead",
+   "part": "tires",
+   "kind": "mechanical",
+   "mate_port": "wheels.mechanical.fl-rim",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "wheels.mechanical.fl-rim",
+   "part": "wheels",
+   "kind": "mechanical",
+   "mate_port": "tires.mechanical.fl-bead",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "brakes.mechanical.fl-caliper-boss",
+   "part": "brakes",
+   "kind": "mechanical",
+   "mate_port": "suspension.mechanical.fl-caliper-mount",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "suspension.mechanical.fl-caliper-mount",
+   "part": "suspension",
+   "kind": "mechanical",
+   "mate_port": "brakes.mechanical.fl-caliper-boss",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "brakes.data.fl-bbw-link",
+   "part": "brakes",
+   "kind": "data",
+   "mate_port": "front-zone-controller.data.fl-brake",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "front-zone-controller.data.fl-brake",
+   "part": "front-zone-controller",
+   "kind": "data",
+   "mate_port": "brakes.data.fl-bbw-link",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "reduction-gears.mechanical.fl-output-spline",
+   "part": "reduction-gears",
+   "kind": "mechanical",
+   "mate_port": "wheels.mechanical.fl-shaft-spline",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "wheels.mechanical.fl-shaft-spline",
+   "part": "wheels",
+   "kind": "mechanical",
+   "mate_port": "reduction-gears.mechanical.fl-output-spline",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "suspension.mechanical.fr-lca-rail",
+   "part": "suspension",
+   "kind": "mechanical",
+   "mate_port": "front-subframe.mechanical.fr-lca-boss",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "front-subframe.mechanical.fr-lca-boss",
+   "part": "front-subframe",
+   "kind": "mechanical",
+   "mate_port": "suspension.mechanical.fr-lca-rail",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "suspension.mechanical.fr-uca-rail",
+   "part": "suspension",
+   "kind": "mechanical",
+   "mate_port": "front-subframe.mechanical.fr-uca-boss",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "front-subframe.mechanical.fr-uca-boss",
+   "part": "front-subframe",
+   "kind": "mechanical",
+   "mate_port": "suspension.mechanical.fr-uca-rail",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "suspension.mechanical.fr-damper-top",
+   "part": "suspension",
+   "kind": "mechanical",
+   "mate_port": "body-shell.mechanical.fr-turret",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "body-shell.mechanical.fr-turret",
+   "part": "body-shell",
+   "kind": "mechanical",
+   "mate_port": "suspension.mechanical.fr-damper-top",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "wheels.mechanical.fr-stud-circle",
+   "part": "wheels",
+   "kind": "mechanical",
+   "mate_port": "suspension.mechanical.fr-hub-flange",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "suspension.mechanical.fr-hub-flange",
+   "part": "suspension",
+   "kind": "mechanical",
+   "mate_port": "wheels.mechanical.fr-stud-circle",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "tires.mechanical.fr-bead",
+   "part": "tires",
+   "kind": "mechanical",
+   "mate_port": "wheels.mechanical.fr-rim",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "wheels.mechanical.fr-rim",
+   "part": "wheels",
+   "kind": "mechanical",
+   "mate_port": "tires.mechanical.fr-bead",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "brakes.mechanical.fr-caliper-boss",
+   "part": "brakes",
+   "kind": "mechanical",
+   "mate_port": "suspension.mechanical.fr-caliper-mount",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "suspension.mechanical.fr-caliper-mount",
+   "part": "suspension",
+   "kind": "mechanical",
+   "mate_port": "brakes.mechanical.fr-caliper-boss",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "brakes.data.fr-bbw-link",
+   "part": "brakes",
+   "kind": "data",
+   "mate_port": "front-zone-controller.data.fr-brake",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "front-zone-controller.data.fr-brake",
+   "part": "front-zone-controller",
+   "kind": "data",
+   "mate_port": "brakes.data.fr-bbw-link",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "reduction-gears.mechanical.fr-output-spline",
+   "part": "reduction-gears",
+   "kind": "mechanical",
+   "mate_port": "wheels.mechanical.fr-shaft-spline",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "wheels.mechanical.fr-shaft-spline",
+   "part": "wheels",
+   "kind": "mechanical",
+   "mate_port": "reduction-gears.mechanical.fr-output-spline",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "suspension.mechanical.rl-lca-rail",
+   "part": "suspension",
+   "kind": "mechanical",
+   "mate_port": "rear-subframe.mechanical.rl-lca-boss",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "rear-subframe.mechanical.rl-lca-boss",
+   "part": "rear-subframe",
+   "kind": "mechanical",
+   "mate_port": "suspension.mechanical.rl-lca-rail",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "suspension.mechanical.rl-uca-rail",
+   "part": "suspension",
+   "kind": "mechanical",
+   "mate_port": "rear-subframe.mechanical.rl-uca-boss",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "rear-subframe.mechanical.rl-uca-boss",
+   "part": "rear-subframe",
+   "kind": "mechanical",
+   "mate_port": "suspension.mechanical.rl-uca-rail",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "suspension.mechanical.rl-damper-top",
+   "part": "suspension",
+   "kind": "mechanical",
+   "mate_port": "body-shell.mechanical.rl-turret",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "body-shell.mechanical.rl-turret",
+   "part": "body-shell",
+   "kind": "mechanical",
+   "mate_port": "suspension.mechanical.rl-damper-top",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "wheels.mechanical.rl-stud-circle",
+   "part": "wheels",
+   "kind": "mechanical",
+   "mate_port": "suspension.mechanical.rl-hub-flange",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "suspension.mechanical.rl-hub-flange",
+   "part": "suspension",
+   "kind": "mechanical",
+   "mate_port": "wheels.mechanical.rl-stud-circle",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "tires.mechanical.rl-bead",
+   "part": "tires",
+   "kind": "mechanical",
+   "mate_port": "wheels.mechanical.rl-rim",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "wheels.mechanical.rl-rim",
+   "part": "wheels",
+   "kind": "mechanical",
+   "mate_port": "tires.mechanical.rl-bead",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "brakes.mechanical.rl-caliper-boss",
+   "part": "brakes",
+   "kind": "mechanical",
+   "mate_port": "suspension.mechanical.rl-caliper-mount",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "suspension.mechanical.rl-caliper-mount",
+   "part": "suspension",
+   "kind": "mechanical",
+   "mate_port": "brakes.mechanical.rl-caliper-boss",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "brakes.data.rl-bbw-link",
+   "part": "brakes",
+   "kind": "data",
+   "mate_port": "rear-zone-controller.data.rl-brake",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "rear-zone-controller.data.rl-brake",
+   "part": "rear-zone-controller",
+   "kind": "data",
+   "mate_port": "brakes.data.rl-bbw-link",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "reduction-gears.mechanical.rl-output-spline",
+   "part": "reduction-gears",
+   "kind": "mechanical",
+   "mate_port": "wheels.mechanical.rl-shaft-spline",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "wheels.mechanical.rl-shaft-spline",
+   "part": "wheels",
+   "kind": "mechanical",
+   "mate_port": "reduction-gears.mechanical.rl-output-spline",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "suspension.mechanical.rr-lca-rail",
+   "part": "suspension",
+   "kind": "mechanical",
+   "mate_port": "rear-subframe.mechanical.rr-lca-boss",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "rear-subframe.mechanical.rr-lca-boss",
+   "part": "rear-subframe",
+   "kind": "mechanical",
+   "mate_port": "suspension.mechanical.rr-lca-rail",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "suspension.mechanical.rr-uca-rail",
+   "part": "suspension",
+   "kind": "mechanical",
+   "mate_port": "rear-subframe.mechanical.rr-uca-boss",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "rear-subframe.mechanical.rr-uca-boss",
+   "part": "rear-subframe",
+   "kind": "mechanical",
+   "mate_port": "suspension.mechanical.rr-uca-rail",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "suspension.mechanical.rr-damper-top",
+   "part": "suspension",
+   "kind": "mechanical",
+   "mate_port": "body-shell.mechanical.rr-turret",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "body-shell.mechanical.rr-turret",
+   "part": "body-shell",
+   "kind": "mechanical",
+   "mate_port": "suspension.mechanical.rr-damper-top",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "wheels.mechanical.rr-stud-circle",
+   "part": "wheels",
+   "kind": "mechanical",
+   "mate_port": "suspension.mechanical.rr-hub-flange",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "suspension.mechanical.rr-hub-flange",
+   "part": "suspension",
+   "kind": "mechanical",
+   "mate_port": "wheels.mechanical.rr-stud-circle",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "tires.mechanical.rr-bead",
+   "part": "tires",
+   "kind": "mechanical",
+   "mate_port": "wheels.mechanical.rr-rim",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "wheels.mechanical.rr-rim",
+   "part": "wheels",
+   "kind": "mechanical",
+   "mate_port": "tires.mechanical.rr-bead",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "brakes.mechanical.rr-caliper-boss",
+   "part": "brakes",
+   "kind": "mechanical",
+   "mate_port": "suspension.mechanical.rr-caliper-mount",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "suspension.mechanical.rr-caliper-mount",
+   "part": "suspension",
+   "kind": "mechanical",
+   "mate_port": "brakes.mechanical.rr-caliper-boss",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "brakes.data.rr-bbw-link",
+   "part": "brakes",
+   "kind": "data",
+   "mate_port": "rear-zone-controller.data.rr-brake",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "rear-zone-controller.data.rr-brake",
+   "part": "rear-zone-controller",
+   "kind": "data",
+   "mate_port": "brakes.data.rr-bbw-link",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "reduction-gears.mechanical.rr-output-spline",
+   "part": "reduction-gears",
+   "kind": "mechanical",
+   "mate_port": "wheels.mechanical.rr-shaft-spline",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "wheels.mechanical.rr-shaft-spline",
+   "part": "wheels",
+   "kind": "mechanical",
+   "mate_port": "reduction-gears.mechanical.rr-output-spline",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "sill-panels.mechanical.left-bond-flange",
+   "part": "sill-panels",
+   "kind": "mechanical",
+   "mate_port": "floor-pan.mechanical.left-sill-flange",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "floor-pan.mechanical.left-sill-flange",
+   "part": "floor-pan",
+   "kind": "mechanical",
+   "mate_port": "sill-panels.mechanical.left-bond-flange",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "sill-panels.mechanical.right-bond-flange",
+   "part": "sill-panels",
+   "kind": "mechanical",
+   "mate_port": "floor-pan.mechanical.right-sill-flange",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "floor-pan.mechanical.right-sill-flange",
+   "part": "floor-pan",
+   "kind": "mechanical",
+   "mate_port": "sill-panels.mechanical.right-bond-flange",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "sill-panels.high_voltage.left-hv-inlet",
+   "part": "sill-panels",
+   "kind": "high_voltage",
+   "mate_port": "hv-junction.high_voltage.front-outlet",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "hv-junction.high_voltage.front-outlet",
+   "part": "hv-junction",
+   "kind": "high_voltage",
+   "mate_port": "sill-panels.high_voltage.left-hv-inlet",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "sill-panels.high_voltage.left-hv-outlet",
+   "part": "sill-panels",
+   "kind": "high_voltage",
+   "mate_port": "front-inverter.high_voltage.dc-inlet",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "front-inverter.high_voltage.dc-inlet",
+   "part": "front-inverter",
+   "kind": "high_voltage",
+   "mate_port": "sill-panels.high_voltage.left-hv-outlet",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "sill-panels.low_voltage.left-lv-inlet",
+   "part": "sill-panels",
+   "kind": "low_voltage",
+   "mate_port": "dc-dc.low_voltage.48v-outlet",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "dc-dc.low_voltage.48v-outlet",
+   "part": "dc-dc",
+   "kind": "low_voltage",
+   "mate_port": "sill-panels.low_voltage.left-lv-inlet",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "sill-panels.low_voltage.left-lv-outlet",
+   "part": "sill-panels",
+   "kind": "low_voltage",
+   "mate_port": "front-zone-controller.low_voltage.48v-inlet",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "front-zone-controller.low_voltage.48v-inlet",
+   "part": "front-zone-controller",
+   "kind": "low_voltage",
+   "mate_port": "sill-panels.low_voltage.left-lv-outlet",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "sill-panels.data.left-pair",
+   "part": "sill-panels",
+   "kind": "data",
+   "mate_port": "central-compute.data.front-trunk",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "central-compute.data.front-trunk",
+   "part": "central-compute",
+   "kind": "data",
+   "mate_port": "front-zone-controller.data.trunk",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "battery-enclosure.mechanical.tray-flange-24xm12",
+   "part": "battery-enclosure",
+   "kind": "mechanical",
+   "mate_port": "floor-pan.mechanical.pack-rail",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "floor-pan.mechanical.pack-rail",
+   "part": "floor-pan",
+   "kind": "mechanical",
+   "mate_port": "battery-enclosure.mechanical.tray-flange-24xm12",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "battery-enclosure.high_voltage.pack-outlet",
+   "part": "battery-enclosure",
+   "kind": "high_voltage",
+   "mate_port": "hv-junction.high_voltage.pack-inlet",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "hv-junction.high_voltage.pack-inlet",
+   "part": "hv-junction",
+   "kind": "high_voltage",
+   "mate_port": "battery-enclosure.high_voltage.pack-outlet",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "battery-enclosure.fluid.coolant-inlet",
+   "part": "battery-enclosure",
+   "kind": "fluid",
+   "mate_port": "thermal-loop.fluid.pack-supply",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "thermal-loop.fluid.pack-supply",
+   "part": "thermal-loop",
+   "kind": "fluid",
+   "mate_port": "battery-enclosure.fluid.coolant-inlet",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "battery-enclosure.fluid.coolant-outlet",
+   "part": "battery-enclosure",
+   "kind": "fluid",
+   "mate_port": "thermal-loop.fluid.pack-return",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "thermal-loop.fluid.pack-return",
+   "part": "thermal-loop",
+   "kind": "fluid",
+   "mate_port": "battery-enclosure.fluid.coolant-outlet",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "battery-management.data.pack-supervision",
+   "part": "battery-management",
+   "kind": "data",
+   "mate_port": "battery-modules.data.cell-taps",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "battery-modules.data.cell-taps",
+   "part": "battery-modules",
+   "kind": "data",
+   "mate_port": "battery-management.data.pack-supervision",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "battery-management.data.vehicle-can",
+   "part": "battery-management",
+   "kind": "data",
+   "mate_port": "cabin-zone-controller.data.thermal-net",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "cabin-zone-controller.data.thermal-net",
+   "part": "cabin-zone-controller",
+   "kind": "data",
+   "mate_port": "battery-management.data.vehicle-can",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "hv-junction.high_voltage.rear-outlet",
+   "part": "hv-junction",
+   "kind": "high_voltage",
+   "mate_port": "rear-inverter.high_voltage.dc-inlet",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "rear-inverter.high_voltage.dc-inlet",
+   "part": "rear-inverter",
+   "kind": "high_voltage",
+   "mate_port": "hv-junction.high_voltage.rear-outlet",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "charge-port.high_voltage.ccs-dc",
+   "part": "charge-port",
+   "kind": "high_voltage",
+   "mate_port": "hv-junction.high_voltage.charge-inlet",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "hv-junction.high_voltage.charge-inlet",
+   "part": "hv-junction",
+   "kind": "high_voltage",
+   "mate_port": "charge-port.high_voltage.ccs-dc",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "onboard-charger.high_voltage.ac-dc-outlet",
+   "part": "onboard-charger",
+   "kind": "high_voltage",
+   "mate_port": "hv-junction.high_voltage.obc-inlet",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "hv-junction.high_voltage.obc-inlet",
+   "part": "hv-junction",
+   "kind": "high_voltage",
+   "mate_port": "onboard-charger.high_voltage.ac-dc-outlet",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "dc-dc.high_voltage.hv-inlet",
+   "part": "dc-dc",
+   "kind": "high_voltage",
+   "mate_port": "hv-junction.high_voltage.dcdc-outlet",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "hv-junction.high_voltage.dcdc-outlet",
+   "part": "hv-junction",
+   "kind": "high_voltage",
+   "mate_port": "dc-dc.high_voltage.hv-inlet",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "lv-battery.low_voltage.terminal",
+   "part": "lv-battery",
+   "kind": "low_voltage",
+   "mate_port": "dc-dc.low_voltage.buffer",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "dc-dc.low_voltage.buffer",
+   "part": "dc-dc",
+   "kind": "low_voltage",
+   "mate_port": "lv-battery.low_voltage.terminal",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "front-motor.mechanical.case-flange",
+   "part": "front-motor",
+   "kind": "mechanical",
+   "mate_port": "front-subframe.mechanical.motor-boss",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "front-subframe.mechanical.motor-boss",
+   "part": "front-subframe",
+   "kind": "mechanical",
+   "mate_port": "front-motor.mechanical.case-flange",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "reduction-gears.mechanical.front-input-spline",
+   "part": "reduction-gears",
+   "kind": "mechanical",
+   "mate_port": "front-motor.mechanical.rotor-spline",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "front-motor.mechanical.rotor-spline",
+   "part": "front-motor",
+   "kind": "mechanical",
+   "mate_port": "reduction-gears.mechanical.front-input-spline",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "front-inverter.high_voltage.phase-busbars",
+   "part": "front-inverter",
+   "kind": "high_voltage",
+   "mate_port": "front-motor.high_voltage.stator-terminals",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "front-motor.high_voltage.stator-terminals",
+   "part": "front-motor",
+   "kind": "high_voltage",
+   "mate_port": "front-inverter.high_voltage.phase-busbars",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "front-inverter.fluid.coolant-port",
+   "part": "front-inverter",
+   "kind": "fluid",
+   "mate_port": "thermal-loop.fluid.front-branch",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "thermal-loop.fluid.front-branch",
+   "part": "thermal-loop",
+   "kind": "fluid",
+   "mate_port": "front-inverter.fluid.coolant-port",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "front-subframe.mechanical.body-rail",
+   "part": "front-subframe",
+   "kind": "mechanical",
+   "mate_port": "body-shell.mechanical.front-rail",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "body-shell.mechanical.front-rail",
+   "part": "body-shell",
+   "kind": "mechanical",
+   "mate_port": "front-subframe.mechanical.body-rail",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "front-zone-controller.data.trunk",
+   "part": "front-zone-controller",
+   "kind": "data",
+   "mate_port": "central-compute.data.front-trunk",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "central-compute.data.front-trunk",
+   "part": "central-compute",
+   "kind": "data",
+   "mate_port": "front-zone-controller.data.trunk",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "front-zone-controller.data.drive-control",
+   "part": "front-zone-controller",
+   "kind": "data",
+   "mate_port": "front-inverter.data.control-link",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "front-inverter.data.control-link",
+   "part": "front-inverter",
+   "kind": "data",
+   "mate_port": "front-zone-controller.data.drive-control",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "rear-motor.mechanical.case-flange",
+   "part": "rear-motor",
+   "kind": "mechanical",
+   "mate_port": "rear-subframe.mechanical.motor-boss",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "rear-subframe.mechanical.motor-boss",
+   "part": "rear-subframe",
+   "kind": "mechanical",
+   "mate_port": "rear-motor.mechanical.case-flange",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "reduction-gears.mechanical.rear-input-spline",
+   "part": "reduction-gears",
+   "kind": "mechanical",
+   "mate_port": "rear-motor.mechanical.rotor-spline",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "rear-motor.mechanical.rotor-spline",
+   "part": "rear-motor",
+   "kind": "mechanical",
+   "mate_port": "reduction-gears.mechanical.rear-input-spline",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "rear-inverter.high_voltage.phase-busbars",
+   "part": "rear-inverter",
+   "kind": "high_voltage",
+   "mate_port": "rear-motor.high_voltage.stator-terminals",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "rear-motor.high_voltage.stator-terminals",
+   "part": "rear-motor",
+   "kind": "high_voltage",
+   "mate_port": "rear-inverter.high_voltage.phase-busbars",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "rear-inverter.fluid.coolant-port",
+   "part": "rear-inverter",
+   "kind": "fluid",
+   "mate_port": "thermal-loop.fluid.rear-branch",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "thermal-loop.fluid.rear-branch",
+   "part": "thermal-loop",
+   "kind": "fluid",
+   "mate_port": "rear-inverter.fluid.coolant-port",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "rear-subframe.mechanical.body-rail",
+   "part": "rear-subframe",
+   "kind": "mechanical",
+   "mate_port": "body-shell.mechanical.rear-rail",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "body-shell.mechanical.rear-rail",
+   "part": "body-shell",
+   "kind": "mechanical",
+   "mate_port": "rear-subframe.mechanical.body-rail",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "rear-zone-controller.data.trunk",
+   "part": "rear-zone-controller",
+   "kind": "data",
+   "mate_port": "central-compute.data.rear-trunk",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "central-compute.data.rear-trunk",
+   "part": "central-compute",
+   "kind": "data",
+   "mate_port": "rear-zone-controller.data.trunk",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "rear-zone-controller.data.drive-control",
+   "part": "rear-zone-controller",
+   "kind": "data",
+   "mate_port": "rear-inverter.data.control-link",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "rear-inverter.data.control-link",
+   "part": "rear-inverter",
+   "kind": "data",
+   "mate_port": "rear-zone-controller.data.drive-control",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "steering.mechanical.rack-mount",
+   "part": "steering",
+   "kind": "mechanical",
+   "mate_port": "front-subframe.mechanical.rack-boss",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "front-subframe.mechanical.rack-boss",
+   "part": "front-subframe",
+   "kind": "mechanical",
+   "mate_port": "steering.mechanical.rack-mount",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "steering.data.eps-link",
+   "part": "steering",
+   "kind": "data",
+   "mate_port": "front-zone-controller.data.steering",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "front-zone-controller.data.steering",
+   "part": "front-zone-controller",
+   "kind": "data",
+   "mate_port": "steering.data.eps-link",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "heat-pump.fluid.chiller-port",
+   "part": "heat-pump",
+   "kind": "fluid",
+   "mate_port": "thermal-loop.fluid.chiller-branch",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "thermal-loop.fluid.chiller-branch",
+   "part": "thermal-loop",
+   "kind": "fluid",
+   "mate_port": "heat-pump.fluid.chiller-port",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "cabin-zone-controller.data.trunk",
+   "part": "cabin-zone-controller",
+   "kind": "data",
+   "mate_port": "central-compute.data.cabin-trunk",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "central-compute.data.cabin-trunk",
+   "part": "central-compute",
+   "kind": "data",
+   "mate_port": "cabin-zone-controller.data.trunk",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "floor-pan.mechanical.body-bond",
+   "part": "floor-pan",
+   "kind": "mechanical",
+   "mate_port": "body-shell.mechanical.floor-bond",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "body-shell.mechanical.floor-bond",
+   "part": "body-shell",
+   "kind": "mechanical",
+   "mate_port": "floor-pan.mechanical.body-bond",
+   "required": true,
+   "terminated": true
+  },
+  {
+   "id": "hv-junction.service.service-disconnect",
+   "part": "hv-junction",
+   "kind": "service",
+   "mate_port": null,
+   "required": false,
+   "terminated": false
+  },
+  {
+   "id": "body-shell.mechanical.tow-eye-front",
+   "part": "body-shell",
+   "kind": "mechanical",
+   "mate_port": null,
+   "required": false,
+   "terminated": false
+  },
+  {
+   "id": "body-shell.mechanical.tow-eye-rear",
+   "part": "body-shell",
+   "kind": "mechanical",
+   "mate_port": null,
+   "required": false,
+   "terminated": false
+  },
+  {
+   "id": "central-compute.service.obd",
+   "part": "central-compute",
+   "kind": "service",
+   "mate_port": null,
+   "required": false,
+   "terminated": false
+  },
+  {
+   "id": "sill-panels.mechanical.jack-point-fl",
+   "part": "sill-panels",
+   "kind": "mechanical",
+   "mate_port": null,
+   "required": false,
+   "terminated": false
+  },
+  {
+   "id": "sill-panels.mechanical.jack-point-rl",
+   "part": "sill-panels",
+   "kind": "mechanical",
+   "mate_port": null,
+   "required": false,
+   "terminated": false
+  },
+  {
+   "id": "thermal-loop.fluid.coolant-fill",
+   "part": "thermal-loop",
+   "kind": "fluid",
+   "mate_port": null,
+   "required": false,
+   "terminated": false
+  },
+  {
+   "id": "body-shell.mechanical.roof-rail-mount",
+   "part": "body-shell",
+   "kind": "mechanical",
+   "mate_port": null,
+   "required": false,
+   "terminated": false
+  }
+ ],
+ "mates": [
+  {
+   "id": "mate-fl-lca",
+   "port_a": "suspension.mechanical.fl-lca-rail",
+   "port_b": "front-subframe.mechanical.fl-lca-boss",
+   "kind": "mechanical",
+   "preload_n": 34000.0,
+   "sealed": false,
+   "serviceable": true,
+   "robot_accessible": true
+  },
+  {
+   "id": "mate-fl-uca",
+   "port_a": "suspension.mechanical.fl-uca-rail",
+   "port_b": "front-subframe.mechanical.fl-uca-boss",
+   "kind": "mechanical",
+   "preload_n": 26000.0,
+   "sealed": false,
+   "serviceable": true,
+   "robot_accessible": true
+  },
+  {
+   "id": "mate-fl-turret",
+   "port_a": "suspension.mechanical.fl-damper-top",
+   "port_b": "body-shell.mechanical.fl-turret",
+   "kind": "mechanical",
+   "preload_n": 18000.0,
+   "sealed": false,
+   "serviceable": true,
+   "robot_accessible": true
+  },
+  {
+   "id": "mate-fl-hub",
+   "port_a": "wheels.mechanical.fl-stud-circle",
+   "port_b": "suspension.mechanical.fl-hub-flange",
+   "kind": "mechanical",
+   "preload_n": 128000.0,
+   "sealed": false,
+   "serviceable": true,
+   "robot_accessible": false
+  },
+  {
+   "id": "mate-fl-tire",
+   "port_a": "tires.mechanical.fl-bead",
+   "port_b": "wheels.mechanical.fl-rim",
+   "kind": "mechanical",
+   "preload_n": 2400.0,
+   "sealed": true,
+   "serviceable": true,
+   "robot_accessible": false
+  },
+  {
+   "id": "mate-fl-caliper",
+   "port_a": "brakes.mechanical.fl-caliper-boss",
+   "port_b": "suspension.mechanical.fl-caliper-mount",
+   "kind": "mechanical",
+   "preload_n": 21000.0,
+   "sealed": false,
+   "serviceable": true,
+   "robot_accessible": true
+  },
+  {
+   "id": "mate-fl-brake-data",
+   "port_a": "brakes.data.fl-bbw-link",
+   "port_b": "front-zone-controller.data.fl-brake",
+   "kind": "data",
+   "preload_n": 0.0,
+   "sealed": false,
+   "serviceable": true,
+   "robot_accessible": true
+  },
+  {
+   "id": "mate-fl-shaft",
+   "port_a": "reduction-gears.mechanical.fl-output-spline",
+   "port_b": "wheels.mechanical.fl-shaft-spline",
+   "kind": "mechanical",
+   "preload_n": 9000.0,
+   "sealed": false,
+   "serviceable": true,
+   "robot_accessible": false
+  },
+  {
+   "id": "mate-fr-lca",
+   "port_a": "suspension.mechanical.fr-lca-rail",
+   "port_b": "front-subframe.mechanical.fr-lca-boss",
+   "kind": "mechanical",
+   "preload_n": 34000.0,
+   "sealed": false,
+   "serviceable": true,
+   "robot_accessible": true
+  },
+  {
+   "id": "mate-fr-uca",
+   "port_a": "suspension.mechanical.fr-uca-rail",
+   "port_b": "front-subframe.mechanical.fr-uca-boss",
+   "kind": "mechanical",
+   "preload_n": 26000.0,
+   "sealed": false,
+   "serviceable": true,
+   "robot_accessible": true
+  },
+  {
+   "id": "mate-fr-turret",
+   "port_a": "suspension.mechanical.fr-damper-top",
+   "port_b": "body-shell.mechanical.fr-turret",
+   "kind": "mechanical",
+   "preload_n": 18000.0,
+   "sealed": false,
+   "serviceable": true,
+   "robot_accessible": true
+  },
+  {
+   "id": "mate-fr-hub",
+   "port_a": "wheels.mechanical.fr-stud-circle",
+   "port_b": "suspension.mechanical.fr-hub-flange",
+   "kind": "mechanical",
+   "preload_n": 128000.0,
+   "sealed": false,
+   "serviceable": true,
+   "robot_accessible": false
+  },
+  {
+   "id": "mate-fr-tire",
+   "port_a": "tires.mechanical.fr-bead",
+   "port_b": "wheels.mechanical.fr-rim",
+   "kind": "mechanical",
+   "preload_n": 2400.0,
+   "sealed": true,
+   "serviceable": true,
+   "robot_accessible": false
+  },
+  {
+   "id": "mate-fr-caliper",
+   "port_a": "brakes.mechanical.fr-caliper-boss",
+   "port_b": "suspension.mechanical.fr-caliper-mount",
+   "kind": "mechanical",
+   "preload_n": 21000.0,
+   "sealed": false,
+   "serviceable": true,
+   "robot_accessible": true
+  },
+  {
+   "id": "mate-fr-brake-data",
+   "port_a": "brakes.data.fr-bbw-link",
+   "port_b": "front-zone-controller.data.fr-brake",
+   "kind": "data",
+   "preload_n": 0.0,
+   "sealed": false,
+   "serviceable": true,
+   "robot_accessible": true
+  },
+  {
+   "id": "mate-fr-shaft",
+   "port_a": "reduction-gears.mechanical.fr-output-spline",
+   "port_b": "wheels.mechanical.fr-shaft-spline",
+   "kind": "mechanical",
+   "preload_n": 9000.0,
+   "sealed": false,
+   "serviceable": true,
+   "robot_accessible": false
+  },
+  {
+   "id": "mate-rl-lca",
+   "port_a": "suspension.mechanical.rl-lca-rail",
+   "port_b": "rear-subframe.mechanical.rl-lca-boss",
+   "kind": "mechanical",
+   "preload_n": 34000.0,
+   "sealed": false,
+   "serviceable": true,
+   "robot_accessible": true
+  },
+  {
+   "id": "mate-rl-uca",
+   "port_a": "suspension.mechanical.rl-uca-rail",
+   "port_b": "rear-subframe.mechanical.rl-uca-boss",
+   "kind": "mechanical",
+   "preload_n": 26000.0,
+   "sealed": false,
+   "serviceable": true,
+   "robot_accessible": true
+  },
+  {
+   "id": "mate-rl-turret",
+   "port_a": "suspension.mechanical.rl-damper-top",
+   "port_b": "body-shell.mechanical.rl-turret",
+   "kind": "mechanical",
+   "preload_n": 18000.0,
+   "sealed": false,
+   "serviceable": true,
+   "robot_accessible": true
+  },
+  {
+   "id": "mate-rl-hub",
+   "port_a": "wheels.mechanical.rl-stud-circle",
+   "port_b": "suspension.mechanical.rl-hub-flange",
+   "kind": "mechanical",
+   "preload_n": 128000.0,
+   "sealed": false,
+   "serviceable": true,
+   "robot_accessible": false
+  },
+  {
+   "id": "mate-rl-tire",
+   "port_a": "tires.mechanical.rl-bead",
+   "port_b": "wheels.mechanical.rl-rim",
+   "kind": "mechanical",
+   "preload_n": 2400.0,
+   "sealed": true,
+   "serviceable": true,
+   "robot_accessible": false
+  },
+  {
+   "id": "mate-rl-caliper",
+   "port_a": "brakes.mechanical.rl-caliper-boss",
+   "port_b": "suspension.mechanical.rl-caliper-mount",
+   "kind": "mechanical",
+   "preload_n": 21000.0,
+   "sealed": false,
+   "serviceable": true,
+   "robot_accessible": true
+  },
+  {
+   "id": "mate-rl-brake-data",
+   "port_a": "brakes.data.rl-bbw-link",
+   "port_b": "rear-zone-controller.data.rl-brake",
+   "kind": "data",
+   "preload_n": 0.0,
+   "sealed": false,
+   "serviceable": true,
+   "robot_accessible": true
+  },
+  {
+   "id": "mate-rl-shaft",
+   "port_a": "reduction-gears.mechanical.rl-output-spline",
+   "port_b": "wheels.mechanical.rl-shaft-spline",
+   "kind": "mechanical",
+   "preload_n": 9000.0,
+   "sealed": false,
+   "serviceable": true,
+   "robot_accessible": false
+  },
+  {
+   "id": "mate-rr-lca",
+   "port_a": "suspension.mechanical.rr-lca-rail",
+   "port_b": "rear-subframe.mechanical.rr-lca-boss",
+   "kind": "mechanical",
+   "preload_n": 34000.0,
+   "sealed": false,
+   "serviceable": true,
+   "robot_accessible": true
+  },
+  {
+   "id": "mate-rr-uca",
+   "port_a": "suspension.mechanical.rr-uca-rail",
+   "port_b": "rear-subframe.mechanical.rr-uca-boss",
+   "kind": "mechanical",
+   "preload_n": 26000.0,
+   "sealed": false,
+   "serviceable": true,
+   "robot_accessible": true
+  },
+  {
+   "id": "mate-rr-turret",
+   "port_a": "suspension.mechanical.rr-damper-top",
+   "port_b": "body-shell.mechanical.rr-turret",
+   "kind": "mechanical",
+   "preload_n": 18000.0,
+   "sealed": false,
+   "serviceable": true,
+   "robot_accessible": true
+  },
+  {
+   "id": "mate-rr-hub",
+   "port_a": "wheels.mechanical.rr-stud-circle",
+   "port_b": "suspension.mechanical.rr-hub-flange",
+   "kind": "mechanical",
+   "preload_n": 128000.0,
+   "sealed": false,
+   "serviceable": true,
+   "robot_accessible": false
+  },
+  {
+   "id": "mate-rr-tire",
+   "port_a": "tires.mechanical.rr-bead",
+   "port_b": "wheels.mechanical.rr-rim",
+   "kind": "mechanical",
+   "preload_n": 2400.0,
+   "sealed": true,
+   "serviceable": true,
+   "robot_accessible": false
+  },
+  {
+   "id": "mate-rr-caliper",
+   "port_a": "brakes.mechanical.rr-caliper-boss",
+   "port_b": "suspension.mechanical.rr-caliper-mount",
+   "kind": "mechanical",
+   "preload_n": 21000.0,
+   "sealed": false,
+   "serviceable": true,
+   "robot_accessible": true
+  },
+  {
+   "id": "mate-rr-brake-data",
+   "port_a": "brakes.data.rr-bbw-link",
+   "port_b": "rear-zone-controller.data.rr-brake",
+   "kind": "data",
+   "preload_n": 0.0,
+   "sealed": false,
+   "serviceable": true,
+   "robot_accessible": true
+  },
+  {
+   "id": "mate-rr-shaft",
+   "port_a": "reduction-gears.mechanical.rr-output-spline",
+   "port_b": "wheels.mechanical.rr-shaft-spline",
+   "kind": "mechanical",
+   "preload_n": 9000.0,
+   "sealed": false,
+   "serviceable": true,
+   "robot_accessible": false
+  },
+  {
+   "id": "mate-sill-left",
+   "port_a": "sill-panels.mechanical.left-bond-flange",
+   "port_b": "floor-pan.mechanical.left-sill-flange",
+   "kind": "mechanical",
+   "preload_n": 0.0,
+   "sealed": true,
+   "serviceable": false,
+   "robot_accessible": true
+  },
+  {
+   "id": "mate-sill-right",
+   "port_a": "sill-panels.mechanical.right-bond-flange",
+   "port_b": "floor-pan.mechanical.right-sill-flange",
+   "kind": "mechanical",
+   "preload_n": 0.0,
+   "sealed": true,
+   "serviceable": false,
+   "robot_accessible": true
+  },
+  {
+   "id": "mate-sill-hv",
+   "port_a": "sill-panels.high_voltage.left-hv-inlet",
+   "port_b": "hv-junction.high_voltage.front-outlet",
+   "kind": "high_voltage",
+   "preload_n": 4200.0,
+   "sealed": true,
+   "serviceable": true,
+   "robot_accessible": true
+  },
+  {
+   "id": "mate-sill-hv-out",
+   "port_a": "sill-panels.high_voltage.left-hv-outlet",
+   "port_b": "front-inverter.high_voltage.dc-inlet",
+   "kind": "high_voltage",
+   "preload_n": 4200.0,
+   "sealed": true,
+   "serviceable": true,
+   "robot_accessible": true
+  },
+  {
+   "id": "mate-sill-lv",
+   "port_a": "sill-panels.low_voltage.left-lv-inlet",
+   "port_b": "dc-dc.low_voltage.48v-outlet",
+   "kind": "low_voltage",
+   "preload_n": 900.0,
+   "sealed": false,
+   "serviceable": true,
+   "robot_accessible": true
+  },
+  {
+   "id": "mate-sill-lv-out",
+   "port_a": "sill-panels.low_voltage.left-lv-outlet",
+   "port_b": "front-zone-controller.low_voltage.48v-inlet",
+   "kind": "low_voltage",
+   "preload_n": 900.0,
+   "sealed": false,
+   "serviceable": true,
+   "robot_accessible": true
+  },
+  {
+   "id": "mate-sill-data",
+   "port_a": "sill-panels.data.left-pair",
+   "port_b": "central-compute.data.front-trunk",
+   "kind": "data",
+   "preload_n": 0.0,
+   "sealed": false,
+   "serviceable": true,
+   "robot_accessible": true
+  },
+  {
+   "id": "mate-pack-bolts",
+   "port_a": "battery-enclosure.mechanical.tray-flange-24xm12",
+   "port_b": "floor-pan.mechanical.pack-rail",
+   "kind": "mechanical",
+   "preload_n": 504000.0,
+   "sealed": true,
+   "serviceable": true,
+   "robot_accessible": false
+  },
+  {
+   "id": "mate-pack-hv",
+   "port_a": "battery-enclosure.high_voltage.pack-outlet",
+   "port_b": "hv-junction.high_voltage.pack-inlet",
+   "kind": "high_voltage",
+   "preload_n": 5200.0,
+   "sealed": true,
+   "serviceable": true,
+   "robot_accessible": false
+  },
+  {
+   "id": "mate-pack-cool-in",
+   "port_a": "battery-enclosure.fluid.coolant-inlet",
+   "port_b": "thermal-loop.fluid.pack-supply",
+   "kind": "fluid",
+   "preload_n": 1400.0,
+   "sealed": true,
+   "serviceable": true,
+   "robot_accessible": true
+  },
+  {
+   "id": "mate-pack-cool-out",
+   "port_a": "battery-enclosure.fluid.coolant-outlet",
+   "port_b": "thermal-loop.fluid.pack-return",
+   "kind": "fluid",
+   "preload_n": 1400.0,
+   "sealed": true,
+   "serviceable": true,
+   "robot_accessible": true
+  },
+  {
+   "id": "mate-bms",
+   "port_a": "battery-management.data.pack-supervision",
+   "port_b": "battery-modules.data.cell-taps",
+   "kind": "data",
+   "preload_n": 0.0,
+   "sealed": false,
+   "serviceable": true,
+   "robot_accessible": false
+  },
+  {
+   "id": "mate-bms-net",
+   "port_a": "battery-management.data.vehicle-can",
+   "port_b": "cabin-zone-controller.data.thermal-net",
+   "kind": "data",
+   "preload_n": 0.0,
+   "sealed": false,
+   "serviceable": true,
+   "robot_accessible": true
+  },
+  {
+   "id": "mate-rear-hv",
+   "port_a": "hv-junction.high_voltage.rear-outlet",
+   "port_b": "rear-inverter.high_voltage.dc-inlet",
+   "kind": "high_voltage",
+   "preload_n": 4200.0,
+   "sealed": true,
+   "serviceable": true,
+   "robot_accessible": true
+  },
+  {
+   "id": "mate-charge",
+   "port_a": "charge-port.high_voltage.ccs-dc",
+   "port_b": "hv-junction.high_voltage.charge-inlet",
+   "kind": "high_voltage",
+   "preload_n": 3600.0,
+   "sealed": true,
+   "serviceable": true,
+   "robot_accessible": true
+  },
+  {
+   "id": "mate-obc",
+   "port_a": "onboard-charger.high_voltage.ac-dc-outlet",
+   "port_b": "hv-junction.high_voltage.obc-inlet",
+   "kind": "high_voltage",
+   "preload_n": 2400.0,
+   "sealed": true,
+   "serviceable": true,
+   "robot_accessible": true
+  },
+  {
+   "id": "mate-dcdc",
+   "port_a": "dc-dc.high_voltage.hv-inlet",
+   "port_b": "hv-junction.high_voltage.dcdc-outlet",
+   "kind": "high_voltage",
+   "preload_n": 1800.0,
+   "sealed": true,
+   "serviceable": true,
+   "robot_accessible": true
+  },
+  {
+   "id": "mate-lvbat",
+   "port_a": "lv-battery.low_voltage.terminal",
+   "port_b": "dc-dc.low_voltage.buffer",
+   "kind": "low_voltage",
+   "preload_n": 600.0,
+   "sealed": false,
+   "serviceable": true,
+   "robot_accessible": true
+  },
+  {
+   "id": "mate-front-motor",
+   "port_a": "front-motor.mechanical.case-flange",
+   "port_b": "front-subframe.mechanical.motor-boss",
+   "kind": "mechanical",
+   "preload_n": 62000.0,
+   "sealed": false,
+   "serviceable": true,
+   "robot_accessible": false
+  },
+  {
+   "id": "mate-front-gear",
+   "port_a": "reduction-gears.mechanical.front-input-spline",
+   "port_b": "front-motor.mechanical.rotor-spline",
+   "kind": "mechanical",
+   "preload_n": 0.0,
+   "sealed": false,
+   "serviceable": false,
+   "robot_accessible": false
+  },
+  {
+   "id": "mate-front-phase",
+   "port_a": "front-inverter.high_voltage.phase-busbars",
+   "port_b": "front-motor.high_voltage.stator-terminals",
+   "kind": "high_voltage",
+   "preload_n": 5400.0,
+   "sealed": true,
+   "serviceable": true,
+   "robot_accessible": false
+  },
+  {
+   "id": "mate-front-cool",
+   "port_a": "front-inverter.fluid.coolant-port",
+   "port_b": "thermal-loop.fluid.front-branch",
+   "kind": "fluid",
+   "preload_n": 1100.0,
+   "sealed": true,
+   "serviceable": true,
+   "robot_accessible": true
+  },
+  {
+   "id": "mate-front-sub",
+   "port_a": "front-subframe.mechanical.body-rail",
+   "port_b": "body-shell.mechanical.front-rail",
+   "kind": "mechanical",
+   "preload_n": 96000.0,
+   "sealed": false,
+   "serviceable": true,
+   "robot_accessible": false
+  },
+  {
+   "id": "mate-front-zc",
+   "port_a": "front-zone-controller.data.trunk",
+   "port_b": "central-compute.data.front-trunk",
+   "kind": "data",
+   "preload_n": 0.0,
+   "sealed": false,
+   "serviceable": true,
+   "robot_accessible": true
+  },
+  {
+   "id": "mate-front-drive",
+   "port_a": "front-zone-controller.data.drive-control",
+   "port_b": "front-inverter.data.control-link",
+   "kind": "data",
+   "preload_n": 0.0,
+   "sealed": false,
+   "serviceable": true,
+   "robot_accessible": true
+  },
+  {
+   "id": "mate-rear-motor",
+   "port_a": "rear-motor.mechanical.case-flange",
+   "port_b": "rear-subframe.mechanical.motor-boss",
+   "kind": "mechanical",
+   "preload_n": 62000.0,
+   "sealed": false,
+   "serviceable": true,
+   "robot_accessible": false
+  },
+  {
+   "id": "mate-rear-gear",
+   "port_a": "reduction-gears.mechanical.rear-input-spline",
+   "port_b": "rear-motor.mechanical.rotor-spline",
+   "kind": "mechanical",
+   "preload_n": 0.0,
+   "sealed": false,
+   "serviceable": false,
+   "robot_accessible": false
+  },
+  {
+   "id": "mate-rear-phase",
+   "port_a": "rear-inverter.high_voltage.phase-busbars",
+   "port_b": "rear-motor.high_voltage.stator-terminals",
+   "kind": "high_voltage",
+   "preload_n": 5400.0,
+   "sealed": true,
+   "serviceable": true,
+   "robot_accessible": false
+  },
+  {
+   "id": "mate-rear-cool",
+   "port_a": "rear-inverter.fluid.coolant-port",
+   "port_b": "thermal-loop.fluid.rear-branch",
+   "kind": "fluid",
+   "preload_n": 1100.0,
+   "sealed": true,
+   "serviceable": true,
+   "robot_accessible": true
+  },
+  {
+   "id": "mate-rear-sub",
+   "port_a": "rear-subframe.mechanical.body-rail",
+   "port_b": "body-shell.mechanical.rear-rail",
+   "kind": "mechanical",
+   "preload_n": 96000.0,
+   "sealed": false,
+   "serviceable": true,
+   "robot_accessible": false
+  },
+  {
+   "id": "mate-rear-zc",
+   "port_a": "rear-zone-controller.data.trunk",
+   "port_b": "central-compute.data.rear-trunk",
+   "kind": "data",
+   "preload_n": 0.0,
+   "sealed": false,
+   "serviceable": true,
+   "robot_accessible": true
+  },
+  {
+   "id": "mate-rear-drive",
+   "port_a": "rear-zone-controller.data.drive-control",
+   "port_b": "rear-inverter.data.control-link",
+   "kind": "data",
+   "preload_n": 0.0,
+   "sealed": false,
+   "serviceable": true,
+   "robot_accessible": true
+  },
+  {
+   "id": "mate-steer",
+   "port_a": "steering.mechanical.rack-mount",
+   "port_b": "front-subframe.mechanical.rack-boss",
+   "kind": "mechanical",
+   "preload_n": 28000.0,
+   "sealed": false,
+   "serviceable": true,
+   "robot_accessible": true
+  },
+  {
+   "id": "mate-steer-ctl",
+   "port_a": "steering.data.eps-link",
+   "port_b": "front-zone-controller.data.steering",
+   "kind": "data",
+   "preload_n": 0.0,
+   "sealed": false,
+   "serviceable": true,
+   "robot_accessible": true
+  },
+  {
+   "id": "mate-heatpump",
+   "port_a": "heat-pump.fluid.chiller-port",
+   "port_b": "thermal-loop.fluid.chiller-branch",
+   "kind": "fluid",
+   "preload_n": 900.0,
+   "sealed": true,
+   "serviceable": true,
+   "robot_accessible": true
+  },
+  {
+   "id": "mate-cabin-zc",
+   "port_a": "cabin-zone-controller.data.trunk",
+   "port_b": "central-compute.data.cabin-trunk",
+   "kind": "data",
+   "preload_n": 0.0,
+   "sealed": false,
+   "serviceable": true,
+   "robot_accessible": true
+  },
+  {
+   "id": "mate-floor",
+   "port_a": "floor-pan.mechanical.body-bond",
+   "port_b": "body-shell.mechanical.floor-bond",
+   "kind": "mechanical",
+   "preload_n": 0.0,
+   "sealed": true,
+   "serviceable": false,
+   "robot_accessible": true
+  }
+ ],
+ "joints": [
+  {
+   "id": "fl-lca-inboard",
+   "name": "front-left lower arm inboard",
+   "kind": "revolute",
+   "parent_part": "front-subframe",
+   "child_part": "suspension",
+   "parent_link": "front-subframe-rail",
+   "child_link": "fl-lower-arm",
+   "axis": [
+    1,
+    0,
+    0
+   ],
+   "origin": [
+    1.425,
+    0.34,
+    0.185
+   ],
+   "limit_lower": -0.22,
+   "limit_upper": 0.26,
+   "ratio": 1.0,
+   "dof": 1,
+   "corner": "front-left",
+   "loop_closing": false
+  },
+  {
+   "id": "fl-uca-inboard",
+   "name": "front-left upper arm inboard",
+   "kind": "revolute",
+   "parent_part": "front-subframe",
+   "child_part": "suspension",
+   "parent_link": "front-subframe-rail",
+   "child_link": "fl-upper-arm",
+   "axis": [
+    1,
+    0,
+    0
+   ],
+   "origin": [
+    1.485,
+    0.38,
+    0.505
+   ],
+   "limit_lower": -0.2,
+   "limit_upper": 0.24,
+   "ratio": 1.0,
+   "dof": 1,
+   "corner": "front-left",
+   "loop_closing": false
+  },
+  {
+   "id": "fl-lca-outboard",
+   "name": "front-left lower ball joint",
+   "kind": "spherical",
+   "parent_part": "suspension",
+   "child_part": "suspension",
+   "parent_link": "fl-lower-arm",
+   "child_link": "fl-knuckle",
+   "axis": [
+    0,
+    0,
+    1
+   ],
+   "origin": [
+    1.445,
+    0.735,
+    0.185
+   ],
+   "limit_lower": -0.5,
+   "limit_upper": 0.5,
+   "ratio": 1.0,
+   "dof": 3,
+   "corner": "front-left",
+   "loop_closing": false
+  },
+  {
+   "id": "fl-uca-outboard",
+   "name": "front-left upper ball joint",
+   "kind": "spherical",
+   "parent_part": "suspension",
+   "child_part": "suspension",
+   "parent_link": "fl-upper-arm",
+   "child_link": "fl-knuckle",
+   "axis": [
+    0,
+    0,
+    1
+   ],
+   "origin": [
+    1.445,
+    0.705,
+    0.545
+   ],
+   "limit_lower": -0.5,
+   "limit_upper": 0.5,
+   "ratio": 1.0,
+   "dof": 3,
+   "corner": "front-left",
+   "loop_closing": true
+  },
+  {
+   "id": "fl-damper-upper",
+   "name": "front-left damper top mount",
+   "kind": "spherical",
+   "parent_part": "body-shell",
+   "child_part": "suspension",
+   "parent_link": "body-turret",
+   "child_link": "fl-damper-body",
+   "axis": [
+    0,
+    0,
+    1
+   ],
+   "origin": [
+    1.385,
+    0.52,
+    0.72
+   ],
+   "limit_lower": -0.14,
+   "limit_upper": 0.14,
+   "ratio": 1.0,
+   "dof": 3,
+   "corner": "front-left",
+   "loop_closing": false
+  },
+  {
+   "id": "fl-damper-stroke",
+   "name": "front-left damper stroke",
+   "kind": "prismatic",
+   "parent_part": "suspension",
+   "child_part": "suspension",
+   "parent_link": "fl-damper-body",
+   "child_link": "fl-damper-rod",
+   "axis": [
+    0.07,
+    0.21,
+    0.97
+   ],
+   "origin": [
+    1.405,
+    0.6,
+    0.46
+   ],
+   "limit_lower": -0.08,
+   "limit_upper": 0.09,
+   "ratio": 1.0,
+   "dof": 1,
+   "corner": "front-left",
+   "loop_closing": false
+  },
+  {
+   "id": "fl-damper-lower",
+   "name": "front-left damper lower eye",
+   "kind": "spherical",
+   "parent_part": "suspension",
+   "child_part": "suspension",
+   "parent_link": "fl-damper-rod",
+   "child_link": "fl-lower-arm",
+   "axis": [
+    0,
+    0,
+    1
+   ],
+   "origin": [
+    1.425,
+    0.6,
+    0.22
+   ],
+   "limit_lower": -0.12,
+   "limit_upper": 0.12,
+   "ratio": 1.0,
+   "dof": 3,
+   "corner": "front-left",
+   "loop_closing": true
+  },
+  {
+   "id": "fl-tierod-inner",
+   "name": "front-left inner tie-rod joint",
+   "kind": "spherical",
+   "parent_part": "steering",
+   "child_part": "steering",
+   "parent_link": "rack-bar",
+   "child_link": "fl-tie-rod",
+   "axis": [
+    0,
+    0,
+    1
+   ],
+   "origin": [
+    1.2,
+    0.4,
+    0.42
+   ],
+   "limit_lower": -0.45,
+   "limit_upper": 0.45,
+   "ratio": 1.0,
+   "dof": 3,
+   "corner": "front-left",
+   "loop_closing": false
+  },
+  {
+   "id": "fl-tierod-outer",
+   "name": "front-left outer tie-rod joint",
+   "kind": "spherical",
+   "parent_part": "steering",
+   "child_part": "suspension",
+   "parent_link": "fl-tie-rod",
+   "child_link": "fl-knuckle",
+   "axis": [
+    0,
+    0,
+    1
+   ],
+   "origin": [
+    1.315,
+    0.7,
+    0.42
+   ],
+   "limit_lower": -0.45,
+   "limit_upper": 0.45,
+   "ratio": 1.0,
+   "dof": 3,
+   "corner": "front-left",
+   "loop_closing": true
+  },
+  {
+   "id": "fl-hub",
+   "name": "front-left hub bearing",
+   "kind": "revolute",
+   "parent_part": "suspension",
+   "child_part": "wheels",
+   "parent_link": "fl-knuckle",
+   "child_link": "fl-wheel",
+   "axis": [
+    0,
+    1,
+    0
+   ],
+   "origin": [
+    1.445,
+    0.8175,
+    0.3695
+   ],
+   "limit_lower": null,
+   "limit_upper": null,
+   "ratio": 1.0,
+   "dof": 1,
+   "corner": "front-left",
+   "loop_closing": false
+  },
+  {
+   "id": "fl-tire-bead",
+   "name": "front-left tire bead seat",
+   "kind": "rigid_bond",
+   "parent_part": "wheels",
+   "child_part": "tires",
+   "parent_link": "fl-wheel",
+   "child_link": "fl-tire",
+   "axis": [
+    0,
+    1,
+    0
+   ],
+   "origin": [
+    1.445,
+    0.8175,
+    0.3695
+   ],
+   "limit_lower": null,
+   "limit_upper": null,
+   "ratio": 1.0,
+   "dof": 0,
+   "corner": "front-left",
+   "loop_closing": false
+  },
+  {
+   "id": "fl-caliper",
+   "name": "front-left caliper mount",
+   "kind": "fixed",
+   "parent_part": "suspension",
+   "child_part": "brakes",
+   "parent_link": "fl-knuckle",
+   "child_link": "fl-caliper",
+   "axis": [
+    0,
+    1,
+    0
+   ],
+   "origin": [
+    1.345,
+    0.74,
+    0.3695
+   ],
+   "limit_lower": null,
+   "limit_upper": null,
+   "ratio": 1.0,
+   "dof": 0,
+   "corner": "front-left",
+   "loop_closing": false
+  },
+  {
+   "id": "fl-driveshaft",
+   "name": "front-left driveshaft",
+   "kind": "spherical",
+   "parent_part": "reduction-gears",
+   "child_part": "wheels",
+   "parent_link": "front-output",
+   "child_link": "fl-wheel",
+   "axis": [
+    0,
+    1,
+    0
+   ],
+   "origin": [
+    1.445,
+    0.42,
+    0.3695
+   ],
+   "limit_lower": -0.42,
+   "limit_upper": 0.42,
+   "ratio": 1.0,
+   "dof": 3,
+   "corner": "front-left",
+   "loop_closing": true
+  },
+  {
+   "id": "fr-lca-inboard",
+   "name": "front-right lower arm inboard",
+   "kind": "revolute",
+   "parent_part": "front-subframe",
+   "child_part": "suspension",
+   "parent_link": "front-subframe-rail",
+   "child_link": "fr-lower-arm",
+   "axis": [
+    1,
+    0,
+    0
+   ],
+   "origin": [
+    1.425,
+    -0.34,
+    0.185
+   ],
+   "limit_lower": -0.22,
+   "limit_upper": 0.26,
+   "ratio": 1.0,
+   "dof": 1,
+   "corner": "front-right",
+   "loop_closing": false
+  },
+  {
+   "id": "fr-uca-inboard",
+   "name": "front-right upper arm inboard",
+   "kind": "revolute",
+   "parent_part": "front-subframe",
+   "child_part": "suspension",
+   "parent_link": "front-subframe-rail",
+   "child_link": "fr-upper-arm",
+   "axis": [
+    1,
+    0,
+    0
+   ],
+   "origin": [
+    1.485,
+    -0.38,
+    0.505
+   ],
+   "limit_lower": -0.2,
+   "limit_upper": 0.24,
+   "ratio": 1.0,
+   "dof": 1,
+   "corner": "front-right",
+   "loop_closing": false
+  },
+  {
+   "id": "fr-lca-outboard",
+   "name": "front-right lower ball joint",
+   "kind": "spherical",
+   "parent_part": "suspension",
+   "child_part": "suspension",
+   "parent_link": "fr-lower-arm",
+   "child_link": "fr-knuckle",
+   "axis": [
+    0,
+    0,
+    1
+   ],
+   "origin": [
+    1.445,
+    -0.735,
+    0.185
+   ],
+   "limit_lower": -0.5,
+   "limit_upper": 0.5,
+   "ratio": 1.0,
+   "dof": 3,
+   "corner": "front-right",
+   "loop_closing": false
+  },
+  {
+   "id": "fr-uca-outboard",
+   "name": "front-right upper ball joint",
+   "kind": "spherical",
+   "parent_part": "suspension",
+   "child_part": "suspension",
+   "parent_link": "fr-upper-arm",
+   "child_link": "fr-knuckle",
+   "axis": [
+    0,
+    0,
+    1
+   ],
+   "origin": [
+    1.445,
+    -0.705,
+    0.545
+   ],
+   "limit_lower": -0.5,
+   "limit_upper": 0.5,
+   "ratio": 1.0,
+   "dof": 3,
+   "corner": "front-right",
+   "loop_closing": true
+  },
+  {
+   "id": "fr-damper-upper",
+   "name": "front-right damper top mount",
+   "kind": "spherical",
+   "parent_part": "body-shell",
+   "child_part": "suspension",
+   "parent_link": "body-turret",
+   "child_link": "fr-damper-body",
+   "axis": [
+    0,
+    0,
+    1
+   ],
+   "origin": [
+    1.385,
+    -0.52,
+    0.72
+   ],
+   "limit_lower": -0.14,
+   "limit_upper": 0.14,
+   "ratio": 1.0,
+   "dof": 3,
+   "corner": "front-right",
+   "loop_closing": false
+  },
+  {
+   "id": "fr-damper-stroke",
+   "name": "front-right damper stroke",
+   "kind": "prismatic",
+   "parent_part": "suspension",
+   "child_part": "suspension",
+   "parent_link": "fr-damper-body",
+   "child_link": "fr-damper-rod",
+   "axis": [
+    0.07,
+    -0.21,
+    0.97
+   ],
+   "origin": [
+    1.405,
+    -0.6,
+    0.46
+   ],
+   "limit_lower": -0.08,
+   "limit_upper": 0.09,
+   "ratio": 1.0,
+   "dof": 1,
+   "corner": "front-right",
+   "loop_closing": false
+  },
+  {
+   "id": "fr-damper-lower",
+   "name": "front-right damper lower eye",
+   "kind": "spherical",
+   "parent_part": "suspension",
+   "child_part": "suspension",
+   "parent_link": "fr-damper-rod",
+   "child_link": "fr-lower-arm",
+   "axis": [
+    0,
+    0,
+    1
+   ],
+   "origin": [
+    1.425,
+    -0.6,
+    0.22
+   ],
+   "limit_lower": -0.12,
+   "limit_upper": 0.12,
+   "ratio": 1.0,
+   "dof": 3,
+   "corner": "front-right",
+   "loop_closing": true
+  },
+  {
+   "id": "fr-tierod-inner",
+   "name": "front-right inner tie-rod joint",
+   "kind": "spherical",
+   "parent_part": "steering",
+   "child_part": "steering",
+   "parent_link": "rack-bar",
+   "child_link": "fr-tie-rod",
+   "axis": [
+    0,
+    0,
+    1
+   ],
+   "origin": [
+    1.2,
+    -0.4,
+    0.42
+   ],
+   "limit_lower": -0.45,
+   "limit_upper": 0.45,
+   "ratio": 1.0,
+   "dof": 3,
+   "corner": "front-right",
+   "loop_closing": false
+  },
+  {
+   "id": "fr-tierod-outer",
+   "name": "front-right outer tie-rod joint",
+   "kind": "spherical",
+   "parent_part": "steering",
+   "child_part": "suspension",
+   "parent_link": "fr-tie-rod",
+   "child_link": "fr-knuckle",
+   "axis": [
+    0,
+    0,
+    1
+   ],
+   "origin": [
+    1.315,
+    -0.7,
+    0.42
+   ],
+   "limit_lower": -0.45,
+   "limit_upper": 0.45,
+   "ratio": 1.0,
+   "dof": 3,
+   "corner": "front-right",
+   "loop_closing": true
+  },
+  {
+   "id": "fr-hub",
+   "name": "front-right hub bearing",
+   "kind": "revolute",
+   "parent_part": "suspension",
+   "child_part": "wheels",
+   "parent_link": "fr-knuckle",
+   "child_link": "fr-wheel",
+   "axis": [
+    0,
+    1,
+    0
+   ],
+   "origin": [
+    1.445,
+    -0.8175,
+    0.3695
+   ],
+   "limit_lower": null,
+   "limit_upper": null,
+   "ratio": 1.0,
+   "dof": 1,
+   "corner": "front-right",
+   "loop_closing": false
+  },
+  {
+   "id": "fr-tire-bead",
+   "name": "front-right tire bead seat",
+   "kind": "rigid_bond",
+   "parent_part": "wheels",
+   "child_part": "tires",
+   "parent_link": "fr-wheel",
+   "child_link": "fr-tire",
+   "axis": [
+    0,
+    1,
+    0
+   ],
+   "origin": [
+    1.445,
+    -0.8175,
+    0.3695
+   ],
+   "limit_lower": null,
+   "limit_upper": null,
+   "ratio": 1.0,
+   "dof": 0,
+   "corner": "front-right",
+   "loop_closing": false
+  },
+  {
+   "id": "fr-caliper",
+   "name": "front-right caliper mount",
+   "kind": "fixed",
+   "parent_part": "suspension",
+   "child_part": "brakes",
+   "parent_link": "fr-knuckle",
+   "child_link": "fr-caliper",
+   "axis": [
+    0,
+    1,
+    0
+   ],
+   "origin": [
+    1.345,
+    -0.74,
+    0.3695
+   ],
+   "limit_lower": null,
+   "limit_upper": null,
+   "ratio": 1.0,
+   "dof": 0,
+   "corner": "front-right",
+   "loop_closing": false
+  },
+  {
+   "id": "fr-driveshaft",
+   "name": "front-right driveshaft",
+   "kind": "spherical",
+   "parent_part": "reduction-gears",
+   "child_part": "wheels",
+   "parent_link": "front-output",
+   "child_link": "fr-wheel",
+   "axis": [
+    0,
+    1,
+    0
+   ],
+   "origin": [
+    1.445,
+    -0.42,
+    0.3695
+   ],
+   "limit_lower": -0.42,
+   "limit_upper": 0.42,
+   "ratio": 1.0,
+   "dof": 3,
+   "corner": "front-right",
+   "loop_closing": true
+  },
+  {
+   "id": "rl-lca-inboard",
+   "name": "rear-left lower arm inboard",
+   "kind": "revolute",
+   "parent_part": "rear-subframe",
+   "child_part": "suspension",
+   "parent_link": "rear-subframe-rail",
+   "child_link": "rl-lower-arm",
+   "axis": [
+    1,
+    0,
+    0
+   ],
+   "origin": [
+    -1.465,
+    0.34,
+    0.185
+   ],
+   "limit_lower": -0.22,
+   "limit_upper": 0.26,
+   "ratio": 1.0,
+   "dof": 1,
+   "corner": "rear-left",
+   "loop_closing": false
+  },
+  {
+   "id": "rl-uca-inboard",
+   "name": "rear-left upper arm inboard",
+   "kind": "revolute",
+   "parent_part": "rear-subframe",
+   "child_part": "suspension",
+   "parent_link": "rear-subframe-rail",
+   "child_link": "rl-upper-arm",
+   "axis": [
+    1,
+    0,
+    0
+   ],
+   "origin": [
+    -1.405,
+    0.38,
+    0.505
+   ],
+   "limit_lower": -0.2,
+   "limit_upper": 0.24,
+   "ratio": 1.0,
+   "dof": 1,
+   "corner": "rear-left",
+   "loop_closing": false
+  },
+  {
+   "id": "rl-lca-outboard",
+   "name": "rear-left lower ball joint",
+   "kind": "spherical",
+   "parent_part": "suspension",
+   "child_part": "suspension",
+   "parent_link": "rl-lower-arm",
+   "child_link": "rl-knuckle",
+   "axis": [
+    0,
+    0,
+    1
+   ],
+   "origin": [
+    -1.445,
+    0.735,
+    0.185
+   ],
+   "limit_lower": -0.5,
+   "limit_upper": 0.5,
+   "ratio": 1.0,
+   "dof": 3,
+   "corner": "rear-left",
+   "loop_closing": false
+  },
+  {
+   "id": "rl-uca-outboard",
+   "name": "rear-left upper ball joint",
+   "kind": "spherical",
+   "parent_part": "suspension",
+   "child_part": "suspension",
+   "parent_link": "rl-upper-arm",
+   "child_link": "rl-knuckle",
+   "axis": [
+    0,
+    0,
+    1
+   ],
+   "origin": [
+    -1.445,
+    0.705,
+    0.545
+   ],
+   "limit_lower": -0.5,
+   "limit_upper": 0.5,
+   "ratio": 1.0,
+   "dof": 3,
+   "corner": "rear-left",
+   "loop_closing": true
+  },
+  {
+   "id": "rl-damper-upper",
+   "name": "rear-left damper top mount",
+   "kind": "spherical",
+   "parent_part": "body-shell",
+   "child_part": "suspension",
+   "parent_link": "body-turret",
+   "child_link": "rl-damper-body",
+   "axis": [
+    0,
+    0,
+    1
+   ],
+   "origin": [
+    -1.505,
+    0.52,
+    0.72
+   ],
+   "limit_lower": -0.14,
+   "limit_upper": 0.14,
+   "ratio": 1.0,
+   "dof": 3,
+   "corner": "rear-left",
+   "loop_closing": false
+  },
+  {
+   "id": "rl-damper-stroke",
+   "name": "rear-left damper stroke",
+   "kind": "prismatic",
+   "parent_part": "suspension",
+   "child_part": "suspension",
+   "parent_link": "rl-damper-body",
+   "child_link": "rl-damper-rod",
+   "axis": [
+    0.07,
+    0.21,
+    0.97
+   ],
+   "origin": [
+    -1.485,
+    0.6,
+    0.46
+   ],
+   "limit_lower": -0.08,
+   "limit_upper": 0.09,
+   "ratio": 1.0,
+   "dof": 1,
+   "corner": "rear-left",
+   "loop_closing": false
+  },
+  {
+   "id": "rl-damper-lower",
+   "name": "rear-left damper lower eye",
+   "kind": "spherical",
+   "parent_part": "suspension",
+   "child_part": "suspension",
+   "parent_link": "rl-damper-rod",
+   "child_link": "rl-lower-arm",
+   "axis": [
+    0,
+    0,
+    1
+   ],
+   "origin": [
+    -1.465,
+    0.6,
+    0.22
+   ],
+   "limit_lower": -0.12,
+   "limit_upper": 0.12,
+   "ratio": 1.0,
+   "dof": 3,
+   "corner": "rear-left",
+   "loop_closing": true
+  },
+  {
+   "id": "rl-toe-inner",
+   "name": "rear-left toe link inboard",
+   "kind": "spherical",
+   "parent_part": "rear-subframe",
+   "child_part": "suspension",
+   "parent_link": "rear-subframe-rail",
+   "child_link": "rl-toe-link",
+   "axis": [
+    0,
+    0,
+    1
+   ],
+   "origin": [
+    -1.585,
+    0.36,
+    0.24
+   ],
+   "limit_lower": -0.3,
+   "limit_upper": 0.3,
+   "ratio": 1.0,
+   "dof": 3,
+   "corner": "rear-left",
+   "loop_closing": false
+  },
+  {
+   "id": "rl-toe-outer",
+   "name": "rear-left toe link outboard",
+   "kind": "spherical",
+   "parent_part": "suspension",
+   "child_part": "suspension",
+   "parent_link": "rl-toe-link",
+   "child_link": "rl-knuckle",
+   "axis": [
+    0,
+    0,
+    1
+   ],
+   "origin": [
+    -1.605,
+    0.7,
+    0.24
+   ],
+   "limit_lower": -0.3,
+   "limit_upper": 0.3,
+   "ratio": 1.0,
+   "dof": 3,
+   "corner": "rear-left",
+   "loop_closing": true
+  },
+  {
+   "id": "rl-hub",
+   "name": "rear-left hub bearing",
+   "kind": "revolute",
+   "parent_part": "suspension",
+   "child_part": "wheels",
+   "parent_link": "rl-knuckle",
+   "child_link": "rl-wheel",
+   "axis": [
+    0,
+    1,
+    0
+   ],
+   "origin": [
+    -1.445,
+    0.8175,
+    0.3695
+   ],
+   "limit_lower": null,
+   "limit_upper": null,
+   "ratio": 1.0,
+   "dof": 1,
+   "corner": "rear-left",
+   "loop_closing": false
+  },
+  {
+   "id": "rl-tire-bead",
+   "name": "rear-left tire bead seat",
+   "kind": "rigid_bond",
+   "parent_part": "wheels",
+   "child_part": "tires",
+   "parent_link": "rl-wheel",
+   "child_link": "rl-tire",
+   "axis": [
+    0,
+    1,
+    0
+   ],
+   "origin": [
+    -1.445,
+    0.8175,
+    0.3695
+   ],
+   "limit_lower": null,
+   "limit_upper": null,
+   "ratio": 1.0,
+   "dof": 0,
+   "corner": "rear-left",
+   "loop_closing": false
+  },
+  {
+   "id": "rl-caliper",
+   "name": "rear-left caliper mount",
+   "kind": "fixed",
+   "parent_part": "suspension",
+   "child_part": "brakes",
+   "parent_link": "rl-knuckle",
+   "child_link": "rl-caliper",
+   "axis": [
+    0,
+    1,
+    0
+   ],
+   "origin": [
+    -1.545,
+    0.74,
+    0.3695
+   ],
+   "limit_lower": null,
+   "limit_upper": null,
+   "ratio": 1.0,
+   "dof": 0,
+   "corner": "rear-left",
+   "loop_closing": false
+  },
+  {
+   "id": "rl-driveshaft",
+   "name": "rear-left driveshaft",
+   "kind": "spherical",
+   "parent_part": "reduction-gears",
+   "child_part": "wheels",
+   "parent_link": "rear-output",
+   "child_link": "rl-wheel",
+   "axis": [
+    0,
+    1,
+    0
+   ],
+   "origin": [
+    -1.445,
+    0.42,
+    0.3695
+   ],
+   "limit_lower": -0.42,
+   "limit_upper": 0.42,
+   "ratio": 1.0,
+   "dof": 3,
+   "corner": "rear-left",
+   "loop_closing": true
+  },
+  {
+   "id": "rr-lca-inboard",
+   "name": "rear-right lower arm inboard",
+   "kind": "revolute",
+   "parent_part": "rear-subframe",
+   "child_part": "suspension",
+   "parent_link": "rear-subframe-rail",
+   "child_link": "rr-lower-arm",
+   "axis": [
+    1,
+    0,
+    0
+   ],
+   "origin": [
+    -1.465,
+    -0.34,
+    0.185
+   ],
+   "limit_lower": -0.22,
+   "limit_upper": 0.26,
+   "ratio": 1.0,
+   "dof": 1,
+   "corner": "rear-right",
+   "loop_closing": false
+  },
+  {
+   "id": "rr-uca-inboard",
+   "name": "rear-right upper arm inboard",
+   "kind": "revolute",
+   "parent_part": "rear-subframe",
+   "child_part": "suspension",
+   "parent_link": "rear-subframe-rail",
+   "child_link": "rr-upper-arm",
+   "axis": [
+    1,
+    0,
+    0
+   ],
+   "origin": [
+    -1.405,
+    -0.38,
+    0.505
+   ],
+   "limit_lower": -0.2,
+   "limit_upper": 0.24,
+   "ratio": 1.0,
+   "dof": 1,
+   "corner": "rear-right",
+   "loop_closing": false
+  },
+  {
+   "id": "rr-lca-outboard",
+   "name": "rear-right lower ball joint",
+   "kind": "spherical",
+   "parent_part": "suspension",
+   "child_part": "suspension",
+   "parent_link": "rr-lower-arm",
+   "child_link": "rr-knuckle",
+   "axis": [
+    0,
+    0,
+    1
+   ],
+   "origin": [
+    -1.445,
+    -0.735,
+    0.185
+   ],
+   "limit_lower": -0.5,
+   "limit_upper": 0.5,
+   "ratio": 1.0,
+   "dof": 3,
+   "corner": "rear-right",
+   "loop_closing": false
+  },
+  {
+   "id": "rr-uca-outboard",
+   "name": "rear-right upper ball joint",
+   "kind": "spherical",
+   "parent_part": "suspension",
+   "child_part": "suspension",
+   "parent_link": "rr-upper-arm",
+   "child_link": "rr-knuckle",
+   "axis": [
+    0,
+    0,
+    1
+   ],
+   "origin": [
+    -1.445,
+    -0.705,
+    0.545
+   ],
+   "limit_lower": -0.5,
+   "limit_upper": 0.5,
+   "ratio": 1.0,
+   "dof": 3,
+   "corner": "rear-right",
+   "loop_closing": true
+  },
+  {
+   "id": "rr-damper-upper",
+   "name": "rear-right damper top mount",
+   "kind": "spherical",
+   "parent_part": "body-shell",
+   "child_part": "suspension",
+   "parent_link": "body-turret",
+   "child_link": "rr-damper-body",
+   "axis": [
+    0,
+    0,
+    1
+   ],
+   "origin": [
+    -1.505,
+    -0.52,
+    0.72
+   ],
+   "limit_lower": -0.14,
+   "limit_upper": 0.14,
+   "ratio": 1.0,
+   "dof": 3,
+   "corner": "rear-right",
+   "loop_closing": false
+  },
+  {
+   "id": "rr-damper-stroke",
+   "name": "rear-right damper stroke",
+   "kind": "prismatic",
+   "parent_part": "suspension",
+   "child_part": "suspension",
+   "parent_link": "rr-damper-body",
+   "child_link": "rr-damper-rod",
+   "axis": [
+    0.07,
+    -0.21,
+    0.97
+   ],
+   "origin": [
+    -1.485,
+    -0.6,
+    0.46
+   ],
+   "limit_lower": -0.08,
+   "limit_upper": 0.09,
+   "ratio": 1.0,
+   "dof": 1,
+   "corner": "rear-right",
+   "loop_closing": false
+  },
+  {
+   "id": "rr-damper-lower",
+   "name": "rear-right damper lower eye",
+   "kind": "spherical",
+   "parent_part": "suspension",
+   "child_part": "suspension",
+   "parent_link": "rr-damper-rod",
+   "child_link": "rr-lower-arm",
+   "axis": [
+    0,
+    0,
+    1
+   ],
+   "origin": [
+    -1.465,
+    -0.6,
+    0.22
+   ],
+   "limit_lower": -0.12,
+   "limit_upper": 0.12,
+   "ratio": 1.0,
+   "dof": 3,
+   "corner": "rear-right",
+   "loop_closing": true
+  },
+  {
+   "id": "rr-toe-inner",
+   "name": "rear-right toe link inboard",
+   "kind": "spherical",
+   "parent_part": "rear-subframe",
+   "child_part": "suspension",
+   "parent_link": "rear-subframe-rail",
+   "child_link": "rr-toe-link",
+   "axis": [
+    0,
+    0,
+    1
+   ],
+   "origin": [
+    -1.585,
+    -0.36,
+    0.24
+   ],
+   "limit_lower": -0.3,
+   "limit_upper": 0.3,
+   "ratio": 1.0,
+   "dof": 3,
+   "corner": "rear-right",
+   "loop_closing": false
+  },
+  {
+   "id": "rr-toe-outer",
+   "name": "rear-right toe link outboard",
+   "kind": "spherical",
+   "parent_part": "suspension",
+   "child_part": "suspension",
+   "parent_link": "rr-toe-link",
+   "child_link": "rr-knuckle",
+   "axis": [
+    0,
+    0,
+    1
+   ],
+   "origin": [
+    -1.605,
+    -0.7,
+    0.24
+   ],
+   "limit_lower": -0.3,
+   "limit_upper": 0.3,
+   "ratio": 1.0,
+   "dof": 3,
+   "corner": "rear-right",
+   "loop_closing": true
+  },
+  {
+   "id": "rr-hub",
+   "name": "rear-right hub bearing",
+   "kind": "revolute",
+   "parent_part": "suspension",
+   "child_part": "wheels",
+   "parent_link": "rr-knuckle",
+   "child_link": "rr-wheel",
+   "axis": [
+    0,
+    1,
+    0
+   ],
+   "origin": [
+    -1.445,
+    -0.8175,
+    0.3695
+   ],
+   "limit_lower": null,
+   "limit_upper": null,
+   "ratio": 1.0,
+   "dof": 1,
+   "corner": "rear-right",
+   "loop_closing": false
+  },
+  {
+   "id": "rr-tire-bead",
+   "name": "rear-right tire bead seat",
+   "kind": "rigid_bond",
+   "parent_part": "wheels",
+   "child_part": "tires",
+   "parent_link": "rr-wheel",
+   "child_link": "rr-tire",
+   "axis": [
+    0,
+    1,
+    0
+   ],
+   "origin": [
+    -1.445,
+    -0.8175,
+    0.3695
+   ],
+   "limit_lower": null,
+   "limit_upper": null,
+   "ratio": 1.0,
+   "dof": 0,
+   "corner": "rear-right",
+   "loop_closing": false
+  },
+  {
+   "id": "rr-caliper",
+   "name": "rear-right caliper mount",
+   "kind": "fixed",
+   "parent_part": "suspension",
+   "child_part": "brakes",
+   "parent_link": "rr-knuckle",
+   "child_link": "rr-caliper",
+   "axis": [
+    0,
+    1,
+    0
+   ],
+   "origin": [
+    -1.545,
+    -0.74,
+    0.3695
+   ],
+   "limit_lower": null,
+   "limit_upper": null,
+   "ratio": 1.0,
+   "dof": 0,
+   "corner": "rear-right",
+   "loop_closing": false
+  },
+  {
+   "id": "rr-driveshaft",
+   "name": "rear-right driveshaft",
+   "kind": "spherical",
+   "parent_part": "reduction-gears",
+   "child_part": "wheels",
+   "parent_link": "rear-output",
+   "child_link": "rr-wheel",
+   "axis": [
+    0,
+    1,
+    0
+   ],
+   "origin": [
+    -1.445,
+    -0.42,
+    0.3695
+   ],
+   "limit_lower": -0.42,
+   "limit_upper": 0.42,
+   "ratio": 1.0,
+   "dof": 3,
+   "corner": "rear-right",
+   "loop_closing": true
+  },
+  {
+   "id": "front-reduction",
+   "name": "Front single-speed reduction",
+   "kind": "gear",
+   "parent_part": "front-motor",
+   "child_part": "reduction-gears",
+   "parent_link": "front-motor-rotor",
+   "child_link": "front-output",
+   "axis": [
+    0,
+    1,
+    0
+   ],
+   "origin": [
+    1.445,
+    0.16,
+    0.4
+   ],
+   "limit_lower": null,
+   "limit_upper": null,
+   "ratio": 9.34,
+   "dof": 1,
+   "corner": null,
+   "loop_closing": false
+  },
+  {
+   "id": "front-motor-mount",
+   "name": "Front motor mount",
+   "kind": "fixed",
+   "parent_part": "front-subframe",
+   "child_part": "front-motor",
+   "parent_link": "front-subframe-rail",
+   "child_link": "front-motor-case",
+   "axis": [
+    0,
+    0,
+    1
+   ],
+   "origin": [
+    1.445,
+    0.0,
+    0.4
+   ],
+   "limit_lower": null,
+   "limit_upper": null,
+   "ratio": 1.0,
+   "dof": 0,
+   "corner": null,
+   "loop_closing": false
+  },
+  {
+   "id": "front-subframe-mount",
+   "name": "Front subframe bolted joint",
+   "kind": "fixed",
+   "parent_part": "body-shell",
+   "child_part": "front-subframe",
+   "parent_link": "body-datum",
+   "child_link": "front-subframe-rail",
+   "axis": [
+    0,
+    0,
+    1
+   ],
+   "origin": [
+    1.34,
+    0.0,
+    0.35
+   ],
+   "limit_lower": null,
+   "limit_upper": null,
+   "ratio": 1.0,
+   "dof": 0,
+   "corner": null,
+   "loop_closing": false
+  },
+  {
+   "id": "rear-reduction",
+   "name": "Rear single-speed reduction",
+   "kind": "gear",
+   "parent_part": "rear-motor",
+   "child_part": "reduction-gears",
+   "parent_link": "rear-motor-rotor",
+   "child_link": "rear-output",
+   "axis": [
+    0,
+    1,
+    0
+   ],
+   "origin": [
+    -1.445,
+    0.16,
+    0.4
+   ],
+   "limit_lower": null,
+   "limit_upper": null,
+   "ratio": 9.34,
+   "dof": 1,
+   "corner": null,
+   "loop_closing": false
+  },
+  {
+   "id": "rear-motor-mount",
+   "name": "Rear motor mount",
+   "kind": "fixed",
+   "parent_part": "rear-subframe",
+   "child_part": "rear-motor",
+   "parent_link": "rear-subframe-rail",
+   "child_link": "rear-motor-case",
+   "axis": [
+    0,
+    0,
+    1
+   ],
+   "origin": [
+    -1.445,
+    0.0,
+    0.4
+   ],
+   "limit_lower": null,
+   "limit_upper": null,
+   "ratio": 1.0,
+   "dof": 0,
+   "corner": null,
+   "loop_closing": false
+  },
+  {
+   "id": "rear-subframe-mount",
+   "name": "Rear subframe bolted joint",
+   "kind": "fixed",
+   "parent_part": "body-shell",
+   "child_part": "rear-subframe",
+   "parent_link": "body-datum",
+   "child_link": "rear-subframe-rail",
+   "axis": [
+    0,
+    0,
+    1
+   ],
+   "origin": [
+    -1.36,
+    0.0,
+    0.35
+   ],
+   "limit_lower": null,
+   "limit_upper": null,
+   "ratio": 1.0,
+   "dof": 0,
+   "corner": null,
+   "loop_closing": false
+  },
+  {
+   "id": "hinge-door-fl",
+   "name": "door fl hinge",
+   "kind": "revolute",
+   "parent_part": "body-shell",
+   "child_part": "closures",
+   "parent_link": "body-datum",
+   "child_link": "door-fl",
+   "axis": [
+    0,
+    0,
+    1
+   ],
+   "origin": [
+    1.22,
+    0.9,
+    0.92
+   ],
+   "limit_lower": 0.0,
+   "limit_upper": 1.22,
+   "ratio": 1.0,
+   "dof": 1,
+   "corner": null,
+   "loop_closing": false
+  },
+  {
+   "id": "hinge-door-fr",
+   "name": "door fr hinge",
+   "kind": "revolute",
+   "parent_part": "body-shell",
+   "child_part": "closures",
+   "parent_link": "body-datum",
+   "child_link": "door-fr",
+   "axis": [
+    0,
+    0,
+    1
+   ],
+   "origin": [
+    1.22,
+    -0.9,
+    0.92
+   ],
+   "limit_lower": 0.0,
+   "limit_upper": 1.22,
+   "ratio": 1.0,
+   "dof": 1,
+   "corner": null,
+   "loop_closing": false
+  },
+  {
+   "id": "hinge-door-rl",
+   "name": "door rl hinge",
+   "kind": "revolute",
+   "parent_part": "body-shell",
+   "child_part": "closures",
+   "parent_link": "body-datum",
+   "child_link": "door-rl",
+   "axis": [
+    0,
+    0,
+    1
+   ],
+   "origin": [
+    -0.02,
+    0.9,
+    0.92
+   ],
+   "limit_lower": 0.0,
+   "limit_upper": 1.22,
+   "ratio": 1.0,
+   "dof": 1,
+   "corner": null,
+   "loop_closing": false
+  },
+  {
+   "id": "hinge-door-rr",
+   "name": "door rr hinge",
+   "kind": "revolute",
+   "parent_part": "body-shell",
+   "child_part": "closures",
+   "parent_link": "body-datum",
+   "child_link": "door-rr",
+   "axis": [
+    0,
+    0,
+    1
+   ],
+   "origin": [
+    -0.02,
+    -0.9,
+    0.92
+   ],
+   "limit_lower": 0.0,
+   "limit_upper": 1.22,
+   "ratio": 1.0,
+   "dof": 1,
+   "corner": null,
+   "loop_closing": false
+  },
+  {
+   "id": "hinge-hood",
+   "name": "hood hinge",
+   "kind": "revolute",
+   "parent_part": "body-shell",
+   "child_part": "closures",
+   "parent_link": "body-datum",
+   "child_link": "hood",
+   "axis": [
+    0,
+    1,
+    0
+   ],
+   "origin": [
+    2.05,
+    0.0,
+    1.06
+   ],
+   "limit_lower": 0.0,
+   "limit_upper": 1.22,
+   "ratio": 1.0,
+   "dof": 1,
+   "corner": null,
+   "loop_closing": false
+  },
+  {
+   "id": "hinge-tailgate",
+   "name": "tailgate hinge",
+   "kind": "revolute",
+   "parent_part": "body-shell",
+   "child_part": "closures",
+   "parent_link": "body-datum",
+   "child_link": "tailgate",
+   "axis": [
+    0,
+    1,
+    0
+   ],
+   "origin": [
+    -1.62,
+    0.0,
+    1.52
+   ],
+   "limit_lower": 0.0,
+   "limit_upper": 1.22,
+   "ratio": 1.0,
+   "dof": 1,
+   "corner": null,
+   "loop_closing": false
+  },
+  {
+   "id": "floor-bond",
+   "name": "Floor pan structural bond",
+   "kind": "rigid_bond",
+   "parent_part": "body-shell",
+   "child_part": "floor-pan",
+   "parent_link": "body-datum",
+   "child_link": "floor-pan",
+   "axis": [
+    0,
+    0,
+    1
+   ],
+   "origin": [
+    0.0,
+    0.0,
+    0.28
+   ],
+   "limit_lower": null,
+   "limit_upper": null,
+   "ratio": 1.0,
+   "dof": 0,
+   "corner": null,
+   "loop_closing": false
+  },
+  {
+   "id": "sill-bond-left",
+   "name": "Left structural sill bond",
+   "kind": "rigid_bond",
+   "parent_part": "floor-pan",
+   "child_part": "sill-panels",
+   "parent_link": "floor-pan",
+   "child_link": "left-sill",
+   "axis": [
+    1,
+    0,
+    0
+   ],
+   "origin": [
+    0.0,
+    0.76,
+    0.3
+   ],
+   "limit_lower": null,
+   "limit_upper": null,
+   "ratio": 1.0,
+   "dof": 0,
+   "corner": null,
+   "loop_closing": false
+  },
+  {
+   "id": "sill-bond-right",
+   "name": "Right structural sill bond",
+   "kind": "rigid_bond",
+   "parent_part": "floor-pan",
+   "child_part": "sill-panels",
+   "parent_link": "floor-pan",
+   "child_link": "right-sill",
+   "axis": [
+    1,
+    0,
+    0
+   ],
+   "origin": [
+    0.0,
+    -0.76,
+    0.3
+   ],
+   "limit_lower": null,
+   "limit_upper": null,
+   "ratio": 1.0,
+   "dof": 0,
+   "corner": null,
+   "loop_closing": false
+  },
+  {
+   "id": "pack-bolted",
+   "name": "Battery enclosure bolted joint, 24 x M12",
+   "kind": "fixed",
+   "parent_part": "floor-pan",
+   "child_part": "battery-enclosure",
+   "parent_link": "floor-pan",
+   "child_link": "pack-tray",
+   "axis": [
+    0,
+    0,
+    1
+   ],
+   "origin": [
+    0.0,
+    0.0,
+    0.26
+   ],
+   "limit_lower": null,
+   "limit_upper": null,
+   "ratio": 1.0,
+   "dof": 0,
+   "corner": null,
+   "loop_closing": false
+  },
+  {
+   "id": "modules-bond",
+   "name": "Cell-to-pack module bond",
+   "kind": "rigid_bond",
+   "parent_part": "battery-enclosure",
+   "child_part": "battery-modules",
+   "parent_link": "pack-tray",
+   "child_link": "module-stack",
+   "axis": [
+    0,
+    0,
+    1
+   ],
+   "origin": [
+    -0.02,
+    0.0,
+    0.32
+   ],
+   "limit_lower": null,
+   "limit_upper": null,
+   "ratio": 1.0,
+   "dof": 0,
+   "corner": null,
+   "loop_closing": false
+  },
+  {
+   "id": "steering-column",
+   "name": "Steering column upper joint",
+   "kind": "cylindrical",
+   "parent_part": "body-shell",
+   "child_part": "steering",
+   "parent_link": "body-datum",
+   "child_link": "column",
+   "axis": [
+    0.62,
+    0,
+    0.78
+   ],
+   "origin": [
+    0.86,
+    0.36,
+    0.78
+   ],
+   "limit_lower": -0.05,
+   "limit_upper": 0.05,
+   "ratio": 1.0,
+   "dof": 2,
+   "corner": null,
+   "loop_closing": false
+  },
+  {
+   "id": "steering-rack-travel",
+   "name": "Steering rack travel",
+   "kind": "prismatic",
+   "parent_part": "body-shell",
+   "child_part": "steering",
+   "parent_link": "body-datum",
+   "child_link": "rack-bar",
+   "axis": [
+    0,
+    1,
+    0
+   ],
+   "origin": [
+    1.2,
+    0.0,
+    0.42
+   ],
+   "limit_lower": -0.072,
+   "limit_upper": 0.072,
+   "ratio": 1.0,
+   "dof": 1,
+   "corner": null,
+   "loop_closing": false
+  }
+ ],
+ "load_paths": [
+  {
+   "id": "lp-front-vertical",
+   "name": "Front corner vertical load, 2.2 g jounce",
+   "kind": "vertical",
+   "part_ids": [
+    "tires",
+    "wheels",
+    "suspension",
+    "body-shell",
+    "front-subframe",
+    "floor-pan"
+   ],
+   "rated_load_n": 26000.0,
+   "applied_n": 11539.2,
+   "reaction_n": 11539.2,
+   "residual_n": 0.0,
+   "peak_force_n": 17341.7,
+   "utilisation": 0.667,
+   "reactions": [
+    {
+     "index": 0,
+     "part_id": "tires",
+     "role": "contact patch",
+     "force_n": 11539.2,
+     "moment_nm": 0.0
+    },
+    {
+     "index": 1,
+     "part_id": "wheels",
+     "role": "bead seat and rim",
+     "force_n": 11539.2,
+     "moment_nm": 0.0
+    },
+    {
+     "index": 2,
+     "part_id": "suspension",
+     "role": "hub bearing and knuckle",
+     "force_n": 11539.2,
+     "moment_nm": 0.0
+    },
+    {
+     "index": 3,
+     "part_id": "suspension",
+     "role": "lower arm, damper via 0.665 motion ratio",
+     "force_n": 17341.7,
+     "moment_nm": 0.0
+    },
+    {
+     "index": 4,
+     "part_id": "body-shell",
+     "role": "damper turret",
+     "force_n": 17341.7,
+     "moment_nm": 0.0
+    },
+    {
+     "index": 5,
+     "part_id": "front-subframe",
+     "role": "lower arm inboard bosses",
+     "force_n": 5769.6,
+     "moment_nm": 0.0
+    },
+    {
+     "index": 6,
+     "part_id": "floor-pan",
+     "role": "front rail into floor",
+     "force_n": 5769.6,
+     "moment_nm": 0.0
+    }
+   ]
+  },
+  {
+   "id": "lp-rear-vertical",
+   "name": "Rear corner vertical load, 2.2 g jounce",
+   "kind": "vertical",
+   "part_ids": [
+    "tires",
+    "wheels",
+    "suspension",
+    "body-shell",
+    "rear-subframe",
+    "floor-pan"
+   ],
+   "rated_load_n": 26000.0,
+   "applied_n": 11202.6,
+   "reaction_n": 11202.6,
+   "residual_n": 0.0,
+   "peak_force_n": 16835.9,
+   "utilisation": 0.6475,
+   "reactions": [
+    {
+     "index": 0,
+     "part_id": "tires",
+     "role": "contact patch",
+     "force_n": 11202.6,
+     "moment_nm": 0.0
+    },
+    {
+     "index": 1,
+     "part_id": "wheels",
+     "role": "bead seat and rim",
+     "force_n": 11202.6,
+     "moment_nm": 0.0
+    },
+    {
+     "index": 2,
+     "part_id": "suspension",
+     "role": "hub bearing and knuckle",
+     "force_n": 11202.6,
+     "moment_nm": 0.0
+    },
+    {
+     "index": 3,
+     "part_id": "suspension",
+     "role": "lower arm and damper",
+     "force_n": 16835.9,
+     "moment_nm": 0.0
+    },
+    {
+     "index": 4,
+     "part_id": "body-shell",
+     "role": "damper turret",
+     "force_n": 16835.9,
+     "moment_nm": 0.0
+    },
+    {
+     "index": 5,
+     "part_id": "rear-subframe",
+     "role": "lower arm inboard bosses",
+     "force_n": 5601.3,
+     "moment_nm": 0.0
+    },
+    {
+     "index": 6,
+     "part_id": "floor-pan",
+     "role": "rear rail into floor",
+     "force_n": 5601.3,
+     "moment_nm": 0.0
+    }
+   ]
+  },
+  {
+   "id": "lp-front-lateral",
+   "name": "Front corner lateral load, 1.0 g cornering",
+   "kind": "lateral",
+   "part_ids": [
+    "tires",
+    "wheels",
+    "suspension",
+    "front-subframe",
+    "body-shell",
+    "sill-panels"
+   ],
+   "rated_load_n": 18000.0,
+   "applied_n": 5245.1,
+   "reaction_n": 5245.1,
+   "residual_n": 0.0,
+   "peak_force_n": 7080.9,
+   "utilisation": 0.3934,
+   "reactions": [
+    {
+     "index": 0,
+     "part_id": "tires",
+     "role": "contact patch side force",
+     "force_n": 5245.1,
+     "moment_nm": 0.0
+    },
+    {
+     "index": 1,
+     "part_id": "wheels",
+     "role": "rim",
+     "force_n": 5245.1,
+     "moment_nm": 0.0
+    },
+    {
+     "index": 2,
+     "part_id": "suspension",
+     "role": "knuckle",
+     "force_n": 7080.9,
+     "moment_nm": 0.0
+    },
+    {
+     "index": 3,
+     "part_id": "suspension",
+     "role": "upper and lower ball joints",
+     "force_n": 7080.9,
+     "moment_nm": 0.0
+    },
+    {
+     "index": 4,
+     "part_id": "front-subframe",
+     "role": "arm inboard bushings",
+     "force_n": 5245.1,
+     "moment_nm": 0.0
+    },
+    {
+     "index": 5,
+     "part_id": "body-shell",
+     "role": "subframe bolted joint",
+     "force_n": 5245.1,
+     "moment_nm": 0.0
+    },
+    {
+     "index": 6,
+     "part_id": "sill-panels",
+     "role": "sill shear transfer",
+     "force_n": 2098.0,
+     "moment_nm": 0.0
+    }
+   ]
+  },
+  {
+   "id": "lp-braking",
+   "name": "Front corner braking, 1.1 g deceleration",
+   "kind": "braking",
+   "part_ids": [
+    "tires",
+    "wheels",
+    "brakes",
+    "suspension",
+    "front-subframe",
+    "body-shell"
+   ],
+   "rated_load_n": 22000.0,
+   "applied_n": 5769.6,
+   "reaction_n": 5769.6,
+   "residual_n": 0.0,
+   "peak_force_n": 7448.0,
+   "utilisation": 0.3385,
+   "reactions": [
+    {
+     "index": 0,
+     "part_id": "tires",
+     "role": "contact patch longitudinal force",
+     "force_n": 5769.6,
+     "moment_nm": 0.0
+    },
+    {
+     "index": 1,
+     "part_id": "wheels",
+     "role": "rim",
+     "force_n": 5769.6,
+     "moment_nm": 0.0
+    },
+    {
+     "index": 2,
+     "part_id": "brakes",
+     "role": "caliper and disc",
+     "force_n": 5769.6,
+     "moment_nm": 0.0
+    },
+    {
+     "index": 3,
+     "part_id": "suspension",
+     "role": "caliper mount and knuckle",
+     "force_n": 7448.0,
+     "moment_nm": 0.0
+    },
+    {
+     "index": 4,
+     "part_id": "front-subframe",
+     "role": "longitudinal arm reaction",
+     "force_n": 7448.0,
+     "moment_nm": 0.0
+    },
+    {
+     "index": 5,
+     "part_id": "body-shell",
+     "role": "front rail",
+     "force_n": 5769.6,
+     "moment_nm": 0.0
+    }
+   ]
+  },
+  {
+   "id": "lp-traction",
+   "name": "Front axle traction torque, 4180 Nm at the wheel",
+   "kind": "traction",
+   "part_ids": [
+    "front-motor",
+    "reduction-gears",
+    "wheels",
+    "tires"
+   ],
+   "rated_load_n": 14000.0,
+   "applied_n": 11312.6,
+   "reaction_n": 11312.6,
+   "residual_n": 0.0,
+   "peak_force_n": 5656.3,
+   "utilisation": 0.404,
+   "reactions": [
+    {
+     "index": 0,
+     "part_id": "front-motor",
+     "role": "rotor torque 447 Nm",
+     "force_n": 4138.9,
+     "moment_nm": 0.0
+    },
+    {
+     "index": 1,
+     "part_id": "reduction-gears",
+     "role": "9.34:1 helical stage",
+     "force_n": 5656.3,
+     "moment_nm": 0.0
+    },
+    {
+     "index": 2,
+     "part_id": "wheels",
+     "role": "driveshaft spline",
+     "force_n": 5656.3,
+     "moment_nm": 0.0
+    },
+    {
+     "index": 3,
+     "part_id": "tires",
+     "role": "contact patch",
+     "force_n": 5656.3,
+     "moment_nm": 0.0
+    }
+   ]
+  },
+  {
+   "id": "lp-side-pole",
+   "name": "Side pole intrusion into the sill and pack",
+   "kind": "crash",
+   "part_ids": [
+    "sill-panels",
+    "floor-pan",
+    "battery-enclosure",
+    "battery-modules",
+    "body-shell"
+   ],
+   "rated_load_n": 320000.0,
+   "applied_n": 254000.0,
+   "reaction_n": 254000.0,
+   "residual_n": 0.0,
+   "peak_force_n": 254000.0,
+   "utilisation": 0.7937,
+   "reactions": [
+    {
+     "index": 0,
+     "part_id": "sill-panels",
+     "role": "structural sill crush",
+     "force_n": 254000.0,
+     "moment_nm": 0.0
+    },
+    {
+     "index": 1,
+     "part_id": "floor-pan",
+     "role": "cross-member load spread",
+     "force_n": 198000.0,
+     "moment_nm": 0.0
+    },
+    {
+     "index": 2,
+     "part_id": "battery-enclosure",
+     "role": "tray side rail",
+     "force_n": 121000.0,
+     "moment_nm": 0.0
+    },
+    {
+     "index": 3,
+     "part_id": "battery-modules",
+     "role": "module standoff",
+     "force_n": 46000.0,
+     "moment_nm": 0.0
+    },
+    {
+     "index": 4,
+     "part_id": "body-shell",
+     "role": "opposite sill reaction",
+     "force_n": 96000.0,
+     "moment_nm": 0.0
+    }
+   ]
+  },
+  {
+   "id": "lp-pack-mass",
+   "name": "Battery pack mass reaction into the floor, 3 g vertical",
+   "kind": "vertical",
+   "part_ids": [
+    "battery-modules",
+    "battery-enclosure",
+    "floor-pan",
+    "sill-panels",
+    "body-shell"
+   ],
+   "rated_load_n": 220000.0,
+   "applied_n": 16357.5,
+   "reaction_n": 16357.5,
+   "residual_n": 0.0,
+   "peak_force_n": 16357.5,
+   "utilisation": 0.0744,
+   "reactions": [
+    {
+     "index": 0,
+     "part_id": "battery-modules",
+     "role": "module mass",
+     "force_n": 12885.9,
+     "moment_nm": 0.0
+    },
+    {
+     "index": 1,
+     "part_id": "battery-enclosure",
+     "role": "tray and cross-members",
+     "force_n": 16357.5,
+     "moment_nm": 0.0
+    },
+    {
+     "index": 2,
+     "part_id": "floor-pan",
+     "role": "24 x M12 bolted joint",
+     "force_n": 16357.5,
+     "moment_nm": 0.0
+    },
+    {
+     "index": 3,
+     "part_id": "sill-panels",
+     "role": "sill rail share",
+     "force_n": 7360.9,
+     "moment_nm": 0.0
+    },
+    {
+     "index": 4,
+     "part_id": "body-shell",
+     "role": "body-in-white datum",
+     "force_n": 16357.5,
+     "moment_nm": 0.0
+    }
+   ]
+  }
+ ],
+ "thermal": {
+  "nodes": [
+   {
+    "id": "tn-battery",
+    "part_id": "battery-modules",
+    "capacity_kj_k": 540.0,
+    "ambient_coupling_w_k": 6.0,
+    "initial_temp_c": 24.0
+   },
+   {
+    "id": "tn-coolant",
+    "part_id": "thermal-loop",
+    "capacity_kj_k": 42.0,
+    "ambient_coupling_w_k": 18.0,
+    "initial_temp_c": 24.0
+   },
+   {
+    "id": "tn-front-inverter",
+    "part_id": "front-inverter",
+    "capacity_kj_k": 6.4,
+    "ambient_coupling_w_k": 3.0,
+    "initial_temp_c": 24.0
+   },
+   {
+    "id": "tn-rear-inverter",
+    "part_id": "rear-inverter",
+    "capacity_kj_k": 7.1,
+    "ambient_coupling_w_k": 3.0,
+    "initial_temp_c": 24.0
+   },
+   {
+    "id": "tn-front-motor",
+    "part_id": "front-motor",
+    "capacity_kj_k": 26.0,
+    "ambient_coupling_w_k": 9.0,
+    "initial_temp_c": 24.0
+   },
+   {
+    "id": "tn-rear-motor",
+    "part_id": "rear-motor",
+    "capacity_kj_k": 31.0,
+    "ambient_coupling_w_k": 11.0,
+    "initial_temp_c": 24.0
+   },
+   {
+    "id": "tn-heat-pump",
+    "part_id": "heat-pump",
+    "capacity_kj_k": 12.0,
+    "ambient_coupling_w_k": 24.0,
+    "initial_temp_c": 24.0
+   },
+   {
+    "id": "tn-sill",
+    "part_id": "sill-panels",
+    "capacity_kj_k": 23.4,
+    "ambient_coupling_w_k": 14.0,
+    "initial_temp_c": 24.0
+   }
+  ],
+  "links": [
+   {
+    "id": "tl-battery-coolant",
+    "from": "tn-battery",
+    "to": "tn-coolant",
+    "conductance_w_k": 900.0,
+    "medium": "glycol cold plate"
+   },
+   {
+    "id": "tl-finv-coolant",
+    "from": "tn-front-inverter",
+    "to": "tn-coolant",
+    "conductance_w_k": 310.0,
+    "medium": "glycol cold plate"
+   },
+   {
+    "id": "tl-rinv-coolant",
+    "from": "tn-rear-inverter",
+    "to": "tn-coolant",
+    "conductance_w_k": 340.0,
+    "medium": "glycol cold plate"
+   },
+   {
+    "id": "tl-fmot-coolant",
+    "from": "tn-front-motor",
+    "to": "tn-coolant",
+    "conductance_w_k": 420.0,
+    "medium": "stator jacket"
+   },
+   {
+    "id": "tl-rmot-coolant",
+    "from": "tn-rear-motor",
+    "to": "tn-coolant",
+    "conductance_w_k": 470.0,
+    "medium": "stator jacket"
+   },
+   {
+    "id": "tl-coolant-pump",
+    "from": "tn-coolant",
+    "to": "tn-heat-pump",
+    "conductance_w_k": 1200.0,
+    "medium": "chiller branch"
+   },
+   {
+    "id": "tl-sill-body",
+    "from": "tn-sill",
+    "to": "tn-coolant",
+    "conductance_w_k": 64.0,
+    "medium": "conduction through the floor bond"
+   }
+  ],
+  "stability_limit_s": 36.4
+ },
+ "mobility": [
+  {
+   "corner": "front-left",
+   "links": 8,
+   "joints": 10,
+   "joint_dof_sum": 22,
+   "gross_mobility": 4,
+   "idle_dof": 2,
+   "effective_mobility": 2,
+   "expected_mobility": 2,
+   "independent_loops": 3,
+   "ok": true
+  },
+  {
+   "corner": "front-right",
+   "links": 8,
+   "joints": 10,
+   "joint_dof_sum": 22,
+   "gross_mobility": 4,
+   "idle_dof": 2,
+   "effective_mobility": 2,
+   "expected_mobility": 2,
+   "independent_loops": 3,
+   "ok": true
+  },
+  {
+   "corner": "rear-left",
+   "links": 7,
+   "joints": 9,
+   "joint_dof_sum": 21,
+   "gross_mobility": 3,
+   "idle_dof": 2,
+   "effective_mobility": 1,
+   "expected_mobility": 1,
+   "independent_loops": 3,
+   "ok": true
+  },
+  {
+   "corner": "rear-right",
+   "links": 7,
+   "joints": 9,
+   "joint_dof_sum": 21,
+   "gross_mobility": 3,
+   "idle_dof": 2,
+   "effective_mobility": 1,
+   "expected_mobility": 1,
+   "independent_loops": 3,
+   "ok": true
+  }
+ ],
+ "checks": {
+  "mobility_ok": true,
+  "ports_terminated": true,
+  "equilibrium_residual_n": 0.0,
+  "mass_closure_residual_kg": 0.0,
+  "unterminated_required_ports": 0,
+  "open_optional_ports": 8,
+  "port_count": 146,
+  "mate_count": 69,
+  "joint_count": 71,
+  "placement_count": 38,
+  "load_path_count": 7
+ },
+ "equations": [
+  {
+   "id": "grubler",
+   "source": "Grubler-Kutzbach spatial",
+   "unit": "dof",
+   "expression": "F = 6*(n - 1 - j) + sum(f_i)",
+   "owner": "assembly.sema"
+  },
+  {
+   "id": "axle-load",
+   "source": "static moment balance",
+   "unit": "kg",
+   "expression": "m_front = m * (x_cg - x_rear) / (x_front - x_rear)",
+   "owner": "assembly.sema"
+  },
+  {
+   "id": "mass-closure",
+   "source": "declared part sum",
+   "unit": "kg",
+   "expression": "residual = sum(m_i * n_i) - m_declared",
+   "owner": "assembly.sema"
+  }
+ ]
+}

@@ -3,7 +3,7 @@
 assure silver
 
 
-struct BackendProbe:
+pub struct BackendProbe:
     available: bool
     engine: str
     version: str
@@ -14,7 +14,7 @@ struct BackendProbe:
     invariant len(detail) > 0
 
 
-struct OpenMMRun:
+pub struct OpenMMRun:
     schema: str
     benchmark_id: str
     profile_id: str
@@ -59,7 +59,7 @@ struct OpenMMRun:
     invariant len(result_sha256) == 64
 
 
-bridge python.inline openmm_adapter from "foreign/python/openmm_adapter.py":
+pub bridge python.inline openmm_adapter from "foreign/python/openmm_adapter.py":
     deps "python>=3.12,<3.13"
     expose:
         def backend_probe() -> BackendProbe !{ffi.call}:
@@ -68,7 +68,7 @@ bridge python.inline openmm_adapter from "foreign/python/openmm_adapter.py":
             ensure result.engine == "OpenMM"
 
 
-bridge python.inline openmm_backend from "foreign/python/scientific_backend.py":
+pub bridge python.inline openmm_backend from "foreign/python/scientific_backend.py":
     deps "python>=3.12,<3.13"
     expose:
         def run_openmm_cpu() -> OpenMMRun !{ffi.call}:

@@ -1,0 +1,920 @@
+"""Bounded, deterministic ligand/target docking and designed-species physiology coupling.
+
+Every number produced here is an empirical rank, never a measurement. The scoring function and
+its calibration constants are published on each result so a reader can see exactly how a score
+becomes a free energy, and every payload carries `scientific_validated: false`.
+"""
+
+import math
+from biological_computer.physiology import initial_physiology_parameters, physiology_parameter_bounds
+
+assure silver
+
+
+BINDING_SCHEMA = "sema.molecular-binding-result/v1"
+SPECIES_SCHEMA = "sema.designed-species-state/v1"
+SCORING_FUNCTION = "lj12-6 + dd-dielectric coulomb + gaussian hydrophobic contact"
+CALIBRATION_NAME = "linear_score_to_free_energy_v1"
+CALIBRATION_SLOPE = 0.35
+CALIBRATION_INTERCEPT = -4.0
+CALIBRATION_NOTE = "empirical rank-to-energy map: delta_g = 0.35 * score - 4.0 kJ/mol, chosen so bounded fragment scores land in a plausible micromolar window. It is not regressed against measured affinities and must never be read as one."
+GAS_CONSTANT_KJ_PER_MOL_K = 0.0083145
+BODY_TEMPERATURE_K = 310.15
+INTERACTION_CUTOFF_ANGSTROM = 8.0
+CLOSE_CONTACT_ANGSTROM = 0.8
+CLASH_DISTANCE_ANGSTROM = 2.2
+CLASH_STIFFNESS_KJ_PER_MOL_ANGSTROM2 = 400.0
+LJ_PAIR_CEILING_KJ_PER_MOL = 200.0
+COULOMB_CONSTANT_KJ_ANGSTROM_PER_MOL = 1389.35
+DIELECTRIC_SLOPE = 4.0
+HYDROPHOBIC_DEPTH_KJ_PER_MOL = 0.35
+HYDROPHOBIC_CENTER_ANGSTROM = 4.0
+HYDROPHOBIC_WIDTH_ANGSTROM = 1.2
+CONTACT_DISTANCE_ANGSTROM = 4.5
+BURIAL_DISTANCE_ANGSTROM = 5.0
+MAX_CONTACTS = 64
+MAX_TARGET_ATOMS = 4096
+MAX_LIGAND_ATOMS = 512
+MAX_SPECIES = 16
+MIN_POSE_BUDGET = 64
+DEFAULT_POSE_BUDGET = 512
+MAX_POSE_BUDGET = 4096
+ANGLE_LADDER_STEPS = 6
+TRANSLATION_HALF_EXTENT_ANGSTROM = 2.0
+POSE_TRANSLATION_LIMIT_ANGSTROM = 3.6
+GRID_CELL_ANGSTROM = 4.0
+POCKET_PROBE_LIMIT = 512
+POCKET_COARSE_SPACING_ANGSTROM = 3.0
+POCKET_FINE_STEPS = 2
+POCKET_MIN_CLEARANCE_ANGSTROM = 2.6
+POCKET_MAX_CLEARANCE_ANGSTROM = 8.0
+POCKET_CLUSTER_FRACTION = 0.9
+REFINEMENT_MAX_STEPS = 24
+REFINEMENT_TRANSLATION_STEP_ANGSTROM = 0.8
+REFINEMENT_ROTATION_STEP_RADIAN = 0.14
+REFINEMENT_TOLERANCE_ANGSTROM = 0.1
+MIN_CONCENTRATION_MICROMOLAR = 0.000001
+MAX_CONCENTRATION_MICROMOLAR = 1000000.0
+MIN_KD_MICROMOLAR = 0.000001
+MAX_KD_MICROMOLAR = 1000000.0
+IMMUNE_SHIELDING_CEILING = 1.0
+EXOGENOUS_INSULIN_CEILING = 5000.0
+
+
+def lj_parameters(atomic_number: int):
+    """OPLS-AA style [sigma in Angstrom, epsilon in kJ/mol]; unmapped elements fall back to carbon."""
+    if atomic_number == 1:
+        return [2.42, 0.0657]
+    if atomic_number == 6:
+        return [3.40, 0.3598]
+    if atomic_number == 7:
+        return [3.25, 0.7113]
+    if atomic_number == 8:
+        return [2.96, 0.8786]
+    if atomic_number == 9:
+        return [3.12, 0.2552]
+    if atomic_number == 11:
+        return [2.35, 0.5443]
+    if atomic_number == 12:
+        return [1.64, 3.6610]
+    if atomic_number == 15:
+        return [3.74, 0.8368]
+    if atomic_number == 16:
+        return [3.55, 1.0460]
+    if atomic_number == 17:
+        return [3.47, 1.1087]
+    if atomic_number == 20:
+        return [2.41, 2.1502]
+    if atomic_number == 26:
+        return [2.19, 0.0134]
+    if atomic_number == 30:
+        return [1.96, 0.0523]
+    return [3.40, 0.3598]
+
+
+def partial_charge(atomic_number: int, degree: int, polar_neighbours: int):
+    """Bounded element-plus-bond-context charge in elementary charge units; no QM, no force-field fit."""
+    if atomic_number == 1:
+        return 0.30 if polar_neighbours > 0 else 0.06
+    if atomic_number == 6:
+        return min(0.40, 0.14 * polar_neighbours)
+    if atomic_number == 7:
+        return -0.45
+    if atomic_number == 8:
+        return -0.50 if degree <= 1 else -0.40
+    if atomic_number == 15:
+        return 0.60
+    if atomic_number == 16:
+        return -0.20
+    if atomic_number == 9 or atomic_number == 17:
+        return -0.20
+    if atomic_number == 11:
+        return 1.00
+    if atomic_number == 12 or atomic_number == 20 or atomic_number == 26 or atomic_number == 30:
+        return 2.00
+    return 0.0
+
+
+def partial_charges(atomic_numbers: list[int], bond_pairs: list[int]):
+    mut degree = [0 for atomic_number in atomic_numbers]
+    mut polar = [0 for atomic_number in atomic_numbers]
+    for bond_index in range(len(bond_pairs) // 2):
+        left = bond_pairs[bond_index * 2]
+        right = bond_pairs[bond_index * 2 + 1]
+        degree[left] = degree[left] + 1
+        degree[right] = degree[right] + 1
+        if atomic_numbers[right] == 7 or atomic_numbers[right] == 8:
+            polar[left] = polar[left] + 1
+        if atomic_numbers[left] == 7 or atomic_numbers[left] == 8:
+            polar[right] = polar[right] + 1
+    return [partial_charge(atomic_numbers[index], degree[index], polar[index]) for index in range(len(atomic_numbers))]
+
+
+def bounding_box(x: list[f64], y: list[f64], z: list[f64]):
+    mut minimum = [x[0], y[0], z[0]]
+    mut maximum = [x[0], y[0], z[0]]
+    for index in range(len(x)):
+        minimum = [min(minimum[0], x[index]), min(minimum[1], y[index]), min(minimum[2], z[index])]
+        maximum = [max(maximum[0], x[index]), max(maximum[1], y[index]), max(maximum[2], z[index])]
+    return [minimum, maximum]
+
+
+def neighbour_grid(x: list[f64], y: list[f64], z: list[f64], cell_size: f64, minimum: list[f64], maximum: list[f64]):
+    """Uniform bucket grid in compressed-row form: `starts[cell]..starts[cell + 1]` indexes `entries`."""
+    counts = [max(1, math.floor((maximum[axis] - minimum[axis]) / cell_size) + 1) for axis in range(3)]
+    cell_count = counts[0] * counts[1] * counts[2]
+    mut cell_of = [0 for index in range(len(x))]
+    mut starts = [0 for cell in range(cell_count + 1)]
+    for index in range(len(x)):
+        cell_x = min(counts[0] - 1, max(0, math.floor((x[index] - minimum[0]) / cell_size)))
+        cell_y = min(counts[1] - 1, max(0, math.floor((y[index] - minimum[1]) / cell_size)))
+        cell_z = min(counts[2] - 1, max(0, math.floor((z[index] - minimum[2]) / cell_size)))
+        cell = (cell_x * counts[1] + cell_y) * counts[2] + cell_z
+        cell_of[index] = cell
+        starts[cell + 1] = starts[cell + 1] + 1
+    for cell in range(cell_count):
+        starts[cell + 1] = starts[cell + 1] + starts[cell]
+    mut cursor = [starts[cell] for cell in range(cell_count)]
+    mut entries = [0 for index in range(len(x))]
+    for index in range(len(x)):
+        cell = cell_of[index]
+        entries[cursor[cell]] = index
+        cursor[cell] = cursor[cell] + 1
+    return {"origin": minimum, "counts": counts, "cell_size": cell_size, "starts": starts, "entries": entries}
+
+
+def probe_metrics(grid: dict[str, any], x: list[f64], y: list[f64], z: list[f64], point: list[f64]):
+    """One grid walk yielding [atoms within 8 A, atoms within 3 A, distance to the closest atom]."""
+    origin = grid["origin"]
+    counts = grid["counts"]
+    cell_size = grid["cell_size"]
+    starts = grid["starts"]
+    entries = grid["entries"]
+    far_squared = INTERACTION_CUTOFF_ANGSTROM * INTERACTION_CUTOFF_ANGSTROM
+    near_squared = 9.0
+    low_x = max(0, math.floor((point[0] - INTERACTION_CUTOFF_ANGSTROM - origin[0]) / cell_size))
+    high_x = min(counts[0] - 1, math.floor((point[0] + INTERACTION_CUTOFF_ANGSTROM - origin[0]) / cell_size))
+    low_y = max(0, math.floor((point[1] - INTERACTION_CUTOFF_ANGSTROM - origin[1]) / cell_size))
+    high_y = min(counts[1] - 1, math.floor((point[1] + INTERACTION_CUTOFF_ANGSTROM - origin[1]) / cell_size))
+    low_z = max(0, math.floor((point[2] - INTERACTION_CUTOFF_ANGSTROM - origin[2]) / cell_size))
+    high_z = min(counts[2] - 1, math.floor((point[2] + INTERACTION_CUTOFF_ANGSTROM - origin[2]) / cell_size))
+    mut far = 0
+    mut near = 0
+    mut closest = far_squared
+    for cell_x in range(low_x, high_x + 1):
+        for cell_y in range(low_y, high_y + 1):
+            row = (cell_x * counts[1] + cell_y) * counts[2]
+            for cell_z in range(low_z, high_z + 1):
+                cell = row + cell_z
+                for slot in range(starts[cell], starts[cell + 1]):
+                    index = entries[slot]
+                    dx = point[0] - x[index]
+                    dy = point[1] - y[index]
+                    dz = point[2] - z[index]
+                    separation = dx * dx + dy * dy + dz * dz
+                    if separation >= far_squared:
+                        continue
+                    far = far + 1
+                    if separation < near_squared:
+                        near = near + 1
+                    if separation < closest:
+                        closest = separation
+    return [far - near, math.sqrt(closest)]
+
+
+def pocket_site(grid: dict[str, any], x: list[f64], y: list[f64], z: list[f64]) -> dict[str, any]:
+    """Highest-buriedness placeable grid point, refined on a local sub-lattice and averaged over its cluster.
+
+    A probe is placeable when its closest target atom sits in
+    [POCKET_MIN_CLEARANCE_ANGSTROM, POCKET_MAX_CLEARANCE_ANGSTROM]: close enough to be a surface
+    cavity rather than bulk solvent, open enough for a ligand heavy atom to occupy. Without that
+    filter the verbatim argmax lands in the protein core (measured on 6S34: clearance 0.67 Angstrom),
+    where every pose clashes.
+    """
+    box = bounding_box(x, y, z)
+    minimum = box[0]
+    maximum = box[1]
+    mut spacing = POCKET_COARSE_SPACING_ANGSTROM
+    mut steps = [1, 1, 1]
+    for attempt in range(8):
+        steps = [max(1, math.floor((maximum[axis] - minimum[axis] + 2.0 * POCKET_MIN_CLEARANCE_ANGSTROM) / spacing) + 1) for axis in range(3)]
+        if steps[0] * steps[1] * steps[2] <= POCKET_PROBE_LIMIT:
+            break
+        spacing = spacing * 1.25
+    origin = [minimum[axis] - POCKET_MIN_CLEARANCE_ANGSTROM for axis in range(3)]
+    mut center = [(minimum[axis] + maximum[axis]) * 0.5 for axis in range(3)]
+    mut best = -1.0
+    mut probes = 0
+    for step_x in range(steps[0]):
+        for step_y in range(steps[1]):
+            for step_z in range(steps[2]):
+                point = [origin[0] + step_x * spacing, origin[1] + step_y * spacing, origin[2] + step_z * spacing]
+                metrics = probe_metrics(grid, x, y, z, point)
+                probes = probes + 1
+                if metrics[1] < POCKET_MIN_CLEARANCE_ANGSTROM or metrics[1] >= POCKET_MAX_CLEARANCE_ANGSTROM:
+                    continue
+                if metrics[0] > best:
+                    best = metrics[0]
+                    center = point
+    fine_spacing = spacing / (2.0 * POCKET_FINE_STEPS)
+    mut cluster = [0.0, 0.0, 0.0]
+    mut cluster_size = 0
+    for step_x in range(-POCKET_FINE_STEPS, POCKET_FINE_STEPS + 1):
+        for step_y in range(-POCKET_FINE_STEPS, POCKET_FINE_STEPS + 1):
+            for step_z in range(-POCKET_FINE_STEPS, POCKET_FINE_STEPS + 1):
+                point = [center[0] + step_x * fine_spacing, center[1] + step_y * fine_spacing, center[2] + step_z * fine_spacing]
+                metrics = probe_metrics(grid, x, y, z, point)
+                probes = probes + 1
+                if metrics[1] < POCKET_MIN_CLEARANCE_ANGSTROM or metrics[1] >= POCKET_MAX_CLEARANCE_ANGSTROM:
+                    continue
+                if metrics[0] > best:
+                    best = metrics[0]
+                if metrics[0] >= POCKET_CLUSTER_FRACTION * best:
+                    cluster = [cluster[axis] + point[axis] for axis in range(3)]
+                    cluster_size = cluster_size + 1
+    if cluster_size > 0:
+        center = [cluster[axis] / cluster_size for axis in range(3)]
+    return {"center": center, "buriedness": best, "probes": probes, "spacing": spacing}
+
+
+def quaternion_from_axis_angle(axis: list[f64], angle: f64):
+    half = math.sin(angle * 0.5)
+    return [math.cos(angle * 0.5), axis[0] * half, axis[1] * half, axis[2] * half]
+
+
+def quaternion_multiply(left: list[f64], right: list[f64]):
+    return [
+        left[0] * right[0] - left[1] * right[1] - left[2] * right[2] - left[3] * right[3],
+        left[0] * right[1] + left[1] * right[0] + left[2] * right[3] - left[3] * right[2],
+        left[0] * right[2] - left[1] * right[3] + left[2] * right[0] + left[3] * right[1],
+        left[0] * right[3] + left[1] * right[2] - left[2] * right[1] + left[3] * right[0],
+    ]
+
+
+def rotation_from_quaternion(q: list[f64]):
+    """Row-major 3x3 rotation matrix from a unit quaternion [w, x, y, z]."""
+    w = q[0]
+    x = q[1]
+    y = q[2]
+    z = q[3]
+    return [
+        1.0 - 2.0 * (y * y + z * z), 2.0 * (x * y - z * w), 2.0 * (x * z + y * w),
+        2.0 * (x * y + z * w), 1.0 - 2.0 * (x * x + z * z), 2.0 * (y * z - x * w),
+        2.0 * (x * z - y * w), 2.0 * (y * z + x * w), 1.0 - 2.0 * (x * x + y * y),
+    ]
+
+
+def golden_spiral_axis(index: int, count: int):
+    """Deterministic quasi-uniform unit axis; the spiral increment is the golden angle pi (3 - sqrt 5)."""
+    height = 1.0 - 2.0 * (index + 0.5) / count
+    radius = math.sqrt(max(0.0, 1.0 - height * height))
+    azimuth = math.pi * (3.0 - math.sqrt(5.0)) * index
+    return [radius * math.cos(azimuth), radius * math.sin(azimuth), height]
+
+
+def translation_lattice(half_extent: f64):
+    """Nine deterministic offsets: the pocket point plus the eight corners of a cube around it."""
+    mut lattice = [[0.0, 0.0, 0.0]]
+    for corner in range(8):
+        lattice.append([
+            half_extent if corner % 2 == 0 else -half_extent,
+            half_extent if (corner // 2) % 2 == 0 else -half_extent,
+            half_extent if (corner // 4) % 2 == 0 else -half_extent,
+        ])
+    return lattice
+
+
+def posed_coordinates(probe: dict[str, any], rotation: list[f64], center: list[f64], translation: list[f64]):
+    local_x = probe["x"]
+    local_y = probe["y"]
+    local_z = probe["z"]
+    shift_x = center[0] + translation[0]
+    shift_y = center[1] + translation[1]
+    shift_z = center[2] + translation[2]
+    mut pose_x = [0.0 for value in local_x]
+    mut pose_y = [0.0 for value in local_y]
+    mut pose_z = [0.0 for value in local_z]
+    for index in range(len(local_x)):
+        px = local_x[index]
+        py = local_y[index]
+        pz = local_z[index]
+        pose_x[index] = rotation[0] * px + rotation[1] * py + rotation[2] * pz + shift_x
+        pose_y[index] = rotation[3] * px + rotation[4] * py + rotation[5] * pz + shift_y
+        pose_z[index] = rotation[6] * px + rotation[7] * py + rotation[8] * pz + shift_z
+    return [pose_x, pose_y, pose_z]
+
+
+def score_pose(field: dict[str, any], probe: dict[str, any], pose: list[list[f64]]):
+    """Interaction terms [lennard_jones, coulomb, hydrophobic, clash] in kJ/mol for one rigid pose.
+
+    Cost is O(n_ligand * k) where k is the number of shell atoms in the grid cells overlapping an
+    8 Angstrom sphere. The grid holds the pocket shell only, so k tracks local packing density and
+    never the target atom count: a 3948-atom target costs the same as a 796-atom one.
+    """
+    pose_x = pose[0]
+    pose_y = pose[1]
+    pose_z = pose[2]
+    probe_sigma = probe["sigma"]
+    probe_root_epsilon = probe["root_epsilon"]
+    probe_coulomb = probe["coulomb"]
+    probe_carbon = probe["carbon"]
+    shell_x = field["x"]
+    shell_y = field["y"]
+    shell_z = field["z"]
+    shell_sigma = field["sigma"]
+    shell_root_epsilon = field["root_epsilon"]
+    shell_charge = field["charge"]
+    shell_carbon = field["carbon"]
+    grid = field["grid"]
+    origin = grid["origin"]
+    counts = grid["counts"]
+    cell_size = grid["cell_size"]
+    starts = grid["starts"]
+    entries = grid["entries"]
+    last_x = counts[0] - 1
+    last_y = counts[1] - 1
+    last_z = counts[2] - 1
+    stride_y = counts[2]
+    stride_x = counts[1] * counts[2]
+    cutoff_squared = INTERACTION_CUTOFF_ANGSTROM * INTERACTION_CUTOFF_ANGSTROM
+    mut lennard_jones = 0.0
+    mut coulomb = 0.0
+    mut hydrophobic = 0.0
+    mut clash = 0.0
+    for index in range(len(pose_x)):
+        px = pose_x[index]
+        py = pose_y[index]
+        pz = pose_z[index]
+        sigma_i = probe_sigma[index]
+        root_epsilon_i = probe_root_epsilon[index]
+        coulomb_i = probe_coulomb[index]
+        carbon_i = probe_carbon[index]
+        low_x = max(0, math.floor((px - INTERACTION_CUTOFF_ANGSTROM - origin[0]) / cell_size))
+        high_x = min(last_x, math.floor((px + INTERACTION_CUTOFF_ANGSTROM - origin[0]) / cell_size))
+        low_y = max(0, math.floor((py - INTERACTION_CUTOFF_ANGSTROM - origin[1]) / cell_size))
+        high_y = min(last_y, math.floor((py + INTERACTION_CUTOFF_ANGSTROM - origin[1]) / cell_size))
+        low_z = max(0, math.floor((pz - INTERACTION_CUTOFF_ANGSTROM - origin[2]) / cell_size))
+        high_z = min(last_z, math.floor((pz + INTERACTION_CUTOFF_ANGSTROM - origin[2]) / cell_size))
+        for cell_x in range(low_x, high_x + 1):
+            for cell_y in range(low_y, high_y + 1):
+                row = cell_x * stride_x + cell_y * stride_y
+                for cell_z in range(low_z, high_z + 1):
+                    cell = row + cell_z
+                    for slot in range(starts[cell], starts[cell + 1]):
+                        target_index = entries[slot]
+                        dx = px - shell_x[target_index]
+                        dy = py - shell_y[target_index]
+                        dz = pz - shell_z[target_index]
+                        separation = dx * dx + dy * dy + dz * dz
+                        if separation >= cutoff_squared:
+                            continue
+                        distance = math.sqrt(separation)
+                        guarded = max(distance, CLOSE_CONTACT_ANGSTROM)
+                        ratio = (sigma_i + shell_sigma[target_index]) * 0.5 / guarded
+                        ratio_six = ratio * ratio * ratio
+                        ratio_six = ratio_six * ratio_six
+                        lennard_jones = lennard_jones + min(LJ_PAIR_CEILING_KJ_PER_MOL, 4.0 * root_epsilon_i * shell_root_epsilon[target_index] * ratio_six * (ratio_six - 1.0))
+                        coulomb = coulomb + coulomb_i * shell_charge[target_index] / (guarded * guarded)
+                        if carbon_i and shell_carbon[target_index]:
+                            spread = (distance - HYDROPHOBIC_CENTER_ANGSTROM) / HYDROPHOBIC_WIDTH_ANGSTROM
+                            hydrophobic = hydrophobic - HYDROPHOBIC_DEPTH_KJ_PER_MOL * math.exp(-spread * spread)
+                        if distance < CLASH_DISTANCE_ANGSTROM:
+                            gap = CLASH_DISTANCE_ANGSTROM - distance
+                            clash = clash + CLASH_STIFFNESS_KJ_PER_MOL_ANGSTROM2 * gap * gap
+    return [lennard_jones, coulomb, hydrophobic, clash]
+
+
+def pose_energy(field: dict[str, any], probe: dict[str, any], pose: list[list[f64]]):
+    terms = score_pose(field, probe, pose)
+    return terms[0] + terms[1] + terms[2] + terms[3]
+
+
+def refined_state(field: dict[str, any], probe: dict[str, any], center: list[f64], base: list[f64], start: list[f64]):
+    """Bounded local coordinate descent over three translations and three body-frame rotations."""
+    mut state = [value for value in start]
+    mut best = pose_energy(field, probe, posed_coordinates(probe, rotation_from_quaternion(descent_quaternion(base, state)), center, state))
+    mut translation_step = REFINEMENT_TRANSLATION_STEP_ANGSTROM
+    mut rotation_step = REFINEMENT_ROTATION_STEP_RADIAN
+    mut steps = 0
+    mut converged = false
+    while steps < REFINEMENT_MAX_STEPS:
+        steps = steps + 1
+        mut improved = false
+        for axis in range(6):
+            for direction in range(2):
+                delta = translation_step if axis < 3 else rotation_step
+                mut candidate = [value for value in state]
+                candidate[axis] = candidate[axis] + (delta if direction == 0 else -delta)
+                if candidate[0] * candidate[0] + candidate[1] * candidate[1] + candidate[2] * candidate[2] > POSE_TRANSLATION_LIMIT_ANGSTROM * POSE_TRANSLATION_LIMIT_ANGSTROM:
+                    continue
+                trial = pose_energy(field, probe, posed_coordinates(probe, rotation_from_quaternion(descent_quaternion(base, candidate)), center, candidate))
+                if trial < best - 0.000001:
+                    best = trial
+                    state = candidate
+                    improved = true
+        if not improved:
+            translation_step = translation_step * 0.5
+            rotation_step = rotation_step * 0.5
+            if translation_step < REFINEMENT_TOLERANCE_ANGSTROM:
+                converged = true
+                break
+    return {"state": state, "score": best, "steps": steps, "converged": converged}
+
+
+def descent_quaternion(base: list[f64], state: list[f64]):
+    """Enumerated orientation composed with the descent's body-frame x, y, then z rotations."""
+    rotated = quaternion_multiply(quaternion_from_axis_angle([1.0, 0.0, 0.0], state[3]), base)
+    rotated = quaternion_multiply(quaternion_from_axis_angle([0.0, 1.0, 0.0], state[4]), rotated)
+    return quaternion_multiply(quaternion_from_axis_angle([0.0, 0.0, 1.0], state[5]), rotated)
+
+
+def structure_positions(structure: dict[str, any]):
+    return structure["positions"]
+
+
+def structure_bonds(structure: dict[str, any]):
+    return structure["bonds"] if structure.has("bonds") else structure["bond_pairs"]
+
+
+pub def docking_rejection(target: dict[str, any], ligand: dict[str, any], budget: int) -> str !{}:
+    """Empty string when the pair is dockable, otherwise the reason a caller should report as 422."""
+    if not target.has("positions") or not target.has("atomic_numbers"):
+        return "target is not a loaded molecular session"
+    if not ligand.has("positions") or not ligand.has("atomic_numbers"):
+        return "ligand structure carries no positions or atomic numbers"
+    if not ligand.has("bonds") and not ligand.has("bond_pairs"):
+        return "ligand structure carries no bond list"
+    target_atoms = len(target["atomic_numbers"])
+    ligand_atoms = len(ligand["atomic_numbers"])
+    if target_atoms < 1 or target_atoms > MAX_TARGET_ATOMS:
+        return "target must carry 1.." + str(MAX_TARGET_ATOMS) + " atoms"
+    if ligand_atoms < 1 or ligand_atoms > MAX_LIGAND_ATOMS:
+        return "ligand must carry 1.." + str(MAX_LIGAND_ATOMS) + " atoms"
+    if len(target["positions"]) != target_atoms * 3:
+        return "target positions must hold three Angstrom coordinates per atom"
+    if len(structure_positions(ligand)) != ligand_atoms * 3:
+        return "ligand positions must hold three Angstrom coordinates per atom"
+    ligand_bonds = structure_bonds(ligand)
+    if len(ligand_bonds) % 2 != 0:
+        return "ligand bond list must hold index pairs"
+    for atom_index in ligand_bonds:
+        if atom_index < 0 or atom_index >= ligand_atoms:
+            return "ligand bond list references an atom outside the structure"
+    if budget != 0 and (budget < MIN_POSE_BUDGET or budget > MAX_POSE_BUDGET):
+        return "pose budget must be 0 for the default or " + str(MIN_POSE_BUDGET) + ".." + str(MAX_POSE_BUDGET)
+    return ""
+
+
+def clamped_budget(budget: int):
+    if budget <= 0:
+        return DEFAULT_POSE_BUDGET
+    return min(MAX_POSE_BUDGET, max(MIN_POSE_BUDGET, budget))
+
+
+def target_field(target: dict[str, any], center: list[f64], pose_reach: f64):
+    """Pocket shell: every target atom a posed ligand atom could reach, with its grid and Verlet lists."""
+    positions = target["positions"]
+    atomic_numbers = target["atomic_numbers"]
+    charges = partial_charges(atomic_numbers, target["bond_pairs"])
+    mut x: list[f64] = []
+    mut y: list[f64] = []
+    mut z: list[f64] = []
+    mut sigma: list[f64] = []
+    mut root_epsilon: list[f64] = []
+    mut charge: list[f64] = []
+    mut carbon: list[bool] = []
+    mut source: list[int] = []
+    reach_squared = (INTERACTION_CUTOFF_ANGSTROM + pose_reach) * (INTERACTION_CUTOFF_ANGSTROM + pose_reach)
+    for atom_index in range(len(atomic_numbers)):
+        offset = atom_index * 3
+        dx = positions[offset] - center[0]
+        dy = positions[offset + 1] - center[1]
+        dz = positions[offset + 2] - center[2]
+        if dx * dx + dy * dy + dz * dz > reach_squared:
+            continue
+        parameters = lj_parameters(atomic_numbers[atom_index])
+        x.append(positions[offset])
+        y.append(positions[offset + 1])
+        z.append(positions[offset + 2])
+        sigma.append(parameters[0])
+        root_epsilon.append(math.sqrt(parameters[1]))
+        charge.append(charges[atom_index])
+        carbon.append(atomic_numbers[atom_index] == 6)
+        source.append(atom_index)
+    box = bounding_box(x, y, z)
+    minimum = [min(box[0][axis], center[axis] - pose_reach) for axis in range(3)]
+    maximum = [max(box[1][axis], center[axis] + pose_reach) for axis in range(3)]
+    grid = neighbour_grid(x, y, z, GRID_CELL_ANGSTROM, minimum, maximum)
+    return {
+        "x": x,
+        "y": y,
+        "z": z,
+        "sigma": sigma,
+        "root_epsilon": root_epsilon,
+        "charge": charge,
+        "carbon": carbon,
+        "source": source,
+        "grid": grid,
+    }
+
+
+def ligand_probe(ligand: dict[str, any]) -> dict[str, any]:
+    """Ligand recentred on its centroid; the internal geometry is never re-optimised (rigid ligand)."""
+    positions = structure_positions(ligand)
+    atomic_numbers = ligand["atomic_numbers"]
+    charges = partial_charges(atomic_numbers, structure_bonds(ligand))
+    count = len(atomic_numbers)
+    mut centroid = [0.0, 0.0, 0.0]
+    for atom_index in range(count):
+        offset = atom_index * 3
+        centroid = [centroid[0] + positions[offset], centroid[1] + positions[offset + 1], centroid[2] + positions[offset + 2]]
+    centroid = [centroid[axis] / count for axis in range(3)]
+    mut x = [0.0 for atom_index in range(count)]
+    mut y = [0.0 for atom_index in range(count)]
+    mut z = [0.0 for atom_index in range(count)]
+    mut sigma = [0.0 for atom_index in range(count)]
+    mut root_epsilon = [0.0 for atom_index in range(count)]
+    mut coulomb = [0.0 for atom_index in range(count)]
+    mut carbon = [false for atom_index in range(count)]
+    mut radius = 0.0
+    for atom_index in range(count):
+        offset = atom_index * 3
+        x[atom_index] = positions[offset] - centroid[0]
+        y[atom_index] = positions[offset + 1] - centroid[1]
+        z[atom_index] = positions[offset + 2] - centroid[2]
+        radius = max(radius, math.sqrt(x[atom_index] * x[atom_index] + y[atom_index] * y[atom_index] + z[atom_index] * z[atom_index]))
+        parameters = lj_parameters(atomic_numbers[atom_index])
+        sigma[atom_index] = parameters[0]
+        root_epsilon[atom_index] = math.sqrt(parameters[1])
+        coulomb[atom_index] = COULOMB_CONSTANT_KJ_ANGSTROM_PER_MOL * charges[atom_index] / DIELECTRIC_SLOPE
+        carbon[atom_index] = atomic_numbers[atom_index] == 6
+    return {"x": x, "y": y, "z": z, "sigma": sigma, "root_epsilon": root_epsilon, "coulomb": coulomb, "carbon": carbon, "radius": radius, "centroid": centroid}
+
+
+def pose_contacts(field: dict[str, any], pose: list[list[f64]]):
+    """The MAX_CONTACTS shortest ligand/target contacts under CONTACT_DISTANCE_ANGSTROM, nearest first."""
+    pose_x = pose[0]
+    pose_y = pose[1]
+    pose_z = pose[2]
+    shell_x = field["x"]
+    shell_y = field["y"]
+    shell_z = field["z"]
+    source = field["source"]
+    limit_squared = CONTACT_DISTANCE_ANGSTROM * CONTACT_DISTANCE_ANGSTROM
+    mut distances: list[f64] = []
+    mut probe_indices: list[int] = []
+    mut target_indices: list[int] = []
+    for index in range(len(pose_x)):
+        for shell_index in range(len(shell_x)):
+            dx = pose_x[index] - shell_x[shell_index]
+            dy = pose_y[index] - shell_y[shell_index]
+            dz = pose_z[index] - shell_z[shell_index]
+            separation = dx * dx + dy * dy + dz * dz
+            if separation >= limit_squared:
+                continue
+            distance = math.sqrt(separation)
+            filled = len(distances)
+            if filled == MAX_CONTACTS and distance >= distances[filled - 1]:
+                continue
+            if filled < MAX_CONTACTS:
+                distances.append(distance)
+                probe_indices.append(index)
+                target_indices.append(source[shell_index])
+            else:
+                distances[filled - 1] = distance
+                probe_indices[filled - 1] = index
+                target_indices[filled - 1] = source[shell_index]
+            mut slot = len(distances) - 1
+            while slot > 0 and distances[slot] < distances[slot - 1]:
+                held_distance = distances[slot - 1]
+                held_probe = probe_indices[slot - 1]
+                held_target = target_indices[slot - 1]
+                distances[slot - 1] = distances[slot]
+                probe_indices[slot - 1] = probe_indices[slot]
+                target_indices[slot - 1] = target_indices[slot]
+                distances[slot] = held_distance
+                probe_indices[slot] = held_probe
+                target_indices[slot] = held_target
+                slot = slot - 1
+    return [[probe_indices[slot], target_indices[slot], distances[slot]] for slot in range(len(distances))]
+
+
+def buried_ligand_fraction(field: dict[str, any], pose: list[list[f64]]):
+    pose_x = pose[0]
+    pose_y = pose[1]
+    pose_z = pose[2]
+    shell_x = field["x"]
+    shell_y = field["y"]
+    shell_z = field["z"]
+    limit_squared = BURIAL_DISTANCE_ANGSTROM * BURIAL_DISTANCE_ANGSTROM
+    mut buried = 0
+    for index in range(len(pose_x)):
+        for shell_index in range(len(shell_x)):
+            dx = pose_x[index] - shell_x[shell_index]
+            dy = pose_y[index] - shell_y[shell_index]
+            dz = pose_z[index] - shell_z[shell_index]
+            if dx * dx + dy * dy + dz * dz < limit_squared:
+                buried = buried + 1
+                break
+    return buried / len(pose_x)
+
+
+pub def free_energy_kj_mol(score: f64) -> f64 !{}:
+    return CALIBRATION_SLOPE * score + CALIBRATION_INTERCEPT
+
+
+pub def dissociation_constant_micromolar(delta_g_kj_mol: f64) -> f64 !{}:
+    """Kd = exp(dG / RT) * 1e6 uM at 310.15 K, clamped to the published reporting window."""
+    exponent = max(-40.0, min(40.0, delta_g_kj_mol / (GAS_CONSTANT_KJ_PER_MOL_K * BODY_TEMPERATURE_K)))
+    return max(MIN_KD_MICROMOLAR, min(MAX_KD_MICROMOLAR, math.exp(exponent) * 1000000.0))
+
+
+pub def dock_ligand(target: dict[str, any], ligand: dict[str, any], budget: int) -> dict[str, any] !{}:
+    sem "Rank a rigid ligand pose against a target pocket with a published empirical scoring function"
+    require docking_rejection(target, ligand, budget) == ""
+    ensure result["schema"] == BINDING_SCHEMA
+    ensure result["kd_micromolar"] >= MIN_KD_MICROMOLAR and result["kd_micromolar"] <= MAX_KD_MICROMOLAR
+    poses = clamped_budget(budget)
+    positions = target["positions"]
+    atom_count = len(target["atomic_numbers"])
+    target_x = [positions[atom_index * 3] for atom_index in range(atom_count)]
+    target_y = [positions[atom_index * 3 + 1] for atom_index in range(atom_count)]
+    target_z = [positions[atom_index * 3 + 2] for atom_index in range(atom_count)]
+    target_box = bounding_box(target_x, target_y, target_z)
+    site = pocket_site(neighbour_grid(target_x, target_y, target_z, GRID_CELL_ANGSTROM, target_box[0], target_box[1]), target_x, target_y, target_z)
+    center = site["center"]
+    probe = ligand_probe(ligand)
+    field = target_field(target, center, POSE_TRANSLATION_LIMIT_ANGSTROM + probe["radius"])
+    lattice = translation_lattice(TRANSLATION_HALF_EXTENT_ANGSTROM)
+    angle_steps = ANGLE_LADDER_STEPS
+    axis_count = max(1, (poses + len(lattice) * angle_steps - 1) // (len(lattice) * angle_steps))
+    mut best_score = math.inf
+    mut best_quaternion = [1.0, 0.0, 0.0, 0.0]
+    mut best_translation = [0.0, 0.0, 0.0]
+    for pose_index in range(poses):
+        translation = lattice[pose_index % len(lattice)]
+        orientation = pose_index // len(lattice)
+        quaternion = quaternion_from_axis_angle(golden_spiral_axis(orientation // angle_steps, axis_count), 2.0 * math.pi * (orientation % angle_steps) / angle_steps)
+        score = pose_energy(field, probe, posed_coordinates(probe, rotation_from_quaternion(quaternion), center, translation))
+        if score < best_score:
+            best_score = score
+            best_quaternion = quaternion
+            best_translation = translation
+    refinement = refined_state(field, probe, center, best_quaternion, [best_translation[0], best_translation[1], best_translation[2], 0.0, 0.0, 0.0])
+    state = refinement["state"]
+    quaternion = descent_quaternion(best_quaternion, state)
+    translation = [state[0], state[1], state[2]]
+    pose = posed_coordinates(probe, rotation_from_quaternion(quaternion), center, translation)
+    terms = score_pose(field, probe, pose)
+    score = terms[0] + terms[1] + terms[2] + terms[3]
+    delta_g = free_energy_kj_mol(score)
+    mut flat: list[f64] = []
+    for index in range(len(pose[0])):
+        flat.append(pose[0][index])
+        flat.append(pose[1][index])
+        flat.append(pose[2][index])
+    return {
+        "schema": BINDING_SCHEMA,
+        "backend": "Sema",
+        "evidence_class": "derived_illustrative",
+        "scientific_validated": false,
+        "target_key": target["key"],
+        "target_source_sha256": target["source_sha256"],
+        "ligand_name": ligand["key"],
+        "ligand_source_sha256": ligand["source_sha256"],
+        "scoring_function": SCORING_FUNCTION,
+        "calibration": {
+            "name": CALIBRATION_NAME,
+            "slope": CALIBRATION_SLOPE,
+            "intercept": CALIBRATION_INTERCEPT,
+            "note": CALIBRATION_NOTE,
+        },
+        "pocket_center_angstrom": center,
+        "pocket_buriedness": site["buriedness"],
+        "pocket_probes": site["probes"],
+        "pose_translation_angstrom": translation,
+        "pose_quaternion": quaternion,
+        "score": score,
+        "lennard_jones": terms[0],
+        "coulomb": terms[1],
+        "hydrophobic": terms[2],
+        "clash_penalty": terms[3],
+        "delta_g_kj_mol": delta_g,
+        "kd_micromolar": dissociation_constant_micromolar(delta_g),
+        "contacts": pose_contacts(field, pose),
+        "buried_fraction": buried_ligand_fraction(field, pose),
+        "poses_evaluated": poses,
+        "refinement_steps": refinement["steps"],
+        "converged": refinement["converged"],
+        "shell_atoms": len(field["x"]),
+        "ligand_rigid": true,
+        "notes": [
+            "rigid ligand: internal strain is not re-optimised during docking",
+            "score is an empirical rank, not a measured or computed binding free energy",
+            "pocket is the highest-buriedness placeable grid point, refined on a local sub-lattice",
+        ],
+        "ligand_positions_angstrom": flat,
+    }
+
+
+pub def occupancy_fraction(kd_micromolar: f64, concentration_micromolar: f64) -> f64 !{}:
+    sem "Mass-action receptor occupancy c / (Kd + c) for a single independent site"
+    ensure result >= 0.0 and result <= 1.0
+    kd = max(MIN_KD_MICROMOLAR, kd_micromolar)
+    concentration = max(0.0, concentration_micromolar)
+    return concentration / (kd + concentration)
+
+
+pub def binding_mechanisms() -> list[str] !{}:
+    return ["secretion_agonist", "secretion_antagonist", "cytokine_inhibitor", "immune_shield", "insulin_analog", "inert"]
+
+
+def bounded_multiplier(name: str, multiplier: f64):
+    """Cap a multiplier so the published baseline parameter stays inside its physiology bound."""
+    baseline = initial_physiology_parameters()[name]
+    bound = physiology_parameter_bounds()[name]
+    return max(bound[0] / baseline, min(bound[1] / baseline, multiplier))
+
+
+pub def species_effect(mechanism: str, occupancy: f64) -> dict[str, f64] !{}:
+    """Physiology couplings keyed by effect kind.
+
+    `parameter:<name>` multiplies that physiology parameter, `signal_max:<name>` raises the signal
+    to at least the value, `signal_add:<name>` adds to it. Occupancy is clamped to [0, 1] and every
+    value here is already bounded against the published baseline, so applying it to the source
+    parameters can never leave `physiology_parameter_bounds()`; `apply_species_effects` clamps again
+    against whatever the live parameters happen to be.
+    """
+    fraction = max(0.0, min(1.0, occupancy))
+    if mechanism == "secretion_agonist":
+        return {"parameter:insulin_secretion_micro_u_ml_day_mg": bounded_multiplier("insulin_secretion_micro_u_ml_day_mg", 1.0 + 1.4 * fraction)}
+    if mechanism == "secretion_antagonist":
+        return {"parameter:insulin_secretion_micro_u_ml_day_mg": bounded_multiplier("insulin_secretion_micro_u_ml_day_mg", 1.0 - 0.7 * fraction)}
+    if mechanism == "cytokine_inhibitor":
+        return {"parameter:cytokine_release_per_day": bounded_multiplier("cytokine_release_per_day", 1.0 - 0.8 * fraction)}
+    if mechanism == "immune_shield":
+        return {"signal_max:immune_shielding": min(IMMUNE_SHIELDING_CEILING, 0.95 * fraction)}
+    if mechanism == "insulin_analog":
+        return {"signal_add:exogenous_insulin_micro_u_ml_day": min(EXOGENOUS_INSULIN_CEILING, 900.0 * fraction)}
+    return {}
+
+
+def signal_ceiling(name: str):
+    """Upper bounds mirror the signal table in programming.sema; species may never exceed them."""
+    if name == "immune_shielding":
+        return IMMUNE_SHIELDING_CEILING
+    if name == "exogenous_insulin_micro_u_ml_day":
+        return EXOGENOUS_INSULIN_CEILING
+    return 0.0
+
+
+pub def apply_species_effects(parameters: dict[str, f64], signals: dict[str, f64], registry: dict[str, any]) -> dict[str, any] !{}:
+    sem "Combine every registered species onto a copy of the physiology parameters and signals"
+    ensure result["species_applied"] >= 0
+    bounds = physiology_parameter_bounds()
+    mut next_parameters = {name: value for name, value in parameters.items()}
+    mut next_signals = {name: value for name, value in signals.items()}
+    mut applied = 0
+    for name in sorted(registry.keys()):
+        effect = registry[name]["effect"]
+        applied = applied + 1
+        for key in sorted(effect.keys()):
+            value = effect[key]
+            if key.startswith("parameter:"):
+                parameter = key.slice(10, len(key))
+                if next_parameters.has(parameter) and bounds.has(parameter):
+                    next_parameters[parameter] = max(bounds[parameter][0], min(bounds[parameter][1], next_parameters[parameter] * value))
+            elif key.startswith("signal_max:"):
+                signal = key.slice(11, len(key))
+                if next_signals.has(signal):
+                    next_signals[signal] = max(0.0, min(signal_ceiling(signal), max(next_signals[signal], value)))
+            elif key.startswith("signal_add:"):
+                signal = key.slice(11, len(key))
+                if next_signals.has(signal):
+                    next_signals[signal] = max(0.0, min(signal_ceiling(signal), next_signals[signal] + value))
+    return {"parameters": next_parameters, "signals": next_signals, "species_applied": applied}
+
+
+pub def initial_species_registry() -> dict[str, any] !{}:
+    return {}
+
+
+pub def species_registration_error(registry: dict[str, any], spec: dict[str, any], docking: dict[str, any], concentration_micromolar: f64, mechanism: str) -> dict[str, str] !{}:
+    """`{"error": "", "detail": ""}` when the species may be introduced, otherwise the typed refusal."""
+    if not spec.has("name") or not spec.has("label") or not spec.has("class"):
+        return {"error": "SpeciesRejected", "detail": "design spec must carry name, label, and class"}
+    chosen = mechanism if len(mechanism) > 0 else spec["mechanism"]
+    if not binding_mechanisms().contains(chosen):
+        return {"error": "SpeciesRejected", "detail": "mechanism must be one of " + str(binding_mechanisms())}
+    if concentration_micromolar <= 0.0 or concentration_micromolar > MAX_CONCENTRATION_MICROMOLAR:
+        return {"error": "SpeciesRejected", "detail": "concentration must be within (0, 1e6] micromolar"}
+    if len(docking) > 0 and docking["schema"] != BINDING_SCHEMA:
+        return {"error": "SpeciesRejected", "detail": "docking record must be a " + BINDING_SCHEMA}
+    if not registry.has(spec["name"]) and len(registry) >= MAX_SPECIES:
+        return {"error": "SpeciesRegistryFull", "detail": "at most " + str(MAX_SPECIES) + " designed species may coexist"}
+    return {"error": "", "detail": ""}
+
+
+pub def register_species(registry: dict[str, any], spec: dict[str, any], structure: dict[str, any], docking: dict[str, any], concentration_micromolar: f64, mechanism: str, introduced_at_days: f64) -> dict[str, any] !{}:
+    sem "Introduce or replace one designed species in a bounded registry, leaving the input untouched"
+    require species_registration_error(registry, spec, docking, concentration_micromolar, mechanism)["error"] == ""
+    ensure len(result) <= MAX_SPECIES
+    docked = len(docking) > 0
+    chosen = mechanism if len(mechanism) > 0 else spec["mechanism"]
+    kd = docking["kd_micromolar"] if docked else MAX_KD_MICROMOLAR
+    occupancy = occupancy_fraction(kd, concentration_micromolar)
+    mut next_registry = {name: record for name, record in registry.items()}
+    next_registry[spec["name"]] = {
+        "schema": SPECIES_SCHEMA,
+        "name": spec["name"],
+        "label": spec["label"],
+        "class": spec["class"],
+        "mechanism": chosen,
+        "target_key": docking["target_key"] if docked else spec["target_key"],
+        "concentration_micromolar": concentration_micromolar,
+        "kd_micromolar": kd,
+        "occupancy_fraction": occupancy,
+        "structure_sha256": structure["asset_sha256"],
+        "atoms": len(structure["atomic_numbers"]),
+        "bonds": len(structure_bonds(structure)) // 2,
+        "introduced_at_days": introduced_at_days,
+        "docked": docked,
+        "effect": species_effect(chosen, occupancy),
+        "scientific_validated": false,
+    }
+    return next_registry
+
+
+pub def species_public_state(registry: dict[str, any]) -> list[dict[str, any]] !{}:
+    sem "Every designed species as a sema.designed-species-state/v1 record, ordered by name"
+    ensure len(result) <= MAX_SPECIES
+    return [registry[name] for name in sorted(registry.keys())]
+
+
+pub def binding_capabilities() -> dict[str, any] !{}:
+    return {
+        "schema": "sema.molecular-binding-capabilities/v1",
+        "backend": "Sema",
+        "evidence_class": "derived_illustrative",
+        "scientific_validated": false,
+        "pose_budget": [MIN_POSE_BUDGET, MAX_POSE_BUDGET],
+        "default_pose_budget": DEFAULT_POSE_BUDGET,
+        "max_target_atoms": MAX_TARGET_ATOMS,
+        "max_ligand_atoms": MAX_LIGAND_ATOMS,
+        "max_species": MAX_SPECIES,
+        "max_contacts": MAX_CONTACTS,
+        "scoring_function": SCORING_FUNCTION,
+        "search": "golden-spiral rotation axes x a " + str(ANGLE_LADDER_STEPS) + "-step angle ladder x a 9-point translation lattice, then bounded local coordinate descent",
+        "pocket_rule": "highest buriedness (atoms within 8 A minus atoms within 3 A) over placeable probes whose closest target atom lies in [2.6, 8.0] A, refined on a local sub-lattice and averaged over its cluster",
+        "rigid_ligand": true,
+        "calibration": {
+            "name": CALIBRATION_NAME,
+            "slope": CALIBRATION_SLOPE,
+            "intercept": CALIBRATION_INTERCEPT,
+            "note": CALIBRATION_NOTE,
+        },
+        "constants": {
+            "interaction_cutoff_angstrom": INTERACTION_CUTOFF_ANGSTROM,
+            "clash_distance_angstrom": CLASH_DISTANCE_ANGSTROM,
+            "clash_stiffness_kj_per_mol_angstrom2": CLASH_STIFFNESS_KJ_PER_MOL_ANGSTROM2,
+            "lj_pair_ceiling_kj_per_mol": LJ_PAIR_CEILING_KJ_PER_MOL,
+            "coulomb_constant_kj_angstrom_per_mol": COULOMB_CONSTANT_KJ_ANGSTROM_PER_MOL,
+            "dielectric_model": "distance dependent, epsilon(r) = 4r",
+            "hydrophobic_depth_kj_per_mol": HYDROPHOBIC_DEPTH_KJ_PER_MOL,
+            "hydrophobic_center_angstrom": HYDROPHOBIC_CENTER_ANGSTROM,
+            "hydrophobic_width_angstrom": HYDROPHOBIC_WIDTH_ANGSTROM,
+            "gas_constant_kj_per_mol_k": GAS_CONSTANT_KJ_PER_MOL_K,
+            "temperature_k": BODY_TEMPERATURE_K,
+            "kd_window_micromolar": [MIN_KD_MICROMOLAR, MAX_KD_MICROMOLAR],
+        },
+        "mechanisms": {
+            "secretion_agonist": "insulin_secretion_micro_u_ml_day_mg x (1 + 1.4 occupancy)",
+            "secretion_antagonist": "insulin_secretion_micro_u_ml_day_mg x (1 - 0.7 occupancy)",
+            "cytokine_inhibitor": "cytokine_release_per_day x (1 - 0.8 occupancy)",
+            "immune_shield": "immune_shielding raised to at least 0.95 occupancy",
+            "insulin_analog": "exogenous_insulin_micro_u_ml_day increased by 900 occupancy",
+            "inert": "no physiology coupling",
+        },
+        "occupancy_model": "mass action, occupancy = c / (Kd + c)",
+        "parameter_bounds": physiology_parameter_bounds(),
+    }

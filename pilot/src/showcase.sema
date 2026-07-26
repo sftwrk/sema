@@ -11,7 +11,7 @@ FRAME_SCHEMA = "sema.adaptive-showcase/frame-v1"
 ENVELOPE_SCHEMA = "sema.adaptive-showcase/v1"
 
 
-def config_from(raw: any) -> LiveConfig !{}:
+def config_from(raw: any):
     return LiveConfig(
         steps=raw["steps"],
         shift_step=raw["shift_step"],
@@ -23,7 +23,7 @@ def config_from(raw: any) -> LiveConfig !{}:
     )
 
 
-def config_payload(config: LiveConfig) -> dict[str, any] !{}:
+def config_payload(config: LiveConfig):
     return {
         "steps": config.steps,
         "shift_step": config.shift_step,
@@ -35,19 +35,19 @@ def config_payload(config: LiveConfig) -> dict[str, any] !{}:
     }
 
 
-def state_point_payload(state: LorenzState) -> dict[str, any] !{}:
+def state_point_payload(state: LorenzState):
     return {"x": state.x, "y": state.y, "z": state.z, "t": state.t, "step": state.step}
 
 
-def observation_payload(observation: Observation) -> dict[str, any] !{}:
+def observation_payload(observation: Observation):
     return {"x": observation.x, "y": observation.y, "z": observation.z, "t": observation.t, "step": observation.step}
 
 
-def observation_from(raw: any) -> Observation !{}:
+def observation_from(raw: any):
     return Observation(x=raw["x"], y=raw["y"], z=raw["z"], t=raw["t"], step=raw["step"])
 
 
-def state_payload(state: LiveState) -> dict[str, any] !{}:
+def state_payload(state: LiveState):
     mut observations = []
     for item in state.observations:
         observations.append(observation_payload(item))
@@ -60,7 +60,7 @@ def state_payload(state: LiveState) -> dict[str, any] !{}:
     }
 
 
-def state_from(encoded: str) -> LiveState !{}:
+def state_from(encoded: str):
     raw = json.loads(encoded)
     ensure raw["schema"] == STATE_SCHEMA
     truth_raw = raw["truth"]
@@ -71,7 +71,7 @@ def state_from(encoded: str) -> LiveState !{}:
     return LiveState(config=config_from(raw["config"]), truth=truth, observations=observations, numerical_error=raw["numerical_error"])
 
 
-def regime_name(status: RegimeStatus) -> str !{}:
+def regime_name(status: RegimeStatus):
     if status == RegimeStatus.stable:
         return "stable"
     if status == RegimeStatus.suspected:
@@ -81,7 +81,7 @@ def regime_name(status: RegimeStatus) -> str !{}:
     return "unknown"
 
 
-def validation_name(status: ValidationStatus) -> str !{}:
+def validation_name(status: ValidationStatus):
     if status == ValidationStatus.passed:
         return "passed"
     if status == ValidationStatus.failed:
@@ -89,7 +89,7 @@ def validation_name(status: ValidationStatus) -> str !{}:
     return "inconclusive"
 
 
-def action_name(action: ControlAction) -> str !{}:
+def action_name(action: ControlAction):
     if action == ControlAction.execute:
         return "execute"
     if action == ControlAction.observe:
@@ -101,7 +101,7 @@ def action_name(action: ControlAction) -> str !{}:
     return "abstain"
 
 
-def parameter_payload(parameters: LorenzParameters) -> dict[str, any] !{}:
+def parameter_payload(parameters: LorenzParameters):
     return {
         "sigma": parameters.sigma,
         "rho": parameters.rho,
@@ -111,7 +111,7 @@ def parameter_payload(parameters: LorenzParameters) -> dict[str, any] !{}:
     }
 
 
-def validation_payload(validation: CandidateValidation) -> dict[str, any] !{}:
+def validation_payload(validation: CandidateValidation):
     return {
         "id": validation.model.id,
         "family": validation.model.family,
@@ -124,7 +124,7 @@ def validation_payload(validation: CandidateValidation) -> dict[str, any] !{}:
     }
 
 
-def optional_validation_payload(value: Option[CandidateValidation]) -> any !{}:
+def optional_validation_payload(value: Option[CandidateValidation]) -> any:
     match value:
         case Some(validation):
             return validation_payload(validation)
@@ -132,7 +132,7 @@ def optional_validation_payload(value: Option[CandidateValidation]) -> any !{}:
             return None
 
 
-def candidates_payload(candidates: CandidateSnapshot) -> dict[str, any] !{}:
+def candidates_payload(candidates: CandidateSnapshot):
     return {
         "adaptation_step": candidates.adaptation_step,
         "ready": candidates.parameter != None and candidates.structural != None,
@@ -142,7 +142,7 @@ def candidates_payload(candidates: CandidateSnapshot) -> dict[str, any] !{}:
     }
 
 
-def detector_payload(detection: DetectionSnapshot) -> dict[str, any] !{}:
+def detector_payload(detection: DetectionSnapshot):
     return {
         "status": regime_name(detection.status),
         "detected_step": detection.detected_step,
@@ -152,7 +152,7 @@ def detector_payload(detection: DetectionSnapshot) -> dict[str, any] !{}:
     }
 
 
-def uncertainty_payload(analysis: LiveAnalysis) -> dict[str, any] !{}:
+def uncertainty_payload(analysis: LiveAnalysis) !{}:
     uncertainty = analysis.horizon.uncertainty
     return {
         "aleatoric": uncertainty.aleatoric,
@@ -168,14 +168,14 @@ def uncertainty_payload(analysis: LiveAnalysis) -> dict[str, any] !{}:
     }
 
 
-def assumption_payload(analysis: LiveAnalysis) -> list[dict[str, any]] !{}:
+def assumption_payload(analysis: LiveAnalysis):
     mut assumptions = []
     for item in analysis.horizon.assumptions:
         assumptions.append({"id": item.id, "statement": item.statement, "active": item.active})
     return assumptions
 
 
-def horizon_payload(analysis: LiveAnalysis) -> dict[str, any] !{}:
+def horizon_payload(analysis: LiveAnalysis) !{}:
     supported = analysis.decision.action == ControlAction.execute
     return {
         "steps": analysis.horizon.steps if supported else 0,
@@ -193,14 +193,14 @@ def horizon_payload(analysis: LiveAnalysis) -> dict[str, any] !{}:
     }
 
 
-def path_payload(path: list[LorenzState]) -> list[dict[str, any]] !{}:
+def path_payload(path: list[LorenzState]):
     mut points = []
     for item in path:
         points.append(state_point_payload(item))
     return points
 
 
-def events_payload(events: list[LiveEvent]) -> list[dict[str, any]] !{}:
+def events_payload(events: list[LiveEvent]):
     mut payload = []
     for item in events:
         payload.append({
@@ -213,14 +213,14 @@ def events_payload(events: list[LiveEvent]) -> list[dict[str, any]] !{}:
     return payload
 
 
-def residual_model_id(state: LiveState, analysis: LiveAnalysis) -> str !{}:
+def residual_model_id(state: LiveState, analysis: LiveAnalysis):
     candidates = analysis.candidates
     if candidates.structural_active and state.truth.step > candidates.adaptation_step:
         return candidates.active_model_id
     return "nominal-v1"
 
 
-def frame_payload(state: LiveState, analysis: LiveAnalysis) -> dict[str, any] !{}:
+def frame_payload(state: LiveState, analysis: LiveAnalysis) !{}:
     observation = state.observations[len(state.observations) - 1]
     return {
         "schema": FRAME_SCHEMA,
@@ -269,7 +269,7 @@ def frame_payload(state: LiveState, analysis: LiveAnalysis) -> dict[str, any] !{
     }
 
 
-def envelope(state: LiveState) -> str !{}:
+def envelope(state: LiveState) !{}:
     analysis = analyze(state)
     return json.dumps({
         "schema": ENVELOPE_SCHEMA,
@@ -279,11 +279,11 @@ def envelope(state: LiveState) -> str !{}:
     })
 
 
-def initialize(config_json: str) -> str !{}:
+def initialize(config_json: str) !{}:
     return envelope(initial_state(config_from(json.loads(config_json))))
 
 
-def advance(state_json: str) -> str !{}:
+def advance(state_json: str) !{}:
     state = state_from(state_json)
     if complete(state):
         return envelope(state)

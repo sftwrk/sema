@@ -11,11 +11,11 @@ from biological_computer.visualization import ComplexityScenario, EntityFocusPat
 assure silver
 
 
-def digest() -> str !{}:
+def digest():
     return "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 
 
-def evidence(id: str, accepted: bool) -> EvidenceRecord !{}:
+def evidence(id: str, accepted: bool):
     return EvidenceRecord(
         id=id,
         kind=EvidenceKind.computational,
@@ -27,7 +27,7 @@ def evidence(id: str, accepted: bool) -> EvidenceRecord !{}:
     )
 
 
-def alanine_topology() -> MolecularTopology !{}:
+def alanine_topology():
     atoms = [
         Atom(id="atom:N", index=0, element="N", residue="ALA", mass_da=14.0, charge_e=-0.3, position_nm=Vector3(x=0.0, y=0.0, z=0.0)),
         Atom(id="atom:CA", index=1, element="C", residue="ALA", mass_da=12.0, charge_e=0.1, position_nm=Vector3(x=0.1, y=0.0, z=0.0)),
@@ -43,7 +43,7 @@ def alanine_topology() -> MolecularTopology !{}:
     )
 
 
-def approximation(valid: bool, maximum_error: f64) -> ApproximationContract !{}:
+def approximation(valid: bool, maximum_error: f64):
     return ApproximationContract(
         id="ala2-aa-to-phi-psi-v1",
         source_model_id="ala2-aa-v1",
@@ -59,7 +59,7 @@ def approximation(valid: bool, maximum_error: f64) -> ApproximationContract !{}:
     )
 
 
-def coarse_edge(contract: ApproximationContract) -> ResolutionEdge !{}:
+def coarse_edge(contract: ApproximationContract):
     return ResolutionEdge(
         id="edge:ala2-aa-to-phi-psi-v1",
         kind=EdgeKind.coarsen,
@@ -72,7 +72,7 @@ def coarse_edge(contract: ApproximationContract) -> ResolutionEdge !{}:
     )
 
 
-def learned_manifest(output_unit: str) -> LearnedModelManifest !{}:
+def learned_manifest(output_unit: str):
     return LearnedModelManifest(
         id="ala2-hybrid-residual-v1",
         family="periodic residual potential",
@@ -98,7 +98,7 @@ def learned_manifest(output_unit: str) -> LearnedModelManifest !{}:
     )
 
 
-def hybrid_term() -> EquationTermDescriptor !{}:
+def hybrid_term():
     return EquationTermDescriptor(
         id="term:ala2-free-energy",
         owner_model_id="ala2-phi-psi-v1",
@@ -113,7 +113,7 @@ def hybrid_term() -> EquationTermDescriptor !{}:
     )
 
 
-def calibrated_uncertainty() -> PredictionUncertainty !{}:
+def calibrated_uncertainty():
     return PredictionUncertainty(
         aleatoric=0.02,
         epistemic=0.03,
@@ -129,7 +129,7 @@ def assess(
     applicability: ApplicabilityDecision,
     gate: f64,
     uncertainty: PredictionUncertainty,
-) -> HybridPrediction !{}:
+):
     return assess_hybrid_prediction(
         hybrid_term(),
         manifest,
@@ -146,7 +146,7 @@ def assess(
     )
 
 
-def search_boundary() -> SearchBoundary !{}:
+def search_boundary():
     return SearchBoundary(
         id="search:interaction-v1",
         description="bounded interaction proposals for alanine fixtures",
@@ -159,7 +159,7 @@ def search_boundary() -> SearchBoundary !{}:
     )
 
 
-def interaction_candidate(compute_units: int) -> CandidateHypothesis !{}:
+def interaction_candidate(compute_units: int):
     return CandidateHypothesis(
         id="candidate:interaction-1",
         parent_ids=[],

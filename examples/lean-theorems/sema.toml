@@ -1,0 +1,10 @@
+[package]
+name = "lean-theorems"
+edition = "2026"
+version = "0.1.0"
+
+[assurance]
+default = "gold"
+
+[notes]
+status = "runnable; deterministic (no model calls); theorems elaborate without spawning Lean"

@@ -4,21 +4,13 @@
 //! NameError on `total`), and live patches must not be able to smuggle or
 //! stale-ify a claim.
 
-use std::collections::hash_map::DefaultHasher;
 use std::fs;
-use std::hash::{Hash, Hasher};
-use std::path::PathBuf;
 
-static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+mod common;
 
 /// Build + run a project; return the main-result-or-error.
 fn run(toml: &str, main: &str) -> Result<String, String> {
-    let mut h = DefaultHasher::new();
-    (toml, main).hash(&mut h);
-    let uniq = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join("totality")
-        .join(format!("p{:x}_{uniq}", h.finish()));
+    let root = common::fixture_root("totality");
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(root.join("src/main.sema"), main).unwrap();

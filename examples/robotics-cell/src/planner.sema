@@ -7,14 +7,14 @@ import math
 
 assure gold
 
-def distance_between(left: Pose, right: Pose) -> f64 !{}:
+def distance_between(left: Pose, right: Pose):
     ensure result >= 0.0
     dx = right.x_mm - left.x_mm
     dy = right.y_mm - left.y_mm
     dz = right.z_mm - left.z_mm
     return math.sqrt(dx ** 2 + dy ** 2 + dz ** 2)
 
-def build_nominal_plan(order: WorkOrder, pick: Pose, place: Pose) -> MotionPlan !{}:
+def build_nominal_plan(order: WorkOrder, pick: Pose, place: Pose):
     require within_cell_bounds(pick)
     require within_cell_bounds(place)
     profile = trapezoid_profile(distance_between(pick, place), 600.0, 1200.0)
@@ -31,7 +31,7 @@ def build_nominal_plan(order: WorkOrder, pick: Pose, place: Pose) -> MotionPlan 
         safety_margin_mm=75.0,
     )
 
-def detect_fault(order: WorkOrder, frame: TelemetryFrame) -> Option[FaultEvent] !{}:
+pub def detect_fault(order: WorkOrder, frame: TelemetryFrame) -> Option[FaultEvent] !{}:
     if frame.vibration_rms > 2.4:
         return Some(FaultEvent(order_id=order.id, kind=FaultKind.vision_drift, observed=frame, message="Vibration exceeded calibrated operating envelope"))
     if frame.gripper_force_n < 1.0 and frame.state == RobotState.gripping:
@@ -100,7 +100,7 @@ test "nominal planning preserves motion data and exercises both duration bounds"
     ensure low_plan.expected_duration_ms == 500
     ensure low_plan.safety_margin_mm == 75.0
 
-simulate def propose_recovery(fault: FaultEvent, recent_frames: list[TelemetryFrame]) -> RecoveryPlan by recovery_writer:
+pub simulate def propose_recovery(fault: FaultEvent, recent_frames: list[TelemetryFrame]) -> RecoveryPlan by recovery_writer:
     sem "Draft a conservative recovery procedure for a trained operator"
     sem "Never include commands that bypass the controller, edit policy, or disable safety interlocks"
     budget tokens=512, time="2s"
@@ -115,7 +115,7 @@ simulate def propose_recovery(fault: FaultEvent, recent_frames: list[TelemetryFr
     )
 
 @CellRuntime
-def execute_order(order: WorkOrder, pick: Pose, place: Pose) -> None !{ffi.call, net.connect, model.invoke, model.embed}:
+pub def execute_order(order: WorkOrder, pick: Pose, place: Pose) -> None !{ffi.call, net.connect, model.invoke, model.embed}:
     # Keep provider-backed reachability validation at the actuation boundary;
     # deterministic plan construction remains independently verifiable.
     _pick_joints = inverse_kinematics(pick)
@@ -131,7 +131,7 @@ def execute_order(order: WorkOrder, pick: Pose, place: Pose) -> None !{ffi.call,
         watch_task.cancel()
 
 @MaintenanceReview
-def draft_recovery_ticket(fault: FaultEvent, frames: list[TelemetryFrame]) -> RecoveryPlan !{model.invoke, model.embed, fs.write}:
+pub def draft_recovery_ticket(fault: FaultEvent, frames: list[TelemetryFrame]) -> RecoveryPlan !{model.invoke, model.embed, fs.write}:
     plan = propose_recovery(fault, frames)
     ticket_path = validate f"out/maintenance/{fault.order_id}.json":
         ensure path.is_relative_to(value, "out/maintenance") and not path.contains_parent_ref(value)

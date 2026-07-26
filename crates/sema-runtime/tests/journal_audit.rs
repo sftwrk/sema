@@ -3,12 +3,9 @@
 //! chaining, and the supervision/heal escalation trail (restart → heal gauntlet
 //! → fallback). Grounds the EU AI Act Art. 12 record-keeping story end-to-end.
 
-use std::collections::hash_map::DefaultHasher;
 use std::fs;
-use std::hash::{Hash, Hasher};
-use std::path::PathBuf;
 
-static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+mod common;
 
 /// Run a project (given `main.sema` + a journal level) and return the journal
 /// lines. `main` must recover (fallback) so the run completes. Each call gets a
@@ -18,12 +15,7 @@ fn run_with(level: &str, main: &str) -> Vec<String> {
 }
 
 fn run_with_vm(level: &str, main: &str, vm: bool) -> Vec<String> {
-    let mut h = DefaultHasher::new();
-    (level, main, vm).hash(&mut h);
-    let uniq = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join("journal")
-        .join(format!("j{:x}_{uniq}", h.finish()));
+    let root = common::fixture_root("journal");
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(root.join("src/main.sema"), main).unwrap();
@@ -265,10 +257,7 @@ fn extract(line: &str, key: &str) -> Option<String> {
 /// still fails loudly at finish instead of hiding the loss.
 #[test]
 fn oversized_event_projects_one_typed_gap_before_the_next_producer_batch() {
-    let uniq = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join("journal")
-        .join(format!("gap_{uniq}"));
+    let root = common::fixture_root("journal");
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).unwrap();
     // A `check` journals its full expression text; 300 KiB of it overflows the

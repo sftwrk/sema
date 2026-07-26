@@ -3,7 +3,8 @@ id = "insulin_multiscale_volume_phantom_v1"
 
 [source]
 path = "runs/mesoscopic/phase8-sema.json"
-result_sha256 = "7e67dda1b141043d19d762f97fb0c777141651eab78db216c644f790b22ab832"
+result_sha256 = "3164645981cd04fae5811856b166156769b39b35a85bf441748a468a24fa19f7"
+artifact_sha256 = "9a38dc0a0057fcd667fa88e85d88d99a2d65755eefdf0813aa1337933ec419cc"
 
 [simulation]
 frames = 24

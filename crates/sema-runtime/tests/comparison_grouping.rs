@@ -1,16 +1,11 @@
 //! Comparison chains must not consume explicitly parenthesized boolean results.
 
-use std::collections::hash_map::DefaultHasher;
 use std::fs;
-use std::hash::{Hash, Hasher};
-use std::path::PathBuf;
+
+mod common;
 
 fn run(source: &str, vm: bool) -> Result<String, String> {
-    let mut hash = DefaultHasher::new();
-    (source, vm).hash(&mut hash);
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join("comparison-grouping")
-        .join(format!("case-{:x}", hash.finish()));
+    let root = common::fixture_root("comparison-grouping");
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(root.join("src/main.sema"), source).unwrap();

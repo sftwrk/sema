@@ -604,6 +604,12 @@ body:not([data-scale="molecular"]):not([data-scale="atomic"]) .structure-source 
 .legend-nitrogen { color: #315cff; background: #315cff; }
 .legend-oxygen { color: #ff4138; background: #ff4138; }
 .legend-sulfur { color: #ffdc28; background: #ffdc28; }
+.atomic-constituent { display: none !important; }
+body[data-atomic-detail="subatomic"] .element-legend { display: none !important; }
+body[data-atomic-detail="subatomic"] .atomic-constituent { display: inline-flex !important; }
+.legend-proton { color: #ff6f61; background: #ff6f61; }
+.legend-neutron { color: #7ba5b3; background: #7ba5b3; }
+.legend-electron { color: #8df6ff; background: #8df6ff; }
 .legend-bond {
   width: 12px !important;
   border-radius: 2px !important;
@@ -768,6 +774,7 @@ body:not([data-scale="molecular"]):not([data-scale="atomic"]) .structure-source 
 .equation-terms,
 .selected-entity,
 .simulation-editor,
+.design-console,
 .volume-controls,
 .fidelity-ledger {
   padding: 16px 18px;
@@ -1579,8 +1586,9 @@ body:not([data-scale="molecular"]):not([data-scale="atomic"]) .structure-source 
   }
 
   .scale-stop {
-    flex: 0 0 132px;
-    padding: 30px 8px 7px;
+    flex: 1 1 25%;
+    min-width: 0;
+    padding: 30px 4px 7px;
     text-align: center;
   }
 
@@ -1906,3 +1914,56 @@ body[data-scale="molecular"] .measurement-card { opacity: 0; pointer-events: non
   .measurement-figure > img { min-height: 320px; }
   .measurement-figure > div { border-top: 1px solid var(--line); border-left: 0; }
 }
+
+.design-console {
+  position: relative;
+  background: linear-gradient(135deg, rgba(198, 169, 106, 0.07), transparent 58%);
+}
+
+#design-input {
+  width: 100%;
+  min-height: 46px;
+  padding: 9px 10px;
+  border: 1px solid var(--line-bright);
+  border-radius: 2px;
+  color: #d7e4e7;
+  font-family: "DM Mono", monospace;
+  font-size: 8px;
+  line-height: 1.5;
+  background: #05121a;
+  resize: vertical;
+}
+
+#design-input:focus {
+  border-color: var(--brass);
+  box-shadow: inset 2px 0 var(--brass);
+}
+
+#design-input::placeholder { color: #50636b; }
+
+#design-form .edit-actions { margin-top: 7px; }
+
+#design-status { margin: 8px 0 0; color: var(--dim); font-family: "DM Mono", monospace; font-size: 7px; line-height: 1.5; }
+#design-status.rejected { color: #f0a39b; }
+
+#design-species {
+  display: grid;
+  gap: 4px;
+  margin: 9px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+#design-species li {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 7px;
+  padding: 5px 7px;
+  border-left: 2px solid var(--brass);
+  color: #b6c9ce;
+  font-family: "DM Mono", monospace;
+  font-size: 7px;
+  background: rgba(198, 169, 106, 0.06);
+}
+
+#design-species li span { color: var(--dim); }

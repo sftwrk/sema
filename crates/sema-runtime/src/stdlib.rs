@@ -19,6 +19,10 @@ pub const STDLIB: &[(&str, &str)] = &[
     ("crypto", include_str!("../assets/stdlib/sema/crypto.sema")),
     ("binary", include_str!("../assets/stdlib/sema/binary.sema")),
     ("files", include_str!("../assets/stdlib/sema/files.sema")),
+    (
+        "algebra",
+        include_str!("../assets/stdlib/sema/algebra.sema"),
+    ),
     ("belief", include_str!("../assets/stdlib/sema/belief.sema")),
     (
         "epistemic",
@@ -61,3 +65,60 @@ pub const STDLIB: &[(&str, &str)] = &[
         include_str!("../assets/stdlib/sema/world_model.sema"),
     ),
 ];
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+    use std::path::PathBuf;
+
+    use super::*;
+
+    /// Module sources, relative to the crate root. The `include_str!` paths above
+    /// resolve from `src/` and so carry a `../` prefix that this runtime path,
+    /// anchored at `CARGO_MANIFEST_DIR`, must not repeat.
+    const STDLIB_ASSET_DIR: &str = "assets/stdlib/sema";
+
+    fn asset_dir() -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(STDLIB_ASSET_DIR)
+    }
+
+    /// `STDLIB` is hand-maintained while the sources are separate files, so a new
+    /// module can land in the asset directory and never become importable. Compare
+    /// both directions: an unregistered file and a stale entry each fail here.
+    #[test]
+    fn stdlib_registry_matches_asset_dir() {
+        let on_disk: BTreeSet<String> = std::fs::read_dir(asset_dir())
+            .expect("read stdlib asset directory")
+            .map(|entry| entry.expect("read stdlib asset entry").path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "sema"))
+            .map(|path| {
+                path.file_stem()
+                    .expect("stdlib module file stem")
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        let registered: BTreeSet<String> =
+            STDLIB.iter().map(|(stem, _)| (*stem).to_owned()).collect();
+        assert_eq!(
+            registered, on_disk,
+            "STDLIB and {STDLIB_ASSET_DIR} disagree; register new modules in STDLIB"
+        );
+        // Two entries sharing a stem collapse into one set member above, yet at
+        // resolution time one would silently shadow the other — so count as well.
+        assert_eq!(STDLIB.len(), registered.len(), "duplicate stem in STDLIB");
+    }
+
+    /// A copy-paste slip can pair one stem with another module's `include_str!`.
+    /// The set comparison cannot see that, because both names still exist.
+    #[test]
+    fn stdlib_entries_embed_their_own_source() {
+        let dir = asset_dir();
+        for (stem, source) in STDLIB {
+            let path = dir.join(format!("{stem}.sema"));
+            let disk = std::fs::read_to_string(&path)
+                .unwrap_or_else(|err| panic!("read {}: {err}", path.display()));
+            assert_eq!(*source, disk, "{stem} embeds a different module's source");
+        }
+    }
+}

@@ -37,6 +37,7 @@ export interface MolecularStructurePayload {
 export interface MolecularSession {
   schema: "sema.molecular-session/v1";
   backend: "Sema";
+  generation: number;
   state_version: number;
   sequence: number;
   time_s: number;
@@ -60,6 +61,9 @@ export interface ProgramState {
 export interface ProgramResult {
   schema: "sema.biological-program-result/v1";
   backend: "Sema";
+  active_generation: number;
+  preview_generation: number;
+  molecular_generation: number;
   program: ProgramState;
   molecular: MolecularSession | null;
   summary: string[];
@@ -99,6 +103,18 @@ export interface ProgrammingCapabilities {
   signals: Record<string, [number, number]>;
   parameters: Record<string, [number, number]>;
   examples: string[];
+  design_commands?: string[];
+  design?: {
+    max_designs: number;
+    max_atoms: number;
+    max_bonds: number;
+    classes: string[];
+    mechanisms: string[];
+    fragments: string[];
+    residues: string;
+    examples: string[];
+    commands: string[];
+  };
 }
 
 export interface AgentCapabilities {
@@ -166,11 +182,17 @@ export interface CortexProposalRequest {
 export interface DynamicsStep {
   schema: "sema.multiscale-dynamics-step/v1";
   sequence: number;
+  generation: number;
+  molecular_generation: number;
   state_version: number;
   model_id: string;
   equation_id: string;
-  technical_pass: true;
+  technical_pass: boolean;
   scientific_validated: false;
+  admission_status: "admitted" | "exploratory_unadmitted";
+  admitted: boolean;
+  exploratory: boolean;
+  parameter_apply_authorized: boolean;
   molecular_mass_relative_residual: number;
   molecular_integrity: number;
   cellular_gain: number;
@@ -180,10 +202,83 @@ export interface DynamicsStep {
 }
 
 
+export interface DesignSpec {
+  schema: "sema.molecular-design-spec/v1";
+  name: string;
+  label: string;
+  class: "peptide" | "small_molecule";
+  conformation: string;
+  sequence: string;
+  fragments: string[];
+  target_key: string;
+  mechanism: string;
+  charge_e: number;
+  spec_sha256: string;
+}
+
+export interface DesignedSpecies {
+  schema: "sema.designed-species-state/v1";
+  name: string;
+  label: string;
+  class: string;
+  mechanism: string;
+  target_key: string;
+  concentration_micromolar: number;
+  kd_micromolar: number;
+  occupancy_fraction: number;
+  structure_sha256: string;
+  atoms: number;
+  bonds: number;
+  introduced_at_days: number;
+  docked: boolean;
+  effect: Record<string, number>;
+}
+
+export interface DesignResult {
+  schema: "sema.molecular-design-result/v1";
+  backend: "Sema";
+  spec: DesignSpec;
+  structure: MolecularStructurePayload;
+  species: DesignedSpecies | null;
+  summary: string[];
+  scientific_validated: false;
+}
+
+export interface BindingResult {
+  schema: "sema.molecular-binding-result/v1";
+  backend: "Sema";
+  evidence_class: "derived_illustrative";
+  scientific_validated: false;
+  target_key: string;
+  ligand_name: string;
+  scoring_function: string;
+  calibration: { name: string; slope: number; intercept: number; note: string };
+  pocket_center_angstrom: number[];
+  pose_translation_angstrom: number[];
+  pose_quaternion: number[];
+  score: number;
+  lennard_jones: number;
+  coulomb: number;
+  hydrophobic: number;
+  clash_penalty: number;
+  delta_g_kj_mol: number;
+  kd_micromolar: number;
+  contacts: number[][];
+  buried_fraction: number;
+  poses_evaluated: number;
+  refinement_steps: number;
+  converged: boolean;
+  ligand_positions_angstrom: number[];
+}
+
 export interface LiveStatus {
   schema: "sema.biological-live-status/v1";
   backend: "Sema";
   model_id: string;
+  generation: number;
+  active_generation: number;
+  preview_generation: number;
+  molecular_generation: number;
   equation_id: string;
   equation_version: number;
   equations: string[];
@@ -193,11 +288,24 @@ export interface LiveStatus {
   update_hz: number;
   scene_sha256: string;
   scientific_validated: false;
+  state_admission_status: "admitted" | "exploratory_unadmitted";
+  phase8_technical_pass: boolean;
+  readdy_validated: boolean;
+  physicell_validated: boolean;
+  admitted: boolean;
+  activated: boolean;
+  exploratory: boolean;
+  evidence_reliability: number;
+  parameter_apply_authorized: boolean;
+  decision_authority: false;
+  technical_pass: boolean;
   population: Record<string, unknown>;
   program: ProgramState;
   programming_capabilities: ProgrammingCapabilities;
   physiology: PhysiologyObservation;
   molecular: MolecularSession | null;
+  species: DesignedSpecies[];
+  design_generation: number;
 }
 
 export class SemaApiError extends Error {
@@ -239,12 +347,13 @@ export class SemaClient {
     return this.request<ProgrammingCapabilities & { agent: AgentCapabilities }>("/capabilities");
   }
 
-  loadMolecule(key: string): Promise<MolecularSession> {
-    return this.post<MolecularSession>("/molecule", { key });
+  loadMolecule(key: string, generation: number): Promise<MolecularSession> {
+    return this.post<MolecularSession>("/molecule", { key, generation });
   }
 
-  stepMolecule(key: string, sequence: number, stateVersion: number, dtSeconds: number): Promise<MolecularSession> {
+  stepMolecule(key: string, sequence: number, stateVersion: number, generation: number, dtSeconds: number): Promise<MolecularSession> {
     return this.post<MolecularSession>("/molecule/step", {
+      generation,
       key,
       sequence,
       state_version: stateVersion,
@@ -255,18 +364,38 @@ export class SemaClient {
   program(payload: {
     program_state_version: number;
     molecular_state_version?: number;
+    molecular_generation: number;
     command?: string;
     operations?: Array<Record<string, unknown>>;
   }): Promise<ProgramResult> {
     return this.post<ProgramResult>("/program", payload);
   }
 
+  design(payload: { program_state_version: number; command: string }): Promise<DesignResult> {
+    return this.post<DesignResult>("/design", payload);
+  }
+
+  dock(payload: { generation: number; name: string; budget?: number }): Promise<BindingResult> {
+    return this.post<BindingResult>("/dock", payload);
+  }
+
+  introduce(payload: {
+    state_version: number;
+    generation: number;
+    name: string;
+    concentration_micromolar: number;
+    mechanism?: string;
+  }): Promise<LiveStatus> {
+    return this.post<LiveStatus>("/introduce", payload);
+  }
+
   proposeAgent(payload: AgentProposalRequest): Promise<AgentProposal> {
     return this.post<AgentProposal>("/agent/propose", payload);
   }
 
-  proposeCortex(payload: CortexProposalRequest): Promise<CodexProposal> {
-    return this.post<CodexProposal>("/cortex/propose", payload);
+  proposeCortex(path: string | null, payload: CortexProposalRequest): Promise<CodexProposal> {
+    if (!path) return Promise.reject(new Error("Cortex proposal endpoint is unavailable from the scene API contract"));
+    return this.post<CodexProposal>(path, payload);
   }
 
   transition<T>(path: "/step" | "/intervene", payload: object): Promise<T> {

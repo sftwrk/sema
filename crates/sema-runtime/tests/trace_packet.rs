@@ -2,11 +2,12 @@
 //! the error, call frames, and reflected interfaces (signatures + docstrings).
 
 use std::fs;
-use std::path::PathBuf;
+
+mod common;
 
 #[test]
 fn trace_packet_has_reflection() {
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("trcpkt");
+    let root = common::fixture_root("trcpkt");
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(

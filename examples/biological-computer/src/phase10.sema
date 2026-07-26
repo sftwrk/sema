@@ -7,7 +7,7 @@ from std.toml import read as read_toml
 assure silver
 
 
-struct Phase10QualificationResult:
+pub struct Phase10QualificationResult:
     schema: str
     profile_id: str
     config_sha256: str
@@ -28,10 +28,12 @@ struct Phase10QualificationResult:
     context_loss_recovered: bool
     semantic_validation_pass: bool
     viewer_disabled_parity_pass: bool
+    pixel_equality_observed: bool
     visual_regression_replay_pass: bool
+    capture_provenance_status: str
     profile_validated: bool
     scientific_validated: bool
-    invariant schema == "sema.phase10-qualification-result/v1"
+    invariant schema == "sema.phase10-qualification-result/v2"
     invariant profile_id == "apple_m3_max_chrome_webgl2_v1"
     invariant len(config_sha256) == 64 and len(evidence_sha256) == 64
     invariant len(scene_sha256) == 64 and len(bundle_sha256) == 64
@@ -43,12 +45,14 @@ struct Phase10QualificationResult:
     invariant dropped_frames >= 0 and dropped_frames <= 16
     invariant gpu_allocated_bytes > 0 and gpu_resource_count > 0
     invariant context_loss_recovered and semantic_validation_pass and viewer_disabled_parity_pass
-    invariant visual_regression_replay_pass
-    invariant profile_validated
+    invariant pixel_equality_observed
+    invariant capture_provenance_status == "technical_untrusted"
+    invariant visual_regression_replay_pass == false
+    invariant profile_validated == false
     invariant scientific_validated == false
 
 
-def covers_four_scales(records: list[any], key: str) -> bool !{}:
+def covers_four_scales(records: list[any], key: str):
     mut atomic = 0
     mut molecular = 0
     mut cellular = 0
@@ -70,25 +74,31 @@ def covers_four_scales(records: list[any], key: str) -> bool !{}:
 pub def qualify_phase10(config_path: str = "phase10.toml") -> Phase10QualificationResult !{fs.read}:
     sem "Validate bounded renderer evidence without promoting modeled biology to scientific evidence"
     config = read_toml(config_path)
-    ensure len(config) == 12
+    ensure len(config) == 14
     ensure config["schema"] == "sema.phase10-qualification-profile/v1"
     ensure config["profile_id"] == "apple_m3_max_chrome_webgl2_v1"
     ensure config["scales"] == ["atomic", "molecular", "cellular", "tissue"]
-    ensure len(config["reference"]) == 5 and len(config["thresholds"]) == 22
+    ensure config["capture_provenance_trust"] == "technical_untrusted"
+    ensure len(config["reference"]) == 6 and len(config["thresholds"]) == 29
     ensure len(config["artifacts"]) == 2 and len(config["screenshots"]) == 4
     ensure config["reference"]["role"] == "external_reference_only"
     ensure config["reference"]["geometry_input"] == false
     ensure path.is_relative_to(config["evidence_path"], "runs/phase10")
     ensure path.is_relative_to(config["visual_regression_replay_path"], "runs/phase10")
+    ensure path.is_relative_to(config["reference_refresh_path"], "runs/phase10")
     ensure path.is_relative_to(config["scene_path"], "viewer/public/data")
+    ensure path.is_relative_to(config["reference"]["local_preview_path"], "viewer/public/data")
 
     payload = fs.read_text(config["evidence_path"])?
     ensure len(payload) > 0 and len(payload) <= config["thresholds"]["maximum_evidence_bytes"]
     evidence = decode_json(payload)
-    ensure len(evidence) == 16
-    ensure evidence["schema"] == "sema.phase10-render-evidence/v1"
+    ensure len(evidence) == 19
+    ensure evidence["schema"] == "sema.phase10-render-evidence/v4"
+    canonical_evidence = {key: value for key, value in evidence.items() if key != "evidence_sha256"}
+    ensure sha256_json(canonical_evidence) == evidence["evidence_sha256"]
     ensure evidence["profile_id"] == config["profile_id"]
-    ensure evidence["profile_validated"]
+    ensure evidence["capture_provenance_status"] == config["capture_provenance_trust"]
+    ensure evidence["profile_validated"] == false
     ensure evidence["scientific_validated"] == false
 
     scene_record = evidence["scene"]
@@ -105,13 +115,41 @@ pub def qualify_phase10(config_path: str = "phase10.toml") -> Phase10Qualificati
 
     bundle = evidence["viewer_bundle"]
     ensure len(bundle) == 2
-    ensure path.is_relative_to(bundle["path"], config["bundle_root"])
-    ensure bundle["path"].endswith(".js")
-    ensure file_sha256(bundle["path"]) == bundle["sha256"]
+    bundle_manifest = bundle["manifest"]
+    ensure len(bundle_manifest) == 2
+    ensure bundle_manifest["schema"] == "sema.phase10-viewer-bundle-manifest/v1"
+    bundle_entries = bundle_manifest["entries"]
+    ensure len(bundle_entries) == 6
+    ensure all(
+        len(entry) == 4
+        and path.is_relative_to(entry["path"], config["bundle_root"])
+        and entry["path"] == "viewer/dist" + entry["served_path"]
+        and entry["served_path"].startswith("/")
+        and len(entry["sha256"]) == 64
+        and entry["byte_length"] > 0
+        and file_sha256(entry["path"]) == entry["sha256"]
+        and len([other for other in bundle_entries if other["path"] == entry["path"] and other["served_path"] == entry["served_path"]]) == 1
+        for entry in bundle_entries
+    )
+    ensure len([entry for entry in bundle_entries if entry["path"] == "viewer/dist/index.html" and entry["served_path"] == "/index.html"]) == 1
+    ensure len([entry for entry in bundle_entries if entry["path"].endswith(".css") and entry["served_path"].startswith("/assets/")]) == 1
+    ensure len([entry for entry in bundle_entries if entry["path"].endswith(".js") and entry["served_path"].startswith("/assets/")]) == 1
+    ensure len([entry for entry in bundle_entries if entry["served_path"] == "/data/scene.json" and entry["sha256"] == scene_record["sha256"]]) == 1
+    ensure len([entry for entry in bundle_entries if entry["served_path"] == "/data/scene.json.sha256" and entry["sha256"] == file_sha256("viewer/public/data/scene.json.sha256")]) == 1
+    ensure len([entry for entry in bundle_entries if entry["served_path"] == "/data/idr0116-deboer-npod-preview.jpg" and entry["sha256"] == config["reference"]["preview_sha256"]]) == 1
+    ensure sha256_json(bundle_manifest) == bundle["sha256"]
     ensure bundle["sha256"] == config["artifacts"]["bundle_sha256"]
 
+    baseline_capture = evidence["capture"]
+    ensure len(baseline_capture) == 17
+    ensure baseline_capture["schema"] == "sema.phase10-capture-provenance/v2"
+    ensure baseline_capture["mode"] == "baseline"
+    ensure baseline_capture["completed"] and baseline_capture["fresh_stack"]
+    ensure baseline_capture["validator_sha256"] == file_sha256("viewer/validate-phase10.mjs")
+    ensure baseline_capture["profile_sha256"] == file_sha256(config_path)
+
     reference = evidence["external_reference"]
-    ensure len(reference) == 4
+    ensure len(reference) == 5
     ensure reference["role"] == config["reference"]["role"]
     ensure reference["geometry_input"] == false
     reference_metadata = {key: value for key, value in reference["metadata"].items() if key != "preview_sha256"}
@@ -121,6 +159,223 @@ pub def qualify_phase10(config_path: str = "phase10.toml") -> Phase10Qualificati
     ensure reference["metadata"]["preview_sha256"] == config["reference"]["preview_sha256"]
     ensure reference["metadata_sha256"] == sha256_json(reference_metadata)
     ensure reference["metadata_sha256"] == config["reference"]["metadata_sha256"]
+    local_preview = reference["local_preview"]
+    ensure len(local_preview) == 7
+    ensure local_preview["path"] == config["reference"]["local_preview_path"]
+    ensure local_preview["served_path"] == reference_metadata["local_preview_url"]
+    ensure local_preview["served_path"].startswith("/data/") and not local_preview["served_path"].contains("..")
+    ensure file_sha256(local_preview["path"]) == local_preview["sha256"]
+    ensure local_preview["sha256"] == config["reference"]["preview_sha256"]
+    ensure local_preview["byte_length"] > 1024 and local_preview["byte_length"] <= config["thresholds"]["maximum_evidence_bytes"]
+    ensure (
+        local_preview["source"] == "pinned_local_after_remote_refresh"
+        or local_preview["source"] == "pinned_local_offline"
+    )
+    served_resource = local_preview["served_resource"]
+    ensure len(served_resource) == 7
+    ensure served_resource["url"].startswith("http://127.0.0.1:")
+    ensure served_resource["url"].endswith(local_preview["served_path"])
+    ensure len(served_resource["request_id"]) > 0
+    ensure served_resource["status"] == 200 and served_resource["mime_type"].startswith("image/")
+    ensure served_resource["encoded_data_length"] > 0
+    ensure served_resource["sha256"] == local_preview["sha256"]
+    ensure len(served_resource["decoded_images"]) == 2
+    ensure all(
+        len(image) == 5
+        and image["complete"]
+        and image["src"] == served_resource["url"]
+        and image["natural_width"] > 0
+        and image["natural_height"] > 0
+        for image in served_resource["decoded_images"]
+    )
+    mut retained_refresh_sha256 = ""
+    if local_preview["source"] == "pinned_local_after_remote_refresh":
+        ensure len(local_preview["refresh_evidence_sha256"]) == 64
+        refresh_payload = fs.read_text(config["reference_refresh_path"])?
+        ensure len(refresh_payload) > 0 and len(refresh_payload) <= config["thresholds"]["maximum_evidence_bytes"]
+        refresh = decode_json(refresh_payload)
+        ensure len(refresh) == 11 and refresh["schema"] == "sema.phase10-reference-refresh/v1"
+        canonical_refresh = {key: value for key, value in refresh.items() if key != "evidence_sha256"}
+        ensure sha256_json(canonical_refresh) == refresh["evidence_sha256"]
+        ensure refresh["source_url"] == reference_metadata["preview_url"]
+        ensure refresh["local_path"] == config["reference"]["local_preview_path"]
+        ensure refresh["preview_sha256"] == config["reference"]["preview_sha256"]
+        ensure refresh["preview_sha256"] == file_sha256(refresh["local_path"])
+        ensure refresh["byte_length"] == local_preview["byte_length"]
+        ensure refresh["content_type"].startswith("image/")
+        ensure refresh["scientific_validated"] == false
+        retained_refresh_sha256 = refresh["evidence_sha256"]
+
+    ensure (
+        baseline_capture["network_mode"] == "remote_refresh_verified_then_browser_offline"
+        or baseline_capture["network_mode"] == "offline_pinned_local"
+    )
+    baseline_network_policy = baseline_capture["network_policy"]
+    ensure len(baseline_network_policy) == 10
+    ensure baseline_network_policy["enforcement"] == "cdp_auto_attach_fetch_fail_exact_origin_method_path_before_resume"
+    ensure baseline_network_policy["forbidden_protocols"] == ["ws:", "wss:"]
+    baseline_origins = baseline_network_policy["spawned_origins"]
+    ensure len(baseline_origins) == 2
+    baseline_viewer_origin = baseline_origins["viewer"]
+    baseline_live_origin = baseline_origins["live"]
+    viewer_origin_parts = baseline_viewer_origin.split(":")
+    live_origin_parts = baseline_live_origin.split(":")
+    ensure len(viewer_origin_parts) == 3 and viewer_origin_parts[0] == "http" and viewer_origin_parts[1] == "//127.0.0.1"
+    ensure len(live_origin_parts) == 3 and live_origin_parts[0] == "http" and live_origin_parts[1] == "//127.0.0.1"
+    ensure int(viewer_origin_parts[2]) >= 4177 and int(viewer_origin_parts[2]) <= 4187
+    ensure int(live_origin_parts[2]) >= 8791 and int(live_origin_parts[2]) <= 8801
+    baseline_contracts = baseline_network_policy["allowed_request_contracts"]
+    ensure len(baseline_contracts) == 14
+    ensure all(
+        len(contract) == 4
+        and contract["origin"] == baseline_viewer_origin
+        and contract["method"] in ["GET", "POST"]
+        and contract["path"].startswith("/")
+        and (contract["search"] == "" or contract["search"] == "?phase10-viewer=disabled")
+        and len([other for other in baseline_contracts if other == contract]) == 1
+        for contract in baseline_contracts
+    )
+    ensure len([contract for contract in baseline_contracts if contract["method"] == "GET" and contract["path"] == "/" and contract["search"] == ""]) == 1
+    ensure len([contract for contract in baseline_contracts if contract["method"] == "GET" and contract["path"] == "/" and contract["search"] == "?phase10-viewer=disabled"]) == 1
+    ensure all(
+        (
+            entry["served_path"] == "/index.html"
+            and len([contract for contract in baseline_contracts if contract["method"] == "GET" and contract["path"] == entry["served_path"] and contract["search"] == ""]) == 0
+        )
+        or (
+            entry["served_path"] != "/index.html"
+            and len([contract for contract in baseline_contracts if contract["method"] == "GET" and contract["path"] == entry["served_path"] and contract["search"] == ""]) == 1
+        )
+        for entry in bundle_entries
+    )
+    ensure len([contract for contract in baseline_contracts if contract["method"] == "GET" and contract["path"] == "/api/sema/status" and contract["search"] == ""]) == 1
+    ensure len([contract for contract in baseline_contracts if contract["method"] == "POST" and contract["path"] == "/api/sema/step" and contract["search"] == ""]) == 1
+    ensure len([contract for contract in baseline_contracts if contract["method"] == "POST" and contract["path"] == "/api/sema/intervene" and contract["search"] == ""]) == 1
+    ensure len([contract for contract in baseline_contracts if contract["method"] == "POST" and contract["path"] == "/api/sema/molecule" and contract["search"] == ""]) == 1
+    ensure len([contract for contract in baseline_contracts if contract["method"] == "POST" and contract["path"] == "/api/sema/molecule/step" and contract["search"] == ""]) == 1
+    ensure len([contract for contract in baseline_contracts if contract["method"] == "POST" and contract["path"] == "/api/sema/program" and contract["search"] == ""]) == 1
+    ensure len([contract for contract in baseline_contracts if contract["method"] == "POST" and contract["path"] == "/api/sema/cortex/propose" and contract["search"] == ""]) == 1
+    baseline_qualified_contracts = baseline_network_policy["qualified_control_contracts"]
+    ensure len(baseline_qualified_contracts) == 2
+    ensure all(len(contract) == 4 and contract["origin"] == baseline_viewer_origin and contract["method"] == "POST" and contract["search"] == "" for contract in baseline_qualified_contracts)
+    ensure len([contract for contract in baseline_qualified_contracts if contract["path"] == "/api/sema/program"]) == 1
+    ensure len([contract for contract in baseline_qualified_contracts if contract["path"] == "/api/sema/cortex/propose"]) == 1
+    ensure all(len([allowed for allowed in baseline_contracts if allowed == contract]) == 1 for contract in baseline_qualified_contracts)
+    baseline_control_actions = baseline_network_policy["qualified_control_actions"]
+    ensure len(baseline_control_actions) == 5
+    ensure all(
+        len(action) == 14
+        and len(action["contract"]) == 4
+        and len([contract for contract in baseline_qualified_contracts if contract == action["contract"]]) == 1
+        and action["request_url"] == action["contract"]["origin"] + action["contract"]["path"]
+        and action["request_method"] == "POST"
+        and len(action["request_id"]) > 0
+        and action["request_body_byte_length"] > 0 and action["request_body_byte_length"] <= 8192
+        and len(action["request_body_sha256"]) == 64
+        and action["status"] >= 200 and action["status"] < 300
+        and len(action["response_mime_type"]) > 0
+        and action["response_encoded_data_length"] > 0
+        and action["completion_observed"]
+        and len(action["session_id"]) > 0
+        and len(action["target_id"]) > 0
+        for action in baseline_control_actions
+    )
+    ensure len([action for action in baseline_control_actions if action["action_id"] == "scenario_select" and action["control_id"] == "scenario-control" and action["contract"]["path"] == "/api/sema/program"]) == 1
+    ensure len([action for action in baseline_control_actions if action["action_id"] == "compile_apply" and action["control_id"] == "edit-apply" and action["contract"]["path"] == "/api/sema/program"]) == 1
+    ensure len([action for action in baseline_control_actions if action["action_id"] == "cortex_propose" and action["control_id"] == "edit-propose" and action["contract"]["path"] == "/api/sema/cortex/propose"]) == 1
+    ensure len([action for action in baseline_control_actions if action["action_id"] == "assistant_apply" and action["control_id"] == "assistant-apply" and action["contract"]["path"] == "/api/sema/program"]) == 1
+    ensure len([action for action in baseline_control_actions if action["action_id"] == "program_reset" and action["control_id"] == "edit-reset" and action["contract"]["path"] == "/api/sema/program"]) == 1
+    ensure all(len([action for action in baseline_control_actions if action["contract"] == contract]) >= 1 for contract in baseline_qualified_contracts)
+    baseline_completed_contracts = baseline_network_policy["completed_request_contracts"]
+    ensure baseline_network_policy["exact_contract_coverage_pass"]
+    ensure len(baseline_completed_contracts) == len(baseline_contracts)
+    ensure all(
+        len(completed) == 15
+        and completed["origin"] == baseline_viewer_origin
+        and completed["method"] in ["GET", "POST"]
+        and completed["path"].startswith("/")
+        and (completed["search"] == "" or completed["search"] == "?phase10-viewer=disabled")
+        and completed["url"].startswith(completed["origin"] + completed["path"])
+        and len(completed["request_id"]) > 0
+        and completed["request_body_byte_length"] >= 0 and completed["request_body_byte_length"] <= 8192
+        and (
+            completed["method"] == "GET"
+            or (completed["request_body_byte_length"] > 0 and len(completed["request_body_sha256"]) == 64)
+        )
+        and completed["status"] >= 200 and completed["status"] < 300
+        and completed["encoded_data_length"] > 0
+        and len(completed["session_id"]) > 0
+        and len(completed["target_id"]) > 0
+        and completed["target_type"] == "page"
+        and completed["completion_observed"]
+        and len([contract for contract in baseline_contracts if contract["origin"] == completed["origin"] and contract["method"] == completed["method"] and contract["path"] == completed["path"] and contract["search"] == completed["search"]]) == 1
+        for completed in baseline_completed_contracts
+    )
+    ensure all(
+        len([completed for completed in baseline_completed_contracts if completed["origin"] == contract["origin"] and completed["method"] == contract["method"] and completed["path"] == contract["path"] and completed["search"] == contract["search"]]) == 1
+        for contract in baseline_contracts
+    )
+    baseline_targets = baseline_network_policy["governed_targets"]
+    ensure len(baseline_targets) >= 3
+    ensure all(
+        len(target) == 6
+        and len(target["session_id"]) > 0
+        and len(target["target_id"]) > 0
+        and target["target_type"] in ["page", "iframe", "worker", "shared_worker", "service_worker"]
+        and (
+            (target["target_type"] in ["worker", "shared_worker", "service_worker"] and target["policy_mechanism"] == "network_block_all_worker_before_resume")
+            or (target["target_type"] in ["page", "iframe"] and target["policy_mechanism"] == "fetch_request_pause_exact_contract")
+        )
+        and target["policy_installed"]
+        and target["resumed"]
+        for target in baseline_targets
+    )
+    baseline_blocked_probes = baseline_network_policy["blocked_probes"]
+    ensure len(baseline_blocked_probes) == 9
+    ensure all(
+        len(probe) == 12
+        and probe["method"] == "GET"
+        and probe["rejection_reason"] in ["outside_exact_contract", "websocket_forbidden"]
+        and len(probe["request_id"]) > 0
+        and len(probe["session_id"]) > 0
+        and len(probe["target_id"]) > 0
+        and len(probe["policy_target_id"]) > 0
+        and probe["policy_target_type"] in ["page", "worker"]
+        for probe in baseline_blocked_probes
+    )
+    ensure any(probe["probe_id"] == "page_hostname" and probe["context"] == "page" and probe["url"] == "https://phase10-page-probe.invalid/page-hostname" for probe in baseline_blocked_probes)
+    ensure any(probe["probe_id"] == "page_direct_ip" and probe["context"] == "page" and probe["url"] == "http://93.184.216.34/page-direct-ip" for probe in baseline_blocked_probes)
+    ensure any(probe["probe_id"] == "page_rogue_loopback" and probe["context"] == "page" and probe["url"] == "http://127.0.0.1:65534/phase10-page-rogue" for probe in baseline_blocked_probes)
+    ensure any(probe["probe_id"] == "page_localhost_alias" and probe["context"] == "page" and probe["url"].startswith("http://localhost:") and probe["url"].endswith("/") for probe in baseline_blocked_probes)
+    ensure any(probe["probe_id"] == "page_websocket" and probe["context"] == "page" and probe["url"].startswith("ws://127.0.0.1:") and probe["url"].endswith("/phase10-websocket-rogue") and probe["rejection_reason"] == "websocket_forbidden" for probe in baseline_blocked_probes)
+    ensure any(probe["probe_id"] == "blank_hostname" and probe["context"] == "_blank" and probe["url"] == "https://phase10-popup-probe.invalid/popup-target-blank" for probe in baseline_blocked_probes)
+    ensure any(probe["probe_id"] == "blank_rogue_loopback" and probe["context"] == "_blank" and probe["url"] == baseline_viewer_origin + "/phase10-popup-rogue" for probe in baseline_blocked_probes)
+    ensure any(probe["probe_id"] == "worker_direct_ip" and probe["context"] == "worker" and probe["url"] == "http://93.184.216.34/worker-direct-ip" for probe in baseline_blocked_probes)
+    ensure any(probe["probe_id"] == "worker_rogue_loopback" and probe["context"] == "worker" and probe["url"] == baseline_live_origin + "/phase10-worker-rogue" for probe in baseline_blocked_probes)
+    ensure len(baseline_capture["runtime"]) == 3
+    ensure baseline_capture["runtime"]["platform"] == "darwin"
+    ensure baseline_capture["runtime"]["architecture"] == "arm64"
+    ensure baseline_capture["runtime"]["node_version"].startswith("v")
+    ensure len(baseline_capture["validator_run_id"]) == 36
+    ensure len(baseline_capture["session_id"]) == 36
+    ensure len(baseline_capture["capture_id"]) == 36
+    ensure len(baseline_capture["stack_id"]) == 36
+    ensure baseline_capture["validator_run_id"] != baseline_capture["session_id"]
+    ensure baseline_capture["validator_run_id"] != baseline_capture["capture_id"]
+    ensure baseline_capture["session_id"] != baseline_capture["capture_id"]
+    ensure baseline_capture["stack_id"] != baseline_capture["capture_id"]
+    ensure baseline_capture["completed_at"] > baseline_capture["started_at"]
+    ensure baseline_capture["reference_preview"] == local_preview
+    if baseline_capture["reference_preview"]["source"] == "pinned_local_after_remote_refresh":
+        ensure baseline_capture["reference_preview"]["refresh_evidence_sha256"] == retained_refresh_sha256
+    baseline_groups = baseline_capture["process_groups"]
+    ensure len(baseline_groups) >= 5
+    ensure all(len(group) == 3 and group["process_group_id"] > 0 for group in baseline_groups)
+    ensure len([group for group in baseline_groups if group["role"] == "typecheck"]) == 1
+    ensure len([group for group in baseline_groups if group["role"] == "production-build"]) == 1
+    ensure len([group for group in baseline_groups if group["role"] == "sema"]) == 1
+    ensure len([group for group in baseline_groups if group["role"] == "vite"]) == 1
+    ensure len([group for group in baseline_groups if group["role"] == "chrome"]) == 1
 
     modeled = evidence["modeled_layers"]
     ensure len(modeled) == 2
@@ -180,7 +435,7 @@ pub def qualify_phase10(config_path: str = "phase10.toml") -> Phase10Qualificati
     mut previous_update_ms = -1.0
     for update in updates["samples"]:
         ensure len(update) == 4
-        ensure update["sequence"] > previous_sequence and update["canonical"]
+        ensure update["sequence"] > previous_sequence and update["canonical"] == false
         ensure update["timestamp_ms"] > previous_update_ms
         ensure update["simulation_digest"] == scene_record["scientific_result_sha256"]
         previous_sequence = update["sequence"]
@@ -227,43 +482,274 @@ pub def qualify_phase10(config_path: str = "phase10.toml") -> Phase10Qualificati
     ensure len(screenshots) == 4 and covers_four_scales(screenshots, "scale_id")
     screenshot_digests = []
     for screenshot in screenshots:
-        ensure len(screenshot) == 3
+        ensure len(screenshot) == 6
         ensure path.is_relative_to(screenshot["path"], config["screenshot_root"])
         ensure screenshot["path"].endswith(".png")
         ensure file_sha256(screenshot["path"]) == screenshot["sha256"]
         ensure screenshot["sha256"] == config["screenshots"][screenshot["scale_id"]]
+        ensure screenshot["capture_id"] == baseline_capture["capture_id"]
+        ensure len(screenshot["capture_nonce"]) == 36
+        ensure screenshot["captured_at"] >= baseline_capture["started_at"]
+        ensure screenshot["captured_at"] <= baseline_capture["completed_at"]
+        ensure len([other for other in screenshots if other["capture_nonce"] == screenshot["capture_nonce"]]) == 1
         screenshot_digests.append(screenshot["sha256"])
 
     replay_payload = fs.read_text(config["visual_regression_replay_path"])?
     ensure len(replay_payload) > 0 and len(replay_payload) <= thresholds["maximum_evidence_bytes"]
     regression = decode_json(replay_payload)
-    ensure len(regression) == 8
-    ensure regression["schema"] == "sema.phase10-visual-regression-replay/v1"
+    ensure len(regression) == 12
+    ensure regression["schema"] == "sema.phase10-visual-regression-replay/v4"
+    canonical_regression = {key: value for key, value in regression.items() if key != "evidence_sha256"}
+    ensure sha256_json(canonical_regression) == regression["evidence_sha256"]
     ensure regression["profile_id"] == evidence["profile_id"]
-    ensure len(regression["render_evidence"]) == 2
-    ensure regression["render_evidence"]["path"] == config["evidence_path"]
-    ensure regression["render_evidence"]["sha256"] == file_sha256(config["evidence_path"])
+    baseline_identity = regression["baseline_evidence"]
+    ensure len(baseline_identity) == 6
+    ensure baseline_identity["path"] == config["evidence_path"]
+    ensure baseline_identity["file_sha256"] == file_sha256(config["evidence_path"])
+    ensure baseline_identity["evidence_sha256"] == evidence["evidence_sha256"]
+    ensure baseline_identity["capture_id"] == baseline_capture["capture_id"]
+    ensure baseline_identity["validator_run_id"] == baseline_capture["validator_run_id"]
+    ensure baseline_identity["session_id"] == baseline_capture["session_id"]
+    replay_capture = regression["replay_capture"]
+    ensure len(replay_capture) == 17
+    ensure replay_capture["schema"] == "sema.phase10-capture-provenance/v2"
+    ensure replay_capture["mode"] == "replay"
+    ensure replay_capture["completed"] and replay_capture["fresh_stack"]
+    ensure replay_capture["validator_sha256"] == file_sha256("viewer/validate-phase10.mjs")
+    ensure replay_capture["validator_sha256"] == baseline_capture["validator_sha256"]
+    ensure replay_capture["profile_sha256"] == file_sha256(config_path)
+    ensure replay_capture["profile_sha256"] == baseline_capture["profile_sha256"]
     ensure regression["scene_sha256"] == scene_record["sha256"]
-    ensure regression["viewer_bundle_sha256"] == bundle["sha256"]
-    ensure regression["visual_regression_replay_pass"]
+    ensure regression["viewer_bundle"] == bundle
+    ensure regression["viewer_bundle"]["sha256"] == sha256_json(regression["viewer_bundle"]["manifest"])
+    ensure regression["pixel_equality_observed"]
+    ensure regression["capture_provenance_status"] == "technical_untrusted"
+    ensure regression["visual_regression_replay_pass"] == false
     ensure regression["scientific_validated"] == false
+
+    ensure replay_capture["network_mode"] == "offline_pinned_local"
+    replay_network_policy = replay_capture["network_policy"]
+    ensure len(replay_network_policy) == 10
+    ensure replay_network_policy["enforcement"] == baseline_network_policy["enforcement"]
+    ensure replay_network_policy["forbidden_protocols"] == baseline_network_policy["forbidden_protocols"]
+    replay_origins = replay_network_policy["spawned_origins"]
+    ensure len(replay_origins) == 2
+    replay_viewer_origin = replay_origins["viewer"]
+    replay_live_origin = replay_origins["live"]
+    replay_viewer_origin_parts = replay_viewer_origin.split(":")
+    replay_live_origin_parts = replay_live_origin.split(":")
+    ensure len(replay_viewer_origin_parts) == 3 and replay_viewer_origin_parts[0] == "http" and replay_viewer_origin_parts[1] == "//127.0.0.1"
+    ensure len(replay_live_origin_parts) == 3 and replay_live_origin_parts[0] == "http" and replay_live_origin_parts[1] == "//127.0.0.1"
+    ensure int(replay_viewer_origin_parts[2]) >= 4177 and int(replay_viewer_origin_parts[2]) <= 4187
+    ensure int(replay_live_origin_parts[2]) >= 8791 and int(replay_live_origin_parts[2]) <= 8801
+    replay_contracts = replay_network_policy["allowed_request_contracts"]
+    ensure len(replay_contracts) == 14
+    ensure all(
+        len(contract) == 4
+        and contract["origin"] == replay_viewer_origin
+        and contract["method"] in ["GET", "POST"]
+        and contract["path"].startswith("/")
+        and (contract["search"] == "" or contract["search"] == "?phase10-viewer=disabled")
+        and len([other for other in replay_contracts if other == contract]) == 1
+        for contract in replay_contracts
+    )
+    ensure len([contract for contract in replay_contracts if contract["method"] == "GET" and contract["path"] == "/" and contract["search"] == ""]) == 1
+    ensure len([contract for contract in replay_contracts if contract["method"] == "GET" and contract["path"] == "/" and contract["search"] == "?phase10-viewer=disabled"]) == 1
+    ensure all(
+        (
+            entry["served_path"] == "/index.html"
+            and len([contract for contract in replay_contracts if contract["method"] == "GET" and contract["path"] == entry["served_path"] and contract["search"] == ""]) == 0
+        )
+        or (
+            entry["served_path"] != "/index.html"
+            and len([contract for contract in replay_contracts if contract["method"] == "GET" and contract["path"] == entry["served_path"] and contract["search"] == ""]) == 1
+        )
+        for entry in bundle_entries
+    )
+    ensure len([contract for contract in replay_contracts if contract["method"] == "GET" and contract["path"] == "/api/sema/status" and contract["search"] == ""]) == 1
+    ensure len([contract for contract in replay_contracts if contract["method"] == "POST" and contract["path"] == "/api/sema/step" and contract["search"] == ""]) == 1
+    ensure len([contract for contract in replay_contracts if contract["method"] == "POST" and contract["path"] == "/api/sema/intervene" and contract["search"] == ""]) == 1
+    ensure len([contract for contract in replay_contracts if contract["method"] == "POST" and contract["path"] == "/api/sema/molecule" and contract["search"] == ""]) == 1
+    ensure len([contract for contract in replay_contracts if contract["method"] == "POST" and contract["path"] == "/api/sema/molecule/step" and contract["search"] == ""]) == 1
+    ensure len([contract for contract in replay_contracts if contract["method"] == "POST" and contract["path"] == "/api/sema/program" and contract["search"] == ""]) == 1
+    ensure len([contract for contract in replay_contracts if contract["method"] == "POST" and contract["path"] == "/api/sema/cortex/propose" and contract["search"] == ""]) == 1
+    replay_qualified_contracts = replay_network_policy["qualified_control_contracts"]
+    ensure len(replay_qualified_contracts) == 2
+    ensure all(len(contract) == 4 and contract["origin"] == replay_viewer_origin and contract["method"] == "POST" and contract["search"] == "" for contract in replay_qualified_contracts)
+    ensure len([contract for contract in replay_qualified_contracts if contract["path"] == "/api/sema/program"]) == 1
+    ensure len([contract for contract in replay_qualified_contracts if contract["path"] == "/api/sema/cortex/propose"]) == 1
+    ensure all(len([allowed for allowed in replay_contracts if allowed == contract]) == 1 for contract in replay_qualified_contracts)
+    replay_control_actions = replay_network_policy["qualified_control_actions"]
+    ensure len(replay_control_actions) == 5
+    ensure all(
+        len(action) == 14
+        and len(action["contract"]) == 4
+        and len([contract for contract in replay_qualified_contracts if contract == action["contract"]]) == 1
+        and action["request_url"] == action["contract"]["origin"] + action["contract"]["path"]
+        and action["request_method"] == "POST"
+        and len(action["request_id"]) > 0
+        and action["request_body_byte_length"] > 0 and action["request_body_byte_length"] <= 8192
+        and len(action["request_body_sha256"]) == 64
+        and action["status"] >= 200 and action["status"] < 300
+        and len(action["response_mime_type"]) > 0
+        and action["response_encoded_data_length"] > 0
+        and action["completion_observed"]
+        and len(action["session_id"]) > 0
+        and len(action["target_id"]) > 0
+        for action in replay_control_actions
+    )
+    ensure len([action for action in replay_control_actions if action["action_id"] == "scenario_select" and action["control_id"] == "scenario-control" and action["contract"]["path"] == "/api/sema/program"]) == 1
+    ensure len([action for action in replay_control_actions if action["action_id"] == "compile_apply" and action["control_id"] == "edit-apply" and action["contract"]["path"] == "/api/sema/program"]) == 1
+    ensure len([action for action in replay_control_actions if action["action_id"] == "cortex_propose" and action["control_id"] == "edit-propose" and action["contract"]["path"] == "/api/sema/cortex/propose"]) == 1
+    ensure len([action for action in replay_control_actions if action["action_id"] == "assistant_apply" and action["control_id"] == "assistant-apply" and action["contract"]["path"] == "/api/sema/program"]) == 1
+    ensure len([action for action in replay_control_actions if action["action_id"] == "program_reset" and action["control_id"] == "edit-reset" and action["contract"]["path"] == "/api/sema/program"]) == 1
+    ensure all(len([action for action in replay_control_actions if action["contract"] == contract]) >= 1 for contract in replay_qualified_contracts)
+    replay_completed_contracts = replay_network_policy["completed_request_contracts"]
+    ensure replay_network_policy["exact_contract_coverage_pass"]
+    ensure len(replay_completed_contracts) == len(replay_contracts)
+    ensure all(
+        len(completed) == 15
+        and completed["origin"] == replay_viewer_origin
+        and completed["method"] in ["GET", "POST"]
+        and completed["path"].startswith("/")
+        and (completed["search"] == "" or completed["search"] == "?phase10-viewer=disabled")
+        and completed["url"].startswith(completed["origin"] + completed["path"])
+        and len(completed["request_id"]) > 0
+        and completed["request_body_byte_length"] >= 0 and completed["request_body_byte_length"] <= 8192
+        and (
+            completed["method"] == "GET"
+            or (completed["request_body_byte_length"] > 0 and len(completed["request_body_sha256"]) == 64)
+        )
+        and completed["status"] >= 200 and completed["status"] < 300
+        and completed["encoded_data_length"] > 0
+        and len(completed["session_id"]) > 0
+        and len(completed["target_id"]) > 0
+        and completed["target_type"] == "page"
+        and completed["completion_observed"]
+        and len([contract for contract in replay_contracts if contract["origin"] == completed["origin"] and contract["method"] == completed["method"] and contract["path"] == completed["path"] and contract["search"] == completed["search"]]) == 1
+        for completed in replay_completed_contracts
+    )
+    ensure all(
+        len([completed for completed in replay_completed_contracts if completed["origin"] == contract["origin"] and completed["method"] == contract["method"] and completed["path"] == contract["path"] and completed["search"] == contract["search"]]) == 1
+        for contract in replay_contracts
+    )
+    replay_targets = replay_network_policy["governed_targets"]
+    ensure len(replay_targets) >= 3
+    ensure all(
+        len(target) == 6
+        and len(target["session_id"]) > 0
+        and len(target["target_id"]) > 0
+        and target["target_type"] in ["page", "iframe", "worker", "shared_worker", "service_worker"]
+        and (
+            (target["target_type"] in ["worker", "shared_worker", "service_worker"] and target["policy_mechanism"] == "network_block_all_worker_before_resume")
+            or (target["target_type"] in ["page", "iframe"] and target["policy_mechanism"] == "fetch_request_pause_exact_contract")
+        )
+        and target["policy_installed"]
+        and target["resumed"]
+        for target in replay_targets
+    )
+    replay_blocked_probes = replay_network_policy["blocked_probes"]
+    ensure len(replay_blocked_probes) == 9
+    ensure all(
+        len(probe) == 12
+        and probe["method"] == "GET"
+        and probe["rejection_reason"] in ["outside_exact_contract", "websocket_forbidden"]
+        and len(probe["request_id"]) > 0
+        and len(probe["session_id"]) > 0
+        and len(probe["target_id"]) > 0
+        and len(probe["policy_target_id"]) > 0
+        and probe["policy_target_type"] in ["page", "worker"]
+        and len([baseline_probe for baseline_probe in baseline_blocked_probes if baseline_probe["probe_id"] == probe["probe_id"] and baseline_probe["context"] == probe["context"] and baseline_probe["target_type"] == probe["target_type"] and baseline_probe["policy_target_type"] == probe["policy_target_type"] and baseline_probe["rejection_reason"] == probe["rejection_reason"]]) == 1
+        for probe in replay_blocked_probes
+    )
+    ensure any(probe["probe_id"] == "page_hostname" and probe["context"] == "page" and probe["target_type"] == "page" and probe["url"] == "https://phase10-page-probe.invalid/page-hostname" for probe in replay_blocked_probes)
+    ensure any(probe["probe_id"] == "page_direct_ip" and probe["context"] == "page" and probe["target_type"] == "page" and probe["url"] == "http://93.184.216.34/page-direct-ip" for probe in replay_blocked_probes)
+    ensure any(probe["probe_id"] == "blank_hostname" and probe["context"] == "_blank" and probe["target_type"] == "page" and probe["url"] == "https://phase10-popup-probe.invalid/popup-target-blank" for probe in replay_blocked_probes)
+    ensure any(probe["probe_id"] == "worker_direct_ip" and probe["context"] == "worker" and probe["target_type"] == "worker" and probe["url"] == "http://93.184.216.34/worker-direct-ip" for probe in replay_blocked_probes)
+    ensure any(probe["probe_id"] == "page_rogue_loopback" and probe["url"] == "http://127.0.0.1:65534/phase10-page-rogue" for probe in replay_blocked_probes)
+    ensure any(probe["probe_id"] == "page_localhost_alias" and probe["url"].startswith("http://localhost:") and probe["url"].endswith("/") for probe in replay_blocked_probes)
+    ensure any(probe["probe_id"] == "page_websocket" and probe["url"].startswith("ws://127.0.0.1:") and probe["url"].endswith("/phase10-websocket-rogue") and probe["rejection_reason"] == "websocket_forbidden" for probe in replay_blocked_probes)
+    ensure any(probe["probe_id"] == "blank_rogue_loopback" and probe["url"] == replay_viewer_origin + "/phase10-popup-rogue" for probe in replay_blocked_probes)
+    ensure any(probe["probe_id"] == "worker_rogue_loopback" and probe["url"] == replay_live_origin + "/phase10-worker-rogue" for probe in replay_blocked_probes)
+    ensure replay_capture["runtime"] == baseline_capture["runtime"]
+    ensure replay_capture["started_at"] > baseline_capture["completed_at"]
+    ensure replay_capture["completed_at"] > replay_capture["started_at"]
+    ensure len(replay_capture["validator_run_id"]) == 36
+    ensure len(replay_capture["session_id"]) == 36
+    ensure len(replay_capture["capture_id"]) == 36
+    ensure len(replay_capture["stack_id"]) == 36
+    ensure replay_capture["validator_run_id"] != baseline_capture["validator_run_id"]
+    ensure replay_capture["session_id"] != baseline_capture["session_id"]
+    ensure replay_capture["capture_id"] != baseline_capture["capture_id"]
+    ensure replay_capture["stack_id"] != baseline_capture["stack_id"]
+    replay_preview = replay_capture["reference_preview"]
+    ensure len(replay_preview) == 7
+    ensure replay_preview["path"] == local_preview["path"]
+    ensure replay_preview["sha256"] == local_preview["sha256"]
+    ensure replay_preview["source"] == "pinned_local_offline"
+    ensure replay_preview["served_path"] == local_preview["served_path"]
+    ensure file_sha256(replay_preview["path"]) == replay_preview["sha256"]
+    replay_served_resource = replay_preview["served_resource"]
+    ensure len(replay_served_resource) == 7
+    ensure replay_served_resource["url"].startswith("http://127.0.0.1:")
+    ensure replay_served_resource["url"].endswith(replay_preview["served_path"])
+    ensure len(replay_served_resource["request_id"]) > 0
+    ensure replay_served_resource["status"] == 200
+    ensure replay_served_resource["mime_type"].startswith("image/")
+    ensure replay_served_resource["encoded_data_length"] > 0
+    ensure replay_served_resource["sha256"] == replay_preview["sha256"]
+    ensure len(replay_served_resource["decoded_images"]) == 2
+    ensure all(
+        len(image) == 5
+        and image["complete"]
+        and image["src"] == replay_served_resource["url"]
+        and image["natural_width"] > 0
+        and image["natural_height"] > 0
+        for image in replay_served_resource["decoded_images"]
+    )
+    ensure replay_served_resource["decoded_images"] == served_resource["decoded_images"]
+    replay_groups = replay_capture["process_groups"]
+    ensure len(replay_groups) >= 5
+    ensure all(len(group) == 3 and group["process_group_id"] > 0 for group in replay_groups)
+    ensure len([group for group in replay_groups if group["role"] == "typecheck"]) == 1
+    ensure len([group for group in replay_groups if group["role"] == "production-build"]) == 1
+    ensure len([group for group in replay_groups if group["role"] == "sema"]) == 1
+    ensure len([group for group in replay_groups if group["role"] == "vite"]) == 1
+    ensure len([group for group in replay_groups if group["role"] == "chrome"]) == 1
+
     captures = regression["captures"]
     ensure len(captures) == 4 and covers_four_scales(captures, "scale_id")
     for capture in captures:
-        ensure len(capture) == 6
+        ensure len(capture) == 10
         baseline = [screenshot for screenshot in screenshots if screenshot["scale_id"] == capture["scale_id"]]
         ensure len(baseline) == 1
         ensure capture["baseline_path"] == baseline[0]["path"]
         ensure capture["baseline_sha256"] == baseline[0]["sha256"]
+        ensure capture["baseline_capture_id"] == baseline[0]["capture_id"]
+        ensure capture["baseline_capture_nonce"] == baseline[0]["capture_nonce"]
         ensure file_sha256(capture["baseline_path"]) == capture["baseline_sha256"]
         ensure path.is_relative_to(capture["replay_path"], "runs/phase10/visual-regression-replay")
         ensure capture["replay_path"].endswith(".png")
+        ensure capture["replay_path"] != capture["baseline_path"]
         ensure file_sha256(capture["replay_path"]) == capture["replay_sha256"]
+        ensure capture["replay_capture_id"] == replay_capture["capture_id"]
+        ensure len(capture["replay_capture_nonce"]) == 36
+        ensure capture["replay_capture_nonce"] != capture["baseline_capture_nonce"]
+        ensure len([other for other in captures if other["replay_capture_nonce"] == capture["replay_capture_nonce"]]) == 1
         ensure capture["exact_match"]
         ensure capture["replay_sha256"] == capture["baseline_sha256"]
 
     validator = evidence["validator"]
-    ensure len(validator) == 4
+    ensure len(validator) == 5
+    local_url_policy = validator["local_preview_url_policy"]
+    ensure len(local_url_policy) == 2
+    ensure local_url_policy["canonical_url"] == local_preview["served_path"]
+    ensure len(local_url_policy["probes"]) == 4
+    ensure all(len(probe) == 3 and probe["rejected"] for probe in local_url_policy["probes"])
+    ensure any(probe["probe_id"] == "encoded_dot" and probe["value"] == "/data/%2e%2e/escape.jpg" for probe in local_url_policy["probes"])
+    ensure any(probe["probe_id"] == "foreign_origin" and probe["value"] == "https://phase10-origin-probe.invalid/data/reference.jpg" for probe in local_url_policy["probes"])
+    ensure any(probe["probe_id"] == "query" and probe["value"] == "/data/reference.jpg?variant=escape" for probe in local_url_policy["probes"])
+    ensure any(probe["probe_id"] == "fragment" and probe["value"] == "/data/reference.jpg#escape" for probe in local_url_policy["probes"])
     roundtrips = validator["pick_roundtrips"]
     ensure len(roundtrips) >= 4 and len(roundtrips) <= thresholds["maximum_pick_roundtrips"]
     ensure len(roundtrips) == total_visible_instances
@@ -309,7 +795,7 @@ pub def qualify_phase10(config_path: str = "phase10.toml") -> Phase10Qualificati
     ensure disabled["viewer_disabled_digest"] == disabled["viewer_enabled_digest"]
 
     return Phase10QualificationResult(
-        schema="sema.phase10-qualification-result/v1",
+        schema="sema.phase10-qualification-result/v2",
         profile_id=evidence["profile_id"],
         config_sha256=file_sha256(config_path),
         evidence_sha256=file_sha256(config["evidence_path"]),
@@ -329,7 +815,9 @@ pub def qualify_phase10(config_path: str = "phase10.toml") -> Phase10Qualificati
         context_loss_recovered=context_loss["recovered"],
         semantic_validation_pass=true,
         viewer_disabled_parity_pass=disabled["parity_pass"],
-        visual_regression_replay_pass=regression["visual_regression_replay_pass"],
-        profile_validated=evidence["profile_validated"],
+        pixel_equality_observed=regression["pixel_equality_observed"],
+        capture_provenance_status=regression["capture_provenance_status"],
+        visual_regression_replay_pass=false,
+        profile_validated=false,
         scientific_validated=false,
     )

@@ -1,15 +1,11 @@
 //! Bounded finite-real statistics across the tree-walker and bytecode VM.
 
 use std::fs;
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
 
-static NEXT: AtomicU64 = AtomicU64::new(0);
+mod common;
 
 fn run(expression: &str, vm: bool) -> Result<String, String> {
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join("equation-statistics")
-        .join(NEXT.fetch_add(1, Ordering::Relaxed).to_string());
+    let root = common::fixture_root("equation-statistics");
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(
         root.join("src/main.sema"),
@@ -43,7 +39,12 @@ fn bounded_statistics_cross_both_runtime_engines_and_aliases() {
 
 #[test]
 fn probability_information_and_descriptive_extensions_cross_both_engines() {
-    let expression = "(abs(probability([1, 0, 1]) - 2.0 / 3.0) < 1e-15, P([1, 0, 1]) == probability([1, 0, 1]), conditional_probability([1, 0, 1], [1, 1, 0]) == 0.5, abs(moment([1, 2, 3], 2) - 14.0 / 3.0) < 1e-15, quantile([3, 1, 2], 0.5) == 2.0, abs(mutual_information([[0.5, 0.0], [0.0, 0.5]]) - 0.6931471805599453) < 1e-15, MI([[0.5, 0.0], [0.0, 0.5]]) == mutual_information([[0.5, 0.0], [0.0, 0.5]]), bayes_update([0.5, 0.5], [0.2, 0.8]) == [0.2, 0.8], regression([1, 2, 3], [2, 4, 5]) == linear_regression([1, 2, 3], [2, 4, 5]))";
+    // `bayes_update` is a `ReturnKind::Vector` producer, so its result is a
+    // dense vector and never equals a heterogeneous list literal (equation `==`
+    // crosses representations only inside the scalar numeric tower). Pin the
+    // exact posterior componentwise instead; `and` is excluded deliberately
+    // because equation logic is strong-Kleene and yields `Truth`, not `bool`.
+    let expression = "(abs(probability([1, 0, 1]) - 2.0 / 3.0) < 1e-15, P([1, 0, 1]) == probability([1, 0, 1]), conditional_probability([1, 0, 1], [1, 1, 0]) == 0.5, abs(moment([1, 2, 3], 2) - 14.0 / 3.0) < 1e-15, quantile([3, 1, 2], 0.5) == 2.0, abs(mutual_information([[0.5, 0.0], [0.0, 0.5]]) - 0.6931471805599453) < 1e-15, MI([[0.5, 0.0], [0.0, 0.5]]) == mutual_information([[0.5, 0.0], [0.0, 0.5]]), abs(bayes_update([0.5, 0.5], [0.2, 0.8])[0] - 0.2) + abs(bayes_update([0.5, 0.5], [0.2, 0.8])[1] - 0.8) == 0.0, regression([1, 2, 3], [2, 4, 5]) == linear_regression([1, 2, 3], [2, 4, 5]))";
     for vm in [false, true] {
         assert_eq!(
             run(expression, vm).unwrap(),

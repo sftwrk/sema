@@ -7,7 +7,7 @@ core that `MetadataTracker` (~470 lines of per-provider token math) exists to
 feed. In Sema this becomes a small struct + one cost function — and, ultimately,
 an ambient meter (see the design note); this port proves the arithmetic matches.
 
-Run via the sanctioned venv:  .venv/bin/python3 usage_ref.py
+Run via the operator-named interpreter:  "$SEMA_PYTHON" usage_ref.py
 """
 from __future__ import annotations
 

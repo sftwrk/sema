@@ -9,6 +9,8 @@ use std::process::Command;
 
 use sha2::{Digest, Sha256};
 
+mod common;
+
 fn tool_present(bin: &str, arg: &str) -> bool {
     Command::new(bin)
         .arg(arg)
@@ -18,7 +20,7 @@ fn tool_present(bin: &str, arg: &str) -> bool {
 }
 
 fn proj(name: &str, files: &[(&str, &str)]) -> PathBuf {
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("interop_{name}"));
+    let root = common::fixture_root("interop").join(name);
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).unwrap();
     for (path, content) in files {
@@ -128,8 +130,8 @@ fn identically_named_bridges_remain_bound_to_their_modules() {
         eprintln!("skipping duplicate bridge identity test: no python3");
         return;
     }
-    let left = "bridge python.isolated calc:\n    expose def value() -> int !{ffi.call}:\n        pass\n    begin python\n        def value():\n            return 10\n    end python\n";
-    let right = "bridge python.isolated calc:\n    expose def value() -> int !{ffi.call}:\n        pass\n    begin python\n        def value():\n            return 32\n    end python\n";
+    let left = "pub bridge python.isolated calc:\n    expose def value() -> int !{ffi.call}:\n        pass\n    begin python\n        def value():\n            return 10\n    end python\n";
+    let right = "pub bridge python.isolated calc:\n    expose def value() -> int !{ffi.call}:\n        pass\n    begin python\n        def value():\n            return 32\n    end python\n";
     let main = "import left as left_module\nimport right as right_module\n\ndef main() -> int !{ffi.call}:\n    return left_module.calc.value() + right_module.calc.value()\n";
     let root = proj(
         "module_bridge_identity",

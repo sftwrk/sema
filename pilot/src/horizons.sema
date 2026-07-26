@@ -5,7 +5,7 @@ from pilot.equations import integrate_state, state_distance
 from std.epistemic import CompositionRule, Horizon, compose_uncertainty, merge_assumptions
 
 
-def residual_horizon(residual: f64, dt: f64, error_threshold: f64, max_steps: int, observed_at: f64) -> Horizon !{}:
+def residual_horizon(residual: f64, dt: f64, error_threshold: f64, max_steps: int, observed_at: f64) !{}:
     require residual >= 0.0 and dt > 0.0 and error_threshold > 0.0 and max_steps > 0
     steps = min(max_steps, int(error_threshold / max(0.0005, residual)))
     valid = steps > 0 and residual <= error_threshold
@@ -14,7 +14,7 @@ def residual_horizon(residual: f64, dt: f64, error_threshold: f64, max_steps: in
     return Horizon(steps=steps, duration=f64(steps) * dt, error_threshold=error_threshold, coverage=0.95 if valid else 0.5, method="residual-growth", uncertainty=uncertainty, assumptions=[assumption], valid=valid)
 
 
-def perturbation_horizon(observation: Observation, parameters: LorenzParameters, dt: f64, perturbation: f64, divergence_threshold: f64, max_steps: int) -> Horizon !{}:
+def perturbation_horizon(observation: Observation, parameters: LorenzParameters, dt: f64, perturbation: f64, divergence_threshold: f64, max_steps: int) !{}:
     require dt > 0.0 and perturbation > 0.0 and divergence_threshold > perturbation and max_steps > 0
     mut reference = observation_state(observation)
     mut perturbed = observation_state(observation)
@@ -34,7 +34,7 @@ def perturbation_horizon(observation: Observation, parameters: LorenzParameters,
     return Horizon(steps=max_steps, duration=f64(max_steps) * dt, error_threshold=divergence_threshold, coverage=0.95, method="perturbation-divergence", uncertainty=stable_uncertainty(numerical), assumptions=[assumption], valid=true)
 
 
-def combine_horizons(left: Horizon, right: Horizon) -> Horizon !{}:
+def combine_horizons(left: Horizon, right: Horizon) !{}:
     steps = min(left.steps, right.steps)
     return Horizon(
         steps=steps,
@@ -48,7 +48,7 @@ def combine_horizons(left: Horizon, right: Horizon) -> Horizon !{}:
     )
 
 
-def estimate_horizon(observation: Observation, parameters: LorenzParameters, residual: f64, dt: f64, error_threshold: f64, max_steps: int) -> Horizon !{}:
+pub def estimate_horizon(observation: Observation, parameters: LorenzParameters, residual: f64, dt: f64, error_threshold: f64, max_steps: int) -> Horizon !{}:
     residual_estimate = residual_horizon(residual, dt, error_threshold, max_steps, observation.t)
     perturbation_estimate = perturbation_horizon(observation, parameters, dt, 0.001, 0.05, max_steps)
     return combine_horizons(residual_estimate, perturbation_estimate)

@@ -2,11 +2,18 @@ schema = "sema.readdy-calibration-profile/v1"
 id = "insulin_dimer_readdy_2_0_14_preregistered_v1"
 
 [source]
-phase8_profile_path = "mesoscopic.toml"
-phase8_profile_sha256 = "d73f7e256991fbf50a3498a45a054b80d514d8813c0907490cfdecfc0a035140"
-molecular_result_path = "runs/insulin/human_itc.json"
-molecular_file_sha256 = "929dd6651e0e0176a8dd385aed09340f4178dbc0370afc5a8c19788907f45a5b"
-molecular_result_sha256 = "07d0efe705a83f57b84c6bf577ac29ad6917a7e908400f094cc45ea36b3f1549"
+phase8_profile_path = "runs/readdy-calibration/source/mesoscopic.toml"
+phase8_profile_file_sha256 = "d73f7e256991fbf50a3498a45a054b80d514d8813c0907490cfdecfc0a035140"
+phase8_profile_molecular_result_sha256 = "07d0efe705a83f57b84c6bf577ac29ad6917a7e908400f094cc45ea36b3f1549"
+historical_molecular_result_path = "runs/readdy-calibration/source/human_itc-preregistered.json"
+historical_molecular_file_sha256 = "929dd6651e0e0176a8dd385aed09340f4178dbc0370afc5a8c19788907f45a5b"
+historical_molecular_result_sha256 = "07d0efe705a83f57b84c6bf577ac29ad6917a7e908400f094cc45ea36b3f1549"
+normalized_molecular_result_path = "runs/readdy-calibration/source/human_itc.json"
+normalized_molecular_file_sha256 = "d8f7cc8a5789918f333fcb64da4a8f95a21a268c78bb3fc6bb4a5a8213371b87"
+normalized_molecular_result_sha256 = "876735b36c5310de640a346b8ced53529ffccd7c57c34afe29fd34b8b6c10bca"
+normalization_operation = "replace_direct_oracle_path_with_project_relative_path_then_recompute_canonical_result_sha256"
+historical_direct_oracle_path_sha256 = "59543fc092ab9d60434e454902b149792fa0fad06fab385b1bedeb50d9a6b5db"
+normalized_direct_oracle_path = "runs/insulin/direct.json"
 
 [target]
 reaction = "2M<->D"

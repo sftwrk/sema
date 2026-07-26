@@ -6,8 +6,11 @@
 //! upstream's own hermetic composition — and emits one canonical JSON line per
 //! scenario. The Sema port must reproduce those lines byte-for-byte for the
 //! default (upstream-matching, best-effort settle) profile, and its `strict`
-//! profile must fail closed on the same fixtures. A missing upstream checkout or
-//! oracle interpreter FAILS this test (skips would void the release gate); the
+//! profile must fail closed on the same fixtures. The checkout is named by
+//! `QUARKS_UPSTREAM_DIR`; there is no compiled-in default, because a parity
+//! claim only means something when the operator can name the tree that was
+//! executed. An unset variable, a missing checkout, or a missing oracle
+//! interpreter FAILS this test (skips would void the release gate); the
 //! explicit `SEMA_QUARKS_PARITY_ALLOW_MISSING_UPSTREAM=1` developer override is
 //! the only skip path and is never set in CI for this wave.
 
@@ -15,12 +18,13 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicU64, Ordering};
+
+mod common;
 
 const SOURCE: &str = include_str!("../../../examples/quarks-workflow-engine/src/main.sema");
 const CONFIG: &str = include_str!("../../../examples/quarks-workflow-engine/sema.toml");
 const PINNED_SHA: &str = "6ec748e25c00d89a2a66ff4d6228a0cb333c32c1";
-const DEFAULT_UPSTREAM_DIR: &str = "/Users/xpitfire/workspace/omegaXiv-v3/quarks";
+const UPSTREAM_DIR_ENV: &str = "QUARKS_UPSTREAM_DIR";
 const SCENARIOS: [&str; 5] = [
     "happy_path",
     "redrive_after_invalidation",
@@ -31,13 +35,8 @@ const SCENARIOS: [&str; 5] = [
 /// Total agent-leaf executions across the seven scenarios in `run_suite`:
 /// 15 + 25 + 15 + 25 + 15 (default profile) + 24 + 14 (strict profile).
 const TOTAL_AGENT_CALLS: usize = 133;
-static NEXT: AtomicU64 = AtomicU64::new(0);
-
 fn project(source: &str) -> PathBuf {
-    let id = NEXT.fetch_add(1, Ordering::Relaxed);
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join("quarks-workflow-parity")
-        .join(id.to_string());
+    let root = common::fixture_root("quarks-workflow-parity");
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(root.join("src/main.sema"), source).unwrap();
@@ -45,10 +44,11 @@ fn project(source: &str) -> PathBuf {
     root
 }
 
-fn upstream_dir() -> PathBuf {
-    PathBuf::from(
-        std::env::var("QUARKS_UPSTREAM_DIR").unwrap_or_else(|_| DEFAULT_UPSTREAM_DIR.to_string()),
-    )
+/// The pinned upstream checkout. `None` when `QUARKS_UPSTREAM_DIR` is unset —
+/// deliberately not defaulted to any filesystem location, so the gate can never
+/// silently measure parity against whatever happens to sit at a hardcoded path.
+fn upstream_dir() -> Option<PathBuf> {
+    std::env::var_os(UPSTREAM_DIR_ENV).map(PathBuf::from)
 }
 
 fn oracle_python() -> PathBuf {
@@ -66,7 +66,17 @@ fn allow_missing_upstream() -> bool {
 /// Run the upstream-executing oracle; returns one canonical JSON line per
 /// scenario. `None` only under the explicit developer override.
 fn oracle_lines() -> Option<Vec<String>> {
-    let upstream = upstream_dir();
+    let Some(upstream) = upstream_dir() else {
+        assert!(
+            allow_missing_upstream(),
+            "{UPSTREAM_DIR_ENV} is unset — the Quarks parity gate REQUIRES executing the \
+             pinned upstream checkout ({PINNED_SHA}); point {UPSTREAM_DIR_ENV} at it, or set \
+             SEMA_QUARKS_PARITY_ALLOW_MISSING_UPSTREAM=1 only on machines without the \
+             checkout (that is a wave failure, not a pass)"
+        );
+        eprintln!("SKIP-WITH-CAUSE (explicit override): {UPSTREAM_DIR_ENV} unset");
+        return None;
+    };
     let python = oracle_python();
     for (what, path) in [("upstream checkout", &upstream), ("oracle python", &python)] {
         if !path.exists() {

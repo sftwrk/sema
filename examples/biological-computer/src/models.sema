@@ -3,23 +3,23 @@
 assure silver
 
 
-enum TermImplementation:
+pub enum TermImplementation:
     symbolic | learned | hybrid
 
 
-enum LearnedRole:
+pub enum LearnedRole:
     energy | force | rate | transition_probability | structure_proposal | closure | parameter
 
 
-enum ApplicabilityDecision:
+pub enum ApplicabilityDecision:
     applicable | out_of_domain | unknown
 
 
-enum PredictionStatus:
+pub enum PredictionStatus:
     proposed | admissible | blocked
 
 
-struct LearnedModelManifest:
+pub struct LearnedModelManifest:
     id: str
     family: str
     version: str
@@ -62,7 +62,7 @@ struct LearnedModelManifest:
     invariant len(evidence_ids) <= 128
 
 
-struct EquationTermDescriptor:
+pub struct EquationTermDescriptor:
     id: str
     owner_model_id: str
     implementation: TermImplementation
@@ -81,7 +81,7 @@ struct EquationTermDescriptor:
     invariant len(authoritative_outputs) > 0 and len(authoritative_outputs) <= 16
 
 
-struct PredictionUncertainty:
+pub struct PredictionUncertainty:
     aleatoric: f64
     epistemic: f64
     lower: f64
@@ -94,7 +94,7 @@ struct PredictionUncertainty:
     invariant coverage > 0.0 and coverage < 1.0
 
 
-struct HybridPrediction:
+pub struct HybridPrediction:
     term_id: str
     manifest_id: str
     symbolic_value: f64
@@ -122,15 +122,15 @@ equation raw_additive_hybrid_value(symbolic_value: f64, learned_correction: f64,
     return symbolic_value + gate * learned_correction
 
 
-def additive_hybrid_value(symbolic_value: f64, learned_correction: f64, gate: f64) -> f64 !{}:
+def additive_hybrid_value(symbolic_value: f64, learned_correction: f64, gate: f64) !{}:
     require gate >= 0.0 and gate <= 1.0
     return raw_additive_hybrid_value(symbolic_value, learned_correction, gate)
 
 
-def manifest_qualified(manifest: LearnedModelManifest) -> bool !{}:
+def manifest_qualified(manifest: LearnedModelManifest):
     return manifest.validated and len(manifest.evidence_ids) > 0
 
-def term_matches_manifest(term: EquationTermDescriptor, manifest: LearnedModelManifest) -> bool !{}:
+def term_matches_manifest(term: EquationTermDescriptor, manifest: LearnedModelManifest):
     return (
         term.learned_model_id == manifest.id
         and term.role == manifest.role
@@ -139,7 +139,7 @@ def term_matches_manifest(term: EquationTermDescriptor, manifest: LearnedModelMa
     )
 
 
-def term_descriptor_valid(term: EquationTermDescriptor) -> bool !{}:
+def term_descriptor_valid(term: EquationTermDescriptor):
     if term.implementation == TermImplementation.symbolic:
         return len(term.symbolic_expression) > 0 and len(term.learned_model_id) == 0
     if term.implementation == TermImplementation.learned:
@@ -147,7 +147,7 @@ def term_descriptor_valid(term: EquationTermDescriptor) -> bool !{}:
     return len(term.symbolic_expression) > 0 and len(term.learned_model_id) > 0
 
 
-def assess_hybrid_prediction(
+pub def assess_hybrid_prediction(
     term: EquationTermDescriptor,
     manifest: LearnedModelManifest,
     symbolic_value: f64,
@@ -209,7 +209,7 @@ def assess_hybrid_prediction(
     )
 
 
-def prediction_admissible(prediction: HybridPrediction) -> bool !{}:
+pub def prediction_admissible(prediction: HybridPrediction) -> bool !{}:
     return (
         prediction.status == PredictionStatus.admissible
         and prediction.gate >= 0.0

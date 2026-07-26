@@ -1,0 +1,1073 @@
+"""Vehicle aerodynamics by a 3D constant-strength source-panel method with an image ground plane.
+
+Method: Hess-Smith constant-strength source panels over a closed lofted body, with every panel
+mirrored through the road surface (z = 0) so the ground boundary condition is satisfied exactly.
+The Neumann condition (zero normal velocity on every panel) is closed by two dense linear solves,
+one per unit freestream direction; the boundary-value problem is linear in the freestream, so
+sigma(V, beta) = V (cos beta sigma_x + sin beta sigma_y) is exact for every wind speed and yaw and
+no matrix work is needed per frame.
+
+Honesty: this is NOT a CFD run and no Navier-Stokes equation is integrated. Potential flow alone
+yields exactly zero drag and zero side force on a closed body (d'Alembert's paradox), so every
+drag and side-force number here comes from the empirical viscous and base-pressure closure layered
+on top of the solved pressure field. Each published quantity is tagged `solved` (out of the linear
+system), `correlated` (empirical closure with a cited form), or `numerical` (a discretisation
+diagnostic). See `aero_equations()` for the per-quantity provenance.
+"""
+
+import math
+
+assure silver
+
+
+NOSE_X_M = 2.31
+TAIL_X_M = -2.44
+LENGTH_M = 4.751
+HALF_WIDTH_M = 0.9605
+HEIGHT_M = 1.624
+AXLE_X_M = 1.445
+RIDE_HEIGHT_M = 0.167
+FRONTAL_AREA_M2 = 2.48
+SIDE_AREA_M2 = 4.32
+PLANFORM_AREA_M2 = 7.95
+WETTED_AREA_M2 = 19.6
+AIR_DENSITY_KG_M3 = 1.225
+AIR_VISCOSITY_PA_S = 0.0000181
+
+RING_COUNT = 21
+AROUND = 12
+PANEL_COUNT = 240
+HALF_PANEL_COUNT = 120
+HALF_AROUND = 6
+SECTION_EXPONENT = 3.2
+REGULARISATION_FACTOR = 0.5
+FOUR_PI = 12.566370614359172
+
+NOSE_APEX_Z_M = 0.46
+HOOD_Z_M = 0.97
+HOOD_END_U = 0.28
+ROOF_START_U = 0.46
+FASTBACK_START_U = 0.54
+TAIL_TOP_Z_M = 0.98
+DIFFUSER_Z_M = 0.50
+WIDTH_FULL_U = 0.38
+TAPER_START_U = 0.48
+TAPER_DEPTH = 0.26
+NOSE_FULLNESS = 2.2
+TUMBLEHOME = 0.30
+SILL_TUCK = 0.20
+
+STRATFORD_LONGITUDINAL = 0.24
+STRATFORD_CROSSFLOW = 0.60
+SIDE_LINE_NORMAL_Z = -0.6
+BASE_PRESSURE_CP = 0.20
+BASE_PRESSURE_YAW_GAIN = 0.80
+CROSSFLOW_BASE_CP = -1.00
+WHEEL_CD = 0.036947
+WHEEL_CD_YAW_GAIN = 0.60
+CALIBRATION_SPEED_MPS = 27.8
+CALIBRATION_TARGET_CD = 0.23
+STROUHAL = 0.20
+CP_FLOOR = -4.0
+
+
+pub struct AeroPanel:
+    index: int
+    station: int
+    ring_index: int
+    center_x: f64
+    center_y: f64
+    center_z: f64
+    normal_x: f64
+    normal_y: f64
+    normal_z: f64
+    area_m2: f64
+    invariant index >= 0 and index < 4096
+    invariant station >= 0 and station < 64
+    invariant ring_index >= 0 and ring_index < 64
+    invariant area_m2 > 0.0
+    invariant center_z > 0.0 and center_z < 3.0
+    invariant center_x >= -3.0 and center_x <= 3.0
+    invariant abs(normal_x * normal_x + normal_y * normal_y + normal_z * normal_z - 1.0) < 0.000001
+
+
+pub struct AeroBasis:
+    panels: list[AeroPanel]
+    source_x: list[f64]
+    source_y: list[f64]
+    mode_x: list[f64]
+    mode_y: list[f64]
+    wake_forward: list[f64]
+    wake_forward_cp: list[f64]
+    wake_reverse: list[f64]
+    wake_reverse_cp: list[f64]
+    wake_crossflow: list[f64]
+    wake_crossflow_cp: list[f64]
+    base_face: list[f64]
+    panel_count: int
+    wetted_area_m2: f64
+    frontal_area_m2: f64
+    side_area_m2: f64
+    planform_area_m2: f64
+    closure_residual_m2: f64
+    residual_x: f64
+    residual_y: f64
+    separation_x_m: f64
+    calibrated_wheel_cd: f64
+    calibration_speed_mps: f64
+    calibration_target_cd: f64
+    invariant panel_count == PANEL_COUNT
+    invariant len(panels) == PANEL_COUNT
+    invariant len(source_x) == PANEL_COUNT and len(source_y) == PANEL_COUNT
+    invariant len(mode_x) == 3 * PANEL_COUNT and len(mode_y) == 3 * PANEL_COUNT
+    invariant len(wake_forward) == PANEL_COUNT and len(wake_crossflow) == PANEL_COUNT
+    invariant len(base_face) == PANEL_COUNT
+    invariant wetted_area_m2 > 0.0 and frontal_area_m2 > 0.0
+    invariant closure_residual_m2 >= 0.0 and closure_residual_m2 < 0.000001
+    invariant residual_x >= 0.0 and residual_x < 0.00000001
+    invariant residual_y >= 0.0 and residual_y < 0.00000001
+    invariant separation_x_m >= TAIL_X_M and separation_x_m <= NOSE_X_M
+    invariant calibrated_wheel_cd > 0.0
+    invariant calibration_speed_mps > 0.0
+    invariant calibration_target_cd > 0.0
+
+
+pub struct AeroForces:
+    air_speed_mps: f64
+    yaw_rad: f64
+    dynamic_pressure_pa: f64
+    reynolds_number: f64
+    cd: f64
+    cd_pressure: f64
+    cd_base: f64
+    cd_friction: f64
+    cd_wheels: f64
+    cy: f64
+    cl: f64
+    cmz: f64
+    drag_n: f64
+    side_n: f64
+    lift_n: f64
+    yaw_moment_nm: f64
+    front_lift_n: f64
+    rear_lift_n: f64
+    pressure_drag_n: f64
+    cp_min: f64
+    cp_max: f64
+    base_pressure_coefficient: f64
+    separation_x_m: f64
+    wake_width_m: f64
+    wake_deficit_fraction: f64
+    wake_shedding_hz: f64
+    turbulence_intensity: f64
+    wake_recirculation_length_m: f64
+    dalembert_residual_cd: f64
+    solver_residual: f64
+    force_closure_residual: f64
+    surface_cp: list[f64]
+    invariant air_speed_mps >= 0.0
+    invariant dynamic_pressure_pa >= 0.0
+    invariant reynolds_number >= 0.0
+    invariant cd_friction > 0.0
+    invariant cd_wheels > 0.0
+    invariant abs(cd - (cd_pressure + cd_base + cd_friction + cd_wheels)) < 0.000000001
+    invariant cp_min >= CP_FLOOR and cp_min <= 1.0
+    invariant cp_max >= CP_FLOOR and cp_max <= 1.0
+    invariant cp_min <= cp_max
+    invariant base_pressure_coefficient < 0.0
+    invariant separation_x_m >= TAIL_X_M and separation_x_m <= NOSE_X_M
+    invariant wake_width_m >= 0.0
+    invariant wake_deficit_fraction >= 0.0 and wake_deficit_fraction <= 1.0
+    invariant wake_shedding_hz >= 0.0
+    invariant turbulence_intensity >= 0.0 and turbulence_intensity <= 1.0
+    invariant wake_recirculation_length_m > 0.0
+    invariant solver_residual >= 0.0
+    invariant force_closure_residual >= 0.0
+    invariant len(surface_cp) == PANEL_COUNT
+
+
+def smooth_step(low: f64, high: f64, value: f64):
+    """Cubic Hermite ramp, clamped to [0, 1] outside the interval."""
+    span = max(0.000001, high - low)
+    u = min(1.0, max(0.0, (value - low) / span))
+    return u * u * (3.0 - 2.0 * u)
+
+
+def roof_height(u: f64):
+    """Upper silhouette: low pointed nose, hood, raked windscreen, roof peak, fastback taper."""
+    return (NOSE_APEX_Z_M
+            + (HOOD_Z_M - NOSE_APEX_Z_M) * smooth_step(0.0, HOOD_END_U, u)
+            + (HEIGHT_M - HOOD_Z_M) * smooth_step(HOOD_END_U, ROOF_START_U, u)
+            - (HEIGHT_M - TAIL_TOP_Z_M) * smooth_step(FASTBACK_START_U, 1.0, u))
+
+
+def floor_height(u: f64):
+    """Lower silhouette: approach ramp, flat underbody at ride height, rear diffuser."""
+    return (RIDE_HEIGHT_M
+            + (NOSE_APEX_Z_M - RIDE_HEIGHT_M) * (1.0 - smooth_step(0.0, 0.09, u))
+            + (DIFFUSER_Z_M - RIDE_HEIGHT_M) * smooth_step(0.86, 1.0, u))
+
+
+def half_width(u: f64):
+    """Plan-view half width: blunt nose growth to full width, mild fastback taper aft."""
+    grow = 1.0 - min(1.0, u / WIDTH_FULL_U)
+    front = math.pow(max(0.0, 1.0 - grow * grow), 1.0 / NOSE_FULLNESS)
+    aft = max(0.0, u - TAPER_START_U) / (1.0 - TAPER_START_U)
+    return HALF_WIDTH_M * front * (1.0 - TAPER_DEPTH * math.pow(aft, 2.4))
+
+
+def station_ring(u: f64, x_m: f64):
+    """One superelliptic cross-section as AROUND flattened x,y,z points, mirror symmetric in y."""
+    width = half_width(u)
+    low = floor_height(u)
+    high = roof_height(u)
+    middle = 0.5 * (low + high)
+    reach = 0.5 * (high - low)
+    mut points = []
+    for k in range(0, AROUND):
+        angle = 0.5 * math.pi - 2.0 * math.pi * float(k) / float(AROUND)
+        across = math.cos(angle)
+        upward = math.sin(angle)
+        height_shape = math.pow(abs(upward), 2.0 / SECTION_EXPONENT)
+        width_shape = math.pow(abs(across), 2.0 / SECTION_EXPONENT)
+        if upward >= 0.0:
+            edge = max(0.0, (height_shape - 0.35) / 0.65)
+            narrow = 1.0 - TUMBLEHOME * edge * edge
+        else:
+            edge = max(0.0, (height_shape - 0.30) / 0.70)
+            narrow = 1.0 - SILL_TUCK * edge * edge
+        y = width * narrow * width_shape
+        if across < 0.0:
+            y = 0.0 - y
+        z = middle + reach * height_shape
+        if upward < 0.0:
+            z = middle - reach * height_shape
+        points = points + [x_m, y, z]
+    return points
+
+
+def panel_mesh():
+    """Closed lofted body: two degenerate end caps plus RING_COUNT - 3 superelliptic stations.
+
+    Panels are ordered index = station * AROUND + ring_index, and ring_index k mirrors to
+    AROUND - 1 - k through the y = 0 plane, which the symmetry-reduced solve relies on.
+    """
+    span = NOSE_X_M - TAIL_X_M
+    middle_x = 0.5 * (NOSE_X_M + TAIL_X_M)
+    mut rings = []
+    for r in range(0, RING_COUNT):
+        x = middle_x + 0.5 * span * math.cos(math.pi * float(r) / float(RING_COUNT - 1))
+        u = (NOSE_X_M - x) / span
+        if r == 0:
+            mut apex = []
+            for k in range(0, AROUND):
+                apex = apex + [NOSE_X_M, 0.0, NOSE_APEX_Z_M]
+            rings = rings + [apex]
+        elif r == RING_COUNT - 1:
+            centre = 0.5 * (floor_height(1.0) + roof_height(1.0))
+            mut tail = []
+            for k in range(0, AROUND):
+                tail = tail + [TAIL_X_M, 0.0, centre]
+            rings = rings + [tail]
+        else:
+            rings = rings + [station_ring(u, x)]
+    mut panels = []
+    for r in range(0, RING_COUNT - 1):
+        near = rings[r]
+        far = rings[r + 1]
+        for k in range(0, AROUND):
+            j = 3 * k
+            m = 3 * ((k + 1) % AROUND)
+            ax = far[m] - near[j]
+            ay = far[m + 1] - near[j + 1]
+            az = far[m + 2] - near[j + 2]
+            bx = far[j] - near[m]
+            by = far[j + 1] - near[m + 1]
+            bz = far[j + 2] - near[m + 2]
+            vx = 0.5 * (ay * bz - az * by)
+            vy = 0.5 * (az * bx - ax * bz)
+            vz = 0.5 * (ax * by - ay * bx)
+            area = math.sqrt(vx * vx + vy * vy + vz * vz)
+            panels = panels + [AeroPanel(
+                index=r * AROUND + k,
+                station=r,
+                ring_index=k,
+                center_x=0.25 * (near[j] + near[m] + far[m] + far[j]),
+                center_y=0.25 * (near[j + 1] + near[m + 1] + far[m + 1] + far[j + 1]),
+                center_z=0.25 * (near[j + 2] + near[m + 2] + far[m + 2] + far[j + 2]),
+                normal_x=vx / area,
+                normal_y=vy / area,
+                normal_z=vz / area,
+                area_m2=area,
+            )]
+    return panels
+
+
+def influence_blocks(tx: list[f64], ty: list[f64], tz: list[f64], sx: list[f64], sy: list[f64],
+                     sz: list[f64], area: list[f64], epsilon: list[f64]) -> any:
+    """Velocity induced at every target by unit constant sources plus their z = 0 ground images.
+
+    Returns the three dense component matrices [Kx, Ky, Kz]; the near field is regularised with
+    r_eps = REGULARISATION_FACTOR * sqrt(area_j) exactly as the browser-side field evaluator does.
+    """
+    target_ones = [1.0] * len(tx)
+    source_ones = [1.0] * len(sx)
+    equation:
+        tgx := outer(tx, source_ones)
+        tgy := outer(ty, source_ones)
+        tgz := outer(tz, source_ones)
+        srx := outer(target_ones, sx)
+        sry := outer(target_ones, sy)
+        srz := outer(target_ones, sz)
+        strength := outer(target_ones, area)
+        guard := outer(target_ones, epsilon)
+    dx = tgx - srx
+    dy = tgy - sry
+    dz = tgz - srz
+    dzi = tgz + srz
+    flat = dx * dx + dy * dy
+    direct = math.sqrt(flat + dz * dz)
+    image = math.sqrt(flat + dzi * dzi)
+    rd = where(direct > guard, direct, guard)
+    ri = where(image > guard, image, guard)
+    sd = strength / (FOUR_PI * rd * rd * rd)
+    si = strength / (FOUR_PI * ri * ri * ri)
+    return [(sd + si) * dx, (sd + si) * dy, sd * dz + si * dzi]
+
+
+def normal_projection(blocks: any, nx: list[f64], ny: list[f64], nz: list[f64], columns: int):
+    """Contract the three influence blocks against the target normals into one dense matrix."""
+    ones = [1.0] * columns
+    equation:
+        gx := outer(nx, ones)
+        gy := outer(ny, ones)
+        gz := outer(nz, ones)
+    return gx * blocks[0] + gy * blocks[1] + gz * blocks[2]
+
+
+def identity_matrix(n: int):
+    mut rows = []
+    for i in range(0, n):
+        mut row = [0.0] * n
+        row[i] = 1.0
+        rows = rows + [row]
+    return tensor(rows)
+
+
+def dense_solve(matrix: any, rhs: list[f64]):
+    equation:
+        answer := solve(matrix, rhs)
+    mut out = []
+    for i in range(0, len(rhs)):
+        out = out + [float(answer[i])]
+    return out
+
+
+def dense_apply(matrix: any, vector: list[f64], rows: int):
+    equation:
+        product := matvec(matrix, vector)
+    mut out = []
+    for i in range(0, rows):
+        out = out + [float(product[i])]
+    return out
+
+
+def stratford_limit(recovery: f64, run_m: f64, gradient: f64, constant: f64):
+    """Stratford (1959) turbulent separation: Cbar (xi dCbar/dxi)^1/2 >= k (1e-6 Re_xi)^1/10.
+
+    Re_xi is taken at the calibration speed so the separation topology stays geometry locked, which
+    is what road vehicles show above Re_L ~ 4e6 where separation sits on fixed edges. `correlated`.
+    """
+    run = max(run_m, 0.0001)
+    reynolds = AIR_DENSITY_KG_M3 * CALIBRATION_SPEED_MPS * run / AIR_VISCOSITY_PA_S
+    return recovery * math.sqrt(max(0.0, run * gradient)) >= constant * math.pow(0.000001 * reynolds, 0.1)
+
+
+def line_walk(panels: list[AeroPanel], cp: list[f64], side_line: list[f64], forward: bool):
+    """March each longitudinal surface line and freeze the pressure downstream of separation.
+
+    Returns 2 * PANEL_COUNT values: a 0/1 separation flag per panel followed by the frozen
+    separation pressure coefficient carried into the wake.
+    """
+    stations = RING_COUNT - 1
+    mut flag = [0.0] * PANEL_COUNT
+    mut frozen = [0.0] * PANEL_COUNT
+    for k in range(0, AROUND):
+        if side_line[k] < 0.5:
+            continue
+        mut order = []
+        for s in range(0, stations):
+            if forward:
+                order = order + [s * AROUND + k]
+            else:
+                order = order + [(stations - 1 - s) * AROUND + k]
+        mut lowest = cp[order[0]]
+        mut run = 0.0
+        mut previous = 0.0
+        for j in range(1, stations):
+            here = panels[order[j]]
+            back = panels[order[j - 1]]
+            value = cp[order[j]]
+            if value <= lowest:
+                lowest = value
+                run = 0.0
+                previous = 0.0
+                continue
+            dx = here.center_x - back.center_x
+            dy = here.center_y - back.center_y
+            dz = here.center_z - back.center_z
+            step = max(0.000001, math.sqrt(dx * dx + dy * dy + dz * dz))
+            run = run + step
+            recovery = (value - lowest) / (1.0 - lowest)
+            gradient = max(0.0, (recovery - previous) / step)
+            previous = recovery
+            if stratford_limit(recovery, run, gradient, STRATFORD_LONGITUDINAL):
+                wake_cp = cp[order[j - 1]]
+                for m in range(j, stations):
+                    flag[order[m]] = 1.0
+                    frozen[order[m]] = wake_cp
+                break
+    return flag + frozen
+
+
+def ring_walk(panels: list[AeroPanel], cp: list[f64]):
+    """March each cross-section from its crossflow stagnation point and mark the leeward wake.
+
+    Crossflow-analogy separation (Allen & Perkins): the pressure field driving it is the unit
+    lateral mode alone, so the topology is yaw independent and can be precomputed once.
+    """
+    mut flag = [0.0] * PANEL_COUNT
+    mut frozen = [0.0] * PANEL_COUNT
+    for s in range(1, RING_COUNT - 2):
+        mut start = 0
+        for k in range(1, AROUND):
+            if cp[s * AROUND + k] > cp[s * AROUND + start]:
+                start = k
+        for direction in range(0, 2):
+            step_sign = 1
+            if direction == 1:
+                step_sign = -1
+            mut lowest = cp[s * AROUND + start]
+            mut run = 0.0
+            mut previous = 0.0
+            mut wake_cp = 0.0
+            mut separated = false
+            for d in range(1, AROUND):
+                k = (start + step_sign * d + 2 * AROUND) % AROUND
+                index = s * AROUND + k
+                if separated:
+                    flag[index] = 1.0
+                    frozen[index] = wake_cp
+                    continue
+                previous_k = (k - step_sign + 2 * AROUND) % AROUND
+                here = panels[index]
+                back = panels[s * AROUND + previous_k]
+                value = cp[index]
+                if value <= lowest:
+                    lowest = value
+                    run = 0.0
+                    previous = 0.0
+                    continue
+                dx = here.center_x - back.center_x
+                dy = here.center_y - back.center_y
+                dz = here.center_z - back.center_z
+                step = max(0.000001, math.sqrt(dx * dx + dy * dy + dz * dz))
+                run = run + step
+                recovery = (value - lowest) / (1.0 - lowest)
+                gradient = max(0.0, (recovery - previous) / step)
+                previous = recovery
+                if stratford_limit(recovery, run, gradient, STRATFORD_CROSSFLOW):
+                    separated = true
+                    wake_cp = min(cp[s * AROUND + previous_k], CROSSFLOW_BASE_CP)
+                    flag[index] = 1.0
+                    frozen[index] = wake_cp
+    for s in range(0, RING_COUNT - 1):
+        for k in range(0, HALF_AROUND):
+            a = s * AROUND + k
+            b = s * AROUND + (AROUND - 1 - k)
+            if flag[a] > 0.5 or flag[b] > 0.5:
+                mut wake = frozen[a]
+                if flag[a] < 0.5:
+                    wake = frozen[b]
+                elif flag[b] > 0.5:
+                    wake = min(frozen[a], frozen[b])
+                flag[a] = 1.0
+                flag[b] = 1.0
+                frozen[a] = wake
+                frozen[b] = wake
+    return flag + frozen
+
+
+pub def aero_basis() -> AeroBasis !{}:
+    """Build the panel mesh, run both dense source solves once, and freeze the wake topology."""
+    panels = panel_mesh()
+    half = HALF_PANEL_COUNT
+    mut hx = []
+    mut hy = []
+    mut hz = []
+    mut hnx = []
+    mut hny = []
+    mut hnz = []
+    mut harea = []
+    mut heps = []
+    mut mx = []
+    mut my = []
+    mut mz = []
+    mut marea = []
+    mut meps = []
+    mut ax = []
+    mut ay = []
+    mut az = []
+    mut anx = []
+    mut any_y = []
+    mut anz = []
+    mut aarea = []
+    mut aeps = []
+    for i in range(0, PANEL_COUNT):
+        p = panels[i]
+        radius = REGULARISATION_FACTOR * math.sqrt(p.area_m2)
+        ax = ax + [p.center_x]
+        ay = ay + [p.center_y]
+        az = az + [p.center_z]
+        anx = anx + [p.normal_x]
+        any_y = any_y + [p.normal_y]
+        anz = anz + [p.normal_z]
+        aarea = aarea + [p.area_m2]
+        aeps = aeps + [radius]
+        if p.ring_index < HALF_AROUND:
+            hx = hx + [p.center_x]
+            hy = hy + [p.center_y]
+            hz = hz + [p.center_z]
+            hnx = hnx + [p.normal_x]
+            hny = hny + [p.normal_y]
+            hnz = hnz + [p.normal_z]
+            harea = harea + [p.area_m2]
+            heps = heps + [radius]
+            mx = mx + [p.center_x]
+            my = my + [0.0 - p.center_y]
+            mz = mz + [p.center_z]
+            marea = marea + [p.area_m2]
+            meps = meps + [radius]
+
+    near = influence_blocks(hx, hy, hz, hx, hy, hz, harea, heps)
+    across = influence_blocks(hx, hy, hz, mx, my, mz, marea, meps)
+    plus = [near[0] + across[0], near[1] + across[1], near[2] + across[2]]
+    minus = [near[0] - across[0], near[1] - across[1], near[2] - across[2]]
+    unit = identity_matrix(half) * 0.5
+    symmetric = normal_projection(plus, hnx, hny, hnz, half) + unit
+    antisymmetric = normal_projection(minus, hnx, hny, hnz, half) + unit
+    mut rhs_x = []
+    mut rhs_y = []
+    for h in range(0, half):
+        rhs_x = rhs_x + [0.0 - hnx[h]]
+        rhs_y = rhs_y + [0.0 - hny[h]]
+    half_sx = dense_solve(symmetric, rhs_x)
+    half_sy = dense_solve(antisymmetric, rhs_y)
+
+    plus_x = dense_apply(plus[0], half_sx, half)
+    plus_y = dense_apply(plus[1], half_sx, half)
+    plus_z = dense_apply(plus[2], half_sx, half)
+    minus_x = dense_apply(minus[0], half_sy, half)
+    minus_y = dense_apply(minus[1], half_sy, half)
+    minus_z = dense_apply(minus[2], half_sy, half)
+
+    mut source_x = [0.0] * PANEL_COUNT
+    mut source_y = [0.0] * PANEL_COUNT
+    mut mode_x = [0.0] * (3 * PANEL_COUNT)
+    mut mode_y = [0.0] * (3 * PANEL_COUNT)
+    for h in range(0, half):
+        station = h // HALF_AROUND
+        k = h % HALF_AROUND
+        i = station * AROUND + k
+        mirror = station * AROUND + (AROUND - 1 - k)
+        source_x[i] = half_sx[h]
+        source_x[mirror] = half_sx[h]
+        source_y[i] = half_sy[h]
+        source_y[mirror] = 0.0 - half_sy[h]
+        vxx = 1.0 + 0.5 * half_sx[h] * hnx[h] + plus_x[h]
+        vxy = 0.5 * half_sx[h] * hny[h] + plus_y[h]
+        vxz = 0.5 * half_sx[h] * hnz[h] + plus_z[h]
+        vyx = 0.5 * half_sy[h] * hnx[h] + minus_x[h]
+        vyy = 1.0 + 0.5 * half_sy[h] * hny[h] + minus_y[h]
+        vyz = 0.5 * half_sy[h] * hnz[h] + minus_z[h]
+        mode_x[3 * i] = vxx
+        mode_x[3 * i + 1] = vxy
+        mode_x[3 * i + 2] = vxz
+        mode_x[3 * mirror] = vxx
+        mode_x[3 * mirror + 1] = 0.0 - vxy
+        mode_x[3 * mirror + 2] = vxz
+        mode_y[3 * i] = vyx
+        mode_y[3 * i + 1] = vyy
+        mode_y[3 * i + 2] = vyz
+        mode_y[3 * mirror] = 0.0 - vyx
+        mode_y[3 * mirror + 1] = vyy
+        mode_y[3 * mirror + 2] = 0.0 - vyz
+
+    full = influence_blocks(ax, ay, az, ax, ay, az, aarea, aeps)
+    operator = normal_projection(full, anx, any_y, anz, PANEL_COUNT) + identity_matrix(PANEL_COUNT) * 0.5
+    check_x = dense_apply(operator, source_x, PANEL_COUNT)
+    check_y = dense_apply(operator, source_y, PANEL_COUNT)
+    mut residual_x = 0.0
+    mut residual_y = 0.0
+    mut wetted = 0.0
+    mut frontal = 0.0
+    mut lateral = 0.0
+    mut planform = 0.0
+    mut sum_ax = 0.0
+    mut sum_ay = 0.0
+    mut sum_az = 0.0
+    mut cp_axial = [0.0] * PANEL_COUNT
+    mut cp_crossflow = [0.0] * PANEL_COUNT
+    mut base_face = [0.0] * PANEL_COUNT
+    for i in range(0, PANEL_COUNT):
+        p = panels[i]
+        residual_x = max(residual_x, abs(check_x[i] + p.normal_x))
+        residual_y = max(residual_y, abs(check_y[i] + p.normal_y))
+        wetted = wetted + p.area_m2
+        frontal = frontal + p.area_m2 * max(0.0, p.normal_x)
+        lateral = lateral + p.area_m2 * max(0.0, p.normal_y)
+        planform = planform + p.area_m2 * max(0.0, p.normal_z)
+        sum_ax = sum_ax + p.area_m2 * p.normal_x
+        sum_ay = sum_ay + p.area_m2 * p.normal_y
+        sum_az = sum_az + p.area_m2 * p.normal_z
+        vx = mode_x[3 * i]
+        vy = mode_x[3 * i + 1]
+        vz = mode_x[3 * i + 2]
+        vn = vx * p.normal_x + vy * p.normal_y + vz * p.normal_z
+        tx = vx - vn * p.normal_x
+        ty = vy - vn * p.normal_y
+        tz = vz - vn * p.normal_z
+        cp_axial[i] = max(CP_FLOOR, min(1.0, 1.0 - (tx * tx + ty * ty + tz * tz)))
+        wy = mode_y[3 * i + 1]
+        wz = mode_y[3 * i + 2]
+        cp_crossflow[i] = max(CP_FLOOR, min(1.0, 1.0 - (wy * wy + wz * wz)))
+        if p.station == 0 or p.station == RING_COUNT - 2:
+            base_face[i] = 1.0
+
+    mut side_line = [0.0] * AROUND
+    for k in range(0, AROUND):
+        mut mean_nz = 0.0
+        for s in range(0, RING_COUNT - 1):
+            mean_nz = mean_nz + panels[s * AROUND + k].normal_z
+        if mean_nz / float(RING_COUNT - 1) > SIDE_LINE_NORMAL_Z:
+            side_line[k] = 1.0
+
+    forward = line_walk(panels, cp_axial, side_line, true)
+    reverse = line_walk(panels, cp_axial, side_line, false)
+    crossflow = ring_walk(panels, cp_crossflow)
+    mut wake_forward = [0.0] * PANEL_COUNT
+    mut wake_forward_cp = [0.0] * PANEL_COUNT
+    mut wake_reverse = [0.0] * PANEL_COUNT
+    mut wake_reverse_cp = [0.0] * PANEL_COUNT
+    mut wake_crossflow = [0.0] * PANEL_COUNT
+    mut wake_crossflow_cp = [0.0] * PANEL_COUNT
+    mut separated_area = 0.0
+    mut separated_moment = 0.0
+    for i in range(0, PANEL_COUNT):
+        p = panels[i]
+        wake_forward[i] = forward[i]
+        wake_forward_cp[i] = forward[PANEL_COUNT + i]
+        wake_reverse[i] = reverse[i]
+        wake_reverse_cp[i] = reverse[PANEL_COUNT + i]
+        wake_crossflow[i] = crossflow[i]
+        wake_crossflow_cp[i] = crossflow[PANEL_COUNT + i]
+        if p.station == RING_COUNT - 2:
+            wake_forward[i] = 1.0
+            wake_forward_cp[i] = 1.0
+        if p.station == 0:
+            wake_reverse[i] = 1.0
+            wake_reverse_cp[i] = 1.0
+        if wake_forward[i] > 0.5:
+            separated_area = separated_area + p.area_m2
+            separated_moment = separated_moment + p.area_m2 * p.center_x
+
+    return AeroBasis(
+        panels=panels,
+        source_x=source_x,
+        source_y=source_y,
+        mode_x=mode_x,
+        mode_y=mode_y,
+        wake_forward=wake_forward,
+        wake_forward_cp=wake_forward_cp,
+        wake_reverse=wake_reverse,
+        wake_reverse_cp=wake_reverse_cp,
+        wake_crossflow=wake_crossflow,
+        wake_crossflow_cp=wake_crossflow_cp,
+        base_face=base_face,
+        panel_count=PANEL_COUNT,
+        wetted_area_m2=wetted,
+        frontal_area_m2=frontal,
+        side_area_m2=lateral,
+        planform_area_m2=planform,
+        closure_residual_m2=math.sqrt(sum_ax * sum_ax + sum_ay * sum_ay + sum_az * sum_az),
+        residual_x=residual_x,
+        residual_y=residual_y,
+        separation_x_m=separated_moment / separated_area,
+        calibrated_wheel_cd=WHEEL_CD,
+        calibration_speed_mps=CALIBRATION_SPEED_MPS,
+        calibration_target_cd=CALIBRATION_TARGET_CD,
+    )
+
+
+pub def aero_solve(basis: AeroBasis, air_speed_mps: f64, yaw_rad: f64) -> AeroForces !{}:
+    """Integrate the surface pressure for one wind speed and yaw. O(panels), no matrix work.
+
+    The apparent wind in the vehicle frame is U = -V (cos beta, sin beta, 0): air arrives at the
+    nose and leaves past the tail at zero yaw, and beta > 0 puts the wind on the vehicle's left.
+    The solved Cp field is invariant under freestream reversal, so it is evaluated straight from
+    the exported +x and +y modes; only the viscous closure needs the physical flow direction.
+    """
+    speed = max(0.0, air_speed_mps)
+    cb = math.cos(yaw_rad)
+    sb = math.sin(yaw_rad)
+    q = 0.5 * AIR_DENSITY_KG_M3 * speed * speed
+    base_cp = 0.0 - (BASE_PRESSURE_CP + BASE_PRESSURE_YAW_GAIN * abs(sb))
+    weight_forward = max(0.0, cb)
+    weight_reverse = max(0.0, 0.0 - cb)
+    weight_cross = abs(sb)
+    lee = 0.0
+    if sb > 0.0:
+        lee = 1.0
+    if sb < 0.0:
+        lee = -1.0
+    across_x = 0.0 - sb
+    across_y = cb
+
+    panels = basis.panels
+    mode_x = basis.mode_x
+    mode_y = basis.mode_y
+    forward_flag = basis.wake_forward
+    forward_cp = basis.wake_forward_cp
+    reverse_flag = basis.wake_reverse
+    reverse_cp = basis.wake_reverse_cp
+    cross_flag = basis.wake_crossflow
+    cross_cp = basis.wake_crossflow_cp
+    base_flag = basis.base_face
+    mut surface_cp = [0.0] * basis.panel_count
+    mut potential_x = 0.0
+    mut potential_y = 0.0
+    mut potential_z = 0.0
+    mut face_x = 0.0
+    mut face_y = 0.0
+    mut face_z = 0.0
+    mut shear_x = 0.0
+    mut shear_y = 0.0
+    mut shear_z = 0.0
+    mut closure_x = 0.0
+    mut lift_moment = 0.0
+    mut yaw_moment = 0.0
+    mut cp_min = 1.0
+    mut cp_max = CP_FLOOR
+    mut wake_area = 0.0
+    mut wake_moment = 0.0
+    mut wake_low = 1000.0
+    mut wake_high = -1000.0
+    mut wake_floor = 1000.0
+    mut wake_ceiling = -1000.0
+    for i in range(0, basis.panel_count):
+        p = panels[i]
+        nx = p.normal_x
+        ny = p.normal_y
+        nz = p.normal_z
+        px = p.center_x
+        py = p.center_y
+        b = 3 * i
+        ux = cb * mode_x[b] + sb * mode_y[b]
+        uy = cb * mode_x[b + 1] + sb * mode_y[b + 1]
+        uz = cb * mode_x[b + 2] + sb * mode_y[b + 2]
+        un = ux * nx + uy * ny + uz * nz
+        tx = ux - un * nx
+        ty = uy - un * ny
+        tz = uz - un * nz
+        potential = max(CP_FLOOR, min(1.0, 1.0 - (tx * tx + ty * ty + tz * tz)))
+        mut cp = potential
+        mut active = 0.0
+        if forward_flag[i] > 0.5 and weight_forward > 0.0:
+            cp = cp + weight_forward * (min(forward_cp[i], base_cp) - cp)
+            active = weight_forward
+        if reverse_flag[i] > 0.5 and weight_reverse > 0.0:
+            cp = cp + weight_reverse * (min(reverse_cp[i], base_cp) - cp)
+            active = max(active, weight_reverse)
+        if cross_flag[i] > 0.5 and lee * py < 0.0:
+            cp = cp + weight_cross * (cross_cp[i] - cp)
+            active = max(active, weight_cross)
+        cp = max(CP_FLOOR, min(1.0, cp))
+        surface_cp[i] = cp
+        cp_min = min(cp_min, cp)
+        cp_max = max(cp_max, cp)
+        wx = 0.0 - p.area_m2 * nx
+        wy = 0.0 - p.area_m2 * ny
+        wz = 0.0 - p.area_m2 * nz
+        potential_x = potential_x + potential * wx
+        potential_y = potential_y + potential * wy
+        potential_z = potential_z + potential * wz
+        delta = cp - potential
+        dx = delta * wx
+        dy = delta * wy
+        dz = delta * wz
+        closure_x = closure_x + dx
+        if base_flag[i] > 0.5:
+            face_x = face_x + dx
+            face_y = face_y + dy
+            face_z = face_z + dz
+        else:
+            shear_x = shear_x + dx
+            shear_y = shear_y + dy
+            shear_z = shear_z + dz
+        lift_moment = lift_moment + cp * wz * px
+        yaw_moment = yaw_moment + cp * (px * wy - py * wx)
+        if active > 0.0:
+            reach = across_x * px + across_y * py
+            weighted = p.area_m2 * active
+            wake_area = wake_area + weighted
+            wake_moment = wake_moment + weighted * px
+            wake_low = min(wake_low, reach)
+            wake_high = max(wake_high, reach)
+            wake_floor = min(wake_floor, p.center_z)
+            wake_ceiling = max(wake_ceiling, p.center_z)
+
+    cd_pressure = 0.0 - shear_x / FRONTAL_AREA_M2
+    cd_base = 0.0 - face_x / FRONTAL_AREA_M2
+    reynolds = AIR_DENSITY_KG_M3 * speed * LENGTH_M / AIR_VISCOSITY_PA_S
+    effective = max(reynolds, AIR_DENSITY_KG_M3 * 1.0 * LENGTH_M / AIR_VISCOSITY_PA_S)
+    skin_friction = 0.455 / math.pow(math.log(effective) / math.log(10.0), 2.58)
+    cd_friction = skin_friction * WETTED_AREA_M2 / FRONTAL_AREA_M2
+    cd_wheels = WHEEL_CD * (1.0 + WHEEL_CD_YAW_GAIN * abs(sb))
+    cd = cd_pressure + cd_base + cd_friction + cd_wheels
+    cy = 0.0 - (face_y + shear_y) / SIDE_AREA_M2
+    cl = (potential_z + face_z + shear_z) / PLANFORM_AREA_M2
+    cmz = 0.0 - yaw_moment / (SIDE_AREA_M2 * LENGTH_M)
+
+    lift_unit = potential_z + face_z + shear_z
+    front_unit = (lift_moment + lift_unit * AXLE_X_M) / (2.0 * AXLE_X_M)
+    drag_n = cd * q * FRONTAL_AREA_M2
+    pressure_drag_n = 0.0 - closure_x * q
+    recomposed = pressure_drag_n + (cd_friction + cd_wheels) * q * FRONTAL_AREA_M2
+    closure_residual = abs(drag_n - recomposed) / max(1.0, abs(drag_n))
+
+    separation_x = basis.separation_x_m
+    if wake_area > 0.0:
+        separation_x = wake_moment / wake_area
+    width = max(0.0, wake_high - wake_low)
+    frontal_wake = max(0.05, width * max(0.05, wake_ceiling - wake_floor))
+    deficit = min(1.0, max(0.0, (cd_pressure + cd_base) * FRONTAL_AREA_M2 / (2.0 * frontal_wake)))
+    recirculation = HEIGHT_M * max(1.2, min(2.5, 2.5 - 1.3 * min(1.0, abs(base_cp) / 0.5)))
+
+    return AeroForces(
+        air_speed_mps=speed,
+        yaw_rad=yaw_rad,
+        dynamic_pressure_pa=q,
+        reynolds_number=reynolds,
+        cd=cd,
+        cd_pressure=cd_pressure,
+        cd_base=cd_base,
+        cd_friction=cd_friction,
+        cd_wheels=cd_wheels,
+        cy=cy,
+        cl=cl,
+        cmz=cmz,
+        drag_n=drag_n,
+        side_n=cy * q * SIDE_AREA_M2,
+        lift_n=lift_unit * q,
+        yaw_moment_nm=cmz * q * SIDE_AREA_M2 * LENGTH_M,
+        front_lift_n=front_unit * q,
+        rear_lift_n=(lift_unit - front_unit) * q,
+        pressure_drag_n=pressure_drag_n,
+        cp_min=cp_min,
+        cp_max=cp_max,
+        base_pressure_coefficient=base_cp,
+        separation_x_m=separation_x,
+        wake_width_m=width,
+        wake_deficit_fraction=deficit,
+        wake_shedding_hz=STROUHAL * speed / HEIGHT_M,
+        turbulence_intensity=min(1.0, max(0.0, 0.14 + 0.45 * deficit)),
+        wake_recirculation_length_m=recirculation,
+        dalembert_residual_cd=0.0 - potential_x / FRONTAL_AREA_M2,
+        solver_residual=max(basis.residual_x, basis.residual_y),
+        force_closure_residual=closure_residual,
+        surface_cp=surface_cp,
+    )
+
+
+def rounded(value: f64):
+    """Half-up rounding to five decimals so the exported panel payload stays compact."""
+    if value < 0.0:
+        return 0.0 - float(int(0.0 - value * 100000.0 + 0.5)) / 100000.0
+    return float(int(value * 100000.0 + 0.5)) / 100000.0
+
+
+pub def aero_basis_export(basis: AeroBasis) -> dict[str, any] !{}:
+    """`sema.circuitframe-aero-basis/v1`: geometry, source strengths and the solver provenance."""
+    mut rows = []
+    for i in range(0, basis.panel_count):
+        p = basis.panels[i]
+        rows = rows + [{
+            "i": p.index,
+            "c": [rounded(p.center_x), rounded(p.center_y), rounded(p.center_z)],
+            "n": [rounded(p.normal_x), rounded(p.normal_y), rounded(p.normal_z)],
+            "a": rounded(p.area_m2),
+            "sx": rounded(basis.source_x[i]),
+            "sy": rounded(basis.source_y[i]),
+        }]
+    calibration = aero_solve(basis, basis.calibration_speed_mps, 0.0)
+    return {
+        "schema": "sema.circuitframe-aero-basis/v1",
+        "method": "constant-source-panel + image ground plane",
+        "panel_count": basis.panel_count,
+        "reference": {
+            "frontal_area_m2": FRONTAL_AREA_M2,
+            "planform_area_m2": PLANFORM_AREA_M2,
+            "side_area_m2": SIDE_AREA_M2,
+            "wetted_area_m2": WETTED_AREA_M2,
+            "length_m": LENGTH_M,
+            "width_m": 2.0 * HALF_WIDTH_M,
+            "height_m": HEIGHT_M,
+            "wheelbase_m": 2.0 * AXLE_X_M,
+            "ride_height_m": RIDE_HEIGHT_M,
+        },
+        "mesh": {
+            "wetted_area_m2": rounded(basis.wetted_area_m2),
+            "frontal_area_m2": rounded(basis.frontal_area_m2),
+            "side_area_m2": rounded(basis.side_area_m2),
+            "planform_area_m2": rounded(basis.planform_area_m2),
+            "closure_residual_m2": basis.closure_residual_m2,
+            "stations": RING_COUNT - 1,
+            "around": AROUND,
+        },
+        "panels": rows,
+        "solver": {
+            "residual_max": max(basis.residual_x, basis.residual_y),
+            "modes": 2,
+            "ground_image": true,
+            "regularisation": "r_eps = 0.5 sqrt(a_i)",
+            "reduction": "mirror-symmetry split: two 120x120 dense solves span the 240-panel system",
+            "freestream_convention": "U_inf = V (cos yaw, sin yaw, 0); render -u for nose-to-tail smoke",
+            "render_sign": -1.0,
+        },
+        "calibration": {
+            "cd_pressure": calibration.cd_pressure,
+            "cd_friction": calibration.cd_friction,
+            "cd_base": calibration.cd_base,
+            "cd_wheels": calibration.cd_wheels,
+            "cd_total": calibration.cd,
+            "speed_mps": basis.calibration_speed_mps,
+            "target_cd": basis.calibration_target_cd,
+            "free_parameter": "wheel and underbody increment",
+            "wheel_increment_zero_yaw": basis.calibrated_wheel_cd,
+        },
+    }
+
+
+pub def aero_equations() -> list[dict[str, str]] !{}:
+    """Equation manifest rows; every owner states solved, correlated or numerical provenance."""
+    return [
+        {"id": "panel-neumann", "source": "aero_basis", "expression": "sum_j A_ij sigma_j = -n_i . e_inf, A_ii = 1/2", "unit": "m/s", "owner": "Sema source-panel solve (solved)"},
+        {"id": "panel-influence", "source": "influence_blocks", "expression": "A_ij = a_j n_i . (c_i - c_j) / (4 pi max(r, r_eps)^3) + ground image", "unit": "1/s", "owner": "Sema source-panel solve (solved)"},
+        {"id": "panel-ground-image", "source": "influence_blocks", "expression": "every source mirrored through z = 0 so u_z(z=0) = 0 exactly", "unit": "1", "owner": "Sema source-panel solve (solved)"},
+        {"id": "panel-superposition", "source": "aero_solve", "expression": "sigma(V, beta) = V (cos beta sigma_x + sin beta sigma_y)", "unit": "m/s", "owner": "Sema source-panel solve (solved, exact in the freestream)"},
+        {"id": "surface-pressure", "source": "aero_solve", "expression": "Cp_i = 1 - |v_i|^2 / V^2, v_i tangential", "unit": "1", "owner": "Sema source-panel solve (solved)"},
+        {"id": "pressure-integral", "source": "aero_solve", "expression": "F = -q sum_i Cp_i a_i n_i, q = 1/2 rho V^2", "unit": "N", "owner": "Sema surface integration (solved)"},
+        {"id": "dalembert", "source": "aero_solve", "expression": "closed-body potential flow gives F_x = F_y = 0; the residual is discretisation error", "unit": "1", "owner": "Sema solver diagnostic (numerical)"},
+        {"id": "stratford-separation", "source": "line_walk", "expression": "Cbar (xi dCbar/dxi)^1/2 >= k (1e-6 Re_xi)^1/10", "unit": "1", "owner": "Stratford 1959 turbulent recovery (correlated)"},
+        {"id": "crossflow-separation", "source": "ring_walk", "expression": "same criterion walked around each section on the unit crossflow mode", "unit": "1", "owner": "Allen-Perkins crossflow analogy (correlated)"},
+        {"id": "base-pressure", "source": "aero_solve", "expression": "Cp_b = -(0.20 + 0.80 |sin beta|) held over the separated wake", "unit": "1", "owner": "Sema bluff-body base closure (correlated)"},
+        {"id": "free-streamline", "source": "aero_solve", "expression": "separated panels hold min(Cp at separation, Cp_b)", "unit": "1", "owner": "Kirchhoff constant-pressure wake (correlated)"},
+        {"id": "skin-friction", "source": "aero_solve", "expression": "C_f = 0.455 / (log10 Re_L)^2.58, cd_f = C_f A_wet / A_front", "unit": "1", "owner": "Schlichting turbulent flat plate (correlated)"},
+        {"id": "wheel-increment", "source": "aero_solve", "expression": "cd_w = 0.036947 (1 + 0.60 |sin beta|)", "unit": "1", "owner": "Sema wheel and underbody increment (correlated, calibrated)"},
+        {"id": "drag-buildup", "source": "aero_solve", "expression": "C_D = cd_pressure + cd_base + cd_friction + cd_wheels", "unit": "1", "owner": "Sema drag build-up (solved + correlated)"},
+        {"id": "axle-lift-split", "source": "aero_solve", "expression": "F_zf = (M_y + F_z a) / 2a about the mid-wheelbase origin", "unit": "N", "owner": "Sema surface integration (solved + correlated)"},
+        {"id": "yaw-moment", "source": "aero_solve", "expression": "M_z = sum_i (x_i dF_y,i - y_i dF_x,i), C_Mz = -M_z / (q A_side L)", "unit": "N.m", "owner": "Sema surface integration (solved + correlated)"},
+        {"id": "wake-shedding", "source": "aero_solve", "expression": "f_s = St V / H, St = 0.20", "unit": "Hz", "owner": "Sema bluff-body wake scalar (correlated)"},
+        {"id": "wake-deficit", "source": "aero_solve", "expression": "delta_u = C_D,pressure A_front / (2 A_wake), bounded to [0, 1]", "unit": "fraction", "owner": "Sema momentum-deficit estimate (correlated)"},
+        {"id": "wake-recirculation", "source": "aero_solve", "expression": "L_r = H (2.5 - 1.3 min(1, |Cp_b|/0.5)) bounded to 1.2..2.5 H", "unit": "m", "owner": "Sema bluff-body wake scalar (correlated)"},
+        {"id": "separation-front", "source": "aero_solve", "expression": "x_sep = area-weighted centroid of the panels whose wake closure is active", "unit": "m", "owner": "Sema wake geometry (solved topology, correlated weighting)"},
+        {"id": "force-closure", "source": "aero_solve", "expression": "|C_D q A - (F_pressure + (cd_f + cd_w) q A)| / max(1, |C_D q A|)", "unit": "1", "owner": "Sema bookkeeping check (numerical)"},
+    ]
+
+
+def yaw_forces(basis: AeroBasis, degrees: f64):
+    """Evaluate one yaw station at the calibration wind speed. Used by the tests below."""
+    return aero_solve(basis, CALIBRATION_SPEED_MPS, degrees * math.pi / 180.0)
+
+
+test "panel mesh closes and matches the declared reference areas":
+    basis = aero_basis()
+    ensure basis.panel_count == 240
+    ensure len(basis.panels) == 240
+    ensure basis.closure_residual_m2 < 0.000000001
+    ensure abs(basis.wetted_area_m2 / WETTED_AREA_M2 - 1.0) < 0.15
+    ensure abs(basis.frontal_area_m2 - FRONTAL_AREA_M2) < 0.15
+    ensure basis.separation_x_m < 0.0
+
+
+test "both dense source solves satisfy the Neumann condition on every panel":
+    basis = aero_basis()
+    ensure basis.residual_x < 0.00000001
+    ensure basis.residual_y < 0.00000001
+    mut worst = 0.0
+    for i in range(0, basis.panel_count):
+        p = basis.panels[i]
+        vn = (basis.mode_x[3 * i] * p.normal_x + basis.mode_x[3 * i + 1] * p.normal_y
+              + basis.mode_x[3 * i + 2] * p.normal_z)
+        worst = max(worst, abs(vn))
+    ensure worst < 0.00000001
+
+
+test "zero yaw is symmetric and lands on the calibrated drag coefficient":
+    basis = aero_basis()
+    forces = yaw_forces(basis, 0.0)
+    ensure abs(forces.cd - 0.23) < 0.005
+    ensure abs(forces.cy) < 0.000001 * forces.cd
+    ensure abs(forces.cmz) < 0.000001 * forces.cd
+    ensure abs(forces.side_n) < 0.000001 * forces.drag_n
+    ensure abs(forces.yaw_moment_nm) < 0.000001 * forces.drag_n
+
+
+test "yaw sweep raises drag and grows side force nearly linearly":
+    basis = aero_basis()
+    calm = yaw_forces(basis, 0.0)
+    five = yaw_forces(basis, 5.0)
+    ten = yaw_forces(basis, 10.0)
+    fifteen = yaw_forces(basis, 15.0)
+    twenty = yaw_forces(basis, 20.0)
+    ensure fifteen.cd > calm.cd
+    ensure twenty.cd > fifteen.cd
+    ensure ten.cy > 0.0
+    ensure abs(ten.cy / five.cy - 2.0) < 0.5
+    ensure yaw_forces(basis, -10.0).cy < 0.0
+    ensure abs(yaw_forces(basis, -10.0).cd - ten.cd) < 0.000000001
+
+
+test "pressure forces scale with the square of the wind speed":
+    basis = aero_basis()
+    low = aero_solve(basis, 12.0, 0.2)
+    high = aero_solve(basis, 24.0, 0.2)
+    ensure low.pressure_drag_n > 0.0
+    ensure abs(high.pressure_drag_n / low.pressure_drag_n - 4.0) < 0.000000001
+    ensure abs(high.dynamic_pressure_pa / low.dynamic_pressure_pa - 4.0) < 0.000000001
+
+
+test "a stationary car in moving air still reports drag":
+    basis = aero_basis()
+    forces = aero_solve(basis, 27.8, 0.0)
+    ensure forces.drag_n > 100.0
+    ensure forces.dynamic_pressure_pa > 0.0
+    ensure aero_solve(basis, 0.0, 0.0).drag_n == 0.0
+
+
+test "coefficient build-up reproduces the integrated pressure force":
+    basis = aero_basis()
+    for step in range(0, 7):
+        forces = yaw_forces(basis, float(step) * 6.0)
+        ensure forces.force_closure_residual < 0.000000001
+        ensure len(forces.surface_cp) == 240
+        ensure forces.cp_max <= 1.0 and forces.cp_min >= -4.0
+
+
+test "exported basis carries the panel field the browser recombines":
+    basis = aero_basis()
+    payload = aero_basis_export(basis)
+    ensure payload["schema"] == "sema.circuitframe-aero-basis/v1"
+    ensure payload["panel_count"] == 240
+    ensure len(payload["panels"]) == 240
+    ensure len(aero_equations()) == 21

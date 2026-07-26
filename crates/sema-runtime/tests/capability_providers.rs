@@ -3,14 +3,12 @@
 //! custom embed; a provider that calls its own capability falls through (guard).
 
 use std::fs;
-use std::hash::{Hash, Hasher};
-use std::path::PathBuf;
+
+mod common;
 
 fn run_outcome(src: &str) -> Result<sema_runtime::RunOutcome, String> {
     // Content-hash the dir name so same-length sources don't collide in parallel.
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    src.hash(&mut h);
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("cap{:x}", h.finish()));
+    let root = common::fixture_root("cap");
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(root.join("x.png"), b"input").unwrap();
@@ -86,10 +84,7 @@ fn provider_calling_own_capability_does_not_recurse() {
 #[test]
 fn invalid_configured_provider_is_terminal_without_native_fallback_authority() {
     let src = "@provides(\"embed\")\ndef e(text: str) -> any !{}:\n    return tensor([true, false])\n\ndef main() -> any !{model.embed}:\n    return \"a\" ~= \"b\"\n";
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    src.hash(&mut h);
-    let root =
-        PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("cap-invalid-{:x}", h.finish()));
+    let root = common::fixture_root("cap-invalid");
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(root.join("src/main.sema"), src).unwrap();

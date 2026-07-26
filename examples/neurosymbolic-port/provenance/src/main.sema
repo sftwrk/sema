@@ -7,7 +7,7 @@ the equivalence test proves the stdlib matches the reference citation helpers.
 from std.provenance import Cit, Doc, build_url_to_id, rewrite
 from std.collections import join_str
 
-def main() -> str !{}:
+def main() !{}:
     docs = [
         Doc(text="P [1] Q [2]", citations=[Cit(url="x.com", start=2, end=5), Cit(url="y.com", start=8, end=11)]),
         Doc(text="R [1] S [2]", citations=[Cit(url="y.com", start=2, end=5), Cit(url="z.com", start=8, end=11)]),

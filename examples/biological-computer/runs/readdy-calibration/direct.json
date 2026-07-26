@@ -1,19 +1,20 @@
 {
   "blockers": [
-    "spatial_pass",
-    "convergence_pass"
+    "heldout_chronology_unproven",
+    "convergence_pass",
+    "spatial_pass"
   ],
+  "calibration_evidence_status": "chronology_unproven",
   "calibration_lock": {
-    "file_sha256": "45d95b3b6e908eeefafb1165a1dc8e32cc356f613028653135b91cb85d148158",
+    "evidence_rebound_without_execution": true,
+    "execution_config_sha256": "2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc",
+    "file_sha256": "4954da4e36977db606c9de16851cb87051584d1665a4f31e4af38934ae1dd203",
     "heldout_inspected_before_lock": false,
-    "lock_sha256": "ef898a2819326706c11b1cfbaa7fed4bd03893eec0ef9677246b9821124efe48",
+    "lock_sha256": "68213b6717aa735199c87e3e084dc5df6c33173028601f4db751411506502788",
     "locked_fission_rate_per_s": 8.81,
     "locked_fusion_rate_per_s": 460.0,
     "path": "runs/readdy-calibration/calibration-lock.json",
-    "phase8_source_snapshot_bytes": 1536,
-    "phase8_source_snapshot_path": "runs/readdy-calibration/source/mesoscopic.toml",
-    "phase8_source_snapshot_provenance": "Recovered from current mesoscopic.toml by deleting only the Phase 89 artifact_sha256 line; no old run snapshot existed; independently SHA-256 matched the preregistered lock digest",
-    "phase8_source_snapshot_sha256": "d73f7e256991fbf50a3498a45a054b80d514d8813c0907490cfdecfc0a035140"
+    "source_digests_sha256": "885a1af88ba3aec41c5de4c3221a40d1840bf592d6d469827698e3db5e90a339"
   },
   "condition_summaries": [
     {
@@ -59,10 +60,13 @@
       "replicates": 3
     }
   ],
-  "config_sha256": "2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc",
-  "evidence_sha256": "c663bf5183047e41bd0b47740dabd2a8239194b1b906b7f399cae142bfb98d7b",
-  "failure_type": "ReaddyQualificationFailed",
+  "config_sha256": "24af5cb566db88c6a7edc6927f57988542df3ef0307649276f70939abb895af4",
+  "evidence_rebound_without_execution": true,
+  "evidence_sha256": "aaca01c27c19231ffb8401bb9e68399481fbdd098346cd5c8d8c8b61f11aed70",
+  "execution_config_sha256": "2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc",
+  "failure_type": "ReaddyCalibrationChronologyUnproven",
   "gates": {
+    "chronology_pass": false,
     "concentration_pass": true,
     "convergence_pass": false,
     "event_count_pass": true,
@@ -87,7 +91,7 @@
       }
     ],
     "disjoint_from_training": true,
-    "parameters_locked_before_execution": true,
+    "parameters_locked_before_execution": false,
     "runs": 9,
     "seeds": [
       261101,
@@ -95,6 +99,15 @@
       261103
     ],
     "steps_per_run": 10000
+  },
+  "heldout_evidence_admission": {
+    "blocker": "heldout_chronology_unproven",
+    "chronology_proven": false,
+    "failure_type": "ReaddyCalibrationChronologyUnproven",
+    "metrics_classification": "exploratory_unadmitted",
+    "ordering_records": [],
+    "ordering_schema": "sema.readdy-calibration-heldout-ordering/v1",
+    "status": "chronology_unproven"
   },
   "heldout_evidence_manifest": [
     {
@@ -483,7 +496,7 @@
     ],
     "distribution_tree_sha256": "3224056c6abe65901d0a4333ada3ed294b6ccf52b257e83c3b0cf5c1c00a76ab",
     "machine": "arm64",
-    "module_path": "/Users/xpitfire/workspace/cortex/sema/examples/biological-computer/.venv/lib/python3.12/site-packages/readdy/__init__.py",
+    "module_path": "readdy/__init__.py",
     "module_sha256": "8ea3885ba29f3da5af890cac4c7303f6b2318d935dbdb85be03939b5194c77f7",
     "name": "readdy",
     "native_extension_sha256": [
@@ -496,7 +509,7 @@
       "f0a3dbe49bb7c0dc2ed06ba16baa02753deb37559e2867aa0eefa2afee207a2c",
       "a69c78cb162255875b8fc18dfd5a62a7fd80ba23e00e705d0b5f80cc5341b305"
     ],
-    "platform": "macOS-26.1-arm64-arm-64bit",
+    "platform": "Darwin-25.1.0-arm64",
     "python": "3.12.12",
     "version": "2.0.14",
     "wheel_filename": "readdy-2.0.14-cp312-cp312-macosx_14_0_arm64.whl",
@@ -505,16 +518,30 @@
   "phase8_scientific_validation": false,
   "profile_id": "insulin_dimer_readdy_2_0_14_preregistered_v1",
   "qualification_pass": false,
-  "result_sha256": "d2c5d826b353173675587def970eff1b065b70153716d1393c07f2a197099556",
+  "result_sha256": "70ab940f6eecb9aaeb309a068ab20055a58e7df85f686be6fb7669c15cd4995a",
   "runtime_seconds": 9.324799000052735,
   "schema": "sema.readdy-calibration-result/v1",
   "scientific_validated": false,
-  "scientific_validation_scope": "Calibration qualification only; independent biological validation remains required",
+  "scientific_validation_scope": "Retained held-out metrics are exploratory and unadmitted because lock-before-execution chronology is unproven; independent biological validation also remains required",
   "source_digests": {
-    "molecular_file_sha256": "929dd6651e0e0176a8dd385aed09340f4178dbc0370afc5a8c19788907f45a5b",
-    "molecular_result_sha256": "07d0efe705a83f57b84c6bf577ac29ad6917a7e908400f094cc45ea36b3f1549",
+    "historical_direct_oracle_path_sha256": "59543fc092ab9d60434e454902b149792fa0fad06fab385b1bedeb50d9a6b5db",
+    "historical_molecular_file_sha256": "929dd6651e0e0176a8dd385aed09340f4178dbc0370afc5a8c19788907f45a5b",
+    "historical_molecular_result_sha256": "07d0efe705a83f57b84c6bf577ac29ad6917a7e908400f094cc45ea36b3f1549",
+    "historical_molecular_source_snapshot_bytes": "1613",
+    "historical_molecular_source_snapshot_path": "runs/readdy-calibration/source/human_itc-preregistered.json",
+    "molecular_file_sha256": "d8f7cc8a5789918f333fcb64da4a8f95a21a268c78bb3fc6bb4a5a8213371b87",
+    "molecular_result_sha256": "876735b36c5310de640a346b8ced53529ffccd7c57c34afe29fd34b8b6c10bca",
+    "normalization_operation": "replace_direct_oracle_path_with_project_relative_path_then_recompute_canonical_result_sha256",
+    "normalization_provenance": "The retained historical bytes are transformed only by replacing the archived absolute direct_oracle_path with the declared project-relative path and recomputing result_sha256; both exact file and logical identities are bound above",
+    "normalized_direct_oracle_path": "runs/insulin/direct.json",
+    "normalized_molecular_file_sha256": "d8f7cc8a5789918f333fcb64da4a8f95a21a268c78bb3fc6bb4a5a8213371b87",
+    "normalized_molecular_result_sha256": "876735b36c5310de640a346b8ced53529ffccd7c57c34afe29fd34b8b6c10bca",
+    "normalized_molecular_source_snapshot_bytes": "1546",
+    "normalized_molecular_source_snapshot_path": "runs/readdy-calibration/source/human_itc.json",
+    "phase8_profile_bytes": "1536",
+    "phase8_profile_molecular_result_sha256": "07d0efe705a83f57b84c6bf577ac29ad6917a7e908400f094cc45ea36b3f1549",
     "phase8_profile_path": "runs/readdy-calibration/source/mesoscopic.toml",
-    "phase8_profile_provenance": "Recovered from current mesoscopic.toml by deleting only the Phase 89 artifact_sha256 line; no old run snapshot existed; independently SHA-256 matched the preregistered lock digest",
+    "phase8_profile_provenance": "Exact retained historical Phase 8 profile snapshot; its source result identity binds the retained preregistration molecular snapshot",
     "phase8_profile_sha256": "d73f7e256991fbf50a3498a45a054b80d514d8813c0907490cfdecfc0a035140"
   },
   "statistics": {

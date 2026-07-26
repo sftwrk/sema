@@ -420,73 +420,90 @@ Adaptive QM/MM remains a separate phase until fixed-partition evidence is green.
 
 ### Phase 8 — Mesoscopic and cellular bridge
 
-**Current status (2026-07-22): `implemented_unvalidated`.** The insulin
-thermodynamic result is transferred through a source-digest-bound
-parameterization edge into a bounded 64-voxel reaction-diffusion model. The
-current Phase 8 result
-`7e67dda1b141043d19d762f97fb0c777141651eab78db216c644f790b22ab832`
-is stored in artifact
-`0c48b4fc046b8efc693ba5eef4c63f143b5c6d6364e2548e590d184128db0d74`;
-its direct parity and transfer pass, while its embedded ReaDDy target-rate,
-concentration, uncertainty, and qualification gates remain false. Its
-`physicell_status=unavailable` is historical profile-local status, not a global
-availability claim.
+**Current status (2026-07-22): `exploratory_unadmitted`.** The definitive
+source-bound Phase 8 logical/file identity is
+`3164645981cd04fae5811856b166156769b39b35a85bf441748a468a24fa19f7` /
+`9a38dc0a0057fcd667fa88e85d88d99a2d65755eefdf0813aa1337933ec419cc`.
+Direct parity and molecular-to-mesoscopic transfer pass. The embedded
+`readdy_status=failed` and `physicell_status=unavailable` observations leave
+`phase8_technical_pass=false`, scientific admission, activation, parameter
+apply, evidence reliability, and decision authority false. The exact default
+run exercised only the isolated exploratory preview; the active state remained
+unchanged.
 
-The separately retained preregistered ReaDDy 2.0.14 calibration binds
-`config_sha256=2dd271eb58a9f84b34813b00124d39ce28b2d171bf91efc9ce8ad223ae5a52dc`,
-`evidence_sha256=c663bf5183047e41bd0b47740dabd2a8239194b1b906b7f399cae142bfb98d7b`,
+The retained ReaDDy 2.0.14 calibration is strictly fail closed and binds
+project-relative snapshots of the relocation-normalized insulin source. Its
+source logical/file identity is
+`876735b36c5310de640a346b8ced53529ffccd7c57c34afe29fd34b8b6c10bca` /
+`d8f7cc8a5789918f333fcb64da4a8f95a21a268c78bb3fc6bb4a5a8213371b87`.
+The current profile, backend, direct/Sema file, canonical result, and evidence
+identities are
+`24af5cb566db88c6a7edc6927f57988542df3ef0307649276f70939abb895af4`,
+`fd47a5598653cee17f51c9cf2a369a3a967674ba937c979415237e6650e8eef0`,
+`9000bb00e06c6b00daf03b075f834a46b7cfcaff7be4b61d4e393f3258758679`,
+`70ab940f6eecb9aaeb309a068ab20055a58e7df85f686be6fb7669c15cd4995a`,
 and
-`result_sha256=d2c5d826b353173675587def970eff1b065b70153716d1393c07f2a197099556`.
-Its direct and Sema files are byte-identical at
-`5e3bb64986e1d3af156237c8d2d05375c10b29d30286c46a0b412c5e70f61388`;
-the calibration lock also binds the recovered preregistration source snapshot
-at `d73f7e256991fbf50a3498a45a054b80d514d8813c0907490cfdecfc0a035140`.
-Parameters were locked before disjoint held-out execution, with no
-post-held-out tuning. Rate, $K_d$, confidence-interval, concentration, and
-event-count gates pass, but spatial KS is $0.349351 > 0.15$ and total ESS is
-$46.92 < 100$; `qualification_pass=false`,
-`phase8_scientific_validation=false`, and `scientific_validated=false`.
+`aaca01c27c19231ffb8401bb9e68399481fbdd098346cd5c8d8c8b61f11aed70`.
+Direct and Sema files are byte-identical.
 
-The separately retained PhysiCell evidence uses the official 1.14.2 macOS
-prebuilt without a global install or host mutation. Its remote-verified fetch
-manifest is
-`24480014f43f092939120496354340cddf8d69c78c80833466c59b2c8ed83a23`
-with inner evidence
-`0d6f8b07e94d036ab761d2cb5703fda4f9b2f16fb264b2c934658683c83a9c5d`.
-The release asset and universal binary retain their pinned identities and byte
-sizes, and the arm64 slice links only `/usr/lib/libSystem.B.dylib`. Missing,
-unverified, tampered, corrupt-asset, and corrupt-binary manifests all fail
-closed with typed errors. Executable, platform, XML/BioFVM field,
-concentration, spatial, mass, uncertainty-bound transfer, failure-contract,
-and cell secretion/uptake coupling gates pass. Canonical direct/Sema parity is
-`ac0c476c978986ea7272b857b1c36d115dc9b3d3f36050c570c519ce8022d636`;
-the direct artifact is
-`1a5f7dcbcf0268d40ef981dc5d19e152043bed43144f9a17bf10e75740aaa2ef`
-and the current full-run Sema artifact is
-`4d2db9154c5e803ea216aa4576e804cb61f49a1c7ca29ed883fc77f259856d11`.
-Verified fetch provenance is required for `technical_qualified=true`. This is
-stock field-and-cell coupling evidence, not custom insulin kinetics:
-`target_rate_evidence=false`, `insulin_reaction_supported=false`,
-`scientific_uncertainty_evidence=false`, and `scientific_validated=false`.
-Phase 8 remains blocked on ReaDDy spatial/ESS and a pinned custom PhysiCell
-$2M\rightleftharpoons D$ reaction with target-rate and uncertainty evidence.
+The package manifest records the truthful `Darwin-25.1.0-arm64`
+system/release/machine tuple, machine `arm64`, Python 3.12.12, wheel
+`3d75da7708a97720b19cf0ca72e1d4d3ba3966907e549e6117ad6359e1b8bbd9`,
+and distribution tree
+`3224056c6abe65901d0a4333ada3ed294b6ccf52b257e83c3b0cf5c1c00a76ab`.
+Current lock file/logical identities are
+`4954da4e36977db606c9de16851cb87051584d1665a4f31e4af38934ae1dd203` /
+`68213b6717aa735199c87e3e084dc5df6c33173028601f4db751411506502788`.
+The rebound execution-manifest file
+`687c0cf85a1e2fe7a8ac77af50c3195da858a3168e39f483d498559517f3e025`
+binds successful non-rerun Sema capture
+`run-000000000000000018c48670deab33a0-00008ec7-0000000000000000`
+(completion/journal/run-manifest
+`4edbf6001c25ebf57286c1448ad0f3770104cf752248baf24748768bc21b6a6b` /
+`248d98f5bdfb1a4fba0195ec64edeb6f6388f09212ef20cc4284f6532e211edf` /
+`0c2226f501c0beb95f64aaad9b265bf6ba1ff7067005bdf302f1ca66c77c488d`).
+Every listed execution-manifest identity and direct/Sema parity was
+independently recomputed.
 
-The Sema core now owns the executable model-admission, control, and coupled
-dynamics layer rather than treating the mesoscopic backend as the terminal
-authority. `ControlIntent` keeps a natural-language statement beside bounded
-typed targets; only the typed fields affect execution. A source-bound candidate
-must pass `std.adaptive_dynamics` validation, dwell-time, hysteresis, and
-evidence gates before activation. Native Sema equations then compose insulin
-mass-action association, cellular signaling, and tissue response, use the
-global-convex QP kernel for bounded control selection, and integrate through the
-RK45 ODE kernel. The 2026-07-19 end-to-end run activated
-`insulin_dimer_reaction_diffusion_v1`, selected cellular gain
-`0.6328613825251687`, reached tissue response `0.07842851199225888` for target
-`0.08`, and preserved molecular mass to
-`1.7763568394002498e-16` relative residual. The result remains
-`scientific_validated=false`: cellular/tissue coefficients are a bounded
-technical contract, and no LLM or learned cross-scale controller is authorized
-without matching applicability and independent evidence.
+No retained pre-execution ordering record proves that parameters were locked
+before held-out execution. Wholly absent ordering is represented as a normal
+typed negative result; malformed, claimed, partial, or tampered ordering is
+rejected. Consequently
+`parameters_locked_before_execution=false`,
+`evidence_rebound_without_execution=true`,
+`calibration_evidence_status=chronology_unproven`,
+`metrics_classification=exploratory_unadmitted`,
+`qualification_pass=false`, and the blockers are
+`heldout_chronology_unproven`, `convergence_pass`, and `spatial_pass`.
+The retained KS/ESS/rate values are exploratory only. A future qualification
+requires a newly ordered execution whose append-only pre-execution records bind
+the exact lock and source identities.
+
+The official PhysiCell 1.14.2 macOS prebuilt remains confined to the project
+without global install or cache mutation. Bounded tag resolution verifies
+commit `dbd3499250141b27600e91e501c54c46f68f2763`; fetch manifest/evidence are
+`ed9799d0aa37bfd22620abbbf21ba358a6dafd8efc3c410a1ef3a3c6e68a4179` /
+`1945c4f9c6436f1b409e6993597d2e0dc9a0900e674979170a7da77b3e36137a`.
+Canonical direct/Sema result is
+`04c0f4cd8885e0dd88535a2e01e5b06d7609bd4cfdfa58f36ff28407fe463b97`;
+the definitive direct/Sema files are
+`46953293d6304b12a7e8ea575d69ff7333bfe89c44598c6ed63b629d206d86c4` /
+`27a819ceca949921ce75afe89632255a88c107b207ab224e28ea0498aa5b2c82`.
+Timeout and oversized-output process groups TERM/KILL, wait, and prove
+descendants absent. Executable/platform/XML/BioFVM coupling is local technical
+evidence only. The stock binary has no custom insulin
+$2M\rightleftharpoons D$ reaction, so target-rate, reaction, uncertainty, and
+scientific-admission gates remain false.
+
+The Sema core owns admission and coupled dynamics. The terminal live source is
+`ccdbdc2c51def8ac4a8d9eba22a6e4cb81cd558a8b82b9329e6fbb353dd61ed8`
+and binds the post-run PhysiCell envelope. A fresh service smoke observed
+generation/state version 0/0, rejected an out-of-bound `dt_s=0.009` with HTTP
+422 and stale generation 1 with HTTP 409, then accepted both declared
+boundaries `dt_s=0.01` and `dt_s=0.25` with HTTP 200 and monotonic state
+versions 1 and 2. Molecular generation remained 0, rejected requests did not
+advance state, the live-aware viewer root, scene sidecar, and proxied
+`/api/sema/status` routes returned HTTP 200, and both services were stopped.
 
 
 **Deliverables**
@@ -506,23 +523,50 @@ cell emerges automatically from atomistic dynamics.
 
 ### Phase 9 — Performance portability and distributed execution
 
-**Current status (2026-07-22): `technical_profile_validated`,
-`scientific_validated=false`.** Equal-tolerance NumPy/CPU and PyTorch/MPS
-executions pass concentration and mass parity on the selected Apple Silicon
-profile. Bulk buffer-protocol evidence, local two-worker multiprocess
-partitioning, killed-worker failure detection/recovery, checkpoint/resume,
-partial/corrupt checkpoint rejection, and injected MPS-dispatch device-loss
-recovery pass against Phase 8. The final default run emitted result
-`1000686293784cc95f86ed867ec2b8eb92c821a88a1b35fc6868fe4d2788e655`
-and artifact
-`477fbaef7eba93bd0cdb44a96ccf8665473f30e7e71a9f9b1e05f38bc1776786`;
-the active manifest logical identity is
-`3be9086631708e48cb40e437316c6545a8cae21105fa418f60bf70760f452911`.
-The evidence is deliberately limited to one machine:
-`cross_node_distributed_validated=false`,
-`physical_device_loss_validated=false`, and
-`sema_bridge_zero_copy_validated=false`. Local multiprocess execution and an
-adapter-injected loss are not relabeled as cross-node or physical failure.
+**Current status (2026-07-22): `local_technical_evidence`, full admission
+false.** Equal-tolerance NumPy 2.4.1/CPU and PyTorch 2.13.0/MPS executions pass
+concentration/mass parity on the frozen default vertical environment. Bulk
+buffer-protocol evidence, same-node two-worker partitioning, killed-worker
+recovery, checkpoint/resume, partial/corrupt checkpoint rejection, and injected
+MPS dispatch-loss recovery pass. These are local technical observations, not
+cross-node or physical-device qualification.
+
+The definitive command `uv run ../../target/debug/sema run .` exited 0 under
+the 900 s external bound as
+`run-000000000000000018c48ee888a04a10-0000d401-0000000000000000`.
+Manifest/completion timestamps
+`2026-07-22T08:21:21.721Z` / `2026-07-22T08:26:15.404Z` establish 293.683 s
+elapsed (the command runner observed 293.98 s wall). Completion, journal, and
+run-manifest file identities are
+`0ebec85e03a0c8b1799214137ea3dc16eb57165c79ab60ee983b81a2ca56e9fe` /
+`b273963b10e177aad13b0743b8fb8d40edf3ec6786f202ddf157213af8fda992` /
+`04f089bab32697970dbcd5602b3ec545b3bed3ace43512e5767b8a3cc36dd3a4`.
+Its Phase 9 logical/file identity is
+`c36e6976d008ab90e1f57cff9c8a3ca45976abfe9b65e1f2d56046b972c70184` /
+`8a1c63191cd4cca33b07c0c2a28046ea6ac4273590d034770bfd38e5429a9b03`.
+The project-relative direct oracle logical/file identity remains
+`202d28306f1ba7d5e73f75b6b0614119a6c42ef2b3206856e013ea3ebe280b2b` /
+`97e9bea84b59a0aaec77648fd6827506545c6bf96ff78e0c76b2ae8147cec782`.
+The final 27/27-artifact manifest self/file identity is
+`eefca39d3a0d778dbf12b453eacceb2f4c51c7649e2fcee8f12bdbeaffe52336` /
+`00d796667246100f58407843a9192f91dea403f896f67d63dde5d09a7b093067`.
+It binds the exact default run and current main/live file identities
+`b2261b56f66b2528db8830934ecf7540eca71d0c61d96e8e09823b008a9e38da` /
+`ccdbdc2c51def8ac4a8d9eba22a6e4cb81cd558a8b82b9329e6fbb353dd61ed8`.
+The scoped active checkout-absolute-path scan returned no matches.
+
+The earlier `BridgeTimeout` was not a hang: the pinned four-replica ensemble
+completed standalone in 153.98 s real (509.37 s user, 309.75 s sys), exceeding
+the stale generic 120 s request ceiling. `ensemble.sema` alone declares the
+finite 300,000 ms ceiling (about 1.95× measured headroom); ordinary Python
+bridges retain 120 s. No retry is accepted as success.
+
+`local_technical_pass=true` and
+`same_node_distributed_process_pass=true`, while
+`distributed_validated=false`, `cross_node_distributed_validated=false`,
+`physical_device_loss_validated=false`,
+`sema_bridge_zero_copy_validated=false`, `phase9_admitted=false`,
+`phase9_validated=false`, and `scientific_validated=false`.
 
 **Deliverables**
 
@@ -550,94 +594,93 @@ GPU invocation is not performance portability.
 
 ### Phase 10 — Multiscale real-time visual fidelity
 
-**Current status (2026-07-22): `profile_validated`,
-`scientific_validated=false`.** The bounded specialized-renderer vertical is
-runnable. The current source chain is Phase 8
-`7e67dda1b141043d19d762f97fb0c777141651eab78db216c644f790b22ab832`
-→ volume result
-`158346c12ff69fdb040f413290da111a134a038441479c6d0e46cab8716e2550`
-→ scene artifact
-`ccceee832f287bb28809176efd405f0dd69f5fd34d31b78229e627b5bde9b26f`.
-Fail-closed exporters map 101 canonical replay frames onto the reference
-dynamics panel and publish a bounded `sema.multiscale-viewer/v4` scene. A
-source-bound generator retains 24 RLE cellular and tissue field frames under
-`sema.biological-volume-frames/v2` and one bounded
-`sema.biological-scene-model/v1`. The modeled cellular/tissue geometry remains
-technical visualization, not measured scientific evidence.
+**Current status (2026-07-22): confined local preview, admission false.** The
+bounded renderer/replay vertical is runnable, but capture provenance is not
+authenticated. The active digest graph is Phase 8 logical/file
+`3164645981cd04fae5811856b166156769b39b35a85bf441748a468a24fa19f7` /
+`9a38dc0a0057fcd667fa88e85d88d99a2d65755eefdf0813aa1337933ec419cc`
+→ volume logical/file
+`b050d44233378c0cf45e87bd86d736f260459e97a75b309fca1a98687cc19188` /
+`f9b30114aa443b9889f1d5612ab5026747061a9631cf58849944d20bb0d9df91`
+→ scene logical/file
+`0cff5e8716a3ecc46c4a34f784f203e7b7635c9da81429d15e880505c9fcf8d3` /
+`37c9c17ad7c51ffebb0e2cdb60e23e1f5b834166179eafce90f4fc295c2fcf34`
+→ canonical production bundle
+`7336af8d81101b20705005f9eff8cb957552f57945542527d781c76b2e243b92`.
+The current validator/profile file identities are
+`daed76c05a5d579a07a54fefdbb3f623a0439956f1e35b0c4783386bca160590` /
+`d0b0ae81f7ed83d48f98c41107e10825d8bef89e12d616a34f07e5fbf604a1bf`.
+Every bundle entry's current length/digest passed. The scene API contract has
+9/9 distinct endpoints including `POST /cortex/propose`, and the browser
+discovered and completed `POST /api/sema/cortex/propose`. Baseline and replay
+each contain exact 14/14 successful governed browser request contracts, 5/5
+qualified control actions, and 9/9 rejected hostname, IP, loopback-alias,
+popup, worker, and WebSocket probes. Cellular/tissue geometry remains
+`simulated` / `derived_unvalidated`; IDR0116 is measured external-reference
+metadata only and `geometry_input=false`.
 
-The pinned Three.js/Vite viewer now uses GPU instancing and vertex-shader
-scenario equations instead of point-volume stand-ins. Tissue shows intermingled
-human-islet cell classes, exocrine context, nuclei, extracellular matrix, and
-branched microvasculature; the cellular cutaway shows membrane, nucleus,
-mitochondria, cytoskeleton, receptors, insulin granules, and repeated proteins;
-the molecular and atomic scales render the same selected 6S34 protein lineage.
-Every cell, organelle class, protein atom, and atomic neighborhood is pickable.
-The focus lineage survives continuous logarithmic field-of-view changes, and a
-second click descends only where a resolved child model exists. Four
-configuration-defined scenarios vary bounded glucose, oxygen, cytokine, and
-insulin-demand parameters while remaining labeled `illustrative`.
+The current v4 baseline evidence logical/file identity is
+`71f67d928ac919838aa396ca1a92a907e36c5f1f6939192bd2f229d00baa83be` /
+`82b00f0bf08250a6e40e7d1b437ee4e4a8527607b61765782ff1668323989110`;
+its validator/capture IDs are
+`a3ef2555-15c7-44ac-afcc-30b53878135f` /
+`7fdd19a1-c75a-4d3e-bce8-69605fe50210`.
+The current replay observed exact equality for all four PNGs. Its logical/file
+identity is
+`6e2993f83daeb520fe237a9a44c146d8bfe549d5956a805d1cb35494e5df2f21` /
+`fb8b7bac49945c6d68da1db61b326c9753fdb271d4b7d474547f720310986b50`;
+validator/capture IDs are
+`d347728c-e4b8-4806-9597-c5822efa21c0` /
+`e18e4f9c-2fc1-4062-8a9d-87579b471537`.
 
-Sema now types entity focus paths, bounded cellular scenarios,
-field-of-view-driven scale selection, GPU instance/upload/update budgets, and
-admission decisions. The viewer digest-verifies every packed typed array before
-creating a GPU resource. Canonical alanine dynamics remain visibly separated
-from reconstructed insulin structure and illustrative cell/tissue morphology.
-
-Real-Chrome smoke on Apple M3 Max / ANGLE Metal at `1440×1000` exercised all
-four scale buttons, the 1 nm–1 mm boundary at 1 µm, all scenario/population
-controls, tissue-to-cell-to-protein-to-atom selection descent, and WebGL error
-checks. Observed display rates were 104–120 fps for 72–2,760 visible instances,
-with 0 WebGL, console, or page errors; the GPU path uploads 32 bytes of changing
-uniform state per frame outside explicit population-filter changes. The
-`390×844` layout retained a valid 390×520 canvas, all controls, 2,760 tissue
-instances, 120 display fps, and no horizontal overflow or browser errors. The
-complete pinned Sema vertical also ran through Phase 10 with
-`bounded_replay=true`.
-
-The retained Phase 10 renderer qualification binds scene
-`ccceee832f287bb28809176efd405f0dd69f5fd34d31b78229e627b5bde9b26f`
-and production bundle
-`ea96513f72704dd215804fe956c055641ce04bb55d6d681353174564c23e6c3e`.
-Four scales qualify at minimum 57.6970 fps with 60 Hz input, 10 Hz canonical
-updates, 0.5 ms pick p95, 38,373,972 allocated GPU bytes, bounded drops,
-renderer-loss recovery, and exact baseline/replay PNG identity. Render evidence
-`322697474613cbb3d0990232f7a2993099e8450e02c8a1bc60f91f263cfa169d`
-and visual replay
-`41bd3a2943e9bd55931c5d3f768e4db496bf2e4b4a70c82d3fa90954bf615fdf`
-are hash-valid. IDR0116 remains `external_reference_only` with
-`geometry_input=false`. This closes only the renderer/profile gate; all modeled
-cellular/tissue layers and biological responses remain
+The baseline/replay schema binds the validator, Phase 10 profile, canonical
+scene, production bundle, scientific result, screenshots, runtime, and process
+groups; it does not bind `src/live.sema`. The post-run live-only PhysiCell pin
+therefore does not require a capture regeneration or default-rerun loop. The
+current native qualifier passed after that final pin. The external preview
+remains pinned offline at
+`70da438d568af067b7e1dd2842c8d7d6ef62320cddcca1397c0a0215b01a555f`.
+Exact pixels are an observation, not authenticated provenance. With no vetted
+public-key verifier/trust root,
+`capture_provenance_status=technical_untrusted`,
+`visual_regression_replay_pass=false`, profile admission is false, and
 `scientific_validated=false`.
 
-The final-review commands were:
+The definitive integration checks were:
 
-- from the repository root, `uv run ruff check
-  src/cortex_cli/code/harnesses/omp.py
-  src/cortex_cli/code/omp_serve_bridge.py src/cortex_cli/code/sdk.py
-  sema/examples/biological-computer/foreign/python/mesoscopic_backend.py
-  sema/examples/biological-computer/foreign/python/portable_backend.py
-  sema/examples/biological-computer/foreign/python/readdy_calibration_backend.py
-  sema/examples/biological-computer/foreign/python/physicell_backend.py
-  sema/examples/biological-computer/runs/portable/phase9-sema-runner/foreign/python/portable_backend.py
-  sema/examples/biological-computer/runs/readdy-calibration/sema-runner/foreign/python/readdy_calibration_bridge.py
-  sema/examples/biological-computer/runs/physicell/sema-runner/foreign/python/physicell_bridge.py`;
+- `cargo build -p sema-cli`;
 - from `sema/examples/biological-computer`,
-  `../../target/debug/sema check .` and
-  `uv run ../../target/debug/sema run .`;
-- from `viewer`, `npm run validate:phase10`; and
-- `../../target/debug/sema run
-  /Users/xpitfire/workspace/cortex/sema/examples/biological-computer --
-  --qualify-phase10`.
+  `uv run ../../target/debug/sema check .`, bounded execution of the exact
+  default `uv run ../../target/debug/sema run .`, and final
+  `uv run ../../target/debug/sema run . -- --qualify-phase10`;
+- bind the definitive Phase 9 run with
+  `uv run python foreign/python/phase9_manifest.py --run-id
+  run-000000000000000018c48ee888a04a10-0000d401-0000000000000000`;
+- independently recompute the current default, Phase 9, volume, scene, bundle,
+  baseline, and replay identities, plus 14/14 request contracts, 5/5 controls,
+  and 9/9 rejection probes;
+- smoke malformed/strict OMP result envelopes, typed timeout mapping,
+  success-only `--continue` lineage, bounded process-group cleanup, and a
+  stubborn descendant cleanup lasting 5.262 s;
+- smoke current SDK `Popen` request/close lifecycle (`LIFECYCLE_OK`, 0.046 s,
+  process group absent), current Cortex code CLI startup, and Ruff on the four
+  changed lifecycle modules; and
+- smoke live revision/generation bounds (422/409/boundary 200) plus the
+  live-aware viewer and proxy routes, then stop both services.
 
-The full dot-path run completed after runtime project-root normalization. A
-warm service started by `uv run ../../target/debug/sema run . -- --live --port
-8790`, and an actual `POST /api/sema/cortex/propose` returned HTTP 200 with one
-bounded proposal, left program/state version unchanged at 0 → 0, and retained
-`scientific_validated=false`. The retained OMP smoke commands
-`PYTHONPATH=src python .sema-scratch/omp-final-smoke/smoke.py` and
-`PYTHONPATH=src python .sema-scratch/omp-wait-smoke/run.py` observed bounded
-stdout/stderr, timeout and shutdown, reaped SIGTERM-ignoring descendants, and
-no orphans; their transient scratch directories were removed after execution.
+None of these changes promoted a scientific, admission, trust, profile, or
+replay gate. The top biological-computer program remains open. External
+scientific blockers are the condition-matched Phase 5 reference;
+converged/corrected, independently referenced Phase 6 PMF; a second pinned Phase
+7 code; a newly ordered chronology-proven ReaDDy study plus custom insulin
+PhysiCell kinetics; real cross-node/device-loss/zero-copy Phase 9 evidence; and
+authenticated Phase 10 capture provenance plus measured condition-matched
+cellular/tissue evidence.
+
+Separately, release packaging is blocked because the Sema submodule is dirty:
+the nested Sema changes require their own commit, followed by a parent Cortex
+gitlink update. This version-control action was intentionally not performed and
+is distinct from the external scientific blockers.
 
 The 2026-07-19 live-viewer extension adds bounded, explicitly
 non-authoritative computation instead of replay-only parametric motion. Tissue
@@ -688,9 +731,10 @@ page errors. Breaking one source topology bond changed active bonds 797 → 796
 and integrity 0.984561 → 0.842148 while advancing the Sema-owned state; reset
 restored 797 bonds. Selecting the insulin-resistance scenario changed the
 Sema-optimized cellular gain from 0.513863032 to 0.765363148. This closed the
-viewer/runtime integration slice; the retained renderer qualification described
-above subsequently closed the technical Phase 10 profile gate. It did not
-change scientific status: every live response and modeled layer remains
+viewer/runtime implementation slice. It did **not** close the Phase 10 technical
+profile gate: retained capture provenance remains `technical_untrusted`,
+`visual_regression_replay_pass=false`, and profile admission is false. It also
+did not change scientific status: every live response and modeled layer remains
 `scientific_validated=false`.
 
 The 2026-07-19 ownership and anatomy rework removes Python from the live-viewer
@@ -820,25 +864,38 @@ contract exists.
 Separate glucose-stabilization and beta-cell-restoration objectives produced
 bounded coefficient proposals while program version stayed unchanged; both
 remained unvalidated and required explicit apply.
-The actual Cortex route was smoked on 2026-07-19 rather than inferred from a
-mock: two sequential real POSTs on one warm session returned HTTP 200 in
-11.978 s and 8.551 s with exact schema/identity and bounded operations while
-program `state_version` remained `0 → 0`. The production-built TypeScript UI
-also returned HTTP 200 and left the program unchanged before explicit apply.
-SDK policy grants only `harness.session` in a private `0700` proposal workspace;
-Sema agent/approval access is denied, auto mode remains safe, memory writes are
-disabled, and the Sema Python bridge supplies the outer OS sandbox.
+The final Cortex and molecular routes were smoked on 2026-07-22 rather than
+inferred from mocks. Before any rates or concentrations are read,
+`load_live_profile` requires Phase 8 file/logical identities
+`9a38dc0a0057fcd667fa88e85d88d99a2d65755eefdf0813aa1337933ec419cc` /
+`3164645981cd04fae5811856b166156769b39b35a85bf441748a468a24fa19f7`,
+ReaDDy file/logical identities
+`9000bb00e06c6b00daf03b075f834a46b7cfcaff7be4b61d4e393f3258758679` /
+`70ab940f6eecb9aaeb309a068ab20055a58e7df85f686be6fb7669c15cd4995a`,
+and PhysiCell file/logical identities
+`27a819ceca949921ce75afe89632255a88c107b207ab224e28ea0498aa5b2c82` /
+`04c0f4cd8885e0dd88535a2e01e5b06d7609bd4cfdfa58f36ff28407fe463b97`.
+Live status reported `exploratory_unadmitted`; ReaDDy, PhysiCell, admitted,
+activated, apply, technical, decision-authority, and scientific gates were
+false.
 
-The production preview remained source-bound with `technical_pass=true`; a
-five-second render sample advanced 26 Sema transitions at 108.06 fps with no
-reported fault. The Sema checker, Ruff, TypeScript
-checker, and production Vite build pass.
+A fresh Sema service returned HTTP 200 and byte-identical responses for a live
+step and exact retry; changed completed identifiers returned
+`LiveRequestConflict`. Reset advanced preview/molecular generations from 0/0
+to 1/1. Delayed generation-0 work returned `LiveGenerationConflict` without
+mutation, while generation-1 work succeeded. Insulin load advanced molecular
+generation to 2; its step/exact retry were byte-identical and changed completed
+identifiers returned `MolecularRequestConflict`. Reload advanced generation to
+3. Delayed generation-2 step/reload requests returned
+`MolecularGenerationConflict` without mutation; a generation-3 step succeeded.
+The scene advertises 9 distinct endpoints, and qualified browser evidence
+completed `POST /api/sema/cortex/propose`. The service was stopped.
 
-Phase 10's technical renderer/profile gate is qualified with retained
-30 fps/60 Hz/10 Hz telemetry, GPU and pick measurements, exact visual
-regression replay, and renderer-loss recovery. This does not validate modeled
-biology: cellular/tissue geometry, live interventions, and coupled responses
-remain `scientific_validated=false` pending measured evidence.
+Phase 10's renderer and offline replay are implemented, and exact pixels plus
+bounded telemetry were observed. The technical qualification gate remains open
+because capture provenance is `technical_untrusted` without a vetted public-key
+verifier/trust root. Modeled biology also remains unvalidated pending measured
+condition-matched evidence.
 
 **Deliverables**
 

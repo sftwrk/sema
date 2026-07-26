@@ -9,6 +9,8 @@ use sema_math::{
     standard_deviation, variance,
 };
 
+mod common;
+
 const TIMEOUT: Duration = Duration::from_secs(20);
 const DESCRIPTIVE_CASES: usize = 128;
 const PAIRED_CASES: usize = 96;
@@ -70,11 +72,7 @@ fn render(values: &[f64]) -> String {
 }
 
 fn python() -> Option<OsString> {
-    std::env::var_os("SEMA_PYTHON").or_else(|| {
-        let path =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.venv/bin/python3");
-        path.is_file().then(|| path.into_os_string())
-    })
+    common::oracle_python_or_explain(None, &["numpy", "scipy"])
 }
 
 fn assert_close(actual: f64, expected: f64, label: &str) {
@@ -95,7 +93,12 @@ fn assert_close(actual: f64, expected: f64, label: &str) {
 
 #[test]
 fn bounded_statistics_match_pinned_numpy_and_scipy() {
-    let python = python().expect("missing pinned scientific Python oracle");
+    let Some(python) = python() else {
+        // Unconfigured oracle: `oracle_python_or_explain` already printed the
+        // cause, so skip rather than fail. A CONFIGURED-but-unusable
+        // interpreter panics inside that helper and never reaches here.
+        return;
+    };
     let mut state = 0x5354_4154_4953_5449_u64;
     let descriptive = (0..DESCRIPTIVE_CASES)
         .map(|index| sample(&mut state, index))

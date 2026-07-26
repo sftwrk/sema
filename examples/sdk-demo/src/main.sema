@@ -4,7 +4,7 @@
 
 from sdk_demo.ai import ask, chat, embed_text, similarity
 
-def weather(city: str) -> str !{}:
+def weather(city: str):
     sem "Get the weather for a city"
     return "sunny in " + city
 
@@ -21,7 +21,7 @@ test "SDK text, embedding, similarity, and tool surfaces are deterministic":
     ensure len(reply) > 0
     ensure len(answer) > 0
 
-def main() -> None !{model.invoke, model.embed, ffi.call, observe.record}:
+def main() !{model.invoke, model.embed, ffi.call, observe.record}:
     # Text generation via the configured model (mock by default, real GGUF when
     # sema.toml points [models] generate at a real model — §5.43).
     log.info("chat", reply=chat("Say hello in one word."))

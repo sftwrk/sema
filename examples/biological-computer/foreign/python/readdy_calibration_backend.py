@@ -5,6 +5,7 @@ import importlib.metadata
 import json
 import math
 import platform
+import secrets
 import time
 import tomllib
 from pathlib import Path
@@ -15,16 +16,26 @@ import numpy as np
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 RUN_ROOT = PROJECT_ROOT / "runs" / "readdy-calibration"
 SCHEMA = "sema.readdy-calibration-result/v1"
+ORDERING_SCHEMA = "sema.readdy-calibration-heldout-ordering/v1"
+CHRONOLOGY_BLOCKER = "heldout_chronology_unproven"
+CHRONOLOGY_FAILURE = "ReaddyCalibrationChronologyUnproven"
 PHASE8_SOURCE_SNAPSHOT = RUN_ROOT / "source" / "mesoscopic.toml"
-PHASE8_SOURCE_PROVENANCE = (
-    "Recovered from current mesoscopic.toml by deleting only the Phase 89 "
-    "artifact_sha256 line; no old run snapshot existed; independently SHA-256 "
-    "matched the preregistered lock digest"
+HISTORICAL_MOLECULAR_SOURCE_SNAPSHOT = (
+    RUN_ROOT / "source" / "human_itc-preregistered.json"
+)
+NORMALIZED_MOLECULAR_SOURCE_SNAPSHOT = RUN_ROOT / "source" / "human_itc.json"
+NORMALIZATION_OPERATION = (
+    "replace_direct_oracle_path_with_project_relative_path_then_recompute_"
+    "canonical_result_sha256"
 )
 
 
 class ReaddyCalibrationEvidenceInvalid(ValueError):
     """Retained calibration evidence failed identity or ordering verification."""
+
+
+class ReaddyCalibrationOrderingInvalid(ReaddyCalibrationEvidenceInvalid):
+    """A claimed held-out ordering binding is missing, malformed, or tampered."""
 
 
 def _sha256(payload: bytes) -> str:
@@ -37,6 +48,19 @@ def _canonical(value: Any) -> bytes:
 
 def _canonical_sha256(value: Any) -> str:
     return _sha256(_canonical(value))
+
+
+def _run_id(
+    stage: str,
+    condition_index: int,
+    seed: int,
+    fusion_rate: float,
+    fission_rate: float,
+) -> str:
+    return (
+        f"{stage}-c{condition_index:02d}-seed{seed}-"
+        f"fusion{fusion_rate:.8g}-fission{fission_rate:.8g}"
+    )
 
 
 def _read_confined(raw_path: str, root: Path, max_bytes: int) -> tuple[Path, bytes]:
@@ -100,9 +124,7 @@ def _validate_design(config: dict[str, Any]) -> None:
         raise ValueError("ResourceLimit: too many training runs")
     if heldout_runs > int(limits["maximum_heldout_runs"]):
         raise ValueError("ResourceLimit: too many held-out runs")
-    if max(int(training["steps"]), int(heldout["steps"])) > int(
-        limits["maximum_steps_per_run"]
-    ):
+    if max(int(training["steps"]), int(heldout["steps"])) > int(limits["maximum_steps_per_run"]):
         raise ValueError("ResourceLimit: steps per run exceed contract")
     train_points = {(float(c), float(length)) for c, length in train_conditions}
     heldout_points = {(float(c), float(length)) for c, length in heldout_conditions}
@@ -112,28 +134,151 @@ def _validate_design(config: dict[str, Any]) -> None:
         raise ValueError("ReaddyCalibrationConfigInvalid: held-out seeds overlap training")
 
 
-def _verify_sources(config: dict[str, Any]) -> dict[str, Any]:
-    source = config["source"]
-    phase8_path, phase8_payload = _read_confined(
-        str(PHASE8_SOURCE_SNAPSHOT), RUN_ROOT, 1_048_576
+def _verify_sources(config: dict[str, Any]) -> dict[str, str]:
+    source = config.get("source")
+    if not isinstance(source, dict):
+        raise ValueError("ReaddyCalibrationSourceInvalid: source table is missing")
+
+    def declared(key: str) -> str:
+        value = source.get(key)
+        if not isinstance(value, str) or not value:
+            raise ValueError(
+                f"ReaddyCalibrationSourceInvalid: source.{key} is missing or malformed"
+            )
+        return value
+
+    def snapshot(key: str, retained_path: Path) -> tuple[Path, bytes]:
+        raw_path = declared(key)
+        if Path(raw_path).is_absolute():
+            raise ValueError(
+                f"ReaddyCalibrationSourceInvalid: source.{key} must be project-relative"
+            )
+        try:
+            path, payload = _read_confined(raw_path, RUN_ROOT, 1_048_576)
+        except (OSError, ValueError) as error:
+            raise ValueError(
+                f"ReaddyCalibrationSourceInvalid: source.{key} cannot be read confined"
+            ) from error
+        if path != retained_path.resolve():
+            raise ValueError(
+                f"ReaddyCalibrationSourceInvalid: source.{key} is not the retained snapshot"
+            )
+        return path, payload
+
+    phase8_path, phase8_payload = snapshot(
+        "phase8_profile_path", PHASE8_SOURCE_SNAPSHOT
     )
-    if _sha256(phase8_payload) != source["phase8_profile_sha256"]:
-        raise ValueError("ReaddyCalibrationSourceInvalid: Phase 8 profile digest differs")
-    phase8 = tomllib.loads(phase8_payload.decode())
-    _, molecular_payload = _read_confined(
-        source["molecular_result_path"], PROJECT_ROOT / "runs", 1_048_576
+    historical_path, historical_payload = snapshot(
+        "historical_molecular_result_path",
+        HISTORICAL_MOLECULAR_SOURCE_SNAPSHOT,
     )
-    if _sha256(molecular_payload) != source["molecular_file_sha256"]:
-        raise ValueError("ReaddyCalibrationSourceInvalid: molecular file digest differs")
-    molecular = json.loads(molecular_payload)
-    if molecular.get("result_sha256") != source["molecular_result_sha256"]:
-        raise ValueError("ReaddyCalibrationSourceInvalid: molecular result digest differs")
+    normalized_path, normalized_payload = snapshot(
+        "normalized_molecular_result_path",
+        NORMALIZED_MOLECULAR_SOURCE_SNAPSHOT,
+    )
+    if _sha256(phase8_payload) != declared("phase8_profile_file_sha256"):
+        raise ValueError(
+            "ReaddyCalibrationSourceInvalid: Phase 8 profile file digest differs"
+        )
+    if _sha256(historical_payload) != declared("historical_molecular_file_sha256"):
+        raise ValueError(
+            "ReaddyCalibrationSourceInvalid: historical molecular file digest differs"
+        )
+    if _sha256(normalized_payload) != declared("normalized_molecular_file_sha256"):
+        raise ValueError(
+            "ReaddyCalibrationSourceInvalid: normalized molecular file digest differs"
+        )
+    try:
+        phase8 = tomllib.loads(phase8_payload.decode())
+        historical = json.loads(historical_payload)
+        normalized = json.loads(normalized_payload)
+    except (UnicodeDecodeError, tomllib.TOMLDecodeError, json.JSONDecodeError) as error:
+        raise ValueError(
+            "ReaddyCalibrationSourceInvalid: retained source syntax is malformed"
+        ) from error
+    if not isinstance(historical, dict) or not isinstance(normalized, dict):
+        raise ValueError(
+            "ReaddyCalibrationSourceInvalid: molecular source is not an object"
+        )
+
+    historical_logical = {
+        key: value for key, value in historical.items() if key != "result_sha256"
+    }
+    normalized_logical = {
+        key: value for key, value in normalized.items() if key != "result_sha256"
+    }
+    historical_result_sha256 = declared("historical_molecular_result_sha256")
+    normalized_result_sha256 = declared("normalized_molecular_result_sha256")
+    if (
+        historical.get("result_sha256") != historical_result_sha256
+        or _canonical_sha256(historical_logical) != historical_result_sha256
+    ):
+        raise ValueError(
+            "ReaddyCalibrationSourceInvalid: historical molecular result identity differs"
+        )
+    if (
+        normalized.get("result_sha256") != normalized_result_sha256
+        or _canonical_sha256(normalized_logical) != normalized_result_sha256
+    ):
+        raise ValueError(
+            "ReaddyCalibrationSourceInvalid: normalized molecular result identity differs"
+        )
+    phase8_source = phase8.get("source")
+    if (
+        not isinstance(phase8_source, dict)
+        or phase8_source.get("result_sha256")
+        != declared("phase8_profile_molecular_result_sha256")
+        or phase8_source.get("result_sha256") != historical_result_sha256
+    ):
+        raise ValueError(
+            "ReaddyCalibrationSourceInvalid: Phase 8 historical molecular binding differs"
+        )
+
+    operation = declared("normalization_operation")
+    normalized_oracle_path = declared("normalized_direct_oracle_path")
+    historical_oracle_path = historical.get("direct_oracle_path")
+    if (
+        operation != NORMALIZATION_OPERATION
+        or not isinstance(historical_oracle_path, str)
+        or not Path(historical_oracle_path).is_absolute()
+        or _sha256(historical_oracle_path.encode())
+        != declared("historical_direct_oracle_path_sha256")
+        or Path(normalized_oracle_path).is_absolute()
+        or normalized.get("direct_oracle_path") != normalized_oracle_path
+    ):
+        raise ValueError(
+            "ReaddyCalibrationSourceInvalid: molecular path normalization differs"
+        )
+    transformed = dict(historical)
+    transformed["direct_oracle_path"] = normalized_oracle_path
+    transformed.pop("result_sha256", None)
+    transformed["result_sha256"] = _canonical_sha256(transformed)
+    if transformed != normalized:
+        raise ValueError(
+            "ReaddyCalibrationSourceInvalid: normalized logical source transformation differs"
+        )
+    historical_path_token = json.dumps(historical_oracle_path).encode()
+    normalized_path_token = json.dumps(normalized_oracle_path).encode()
+    historical_result_token = historical_result_sha256.encode()
+    normalized_result_token = normalized_result_sha256.encode()
+    if (
+        historical_payload.count(historical_path_token) != 1
+        or historical_payload.count(historical_result_token) != 1
+        or historical_payload.replace(
+            historical_path_token, normalized_path_token
+        ).replace(historical_result_token, normalized_result_token)
+        != normalized_payload
+    ):
+        raise ValueError(
+            "ReaddyCalibrationSourceInvalid: normalized source byte transformation differs"
+        )
+
     target = config["target"]
     kinetics = phase8["kinetics"]
     bound_values = (
         float(kinetics["association_rate_per_micromolar_s"]),
         float(kinetics["dissociation_rate_per_s"]),
-        float(molecular["kd_micromolar"]),
+        float(normalized["kd_micromolar"]),
     )
     configured_values = (
         float(target["association_rate_per_micromolar_s"]),
@@ -142,14 +287,44 @@ def _verify_sources(config: dict[str, Any]) -> dict[str, Any]:
     )
     if bound_values != configured_values:
         raise ValueError("ReaddyCalibrationSourceInvalid: bound target values differ")
-    if not molecular.get("validated"):
-        raise ValueError("ReaddyCalibrationSourceInvalid: molecular result is not validated")
+    if not historical.get("validated") or not normalized.get("validated"):
+        raise ValueError("ReaddyCalibrationSourceInvalid: molecular source is not validated")
     return {
         "phase8_profile_path": str(phase8_path.relative_to(PROJECT_ROOT)),
-        "phase8_profile_provenance": PHASE8_SOURCE_PROVENANCE,
+        "phase8_profile_bytes": str(len(phase8_payload)),
         "phase8_profile_sha256": _sha256(phase8_payload),
-        "molecular_file_sha256": _sha256(molecular_payload),
-        "molecular_result_sha256": str(molecular["result_sha256"]),
+        "phase8_profile_molecular_result_sha256": str(
+            phase8_source["result_sha256"]
+        ),
+        "phase8_profile_provenance": (
+            "Exact retained historical Phase 8 profile snapshot; its source result "
+            "identity binds the retained preregistration molecular snapshot"
+        ),
+        "historical_molecular_source_snapshot_path": str(
+            historical_path.relative_to(PROJECT_ROOT)
+        ),
+        "historical_molecular_source_snapshot_bytes": str(len(historical_payload)),
+        "historical_molecular_file_sha256": _sha256(historical_payload),
+        "historical_molecular_result_sha256": historical_result_sha256,
+        "historical_direct_oracle_path_sha256": _sha256(
+            historical_oracle_path.encode()
+        ),
+        "normalized_molecular_source_snapshot_path": str(
+            normalized_path.relative_to(PROJECT_ROOT)
+        ),
+        "normalized_molecular_source_snapshot_bytes": str(len(normalized_payload)),
+        "normalized_molecular_file_sha256": _sha256(normalized_payload),
+        "normalized_molecular_result_sha256": normalized_result_sha256,
+        "normalized_direct_oracle_path": normalized_oracle_path,
+        "normalization_operation": operation,
+        "normalization_provenance": (
+            "The retained historical bytes are transformed only by replacing the "
+            "archived absolute direct_oracle_path with the declared project-relative "
+            "path and recomputing result_sha256; both exact file and logical identities "
+            "are bound above"
+        ),
+        "molecular_file_sha256": _sha256(normalized_payload),
+        "molecular_result_sha256": normalized_result_sha256,
     }
 
 
@@ -159,9 +334,7 @@ def _package_manifest(config: dict[str, Any]) -> dict[str, Any]:
     version = importlib.metadata.version("readdy")
     required = str(config["engine"]["required_version"])
     if version != required:
-        raise RuntimeError(
-            f"ReaddyCalibrationEngineInvalid: required {required}, found {version}"
-        )
+        raise RuntimeError(f"ReaddyCalibrationEngineInvalid: required {required}, found {version}")
     distribution = importlib.metadata.distribution("readdy")
     files: list[dict[str, Any]] = []
     for item in sorted(distribution.files or (), key=str):
@@ -169,22 +342,27 @@ def _package_manifest(config: dict[str, Any]) -> dict[str, Any]:
         if not path.is_file():
             continue
         payload = path.read_bytes()
-        files.append(
-            {"path": str(item), "bytes": len(payload), "sha256": _sha256(payload)}
-        )
+        files.append({"path": str(item), "bytes": len(payload), "sha256": _sha256(payload)})
     module_path = Path(readdy.__file__).resolve()
+    distribution_root = Path(distribution.locate_file("")).resolve()
+    try:
+        module_relative_path = module_path.relative_to(distribution_root).as_posix()
+    except ValueError as error:
+        raise RuntimeError(
+            "ReaddyCalibrationEngineInvalid: module is outside its distribution"
+        ) from error
     extension_files = [row for row in files if row["path"].endswith((".so", ".dylib"))]
     return {
         "name": "readdy",
         "version": version,
-        "module_path": str(module_path),
+        "module_path": module_relative_path,
         "module_sha256": _sha256(module_path.read_bytes()),
         "distribution_tree_sha256": _canonical_sha256(files),
         "distribution_files": files,
         "native_extension_sha256": [row["sha256"] for row in extension_files],
         "wheel_filename": str(config["engine"]["wheel_filename"]),
         "wheel_sha256": str(config["engine"]["wheel_sha256"]),
-        "platform": platform.platform(),
+        "platform": f"{platform.system()}-{platform.release()}-{platform.machine()}",
         "machine": platform.machine(),
         "python": platform.python_version(),
     }
@@ -205,6 +383,139 @@ def _read_evidence_json(
             f"ReaddyCalibrationEvidenceInvalid: {raw_path} is not an object"
         )
     return path, payload, value
+
+
+def _write_json_exclusive(
+    path: Path, value: dict[str, Any], maximum_bytes: int
+) -> tuple[bytes, str]:
+    payload = json.dumps(value, indent=2, sort_keys=True).encode() + b"\n"
+    if len(payload) > maximum_bytes:
+        raise ValueError("ResourceLimit: ordering record exceeds contract")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        with path.open("xb") as stream:
+            stream.write(payload)
+    except FileExistsError as error:
+        raise ReaddyCalibrationOrderingInvalid(
+            f"ReaddyCalibrationOrderingInvalid: append-only record already exists: "
+            f"{path.relative_to(PROJECT_ROOT)}"
+        ) from error
+    return payload, _sha256(payload)
+
+
+def _create_heldout_ordering_record(
+    config: dict[str, Any],
+    config_sha256: str,
+    lock: dict[str, Any],
+    lock_file_sha256: str,
+    binding: dict[str, Any],
+) -> dict[str, str]:
+    ordering_root = _output_path(
+        config["output"].get("ordering_directory", "runs/readdy-calibration/ordering-records")
+    )
+    path = ordering_root / config_sha256 / f"{binding['run_id']}.json"
+    relative_path = str(path.relative_to(PROJECT_ROOT))
+    record: dict[str, Any] = {
+        "schema": ORDERING_SCHEMA,
+        "profile_id": config["id"],
+        "config_sha256": config_sha256,
+        "lock_sha256": lock["lock_sha256"],
+        "lock_file_sha256": lock_file_sha256,
+        "ordering_record_path": relative_path,
+        "heldout_run_binding": binding,
+        "nonce": secrets.token_hex(32),
+    }
+    record["record_sha256"] = _canonical_sha256(record)
+    payload, file_sha256 = _write_json_exclusive(
+        path, record, int(config["limits"]["maximum_output_bytes"])
+    )
+    if _sha256(payload) != file_sha256:
+        raise ReaddyCalibrationOrderingInvalid(
+            "ReaddyCalibrationOrderingInvalid: ordering record write changed bytes"
+        )
+    return {
+        "ordering_record_path": relative_path,
+        "ordering_record_file_sha256": file_sha256,
+        "ordering_record_sha256": str(record["record_sha256"]),
+        "lock_file_sha256": lock_file_sha256,
+        "lock_sha256": str(lock["lock_sha256"]),
+    }
+
+
+def _verify_heldout_ordering(
+    config: dict[str, Any],
+    config_sha256: str,
+    lock: dict[str, Any],
+    lock_file_sha256: str,
+    binding: dict[str, Any],
+    run: dict[str, Any],
+) -> dict[str, str] | None:
+    chronology = run.get("heldout_execution_ordering")
+    if chronology is None:
+        return None
+    expected_keys = {
+        "ordering_record_path",
+        "ordering_record_file_sha256",
+        "ordering_record_sha256",
+        "lock_file_sha256",
+        "lock_sha256",
+    }
+    if not isinstance(chronology, dict) or set(chronology) != expected_keys:
+        raise ReaddyCalibrationOrderingInvalid(
+            "ReaddyCalibrationOrderingInvalid: malformed held-out ordering binding"
+        )
+    expected_path = (
+        _output_path(
+            config["output"].get("ordering_directory", "runs/readdy-calibration/ordering-records")
+        )
+        / config_sha256
+        / f"{binding['run_id']}.json"
+    )
+    try:
+        path, payload, record = _read_evidence_json(
+            str(chronology["ordering_record_path"]),
+            RUN_ROOT,
+            int(config["limits"]["maximum_output_bytes"]),
+        )
+    except ReaddyCalibrationEvidenceInvalid as error:
+        raise ReaddyCalibrationOrderingInvalid(
+            "ReaddyCalibrationOrderingInvalid: claimed ordering record is unreadable"
+        ) from error
+    claimed_record_sha256 = record.get("record_sha256")
+    logical_record = {key: value for key, value in record.items() if key != "record_sha256"}
+    expected_record_keys = {
+        "schema",
+        "profile_id",
+        "config_sha256",
+        "lock_sha256",
+        "lock_file_sha256",
+        "heldout_run_binding",
+        "ordering_record_path",
+        "nonce",
+        "record_sha256",
+    }
+    if (
+        path != expected_path
+        or set(record) != expected_record_keys
+        or record.get("schema") != ORDERING_SCHEMA
+        or record.get("profile_id") != config["id"]
+        or record.get("config_sha256") != config_sha256
+        or record.get("lock_sha256") != lock.get("lock_sha256")
+        or record.get("lock_file_sha256") != lock_file_sha256
+        or record.get("ordering_record_path") != str(expected_path.relative_to(PROJECT_ROOT))
+        or record.get("heldout_run_binding") != binding
+        or not isinstance(record.get("nonce"), str)
+        or len(record["nonce"]) != 64
+        or claimed_record_sha256 != _canonical_sha256(logical_record)
+        or chronology.get("ordering_record_file_sha256") != _sha256(payload)
+        or chronology.get("ordering_record_sha256") != claimed_record_sha256
+        or chronology.get("lock_file_sha256") != lock_file_sha256
+        or chronology.get("lock_sha256") != lock.get("lock_sha256")
+    ):
+        raise ReaddyCalibrationOrderingInvalid(
+            "ReaddyCalibrationOrderingInvalid: held-out ordering identity differs"
+        )
+    return {key: str(chronology[key]) for key in sorted(expected_keys)}
 
 
 def _expected_evidence_runs(
@@ -240,13 +551,8 @@ def _expected_evidence_runs(
     for fusion_rate, fission_rate in rate_pairs:
         for condition_index, (concentration, length) in enumerate(conditions):
             for seed in design["seeds"]:
-                run_id = (
-                    f"{stage}-c{condition_index:02d}-seed{int(seed)}-"
-                    f"fusion{fusion_rate:.8g}-fission{fission_rate:.8g}"
-                )
-                relative_path = str(
-                    (directory / f"{run_id}.json").relative_to(PROJECT_ROOT)
-                )
+                run_id = _run_id(stage, condition_index, int(seed), fusion_rate, fission_rate)
+                relative_path = str((directory / f"{run_id}.json").relative_to(PROJECT_ROOT))
                 expected[relative_path] = {
                     "run_id": run_id,
                     "stage": stage,
@@ -267,8 +573,8 @@ def _verify_evidence_manifest(
     lock: dict[str, Any],
     stage: str,
     manifest: Any,
-    lock_mtime_ns: int,
-) -> list[dict[str, Any]]:
+    lock_file_sha256: str,
+) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
     expected = _expected_evidence_runs(config, config_sha256, lock, stage)
     if not isinstance(manifest, list) or len(manifest) != len(expected):
         raise ReaddyCalibrationEvidenceInvalid(
@@ -276,6 +582,8 @@ def _verify_evidence_manifest(
         )
     seen: set[str] = set()
     runs: list[dict[str, Any]] = []
+    ordering_records: list[dict[str, str]] = []
+    missing_ordering = 0
     for record in manifest:
         if not isinstance(record, dict) or set(record) != {"path", "sha256"}:
             raise ReaddyCalibrationEvidenceInvalid(
@@ -294,7 +602,7 @@ def _verify_evidence_manifest(
                 f"ReaddyCalibrationEvidenceInvalid: unexpected {stage} run identity"
             )
         seen.add(raw_path)
-        path, payload, run = _read_evidence_json(
+        _, payload, run = _read_evidence_json(
             raw_path,
             RUN_ROOT,
             int(config["limits"]["maximum_output_bytes"]),
@@ -322,27 +630,40 @@ def _verify_evidence_manifest(
         engine_binding = {
             "engine_rng_seed_control": "not_exposed_by_readdy_2.0.14_python_api",
             "timestep_s": float(engine["timestep_s"]),
-            "reaction_radius_micrometers": float(
-                engine["reaction_radius_micrometers"]
-            ),
-            "product_distance_micrometers": float(
-                engine["product_distance_micrometers"]
-            ),
+            "reaction_radius_micrometers": float(engine["reaction_radius_micrometers"]),
+            "product_distance_micrometers": float(engine["product_distance_micrometers"]),
         }
         if any(run.get(key) != value for key, value in engine_binding.items()):
             raise ReaddyCalibrationEvidenceInvalid(
                 f"ReaddyCalibrationEvidenceInvalid: {stage} engine binding differs"
             )
-        if stage == "heldout" and path.stat().st_mtime_ns <= lock_mtime_ns:
-            raise ReaddyCalibrationEvidenceInvalid(
-                "ReaddyCalibrationEvidenceInvalid: lock was not written before held-out evidence"
+        if stage == "training" and run.get("heldout_execution_ordering") is not None:
+            raise ReaddyCalibrationOrderingInvalid(
+                "ReaddyCalibrationOrderingInvalid: training run claims held-out ordering"
             )
+        if stage == "heldout":
+            ordering = _verify_heldout_ordering(
+                config,
+                config_sha256,
+                lock,
+                lock_file_sha256,
+                binding,
+                run,
+            )
+            if ordering is None:
+                missing_ordering += 1
+            else:
+                ordering_records.append(ordering)
         runs.append(run)
     if seen != set(expected):
         raise ReaddyCalibrationEvidenceInvalid(
             f"ReaddyCalibrationEvidenceInvalid: {stage} manifest is incomplete"
         )
-    return runs
+    if missing_ordering and ordering_records:
+        raise ReaddyCalibrationOrderingInvalid(
+            "ReaddyCalibrationOrderingInvalid: held-out ordering coverage is partial"
+        )
+    return runs, ordering_records
 
 
 def _verify_calibration_evidence(
@@ -357,10 +678,19 @@ def _verify_calibration_evidence(
         config_sha256 = _sha256(config_payload)
         observed_sources = sources if sources is not None else _verify_sources(config)
         observed_package = package if package is not None else _package_manifest(config)
+        execution_config_sha256 = direct.get("execution_config_sha256")
+        evidence_rebound = direct.get("evidence_rebound_without_execution")
+        if (
+            not isinstance(execution_config_sha256, str)
+            or len(execution_config_sha256) != 64
+            or not isinstance(evidence_rebound, bool)
+            or evidence_rebound is (execution_config_sha256 == config_sha256)
+        ):
+            raise ReaddyCalibrationEvidenceInvalid(
+                "ReaddyCalibrationEvidenceInvalid: execution config lineage differs"
+            )
         claimed_result_sha256 = direct.get("result_sha256")
-        logical_result = {
-            key: value for key, value in direct.items() if key != "result_sha256"
-        }
+        logical_result = {key: value for key, value in direct.items() if key != "result_sha256"}
         if (
             direct.get("schema") != SCHEMA
             or direct.get("profile_id") != config["id"]
@@ -398,36 +728,34 @@ def _verify_calibration_evidence(
                 "ReaddyCalibrationEvidenceInvalid: calibration lock file digest differs"
             )
         claimed_lock_sha256 = lock.get("lock_sha256")
-        logical_lock = {
-            key: value for key, value in lock.items() if key != "lock_sha256"
-        }
+        logical_lock = {key: value for key, value in lock.items() if key != "lock_sha256"}
+        source_digests_sha256 = _canonical_sha256(observed_sources)
+        heldout_inspected_before_lock = False
+        lock_binds_source_snapshot = (
+            lock.get("source_digests") == observed_sources
+            and lock.get("source_digests_sha256") == source_digests_sha256
+        )
         if (
             lock.get("schema") != "sema.readdy-calibration-lock/v1"
             or claimed_lock_sha256 != _canonical_sha256(logical_lock)
             or claimed_lock_sha256 != calibration_lock.get("lock_sha256")
             or lock.get("profile_id") != config["id"]
             or lock.get("config_sha256") != config_sha256
-            or lock.get("source_digests")
-            != {
-                key: observed_sources[key]
-                for key in (
-                    "phase8_profile_sha256",
-                    "molecular_file_sha256",
-                    "molecular_result_sha256",
-                )
-            }
+            or lock.get("execution_config_sha256") != execution_config_sha256
+            or lock.get("evidence_rebound_without_execution") is not evidence_rebound
+            or not lock_binds_source_snapshot
             or lock.get("package_tree_sha256")
             != observed_package["distribution_tree_sha256"]
-            or lock.get("heldout_inspected_before_lock") is not False
-            or calibration_lock.get("heldout_inspected_before_lock") is not False
-            or calibration_lock.get("phase8_source_snapshot_path")
-            != observed_sources["phase8_profile_path"]
-            or calibration_lock.get("phase8_source_snapshot_sha256")
-            != observed_sources["phase8_profile_sha256"]
-            or calibration_lock.get("phase8_source_snapshot_bytes")
-            != PHASE8_SOURCE_SNAPSHOT.stat().st_size
-            or calibration_lock.get("phase8_source_snapshot_provenance")
-            != observed_sources["phase8_profile_provenance"]
+            or lock.get("heldout_inspected_before_lock")
+            is not heldout_inspected_before_lock
+            or calibration_lock.get("heldout_inspected_before_lock")
+            is not heldout_inspected_before_lock
+            or calibration_lock.get("source_digests_sha256")
+            != source_digests_sha256
+            or calibration_lock.get("execution_config_sha256")
+            != execution_config_sha256
+            or calibration_lock.get("evidence_rebound_without_execution")
+            is not evidence_rebound
         ):
             raise ReaddyCalibrationEvidenceInvalid(
                 "ReaddyCalibrationEvidenceInvalid: calibration lock identity differs"
@@ -467,15 +795,11 @@ def _verify_calibration_evidence(
             or observed_rate_pairs != expected_rate_pairs
             or lock.get("selection_objective") != training["selection_objective"]
             or lock.get("training_conditions") != expected_training_conditions
-            or lock.get("training_seeds")
-            != [int(seed) for seed in training["seeds"]]
+            or lock.get("training_seeds") != [int(seed) for seed in training["seeds"]]
             or float(lock.get("locked_fusion_rate_per_s")) != selected["fusion_rate_per_s"]
-            or float(lock.get("locked_fission_rate_per_s"))
-            != selected["fission_rate_per_s"]
-            or calibration_lock.get("locked_fusion_rate_per_s")
-            != selected["fusion_rate_per_s"]
-            or calibration_lock.get("locked_fission_rate_per_s")
-            != selected["fission_rate_per_s"]
+            or float(lock.get("locked_fission_rate_per_s")) != selected["fission_rate_per_s"]
+            or calibration_lock.get("locked_fusion_rate_per_s") != selected["fusion_rate_per_s"]
+            or calibration_lock.get("locked_fission_rate_per_s") != selected["fission_rate_per_s"]
         ):
             raise ReaddyCalibrationEvidenceInvalid(
                 "ReaddyCalibrationEvidenceInvalid: preregistered selection differs"
@@ -486,37 +810,65 @@ def _verify_calibration_evidence(
             raise ReaddyCalibrationEvidenceInvalid(
                 "ReaddyCalibrationEvidenceInvalid: training manifest differs from lock"
             )
+        lock_file_sha256 = _sha256(lock_payload)
+        training_runs, training_ordering_records = _verify_evidence_manifest(
+            config,
+            execution_config_sha256,
+            lock,
+            "training",
+            training_manifest,
+            lock_file_sha256,
+        )
+        heldout_runs, heldout_ordering_records = _verify_evidence_manifest(
+            config,
+            execution_config_sha256,
+            lock,
+            "heldout",
+            heldout_manifest,
+            lock_file_sha256,
+        )
+        if training_ordering_records:
+            raise ReaddyCalibrationOrderingInvalid(
+                "ReaddyCalibrationOrderingInvalid: training runs claim held-out ordering"
+            )
+        chronology_proven = (
+            not evidence_rebound
+            and not heldout_inspected_before_lock
+            and bool(heldout_runs)
+            and len(heldout_ordering_records) == len(heldout_runs)
+        )
+        if chronology_proven and not lock_binds_source_snapshot:
+            raise ReaddyCalibrationOrderingInvalid(
+                "ReaddyCalibrationOrderingInvalid: lock omits source snapshot binding"
+            )
+        expected_admission: dict[str, Any] = {
+            "status": "admitted" if chronology_proven else "chronology_unproven",
+            "chronology_proven": chronology_proven,
+            "ordering_schema": ORDERING_SCHEMA,
+            "ordering_records": heldout_ordering_records,
+            "metrics_classification": (
+                "admitted_qualification_evidence" if chronology_proven else "exploratory_unadmitted"
+            ),
+            "blocker": "" if chronology_proven else CHRONOLOGY_BLOCKER,
+            "failure_type": "" if chronology_proven else CHRONOLOGY_FAILURE,
+        }
+        if direct.get("heldout_evidence_admission") != expected_admission:
+            raise ReaddyCalibrationOrderingInvalid(
+                "ReaddyCalibrationOrderingInvalid: held-out admission classification differs"
+            )
         evidence_sha256 = _canonical_sha256(
             {
                 "lock": calibration_lock,
                 "training": training_manifest,
                 "heldout": heldout_manifest,
+                "admission": expected_admission,
             }
         )
         if direct.get("evidence_sha256") != evidence_sha256:
             raise ReaddyCalibrationEvidenceInvalid(
                 "ReaddyCalibrationEvidenceInvalid: evidence digest differs"
             )
-        lock_mtime_ns = lock_path.stat().st_mtime_ns
-        training_runs = _verify_evidence_manifest(
-            config,
-            config_sha256,
-            lock,
-            "training",
-            training_manifest,
-            lock_mtime_ns,
-        )
-        heldout_runs = _verify_evidence_manifest(
-            config,
-            config_sha256,
-            lock,
-            "heldout",
-            heldout_manifest,
-            lock_mtime_ns,
-        )
-        factor = float(
-            config["target"]["particles_per_micromolar_cubic_micrometer"]
-        )
+        factor = float(config["target"]["particles_per_micromolar_cubic_micrometer"])
         recomputed_candidates: list[dict[str, Any]] = []
         for fusion_rate in training["fusion_rate_candidates_per_s"]:
             for fission_rate in training["fission_rate_candidates_per_s"]:
@@ -530,11 +882,7 @@ def _verify_calibration_evidence(
                 objective = (
                     math.log(
                         max(pooled["association_rate_per_micromolar_s"], 1e-300)
-                        / float(
-                            config["target"][
-                                "association_rate_per_micromolar_s"
-                            ]
-                        )
+                        / float(config["target"]["association_rate_per_micromolar_s"])
                     )
                     ** 2
                     + math.log(
@@ -567,23 +915,64 @@ def _verify_calibration_evidence(
             raise ReaddyCalibrationEvidenceInvalid(
                 "ReaddyCalibrationEvidenceInvalid: retained metrics differ from runs"
             )
-        expected_training_runs = _expected_evidence_runs(
-            config, config_sha256, lock, "training"
-        )
-        expected_heldout_runs = _expected_evidence_runs(
-            config, config_sha256, lock, "heldout"
-        )
+        expected_training_runs = _expected_evidence_runs(config, config_sha256, lock, "training")
+        expected_heldout_runs = _expected_evidence_runs(config, config_sha256, lock, "heldout")
+        expected_gate_names = {
+            "chronology_pass",
+            "rate_pass",
+            "kd_pass",
+            "uncertainty_ci_pass",
+            "concentration_pass",
+            "spatial_pass",
+            "convergence_pass",
+            "event_count_pass",
+        }
+        chronology_gate = direct.get("gates", {}).get("chronology_pass")
+        blockers = direct.get("blockers")
+        expected_qualification = all(bool(value) for value in direct.get("gates", {}).values())
         if (
-            direct.get("training_design", {}).get("runs")
-            != len(expected_training_runs)
-            or direct.get("heldout_design", {}).get("runs")
-            != len(expected_heldout_runs)
+            set(direct.get("gates", {})) != expected_gate_names
+            or direct.get("training_design", {}).get("runs") != len(expected_training_runs)
+            or direct.get("heldout_design", {}).get("runs") != len(expected_heldout_runs)
             or direct.get("heldout_design", {}).get("parameters_locked_before_execution")
-            is not True
+            is not chronology_proven
             or direct.get("heldout_design", {}).get("disjoint_from_training") is not True
+            or chronology_gate is not chronology_proven
+            or direct.get("qualification_pass") is not expected_qualification
+            or not isinstance(blockers, list)
         ):
             raise ReaddyCalibrationEvidenceInvalid(
                 "ReaddyCalibrationEvidenceInvalid: evidence run design differs"
+            )
+        if chronology_proven:
+            expected_failure = "" if expected_qualification else "ReaddyQualificationFailed"
+            expected_blockers = sorted(
+                name for name, passed in direct["gates"].items() if not passed
+            )
+        else:
+            expected_failure = CHRONOLOGY_FAILURE
+            expected_blockers = [
+                CHRONOLOGY_BLOCKER,
+                *sorted(
+                    name
+                    for name, passed in direct["gates"].items()
+                    if name != "chronology_pass" and not passed
+                ),
+            ]
+        expected_status = (
+            "qualified"
+            if expected_qualification
+            else ("failed" if chronology_proven else "chronology_unproven")
+        )
+        if (
+            direct.get("failure_type") != expected_failure
+            or blockers != expected_blockers
+            or direct.get("calibration_evidence_status") != expected_status
+            or (not chronology_proven and direct.get("phase8_scientific_validation") is not False)
+            or (not chronology_proven and direct.get("scientific_validated") is not False)
+        ):
+            raise ReaddyCalibrationEvidenceInvalid(
+                "ReaddyCalibrationEvidenceInvalid: chronology qualification differs"
             )
     except ReaddyCalibrationEvidenceInvalid:
         raise
@@ -616,9 +1005,7 @@ def _integrated_autocorrelation(values: np.ndarray) -> float:
         return 1.0
     tau = 1.0
     for lag in range(1, min(values.size // 2, 1000)):
-        covariance = float(np.dot(centered[:-lag], centered[lag:])) / (
-            values.size - lag
-        )
+        covariance = float(np.dot(centered[:-lag], centered[lag:])) / (values.size - lag)
         rho = covariance / variance
         if rho <= 0.0:
             break
@@ -650,26 +1037,29 @@ def _run_readdy(
     fusion_rate: float,
     fission_rate: float,
     output_directory: Path,
+    heldout_execution_ordering: dict[str, str] | None = None,
 ) -> tuple[dict[str, Any], Path]:
     import readdy
 
     engine = config["engine"]
     target = config["target"]
     limits = config["limits"]
+    run_id = _run_id(stage, condition_index, seed, fusion_rate, fission_rate)
+    if (stage == "heldout") != (heldout_execution_ordering is not None):
+        raise ReaddyCalibrationOrderingInvalid(
+            "ReaddyCalibrationOrderingInvalid: held-out execution requires one "
+            "pre-existing ordering record"
+        )
     factor = float(target["particles_per_micromolar_cubic_micrometer"])
     particle_count = _particle_count(concentration, length, factor)
     if particle_count > int(limits["maximum_particles_per_run"]):
         raise ValueError("ResourceLimit: particle count exceeds contract")
-    system = readdy.ReactionDiffusionSystem(
-        [length, length, length], unit_system=None
-    )
+    system = readdy.ReactionDiffusionSystem([length, length, length], unit_system=None)
     system.periodic_boundary_conditions = [True, True, True]
     system.add_species(
         "M", diffusion_constant=float(engine["monomer_diffusion_micrometers2_per_s"])
     )
-    system.add_species(
-        "D", diffusion_constant=float(engine["dimer_diffusion_micrometers2_per_s"])
-    )
+    system.add_species("D", diffusion_constant=float(engine["dimer_diffusion_micrometers2_per_s"]))
     system.reactions.add_fusion(
         name="association",
         type_from1="M",
@@ -718,16 +1108,12 @@ def _run_readdy(
         if frame_positions.size == 0:
             return
         unit_positions = np.clip(frame_positions / length + 0.5, 0.0, 1.0)
-        spatial_frame_ks.append(
-            max(_axis_ks(unit_positions[:, axis]) for axis in range(3))
-        )
+        spatial_frame_ks.append(max(_axis_ks(unit_positions[:, axis]) for axis in range(3)))
         for axis in range(3):
             spatial_histogram[axis] += np.histogram(
                 unit_positions[:, axis], bins=10, range=(0.0, 1.0)
             )[0]
-        radial_second_moments.append(
-            float(np.mean(np.sum((unit_positions - 0.5) ** 2, axis=1)))
-        )
+        radial_second_moments.append(float(np.mean(np.sum((unit_positions - 0.5) ** 2, axis=1))))
 
     population_stride = int(engine["population_stride_steps"])
     spatial_stride = int(engine["spatial_stride_steps"])
@@ -737,9 +1123,7 @@ def _run_readdy(
         callback=observe_counts,
         save=False,
     )
-    simulation.observe.reaction_counts(
-        stride=1, callback=observe_reactions, save=False
-    )
+    simulation.observe.reaction_counts(stride=1, callback=observe_reactions, save=False)
     simulation.observe.particle_positions(
         stride=spatial_stride, types=None, callback=observe_particles, save=False
     )
@@ -758,13 +1142,9 @@ def _run_readdy(
     dimer_exposure = float(np.trapezoid(dimers, dx=sample_dt))
     volume = length**3
     association_rate = (
-        association_events * factor * volume / (2.0 * pair_exposure)
-        if pair_exposure > 0.0
-        else 0.0
+        association_events * factor * volume / (2.0 * pair_exposure) if pair_exposure > 0.0 else 0.0
     )
-    dissociation_rate = (
-        dissociation_events / dimer_exposure if dimer_exposure > 0.0 else 0.0
-    )
+    dissociation_rate = dissociation_events / dimer_exposure if dimer_exposure > 0.0 else 0.0
     kd = dissociation_rate / association_rate if association_rate > 0.0 else math.inf
     burn_index = count_array.shape[0] // 2
     post_dimer = dimers[burn_index:]
@@ -773,9 +1153,7 @@ def _run_readdy(
     midpoint = burn_index + post_dimer.size // 2
     first_mean = float(np.mean(dimers[burn_index:midpoint]))
     second_mean = float(np.mean(dimers[midpoint:]))
-    split_relative = abs(first_mean - second_mean) / max(
-        1.0, (first_mean + second_mean) / 2.0
-    )
+    split_relative = abs(first_mean - second_mean) / max(1.0, (first_mean + second_mean) / 2.0)
     total_concentration = particle_count / (factor * volume)
     equilibrium_monomer, equilibrium_dimer = _equilibrium(
         total_concentration, float(target["kd_micromolar"])
@@ -784,10 +1162,6 @@ def _run_readdy(
     observed_dimer = float(np.mean(dimers[burn_index:]) / (factor * volume))
     mass = monomers + 2.0 * dimers
     mass_residual = float(np.max(np.abs(mass - particle_count)) / particle_count)
-    run_id = (
-        f"{stage}-c{condition_index:02d}-seed{seed}-"
-        f"fusion{fusion_rate:.8g}-fission{fission_rate:.8g}"
-    )
     result: dict[str, Any] = {
         "schema": "sema.readdy-calibration-run/v1",
         "run_id": run_id,
@@ -807,6 +1181,7 @@ def _run_readdy(
         "fission_rate_per_s": fission_rate,
         "reaction_radius_micrometers": float(engine["reaction_radius_micrometers"]),
         "product_distance_micrometers": float(engine["product_distance_micrometers"]),
+        "heldout_execution_ordering": heldout_execution_ordering,
         "association_events": association_events,
         "dissociation_events": dissociation_events,
         "unordered_monomer_pair_exposure_pair_s": pair_exposure,
@@ -833,9 +1208,7 @@ def _run_readdy(
         "spatial_axis_histogram_10_bins": spatial_histogram.tolist(),
         "spatial_radial_second_moments": radial_second_moments,
         "spatial_max_axis_ks": max(spatial_frame_ks, default=1.0),
-        "spatial_mean_radial_second_moment": float(
-            np.mean(radial_second_moments)
-        )
+        "spatial_mean_radial_second_moment": float(np.mean(radial_second_moments))
         if radial_second_moments
         else math.inf,
         "runtime_seconds": runtime,
@@ -846,7 +1219,16 @@ def _run_readdy(
     payload = json.dumps(result, indent=2, sort_keys=True).encode() + b"\n"
     if len(payload) > int(limits["maximum_output_bytes"]):
         raise ValueError("ResourceLimit: per-run output exceeds contract")
-    output_path.write_bytes(payload)
+    if stage == "heldout":
+        try:
+            with output_path.open("xb") as stream:
+                stream.write(payload)
+        except FileExistsError as error:
+            raise ReaddyCalibrationOrderingInvalid(
+                "ReaddyCalibrationOrderingInvalid: held-out evidence is append-only"
+            ) from error
+    else:
+        output_path.write_bytes(payload)
     return result, output_path
 
 
@@ -861,13 +1243,9 @@ def _pooled_rates(runs: list[dict[str, Any]], factor: float) -> dict[str, float]
     )
     dimer_exposure = sum(float(run["dimer_exposure_particle_s"]) for run in runs)
     association_rate = (
-        association_events / association_denominator
-        if association_denominator > 0.0
-        else 0.0
+        association_events / association_denominator if association_denominator > 0.0 else 0.0
     )
-    dissociation_rate = (
-        dissociation_events / dimer_exposure if dimer_exposure > 0.0 else 0.0
-    )
+    dissociation_rate = dissociation_events / dimer_exposure if dimer_exposure > 0.0 else 0.0
     return {
         "association_events": association_events,
         "dissociation_events": dissociation_events,
@@ -899,9 +1277,7 @@ def _bootstrap_intervals(
         "dissociation_rate_95_ci": np.quantile(estimates[:, 1], [0.025, 0.975])
         .astype(float)
         .tolist(),
-        "kd_95_ci": np.quantile(estimates[:, 2], [0.025, 0.975])
-        .astype(float)
-        .tolist(),
+        "kd_95_ci": np.quantile(estimates[:, 2], [0.025, 0.975]).astype(float).tolist(),
     }
 
 
@@ -979,7 +1355,9 @@ def evaluate_profile(config_path: str) -> dict[str, Any]:
             association = pooled["association_rate_per_micromolar_s"]
             dissociation = pooled["dissociation_rate_per_s"]
             objective = (
-                math.log(max(association, 1e-300) / float(target["association_rate_per_micromolar_s"]))
+                math.log(
+                    max(association, 1e-300) / float(target["association_rate_per_micromolar_s"])
+                )
                 ** 2
                 + math.log(max(dissociation, 1e-300) / float(target["dissociation_rate_per_s"]))
                 ** 2
@@ -1001,14 +1379,10 @@ def evaluate_profile(config_path: str) -> dict[str, Any]:
         "schema": "sema.readdy-calibration-lock/v1",
         "profile_id": config["id"],
         "config_sha256": config_sha256,
-        "source_digests": {
-            key: sources[key]
-            for key in (
-                "phase8_profile_sha256",
-                "molecular_file_sha256",
-                "molecular_result_sha256",
-            )
-        },
+        "execution_config_sha256": config_sha256,
+        "evidence_rebound_without_execution": False,
+        "source_digests": sources,
+        "source_digests_sha256": _canonical_sha256(sources),
         "package_tree_sha256": package["distribution_tree_sha256"],
         "selection_objective": training["selection_objective"],
         "training_conditions": [
@@ -1034,9 +1408,36 @@ def evaluate_profile(config_path: str) -> dict[str, Any]:
         )
     )
     heldout_runs: list[dict[str, Any]] = []
+    heldout_ordering_records: list[dict[str, str]] = []
     heldout_files: list[Path] = []
     for condition_index, (concentration, length) in enumerate(heldout_conditions):
         for seed in heldout["seeds"]:
+            run_id = _run_id(
+                "heldout",
+                condition_index,
+                int(seed),
+                float(selected["fusion_rate_per_s"]),
+                float(selected["fission_rate_per_s"]),
+            )
+            binding = {
+                "run_id": run_id,
+                "stage": "heldout",
+                "condition_index": condition_index,
+                "initial_position_seed": int(seed),
+                "concentration_requested_micromolar": float(concentration),
+                "box_length_micrometers": float(length),
+                "steps": int(heldout["steps"]),
+                "fusion_rate_per_s": float(selected["fusion_rate_per_s"]),
+                "fission_rate_per_s": float(selected["fission_rate_per_s"]),
+            }
+            heldout_execution_ordering = _create_heldout_ordering_record(
+                config,
+                config_sha256,
+                lock,
+                _sha256(lock_payload),
+                binding,
+            )
+            heldout_ordering_records.append(heldout_execution_ordering)
             run, path = _run_readdy(
                 config,
                 stage="heldout",
@@ -1048,6 +1449,7 @@ def evaluate_profile(config_path: str) -> dict[str, Any]:
                 fusion_rate=float(selected["fusion_rate_per_s"]),
                 fission_rate=float(selected["fission_rate_per_s"]),
                 output_directory=heldout_directory,
+                heldout_execution_ordering=heldout_execution_ordering,
             )
             heldout_runs.append(run)
             heldout_files.append(path)
@@ -1072,9 +1474,7 @@ def evaluate_profile(config_path: str) -> dict[str, Any]:
     condition_summaries: list[dict[str, Any]] = []
     concentration_errors: list[float] = []
     for condition_index, (concentration, length) in enumerate(heldout_conditions):
-        subset = [
-            run for run in heldout_runs if run["condition_index"] == condition_index
-        ]
+        subset = [run for run in heldout_runs if run["condition_index"] == condition_index]
         condition_rates = _pooled_rates(subset, factor)
         expected_dimer = float(subset[0]["expected_equilibrium_dimer_micromolar"])
         observed_dimer = float(
@@ -1096,8 +1496,7 @@ def evaluate_profile(config_path: str) -> dict[str, Any]:
         )
     max_spatial_ks = max(run["spatial_max_axis_ks"] for run in heldout_runs)
     radial_residual = max(
-        abs(float(run["spatial_mean_radial_second_moment"]) - 0.25)
-        for run in heldout_runs
+        abs(float(run["spatial_mean_radial_second_moment"]) - 0.25) for run in heldout_runs
     )
     max_split = max(run["split_mean_relative_difference"] for run in heldout_runs)
     total_ess = sum(run["effective_samples"] for run in heldout_runs)
@@ -1125,18 +1524,15 @@ def evaluate_profile(config_path: str) -> dict[str, Any]:
     )
     spatial_pass = max_spatial_ks <= float(
         validation["maximum_axis_uniform_ks"]
-    ) and radial_residual <= float(
-        validation["maximum_radial_second_moment_residual"]
-    )
+    ) and radial_residual <= float(validation["maximum_radial_second_moment_residual"])
     convergence_pass = max_split <= float(
         validation["maximum_split_mean_relative_difference"]
     ) and total_ess >= float(validation["minimum_total_effective_samples"])
     event_count_pass = pooled["association_events"] >= int(
         validation["minimum_association_events"]
-    ) and pooled["dissociation_events"] >= int(
-        validation["minimum_dissociation_events"]
-    )
+    ) and pooled["dissociation_events"] >= int(validation["minimum_dissociation_events"])
     gates = {
+        "chronology_pass": True,
         "rate_pass": rate_pass,
         "kd_pass": kd_pass,
         "uncertainty_ci_pass": ci_pass,
@@ -1146,7 +1542,7 @@ def evaluate_profile(config_path: str) -> dict[str, Any]:
         "event_count_pass": event_count_pass,
     }
     qualification_pass = all(gates.values())
-    blockers = [name for name, passed in gates.items() if not passed]
+    blockers = sorted(name for name, passed in gates.items() if not passed)
     heldout_manifest = [
         {"path": str(path.relative_to(PROJECT_ROOT)), "sha256": _sha256(path.read_bytes())}
         for path in heldout_files
@@ -1156,41 +1552,33 @@ def evaluate_profile(config_path: str) -> dict[str, Any]:
         "schema": SCHEMA,
         "profile_id": config["id"],
         "config_sha256": config_sha256,
+        "execution_config_sha256": config_sha256,
+        "evidence_rebound_without_execution": False,
         "source_digests": sources,
         "package_manifest": package,
         "unit_mapping": {
             "avogadro_per_mole": float(target["avogadro_per_mole"]),
-            "liters_per_cubic_micrometer": float(
-                target["liters_per_cubic_micrometer"]
-            ),
+            "liters_per_cubic_micrometer": float(target["liters_per_cubic_micrometer"]),
             "particles_per_micromolar_cubic_micrometer": factor,
             "derivation": (
-                "N_A * 1e-6 mol/L per uM * 1e-15 L/um^3 = "
-                "602.214076 particles/(uM*um^3)"
+                "N_A * 1e-6 mol/L per uM * 1e-15 L/um^3 = 602.214076 particles/(uM*um^3)"
             ),
             "association_estimator": (
-                "k_on = events * 602.214076 * V_um3 / "
-                "(2 * integral choose(N_M,2) dt)"
+                "k_on = events * 602.214076 * V_um3 / (2 * integral choose(N_M,2) dt)"
             ),
             "dissociation_estimator": "k_off = events / integral N_D dt",
             "kd_estimator": "Kd_uM = k_off_s^-1 / k_on_uM^-1_s^-1",
         },
         "target": {
-            "association_rate_per_micromolar_s": float(
-                target["association_rate_per_micromolar_s"]
-            ),
+            "association_rate_per_micromolar_s": float(target["association_rate_per_micromolar_s"]),
             "dissociation_rate_per_s": float(target["dissociation_rate_per_s"]),
             "kd_micromolar": float(target["kd_micromolar"]),
         },
         "training_design": {
             "conditions": lock["training_conditions"],
             "seeds": lock["training_seeds"],
-            "fusion_rate_candidates_per_s": list(
-                training["fusion_rate_candidates_per_s"]
-            ),
-            "fission_rate_candidates_per_s": list(
-                training["fission_rate_candidates_per_s"]
-            ),
+            "fusion_rate_candidates_per_s": list(training["fusion_rate_candidates_per_s"]),
+            "fission_rate_candidates_per_s": list(training["fission_rate_candidates_per_s"]),
             "runs": len(training_runs),
             "steps_per_run": int(training["steps"]),
         },
@@ -1201,12 +1589,9 @@ def evaluate_profile(config_path: str) -> dict[str, Any]:
             "locked_fusion_rate_per_s": selected["fusion_rate_per_s"],
             "locked_fission_rate_per_s": selected["fission_rate_per_s"],
             "heldout_inspected_before_lock": False,
-            "phase8_source_snapshot_path": sources["phase8_profile_path"],
-            "phase8_source_snapshot_sha256": sources["phase8_profile_sha256"],
-            "phase8_source_snapshot_bytes": PHASE8_SOURCE_SNAPSHOT.stat().st_size,
-            "phase8_source_snapshot_provenance": sources[
-                "phase8_profile_provenance"
-            ],
+            "execution_config_sha256": config_sha256,
+            "evidence_rebound_without_execution": False,
+            "source_digests_sha256": _canonical_sha256(sources),
         },
         "heldout_design": {
             "conditions": [
@@ -1222,6 +1607,15 @@ def evaluate_profile(config_path: str) -> dict[str, Any]:
             "disjoint_from_training": True,
             "parameters_locked_before_execution": True,
         },
+        "heldout_evidence_admission": {
+            "status": "admitted",
+            "chronology_proven": True,
+            "ordering_schema": ORDERING_SCHEMA,
+            "ordering_records": heldout_ordering_records,
+            "metrics_classification": "admitted_qualification_evidence",
+            "blocker": "",
+            "failure_type": "",
+        },
         "heldout_rates": {**pooled, **intervals},
         "condition_summaries": condition_summaries,
         "statistics": {
@@ -1234,8 +1628,7 @@ def evaluate_profile(config_path: str) -> dict[str, Any]:
             "maximum_split_mean_relative_difference": max_split,
             "total_effective_samples": total_ess,
             "maximum_integrated_autocorrelation_time_samples": max(
-                run["integrated_autocorrelation_time_samples"]
-                for run in heldout_runs
+                run["integrated_autocorrelation_time_samples"] for run in heldout_runs
             ),
             "bootstrap_replicates": int(heldout["bootstrap_replicates"]),
             "bootstrap_seed": int(heldout["bootstrap_seed"]),
@@ -1243,6 +1636,7 @@ def evaluate_profile(config_path: str) -> dict[str, Any]:
         "gates": gates,
         "qualification_pass": qualification_pass,
         "failure_type": "" if qualification_pass else "ReaddyQualificationFailed",
+        "calibration_evidence_status": ("qualified" if qualification_pass else "failed"),
         "blockers": blockers,
         "phase8_scientific_validation": False,
         "scientific_validated": False,
@@ -1258,6 +1652,7 @@ def evaluate_profile(config_path: str) -> dict[str, Any]:
             "lock": result["calibration_lock"],
             "training": training_manifest,
             "heldout": heldout_manifest,
+            "admission": result["heldout_evidence_admission"],
         }
     )
     result["result_sha256"] = _canonical_sha256(result)
@@ -1279,6 +1674,145 @@ def write_direct(config_path: str, output_path: str) -> dict[str, Any]:
     _verify_calibration_evidence(config, config_payload, result)
     _write_json(output, result, int(config["limits"]["maximum_output_bytes"]))
     return result
+
+
+def normalize_package_path(
+    config_path: str, source_path: str, direct_path: str, sema_path: str
+) -> dict[str, Any]:
+    """Rebind retained unadmitted evidence without executing any ReaDDy study run."""
+    config, config_payload = _load_config(config_path)
+    maximum_bytes = int(config["limits"]["maximum_output_bytes"])
+    _, _, source = _read_evidence_json(source_path, RUN_ROOT, maximum_bytes)
+    try:
+        _verify_calibration_evidence(config, config_payload, source)
+    except ReaddyCalibrationEvidenceInvalid:
+        pass
+    else:
+        for raw_path in (direct_path, sema_path):
+            _write_json(_output_path(raw_path), source, maximum_bytes)
+        return source
+
+    claimed_source_identity = source.get("result_sha256")
+    logical_source = {
+        key: value for key, value in source.items() if key != "result_sha256"
+    }
+    source_config_sha256 = source.get("config_sha256")
+    execution_config_sha256 = source.get(
+        "execution_config_sha256", source_config_sha256
+    )
+    if (
+        source.get("schema") != SCHEMA
+        or not isinstance(execution_config_sha256, str)
+        or len(execution_config_sha256) != 64
+        or not isinstance(source_config_sha256, str)
+        or len(source_config_sha256) != 64
+        or claimed_source_identity != _canonical_sha256(logical_source)
+        or source.get("calibration_evidence_status") != "chronology_unproven"
+        or source.get("heldout_evidence_admission", {}).get("chronology_proven")
+        or source.get("heldout_design", {}).get("parameters_locked_before_execution")
+        or source.get("qualification_pass")
+        or source.get("phase8_scientific_validation")
+        or source.get("scientific_validated")
+    ):
+        raise ReaddyCalibrationEvidenceInvalid(
+            "ReaddyCalibrationEvidenceInvalid: rebind source is not intact unadmitted evidence"
+        )
+
+    calibration_lock = source.get("calibration_lock")
+    if not isinstance(calibration_lock, dict):
+        raise ReaddyCalibrationEvidenceInvalid(
+            "ReaddyCalibrationEvidenceInvalid: rebind source lock is missing"
+        )
+    configured_lock_path = _output_path(config["output"]["lock_path"])
+    old_lock_path, old_lock_payload, old_lock = _read_evidence_json(
+        str(calibration_lock.get("path", "")), RUN_ROOT, maximum_bytes
+    )
+    old_lock_identity = old_lock.get("lock_sha256")
+    old_logical_lock = {
+        key: value for key, value in old_lock.items() if key != "lock_sha256"
+    }
+    if (
+        old_lock_path != configured_lock_path
+        or _sha256(old_lock_payload) != calibration_lock.get("file_sha256")
+        or old_lock_identity != calibration_lock.get("lock_sha256")
+        or old_lock_identity != _canonical_sha256(old_logical_lock)
+        or old_lock.get("config_sha256") != source_config_sha256
+    ):
+        raise ReaddyCalibrationEvidenceInvalid(
+            "ReaddyCalibrationEvidenceInvalid: rebind source lock identity differs"
+        )
+    historical_lock_file_sha256 = str(
+        old_lock.get("historical_lock_file_sha256", calibration_lock["file_sha256"])
+    )
+    historical_lock_sha256 = str(
+        old_lock.get("historical_lock_sha256", calibration_lock["lock_sha256"])
+    )
+
+    sources = _verify_sources(config)
+    package = _package_manifest(config)
+    config_sha256 = _sha256(config_payload)
+    lock = dict(old_lock)
+    for key in (
+        "phase8_source_snapshot_path",
+        "phase8_source_snapshot_sha256",
+        "phase8_source_snapshot_bytes",
+        "phase8_source_snapshot_provenance",
+        "molecular_source_snapshot_path",
+        "molecular_source_snapshot_sha256",
+        "molecular_source_snapshot_bytes",
+        "molecular_source_snapshot_provenance",
+        "lock_sha256",
+    ):
+        lock.pop(key, None)
+    lock.update(
+        {
+            "config_sha256": config_sha256,
+            "execution_config_sha256": execution_config_sha256,
+            "evidence_rebound_without_execution": True,
+            "heldout_inspected_before_lock": False,
+            "source_digests": sources,
+            "source_digests_sha256": _canonical_sha256(sources),
+            "package_tree_sha256": package["distribution_tree_sha256"],
+            "historical_lock_file_sha256": historical_lock_file_sha256,
+            "historical_lock_sha256": historical_lock_sha256,
+        }
+    )
+    lock["lock_sha256"] = _canonical_sha256(lock)
+    lock_payload = _write_json(configured_lock_path, lock, maximum_bytes)
+
+    source["config_sha256"] = config_sha256
+    source["execution_config_sha256"] = execution_config_sha256
+    source["evidence_rebound_without_execution"] = True
+    source["source_digests"] = sources
+    source["package_manifest"] = package
+    source["calibration_lock"] = {
+        "path": str(configured_lock_path.relative_to(PROJECT_ROOT)),
+        "file_sha256": _sha256(lock_payload),
+        "lock_sha256": lock["lock_sha256"],
+        "locked_fusion_rate_per_s": lock["locked_fusion_rate_per_s"],
+        "locked_fission_rate_per_s": lock["locked_fission_rate_per_s"],
+        "heldout_inspected_before_lock": False,
+        "execution_config_sha256": execution_config_sha256,
+        "evidence_rebound_without_execution": True,
+        "source_digests_sha256": _canonical_sha256(sources),
+    }
+    source["heldout_design"]["parameters_locked_before_execution"] = False
+    source["evidence_sha256"] = _canonical_sha256(
+        {
+            "lock": source["calibration_lock"],
+            "training": source["training_evidence_manifest"],
+            "heldout": source["heldout_evidence_manifest"],
+            "admission": source["heldout_evidence_admission"],
+        }
+    )
+    source.pop("result_sha256", None)
+    source["result_sha256"] = _canonical_sha256(source)
+    _verify_calibration_evidence(
+        config, config_payload, source, sources=sources, package=package
+    )
+    for raw_path in (direct_path, sema_path):
+        _write_json(_output_path(raw_path), source, maximum_bytes)
+    return source
 
 
 def run_profile(config_path: str, direct_path: str, output_path: str) -> dict[str, Any]:
@@ -1307,11 +1841,20 @@ def main() -> None:
     sema_parser.add_argument("config")
     sema_parser.add_argument("direct")
     sema_parser.add_argument("output")
+    normalize_parser = subparsers.add_parser("normalize-package-path")
+    normalize_parser.add_argument("config")
+    normalize_parser.add_argument("source")
+    normalize_parser.add_argument("direct")
+    normalize_parser.add_argument("sema")
     arguments = parser.parse_args()
     if arguments.command == "direct":
         result = write_direct(arguments.config, arguments.output)
-    else:
+    elif arguments.command == "sema":
         result = run_profile(arguments.config, arguments.direct, arguments.output)
+    else:
+        result = normalize_package_path(
+            arguments.config, arguments.source, arguments.direct, arguments.sema
+        )
     print(json.dumps(result, sort_keys=True))
 
 

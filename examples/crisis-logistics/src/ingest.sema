@@ -28,12 +28,12 @@ simulate def extract_incident(report: Report) -> ExtractedIncident by incident_w
         alpha=0.02,
     )
 
-def stable_incident_id(candidate: ExtractedIncident) -> str !{}:
+def stable_incident_id(candidate: ExtractedIncident):
     # The ID uses deterministic operational fields, not model prose ordering.
     require len(candidate.source_report_ids) >= 1
     return hash_text(candidate.kind, candidate.location.label, candidate.source_report_ids[0])
 
-def candidate_to_incident(candidate: ExtractedIncident, now_epoch_s: i64) -> Incident !{}:
+def candidate_to_incident(candidate: ExtractedIncident, now_epoch_s: i64):
     require len(candidate.summary) > 0
     return Incident(
         id=stable_incident_id(candidate),
@@ -46,7 +46,7 @@ def candidate_to_incident(candidate: ExtractedIncident, now_epoch_s: i64) -> Inc
         updated_epoch_s=now_epoch_s,
     )
 
-def same_incident(existing: Incident, candidate: ExtractedIncident) -> bool !{model.invoke, model.embed}:
+def same_incident(existing: Incident, candidate: ExtractedIncident) !{model.invoke, model.embed}:
     similarity = existing.summary ~= candidate.summary with judge=dedupe_embedder
     if similarity.score < 0.72:
         return false
@@ -59,7 +59,7 @@ def same_incident(existing: Incident, candidate: ExtractedIncident) -> bool !{mo
         alpha=0.02,
     )
 
-def merge_incident(existing: Incident, candidate: ExtractedIncident, now_epoch_s: i64) -> Incident !{model.invoke, model.embed}:
+def merge_incident(existing: Incident, candidate: ExtractedIncident, now_epoch_s: i64) !{model.invoke, model.embed}:
     require len(existing.evidence_report_ids) >= 1
     if same_incident(existing, candidate):
         return Incident(
@@ -75,7 +75,7 @@ def merge_incident(existing: Incident, candidate: ExtractedIncident, now_epoch_s
     return candidate_to_incident(candidate, now_epoch_s)
 
 @CrisisService
-def ingest_reports(reports: list[Report], prior: list[Incident], now_epoch_s: i64) -> list[Incident] !{model.invoke, model.embed}:
+pub def ingest_reports(reports: list[Report], prior: list[Incident], now_epoch_s: i64) -> list[Incident] !{model.invoke, model.embed}:
     # Parallel extraction lets the runtime batch model calls. parallel is fail_fast
     # by default (LANGUAGE §5.17): one failed extraction aborts the batch as a
     # typed ParallelError, so no failed candidate can silently enter the list.

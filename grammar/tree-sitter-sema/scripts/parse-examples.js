@@ -118,6 +118,11 @@ function run(configDir) {
         encoding: 'utf8',
         env: cliEnv,
         stdio: ['ignore', 'pipe', 'pipe'],
+        // The S-expression dump of a large module runs to megabytes
+        // (magna-ev-digital-twin/src/pcb.sema is ~1.6 MB). Node's 1 MB default
+        // made `execFileSync` throw ENOBUFS, which this loop reported as a
+        // parse failure even though the tree held no ERROR node.
+        maxBuffer: 256 * 1024 * 1024,
       });
     } catch (err) {
       // tree-sitter exits non-zero when the tree contains errors; keep stdout.

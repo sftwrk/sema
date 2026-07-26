@@ -8,6 +8,8 @@ use sema_math::{
     dae_backward_euler, heat_crank_nicolson, ode_backward_euler, poisson_dirichlet, wave_leapfrog,
 };
 
+mod common;
+
 const CASES: usize = 16;
 const TIMEOUT: Duration = Duration::from_secs(60);
 const ORACLE: &str = r#"
@@ -96,11 +98,7 @@ for index in range(16):
 "#;
 
 fn python() -> Option<OsString> {
-    std::env::var_os("SEMA_PYTHON").or_else(|| {
-        let path =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.venv/bin/python3");
-        path.is_file().then(|| path.into_os_string())
-    })
+    common::oracle_python_or_explain(None, &["numpy", "scipy"])
 }
 
 fn vector(text: &str) -> Vec<f64> {
@@ -121,7 +119,12 @@ fn assert_vector(kind: &str, index: usize, actual: &[f64], expected: &[f64], tol
 
 #[test]
 fn bounded_stiff_ode_dae_and_pde_match_pinned_scipy() {
-    let python = python().expect("missing pinned differential-equation Python oracle");
+    let Some(python) = python() else {
+        // Unconfigured oracle: `oracle_python_or_explain` already printed the
+        // cause, so skip rather than fail. A CONFIGURED-but-unusable
+        // interpreter panics inside that helper and never reaches here.
+        return;
+    };
     let unique = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()

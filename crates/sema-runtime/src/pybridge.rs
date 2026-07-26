@@ -20,6 +20,7 @@
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::{Rc, Weak};
+use std::time::Duration;
 
 use sema_core::span::Span;
 
@@ -357,8 +358,13 @@ impl PyWorker {
         self.worker.scratch_path()
     }
 
+    #[cfg(test)]
     fn request(&mut self, json: &str) -> Result<Value, ChildError> {
-        let line = self.worker.request(json)?;
+        self.request_with_timeout(json, DEFAULT_WORKER_LIMITS.timeout)
+    }
+
+    fn request_with_timeout(&mut self, json: &str, timeout: Duration) -> Result<Value, ChildError> {
+        let line = self.worker.request_with_timeout(json, timeout)?;
         let resp = match crate::json::parse(&line) {
             Ok(response) => response,
             Err(error) => {
@@ -637,10 +643,24 @@ impl Interp {
 
     /// Ensure the worker is running (lazy start), then run a request.
     pub(crate) fn py_request(&mut self, ctx: &Ctx, json: &str, span: Span) -> ExecResult<Value> {
+        self.py_request_with_timeout(ctx, json, span, DEFAULT_WORKER_LIMITS.timeout)
+    }
+
+    pub(crate) fn py_request_with_timeout(
+        &mut self,
+        ctx: &Ctx,
+        json: &str,
+        span: Span,
+        timeout: Duration,
+    ) -> ExecResult<Value> {
         if let Err(e) = self.ensure_py() {
             return self.err_at(ctx, span, "PythonError", &e);
         }
-        let res = self.py.as_mut().unwrap().request(json);
+        let res = self
+            .py
+            .as_mut()
+            .unwrap()
+            .request_with_timeout(json, timeout);
         match res {
             Ok(v) => Ok(v),
             Err(error) => {

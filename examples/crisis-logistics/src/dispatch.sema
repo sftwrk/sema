@@ -8,7 +8,7 @@ native import geos.routing as routing
 
 assure silver
 
-def haversine_km(a_lat: f64, a_lon: f64, b_lat: f64, b_lon: f64) -> f64 !{}:
+def haversine_km(a_lat: f64, a_lon: f64, b_lat: f64, b_lon: f64):
     require -90.0 <= a_lat <= 90.0 and -180.0 <= a_lon <= 180.0
     require -90.0 <= b_lat <= 90.0 and -180.0 <= b_lon <= 180.0
     ensure result >= 0.0
@@ -21,24 +21,24 @@ def haversine_km(a_lat: f64, a_lon: f64, b_lat: f64, b_lon: f64) -> f64 !{}:
     bounded = min(1.0, max(0.0, haversine))
     return 2.0 * 6371.0 * math.asin(math.sqrt(bounded))
 
-def score_resource(incident: Incident, resource: Resource, risk: RouteRisk) -> f32 !{model.embed}:
+def score_resource(incident: Incident, resource: Resource, risk: RouteRisk) !{model.embed}:
     require resource.capacity >= 0
     distance = haversine_km(incident.location.lat, incident.location.lon, resource.base.lat, resource.base.lon)
     semantic_fit = incident.summary ~= resource.kind with judge=dispatch_embedder
     return semantic_fit.score - (distance / 500.0) - risk.fire_risk - risk.flood_risk
 
-def validate_route_risk(risk: RouteRisk) -> RouteRisk !{}:
+def validate_route_risk(risk: RouteRisk):
     ensure result.eta_seconds >= 0
     ensure 0.0 <= result.fire_risk <= 1.0
     ensure 0.0 <= result.flood_risk <= 1.0
     return risk
 
-def feasible_route(incident: Incident, resource: Resource) -> RouteRisk !{ffi.call, net.connect}:
+def feasible_route(incident: Incident, resource: Resource) !{ffi.call, net.connect}:
     # FFI returns are untrusted at the boundary and must satisfy the pure,
     # fuzzed validator before entering dispatch decisions.
     return validate_route_risk(routing.route_risk(resource.base, incident.location))
 
-def choose_assignment(incident: Incident, resources: list[Resource]) -> Option[DispatchAssignment] !{model.embed, ffi.call, net.connect}:
+def choose_assignment(incident: Incident, resources: list[Resource]) !{model.embed, ffi.call, net.connect}:
     mut best_score = -9999.0
     mut best: Option[DispatchAssignment] = None
     for resource in resources:
@@ -59,7 +59,7 @@ def choose_assignment(incident: Incident, resources: list[Resource]) -> Option[D
             ))
     return best
 
-def sorted_by_deadline(incidents: list[Incident]) -> list[Incident] !{}:
+def sorted_by_deadline(incidents: list[Incident]):
     mut ordered = [incident for incident in incidents]
     mut i = 1
     while i < len(ordered):
@@ -101,7 +101,7 @@ test "haversine is symmetric, zero on identity, and matches the equatorial oracl
     ensure east == west
 
 @CrisisService
-def build_dispatch_plan(incidents: list[Incident], resources: list[Resource], now_epoch_s: i64) -> DispatchPlan !{model.embed, ffi.call, net.connect}:
+pub def build_dispatch_plan(incidents: list[Incident], resources: list[Resource], now_epoch_s: i64) -> DispatchPlan !{model.embed, ffi.call, net.connect}:
     mut assignments: list[DispatchAssignment] = []
     mut unfilled: list[str] = []
     for incident in sorted_by_deadline(incidents):
@@ -138,7 +138,7 @@ event IncidentQuarantined:
     evidence: SemanticsViolation sem "Guard verdict with predicate, judge, and excerpts"
 
 @PublicComms
-def publish_public_briefing(plan: DispatchPlan, incidents: list[Incident]) -> PublicBriefing !{model.invoke, fs.write, net.connect, event.emit, observe.record}:
+pub def publish_public_briefing(plan: DispatchPlan, incidents: list[Incident]) -> PublicBriefing !{model.invoke, fs.write, net.connect, event.emit, observe.record}:
     briefing = draft_public_briefing(plan, incidents)
     safe = PublicBriefing(
         headline=redact_for_public(briefing.headline),
@@ -153,7 +153,7 @@ def publish_public_briefing(plan: DispatchPlan, incidents: list[Incident]) -> Pu
         emit IncidentQuarantined(briefing=safe, evidence=violation)
     return safe
 
-def write_public_update(briefing: PublicBriefing) -> None !{fs.write}:
+def write_public_update(briefing: PublicBriefing) !{fs.write}:
     pass
 
 subscriber quarantine_review on IncidentQuarantined:

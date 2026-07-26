@@ -1,5 +1,7 @@
 //! Kernel correctness against analytic ground truth (LANGUAGE §5.28).
 
+use std::rc::Rc;
+
 use num_bigint::BigInt;
 use num_rational::BigRational;
 use sema_core::ast::DeclKind;
@@ -8,11 +10,11 @@ use sema_core::parser;
 use sema_math::{convolution, cross_correlation, EvalCtx, MathError, MathTruth, MathValue};
 
 /// Parse a single `equation` declaration from source.
-fn equation(src: &str) -> EquationDef {
+fn equation(src: &str) -> Rc<EquationDef> {
     let module = parser::parse(src).expect("parse");
     for d in module.decls {
         if let DeclKind::Equation(eq) = d.kind {
-            return *eq;
+            return Rc::new(*eq);
         }
     }
     panic!("no equation in source");
@@ -41,16 +43,16 @@ fn eval_expr(vars: &[(&str, MathValue)], expr_src: &str) -> Result<MathValue, Ma
 }
 
 fn return_expr(expr_src: &str) -> MathExpr {
-    equation(&format!(
+    let eq = equation(&format!(
         "equation probe() -> f64:\n    return {expr_src}\n"
-    ))
-    .body
-    .into_iter()
-    .find_map(|item| match item.kind {
-        EqItemKind::Return(expr) => Some(expr),
-        _ => None,
-    })
-    .expect("return expression")
+    ));
+    eq.body
+        .iter()
+        .find_map(|item| match &item.kind {
+            EqItemKind::Return(expr) => Some(expr.clone()),
+            _ => None,
+        })
+        .expect("return expression")
 }
 
 fn num(v: Result<MathValue, MathError>) -> f64 {
@@ -194,12 +196,22 @@ fn checked_decompositions_are_public_and_exact_arity() {
         eval_expr(&[], "eigh([[1.0, 2.0], [0.0, 1.0]])"),
         Err(MathError::NonSymmetric { .. })
     ));
-    for name in ["eig", "eigenvalues", "eigenvectors"] {
-        assert!(matches!(
-            eval_expr(&[], &format!("{name}([[1.0]])")),
-            Err(MathError::NotImplemented { symbol, .. }) if symbol == name
-        ));
-    }
+    // `eig`/`eigenvalues`/`eigenvectors` were once unimplemented and this loop
+    // asserted that. They now return real spectra, so what needs defending is
+    // the shape contract: `eig` yields the (values, vectors) pair while the two
+    // narrow spellings yield one half each.
+    let MathValue::Tuple(parts) = eval_expr(&[], "eig([[2.0, 0.0], [0.0, 3.0]])").unwrap() else {
+        panic!("eig did not return (eigenvalues, eigenvectors)")
+    };
+    assert_eq!(parts.len(), 2, "eig returns exactly (values, vectors)");
+    let values = parts[0].as_vector().unwrap();
+    assert_close(values[0], 2.0, 1e-12, "eig first eigenvalue");
+    assert_close(values[1], 3.0, 1e-12, "eig second eigenvalue");
+    let only_values = eval_expr(&[], "eigenvalues([[2.0, 0.0], [0.0, 3.0]])").unwrap();
+    let only_values = only_values.as_vector().unwrap();
+    assert_close(only_values[0], 2.0, 1e-12, "eigenvalues first");
+    assert_close(only_values[1], 3.0, 1e-12, "eigenvalues second");
+    assert!(eval_expr(&[], "eigenvectors([[2.0, 0.0], [0.0, 3.0]])").is_ok());
     for expression in [
         "det()",
         "inv([[1.0]], [[2.0]])",
@@ -650,12 +662,18 @@ fn sets_and_logic() {
     assert_eq!(truth("(1 < 2) ∧ (2 < 3)"), MathTruth::True);
 }
 
-// ---- not-implemented (honestly partial) ----------------------------------
+// ---- spectrum ------------------------------------------------------------
 
+/// `spectrum` used to be a declared-but-unimplemented kernel and this test
+/// asserted `NotImplemented`. It is implemented now, so the test defends the
+/// actual contract: the eigenvalues of a diagonal matrix, in ascending order.
 #[test]
-fn spectrum_not_implemented() {
-    let e = eval_expr(&[], "spectrum([[1.0, 0.0], [0.0, 2.0]])");
-    assert!(matches!(e, Err(MathError::NotImplemented { .. })));
+fn spectrum_returns_ascending_eigenvalues() {
+    let spectrum = eval_expr(&[], "spectrum([[1.0, 0.0], [0.0, 2.0]])").unwrap();
+    let values = spectrum.as_vector().unwrap();
+    assert_eq!(values.len(), 2);
+    assert_close(values[0], 1.0, 1e-12, "first eigenvalue");
+    assert_close(values[1], 2.0, 1e-12, "second eigenvalue");
 }
 
 // ---- end-to-end: ridge regression loss + gradient ------------------------
@@ -711,9 +729,9 @@ fn eval_grad_ridge(ctx: &mut EvalCtx) -> Vec<f64> {
 /// Build the AST for `∇ridge_loss(w, X, y, lam)` by parsing an equation.
 fn grad_call_expr() -> MathExpr {
     let eq = equation("equation probe() -> f64:\n    return ∇ridge_loss(w, X, y, lam)\n");
-    for item in eq.body {
-        if let EqItemKind::Return(e) = item.kind {
-            return e;
+    for item in &eq.body {
+        if let EqItemKind::Return(e) = &item.kind {
+            return e.clone();
         }
     }
     unreachable!()

@@ -17,7 +17,17 @@ from typing import Any
 import numpy as np
 import torch
 
-PROJECT_ROOT = Path(os.environ.get("BIOLOGICAL_COMPUTER_ROOT", Path(__file__).resolve().parents[2])).resolve()
+def find_project_root() -> Path:
+    override = os.environ.get("BIOLOGICAL_COMPUTER_ROOT")
+    candidates = [Path(override)] if override else list(Path(__file__).resolve().parents)
+    for candidate in candidates:
+        resolved = candidate.resolve()
+        if (resolved / "portable.toml").is_file() and (resolved / "src" / "portable.sema").is_file():
+            return resolved
+    raise RuntimeError("PortabilityConfigInvalid: biological-computer project root unavailable")
+
+
+PROJECT_ROOT = find_project_root()
 RUN_ROOT = PROJECT_ROOT / "runs"
 
 
@@ -76,6 +86,13 @@ def canonical_json(value: Any) -> bytes:
     return json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
 
 
+def logical_project_path(path: Path) -> str:
+    resolved = path.resolve()
+    if not resolved.is_relative_to(PROJECT_ROOT):
+        raise PortabilityInputInvalid("logical path is outside project root")
+    return resolved.relative_to(PROJECT_ROOT).as_posix()
+
+
 def confined_file(raw_path: str, root: Path, max_bytes: int) -> tuple[Path, bytes]:
     path = Path(raw_path)
     if not path.is_absolute():
@@ -102,6 +119,7 @@ def load_config(config_path: str) -> tuple[dict[str, Any], bytes]:
         raise PortabilityConfigInvalid("unsupported schema")
     benchmark = config.get("benchmark", {})
     distributed = config.get("distributed", {})
+    admission = config.get("admission", {})
     if (
         int(benchmark.get("batch", 0)) <= 0
         or int(benchmark.get("steps", 0)) <= 0
@@ -111,6 +129,9 @@ def load_config(config_path: str) -> tuple[dict[str, Any], bytes]:
         or not 0 < int(distributed.get("stable_step", 0)) < int(distributed.get("kill_step", 0))
         or int(distributed.get("kill_step", 0)) >= int(distributed.get("total_steps", 0))
         or int(distributed.get("kill_worker", -1)) not in range(int(distributed.get("workers", 0)))
+        or admission.get("require_cross_node_distributed_validated") is not True
+        or admission.get("require_physical_device_loss_validated") is not True
+        or admission.get("require_sema_bridge_zero_copy_validated") is not True
     ):
         raise PortabilityConfigInvalid("bounded benchmark or distributed protocol parameters are invalid")
     return config, payload
@@ -719,7 +740,8 @@ def distributed_recovery_evidence(
         "corrupt_checkpoint_blocked": corruption_blocked,
         "partial_checkpoint_blocked": corruption_blocked,
         "worker_loss_failure_validated": worker_loss_pass,
-        "distributed_validated": distributed_pass,
+        "same_node_distributed_process_pass": distributed_pass,
+        "distributed_validated": False,
         "cross_node_distributed_validated": False,
         "checkpoint_pass": distributed_pass,
     }
@@ -769,6 +791,22 @@ def device_loss_evidence(
         "physical_device_loss_observed": False,
         "physical_device_loss_validated": False,
     }
+
+
+def phase9_admission_pass(
+    local_technical_pass: bool,
+    direct_parity_pass: bool,
+    cross_node_distributed_validated: bool,
+    physical_device_loss_validated: bool,
+    sema_bridge_zero_copy_validated: bool,
+) -> bool:
+    return (
+        local_technical_pass
+        and direct_parity_pass
+        and cross_node_distributed_validated
+        and physical_device_loss_validated
+        and sema_bridge_zero_copy_validated
+    )
 
 
 def backend_identity(config: dict[str, Any]) -> tuple[dict[str, Any], str]:
@@ -848,12 +886,22 @@ def evaluate_profile(config_path: str, evidence_dir: Path) -> tuple[dict[str, An
     cpu_p95 = p95(cpu_timings)
     gpu_p95 = p95(gpu_timings) if gpu_timings else 0.0
     single_node_pass = scientific_parity_pass and bulk["bulk_abi_pass"]
-    core_pass = (
+    same_node_distributed_process_pass = distributed["same_node_distributed_process_pass"]
+    local_technical_pass = (
         single_node_pass
+        and bulk["cpu_zero_copy"]
+        and same_node_distributed_process_pass
         and distributed["checkpoint_pass"]
         and distributed["worker_loss_failure_validated"]
-        and distributed["distributed_validated"]
-        and device_loss["device_loss_failure_validated"]
+        and device_loss["device_loss_injection_observed"]
+        and device_loss["device_loss_recovery_pass"]
+    )
+    phase9_admitted = phase9_admission_pass(
+        local_technical_pass,
+        False,
+        distributed["cross_node_distributed_validated"],
+        device_loss["physical_device_loss_validated"],
+        bulk["sema_bridge_zero_copy_validated"],
     )
     result: dict[str, Any] = {
         "schema": "sema.portability-result/v2",
@@ -895,11 +943,13 @@ def evaluate_profile(config_path: str, evidence_dir: Path) -> tuple[dict[str, An
         "cpu_profile_qualified": cpu_qualified,
         "gpu_profile_qualified": gpu_qualified,
         "single_node_portability_pass": single_node_pass,
-        "portable_core_validated": core_pass,
+        "local_technical_pass": local_technical_pass,
+        "portable_core_validated": phase9_admitted,
         "direct_parity_pass": False,
-        "phase9_validated": False,
+        "phase9_admitted": phase9_admitted,
+        "phase9_validated": phase9_admitted,
         "scientific_validated": False,
-        "evidence_class": "measured_phase9_core" if core_pass else "incomplete_phase9_core",
+        "evidence_class": "local_technical_evidence" if local_technical_pass else "implemented_unvalidated",
     }
     result["result_sha256"] = sha256(canonical_json(result))
     return result, validation
@@ -990,9 +1040,13 @@ def run_profile(config_path: str, oracle_path: str, output_path: str) -> dict[st
         "worker_loss_failure_validated",
         "distributed_validated",
         "cross_node_distributed_validated",
+        "same_node_distributed_process_pass",
         "device_loss_evidence_kind",
         "device_loss_failure_validated",
         "physical_device_loss_validated",
+        "sema_bridge_zero_copy_validated",
+        "local_technical_pass",
+        "phase9_admitted",
         "portable_core_validated",
     )
     direct_parity_pass = (
@@ -1002,14 +1056,21 @@ def run_profile(config_path: str, oracle_path: str, output_path: str) -> dict[st
     )
     result["direct_oracle_result_sha256"] = expected
     result["direct_oracle_artifact_sha256"] = sha256(oracle_payload)
-    result["direct_oracle_path"] = str(oracle_file)
+    result["direct_oracle_path"] = logical_project_path(oracle_file)
     result["direct_residual"] = direct_residual
     result["direct_parity_pass"] = direct_parity_pass
-    result["phase9_validated"] = bool(result["portable_core_validated"] and direct_parity_pass)
+    phase9_admitted = phase9_admission_pass(
+        result["local_technical_pass"],
+        direct_parity_pass,
+        result["cross_node_distributed_validated"],
+        result["physical_device_loss_validated"],
+        result["sema_bridge_zero_copy_validated"],
+    )
+    result["phase9_admitted"] = phase9_admitted
+    result["phase9_validated"] = phase9_admitted
+    result["portable_core_validated"] = phase9_admitted
     result["evidence_class"] = (
-        "validated_phase9_technical_portability"
-        if result["phase9_validated"]
-        else "incomplete_phase9_technical_portability"
+        "local_technical_evidence" if result["local_technical_pass"] else "implemented_unvalidated"
     )
     result.pop("result_sha256", None)
     result["result_sha256"] = sha256(canonical_json(result))

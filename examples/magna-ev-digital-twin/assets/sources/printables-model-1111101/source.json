@@ -1,0 +1,47 @@
+{
+  "schema": "sema.circuitframe-source-artifact/v1",
+  "id": "printables-model-1111101-stl-4641564",
+  "title": "Tesla Model Y (high detail)",
+  "role": "community-reference exterior surface",
+  "canonical_url": "https://www.printables.com/model/1111101-tesla-model-y-high-detail/files",
+  "original_url": "https://sketchfab.com/3d-models/tesla-model-y-3d-printable-file-stl-2-6e583cdf2bd24adea32737e2db33b671",
+  "retrieved_at": "2026-07-22",
+  "attribution": {
+    "remix_author": "Spark Models (@VolkswagenAr_2310776)",
+    "original_author": "SueRoger",
+    "statement": "Tesla Model Y (high detail) by Spark Models, remixed from SueRoger, used under CC BY 4.0."
+  },
+  "license": {
+    "printables_id": "1",
+    "name": "Creative Commons — Attribution",
+    "spdx": "CC-BY-4.0",
+    "url": "https://creativecommons.org/licenses/by/4.0/",
+    "commercial_use": true,
+    "remixing": true,
+    "attribution_required": true
+  },
+  "artifact": {
+    "path": "tesla-model-y.stl",
+    "format": "binary STL",
+    "bytes": 80393184,
+    "sha256": "aaf8a0da316b913b4559bcaa84f5a8cb9ae3e306b1297ee5d6e53b0c9ce0561b",
+    "triangles": 1607862,
+    "raw_bounds": {
+      "minimum": [-43.273128509521484, -92.66036987304688, 0.0],
+      "maximum": [42.97882843017578, 103.57617950439453, 66.30824279785156],
+      "dimensions": [86.25195693969727, 196.2365493774414, 66.30824279785156]
+    }
+  },
+  "authority": {
+    "render": "accepted with attribution and visible community-reference fidelity",
+    "simulation": "exterior envelope only after dimensional normalization; not an engineering surface",
+    "manufacturing": "prohibited as authority",
+    "engineering_export": "source-derived visualization only with attribution and provenance"
+  },
+  "limitations": [
+    "Community-authored printable remix, not Tesla or Magna CAD.",
+    "Exterior visual reference only; no authoritative product structure, materials, mass, interfaces, circuits, or manufacturing features.",
+    "Trademark and trade-dress permissions are separate from the CC BY copyright license; presentation assets must remove logos and disclaim endorsement.",
+    "Dimensional normalization and any topology repair are derived transformations and must remain recorded in the generated-asset manifest."
+  ]
+}

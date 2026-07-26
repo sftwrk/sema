@@ -63,8 +63,8 @@ impl Interp {
             let StmtKind::Directive { name, args, .. } = &stmt.kind else {
                 continue;
             };
-            match name.as_str() {
-                "var" => {
+            match name {
+                Directive::Var => {
                     // `var x in <domain>` parses as `Binary{In, Name(x), domain}`.
                     let Some(arg) = args.first() else { continue };
                     let ExprKind::Binary {
@@ -93,7 +93,7 @@ impl Interp {
                     let domain = self.iter_values(ctx, right, right.span)?;
                     vars.push((vname.clone(), domain));
                 }
-                "constraint" => {
+                Directive::Constraint => {
                     if let Some(e) = args.first() {
                         constraints.push(e.clone());
                     }

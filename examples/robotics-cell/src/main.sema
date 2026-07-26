@@ -4,7 +4,7 @@ from robotics_cell.supervision import run_supervised_order
 
 assure gold
 
-def read_work_orders(path: str) -> list[WorkOrder] !{fs.read}:
+def read_work_orders(path: str) !{fs.read}:
     return []
 
 @CellRuntime

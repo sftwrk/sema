@@ -3,11 +3,13 @@
 assure silver
 
 
-struct ReaddyCalibrationResult:
+pub struct ReaddyCalibrationResult:
     schema: str
     profile_id: str
     config_sha256: str
+    execution_config_sha256: str
     evidence_sha256: str
+    evidence_rebound_without_execution: bool
     result_sha256: str
     source_digests: dict[str, str]
     package_manifest: dict[str, any]
@@ -16,11 +18,13 @@ struct ReaddyCalibrationResult:
     training_design: dict[str, any]
     calibration_lock: dict[str, any]
     heldout_design: dict[str, any]
+    heldout_evidence_admission: dict[str, any]
     heldout_rates: dict[str, any]
     condition_summaries: list[dict[str, any]]
     statistics: dict[str, any]
     gates: dict[str, bool]
     qualification_pass: bool
+    calibration_evidence_status: str
     failure_type: str
     blockers: list[str]
     phase8_scientific_validation: bool
@@ -32,13 +36,18 @@ struct ReaddyCalibrationResult:
     invariant schema == "sema.readdy-calibration-result/v1"
     invariant len(profile_id) > 0
     invariant len(config_sha256) == 64
+    invariant len(execution_config_sha256) == 64
     invariant len(evidence_sha256) == 64
     invariant len(result_sha256) == 64
     invariant len(source_digests["phase8_profile_sha256"]) == 64
     invariant len(source_digests["molecular_result_sha256"]) == 64
     invariant calibration_lock["heldout_inspected_before_lock"] == false
     invariant heldout_design["disjoint_from_training"] == true
-    invariant heldout_design["parameters_locked_before_execution"] == true
+    invariant heldout_design["parameters_locked_before_execution"] == heldout_evidence_admission["chronology_proven"]
+    invariant not qualification_pass or heldout_evidence_admission["chronology_proven"]
+    invariant calibration_evidence_status == "qualified" or calibration_evidence_status == "failed" or calibration_evidence_status == "chronology_unproven"
+    invariant heldout_evidence_admission["chronology_proven"] or calibration_evidence_status == "chronology_unproven"
+    invariant heldout_evidence_admission["chronology_proven"] or failure_type == "ReaddyCalibrationChronologyUnproven"
     invariant phase8_scientific_validation == false
     invariant scientific_validated == false
     invariant qualification_pass or len(failure_type) > 0
@@ -46,7 +55,7 @@ struct ReaddyCalibrationResult:
     invariant runtime_seconds >= 0.0
 
 
-bridge python.inline readdy_calibration_backend from "foreign/python/readdy_calibration_backend.py":
+pub bridge python.inline readdy_calibration_backend from "foreign/python/readdy_calibration_backend.py":
     deps "python>=3.12,<3.13", "numpy==2.4.1", "readdy==2.0.14"
     expose:
         def run_profile(config_path: str, direct_path: str, output_path: str) -> ReaddyCalibrationResult !{ffi.call}:

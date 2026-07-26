@@ -23,11 +23,11 @@ struct ControlOutcome:
     audits: list[std.adaptive_dynamics.ModelTransition]
 
 
-def selection_policy() -> SelectionPolicy !{}:
+pub def selection_policy() -> SelectionPolicy !{}:
     return SelectionPolicy(min_validation_improvement=0.3, max_validation_error=0.02, max_invariant_violations=0, min_dwell_steps=8, hysteresis_margin=0.02, required_horizon_steps=4)
 
 
-def calibrated_detector(stream: list[Observation], calibration_count: int, dt: f64, parameters: LorenzParameters) -> ResidualDetector !{}:
+pub def calibrated_detector(stream: list[Observation], calibration_count: int, dt: f64, parameters: LorenzParameters) -> ResidualDetector !{}:
     require calibration_count >= 4 and calibration_count < len(stream)
     residuals = transition_errors(stream, 0, calibration_count, dt, parameters)
     center = mean(residuals)
@@ -38,7 +38,7 @@ def calibrated_detector(stream: list[Observation], calibration_count: int, dt: f
     return detector
 
 
-def detect_regime(stream: list[Observation], calibration_count: int, dt: f64) -> RegimeDetection !{}:
+def detect_regime(stream: list[Observation], calibration_count: int, dt: f64) !{}:
     detector = calibrated_detector(stream, calibration_count, dt, nominal_parameters())
     mut current = detector
     for index in range(calibration_count + 1, len(stream)):
@@ -49,7 +49,7 @@ def detect_regime(stream: list[Observation], calibration_count: int, dt: f64) ->
     return RegimeDetection.absent(current.baseline_mean, current.baseline_scale)
 
 
-def append_audit(audits: list[std.adaptive_dynamics.ModelTransition], kind: TransitionKind, from_model_id: str, to_model_id: str, regime: RegimeStatus, adaptation: AdaptationMode, reason: str, evidence: list[std.epistemic.Evidence], occurred_at: f64) -> list[std.adaptive_dynamics.ModelTransition] !{}:
+def append_audit(audits: list[std.adaptive_dynamics.ModelTransition], kind: TransitionKind, from_model_id: str, to_model_id: str, regime: RegimeStatus, adaptation: AdaptationMode, reason: str, evidence: list[std.epistemic.Evidence], occurred_at: f64) !{}:
     mut updated = []
     for item in audits:
         updated.append(item)
@@ -57,7 +57,7 @@ def append_audit(audits: list[std.adaptive_dynamics.ModelTransition], kind: Tran
     return updated
 
 
-def run_control(stream: list[Observation], dt: f64, error_limit: f64, detection_step: int, adaptation_step: int, baseline_mean: f64, baseline_scale: f64, initial_model: ModelDescriptor, fits: CandidateBundle, policy: SelectionPolicy) -> Result[ControlOutcome, str] !{}:
+def run_control(stream: list[Observation], dt: f64, error_limit: f64, detection_step: int, adaptation_step: int, baseline_mean: f64, baseline_scale: f64, initial_model: ModelDescriptor, fits: CandidateBundle, policy: SelectionPolicy) !{}:
     mut detector = make_detector(16, 3, 5.0, 3, baseline_mean, baseline_scale)
     mut active_model = initial_model
     mut active_parameters = nominal_parameters()
@@ -132,7 +132,7 @@ def run_control(stream: list[Observation], dt: f64, error_limit: f64, detection_
     return Ok(ControlOutcome(model=active_model, parameters=active_parameters, recovery_step=recovery_step, horizon_at_detection=horizon_at_detection, horizon_after_recovery=horizon_after_recovery, metrics=metrics, audits=audits))
 
 
-def run_adaptive(stream: list[Observation], calibration_count: int, dt: f64, error_limit: f64) -> Result[AdaptiveRuntimeResult, str] !{}:
+pub def run_adaptive(stream: list[Observation], calibration_count: int, dt: f64, error_limit: f64) -> Result[AdaptiveRuntimeResult, str] !{}:
     require len(stream) > calibration_count + 12
     detection = detect_regime(stream, calibration_count, dt)
     match detection:

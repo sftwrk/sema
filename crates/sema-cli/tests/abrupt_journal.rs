@@ -6,6 +6,8 @@ use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
+mod common;
+
 fn run_dirs(root: &Path) -> Vec<PathBuf> {
     let Ok(entries) = fs::read_dir(root.join(".sema/runs")) else {
         return Vec::new();
@@ -23,8 +25,7 @@ fn run_dirs(root: &Path) -> Vec<PathBuf> {
 
 #[test]
 fn abruptly_terminated_run_is_inspectable_but_never_replay_evidence() {
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("abrupt-journal-{}", std::process::id()));
+    let root = common::fixture_root("abrupt-journal");
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(

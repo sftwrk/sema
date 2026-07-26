@@ -2,7 +2,7 @@
   "name": "sema-language",
   "displayName": "Sema Language",
   "description": "Syntax highlighting and language server client for the Sema programming language",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "publisher": "sema-project",
   "license": "MIT",
   "engines": {

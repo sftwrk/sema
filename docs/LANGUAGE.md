@@ -157,6 +157,32 @@ whole-project pass (a function typed in one module is checked at its call sites 
 grown incrementally toward full local inference — the linter a type system would give you,
 today, with zero false positives on the example corpus.
 
+**Return-type inference.** `-> T` is required on a module's **public surface** (§5.18) and
+optional on everything private to it. On an exported symbol the annotation is the API
+contract that docs (§5.23), the LSP, and cross-module checking read, so omitting it is a
+compile error naming the requirement; on a private helper it restates what the body already
+says, so `sema check` derives it instead by joining the types of every `return` plus — when
+control can reach the end of the body — the implicit fall-off, which yields `None`. The
+inferred type is published to callers in the same module exactly as a written one would be.
+
+Inference is refused rather than guessed wherever the answer is not forced by the body, and
+every refusal is a compile error naming the fix:
+- *Two `return`s that no single type admits* — reported at the later one, naming both types.
+  Widening to `any` would hand callers a type that documents nothing and checks nothing.
+- *A value on one path and nothing on another* — a bare `return`, or an end of body control
+  can reach, beside a `return <expr>`. `Option[T]` and `T | None` are different types
+  (§3.1, §5.20), so which one is meant is the author's call, not the checker's.
+- *Recursion* — any def in a cycle of un-annotated defs. Resolving one needs a fixed point
+  over the type lattice; annotating any single member of the cycle frees the rest.
+- *Generators* — `stream def`, or any body containing `yield`. A generator returns the
+  `Stream[U]` it produces (§5.6), which is not what its `return`s or `yield`s evaluate to.
+
+A body the checker cannot read at all — `simulate`, `by <model>`, `ported ... from`, a
+signature-only method, or a decorated def, whose decorator *replaces* the call's result
+(§5.53) — is typed `any` as before: nothing is inferred and nothing new is rejected. An
+`impl` method may omit `-> T` and inherit the return type its trait declares, and the body is
+then checked against it: the trait signature is the authority on the contract (§3.9).
+
 **Runtime call boundary.** An ordinary `def` binds positional arguments, keyword arguments,
 defaults, `*args`, and `**kwargs` before executing its body. Supported concrete annotations
 are checked at entry and return (including lossless `int` to `f64` widening), while erased
@@ -440,12 +466,20 @@ Authority is always conspicuous, never the silent default (object-capability
 discipline; `unsafe`-style opt-in). Two rules make this enforceable rather than
 aspirational:
 
-- **`assure silver`+ requires an explicit row** on every declared function (`sema check`
-  errors otherwise). Inference stays an `assure bronze` ergonomic; the published surface
-  — the verification cache key (§3.4) and the caller contract — must state the row so a
-  later `code.exec` shows up as a *signature diff*, not a silent change. Exempt because
-  their row is derived elsewhere: `simulate`/`by` model-backed defs (§5.22),
-  `ported def ... from` ports (INTEROP), and `provide` (no row slot, §5.15).
+- **`assure silver`+ requires an explicit row where the omission hides something.**
+  Inference is real (`sema check` derives each row from the call graph and checks it),
+  so the mandate applies only when it would buy something: the inferred row is
+  **non-empty** (a capability boundary belongs at the signature), the callable is on
+  the module's **public surface** (§5.18 — the verification cache key (§3.4) and the
+  caller contract must state the row, so a later `code.exec` shows up as a *signature
+  diff*), or inference could **not determine** the row (dynamic dispatch, a call
+  through a function-typed value, a foreign boundary — what cannot be proven degrades
+  to *annotation required*). A module-private callable with a provably empty row needs
+  no annotation. Exempt outright because their row is derived elsewhere rather than
+  inferred — this is why a `ported def` is undetermined without ever being asked to
+  annotate: `simulate`/`by` model-backed defs (§5.22), `ported def ... from` ports
+  (INTEROP, row derived from the differential-tested port), and `provide` (no row
+  slot, §5.15).
 - **`!{*}` is the explicit all-effects top** (`⊤`) — a loud, greppable escape hatch for
   spikes and REPL work, *not* the meaning of silence. `sema check` warns on it at `bronze`
   and errors at `silver`+, and the runtime refuses to admit a `!{*}` row under any policy
@@ -664,7 +698,7 @@ tier** is claimed with a signature contract — no new keyword, the claim
 vocabulary is contracts (§5.4), exactly like `ensure semantics(...)`:
 
 ```sema
-def mean_floor(xs: list[int]) -> int !{}:
+def mean_floor(xs: list[int]) -> int:
     require len(xs) > 0
     ensure total
     return sum(xs) // len(xs)
@@ -692,7 +726,9 @@ claim is actually provable:
   (`list`/`tuple`/`dict`/`set` over exact types), and user structs/enums
   whose fields are recursively exact. **Floats are excluded**: Sema floats
   raise typed errors on non-finite results (§ Numerics), so even `+` is
-  partial there. The effect row must be the explicit `!{}`.
+  partial there. The effect row must be **empty** — either the declared `!{}` or an
+  omitted row inference *proves* empty (§3.6); a row inference cannot determine is
+  not a proof of purity and is refused.
 - **Termination**: `while` is rejected; `loop until` requires `max_iters`;
   `for`/comprehension iterables must be provably finite (literals, `range`,
   exact-collection parameters, locals only ever bound to finite collections,
@@ -798,13 +834,51 @@ trait Mergeable:
     def combine(self, other: Self) -> Self !{}                     # required
     law associative: combine(combine(a, b), c) == combine(a, combine(b, c))
 
-struct Money (Mergeable, Semantic):
+pub struct Money (Mergeable, Semantic):
     currency: Currency
     minor_units: i64
     def combine(self, other: Money) -> Money !{}:
         require self.currency == other.currency
         return Money(currency=self.currency, minor_units=self.minor_units + other.minor_units)
 ```
+
+**Laws: what a `law` clause means.** A law is a *universally quantified property over the
+implementing type*. `law associative: combine(combine(a, b), c) == combine(a, combine(b, c))`
+has three free identifiers and no binder, so the binding convention is fixed by these rules,
+applied in order:
+
+1. A name that is a method of the trait — or of one of its supertraits — is a **method
+   reference**, callable receiver-first: `combine(a, b)` means `a.combine(b)`. The explicit
+   `a.combine(b)` form is equally valid, and is the only form available for a method taking
+   `*args`/`**kwargs`.
+2. A name bound by a binder *inside* the property — a lambda parameter, a comprehension
+   pattern — belongs to that binder, over exactly the subexpression it governs.
+3. A name that resolves in the **trait's declaring module** (a module-level binding, an
+   import, a prelude name) keeps that meaning. Laws are written next to their trait, so that
+   is the scope their author was in.
+4. Every remaining free name is **implicitly universally quantified over `Self`**. Distinct
+   names quantify independently: `a`, `b` and `c` above are three separate draws.
+
+Rule 3 outranks rule 4 deliberately — a law that wants to name a constant must be able to.
+The property must be truth-valued: a `bool`, or a definite `Truth` from the three-valued
+connectives (`⇒`, `⇔`, `¬`). A law that is not a boolean-valued expression — an `int`, a
+list, a bare identifier — is a `sema check` error at the property's own span.
+
+**How laws are discharged.** `sema assure` (§5.7) instantiates every law of a trait, and of
+its supertraits, against every type the project declares as conforming — through the header
+list or through `impl Trait for Type` — and property-tests it: 64 generated cases per law,
+the same budget an `ensure` postcondition gets, drawn by the same type-directed generators.
+A law with no free identifiers is a closed proposition and runs once. Results are reported
+per `(trait, law, type)` and are of exactly three kinds:
+
+- **no counterexample found in N cases** — falsification evidence, *not* a proof;
+- **falsified**, with the generated assignment that refutes it;
+- **not exercised**, with the reason — most often that `Self` cannot be generated (a
+  function-valued field, say). A law that never ran is never reported as a law that held; it
+  is inadequate evidence, which is amber, never green.
+
+A falsified law fails `assure` exactly where a falsified `ensure` does, and a mutant that
+breaks a law is a killed mutant.
 
 **Default (provided) methods.** A trait method that carries a body is a default: it is
 written once and grafted onto every conforming type that does not override it (the type's
@@ -864,6 +938,8 @@ struct Rule (Renderer):
 
 def render_all(items: list[Renderer]) -> str !{}:    # one list, many concrete types
     return "\n".join([it.render() for it in items])  # dispatched dynamically
+# The row stays explicit here: `it.render()` is resolved by runtime type, so
+# inference cannot determine the row and §3.6 asks for the annotation.
 ```
 
 Method calls on a trait-object value resolve against the concrete runtime type (the same
@@ -887,9 +963,10 @@ with `impl Trait for Type:` — the out-of-line form is how FFI/opaque values ga
 adapters (§3.2) and how prelude types conform retroactively. **Conformance is checked**
 (§5.7 static leg): a type that declares a user-defined trait but leaves a required method
 unimplemented — its own or a supertrait's, and not covered by a default — is a hard `sema
-check` error naming the missing methods. Trait `law` clauses feed the L1 property engine: an
-`unordered` parallel reduce (§5.17) demands `Mergeable` with a killed-mutant record for
-`associative`, which is what "proved associative" concretely means. Core prelude traits:
+check` error naming the missing methods. Trait `law` clauses feed the L1 property engine
+(see "How laws are discharged" above): an `unordered` parallel reduce (§5.17) demands
+`Mergeable` with a killed-mutant record for `associative` — the strongest thing the engine
+can say, which is "no counterexample survived", never "proved". Core prelude traits:
 `Semantic` (embedding + canonical flattening), `Iterable`/`Iterator` (§3.1), `Hashable`,
 `Eq`/`Ord`, `Mergeable`. Blanket implementations and specialization are excluded from v0.1
 (coherence: at most one `impl` per (trait, type) pair, orphan rule as in Rust).
@@ -1040,7 +1117,7 @@ types kept their ordinary behavior. Sema keeps that idea but makes it typed, eff
 policy-confined, and contract-gated.
 
 ```sema
-operator +(left: Money, right: Money) -> Money !{}:
+operator +(left: Money, right: Money) -> Money:
     require left.currency == right.currency
     return Money(currency=left.currency, minor_units=left.minor_units + right.minor_units)
 
@@ -1680,16 +1757,16 @@ codebase growth beyond these paths is future work contingent on the Q4 feedback 
 not a silent omission.
 
 ```sema
-def gates_hold() -> bool !{}:
+def gates_hold() -> bool:
     # An ordinary user predicate — evaluated and journaled per gate as
     # decision:heal.gate. Conservative until a real replay harness exists:
     # a failing gate rejects the patch, loudly.
     return false
 
-def cached_summaries() -> str !{}:
+def cached_summaries() -> str:
     return "FALLBACK-VALUE"                      # contract-declared degraded mode
 
-def ingest_batch() -> str !{}:
+def ingest_batch() -> str:
     require 1 == 2                               # the fault under supervision
     return "never"
 
@@ -2131,7 +2208,7 @@ component TrainerRuntime:
         cfg: TrainConfig
         writer: ModelClient named "writer"
         telemetry: Telemetry
-    def checkpoint_dir() -> Path !{}:
+    def checkpoint_dir() -> Path:
         return cfg.paths.checkpoint_dir
 
 provide writer_model(cfg: TrainConfig) -> ModelClient lifetime singleton:
@@ -2309,10 +2386,10 @@ worker ReconcileWorkers:
 def reconcile_statement(lines: list[BankLine], ledger: list[LedgerEntry]) -> list[ReconciliationDecision] !{model.embed, observe.record}:
     return parallel lines map line => decide_match(line, ledger) by ReconcileWorkers
 
-def first_exact_match(bank: BankLine, ledger: list[LedgerEntry]) -> Option[LedgerEntry] !{}:
+def first_exact_match(bank: BankLine, ledger: list[LedgerEntry]) -> Option[LedgerEntry]:
     return parallel ledger find entry => exact_amount_match(bank, entry) ordered
 
-def total_amount(lines: list[BankLine]) -> Money !{}:
+def total_amount(lines: list[BankLine]) -> Money:
     return parallel lines reduce Money.zero with (acc, line) => acc + line.amount ordered
 
 def stream_incidents(reports: list[Report]) -> Stream[ExtractedIncident] !{model.invoke}:
@@ -2413,9 +2490,25 @@ public surface. This defines the terms the rest of the spec already uses: the **
 signature** (§5.4) is the signature of a `pub` declaration including its contract clauses —
 the cache key of the verification economy; the **module** is the attachment unit for
 `assure` grades, module-level policies (§5.8), and derived-monitor SMG budgets (§5.9).
-Grade precedence is manifest `[assurance] default` < module `assure` declaration <
-per-function `@assure`. Cyclic imports are compile errors. `native import` / `ported
+Grade precedence is a **floor**, not most-specific-wins: the effective grade is the
+strongest of the manifest `[assurance] default`, the module `assure` declaration, and a
+per-function `@assure`. Each level may *raise* the bar and none may lower it, so a single
+module declaring `assure bronze` cannot weaken a gold project. An explicit `sema assure
+--grade G` overrides all three, but it does not relax the static check gate: `sema check`
+still runs at the project's own declared floor, so `--grade bronze` cannot waive what a
+project demands of itself. Cyclic imports are compile errors. `native import` / `ported
 import` (§5.10) share this resolution but enter through membranes.
+
+**Granularity.** Visibility is per *declaration*, and members follow their container: a
+`pub enum` exports its variants, a `pub struct` its fields, a `pub trait` its members, and
+a method reached through `impl` is visible exactly when the type or trait it is attached to
+is. There is no per-field, per-variant, or per-method marker. Every declaration kind that
+binds an importable name carries the marker — `def`/`provide`, `agent`, `circuit`,
+`struct`, `enum`, `trait`, the soft-keyword suites (a `pub policy` also exports the
+functions declared inside it), `model`, `bridge`, `equation`, and `import` (the re-export
+form). The two kinds that bind no importable name **reject** `pub` rather than accepting a
+marker that would mean nothing: `operator`, which dispatches on its symbol, and `theorem`,
+which is a static proof obligation with no runtime value.
 
 **Dynamic semantics.** Module initialization is deterministic and effect-checked: top-level
 statements run once, in dependency order, under the module's policy attachment; a module
@@ -3393,7 +3486,7 @@ equation ridge_loss(w: Vec[f64], X: Matrix[f64], y: Vec[f64], lam: f64) -> f64:
 equation fit(X: Matrix[f64], y: Vec[f64], lam: f64) -> Approx[Vec[f64]]:
     return argmin_{w ∈ Reals(cols(X))} ridge_loss(w, X, y, lam)
 
-def step(w: Vec[f64], lr: f64) -> Vec[f64] !{}:
+def step(w: Vec[f64], lr: f64) -> Vec[f64] !{}:   # row explicit: an `equation` callee is opaque to inference
     equation:
         g := ∇ridge_loss(w, data.X, data.y, 0.01)     # bindings flow outward
     return w - lr * g
@@ -3493,12 +3586,12 @@ LLMs and humans write idiomatic code on day one.
 inc = lambda x: x + 1                          # lambda alongside `x => x + 1`
 scaled = lambda x, k: x * k
 
-def total(*nums) -> int !{}:                   # *args -> tuple of surplus positionals
+def total(*nums) -> int:                       # *args -> tuple of surplus positionals
     mut acc = 0
     for n in nums: acc = acc + n
     return acc
 
-def configured(**opts) -> Config !{}:          # **kwargs -> dict of surplus keywords
+def configured(**opts) -> Config:              # **kwargs -> dict of surplus keywords
     return Config.from_options(opts)
 
 merged = [1, ...base, 4]                        # ... spread inside list/set literals
@@ -3506,7 +3599,7 @@ all_args = f(...prefix, x)                      # ... spread into call positiona
 
 struct Box[T]:                                  # generic type parameters
     value: T
-def apply_twice[T](f: (T) -> T, x: T) -> T !{}:
+def apply_twice[T](f: (T) -> T, x: T) -> T !{}:  # row explicit: the call goes through a function value
     return f(f(x))
 ```
 
@@ -3610,7 +3703,7 @@ struct Image:
 struct Doc:
     title: str
     body: str
-    def sem_text(self) -> str !{}:                    # textual representation
+    def sem_text(self) -> str:                        # textual representation
         return f"{self.title}: {self.body}"
 
 similar = img_a ~= img_b        # embeds each Image, cosine-compares the vectors
@@ -4077,7 +4170,7 @@ layer over this seam: `serve(app, port)` / `serve_on(app, host, port)`, a method
 ```sema
 import http
 
-def handle(req: dict) -> dict !{}:
+def handle(req: dict) -> dict:
     if req["path"] == "/health":
         return {"status": 200, "content_type": "application/json", "body": "{\"ok\": true}"}
     return {"status": 404, "body": "not found"}
@@ -4571,7 +4664,7 @@ package module of the same name. **Verified:** a native package installed with
 `sema add` is imported and run from a separate project.
 
 **The standard library is written in Sema.** A `std` package ships embedded in the
-compiler (its source lives in `stdlib/sema/*.sema`), available to every project
+compiler (its source lives in `crates/sema-runtime/assets/stdlib/sema/*.sema`), available to every project
 with no installation: `from std.belief import Belief`, `from std.cache import
 memoize`, `from std.document import Report, render`, `from std.agent_loop import
 loop_until`, and more (belief, usage, provenance, collections, agent-loop,
@@ -4602,7 +4695,7 @@ debugger draws on, §5.48):
 ```sema
 """Geometry helpers."""
 
-def norm(x: f64, y: f64) -> f64 !{}:
+def norm(x: f64, y: f64) -> f64:
     """
     The Euclidean norm of a 2-D vector: $\|v\|_2 = \sqrt{x^2 + y^2}$.
 
@@ -4951,7 +5044,8 @@ def timed(fn, args) -> any !{clock}:
     log.info("timing", ms=clock.now() - start)
     return result
 
-def retry(fn, args, times: int) -> any !{}:    # a decorator that takes arguments
+def retry(fn, args, times: int) -> any !{}:    # decorator with arguments; row explicit
+                                               # because `call(fn, args)` is a function value
     mut last: any = none
     for _ in range(0, times):
         expect r = call(fn, args):
@@ -5013,7 +5107,7 @@ recursion re-enters the decorator:
 struct Cache:
     hits: int
     @counted            # a user decorator
-    def lookup(self, key: str) -> str !{}:
+    def lookup(self, key: str) -> str !{}:     # decorated: the row is the wrapper's contract
         self.hits = self.hits + 1     # mutation persists
         return store.get(key)
 ```
@@ -5141,15 +5235,17 @@ TOOLCHAIN.md D8 — [12 §8](./research/12-syntax-dx.md)). Soft keywords marked 
 ```ebnf
 file            = { statement } ;
 statement       = import_stmt | ported_import | native_import | def | ported_def
-                | agent_decl | circuit_decl
-                | operator_decl | bridge_decl | template_decl | context_decl
-                | args_decl | config_decl | container_decl | component_decl | provide_decl
-                | collector_decl | worker_decl | struct | enum_decl | trait_decl | impl_decl
+                | agent_decl | circuit_decl | operator_decl | bridge_decl
+                | template_decl | context_decl | args_decl | config_decl
+                | container_decl | component_decl | provide_decl | collector_decl
+                | worker_decl | struct | enum_decl | trait_decl | impl_decl
                 | model_decl | policy_decl | policy_attach | service_decl
-                | monitor_decl | protocol_decl | supervise | event_decl | subscriber_decl
-                | sem_decl | assure_decl | test_decl
-                | match_stmt | with_stmt | expect_stmt | scope_block | yield_stmt
-                | breakpoint_stmt | simple_stmt ;
+                | monitor_decl | protocol_decl | supervise | event_decl
+                | subscriber_decl | sem_decl | assure_decl | test_decl
+                | equation_decl | equation_stmt | theorem_decl | solve_stmt
+                | if_stmt | while_stmt | loop_until_stmt | for_stmt
+                | match_stmt | with_stmt | expect_stmt | scope_block
+                | simple_stmt ;
 
 import_stmt     = [ "pub"? ] ( "import" qualified_name [ "as" IDENT ]
                 | "from" qualified_name "import" IDENT [ "as" IDENT ]
@@ -5171,8 +5267,12 @@ law_clause      = "law" IDENT ":" expr NEWLINE ;
 impl_decl       = "impl" IDENT "for" type ":" NEWLINE INDENT { def } DEDENT ;
 trait_list      = IDENT { "," IDENT } ;
 const_bind      = IDENT "=" expr NEWLINE ;
-field_decl      = IDENT ":" type [ "sem" STRING ] [ "where" expr ]
-                  [ "coerce" "by" qualified_name ] NEWLINE ;
+field_decl      = IDENT ":" type [ "=" expr ] [ "sem" STRING ] [ "where" expr ]
+                  [ "coerce" "by" qualified_name ] [ "named" STRING ] NEWLINE ;
+                  (* Clause ORDER is fixed — each clause is accepted only in
+                     this position, so `x: int sem "d" = 3` is a parse error
+                     while `x: int = 3 sem "d" where value > 0 coerce by f
+                     named "q"` parses. *)
 
 def             = { decorator } [ "pub"? ] [ "simulate" ] [ "stream"? ] [ "mut"? ]
                   "def" IDENT [ type_params ] "(" [ params ] ")" [ "->" type ] [ "!" effect_row ]
@@ -5185,15 +5285,20 @@ circuit_decl    = { decorator } [ "pub"? ] "circuit" IDENT [ type_params ]
                   ":" block ;
 params          = param { "," param } ;
 param           = [ "*" | "**" ] IDENT [ ":" type ] [ "=" expr ] ;   (* *args / **kwargs §5.29 *)
+(* `pub` is REJECTED on `operator` and on `theorem`: neither binds an
+   importable name, so a visibility marker would mean nothing (§5.18
+   Granularity). Every other declaration kind below accepts it. *)
 operator_decl   = { decorator } [ "simulate" ] "operator" operator_head
                   "(" [ params ] ")" [ "->" type ] [ "!" effect_row ]
                   [ "by" expr ] ":" block ;
 operator_head   = operator_token
                 | "infix" STRING "precedence" precedence_class ;
-operator_token  = "+" | "-" | "*" | "/" | "%" | "&" | "|" | "^" | "<<"
+operator_token  = "+" | "-" | "*" | "/" | "//" | "%" | "&" | "|" | "^" | "<<"
                 | ">>" | "==" | "~=" ;
 precedence_class= "additive" | "multiplicative" | "comparison" | "logical" ;
-block           = simple_stmt { ";" simple_stmt } NEWLINE          (* inline suite *)
+                  (* Parsed as a bare IDENT and DISCARDED: any word is accepted
+                     and none of them changes precedence yet. *)
+block           = simple_line { ";" simple_line } NEWLINE          (* inline suite *)
                 | NEWLINE INDENT { contract_clause | statement } DEDENT ;
 contract_clause = ( "require" | "ensure" | "invariant" ) expr NEWLINE
                 | "check" expr NEWLINE
@@ -5203,6 +5308,22 @@ contract_clause = ( "require" | "ensure" | "invariant" ) expr NEWLINE
                 | "use" ( "template" call_expr | "context" call_expr
                         | "protocol" qualified_name
                         | "tools" "[" [ expr { "," expr } ] "]" ) NEWLINE ;
+
+if_stmt         = "if" expr ":" block { "elif" expr ":" block }
+                  [ "else" ":" block ] ;
+while_stmt      = "while" expr ":" block ;
+loop_until_stmt = "loop" "until" expr [ "max_iters" expr ] ":" block ;
+for_stmt        = "for" pattern "in" expr ":" block ;
+simple_stmt     = simple_line NEWLINE ;
+simple_line     = assign_stmt | return_stmt | yield_stmt | emit_stmt
+                | breakpoint_stmt | "pass" | "break" | "continue" | expr ;
+assign_stmt     = "mut" IDENT [ ":" type ] "=" expr
+                | assign_target [ ":" type ] "=" expr ;
+assign_target   = IDENT | tuple_pattern | struct_pattern | enum_pattern
+                | mutation_target ;
+mutation_target = atom { call_suffix | "." IDENT | subscript_suffix }
+                  ( "." IDENT | subscript_suffix ) ;
+return_stmt     = "return" [ expr ] ;
 
 effect_row      = "{" [ effect { "," effect } ] "}" ;
                   (* "*" is the all-effects wildcard (top); §3.6. An OMITTED row
@@ -5218,15 +5339,15 @@ match_stmt      = "match" expr ":" NEWLINE INDENT { case_clause } DEDENT ;
 case_clause     = "case" pattern [ "if" expr ] ":" block ;
 pattern         = or_pattern ;
 or_pattern      = base_pattern { "|" base_pattern } ;
-base_pattern    = "_" | literal_pattern | regex_pattern | struct_pattern | enum_pattern
-                | tuple_pattern | bind_pattern ;
-literal_pattern = NUMBER | STRING | "true" | "false" ;
-struct_pattern  = qualified_name "(" [ IDENT "=" pattern { "," IDENT "=" pattern } ] ")" ;
-enum_pattern    = qualified_name [ "(" pattern { "," pattern } ")" ] ;
-tuple_pattern   = "(" pattern { "," pattern } ")" ;
+base_pattern    = "_" | literal_pattern | regex_pattern | struct_pattern
+                | enum_pattern | tuple_pattern | bind_pattern ;
+literal_pattern = literal ;
+struct_pattern  = qualified_name "(" [ IDENT "=" pattern
+                  { "," IDENT "=" pattern } ] ")" ;
+enum_pattern    = qualified_name [ "(" [ pattern { "," pattern } ] ")" ] ;
+tuple_pattern   = "(" pattern { "," pattern } [ "," ] ")" ;
 bind_pattern    = IDENT ;
 regex_pattern   = "re" STRING ;
-destructure     = pattern "=" expr NEWLINE ;        (* irrefutable patterns only *)
 template_expr   = ( "f" | "rf" | "fr" | "sql" ) STRING ;   (* rf/fr = raw template, D126 *)
 validate_expr   = "validate" expr ":" block ;
 with_stmt       = "with" ( "policy" "(" expr ")"
@@ -5234,16 +5355,13 @@ with_stmt       = "with" ( "policy" "(" expr ")"
                          | expr [ "as" IDENT ] ) ":" block ;
 expect_stmt     = "expect" ( semantics_pred | IDENT "=" expr | expr ) ":" block
                   { "except" IDENT [ "as" IDENT ] ":" block } ;
-try_expr        = expr "?" ;
 comprehension   = "[" expr "for" pattern "in" expr [ "if" expr ] "]"
                 | "{" expr ":" expr "for" pattern "in" expr [ "if" expr ] "}"
                 | "{" expr "for" pattern "in" expr [ "if" expr ] "}" ;
 list_comp       = "[" expr "for" pattern "in" expr [ "if" expr ] "]" ;
-mut_bind        = "mut" IDENT [ ":" type ] "=" expr NEWLINE ;
-                  (* plain bindings admit the same optional ":" type annotation *)
 
-template_decl   = "template" IDENT "(" [ params ] ")" "->" prompt_type ":"
-                  template_block ;
+template_decl   = [ "pub"? ] "template" IDENT "(" [ params ] ")" "->" prompt_type
+                  ":" template_block ;
 template_block  = NEWLINE INDENT { template_item | contract_clause | statement } DEDENT ;
 template_item   = "role" role_name ":" template_block | "text" text_expr NEWLINE
                 | "use" "template" call_expr NEWLINE ;
@@ -5252,7 +5370,8 @@ role_name       = "system" | "developer" | "user" | "assistant" | "tool" | "data
                 | IDENT ;
 prompt_type     = "Prompt" "[" type "]" ;
 
-context_decl    = "context" IDENT ":" NEWLINE INDENT { context_item } DEDENT ;
+context_decl    = [ "pub"? ] "context" IDENT ":" NEWLINE INDENT
+                  { context_item } DEDENT ;
 context_item    = "model" expr NEWLINE
                 | "state" IDENT { "|" IDENT } NEWLINE
                 | "slot" IDENT "role" role_name [ "retention" expr ]
@@ -5264,12 +5383,13 @@ context_action  = ( "replace" | "append" | "drop" ) "slot" IDENT
                   [ "role" role_name ] [ "=" expr ] NEWLINE ;
 
 sem_decl        = "sem"? qualified_name "=" STRING NEWLINE ;
-model_decl      = "model"? IDENT "=" "model" "(" args ")" NEWLINE ;
+model_decl      = [ "pub"? ] "model"? IDENT "=" "model" "(" args ")" NEWLINE ;
 
-args_decl       = "args" IDENT ":" NEWLINE INDENT { arg_item } DEDENT ;
+args_decl       = [ "pub"? ] "args" IDENT ":" NEWLINE INDENT { arg_item } DEDENT ;
 arg_item        = IDENT ":" type "=" ( "option" | "flag" ) "(" args ")" NEWLINE ;
 
-config_decl     = "config" IDENT ":" NEWLINE INDENT { config_item } DEDENT ;
+config_decl     = [ "pub"? ] "config" IDENT ":" NEWLINE INDENT
+                  { config_item } DEDENT ;
 config_item     = "source" config_source NEWLINE
                 | config_field | contract_clause ;
 config_field    = IDENT ":" ( config_leaf | config_block ) ;
@@ -5279,71 +5399,102 @@ config_source   = ( ( "yaml" | "json" | "toml" ) expr [ "optional" ]
                 | "env" "prefix" STRING
                 | "cli" expr ) [ "as" IDENT ] ;
 
-container_decl  = "container" IDENT ":" NEWLINE INDENT { container_item } DEDENT ;
+container_decl  = [ "pub"? ] "container" IDENT ":" NEWLINE INDENT
+                  { container_item } DEDENT ;
 container_item  = "args" IDENT NEWLINE
                 | "config" IDENT NEWLINE
                 | "bind" type [ "named" STRING ] [ "=" expr ] [ "lifetime" lifetime ] NEWLINE
                 | "expose" IDENT NEWLINE ;
-component_decl  = "component" IDENT ":" NEWLINE INDENT { component_item } DEDENT ;
+component_decl  = [ "pub"? ] "component" IDENT ":" NEWLINE INDENT
+                  { component_item } DEDENT ;
 component_item  = "lifetime" lifetime NEWLINE
                 | "inject" ":" NEWLINE INDENT { inject_field } DEDENT
                 | sem_decl | def ;
 inject_field    = IDENT ":" type [ "named" STRING ] [ "=" expr ] NEWLINE ;
-provide_decl    = "provide" IDENT "(" [ params ] ")" "->" type
+provide_decl    = [ "pub"? ] "provide" IDENT "(" [ params ] ")" "->" type
                   [ "lifetime" lifetime ] ":" block ;
 lifetime        = "transient" | "singleton" | "scoped" "(" IDENT ")" ;
+                  (* Parsed and DISCARDED wherever it appears as a trailing
+                     clause: any word parses, none is enforced yet. *)
 inject_expr     = "inject" type [ "named" STRING ] ;
 
-collector_decl  = "collector" IDENT ":" NEWLINE INDENT { collector_item } DEDENT ;
+collector_decl  = [ "pub"? ] "collector" IDENT ":" NEWLINE INDENT
+                  { collector_item } DEDENT ;
 collector_item  = IDENT ":" type [ "mode" collector_mode ] [ "retention" expr ] NEWLINE
                 | "export" qualified_name kwargs NEWLINE
                 | "strict" NEWLINE ;
 collector_mode  = "series" | "histogram" | "stack" | "set" | "counts" | "bag"
                 | "last" ;
+                  (* Parsed and DISCARDED: `collector_item` swallows the whole
+                     trailing `mode`/`retention` tail, so any word parses. *)
 tap_expr        = expr "|>" collector_sink ;
 collector_sink  = qualified_name [ "(" [ args ] ")" ] ;
 
-worker_decl     = "worker" IDENT ":" NEWLINE INDENT { worker_item } DEDENT ;
+worker_decl     = [ "pub"? ] "worker" IDENT ":" NEWLINE INDENT
+                  { worker_item } DEDENT ;
 worker_item     = "lane" IDENT NEWLINE
                 | "workers" ( "auto" | expr ) NEWLINE
-                | "batch" kwargs NEWLINE
-                | queue_clause
+                | "batch" kwargs NEWLINE | queue_clause
                 | "merge" parallel_merge NEWLINE
                 | "on_error" parallel_error NEWLINE
                 | "budget" kwargs NEWLINE ;
-parallel_expr   = "parallel" expr parallel_op lambda_expr [ parallel_opts ]
-                | "parallel" expr "reduce" expr "with" lambda_expr [ parallel_opts ]
-                | "parallel" "stream" expr "map" lambda_expr [ parallel_opts ]
+parallel_expr   = "parallel" [ "stream" ] postfix_expr parallel_op lambda_expr
+                  [ parallel_opts ]
+                | "parallel" postfix_expr "reduce" postfix_expr "with" lambda_expr
+                  [ parallel_opts ]
                 | "parallel" list_comp ;
 parallel_op     = "map" | "filter" | "find" | "any" | "all" ;
 parallel_opts   = [ "by" expr ] [ parallel_merge ] [ "limit" expr ]
                   [ "chunk" expr ] [ "on_error" parallel_error ] ;
 parallel_merge  = "ordered" | "unordered" | "stable" ;
 parallel_error  = "fail_fast" | "collect" | "skip" ;
-lambda_expr     = IDENT "=>" expr | "(" [ params ] ")" "=>" expr
-                | "lambda" [ IDENT { "," IDENT } ] ":" expr ;        (* §5.29 *)
-conditional_expr= expr "if" expr "else" expr ;                       (* §3.1; lower
-                    precedence than binary ops, higher than lambda; the `else`
-                    branch is right-associative so it chains *)
-list_expr       = "[" [ list_elem { "," list_elem } ] "]" ;
-list_elem       = "..." expr | expr ;                                (* spread §5.29 *)
-index_expr      = expr "[" expr "]" ;                                (* subscript *)
-slice_expr      = expr "[" [ expr ] ":" [ expr ] [ ":" [ expr ] ] "]" ; (* §3.1 slice *)
 
-is_expr         = expr "is" [ "not" ] IDENT ;                       (* §3.9 type/trait
-                    conformance test; the right side is a concrete type or a
-                    trait name, and the result is `bool` *)
-sim_expr        = expr "~=" expr [ "with" kwargs ] ;                (* semantic equality *)
-sem_binop       = expr sem_op expr | expr "~" "[" expr "]" ;        (* §5.30 *)
-sem_op          = "~<" | "~>" | "~<=" | "~>=" | "~!="               (* ordering / inequality *)
-                | "~+" | "~-"                                       (* combine / remove *)
-                | "~" "in"                                          (* semantic membership *)
-                | "~" "and" | "~" "or" | "~" "xor" ;               (* semantic logic gates *)
-sem_unop        = "~" "not" expr ;                                  (* semantic negation *)
-logic_op        = expr ( "and" | "or" | "xor" ) expr | "not" expr ; (* strict boolean *)
-bit_op          = expr ( "&" | "|" | "^" | "<<" | ">>" ) expr | "bitnot" expr ;
-arith_op        = expr ( "+" | "-" | "*" | "/" | "//" | "%" ) expr (* §5.29 *)
-                | expr "**" expr ;                                  (* power, right-assoc, tighter than * *)
+expr            = lambda_expr ;
+lambda_expr     = conditional_expr
+                | IDENT "=>" lambda_expr
+                | "(" [ params ] ")" "=>" lambda_expr
+                | "lambda" [ IDENT { "," IDENT } ] ":" lambda_expr ;
+conditional_expr= tap_chain [ "if" tap_chain "else" conditional_expr ] ;
+tap_chain       = iff_expr { "|>" postfix_expr } ;
+iff_expr        = implication_expr { "⇔" implication_expr } ;
+implication_expr= or_expr [ "⇒" implication_expr ] ;
+or_expr         = and_expr { ( "or" | "xor" | "∨" | "⊕"
+                              | "~" "or" | "~" "xor" ) and_expr } ;
+and_expr        = not_expr { ( "and" | "∧" | "~" "and" ) not_expr } ;
+not_expr        = [ "not" | "¬" | "~" "not" | "bitnot" ] not_expr
+                | comparison_expr ;
+comparison_expr = set_expr { comparison_tail } ;
+comparison_tail = ( "==" | "!=" | "<" | "<=" | ">" | ">="
+                  | "in" | "not" "in" | "∈" | "∉" | "⊆" | "⊂" | "⊇"
+                  | "~<" | "~>" | "~<=" | "~>=" | "~!=" | "~" "in" ) set_expr
+                | "~=" set_expr [ "with" kwargs ]
+                | "is" [ "not" ] qualified_name ;
+set_expr        = bit_or_expr { ( "∪" | "∩" | "∖" | "△" ) bit_or_expr } ;
+bit_or_expr     = bit_xor_expr { "|" bit_xor_expr } ;
+bit_xor_expr    = bit_and_expr { "^" bit_and_expr } ;
+bit_and_expr    = shift_expr { "&" shift_expr } ;
+shift_expr      = additive_expr { ( "<<" | ">>" ) additive_expr } ;
+additive_expr   = multiplicative_expr
+                  { ( "+" | "-" | "~+" | "~-" ) multiplicative_expr } ;
+multiplicative_expr
+                = power_expr { ( "*" | "/" | "//" | "%" ) power_expr } ;
+power_expr      = unary_expr [ "**" power_expr ] ;
+unary_expr      = [ "+" | "-" ] unary_expr | postfix_expr ;
+postfix_expr    = atom { call_suffix | "." IDENT | subscript_suffix
+                      | semantic_index_suffix | "?" } ;
+call_expr       = postfix_expr ;
+call_suffix     = "(" [ args ] ")" ;
+subscript_suffix= "[" ( expr | [ expr ] ":" [ expr ] [ ":" [ expr ] ] ) "]" ;
+semantic_index_suffix = "~" "[" expr "]" ;
+atom            = literal | qualified_name | template_expr | list_expr
+                | dict_or_set_expr | tuple_or_group | comprehension
+                | parallel_expr | spawn_expr | validate_expr | semantics_pred
+                | inject_expr ;
+list_expr       = "[" [ list_elem { "," list_elem } [ "," ] ] "]" ;
+list_elem       = "..." expr | expr ;
+dict_or_set_expr= "{" [ ( expr ":" expr { "," expr ":" expr }
+                         | list_elem { "," list_elem } ) [ "," ] ] "}" ;
+tuple_or_group  = "(" [ expr { "," expr } [ "," ] ] ")" ;
 semantics_pred  = "semantics" "(" STRING { "," expr } [ "," kwargs ] ")" ;
 (* `~` is the semantic sigil: `xs ~[q]`, `a ~< b`, `a ~+ b`, `a ~in b`, `a ~and
    b`, `~not a`, etc. all derive `model.invoke`. Bitwise NOT is `bitnot` (since
@@ -5354,7 +5505,8 @@ semantics_pred  = "semantics" "(" STRING { "," expr } [ "," kwargs ] ")" ;
    coercion protocol — methods `sem_text(self) -> str` and/or `embed(self) ->
    Embedding` (§5.30); pipelines attach via `with pipeline(pre=[..], post=[..])`. *)
 
-policy_decl     = "policy" IDENT ":" NEWLINE INDENT { policy_rule } DEDENT ;
+policy_decl     = [ "pub"? ] "policy" IDENT ":" NEWLINE INDENT
+                  { policy_rule } DEDENT ;
 policy_attach   = "policy" "attach" IDENT NEWLINE ;     (* module-level attachment, §5.8 *)
 policy_rule     = policy_single | policy_group | example_single | example_group
                 | "budget" IDENT comparator expr NEWLINE
@@ -5373,13 +5525,14 @@ example_single  = "example" ( "allow" | "deny" ) ":" expr NEWLINE ;
 example_group   = "examples" ":" NEWLINE INDENT { example_case } DEDENT ;
 example_case    = ( "allow" | "deny" ) ":" NEWLINE INDENT { expr NEWLINE } DEDENT ;
 
-monitor_decl    = "monitor"? IDENT "on" qualified_name ":" NEWLINE INDENT
+monitor_decl    = [ "pub"? ] "monitor"? IDENT "on" qualified_name ":"
+                  NEWLINE INDENT
                   "capture" expr_list NEWLINE
                   "baseline" ( "from" IDENT | STRING ) NEWLINE
                   "test" expr NEWLINE
                   { "on" IDENT ":" block } DEDENT ;
 
-supervise       = "supervise"? IDENT ":" NEWLINE INDENT
+supervise       = [ "pub"? ] "supervise"? IDENT ":" NEWLINE INDENT
                   [ "restart" kwargs NEWLINE ] [ "fallback" expr NEWLINE ]
                   [ "heal" kwargs ":" heal_block ] { statement } DEDENT ;
 heal_block      = NEWLINE INDENT { "require" expr NEWLINE }
@@ -5388,8 +5541,9 @@ heal_block      = NEWLINE INDENT { "require" expr NEWLINE }
 event_decl      = [ "pub"? ] "event"? IDENT ":" NEWLINE INDENT
                   { field_decl | sem_decl | contract_clause
                   | "key" qualified_name NEWLINE } DEDENT ;
-emit_stmt       = "emit" qualified_name "(" [ args ] ")" NEWLINE ;
-subscriber_decl = "subscriber"? IDENT "on" qualified_name ":" NEWLINE INDENT
+emit_stmt       = "emit" qualified_name "(" [ args ] ")" ;
+subscriber_decl = [ "pub"? ] "subscriber"? IDENT "on" qualified_name ":"
+                  NEWLINE INDENT
                   [ "sem"? STRING NEWLINE ] [ "where" expr NEWLINE ]
                   [ queue_clause ]
                   "handle" IDENT [ "!" effect_row ] ":" block DEDENT ;
@@ -5401,19 +5555,26 @@ ported_block    = NEWLINE INDENT { contract_clause
                   | "differential" "against" IDENT NEWLINE } DEDENT ;
 ported_import   = "ported"? "import" STRING "as" IDENT NEWLINE ;
 native_import   = "native"? "import" ( qualified_name | STRING ) [ "as" IDENT ] NEWLINE ;
-bridge_decl     = "bridge" bridge_mode IDENT [ "from" STRING ] ":" NEWLINE
+bridge_decl     = [ "pub"? ] "bridge" bridge_mode IDENT [ "from" STRING ] ":"
+                  NEWLINE
                   INDENT { bridge_expose | foreign_block | bridge_meta } DEDENT ;
 bridge_mode     = "python.inline" | "python.isolated" | "js.component"
                 | "js.host" | "node.host" | "c.abi" | "cpp.abi" ;
 bridge_expose   = "expose" def
                 | "expose" ":" NEWLINE INDENT { def } DEDENT ;
-foreign_block   = "begin" IDENT NEWLINE foreign_text "end" IDENT NEWLINE ;
-bridge_meta     = ( "deps" STRING | "link" STRING kwargs | "checksum" STRING
-                | "symbol" STRING ) NEWLINE ;
+foreign_block   = "begin" IDENT NEWLINE FOREIGN_TEXT "end" IDENT NEWLINE ;
+bridge_meta     = ( "deps" STRING { [ "," ] STRING } | "link" STRING kwargs
+                | "checksum" STRING | "symbol" STRING
+                | "timeout_ms" ( NUMBER | STRING ) ) NEWLINE ;
+                  (* One `deps` line may pin several requirements and the
+                     separating commas are optional. `timeout_ms` is the
+                     per-request ceiling: at most one per bridge, one base-10
+                     integer or a quoted string holding one. *)
 
 scope_block     = "scope" ":" block ;
 spawn_expr      = "spawn" call_expr ;
-protocol_decl   = "protocol"? IDENT ":" NEWLINE INDENT { proto_transition } DEDENT ;
+protocol_decl   = [ "pub"? ] "protocol"? IDENT ":" NEWLINE INDENT
+                  { proto_transition } DEDENT ;
 proto_transition= IDENT ":" type "->" IDENT { "|" IDENT } NEWLINE ;
 
 assure_decl     = "assure"? ( "bronze" | "silver" | "gold" ) NEWLINE ;
@@ -5422,10 +5583,15 @@ service_decl    = [ "pub"? ] "service"? IDENT "at" expr ":" NEWLINE INDENT
                   { def_sig | sem_decl | "sem"? STRING NEWLINE
                   | "budget" kwargs NEWLINE
                   | "use" "protocol" qualified_name NEWLINE } DEDENT ;
-yield_stmt      = "yield" expr NEWLINE ;                (* stream def bodies only, §5.25 *)
-breakpoint_stmt = "breakpoint"? [ "when" ( semantics_pred | expr ) ] NEWLINE ;  (* §5.26 *)
-equation_decl   = "equation"? IDENT "(" [ params ] ")" [ "->" type ] ":" eq_block ;
-equation_stmt   = "equation"? ":" eq_block ;             (* bindings flow outward, §5.28 *)
+yield_stmt      = "yield" expr ;                        (* stream def bodies only, §5.25 *)
+breakpoint_stmt = "breakpoint" [ "when" ( semantics_pred | expr ) ] ;  (* §5.26 *)
+equation_decl   = [ "pub"? ] "equation" IDENT "(" [ params ] ")" [ "->" type ]
+                  ":" eq_block ;
+equation_stmt   = "equation" ":" eq_block ;             (* bindings flow outward, §5.28 *)
+theorem_decl    = "theorem" IDENT "(" [ params ] ")" ":" eq_block ;
+                  (* §5.28/D109. No "->" type: a theorem states a proposition
+                     rather than computing a value. Declaration position only —
+                     there is no inline `theorem:` form. *)
 eq_block        = NEWLINE INDENT { eq_item } DEDENT ;
 eq_item         = IDENT [ "(" [ params ] ")" ] ":=" math_expr NEWLINE
                 | "return" math_expr NEWLINE
@@ -5437,6 +5603,14 @@ eq_item         = IDENT [ "(" [ params ] ")" ] ":=" math_expr NEWLINE
    `^` as power, postfix `!` and `^T`, `:=` definitions, ranges a..b. ASCII
    spellings (forall, exists, sum, prod, integral, grad, norm, inner, ...) are
    token-equivalent. Machine-readable sub-grammar: grammar/math.ebnf. *)
+
+(* Neurosymbolic finite-domain constraint search (§5.51). `solve`, `var` and
+   `constraint` are ordinary statement directives, so the domain and the
+   constraint are plain Sema expressions; the block is legal anywhere a
+   statement is. *)
+solve_stmt      = "solve" [ "all" ] ":" NEWLINE INDENT { solve_item } DEDENT ;
+solve_item      = "var" IDENT "in" expr NEWLINE
+                | "constraint" expr NEWLINE ;
 
 (* String literals (§5.13, D126). Prefixes bind lowercase and immediately
    adjacent to the quote; either quote character works everywhere:
@@ -5453,6 +5627,35 @@ eq_item         = IDENT [ "(" [ params ] ")" ] ":=" math_expr NEWLINE
    characters and does not terminate. Unknown escapes are lex errors.
    f/rf/fr/sql bodies carry `{expr[:format]}` interpolation holes with
    `{{`/`}}` literal braces (non-raw f also accepts `\{`/`\}`). *)
+
+(* Shared syntactic and lexical productions. *)
+decorator       = "@" qualified_name [ "(" [ args ] ")" ] NEWLINE ;
+def_sig         = { decorator } [ "pub" ] [ "stream" ] [ "mut" ]
+                  "def" IDENT [ type_params ] "(" [ params ] ")"
+                  [ "->" type ] [ "!" effect_row ] NEWLINE ;
+args            = argument { "," argument } [ "," ] ;
+argument        = "..." expr | IDENT "=" expr | expr ;
+kwargs          = IDENT "=" expr { "," IDENT "=" expr } [ "," ] ;
+expr_list       = expr { "," expr } [ "," ] ;
+call_sig        = qualified_name "(" [ params ] ")" ;
+
+type            = union_type ;
+union_type      = primary_type { "|" primary_type } ;
+primary_type    = qualified_name [ "[" type { "," type } "]" ]
+                | "(" [ type { "," type } [ "," ] ] ")"
+                | "(" [ type { "," type } ] ")" "->" type [ "!" effect_row ]
+                | "None" ;
+qualified_name  = IDENT { "." IDENT } ;
+literal         = NUMBER | STRING | "true" | "false" | "None" ;
+
+(* Interpolated token bodies are lexer-delimited; the parser recursively parses
+   each expression and preserves the optional format suffix verbatim. *)
+interpolation   = "{" expr [ ":" format_spec ] "}" ;
+format_spec     = { FORMAT_CHAR } ;
+
+(* INDENT/DEDENT are emitted from leading spaces after NEWLINE. Blank and
+   comment-only lines do not affect indentation. IDENT, NUMBER, STRING,
+   FORMAT_CHAR, CHAR, RAW, and HEX are lexer tokens; `#` starts a line comment. *)
 ```
 
 The normative grammar is a PEG; the published machine-readable CFG/GBNF export

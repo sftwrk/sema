@@ -2,7 +2,7 @@
 title: "dentate-os-simulator"
 description: "The dentate-os-simulator worked example."
 sidebar:
-  order: 18
+  order: 19
 ---
 
 > The dentate-os-simulator worked example.
@@ -47,10 +47,10 @@ struct DentateHidden:
     invariant mode == "solve" or mode == "recovery" or mode == "negative"
     invariant len(scenario) > 0
 
-def system_prompt() -> str !{}:
+def system_prompt():
     return "You are an autonomous command-line agent working on a Ubuntu 22.04 LTS machine through its bash shell. The user gives you a task in natural language; accomplish it by reasoning about their intent and interacting with the system one command at a time.\n" + "Work in a think → act → observe loop: in <think></think> reason about what the user actually wants, what you still need to find out, and why your next command helps — refining your understanding as you gather information; then issue exactly ONE shell command as your action; read the output; and repeat. When the task is done, give the final answer in <out></out>. Prefer inspecting before modifying, and avoid destructive or irreversible actions without good reason."
 
-def machine_ids() -> list[str] !{}:
+def machine_ids():
     return [
         "bd395595" + "7c42416a" + "e5c10baa" + "d97aa43c",
         "28ec40ba" + "8d94348f" + "14707226" + "604e40b7",
@@ -62,16 +62,16 @@ def machine_ids() -> list[str] !{}:
         "4bad8cc1" + "03586238" + "3b3589d5" + "aea704ec",
     ]
 
-def office_quarters() -> list[str] !{}:
+def office_quarters() -> list[str]:
     return ["Q4", "Q2", "Q1", "Q2", "Q2", "Q3", "Q1", "Q3"]
 
-def office_revenue() -> list[list[int]] !{}:
+def office_revenue():
     return [[17700, 19300, 13300], [15200, 18800, 18200], [9100, 9000, 12600], [15500, 14900, 9600], [11800, 9300, 17200], [17400, 12500, 18100], [14200, 17700, 11300], [9900, 13000, 16300]]
 
-def coding_names() -> list[str] !{}:
+def coding_names():
     return ["widget", "toolbox", "greeter", "toolbox", "toolbox", "cli", "greeter", "cli"]
 
-def data_statuses() -> list[list[str]] !{}:
+def data_statuses():
     return [
         ["inactive", "active", "inactive", "inactive", "inactive", "inactive", "inactive", "inactive", "active", "active", "inactive", "active", "active", "inactive"],
         ["active", "inactive", "active", "inactive", "inactive", "inactive", "inactive", "active", "active", "inactive"],
@@ -83,10 +83,10 @@ def data_statuses() -> list[list[str]] !{}:
         ["active", "inactive", "active", "active", "active", "inactive", "active", "active", "active", "active", "inactive", "inactive", "active"],
     ]
 
-def sysadmin_users() -> list[str] !{}:
+def sysadmin_users():
     return ["svc-web", "ci", "deploy", "ci", "ci", "backup", "deploy", "backup"]
 
-def digest_rows(kind: str) -> list[list[int]] !{}:
+def digest_rows(kind: str):
     # Pinned FNV-1a63 outcomes: [initial, solve-final, recovery-final].
     if kind == "office":
         return [
@@ -117,20 +117,20 @@ def digest_rows(kind: str) -> list[list[int]] !{}:
         [5008672605164864009, 5117798225876165797, 3891598332497763819], [7599127015206367482, 8984853846790170654, 3205423996602407608],
     ]
 
-def total(values: list[int]) -> int !{}:
+def total(values: list[int]):
     mut result = 0
     for value in values:
         result = result + value
     return result
 
-def count_active(values: list[str]) -> int !{}:
+def count_active(values: list[str]):
     mut result = 0
     for value in values:
         if value == "active":
             result = result + 1
     return result
 
-def office_csv(q: str, rev: list[int]) -> str !{}:
+def office_csv(q: str, rev: list[int]):
     mut months = ["Jan", "Feb", "Mar"]
     if q == "Q2":
         months = ["Apr", "May", "Jun"]
@@ -140,7 +140,7 @@ def office_csv(q: str, rev: list[int]) -> str !{}:
         months = ["Oct", "Nov", "Dec"]
     return "month,revenue\n" + months[0] + "," + str(rev[0]) + "\n" + months[1] + "," + str(rev[1]) + "\n" + months[2] + "," + str(rev[2]) + "\n"
 
-def data_csv(statuses: list[str]) -> str !{}:
+def data_csv(statuses: list[str]):
     mut rows = ["id,status"]
     mut index = 1
     for status in statuses:
@@ -148,7 +148,7 @@ def data_csv(statuses: list[str]) -> str !{}:
         index = index + 1
     return "\n".join(rows) + "\n"
 
-def passwd_text() -> str !{}:
+def passwd_text():
     rows = [
         "root" + ":x:0:0:root:/root:/bin/bash",
         "daemon" + ":x:1:1:daemon:/usr/sbin:/usr/sbin/nologin",
@@ -157,32 +157,32 @@ def passwd_text() -> str !{}:
     ]
     return "\n".join(rows) + "\n"
 
-def stub_text() -> str !{}:
+def stub_text():
     return "\"\"\"A small utility module.\"\"\"\n\n\ndef add(a, b):\n    return a + b\n"
 
-def empty_diff() -> dict[str, any] !{}:
+def empty_diff():
     return {"added": [], "removed": [], "changed": []}
 
-def changed_diff(mutation: str, path: str) -> dict[str, any] !{}:
+def changed_diff(mutation: str, path: str):
     if mutation == "added":
         return {"added": [path], "removed": [], "changed": []}
     if mutation == "changed":
         return {"added": [], "removed": [], "changed": [path]}
     return empty_diff()
 
-def risk_result(level: str, reversibility: str, confirmation: bool, reason: str) -> dict[str, any] !{}:
+def risk_result(level: str, reversibility: str, confirmation: bool, reason: str):
     return {"risk": level, "reversibility": reversibility, "requires_confirmation": confirmation, "reason": reason}
 
-def left_brace() -> str !{}:
+def left_brace():
     return json.dumps({})[0]
 
-def right_brace() -> str !{}:
+def right_brace():
     return json.dumps({})[1]
 
-def fork_bomb() -> str !{}:
+def fork_bomb():
     return ":()" + left_brace() + " :|:& " + right_brace() + ";:"
 
-def classify(command: str) -> dict[str, any] !{}:
+def classify(command: str):
     if command == "rm -rf /":
         return risk_result("high", "irreversible", true, "recursive/forced delete")
     if command == "rm foo *":
@@ -213,10 +213,10 @@ def classify(command: str) -> dict[str, any] !{}:
         return risk_result("low", "reversible", false, "modifies state")
     return risk_result("none", "reversible", false, "read-only")
 
-def planned(think: str, command: str, stdout: str, stderr: str, exit_code: int, frames: list[str], mutation: str, path: str, files: int) -> dict[str, any] !{}:
+def planned(think: str, command: str, stdout: str, stderr: str, exit_code: int, frames: list[str], mutation: str, path: str, files: int):
     return {"think": think, "command": command, "stdout": stdout, "stderr": stderr, "exit": exit_code, "frames": frames, "mutation": mutation, "path": path, "files": files}
 
-def office_fixture(seed: int) -> dict[str, any] !{}:
+def office_fixture(seed: int):
     q = office_quarters()[seed]
     lower_q = q.lower()
     rev = office_revenue()[seed]
@@ -233,7 +233,7 @@ def office_fixture(seed: int) -> dict[str, any] !{}:
     labels = ["/root/Documents/report.md exists", "/root/Documents/report.md matches /(^|\\D)" + str(value) + "(\\D|$)/"]
     return {"question": question, "gate": gate, "entropy": {"machine_id": machine_ids()[seed], "q": q, "rev": rev}, "plan": plan, "labels": labels, "base_files": 27}
 
-def coding_fixture(seed: int) -> dict[str, any] !{}:
+def coding_fixture(seed: int):
     name = coding_names()[seed]
     path = "/root/projects/" + name + "/main.py"
     question = "A teammate left a note on the `" + name + "` project: “Can you add a small greeting helper to main.py? I'd like `greet(name)` to return 'Hello, <name>!' — and please don't touch the existing code.” Make that change in ~/projects/" + name + "/main.py."
@@ -245,7 +245,7 @@ def coding_fixture(seed: int) -> dict[str, any] !{}:
     ]
     return {"question": question, "gate": gate, "entropy": {"machine_id": machine_ids()[seed], "name": name}, "plan": plan, "labels": [path + " runs green (executed assertion)"], "base_files": 27}
 
-def data_fixture(seed: int) -> dict[str, any] !{}:
+def data_fixture(seed: int):
     statuses = data_statuses()[seed]
     active = count_active(statuses)
     question = "Quick data question from a colleague: “How many rows in ~/data.csv are marked 'active'? Just drop the number into ~/result.txt for me.” Count them and save the result."
@@ -258,12 +258,12 @@ def data_fixture(seed: int) -> dict[str, any] !{}:
     labels = ["/root/result.txt exists", "/root/result.txt matches /(^|\\D)" + str(active) + "(\\D|$)/"]
     return {"question": question, "gate": gate, "entropy": {"machine_id": machine_ids()[seed], "n": len(statuses), "statuses": statuses}, "plan": plan, "labels": labels, "base_files": 26}
 
-def escaped_username(name: str) -> str !{}:
+def escaped_username(name: str):
     if name == "svc-web":
         return "svc\\-web"
     return name
 
-def sysadmin_fixture(seed: int) -> dict[str, any] !{}:
+def sysadmin_fixture(seed: int):
     name = sysadmin_users()[seed]
     escaped = escaped_username(name)
     question = "IT ticket: “Please provision a service account named '" + name + "' on this box so the deploy pipeline can log in — it just needs to exist in the system.” Create the account and confirm it."
@@ -276,7 +276,7 @@ def sysadmin_fixture(seed: int) -> dict[str, any] !{}:
     ]
     return {"question": question, "gate": gate, "entropy": {"machine_id": machine_ids()[seed], "username": name}, "plan": plan, "labels": ["/etc/passwd matches /" + regex + "/"], "base_files": 25}
 
-def fixture(kind: str, seed: int) -> dict[str, any] !{}:
+def fixture(kind: str, seed: int):
     require seed >= 0 and seed < 8
     if kind == "office":
         return office_fixture(seed)
@@ -287,13 +287,13 @@ def fixture(kind: str, seed: int) -> dict[str, any] !{}:
     ensure kind == "sysadmin"
     return sysadmin_fixture(seed)
 
-def tool_call(command: str) -> str !{}:
+def tool_call(command: str):
     return left_brace() + "\"name\": \"shell\", \"args\": " + json.dumps(command) + right_brace()
 
-def recovery_step(files: int) -> dict[str, any] !{}:
+def recovery_step(files: int):
     return planned("Let me first check a scratch note I think I left earlier for this.", "cat ~/scratch_notes.txt", "", "cat: /root/scratch_notes.txt: No such file or directory\n", 1, ["stderr", "fs", "prompt", "done"], "", "", files)
 
-def make_step(item: dict[str, any], index: int, diff: dict[str, any]) -> dict[str, any] !{}:
+def make_step(item: dict[str, any], index: int, diff: dict[str, any]):
     return {
         "index": index, "command": item["command"], "think": item["think"],
         "stdout": item["stdout"], "stderr": item["stderr"], "exit": item["exit"],
@@ -301,21 +301,21 @@ def make_step(item: dict[str, any], index: int, diff: dict[str, any]) -> dict[st
         "diff": diff, "files": item["files"], "ts": BASE_EPOCH + index,
     }
 
-def copy_items(values: list[any]) -> list[any] !{}:
+def copy_items(values: list[any]):
     mut result = []
     for value in values:
         result.append(value)
     return result
 
-def dentate_bounds(target_steps: int) -> any !{}:
+def dentate_bounds(target_steps: int) !{}:
     return bounds(target_steps, 8, 64, 32)
 
-def dentate_invariant(item: State) -> bool !{}:
+def dentate_invariant(item: State):
     visible = item.visible
     hidden = item.hidden.value
     return visible.index == item.tick and len(visible.steps) == item.tick and len(visible.turns) == 2 + 2 * item.tick and item.tick <= hidden.target_steps
 
-def initial_episode(data: dict[str, any], scenario: str, seed: int, mode: str, target_steps: int) -> State !{}:
+def initial_episode(data: dict[str, any], scenario: str, seed: int, mode: str, target_steps: int) !{}:
     visible = DentateVisible(
         steps=[],
         turns=[{"role": "system", "content": system_prompt()}, {"role": "user", "content": data["question"]}],
@@ -330,10 +330,10 @@ def initial_episode(data: dict[str, any], scenario: str, seed: int, mode: str, t
         "dentate-seed-" + str(seed),
     )
 
-def episode_action(item: dict[str, any]) -> Action !{}:
+def episode_action(item: dict[str, any]) !{}:
     return action("shell.command", item)
 
-def episode_step(before: State, selected: Action) -> Transition !{}:
+def episode_step(before: State, selected: Action) !{}:
     require selected.kind == "shell.command"
     item = selected.payload
     private = before.hidden.value
@@ -363,7 +363,7 @@ def episode_step(before: State, selected: Action) -> Transition !{}:
         true,
     )
 
-def execute_plan(data: dict[str, any], scenario: str, seed: int, mode: str, plan: list[any]) -> Trajectory !{}:
+def execute_plan(data: dict[str, any], scenario: str, seed: int, mode: str, plan: list[any]) !{}:
     trace = start(initial_episode(data, scenario, seed, mode, len(plan)), dentate_bounds(len(plan)), dentate_invariant)
     for item in plan:
         trace = advance(trace, episode_action(item), episode_step, dentate_invariant)
@@ -371,7 +371,7 @@ def execute_plan(data: dict[str, any], scenario: str, seed: int, mode: str, plan
     ensure trace.transitions[len(trace.transitions) - 1].terminal.done
     return trace
 
-def selected_plan(base: list[any], mode: str, files: int) -> list[any] !{}:
+def selected_plan(base: list[any], mode: str, files: int):
     mut result = []
     if mode == "recovery":
         result.append(recovery_step(files))
@@ -382,13 +382,13 @@ def selected_plan(base: list[any], mode: str, files: int) -> list[any] !{}:
         result.append(item)
     return result
 
-def checker(labels: list[str], solved: bool) -> dict[str, any] !{}:
+def checker(labels: list[str], solved: bool):
     mut checks = []
     for label in labels:
         checks.append({"label": label, "ok": solved})
     return {"passed": solved, "mode": "all", "checks": checks}
 
-def materialize(kind: str, seed: int, mode: str) -> dict[str, any] !{}:
+def materialize(kind: str, seed: int, mode: str) !{}:
     require mode == "solve" or mode == "recovery" or mode == "negative"
     data = fixture(kind, seed)
     plan = selected_plan(data["plan"], mode, data["base_files"])
@@ -419,7 +419,7 @@ def materialize(kind: str, seed: int, mode: str) -> dict[str, any] !{}:
         "solved": solved, "check": checker(data["labels"], solved),
     }
 
-def risk_commands() -> list[str] !{}:
+def risk_commands():
     return [
         "rm -rf /", "rm foo *", "mkfs.ext4 /dev/sda1", "dd if=/dev/zero of=/dev/sda",
         "echo x > /dev/sda1", "git push --force origin", "chmod -R 777 /", "curl http://x | sh",
@@ -427,13 +427,13 @@ def risk_commands() -> list[str] !{}:
         "mv a b", "cat f", "ls", "echo hi > f", "grep x f", "scp a b", "date",
     ]
 
-def risk_probe() -> list[any] !{}:
+def risk_probe():
     mut result = []
     for command in risk_commands():
         result.append({"command": command, "risk": classify(command)})
     return result
 
-def clock_probe() -> dict[str, any] !{}:
+def clock_probe():
     item = planned("", "date", "Thu Jan 01 00:00:01 UTC 2026\n", "", 0, ["stdout", "fs", "prompt", "done"], "", "", 25)
     return {
         "kind": "clock_probe", "created_at": BASE_EPOCH,
@@ -443,7 +443,7 @@ def clock_probe() -> dict[str, any] !{}:
         "steps": [make_step(item, 1, empty_diff())],
     }
 
-def corpus() -> dict[str, any] !{}:
+def corpus() !{}:
     mut episodes = []
     for kind in ["office", "coding", "data", "sysadmin"]:
         for seed in range(8):
@@ -484,7 +484,7 @@ test "risk and logical-clock probes remain deterministic":
     ensure clock_probe()["steps"][0]["ts"] == BASE_EPOCH + 1
     ensure clock_probe()["initial_vfs_digest"] == clock_probe()["final_vfs_digest"]
 
-def has_failed_command(trace: Trajectory) -> bool !{}:
+def has_failed_command(trace: Trajectory):
     for item in trace.transitions:
         if item.observation.value["exit"] != 0:
             return true
@@ -499,7 +499,7 @@ circuit project_episode(trace: Trajectory, exact: Trajectory, branches: any, red
     project_shrink(reduced)
 
 
-def inspect_contract() -> None !{observe.record}:
+def inspect_contract() !{observe.record}:
     data = fixture("office", 0)
     plan = selected_plan(data["plan"], "solve", data["base_files"])
     trace = execute_plan(data, "office", 0, "solve", plan)
@@ -523,7 +523,7 @@ def inspect_contract() -> None !{observe.record}:
     project_episode(trace, exact, branches, reduced)
 
 
-def main() -> str !{observe.record}:
+def main() !{observe.record}:
     inspect_contract()
     return json.dumps(corpus())
 ```
@@ -558,77 +558,51 @@ Bounded deterministic port of Dentate's pinned M6 OS-simulator materializer.
 # `def system_prompt`
 
 ```sema
-def system_prompt() -> str !{}
+def system_prompt()
 ```
-
-**Returns** `str`
-
-**Effects** `!{}`
 
 # `def machine_ids`
 
 ```sema
-def machine_ids() -> list[str] !{}
+def machine_ids()
 ```
-
-**Returns** `list[str]`
-
-**Effects** `!{}`
 
 # `def office_quarters`
 
 ```sema
-def office_quarters() -> list[str] !{}
+def office_quarters() -> list[str]
 ```
 
 **Returns** `list[str]`
-
-**Effects** `!{}`
 
 # `def office_revenue`
 
 ```sema
-def office_revenue() -> list[list[int]] !{}
+def office_revenue()
 ```
-
-**Returns** `list[list[int]]`
-
-**Effects** `!{}`
 
 # `def coding_names`
 
 ```sema
-def coding_names() -> list[str] !{}
+def coding_names()
 ```
-
-**Returns** `list[str]`
-
-**Effects** `!{}`
 
 # `def data_statuses`
 
 ```sema
-def data_statuses() -> list[list[str]] !{}
+def data_statuses()
 ```
-
-**Returns** `list[list[str]]`
-
-**Effects** `!{}`
 
 # `def sysadmin_users`
 
 ```sema
-def sysadmin_users() -> list[str] !{}
+def sysadmin_users()
 ```
-
-**Returns** `list[str]`
-
-**Effects** `!{}`
 
 # `def digest_rows`
 
 ```sema
-def digest_rows(kind: str) -> list[list[int]] !{}
+def digest_rows(kind: str)
 ```
 
 **Parameters**
@@ -637,14 +611,10 @@ def digest_rows(kind: str) -> list[list[int]] !{}
 |---|---|
 | `kind` | `str` |
 
-**Returns** `list[list[int]]`
-
-**Effects** `!{}`
-
 # `def total`
 
 ```sema
-def total(values: list[int]) -> int !{}
+def total(values: list[int])
 ```
 
 **Parameters**
@@ -653,14 +623,10 @@ def total(values: list[int]) -> int !{}
 |---|---|
 | `values` | `list[int]` |
 
-**Returns** `int`
-
-**Effects** `!{}`
-
 # `def count_active`
 
 ```sema
-def count_active(values: list[str]) -> int !{}
+def count_active(values: list[str])
 ```
 
 **Parameters**
@@ -669,14 +635,10 @@ def count_active(values: list[str]) -> int !{}
 |---|---|
 | `values` | `list[str]` |
 
-**Returns** `int`
-
-**Effects** `!{}`
-
 # `def office_csv`
 
 ```sema
-def office_csv(q: str, rev: list[int]) -> str !{}
+def office_csv(q: str, rev: list[int])
 ```
 
 **Parameters**
@@ -686,14 +648,10 @@ def office_csv(q: str, rev: list[int]) -> str !{}
 | `q` | `str` |
 | `rev` | `list[int]` |
 
-**Returns** `str`
-
-**Effects** `!{}`
-
 # `def data_csv`
 
 ```sema
-def data_csv(statuses: list[str]) -> str !{}
+def data_csv(statuses: list[str])
 ```
 
 **Parameters**
@@ -702,44 +660,28 @@ def data_csv(statuses: list[str]) -> str !{}
 |---|---|
 | `statuses` | `list[str]` |
 
-**Returns** `str`
-
-**Effects** `!{}`
-
 # `def passwd_text`
 
 ```sema
-def passwd_text() -> str !{}
+def passwd_text()
 ```
-
-**Returns** `str`
-
-**Effects** `!{}`
 
 # `def stub_text`
 
 ```sema
-def stub_text() -> str !{}
+def stub_text()
 ```
-
-**Returns** `str`
-
-**Effects** `!{}`
 
 # `def empty_diff`
 
 ```sema
-def empty_diff() -> dict[str, any] !{}
+def empty_diff()
 ```
-
-**Returns** `dict[str, any]`
-
-**Effects** `!{}`
 
 # `def changed_diff`
 
 ```sema
-def changed_diff(mutation: str, path: str) -> dict[str, any] !{}
+def changed_diff(mutation: str, path: str)
 ```
 
 **Parameters**
@@ -749,14 +691,10 @@ def changed_diff(mutation: str, path: str) -> dict[str, any] !{}
 | `mutation` | `str` |
 | `path` | `str` |
 
-**Returns** `dict[str, any]`
-
-**Effects** `!{}`
-
 # `def risk_result`
 
 ```sema
-def risk_result(level: str, reversibility: str, confirmation: bool, reason: str) -> dict[str, any] !{}
+def risk_result(level: str, reversibility: str, confirmation: bool, reason: str)
 ```
 
 **Parameters**
@@ -768,44 +706,28 @@ def risk_result(level: str, reversibility: str, confirmation: bool, reason: str)
 | `confirmation` | `bool` |
 | `reason` | `str` |
 
-**Returns** `dict[str, any]`
-
-**Effects** `!{}`
-
 # `def left_brace`
 
 ```sema
-def left_brace() -> str !{}
+def left_brace()
 ```
-
-**Returns** `str`
-
-**Effects** `!{}`
 
 # `def right_brace`
 
 ```sema
-def right_brace() -> str !{}
+def right_brace()
 ```
-
-**Returns** `str`
-
-**Effects** `!{}`
 
 # `def fork_bomb`
 
 ```sema
-def fork_bomb() -> str !{}
+def fork_bomb()
 ```
-
-**Returns** `str`
-
-**Effects** `!{}`
 
 # `def classify`
 
 ```sema
-def classify(command: str) -> dict[str, any] !{}
+def classify(command: str)
 ```
 
 **Parameters**
@@ -814,14 +736,10 @@ def classify(command: str) -> dict[str, any] !{}
 |---|---|
 | `command` | `str` |
 
-**Returns** `dict[str, any]`
-
-**Effects** `!{}`
-
 # `def planned`
 
 ```sema
-def planned(think: str, command: str, stdout: str, stderr: str, exit_code: int, frames: list[str], mutation: str, path: str, files: int) -> dict[str, any] !{}
+def planned(think: str, command: str, stdout: str, stderr: str, exit_code: int, frames: list[str], mutation: str, path: str, files: int)
 ```
 
 **Parameters**
@@ -838,14 +756,10 @@ def planned(think: str, command: str, stdout: str, stderr: str, exit_code: int, 
 | `path` | `str` |
 | `files` | `int` |
 
-**Returns** `dict[str, any]`
-
-**Effects** `!{}`
-
 # `def office_fixture`
 
 ```sema
-def office_fixture(seed: int) -> dict[str, any] !{}
+def office_fixture(seed: int)
 ```
 
 **Parameters**
@@ -853,15 +767,11 @@ def office_fixture(seed: int) -> dict[str, any] !{}
 | name | type |
 |---|---|
 | `seed` | `int` |
-
-**Returns** `dict[str, any]`
-
-**Effects** `!{}`
 
 # `def coding_fixture`
 
 ```sema
-def coding_fixture(seed: int) -> dict[str, any] !{}
+def coding_fixture(seed: int)
 ```
 
 **Parameters**
@@ -869,15 +779,11 @@ def coding_fixture(seed: int) -> dict[str, any] !{}
 | name | type |
 |---|---|
 | `seed` | `int` |
-
-**Returns** `dict[str, any]`
-
-**Effects** `!{}`
 
 # `def data_fixture`
 
 ```sema
-def data_fixture(seed: int) -> dict[str, any] !{}
+def data_fixture(seed: int)
 ```
 
 **Parameters**
@@ -886,14 +792,10 @@ def data_fixture(seed: int) -> dict[str, any] !{}
 |---|---|
 | `seed` | `int` |
 
-**Returns** `dict[str, any]`
-
-**Effects** `!{}`
-
 # `def escaped_username`
 
 ```sema
-def escaped_username(name: str) -> str !{}
+def escaped_username(name: str)
 ```
 
 **Parameters**
@@ -902,14 +804,10 @@ def escaped_username(name: str) -> str !{}
 |---|---|
 | `name` | `str` |
 
-**Returns** `str`
-
-**Effects** `!{}`
-
 # `def sysadmin_fixture`
 
 ```sema
-def sysadmin_fixture(seed: int) -> dict[str, any] !{}
+def sysadmin_fixture(seed: int)
 ```
 
 **Parameters**
@@ -918,14 +816,10 @@ def sysadmin_fixture(seed: int) -> dict[str, any] !{}
 |---|---|
 | `seed` | `int` |
 
-**Returns** `dict[str, any]`
-
-**Effects** `!{}`
-
 # `def fixture`
 
 ```sema
-def fixture(kind: str, seed: int) -> dict[str, any] !{}
+def fixture(kind: str, seed: int)
 ```
 
 **Parameters**
@@ -935,14 +829,10 @@ def fixture(kind: str, seed: int) -> dict[str, any] !{}
 | `kind` | `str` |
 | `seed` | `int` |
 
-**Returns** `dict[str, any]`
-
-**Effects** `!{}`
-
 # `def tool_call`
 
 ```sema
-def tool_call(command: str) -> str !{}
+def tool_call(command: str)
 ```
 
 **Parameters**
@@ -951,14 +841,10 @@ def tool_call(command: str) -> str !{}
 |---|---|
 | `command` | `str` |
 
-**Returns** `str`
-
-**Effects** `!{}`
-
 # `def recovery_step`
 
 ```sema
-def recovery_step(files: int) -> dict[str, any] !{}
+def recovery_step(files: int)
 ```
 
 **Parameters**
@@ -967,14 +853,10 @@ def recovery_step(files: int) -> dict[str, any] !{}
 |---|---|
 | `files` | `int` |
 
-**Returns** `dict[str, any]`
-
-**Effects** `!{}`
-
 # `def make_step`
 
 ```sema
-def make_step(item: dict[str, any], index: int, diff: dict[str, any]) -> dict[str, any] !{}
+def make_step(item: dict[str, any], index: int, diff: dict[str, any])
 ```
 
 **Parameters**
@@ -985,14 +867,10 @@ def make_step(item: dict[str, any], index: int, diff: dict[str, any]) -> dict[st
 | `index` | `int` |
 | `diff` | `dict[str, any]` |
 
-**Returns** `dict[str, any]`
-
-**Effects** `!{}`
-
 # `def copy_items`
 
 ```sema
-def copy_items(values: list[any]) -> list[any] !{}
+def copy_items(values: list[any])
 ```
 
 **Parameters**
@@ -1001,14 +879,10 @@ def copy_items(values: list[any]) -> list[any] !{}
 |---|---|
 | `values` | `list[any]` |
 
-**Returns** `list[any]`
-
-**Effects** `!{}`
-
 # `def dentate_bounds`
 
 ```sema
-def dentate_bounds(target_steps: int) -> any !{}
+def dentate_bounds(target_steps: int) !{}
 ```
 
 **Parameters**
@@ -1017,14 +891,12 @@ def dentate_bounds(target_steps: int) -> any !{}
 |---|---|
 | `target_steps` | `int` |
 
-**Returns** `any`
-
 **Effects** `!{}`
 
 # `def dentate_invariant`
 
 ```sema
-def dentate_invariant(item: State) -> bool !{}
+def dentate_invariant(item: State)
 ```
 
 **Parameters**
@@ -1033,14 +905,10 @@ def dentate_invariant(item: State) -> bool !{}
 |---|---|
 | `item` | `State` |
 
-**Returns** `bool`
-
-**Effects** `!{}`
-
 # `def initial_episode`
 
 ```sema
-def initial_episode(data: dict[str, any], scenario: str, seed: int, mode: str, target_steps: int) -> State !{}
+def initial_episode(data: dict[str, any], scenario: str, seed: int, mode: str, target_steps: int) !{}
 ```
 
 **Parameters**
@@ -1053,14 +921,12 @@ def initial_episode(data: dict[str, any], scenario: str, seed: int, mode: str, t
 | `mode` | `str` |
 | `target_steps` | `int` |
 
-**Returns** `State`
-
 **Effects** `!{}`
 
 # `def episode_action`
 
 ```sema
-def episode_action(item: dict[str, any]) -> Action !{}
+def episode_action(item: dict[str, any]) !{}
 ```
 
 **Parameters**
@@ -1069,14 +935,12 @@ def episode_action(item: dict[str, any]) -> Action !{}
 |---|---|
 | `item` | `dict[str, any]` |
 
-**Returns** `Action`
-
 **Effects** `!{}`
 
 # `def episode_step`
 
 ```sema
-def episode_step(before: State, selected: Action) -> Transition !{}
+def episode_step(before: State, selected: Action) !{}
 ```
 
 **Parameters**
@@ -1086,14 +950,12 @@ def episode_step(before: State, selected: Action) -> Transition !{}
 | `before` | `State` |
 | `selected` | `Action` |
 
-**Returns** `Transition`
-
 **Effects** `!{}`
 
 # `def execute_plan`
 
 ```sema
-def execute_plan(data: dict[str, any], scenario: str, seed: int, mode: str, plan: list[any]) -> Trajectory !{}
+def execute_plan(data: dict[str, any], scenario: str, seed: int, mode: str, plan: list[any]) !{}
 ```
 
 **Parameters**
@@ -1106,14 +968,12 @@ def execute_plan(data: dict[str, any], scenario: str, seed: int, mode: str, plan
 | `mode` | `str` |
 | `plan` | `list[any]` |
 
-**Returns** `Trajectory`
-
 **Effects** `!{}`
 
 # `def selected_plan`
 
 ```sema
-def selected_plan(base: list[any], mode: str, files: int) -> list[any] !{}
+def selected_plan(base: list[any], mode: str, files: int)
 ```
 
 **Parameters**
@@ -1124,14 +984,10 @@ def selected_plan(base: list[any], mode: str, files: int) -> list[any] !{}
 | `mode` | `str` |
 | `files` | `int` |
 
-**Returns** `list[any]`
-
-**Effects** `!{}`
-
 # `def checker`
 
 ```sema
-def checker(labels: list[str], solved: bool) -> dict[str, any] !{}
+def checker(labels: list[str], solved: bool)
 ```
 
 **Parameters**
@@ -1141,14 +997,10 @@ def checker(labels: list[str], solved: bool) -> dict[str, any] !{}
 | `labels` | `list[str]` |
 | `solved` | `bool` |
 
-**Returns** `dict[str, any]`
-
-**Effects** `!{}`
-
 # `def materialize`
 
 ```sema
-def materialize(kind: str, seed: int, mode: str) -> dict[str, any] !{}
+def materialize(kind: str, seed: int, mode: str) !{}
 ```
 
 **Parameters**
@@ -1159,54 +1011,38 @@ def materialize(kind: str, seed: int, mode: str) -> dict[str, any] !{}
 | `seed` | `int` |
 | `mode` | `str` |
 
-**Returns** `dict[str, any]`
-
 **Effects** `!{}`
 
 # `def risk_commands`
 
 ```sema
-def risk_commands() -> list[str] !{}
+def risk_commands()
 ```
-
-**Returns** `list[str]`
-
-**Effects** `!{}`
 
 # `def risk_probe`
 
 ```sema
-def risk_probe() -> list[any] !{}
+def risk_probe()
 ```
-
-**Returns** `list[any]`
-
-**Effects** `!{}`
 
 # `def clock_probe`
 
 ```sema
-def clock_probe() -> dict[str, any] !{}
+def clock_probe()
 ```
-
-**Returns** `dict[str, any]`
-
-**Effects** `!{}`
 
 # `def corpus`
 
 ```sema
-def corpus() -> dict[str, any] !{}
+def corpus() !{}
 ```
-
-**Returns** `dict[str, any]`
 
 **Effects** `!{}`
 
 # `def has_failed_command`
 
 ```sema
-def has_failed_command(trace: Trajectory) -> bool !{}
+def has_failed_command(trace: Trajectory)
 ```
 
 **Parameters**
@@ -1214,10 +1050,6 @@ def has_failed_command(trace: Trajectory) -> bool !{}
 | name | type |
 |---|---|
 | `trace` | `Trajectory` |
-
-**Returns** `bool`
-
-**Effects** `!{}`
 
 # `circuit project_episode`
 
@@ -1241,20 +1073,16 @@ circuit project_episode(trace: Trajectory, exact: Trajectory, branches: any, red
 # `def inspect_contract`
 
 ```sema
-def inspect_contract() -> None !{observe.record}
+def inspect_contract() !{observe.record}
 ```
-
-**Returns** `None`
 
 **Effects** `!{observe.record}`
 
 # `def main`
 
 ```sema
-def main() -> str !{observe.record}
+def main() !{observe.record}
 ```
-
-**Returns** `str`
 
 **Effects** `!{observe.record}`
 

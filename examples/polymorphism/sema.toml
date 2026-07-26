@@ -5,6 +5,10 @@ version = "0.1.0"
 
 [assurance]
 default = "gold"
+# 28 trait-law rows x 64 cases each ride the property channel, and Gold re-runs
+# the whole suite once per mutant, so this project needs more than the 100k
+# default execution budget.
+max_executions = 400000
 
 [notes]
 status = "runnable; deterministic (no model calls)"

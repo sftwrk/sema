@@ -1,32 +1,32 @@
-model event_extractor = model(
+pub model event_extractor = model(
     "qwen3-8b-instruct",
     rev="sha256:abcd00ffee00112233445566778899aabbccddeeff00112233445566778801",
     quant="q4_k_m",
     role=generator,
 )
 
-model causality_writer = model(
+pub model causality_writer = model(
     "qwen3-4b-instruct",
     rev="sha256:abcd10ffee00112233445566778899aabbccddeeff00112233445566778802",
     quant="q4_k_m",
     role=generator,
 )
 
-model medical_grounder = model(
+pub model medical_grounder = model(
     "minicheck-770m-med",
     rev="sha256:abcd20ffee00112233445566778899aabbccddeeff00112233445566778803",
     role=verifier,
     calibration="calsets/ae-grounding@v6",
 )
 
-model duplicate_embedder = model(
+pub model duplicate_embedder = model(
     "static-embed-clinical-384",
     rev="sha256:abcd30ffee00112233445566778899aabbccddeeff00112233445566778804",
     role=embedder,
     calibration="calsets/ae-duplicate@v3",
 )
 
-model privacy_judge = model(
+pub model privacy_judge = model(
     "minicheck-770m",
     rev="sha256:abcd40ffee00112233445566778899aabbccddeeff00112233445566778805",
     role=verifier,

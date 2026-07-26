@@ -1,0 +1,105 @@
+"""Bounded structural-conductor candidate search with immutable gate results."""
+
+assure silver
+
+
+struct PanelCandidate:
+    id: str
+    base_revision: int
+    width_mm: f64
+    thickness_mm: f64
+    length_m: f64
+    mass_kg: f64
+    current_density_a_mm2: f64
+    voltage_drop_v: f64
+    loss_kw: f64
+    estimated_temp_c: f64
+    mass_reduction_fraction: f64
+    passed: bool
+    reason: str
+    invariant len(id) > 0
+    invariant base_revision >= 1
+    invariant width_mm > 0.0
+    invariant thickness_mm > 0.0
+    invariant length_m > 0.0
+    invariant mass_kg > 0.0
+    invariant current_density_a_mm2 >= 0.0
+    invariant voltage_drop_v >= 0.0
+    invariant loss_kw >= 0.0
+    invariant estimated_temp_c >= -40.0
+    invariant mass_reduction_fraction >= 0.0 and mass_reduction_fraction <= 1.0
+    invariant len(reason) > 0
+
+
+pub equation conductor_resistance(resistivity_ohm_m, length_m, width_mm, thickness_mm) -> any:
+    return resistivity_ohm_m * length_m / (width_mm * thickness_mm * 0.000001)
+
+
+pub equation conductor_mass(density_kg_m3, length_m, width_mm, thickness_mm) -> any:
+    return density_kg_m3 * length_m * width_mm * thickness_mm * 0.000001
+
+
+def evaluate_panel_candidate(width_mm: f64, base_revision: int) !{}:
+    thickness_mm = 1.2
+    length_m = 2.6
+    current_a = 420.0
+    area_mm2 = width_mm * thickness_mm
+    resistance = conductor_resistance(0.0000000168, length_m, width_mm, thickness_mm)
+    voltage_drop = current_a * resistance
+    loss_kw = current_a * current_a * resistance / 1000.0
+    mass = conductor_mass(8960.0, length_m, width_mm, thickness_mm)
+    baseline_mass = conductor_mass(8960.0, length_m, 90.0, thickness_mm)
+    current_density = current_a / area_mm2
+    estimated_temp = 24.0 + loss_kw * 18.0
+    passed = current_density <= 6.5 and voltage_drop <= 1.8 and estimated_temp <= 90.0 and width_mm >= 40.0
+    reason = "all current-density, voltage-drop, thermal, manufacturability and service-width gates passed" if passed else "one or more electrical, thermal or manufacturability gates failed"
+    return PanelCandidate(
+        id="panel-width-" + str(int(width_mm)) + "-r" + str(base_revision),
+        base_revision=base_revision,
+        width_mm=width_mm,
+        thickness_mm=thickness_mm,
+        length_m=length_m,
+        mass_kg=mass,
+        current_density_a_mm2=current_density,
+        voltage_drop_v=voltage_drop,
+        loss_kw=loss_kw,
+        estimated_temp_c=estimated_temp,
+        mass_reduction_fraction=max(0.0, (baseline_mass - mass) / baseline_mass),
+        passed=passed,
+        reason=reason,
+    )
+
+
+pub def optimize_panel(base_revision: int) -> dict[str, any] !{}:
+    require base_revision >= 1
+    widths = [80.0, 70.0, 60.0, 50.0, 40.0]
+    mut evaluated = []
+    mut selected = evaluate_panel_candidate(90.0, base_revision)
+    for width in widths:
+        candidate = evaluate_panel_candidate(width, base_revision)
+        evaluated.append(candidate)
+        if candidate.passed and candidate.mass_kg < selected.mass_kg:
+            selected = candidate
+    ensure selected.passed
+    return {
+        "schema": "sema.circuitframe-candidate-preview/v1",
+        "objective": "reduce structural-conductor mass",
+        "protected_constraints": ["current density <= 6.5 A/mm2", "voltage drop <= 1.8 V", "estimated temperature <= 90 C", "manufacturable width >= 40 mm"],
+        "evaluated": evaluated,
+        "selected": selected,
+        "commit_authorized": selected.passed,
+        "decision_authority": false,
+        "evidence": ["Sema deterministic bounded enumeration", "electrical and thermal equations", "immutable base revision"],
+    }
+
+
+test "bounded panel search selects the lightest candidate that passes every gate":
+    preview = optimize_panel(1)
+    selected = preview["selected"]
+    ensure preview["commit_authorized"]
+    ensure selected.passed
+    ensure selected.width_mm == 60.0
+    ensure selected.mass_reduction_fraction > 0.3
+    ensure selected.current_density_a_mm2 <= 6.5
+    ensure selected.voltage_drop_v <= 1.8
+    ensure selected.estimated_temp_c <= 90.0

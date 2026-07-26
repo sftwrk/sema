@@ -11,7 +11,7 @@ use std::rc::Rc;
 use num_bigint::BigInt;
 use num_rational::BigRational;
 use num_traits::{Signed, ToPrimitive, Zero};
-use sema_core::ast::{AgentDecl, CircuitDecl, Expr, FnDef};
+use sema_core::ast::{AgentDecl, CircuitDecl, Expr, FnDef, SuiteKind};
 use sema_math::Complex64;
 
 use crate::dict::DictVal;
@@ -428,7 +428,7 @@ pub enum TypeRef {
 }
 
 pub struct SuiteVal {
-    pub kw: String,
+    pub kw: SuiteKind,
     pub name: String,
     pub module: String,
 }
@@ -1386,7 +1386,7 @@ impl Renderer {
             },
             Value::Module(value) => self.wrapped("module<", value, ">"),
             Value::Suite(value) => {
-                self.push(&value.kw)?;
+                self.push(value.kw.as_str())?;
                 self.push("<")?;
                 self.push(&value.name)?;
                 self.push(">")

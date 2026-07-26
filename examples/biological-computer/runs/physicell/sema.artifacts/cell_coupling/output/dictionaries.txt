@@ -1,0 +1,126 @@
+Signals (with synonyms): 
+=======================
+22 : apoptotic
+17 : attacking
+14 : contact with BM
+11 : contact with apoptotic cell
+11 : contact with apoptotic cells
+14 : contact with basement membrane
+8 : contact with cell type 0
+10 : contact with dead cell
+10 : contact with dead cells
+8 : contact with default
+9 : contact with live cell
+9 : contact with live cells
+12 : contact with necrotic cell
+12 : contact with necrotic cells
+13 : contact with other dead cell
+13 : contact with other dead cells
+20 : current time
+21 : custom 0
+21 : custom: sample
+21 : custom:sample
+15 : damage
+16 : damage delivered
+18 : dead
+20 : global time
+5 : grad(insulin_dimer)
+4 : grad(insulin_monomer)
+5 : gradient of insulin_dimer
+4 : gradient of insulin_monomer
+1 : insulin_dimer
+5 : insulin_dimer gradient
+0 : insulin_monomer
+4 : insulin_monomer gradient
+3 : internalized insulin_dimer
+2 : internalized insulin_monomer
+3 : intracellular insulin_dimer
+2 : intracellular insulin_monomer
+17 : is attacking
+18 : is dead
+22 : is_apoptotic
+23 : is_necrotic
+23 : necrotic
+6 : pressure
+20 : time
+19 : total attack time
+16 : total damage delivered
+7 : volume
+
+
+Behaviors (with synonyms): 
+=========================
+23 : adhesive affinity to cell type 0
+23 : adhesive affinity to default
+14 : apoptosis
+35 : asymmetric division to default
+32 : attack cell type 0
+42 : attack damage rate
+32 : attack default
+43 : attack duration
+39 : cell attachment rate
+40 : cell detachment rate
+26 : cell-BM adhesion
+27 : cell-BM repulsion
+21 : cell-cell adhesion
+22 : cell-cell adhesion elastic constant
+25 : cell-cell repulsion
+26 : cell-membrane adhesion
+27 : cell-membrane repulsion
+20 : chemotactic response to insulin_dimer
+19 : chemotactic response to insulin_monomer
+20 : chemotactic sensitivity to insulin_dimer
+19 : chemotactic sensitivity to insulin_monomer
+36 : custom 0
+36 : custom: sample
+36 : custom:sample
+8 : cycle entry
+44 : damage rate
+45 : damage repair rate
+8 : exit from cycle phase 0
+9 : exit from cycle phase 1
+10 : exit from cycle phase 2
+11 : exit from cycle phase 3
+12 : exit from cycle phase 4
+13 : exit from cycle phase 5
+33 : fuse to cell type 0
+33 : fuse to default
+38 : immunogenicity to cell type 0
+38 : immunogenicity to default
+7 : insulin_dimer export
+1 : insulin_dimer secretion
+3 : insulin_dimer secretion saturation density
+3 : insulin_dimer secretion target
+5 : insulin_dimer uptake
+6 : insulin_monomer export
+0 : insulin_monomer secretion
+2 : insulin_monomer secretion saturation density
+2 : insulin_monomer secretion target
+4 : insulin_monomer uptake
+37 : is movable
+37 : is_movable
+41 : maximum number of cell attachments
+17 : migration bias
+18 : migration persistence time
+16 : migration speed
+37 : movable
+15 : necrosis
+28 : phagocytose apoptotic cell
+31 : phagocytose cell type 0
+31 : phagocytose default
+29 : phagocytose necrotic cell
+30 : phagocytose other dead cell
+31 : phagocytosis of 0
+28 : phagocytosis of apoptotic cell
+28 : phagocytosis of apoptotic cells
+29 : phagocytosis of necrotic cell
+29 : phagocytosis of necrotic cells
+30 : phagocytosis of other dead cell
+30 : phagocytosis of other dead cells
+24 : relative maximum adhesion distance
+34 : transform to cell type 0
+34 : transform to default
+34 : transition to cell type 0
+34 : transition to default
+
+

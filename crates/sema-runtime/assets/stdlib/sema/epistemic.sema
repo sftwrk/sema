@@ -9,20 +9,20 @@ all evidence, assumptions, validity, and provenance.
 import math
 
 
-enum EpistemicStatus:
+pub enum EpistemicStatus:
     known | degraded | unknown
 
-enum GuaranteeStatus:
+pub enum GuaranteeStatus:
     supported | violated | unknown
 
-enum DecisionReason:
+pub enum DecisionReason:
     accepted | unknown_value | outside_validity | excessive_uncertainty | insufficient_horizon | insufficient_coverage | unsupported_guarantee
 
-enum CompositionRule:
+pub enum CompositionRule:
     conservative | independent
 
 
-struct Evidence:
+pub struct Evidence:
     id: str
     source: str
     observed_at: f64
@@ -36,7 +36,7 @@ struct Evidence:
     invariant len(provenance) <= 128
 
 
-struct Assumption:
+pub struct Assumption:
     id: str
     statement: str
     active: bool
@@ -48,7 +48,7 @@ struct Assumption:
     invariant len(evidence_ids) <= 128
 
 
-struct ValidityRegion:
+pub struct ValidityRegion:
     label: str
     in_scope: bool
     distance_to_boundary: f64
@@ -58,7 +58,7 @@ struct ValidityRegion:
     invariant checked_at >= 0.0
 
 
-struct Uncertainty:
+pub struct Uncertainty:
     aleatoric: f64
     epistemic: f64
     parameter: f64
@@ -77,14 +77,14 @@ struct Uncertainty:
     invariant evidence >= 0.0 and evidence <= 1.0
     invariant agent >= 0.0 and agent <= 1.0
 
-    def dominant(self) -> f64 !{}:
+    def dominant(self) -> f64:
         return max([self.aleatoric, self.epistemic, self.parameter, self.structural, self.distributional, self.numerical, self.evidence, self.agent])
 
-    def total(self) -> f64 !{}:
+    def total(self) -> f64:
         return min(1.0, self.aleatoric + self.epistemic + self.parameter + self.structural + self.distributional + self.numerical + self.evidence + self.agent)
 
 
-struct Horizon:
+pub struct Horizon:
     steps: int
     duration: f64
     error_threshold: f64
@@ -101,7 +101,7 @@ struct Horizon:
     invariant len(assumptions) <= 256
 
 
-struct ConditionalGuarantee:
+pub struct ConditionalGuarantee:
     property: str
     limit: f64
     observed_bound: f64
@@ -118,7 +118,7 @@ struct ConditionalGuarantee:
     invariant len(evidence) <= 256
 
 
-struct Estimate[T]:
+pub struct Estimate[T]:
     value: T
     status: EpistemicStatus
     uncertainty: Uncertainty
@@ -133,27 +133,27 @@ struct Estimate[T]:
     invariant measured_at >= 0.0
 
 
-enum EpistemicValue[T]:
+pub enum EpistemicValue[T]:
     known(estimate: Estimate[T])
     unknown(reason: str, uncertainty: Uncertainty, evidence: list[Evidence], assumptions: list[Assumption], provenance: list[str])
 
 
-enum EpistemicDecision[T]:
+pub enum EpistemicDecision[T]:
     accepted(estimate: Estimate[T], guarantee: ConditionalGuarantee)
     abstained(reason: DecisionReason, detail: str, evidence: list[Evidence])
 
 
-def zero_uncertainty() -> Uncertainty !{}:
+pub def zero_uncertainty():
     return Uncertainty(aleatoric=0.0, epistemic=0.0, parameter=0.0, structural=0.0, distributional=0.0, numerical=0.0, evidence=0.0, agent=0.0, rule=CompositionRule.conservative)
 
 
-def component(left: f64, right: f64, rule: CompositionRule) -> f64 !{}:
+def component(left: f64, right: f64, rule: CompositionRule):
     if rule == CompositionRule.independent:
         return min(1.0, math.sqrt(left * left + right * right))
     return min(1.0, left + right)
 
 
-def compose_uncertainty(left: Uncertainty, right: Uncertainty, rule: CompositionRule) -> Uncertainty !{}:
+pub def compose_uncertainty(left: Uncertainty, right: Uncertainty, rule: CompositionRule):
     return Uncertainty(
         aleatoric=component(left.aleatoric, right.aleatoric, rule),
         epistemic=component(left.epistemic, right.epistemic, rule),
@@ -167,14 +167,14 @@ def compose_uncertainty(left: Uncertainty, right: Uncertainty, rule: Composition
     )
 
 
-def has_evidence(values: list[Evidence], id: str) -> bool !{}:
+def has_evidence(values: list[Evidence], id: str):
     for item in values:
         if item.id == id:
             return true
     return false
 
 
-def merge_evidence(left: list[Evidence], right: list[Evidence]) -> list[Evidence] !{}:
+pub def merge_evidence(left: list[Evidence], right: list[Evidence]):
     require len(left) <= 256 and len(right) <= 256
     mut merged = []
     for item in left:
@@ -186,14 +186,14 @@ def merge_evidence(left: list[Evidence], right: list[Evidence]) -> list[Evidence
     return merged
 
 
-def has_assumption(values: list[Assumption], id: str) -> bool !{}:
+def has_assumption(values: list[Assumption], id: str):
     for item in values:
         if item.id == id:
             return true
     return false
 
 
-def merge_assumptions(left: list[Assumption], right: list[Assumption]) -> list[Assumption] !{}:
+pub def merge_assumptions(left: list[Assumption], right: list[Assumption]):
     require len(left) <= 256 and len(right) <= 256
     mut merged = []
     for item in left:
@@ -205,14 +205,14 @@ def merge_assumptions(left: list[Assumption], right: list[Assumption]) -> list[A
     return merged
 
 
-def has_text(values: list[str], value: str) -> bool !{}:
+def has_text(values: list[str], value: str):
     for item in values:
         if item == value:
             return true
     return false
 
 
-def merge_provenance(left: list[str], right: list[str], operation: str) -> list[str] !{}:
+pub def merge_provenance(left: list[str], right: list[str], operation: str):
     require len(left) <= 256 and len(right) <= 256 and len(operation) > 0
     mut merged = []
     for item in left:
@@ -226,27 +226,27 @@ def merge_provenance(left: list[str], right: list[str], operation: str) -> list[
     return merged
 
 
-def all_assumptions_active(values: list[Assumption]) -> bool !{}:
+def all_assumptions_active(values: list[Assumption]):
     for item in values:
         if not item.active:
             return false
     return true
 
 
-def estimate[T](value: T, status: EpistemicStatus, uncertainty: Uncertainty, evidence: list[Evidence], assumptions: list[Assumption], validity: ValidityRegion, provenance: list[str], measured_at: f64) -> Estimate[T] !{}:
+def estimate[T](value: T, status: EpistemicStatus, uncertainty: Uncertainty, evidence: list[Evidence], assumptions: list[Assumption], validity: ValidityRegion, provenance: list[str], measured_at: f64):
     return Estimate(value=value, status=status, uncertainty=uncertainty, evidence=evidence, assumptions=assumptions, validity=validity, provenance=provenance, measured_at=measured_at)
 
 
-def known_value[T](value: T, status: EpistemicStatus, uncertainty: Uncertainty, evidence: list[Evidence], assumptions: list[Assumption], validity: ValidityRegion, provenance: list[str], measured_at: f64) -> EpistemicValue[T] !{}:
+pub def known_value[T](value: T, status: EpistemicStatus, uncertainty: Uncertainty, evidence: list[Evidence], assumptions: list[Assumption], validity: ValidityRegion, provenance: list[str], measured_at: f64):
     return EpistemicValue.known(estimate(value, status, uncertainty, evidence, assumptions, validity, provenance, measured_at))
 
 
-def unknown_value[T](reason: str, uncertainty: Uncertainty, evidence: list[Evidence], assumptions: list[Assumption], provenance: list[str]) -> EpistemicValue[T] !{}:
+pub def unknown_value[T](reason: str, uncertainty: Uncertainty, evidence: list[Evidence], assumptions: list[Assumption], provenance: list[str]):
     require len(reason) > 0
     return EpistemicValue.unknown(reason, uncertainty, evidence, assumptions, provenance)
 
 
-def derive[T, U](parent: Estimate[T], value: U, status: EpistemicStatus, local_uncertainty: Uncertainty, local_evidence: list[Evidence], local_assumptions: list[Assumption], operation: str, measured_at: f64) -> Estimate[U] !{}:
+pub def derive[T, U](parent: Estimate[T], value: U, status: EpistemicStatus, local_uncertainty: Uncertainty, local_evidence: list[Evidence], local_assumptions: list[Assumption], operation: str, measured_at: f64):
     return Estimate(
         value=value,
         status=status,
@@ -259,7 +259,7 @@ def derive[T, U](parent: Estimate[T], value: U, status: EpistemicStatus, local_u
     )
 
 
-def compose[T, U, V](left: Estimate[T], right: Estimate[U], value: V, status: EpistemicStatus, local_uncertainty: Uncertainty, local_evidence: list[Evidence], local_assumptions: list[Assumption], operation: str, measured_at: f64) -> Estimate[V] !{}:
+pub def compose[T, U, V](left: Estimate[T], right: Estimate[U], value: V, status: EpistemicStatus, local_uncertainty: Uncertainty, local_evidence: list[Evidence], local_assumptions: list[Assumption], operation: str, measured_at: f64):
     merged = compose_uncertainty(left.uncertainty, right.uncertainty, CompositionRule.conservative)
     return Estimate(
         value=value,
@@ -273,7 +273,7 @@ def compose[T, U, V](left: Estimate[T], right: Estimate[U], value: V, status: Ep
     )
 
 
-def evaluate_guarantee(property: str, limit: f64, observed_bound: f64, coverage: f64, horizon: Horizon, assumptions: list[Assumption], evidence: list[Evidence]) -> ConditionalGuarantee !{}:
+pub def evaluate_guarantee(property: str, limit: f64, observed_bound: f64, coverage: f64, horizon: Horizon, assumptions: list[Assumption], evidence: list[Evidence]):
     mut status = GuaranteeStatus.unknown
     if observed_bound > limit:
         status = GuaranteeStatus.violated
@@ -282,7 +282,7 @@ def evaluate_guarantee(property: str, limit: f64, observed_bound: f64, coverage:
     return ConditionalGuarantee(property=property, limit=limit, observed_bound=observed_bound, coverage=coverage, horizon=horizon, assumptions=assumptions, evidence=evidence, status=status)
 
 
-def decide[T](value: EpistemicValue[T], guarantee: ConditionalGuarantee, min_horizon_steps: int, max_uncertainty: f64, min_coverage: f64) -> EpistemicDecision[T] !{}:
+pub def decide[T](value: EpistemicValue[T], guarantee: ConditionalGuarantee, min_horizon_steps: int, max_uncertainty: f64, min_coverage: f64) -> EpistemicDecision[T]:
     require min_horizon_steps >= 0
     require max_uncertainty >= 0.0 and max_uncertainty <= 1.0
     require min_coverage >= 0.0 and min_coverage <= 1.0

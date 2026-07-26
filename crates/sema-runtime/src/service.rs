@@ -12,8 +12,8 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use sema_core::ast::{
-    DeclKind, EnumDecl, Expr, ExprKind, FStringPart, FnDef, ImplDecl, Lit, Module, ParamKind,
-    StmtKind, StructDecl, SuiteDecl, Type, TypeKind,
+    DeclKind, Directive, EnumDecl, Expr, ExprKind, FStringPart, FnDef, ImplDecl, Lit, Module,
+    ParamKind, StmtKind, StructDecl, SuiteDecl, SuiteKind, Type, TypeKind,
 };
 use sema_core::span::Span;
 use sha2::{Digest, Sha256};
@@ -122,7 +122,7 @@ pub(crate) fn build_service_info(
                     args,
                     kwargs,
                     body,
-                } if name == "budget" => {
+                } if name == &Directive::Budget => {
                     if budget_seen {
                         return Err(format!(
                             "service `{}` declares more than one budget",
@@ -134,7 +134,7 @@ pub(crate) fn build_service_info(
                     budget_seen = true;
                     continue;
                 }
-                StmtKind::Directive { name, .. } if name == "use" => {
+                StmtKind::Directive { name, .. } if name == &Directive::Use => {
                     return Err(format!(
                         "service `{}` protocol sessions are not implemented by the v1 HTTP transport",
                         service.name
@@ -997,7 +997,7 @@ impl Interp {
             .suites
             .get(container_name)
             .ok_or_else(|| format!("active container `{container_name}` is not registered"))?;
-        if container.decl.kw != "container" {
+        if container.decl.kw != SuiteKind::Container {
             return Err(format!(
                 "active suite `{container_name}` is not a container"
             ));
@@ -1010,7 +1010,7 @@ impl Interp {
             else {
                 continue;
             };
-            if name != "bind"
+            if name != &Directive::Bind
                 || !matches!(
                     args.first(),
                     Some(Expr {

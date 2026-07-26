@@ -1,15 +1,11 @@
 //! Bounded exact number theory and scalar special functions across both engines.
 
 use std::fs;
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
 
-static NEXT: AtomicU64 = AtomicU64::new(0);
+mod common;
 
 fn run(expression: &str, vm: bool) -> Result<String, String> {
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join("equation-number-theory")
-        .join(NEXT.fetch_add(1, Ordering::Relaxed).to_string());
+    let root = common::fixture_root("equation-number-theory");
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(
         root.join("src/main.sema"),
@@ -131,9 +127,7 @@ fn number_theory_failures_are_typed_and_preflighted() {
 #[test]
 fn crt_rejects_lossy_tensor_inputs_in_both_engines() {
     for vm in [false, true] {
-        let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-            .join("equation-number-theory")
-            .join(NEXT.fetch_add(1, Ordering::Relaxed).to_string());
+        let root = common::fixture_root("equation-number-theory");
         fs::create_dir_all(root.join("src")).unwrap();
         fs::write(
             root.join("src/main.sema"),

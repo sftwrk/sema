@@ -2,7 +2,7 @@
 title: "prime-sequence"
 description: "The prime-sequence worked example."
 sidebar:
-  order: 26
+  order: 29
 ---
 
 > The prime-sequence worked example.
@@ -34,7 +34,7 @@ test "prime aliases are exact and one based":
     check values[2] == 25
     check values[3] == 100
 
-def main() -> any !{}:
+def main() !{}:
     return prime_landmarks()
 ```
 
@@ -47,10 +47,8 @@ Bounded exact prime indexing and inclusive prime counting.
 # `def main`
 
 ```sema
-def main() -> any !{}
+def main() !{}
 ```
-
-**Returns** `any`
 
 **Effects** `!{}`
 

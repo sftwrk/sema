@@ -2,7 +2,7 @@
 title: "complex-tensors"
 description: "The complex-tensors worked example."
 sidebar:
-  order: 15
+  order: 16
 ---
 
 > The complex-tensors worked example.
@@ -26,7 +26,7 @@ import math
 
 assure silver
 
-def signal() -> Tensor !{}:
+def signal():
     return tensor([complex(1.0, 2.0), complex(-0.5, 0.25)], dtype="complex")
 
 test "complex tensor dtype, shape, promotion, and magnitude":
@@ -45,7 +45,7 @@ test "complex tensor dtype, shape, promotion, and magnitude":
     check sum(selected) == complex(1.0, 2.0)
     check sum(abs(values)) > 0.0
 
-def main() -> any !{}:
+def main():
     values = signal()
     mask = tensor([true, false], dtype="bool")
     zeros = tensor([complex(0.0, 0.0), complex(0.0, 0.0)], dtype="complex")
@@ -61,21 +61,13 @@ Bounded dense-complex tensor construction and elementwise math.
 # `def signal`
 
 ```sema
-def signal() -> Tensor !{}
+def signal()
 ```
-
-**Returns** `Tensor`
-
-**Effects** `!{}`
 
 # `def main`
 
 ```sema
-def main() -> any !{}
+def main()
 ```
-
-**Returns** `any`
-
-**Effects** `!{}`
 
 

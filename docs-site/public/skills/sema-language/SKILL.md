@@ -23,7 +23,7 @@ release matrix is `sema/docs/SCIENTIFIC-COMPUTING.md`; debugging is
   `sema-runtime` (tree-walker + VM + prelude + stdlib injection + `check`),
   `sema-cli`, `sema-lsp`, `sema-math` (equations/CAS/SMT), `sema-model` (candle
   backends, `--features real-model`), `sema-py`/`sema-node` (bindings).
-- `sema/stdlib/sema/*.sema` — the **standard library written in Sema**, embedded in
+- `sema/crates/sema-runtime/assets/stdlib/sema/*.sema` — the **standard library written in Sema**, embedded in
   the compiler, importable as `from std.<module> import …`: `agent_loop`, `agents`,
   `belief`, `cache`, `circuits`, `collections`, `completion`, `document`,
   `provenance`, `usage`, `web`.

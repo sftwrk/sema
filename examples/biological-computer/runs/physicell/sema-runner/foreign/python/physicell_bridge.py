@@ -4,7 +4,7 @@ import importlib.util
 import sys
 from pathlib import Path
 
-PROJECT = Path("/Users/xpitfire/workspace/cortex/sema/examples/biological-computer")
+PROJECT = Path(__file__).resolve().parents[5]
 FOREIGN = PROJECT / "foreign/python"
 BACKEND = FOREIGN / "physicell_backend.py"
 sys.path.insert(0, str(FOREIGN))

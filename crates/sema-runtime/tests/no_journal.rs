@@ -3,8 +3,10 @@
 use std::fs;
 use std::path::PathBuf;
 
+mod common;
+
 fn project(label: &str) -> PathBuf {
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("no-journal-{label}"));
+    let root = common::fixture_root("no-journal").join(label);
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(

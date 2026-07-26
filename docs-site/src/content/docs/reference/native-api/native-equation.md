@@ -291,7 +291,7 @@ Complex conjugation, preserving real values and dense shape.
 - domain: finite real/complex/symbolic scalar or rank-1/rank-2 dense real/complex value
 - shape: elementwise
 - returns: `any`
-- example: `conjugate(complex(2.0, 3.0))`
+- example: `conjugate(imaginary_unit)`
 
 ## `conj(value) -> any`
 
@@ -300,7 +300,7 @@ Compact alias of conjugate.
 - domain: same finite scalar and dense-container contract as conjugate
 - shape: elementwise
 - returns: `any`
-- example: `conj(complex(2.0, 3.0))`
+- example: `conj(imaginary_unit)`
 
 ## `overbar(value) -> any`
 
@@ -309,7 +309,7 @@ Textual alias of complex conjugation.
 - domain: same finite scalar and dense-container contract as conjugate
 - shape: elementwise
 - returns: `any`
-- example: `overbar(complex(2.0, 3.0))`
+- example: `overbar(imaginary_unit)`
 
 ## `real_part(value) -> any`
 
@@ -318,7 +318,7 @@ Real-part projection preserving dense shape.
 - domain: finite real/complex/symbolic scalar or rank-1/rank-2 dense real/complex value
 - shape: elementwise
 - returns: `any`
-- example: `real_part(complex(2.0, 3.0))`
+- example: `real_part(imaginary_unit)`
 
 ## `Re(value) -> any`
 
@@ -327,7 +327,7 @@ Conventional alias of real_part.
 - domain: same finite scalar and dense-container contract as real_part
 - shape: elementwise
 - returns: `any`
-- example: `Re(complex(2.0, 3.0))`
+- example: `Re(imaginary_unit)`
 
 ## `imag_part(value) -> any`
 
@@ -336,7 +336,7 @@ Imaginary-part projection preserving dense shape; real inputs yield exact or sha
 - domain: finite real/complex/symbolic scalar or rank-1/rank-2 dense real/complex value
 - shape: elementwise
 - returns: `any`
-- example: `imag_part(complex(2.0, 3.0))`
+- example: `imag_part(imaginary_unit)`
 
 ## `Im(value) -> any`
 
@@ -345,7 +345,7 @@ Conventional alias of imag_part.
 - domain: same finite scalar and dense-container contract as imag_part
 - shape: elementwise
 - returns: `any`
-- example: `Im(complex(2.0, 3.0))`
+- example: `Im(imaginary_unit)`
 
 ## `polar(value) -> any`
 
@@ -354,7 +354,7 @@ Principal polar pair (radius, angle) with angle in [-pi, pi].
 - domain: one finite real or complex scalar; radius must remain finite
 - shape: scalar
 - returns: `any`
-- example: `polar(complex(0.0, 1.0))`
+- example: `polar(imaginary_unit)`
 
 # rounding
 

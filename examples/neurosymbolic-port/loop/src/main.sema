@@ -15,7 +15,7 @@ struct LoopState:
     facts: int
     belief: Belief
 
-def main() -> str !{}:
+def main() !{}:
     decisions = [0.7, 0.8, 0.9, 0.95]
     facts_per = [3, 2, 4, 1]
     threshold = 0.68

@@ -3,13 +3,13 @@ assure gold
 enum CellMode:
     startup | automatic | degraded | manual_hold | emergency_stop
 
-enum RobotState:
+pub enum RobotState:
     idle | moving | gripping | blocked | faulted | safe_stopped
 
-enum FaultKind:
+pub enum FaultKind:
     slip | collision_risk | unreachable_pose | vision_drift | plc_timeout | unknown
 
-struct Pose:
+pub struct Pose:
     sem "Six-degree robot pose in cell coordinates"
     x_mm: f64
     y_mm: f64
@@ -18,12 +18,12 @@ struct Pose:
     pitch_rad: f64
     yaw_rad: f64
 
-struct JointVector:
+pub struct JointVector:
     sem "Joint angles for a six-axis manipulator"
     values_rad: list[f64]
     invariant len(values_rad) == 6
 
-struct TelemetryFrame:
+pub struct TelemetryFrame:
     sem "One timestamped control-loop observation"
     epoch_us: i64
     pose: Pose
@@ -35,7 +35,7 @@ struct TelemetryFrame:
     invariant gripper_force_n >= 0.0
     invariant vibration_rms >= 0.0
 
-struct WorkOrder:
+pub struct WorkOrder:
     sem "A warehouse movement request accepted by the cell controller"
     id: str
     source_bin: str
@@ -45,7 +45,7 @@ struct WorkOrder:
     invariant len(id) > 0
     invariant max_latency_ms > 0
 
-struct MotionSegment:
+pub struct MotionSegment:
     sem "Deterministic low-level motion segment"
     start: Pose
     finish: Pose
@@ -54,7 +54,7 @@ struct MotionSegment:
     invariant max_velocity_mm_s > 0.0
     invariant max_accel_mm_s2 > 0.0
 
-struct MotionPlan:
+pub struct MotionPlan:
     sem "Verified plan submitted to the hardware driver"
     order_id: str
     segments: list[MotionSegment]
@@ -64,7 +64,7 @@ struct MotionPlan:
     invariant expected_duration_ms > 0
     invariant safety_margin_mm >= 0.0
 
-struct FaultEvent:
+pub struct FaultEvent:
     sem "Cell fault with enough context for replay and recovery"
     order_id: str
     kind: FaultKind
@@ -72,7 +72,7 @@ struct FaultEvent:
     message: str
     invariant len(message) > 0
 
-struct RecoveryPlan:
+pub struct RecoveryPlan:
     sem "Human-readable recovery plan; it cannot actuate hardware by itself"
     summary: str
     safe_steps: list[str]
@@ -83,14 +83,14 @@ struct RecoveryPlan:
 sem FaultEvent.message = "Operator-facing fault explanation from deterministic controller context"
 sem RecoveryPlan.safe_steps = "Conservative recovery instructions that never bypass the controller"
 
-def within_cell_bounds(pose: Pose) -> bool !{}:
+pub def within_cell_bounds(pose: Pose) -> bool !{}:
     return -1200.0 <= pose.x_mm <= 1200.0 and -800.0 <= pose.y_mm <= 800.0 and 0.0 <= pose.z_mm <= 1800.0
 
-def plan_duration_budget(order: WorkOrder) -> int !{}:
+pub def plan_duration_budget(order: WorkOrder) -> int !{}:
     require order.max_latency_ms > 0
     return min(order.max_latency_ms, 30000)
 
-def is_hard_fault(fault: FaultEvent) -> bool !{}:
+pub def is_hard_fault(fault: FaultEvent) -> bool !{}:
     return fault.kind == FaultKind.collision_risk or fault.kind == FaultKind.plc_timeout
 
 test "cell bounds include the envelope and reject every escaped axis":

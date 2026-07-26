@@ -3,7 +3,7 @@
 assure silver
 
 
-struct EnsembleResult:
+pub struct EnsembleResult:
     schema: str
     ensemble_id: str
     config_sha256: str
@@ -60,8 +60,11 @@ struct EnsembleResult:
     invariant rhat_max >= 0.0
 
 
-bridge python.inline ensemble_backend from "foreign/python/ensemble_backend.py":
+pub bridge python.inline ensemble_backend from "foreign/python/ensemble_backend.py":
     deps "python>=3.12,<3.13"
+    # The pinned four-replica workload measured 153.98 s standalone on the
+    # qualified CPU profile; 300 s is a finite ~1.95x wall-time ceiling.
+    timeout_ms "300000"
     expose:
         def run_ensemble(
             config_path: str,

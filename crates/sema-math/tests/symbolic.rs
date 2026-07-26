@@ -366,10 +366,10 @@ use sema_core::ast::DeclKind;
 use sema_core::math_ast::{EqItemKind, EquationDef};
 use sema_math::{EvalCtx, MathValue};
 
-fn equation(src: &str) -> EquationDef {
+fn equation(src: &str) -> Rc<EquationDef> {
     for d in sema_core::parser::parse(src).expect("parse").decls {
         if let DeclKind::Equation(eq) = d.kind {
-            return *eq;
+            return Rc::new(*eq);
         }
     }
     panic!("no equation");

@@ -29,6 +29,22 @@ const PREC = {
   postfix: 16,
 };
 
+// Soft keywords are ordinary identifiers everywhere their declaration head
+// does not follow (LANGUAGE §5.18: "`pub` (a soft keyword, like all post-1.0
+// additions)"), so each stays usable as an assignment target. `word:
+// $.identifier` is not enough on its own: at statement start the declaration
+// head is also valid, so the lexer prefers the keyword token and the
+// assignment parse dies. Aliasing each one back to `identifier` in target
+// position is the tree-sitter idiom for that (the grammar already did it for
+// `native`/`ported`).
+const SOFT_KEYWORD_TARGETS = [
+  'agent', 'args', 'assure', 'bridge', 'budget', 'circuit', 'collector',
+  'component', 'config', 'container', 'context', 'equation', 'event', 'law',
+  'model', 'monitor', 'native', 'operator', 'policy', 'ported', 'protocol',
+  'provide', 'scope', 'service', 'simulate', 'solve', 'stream', 'subscriber',
+  'supervise', 'template', 'test', 'theorem', 'validate', 'worker',
+];
+
 module.exports = grammar({
   name: 'sema',
 
@@ -58,6 +74,12 @@ module.exports = grammar({
     [$.primary_expression, $.dotted_name],
     [$._case_pattern_atom, $.primary_expression],
     [$._case_pattern_atom, $.lambda_parameter, $.primary_expression],
+    [$.qualified_pattern, $.primary_expression, $.dotted_name],
+    // A soft keyword in target position is ambiguous with its own declaration
+    // head for exactly the heads that can be followed by `:` with no name.
+    [$._target, $.equation_definition],
+    [$._target, $.scope_statement],
+    [$._target, $.solve_statement],
   ],
 
   supertypes: $ => [
@@ -152,6 +174,7 @@ module.exports = grammar({
       $.service_definition,
       $.test_definition,
       $.equation_definition,
+      $.theorem_definition,
       $.validate_assignment,
     ),
 
@@ -203,6 +226,7 @@ module.exports = grammar({
     ),
 
     model_declaration: $ => seq(
+      optional('pub'),
       'model',
       field('name', $.identifier),
       '=',
@@ -288,14 +312,17 @@ module.exports = grammar({
       $.constructor_assignment_pattern,
     ),
     target_list: $ => prec(-1, seq($.case_pattern, repeat1(seq(',', $.case_pattern)))),
-    constructor_assignment_pattern: $ => prec(1, seq(
+    // No `prec` here: a statement-initial `a.b(c)` is ambiguous between this
+    // destructuring target and an ordinary call expression, and a precedence
+    // would resolve that ambiguity in the table (killing the call parse)
+    // instead of leaving it to the declared conflict below.
+    constructor_assignment_pattern: $ => seq(
       field('name', $.dotted_name),
       $.case_pattern_arguments,
-    )),
+    ),
     _target: $ => choice(
       $.identifier,
-      alias('native', $.identifier),
-      alias('ported', $.identifier),
+      ...SOFT_KEYWORD_TARGETS.map((kw) => alias(kw, $.identifier)),
       $.attribute,
       $.subscript,
     ),
@@ -398,10 +425,14 @@ module.exports = grammar({
       field('name', $.dotted_name),
       $.case_pattern_arguments,
     )),
-    qualified_pattern: $ => prec(1, seq(
+    // `prec` is deliberately absent (see `constructor_assignment_pattern`): at
+    // statement start `a.b` is also an ordinary attribute expression, and the
+    // declared `[$._case_pattern_atom, $.primary_expression]` conflict is what
+    // must decide, not a table-level precedence.
+    qualified_pattern: $ => seq(
       $.identifier,
       repeat1(seq('.', $.identifier)),
-    )),
+    ),
 
     case_pattern_arguments: $ => seq(
       '(',
@@ -453,6 +484,7 @@ module.exports = grammar({
     // inside a supervise body they parse as generic (inert) directives that
     // `sema check` now flags.
     supervise_statement: $ => seq(
+      optional('pub'),
       'supervise',
       field('name', $.identifier),
       ':',
@@ -764,6 +796,7 @@ module.exports = grammar({
     // --- policy ---
 
     policy_definition: $ => seq(
+      optional('pub'),
       'policy',
       field('name', $.identifier),
       ':',
@@ -855,6 +888,7 @@ module.exports = grammar({
     // --- template ---
 
     template_definition: $ => seq(
+      optional('pub'),
       'template',
       field('name', $.identifier),
       field('parameters', $.parameters),
@@ -927,6 +961,7 @@ module.exports = grammar({
     // --- context ---
 
     context_definition: $ => seq(
+      optional('pub'),
       'context',
       field('name', $.identifier),
       ':',
@@ -1011,6 +1046,7 @@ module.exports = grammar({
     key_clause: $ => seq('key', $.dotted_name, $._newline),
 
     subscriber_definition: $ => seq(
+      optional('pub'),
       'subscriber',
       field('name', $.identifier),
       'on',
@@ -1045,6 +1081,7 @@ module.exports = grammar({
     ),
 
     monitor_definition: $ => seq(
+      optional('pub'),
       'monitor',
       field('name', $.identifier),
       'on',
@@ -1081,6 +1118,7 @@ module.exports = grammar({
     // --- protocol ---
 
     protocol_definition: $ => seq(
+      optional('pub'),
       'protocol',
       field('name', $.identifier),
       ':',
@@ -1103,6 +1141,7 @@ module.exports = grammar({
     // --- collector / worker ---
 
     collector_definition: $ => seq(
+      optional('pub'),
       'collector',
       field('name', $.identifier),
       ':',
@@ -1137,6 +1176,7 @@ module.exports = grammar({
     strict_clause: $ => seq('strict', $._newline),
 
     worker_definition: $ => seq(
+      optional('pub'),
       'worker',
       field('name', $.identifier),
       ':',
@@ -1163,6 +1203,7 @@ module.exports = grammar({
     // --- args / config / DI ---
 
     args_definition: $ => seq(
+      optional('pub'),
       'args',
       field('name', $.identifier),
       ':',
@@ -1182,6 +1223,7 @@ module.exports = grammar({
     ),
 
     config_definition: $ => seq(
+      optional('pub'),
       'config',
       field('name', $.identifier),
       ':',
@@ -1227,6 +1269,7 @@ module.exports = grammar({
     ),
 
     component_definition: $ => seq(
+      optional('pub'),
       'component',
       field('name', $.identifier),
       ':',
@@ -1268,6 +1311,7 @@ module.exports = grammar({
     ),
 
     provide_definition: $ => seq(
+      optional('pub'),
       'provide',
       field('name', $.identifier),
       field('parameters', $.parameters),
@@ -1279,6 +1323,7 @@ module.exports = grammar({
     ),
 
     container_definition: $ => seq(
+      optional('pub'),
       'container',
       field('name', $.identifier),
       ':',
@@ -1311,6 +1356,7 @@ module.exports = grammar({
     // --- bridge ---
 
     bridge_definition: $ => seq(
+      optional('pub'),
       'bridge',
       field('mode', $.dotted_name),
       field('name', $.identifier),
@@ -1326,11 +1372,18 @@ module.exports = grammar({
       $.deps_clause,
       $.link_clause,
       $.checksum_clause,
+      $.timeout_ms_clause,
       $.expose_block,
       $.foreign_block,
     ),
 
-    deps_clause: $ => seq('deps', $.string, $._newline),
+    // One `deps` line may pin several requirements; the reference parser reads
+    // them as loose directive units, so the separating commas are optional.
+    deps_clause: $ => seq('deps', $.string, repeat(seq(optional(','), $.string)), $._newline),
+
+    // The per-request ceiling: exactly one positional base-10 integer, or a
+    // quoted string holding one (sema-runtime `interop::bridge_request_timeout`).
+    timeout_ms_clause: $ => seq('timeout_ms', choice($.string, $.number), $._newline),
 
     link_clause: $ => seq(
       'link',
@@ -1398,6 +1451,7 @@ module.exports = grammar({
     // ERROR nodes while still exposing operators/keywords for highlighting.
 
     equation_definition: $ => seq(
+      optional('pub'),
       'equation',
       optional(seq(
         field('name', $.identifier),
@@ -1405,6 +1459,17 @@ module.exports = grammar({
         field('parameters', $.parameters),
         optional(seq('->', field('return_type', $.type))),
       )),
+      ':',
+      field('body', $.eq_block),
+    ),
+
+    // `theorem name(params):` states a proposition in the same math notation
+    // (§5.28, D109). Unlike `equation` it takes no `-> type` — it computes no
+    // value — and it rejects `pub`, because it binds no importable name.
+    theorem_definition: $ => seq(
+      'theorem',
+      field('name', $.identifier),
+      field('parameters', $.parameters),
       ':',
       field('body', $.eq_block),
     ),
@@ -1424,14 +1489,17 @@ module.exports = grammar({
       $.string,
       'return',
       // Multi-character ASCII operators (the lexer DFA handles longest match).
-      ':=', '..', '->', '<=', '>=', '==', '!=',
+      ':=', '..', '->', '<=', '>=', '==', '!=', '//',
       // Single-character ASCII operators / delimiters used in math.
       '+', '-', '*', '/', '%', '^', '=', '<', '>', '!', '?', '|', '_',
       '\\', '(', ')', '[', ']', '{', '}', ',', ':', '.',
       // Unicode math operators (§5.28); codepoints match grammar/math.ebnf.
-      '¬', '²', '×', '＋', '÷', 'Δ', 'Π', 'Σ', '⇒', '⇔', '∀', '∂', '∃', '∇', '∈',
-      '∉', '∘', '√', '∛', '∞', '∧', '∨', '∩', '∪', '∫', '∮', '≠', '≤', '≥',
-      '⊂', '⊆', '⊕', '⊗', '⊙', '⊇', '∖', '△', '⋂', '⋃', '⟨', '⟩', '‖', '→',
+      // `∑`/`∏` and `⟹`/`⟺` are the alternate spellings the reference lexer
+      // normalizes to `Σ`/`Π` and `⇒`/`⇔` (lexer.rs).
+      '¬', '²', '×', '＋', '÷', 'Δ', 'Π', 'Σ', '∑', '∏', '⇒', '⇔', '⟹', '⟺',
+      '∀', '∂', '∃', '∇', '∈', '∉', '∘', '√', '∛', '∞', '∧', '∨', '∩', '∪',
+      '∫', '∮', '≠', '≤', '≥', '⊂', '⊆', '⊕', '⊗', '⊙', '⊇', '∖', '△', '⋂',
+      '⋃', '⟨', '⟩', '‖', '→',
     ),
 
     // --- validate ---

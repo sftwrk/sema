@@ -15,7 +15,7 @@ in the runtime.
 
 ## How it works
 
-Each module lives in `stdlib/sema/<module>.sema` and ships **embedded in the
+Each module lives in `crates/sema-runtime/assets/stdlib/sema/<module>.sema` and ships **embedded in the
 compiler** (injected via `crates/sema-runtime/src/stdlib.rs`). There is nothing
 to install. Any project can bring a module in with an explicit import:
 

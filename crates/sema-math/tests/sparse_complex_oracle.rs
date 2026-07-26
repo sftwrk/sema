@@ -12,6 +12,8 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use sema_math::{complex_matmul, complex_matvec, complex_solve, Complex64, CsrMatrix};
 
+mod common;
+
 const PINNED_PYTHON: &str = "3.12.12";
 const PINNED_NUMPY: &str = "2.4.6";
 const PINNED_SCIPY: &str = "1.17.1";
@@ -22,18 +24,11 @@ const CASES: usize = SPARSE_CASES + SPARSE_SOLVE_CASES + COMPLEX_CASES;
 const SEED: u64 = 0x5345_4D41_5350_4358;
 
 fn oracle_python() -> Option<OsString> {
-    for variable in ["SEMA_SPARSE_COMPLEX_PYTHON", "SEMA_PYTHON"] {
-        if let Some(path) = std::env::var_os(variable) {
-            return Some(path);
-        }
-    }
-    let candidate =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.venv/bin/python3");
-    candidate.is_file().then(|| candidate.into_os_string())
+    common::oracle_python_or_explain(Some("SEMA_SPARSE_COMPLEX_PYTHON"), &["numpy", "scipy"])
 }
 
 fn require_oracle() -> bool {
-    std::env::var_os("SEMA_REQUIRE_PYTHON_PARITY").is_some_and(|value| value == "1")
+    common::require_parity()
 }
 
 struct SplitMix64(u64);

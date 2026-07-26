@@ -81,7 +81,7 @@ impl Interp {
                     }
                     continue;
                 }
-                Value::Suite(suite) if suite.kw == "container" => {
+                Value::Suite(suite) if suite.kw == SuiteKind::Container => {
                     if dec.args.is_some() {
                         return self.err_at(
                             ctx,

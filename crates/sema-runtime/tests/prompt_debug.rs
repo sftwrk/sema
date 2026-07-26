@@ -3,10 +3,11 @@
 //! prompts are caught before a model call.
 
 use std::fs;
-use std::path::PathBuf;
+
+mod common;
 
 fn run(src: &str) -> Result<String, String> {
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("prompt{}", src.len()));
+    let root = common::fixture_root("prompt");
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(root.join("src/main.sema"), src).unwrap();

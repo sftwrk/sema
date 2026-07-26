@@ -19,7 +19,7 @@ simulate def draft_review_packet(event: AdverseEvent, labs: list[LabObservation]
         alpha=0.01,
     )
 
-def deidentify(packet: ReviewPacket) -> ReviewPacket !{}:
+def deidentify(packet: ReviewPacket):
     return ReviewPacket(
         event_id=packet.event_id,
         deidentified_summary=redact_phi(packet.deidentified_summary),
@@ -29,7 +29,7 @@ def deidentify(packet: ReviewPacket) -> ReviewPacket !{}:
     )
 
 @BoardReview
-def prepare_board_packets(events: list[AdverseEvent], labs: list[LabObservation]) -> list[ReviewPacket] !{model.invoke, model.embed, fs.write}:
+pub def prepare_board_packets(events: list[AdverseEvent], labs: list[LabObservation]) -> list[ReviewPacket] !{model.invoke, model.embed, fs.write}:
     mut packets: list[ReviewPacket] = []
     for event in events:
         if not is_serious(event):

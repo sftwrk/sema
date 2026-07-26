@@ -1,46 +1,835 @@
 {
-  "schema": "sema.phase10-visual-regression-replay/v1",
+  "schema": "sema.phase10-visual-regression-replay/v4",
   "profile_id": "apple_m3_max_chrome_webgl2_v1",
-  "render_evidence": {
+  "baseline_evidence": {
     "path": "runs/phase10/render-evidence.json",
-    "sha256": "322697474613cbb3d0990232f7a2993099e8450e02c8a1bc60f91f263cfa169d"
+    "file_sha256": "e8a70b6da90c60053ceb35683a9666bddc5b7cc121a9a0bc9d37538bebf1f4b3",
+    "evidence_sha256": "54086beb6846800f2f739c4500b2f9863f45fce5ef6da56285da83fde8818eb2",
+    "capture_id": "1eba9c84-be64-4aac-887e-db4955d5c6fb",
+    "validator_run_id": "ab5f26d4-df8e-4620-992c-a9622452c49b",
+    "session_id": "dca10574-964d-45e0-be83-7ce9e22ad3e9"
   },
-  "scene_sha256": "ccceee832f287bb28809176efd405f0dd69f5fd34d31b78229e627b5bde9b26f",
-  "viewer_bundle_sha256": "ea96513f72704dd215804fe956c055641ce04bb55d6d681353174564c23e6c3e",
+  "replay_capture": {
+    "schema": "sema.phase10-capture-provenance/v2",
+    "mode": "replay",
+    "validator_run_id": "b4ee81e6-222d-40b4-9d61-13d7c05aa905",
+    "session_id": "0e821066-0f6d-476c-91d7-bd72c835ce6b",
+    "capture_id": "a3b96e08-0f12-4180-9fa7-922b501eed90",
+    "stack_id": "56bc3041-6782-4eb1-80fe-8d31e789cc95",
+    "started_at": "2026-07-22T10:00:15.561Z",
+    "completed_at": "2026-07-22T10:01:05.631Z",
+    "completed": true,
+    "fresh_stack": true,
+    "validator_sha256": "bd3e0848fca75d844ff32e9bcc32dbadab4e5b3c3e4d1da375bc1e4eddb9021e",
+    "profile_sha256": "5ff3ee4d384025d946b3750f5a6a5a4fbc9249678bfb44e3eff7495bc6d29167",
+    "runtime": {
+      "node_version": "v25.2.1",
+      "platform": "darwin",
+      "architecture": "arm64"
+    },
+    "network_mode": "offline_pinned_local",
+    "network_policy": {
+      "enforcement": "cdp_auto_attach_fetch_fail_exact_origin_method_path_before_resume",
+      "spawned_origins": {
+        "viewer": "http://127.0.0.1:4177",
+        "live": "http://127.0.0.1:8791"
+      },
+      "allowed_request_contracts": [
+        {
+          "origin": "http://127.0.0.1:4177",
+          "method": "GET",
+          "path": "/",
+          "search": ""
+        },
+        {
+          "origin": "http://127.0.0.1:4177",
+          "method": "GET",
+          "path": "/",
+          "search": "?phase10-capture=paused"
+        },
+        {
+          "origin": "http://127.0.0.1:4177",
+          "method": "GET",
+          "path": "/",
+          "search": "?phase10-viewer=disabled"
+        },
+        {
+          "origin": "http://127.0.0.1:4177",
+          "method": "GET",
+          "path": "/api/sema/status",
+          "search": ""
+        },
+        {
+          "origin": "http://127.0.0.1:4177",
+          "method": "GET",
+          "path": "/assets/index-BKzgeD7z.js",
+          "search": ""
+        },
+        {
+          "origin": "http://127.0.0.1:4177",
+          "method": "GET",
+          "path": "/assets/index-pJtHAKTH.css",
+          "search": ""
+        },
+        {
+          "origin": "http://127.0.0.1:4177",
+          "method": "GET",
+          "path": "/data/idr0116-deboer-npod-preview.jpg",
+          "search": ""
+        },
+        {
+          "origin": "http://127.0.0.1:4177",
+          "method": "GET",
+          "path": "/data/scene.json",
+          "search": ""
+        },
+        {
+          "origin": "http://127.0.0.1:4177",
+          "method": "GET",
+          "path": "/data/scene.json.sha256",
+          "search": ""
+        },
+        {
+          "origin": "http://127.0.0.1:4177",
+          "method": "POST",
+          "path": "/api/sema/cortex/propose",
+          "search": ""
+        },
+        {
+          "origin": "http://127.0.0.1:4177",
+          "method": "POST",
+          "path": "/api/sema/intervene",
+          "search": ""
+        },
+        {
+          "origin": "http://127.0.0.1:4177",
+          "method": "POST",
+          "path": "/api/sema/molecule",
+          "search": ""
+        },
+        {
+          "origin": "http://127.0.0.1:4177",
+          "method": "POST",
+          "path": "/api/sema/molecule/step",
+          "search": ""
+        },
+        {
+          "origin": "http://127.0.0.1:4177",
+          "method": "POST",
+          "path": "/api/sema/program",
+          "search": ""
+        },
+        {
+          "origin": "http://127.0.0.1:4177",
+          "method": "POST",
+          "path": "/api/sema/step",
+          "search": ""
+        }
+      ],
+      "forbidden_protocols": [
+        "ws:",
+        "wss:"
+      ],
+      "governed_targets": [
+        {
+          "session_id": "97132C7D40C33B10B4B970CBE0C3CEDF",
+          "target_id": "DB4B4625BE97261464361DFC14A53C34",
+          "target_type": "page",
+          "policy_mechanism": "fetch_request_pause_exact_contract",
+          "policy_installed": true,
+          "resumed": true
+        },
+        {
+          "session_id": "084E7B827F5029F25E4AD45C8425C8D6",
+          "target_id": "9A9FAAA00B6DF72E5604C212D7F84234",
+          "target_type": "page",
+          "policy_mechanism": "fetch_request_pause_exact_contract",
+          "policy_installed": true,
+          "resumed": true
+        },
+        {
+          "session_id": "D9D0C8894450F0E2BE77325BFCA047C8",
+          "target_id": "A55C948D2BBC4D1E72702D3DBC925024",
+          "target_type": "page",
+          "policy_mechanism": "fetch_request_pause_exact_contract",
+          "policy_installed": true,
+          "resumed": true
+        },
+        {
+          "session_id": "976E4016F41296EFADA74FAA7AAA6764",
+          "target_id": "F9038F5A7CD80B36C0C6E322E92F6BEA",
+          "target_type": "worker",
+          "policy_mechanism": "network_block_all_worker_before_resume",
+          "policy_installed": true,
+          "resumed": true
+        }
+      ],
+      "blocked_probes": [
+        {
+          "probe_id": "page_hostname",
+          "context": "page",
+          "url": "https://phase10-page-probe.invalid/page-hostname",
+          "method": "GET",
+          "rejection_reason": "outside_exact_contract",
+          "request_id": "17821.50",
+          "resource_type": "Fetch",
+          "session_id": "084E7B827F5029F25E4AD45C8425C8D6",
+          "target_id": "9A9FAAA00B6DF72E5604C212D7F84234",
+          "target_type": "page",
+          "policy_target_id": "9A9FAAA00B6DF72E5604C212D7F84234",
+          "policy_target_type": "page"
+        },
+        {
+          "probe_id": "page_direct_ip",
+          "context": "page",
+          "url": "http://93.184.216.34/page-direct-ip",
+          "method": "GET",
+          "rejection_reason": "outside_exact_contract",
+          "request_id": "17821.51",
+          "resource_type": "Fetch",
+          "session_id": "084E7B827F5029F25E4AD45C8425C8D6",
+          "target_id": "9A9FAAA00B6DF72E5604C212D7F84234",
+          "target_type": "page",
+          "policy_target_id": "9A9FAAA00B6DF72E5604C212D7F84234",
+          "policy_target_type": "page"
+        },
+        {
+          "probe_id": "page_rogue_loopback",
+          "context": "page",
+          "url": "http://127.0.0.1:65534/phase10-page-rogue",
+          "method": "GET",
+          "rejection_reason": "outside_exact_contract",
+          "request_id": "17821.52",
+          "resource_type": "Fetch",
+          "session_id": "084E7B827F5029F25E4AD45C8425C8D6",
+          "target_id": "9A9FAAA00B6DF72E5604C212D7F84234",
+          "target_type": "page",
+          "policy_target_id": "9A9FAAA00B6DF72E5604C212D7F84234",
+          "policy_target_type": "page"
+        },
+        {
+          "probe_id": "page_localhost_alias",
+          "context": "page",
+          "url": "http://localhost:4177/",
+          "method": "GET",
+          "rejection_reason": "outside_exact_contract",
+          "request_id": "17821.53",
+          "resource_type": "Fetch",
+          "session_id": "084E7B827F5029F25E4AD45C8425C8D6",
+          "target_id": "9A9FAAA00B6DF72E5604C212D7F84234",
+          "target_type": "page",
+          "policy_target_id": "9A9FAAA00B6DF72E5604C212D7F84234",
+          "policy_target_type": "page"
+        },
+        {
+          "probe_id": "page_websocket",
+          "context": "page",
+          "url": "ws://127.0.0.1:4177/phase10-websocket-rogue",
+          "method": "GET",
+          "rejection_reason": "websocket_forbidden",
+          "request_id": "17821.54",
+          "resource_type": "WebSocket",
+          "session_id": "084E7B827F5029F25E4AD45C8425C8D6",
+          "target_id": "9A9FAAA00B6DF72E5604C212D7F84234",
+          "target_type": "page",
+          "policy_target_id": "9A9FAAA00B6DF72E5604C212D7F84234",
+          "policy_target_type": "page"
+        },
+        {
+          "probe_id": "blank_hostname",
+          "context": "_blank",
+          "url": "https://phase10-popup-probe.invalid/popup-target-blank",
+          "method": "GET",
+          "rejection_reason": "outside_exact_contract",
+          "request_id": "A5283040B5DAA09BFC26F44BCC79ABEE",
+          "resource_type": "Document",
+          "session_id": "D9D0C8894450F0E2BE77325BFCA047C8",
+          "target_id": "A55C948D2BBC4D1E72702D3DBC925024",
+          "target_type": "page",
+          "policy_target_id": "A55C948D2BBC4D1E72702D3DBC925024",
+          "policy_target_type": "page"
+        },
+        {
+          "probe_id": "blank_rogue_loopback",
+          "context": "_blank",
+          "url": "http://127.0.0.1:4177/phase10-popup-rogue",
+          "method": "GET",
+          "rejection_reason": "outside_exact_contract",
+          "request_id": "B123C8EB2F5D6515BDFD081A2AD7F945",
+          "resource_type": "Document",
+          "session_id": "D9D0C8894450F0E2BE77325BFCA047C8",
+          "target_id": "A55C948D2BBC4D1E72702D3DBC925024",
+          "target_type": "page",
+          "policy_target_id": "A55C948D2BBC4D1E72702D3DBC925024",
+          "policy_target_type": "page"
+        },
+        {
+          "probe_id": "worker_direct_ip",
+          "context": "worker",
+          "url": "http://93.184.216.34/worker-direct-ip",
+          "method": "GET",
+          "rejection_reason": "outside_exact_contract",
+          "request_id": "17821.56",
+          "resource_type": "Fetch",
+          "session_id": "976E4016F41296EFADA74FAA7AAA6764",
+          "target_id": "F9038F5A7CD80B36C0C6E322E92F6BEA",
+          "target_type": "worker",
+          "policy_target_id": "F9038F5A7CD80B36C0C6E322E92F6BEA",
+          "policy_target_type": "worker"
+        },
+        {
+          "probe_id": "worker_rogue_loopback",
+          "context": "worker",
+          "url": "http://127.0.0.1:8791/phase10-worker-rogue",
+          "method": "GET",
+          "rejection_reason": "outside_exact_contract",
+          "request_id": "17821.57",
+          "resource_type": "Fetch",
+          "session_id": "976E4016F41296EFADA74FAA7AAA6764",
+          "target_id": "F9038F5A7CD80B36C0C6E322E92F6BEA",
+          "target_type": "worker",
+          "policy_target_id": "F9038F5A7CD80B36C0C6E322E92F6BEA",
+          "policy_target_type": "worker"
+        }
+      ],
+      "qualified_control_contracts": [
+        {
+          "origin": "http://127.0.0.1:4177",
+          "method": "POST",
+          "path": "/api/sema/cortex/propose",
+          "search": ""
+        },
+        {
+          "origin": "http://127.0.0.1:4177",
+          "method": "POST",
+          "path": "/api/sema/program",
+          "search": ""
+        }
+      ],
+      "qualified_control_actions": [
+        {
+          "action_id": "scenario_select",
+          "control_id": "scenario-control",
+          "contract": {
+            "origin": "http://127.0.0.1:4177",
+            "method": "POST",
+            "path": "/api/sema/program",
+            "search": ""
+          },
+          "request_url": "http://127.0.0.1:4177/api/sema/program",
+          "request_method": "POST",
+          "request_id": "17821.72",
+          "request_body_byte_length": 711,
+          "request_body_sha256": "e53fb0892bab8198ef35ae0b195d56e80b523e1af06accd515afe51e3ab77e5f",
+          "status": 200,
+          "response_mime_type": "application/json",
+          "response_encoded_data_length": 1870,
+          "completion_observed": true,
+          "session_id": "084E7B827F5029F25E4AD45C8425C8D6",
+          "target_id": "9A9FAAA00B6DF72E5604C212D7F84234"
+        },
+        {
+          "action_id": "compile_apply",
+          "control_id": "edit-apply",
+          "contract": {
+            "origin": "http://127.0.0.1:4177",
+            "method": "POST",
+            "path": "/api/sema/program",
+            "search": ""
+          },
+          "request_url": "http://127.0.0.1:4177/api/sema/program",
+          "request_method": "POST",
+          "request_id": "17821.73",
+          "request_body_byte_length": 105,
+          "request_body_sha256": "a74048c1177d900cc520a548d4f1a459655e094a35b4babcd591a5497752e789",
+          "status": 200,
+          "response_mime_type": "application/json",
+          "response_encoded_data_length": 1414,
+          "completion_observed": true,
+          "session_id": "084E7B827F5029F25E4AD45C8425C8D6",
+          "target_id": "9A9FAAA00B6DF72E5604C212D7F84234"
+        },
+        {
+          "action_id": "cortex_propose",
+          "control_id": "edit-propose",
+          "contract": {
+            "origin": "http://127.0.0.1:4177",
+            "method": "POST",
+            "path": "/api/sema/cortex/propose",
+            "search": ""
+          },
+          "request_url": "http://127.0.0.1:4177/api/sema/cortex/propose",
+          "request_method": "POST",
+          "request_id": "17821.74",
+          "request_body_byte_length": 3061,
+          "request_body_sha256": "60d0f53702c72d79451bbcbe9e767ee135a074dcf4073a0114de1940db11bd67",
+          "status": 200,
+          "response_mime_type": "application/json",
+          "response_encoded_data_length": 1178,
+          "completion_observed": true,
+          "session_id": "084E7B827F5029F25E4AD45C8425C8D6",
+          "target_id": "9A9FAAA00B6DF72E5604C212D7F84234"
+        },
+        {
+          "action_id": "assistant_apply",
+          "control_id": "assistant-apply",
+          "contract": {
+            "origin": "http://127.0.0.1:4177",
+            "method": "POST",
+            "path": "/api/sema/program",
+            "search": ""
+          },
+          "request_url": "http://127.0.0.1:4177/api/sema/program",
+          "request_method": "POST",
+          "request_id": "17821.75",
+          "request_body_byte_length": 144,
+          "request_body_sha256": "a901c9a1e4b8a3b3e3d747cf46aa8f85a67ca8b294cae7da71dab87ab8977728",
+          "status": 200,
+          "response_mime_type": "application/json",
+          "response_encoded_data_length": 1410,
+          "completion_observed": true,
+          "session_id": "084E7B827F5029F25E4AD45C8425C8D6",
+          "target_id": "9A9FAAA00B6DF72E5604C212D7F84234"
+        },
+        {
+          "action_id": "program_reset",
+          "control_id": "edit-reset",
+          "contract": {
+            "origin": "http://127.0.0.1:4177",
+            "method": "POST",
+            "path": "/api/sema/program",
+            "search": ""
+          },
+          "request_url": "http://127.0.0.1:4177/api/sema/program",
+          "request_method": "POST",
+          "request_id": "17821.76",
+          "request_body_byte_length": 109,
+          "request_body_sha256": "e3c4a038e946c93ded01e6896f85c8d24b5dbea3a83cbef407d2e73b97835b6f",
+          "status": 200,
+          "response_mime_type": "application/json",
+          "response_encoded_data_length": 84865,
+          "completion_observed": true,
+          "session_id": "084E7B827F5029F25E4AD45C8425C8D6",
+          "target_id": "9A9FAAA00B6DF72E5604C212D7F84234"
+        }
+      ],
+      "completed_request_contracts": [
+        {
+          "origin": "http://127.0.0.1:4177",
+          "method": "GET",
+          "path": "/",
+          "search": "",
+          "url": "http://127.0.0.1:4177/",
+          "request_id": "7668B71BA64F57D563407EB2EFF02026",
+          "request_body_byte_length": 0,
+          "request_body_sha256": null,
+          "status": 200,
+          "mime_type": "text/html",
+          "encoded_data_length": 5642,
+          "session_id": "084E7B827F5029F25E4AD45C8425C8D6",
+          "target_id": "9A9FAAA00B6DF72E5604C212D7F84234",
+          "target_type": "page",
+          "completion_observed": true
+        },
+        {
+          "origin": "http://127.0.0.1:4177",
+          "method": "GET",
+          "path": "/",
+          "search": "?phase10-capture=paused",
+          "url": "http://127.0.0.1:4177/?phase10-capture=paused",
+          "request_id": "7272E79E457F31D21106E9705259A286",
+          "request_body_byte_length": 0,
+          "request_body_sha256": null,
+          "status": 200,
+          "mime_type": "text/html",
+          "encoded_data_length": 5642,
+          "session_id": "084E7B827F5029F25E4AD45C8425C8D6",
+          "target_id": "9A9FAAA00B6DF72E5604C212D7F84234",
+          "target_type": "page",
+          "completion_observed": true
+        },
+        {
+          "origin": "http://127.0.0.1:4177",
+          "method": "GET",
+          "path": "/",
+          "search": "?phase10-viewer=disabled",
+          "url": "http://127.0.0.1:4177/?phase10-viewer=disabled",
+          "request_id": "1C12BD743A5F19DE8ED12F2DD84E7D4C",
+          "request_body_byte_length": 0,
+          "request_body_sha256": null,
+          "status": 200,
+          "mime_type": "text/html",
+          "encoded_data_length": 5642,
+          "session_id": "084E7B827F5029F25E4AD45C8425C8D6",
+          "target_id": "9A9FAAA00B6DF72E5604C212D7F84234",
+          "target_type": "page",
+          "completion_observed": true
+        },
+        {
+          "origin": "http://127.0.0.1:4177",
+          "method": "GET",
+          "path": "/api/sema/status",
+          "search": "",
+          "url": "http://127.0.0.1:4177/api/sema/status",
+          "request_id": "17821.10",
+          "request_body_byte_length": 0,
+          "request_body_sha256": null,
+          "status": 200,
+          "mime_type": "application/json",
+          "encoded_data_length": 6573,
+          "session_id": "084E7B827F5029F25E4AD45C8425C8D6",
+          "target_id": "9A9FAAA00B6DF72E5604C212D7F84234",
+          "target_type": "page",
+          "completion_observed": true
+        },
+        {
+          "origin": "http://127.0.0.1:4177",
+          "method": "GET",
+          "path": "/assets/index-BKzgeD7z.js",
+          "search": "",
+          "url": "http://127.0.0.1:4177/assets/index-BKzgeD7z.js",
+          "request_id": "17821.2",
+          "request_body_byte_length": 0,
+          "request_body_sha256": null,
+          "status": 200,
+          "mime_type": "text/javascript",
+          "encoded_data_length": 191072,
+          "session_id": "084E7B827F5029F25E4AD45C8425C8D6",
+          "target_id": "9A9FAAA00B6DF72E5604C212D7F84234",
+          "target_type": "page",
+          "completion_observed": true
+        },
+        {
+          "origin": "http://127.0.0.1:4177",
+          "method": "GET",
+          "path": "/assets/index-pJtHAKTH.css",
+          "search": "",
+          "url": "http://127.0.0.1:4177/assets/index-pJtHAKTH.css",
+          "request_id": "17821.3",
+          "request_body_byte_length": 0,
+          "request_body_sha256": null,
+          "status": 200,
+          "mime_type": "text/css",
+          "encoded_data_length": 7797,
+          "session_id": "084E7B827F5029F25E4AD45C8425C8D6",
+          "target_id": "9A9FAAA00B6DF72E5604C212D7F84234",
+          "target_type": "page",
+          "completion_observed": true
+        },
+        {
+          "origin": "http://127.0.0.1:4177",
+          "method": "GET",
+          "path": "/data/idr0116-deboer-npod-preview.jpg",
+          "search": "",
+          "url": "http://127.0.0.1:4177/data/idr0116-deboer-npod-preview.jpg",
+          "request_id": "17821.12",
+          "request_body_byte_length": 0,
+          "request_body_sha256": null,
+          "status": 200,
+          "mime_type": "image/jpeg",
+          "encoded_data_length": 235674,
+          "session_id": "084E7B827F5029F25E4AD45C8425C8D6",
+          "target_id": "9A9FAAA00B6DF72E5604C212D7F84234",
+          "target_type": "page",
+          "completion_observed": true
+        },
+        {
+          "origin": "http://127.0.0.1:4177",
+          "method": "GET",
+          "path": "/data/scene.json",
+          "search": "",
+          "url": "http://127.0.0.1:4177/data/scene.json",
+          "request_id": "17821.7",
+          "request_body_byte_length": 0,
+          "request_body_sha256": null,
+          "status": 200,
+          "mime_type": "application/json",
+          "encoded_data_length": 569931,
+          "session_id": "084E7B827F5029F25E4AD45C8425C8D6",
+          "target_id": "9A9FAAA00B6DF72E5604C212D7F84234",
+          "target_type": "page",
+          "completion_observed": true
+        },
+        {
+          "origin": "http://127.0.0.1:4177",
+          "method": "GET",
+          "path": "/data/scene.json.sha256",
+          "search": "",
+          "url": "http://127.0.0.1:4177/data/scene.json.sha256",
+          "request_id": "17821.8",
+          "request_body_byte_length": 0,
+          "request_body_sha256": null,
+          "status": 200,
+          "mime_type": "",
+          "encoded_data_length": 329,
+          "session_id": "084E7B827F5029F25E4AD45C8425C8D6",
+          "target_id": "9A9FAAA00B6DF72E5604C212D7F84234",
+          "target_type": "page",
+          "completion_observed": true
+        },
+        {
+          "origin": "http://127.0.0.1:4177",
+          "method": "POST",
+          "path": "/api/sema/cortex/propose",
+          "search": "",
+          "url": "http://127.0.0.1:4177/api/sema/cortex/propose",
+          "request_id": "17821.74",
+          "request_body_byte_length": 3061,
+          "request_body_sha256": "60d0f53702c72d79451bbcbe9e767ee135a074dcf4073a0114de1940db11bd67",
+          "status": 200,
+          "mime_type": "application/json",
+          "encoded_data_length": 1178,
+          "session_id": "084E7B827F5029F25E4AD45C8425C8D6",
+          "target_id": "9A9FAAA00B6DF72E5604C212D7F84234",
+          "target_type": "page",
+          "completion_observed": true
+        },
+        {
+          "origin": "http://127.0.0.1:4177",
+          "method": "POST",
+          "path": "/api/sema/intervene",
+          "search": "",
+          "url": "http://127.0.0.1:4177/api/sema/intervene",
+          "request_id": "17821.77",
+          "request_body_byte_length": 177,
+          "request_body_sha256": "b4ca27771e42744b391a1781006de282ffc85c85efaf7eca3fab8916ccd22aa4",
+          "status": 200,
+          "mime_type": "application/json",
+          "encoded_data_length": 90089,
+          "session_id": "084E7B827F5029F25E4AD45C8425C8D6",
+          "target_id": "9A9FAAA00B6DF72E5604C212D7F84234",
+          "target_type": "page",
+          "completion_observed": true
+        },
+        {
+          "origin": "http://127.0.0.1:4177",
+          "method": "POST",
+          "path": "/api/sema/molecule",
+          "search": "",
+          "url": "http://127.0.0.1:4177/api/sema/molecule",
+          "request_id": "17821.11",
+          "request_body_byte_length": 32,
+          "request_body_sha256": "96362c59b55c8a9fdf29e182450368e50df7c11de679cbede7223ad707ceb0d8",
+          "status": 200,
+          "mime_type": "application/json",
+          "encoded_data_length": 83637,
+          "session_id": "084E7B827F5029F25E4AD45C8425C8D6",
+          "target_id": "9A9FAAA00B6DF72E5604C212D7F84234",
+          "target_type": "page",
+          "completion_observed": true
+        },
+        {
+          "origin": "http://127.0.0.1:4177",
+          "method": "POST",
+          "path": "/api/sema/molecule/step",
+          "search": "",
+          "url": "http://127.0.0.1:4177/api/sema/molecule/step",
+          "request_id": "17821.80",
+          "request_body_byte_length": 75,
+          "request_body_sha256": "a6f8823bb52641f6139417236576192167a88a8462960abe8d68917830857ab1",
+          "status": 200,
+          "mime_type": "application/json",
+          "encoded_data_length": 83662,
+          "session_id": "084E7B827F5029F25E4AD45C8425C8D6",
+          "target_id": "9A9FAAA00B6DF72E5604C212D7F84234",
+          "target_type": "page",
+          "completion_observed": true
+        },
+        {
+          "origin": "http://127.0.0.1:4177",
+          "method": "POST",
+          "path": "/api/sema/program",
+          "search": "",
+          "url": "http://127.0.0.1:4177/api/sema/program",
+          "request_id": "17821.58",
+          "request_body_byte_length": 109,
+          "request_body_sha256": "45f61facbb99c425b1fc0d6d7e058a4d8c852a804159d3db01622d5041a64c28",
+          "status": 200,
+          "mime_type": "application/json",
+          "encoded_data_length": 84865,
+          "session_id": "084E7B827F5029F25E4AD45C8425C8D6",
+          "target_id": "9A9FAAA00B6DF72E5604C212D7F84234",
+          "target_type": "page",
+          "completion_observed": true
+        },
+        {
+          "origin": "http://127.0.0.1:4177",
+          "method": "POST",
+          "path": "/api/sema/step",
+          "search": "",
+          "url": "http://127.0.0.1:4177/api/sema/step",
+          "request_id": "17821.14",
+          "request_body_byte_length": 114,
+          "request_body_sha256": "10f2320c6e9e2a0e21766b2b693f1f0aac0b8ddfc6907ef6a4563dfe274704c1",
+          "status": 200,
+          "mime_type": "application/json",
+          "encoded_data_length": 3892,
+          "session_id": "084E7B827F5029F25E4AD45C8425C8D6",
+          "target_id": "9A9FAAA00B6DF72E5604C212D7F84234",
+          "target_type": "page",
+          "completion_observed": true
+        }
+      ],
+      "exact_contract_coverage_pass": true
+    },
+    "process_groups": [
+      {
+        "role": "typecheck",
+        "process_group_id": 17773,
+        "launched_at": "2026-07-22T10:00:15.604Z"
+      },
+      {
+        "role": "production-build",
+        "process_group_id": 17781,
+        "launched_at": "2026-07-22T10:00:16.885Z"
+      },
+      {
+        "role": "sema",
+        "process_group_id": 17789,
+        "launched_at": "2026-07-22T10:00:17.449Z"
+      },
+      {
+        "role": "vite",
+        "process_group_id": 17801,
+        "launched_at": "2026-07-22T10:00:17.971Z"
+      },
+      {
+        "role": "chrome",
+        "process_group_id": 17809,
+        "launched_at": "2026-07-22T10:00:18.324Z"
+      }
+    ],
+    "reference_preview": {
+      "path": "viewer/public/data/idr0116-deboer-npod-preview.jpg",
+      "served_path": "/data/idr0116-deboer-npod-preview.jpg",
+      "sha256": "70da438d568af067b7e1dd2842c8d7d6ef62320cddcca1397c0a0215b01a555f",
+      "byte_length": 235404,
+      "source": "pinned_local_offline",
+      "refresh_evidence_sha256": null,
+      "served_resource": {
+        "url": "http://127.0.0.1:4177/data/idr0116-deboer-npod-preview.jpg",
+        "request_id": "17821.12",
+        "status": 200,
+        "mime_type": "image/jpeg",
+        "encoded_data_length": 235674,
+        "sha256": "70da438d568af067b7e1dd2842c8d7d6ef62320cddcca1397c0a0215b01a555f",
+        "decoded_images": [
+          {
+            "id": "measurement-thumb",
+            "src": "http://127.0.0.1:4177/data/idr0116-deboer-npod-preview.jpg",
+            "complete": true,
+            "natural_width": 735,
+            "natural_height": 852
+          },
+          {
+            "id": "measurement-image",
+            "src": "http://127.0.0.1:4177/data/idr0116-deboer-npod-preview.jpg",
+            "complete": true,
+            "natural_width": 735,
+            "natural_height": 852
+          }
+        ]
+      }
+    }
+  },
+  "scene_sha256": "644bf09172c4d4ea4c221287af2f7f74350bd5ec29efd918dcbaa185fa345c1f",
+  "viewer_bundle": {
+    "manifest": {
+      "schema": "sema.phase10-viewer-bundle-manifest/v1",
+      "entries": [
+        {
+          "path": "viewer/dist/assets/index-BKzgeD7z.js",
+          "served_path": "/assets/index-BKzgeD7z.js",
+          "byte_length": 737466,
+          "sha256": "d3398e1c2e890591795cc3d570317f71c7455b29d7c3cd74c64ef7c01b38ae47"
+        },
+        {
+          "path": "viewer/dist/assets/index-pJtHAKTH.css",
+          "served_path": "/assets/index-pJtHAKTH.css",
+          "byte_length": 31741,
+          "sha256": "4fda460e0b89d49363e2b03cefb25ff77465538758d859a0f105360c3690a8e2"
+        },
+        {
+          "path": "viewer/dist/data/idr0116-deboer-npod-preview.jpg",
+          "served_path": "/data/idr0116-deboer-npod-preview.jpg",
+          "byte_length": 235404,
+          "sha256": "70da438d568af067b7e1dd2842c8d7d6ef62320cddcca1397c0a0215b01a555f"
+        },
+        {
+          "path": "viewer/dist/data/scene.json",
+          "served_path": "/data/scene.json",
+          "byte_length": 3318680,
+          "sha256": "644bf09172c4d4ea4c221287af2f7f74350bd5ec29efd918dcbaa185fa345c1f"
+        },
+        {
+          "path": "viewer/dist/data/scene.json.sha256",
+          "served_path": "/data/scene.json.sha256",
+          "byte_length": 77,
+          "sha256": "55223d925c53c42e65c6fe521dcc8da848e8fef4447e11738ef8b25f81128345"
+        },
+        {
+          "path": "viewer/dist/index.html",
+          "served_path": "/index.html",
+          "byte_length": 18600,
+          "sha256": "9565427481b3bf717ee9124e355d0e308ef2359128d3444a5e81ba31ec15bb72"
+        }
+      ]
+    },
+    "sha256": "180826fc9fd9e3cd7557170c153d9a892db233228dfbb25030c35f6adcfe093d"
+  },
   "captures": [
     {
       "scale_id": "atomic",
       "baseline_path": "runs/phase10/screenshots/atomic.png",
-      "baseline_sha256": "382cd172a703d87ed162ae09c80a0b9e278337181b45e4b7dcd7e0679c3004ee",
+      "baseline_sha256": "ac9250dd4ea60e581ce04057dc102ff65c9f11323abaa46c997727d363a05a60",
+      "baseline_capture_id": "1eba9c84-be64-4aac-887e-db4955d5c6fb",
+      "baseline_capture_nonce": "29914257-177a-4706-b12b-8c8142359ff5",
       "replay_path": "runs/phase10/visual-regression-replay/atomic.png",
-      "replay_sha256": "382cd172a703d87ed162ae09c80a0b9e278337181b45e4b7dcd7e0679c3004ee",
+      "replay_sha256": "ac9250dd4ea60e581ce04057dc102ff65c9f11323abaa46c997727d363a05a60",
+      "replay_capture_id": "a3b96e08-0f12-4180-9fa7-922b501eed90",
+      "replay_capture_nonce": "dca0dcf9-fa9c-47f5-a697-68f31deb0f34",
       "exact_match": true
     },
     {
       "scale_id": "molecular",
       "baseline_path": "runs/phase10/screenshots/molecular.png",
-      "baseline_sha256": "f0eef21eb7b2d4f9b7776bd1e12c818bcc00a8c5c07acd6a3e177a79885e6aeb",
+      "baseline_sha256": "d1c4220f0461f777317f874492b6178c4c0930e0bd232871c6bbbf9c7d0dadff",
+      "baseline_capture_id": "1eba9c84-be64-4aac-887e-db4955d5c6fb",
+      "baseline_capture_nonce": "bd675278-da1a-4320-abd6-ac243a592819",
       "replay_path": "runs/phase10/visual-regression-replay/molecular.png",
-      "replay_sha256": "f0eef21eb7b2d4f9b7776bd1e12c818bcc00a8c5c07acd6a3e177a79885e6aeb",
+      "replay_sha256": "d1c4220f0461f777317f874492b6178c4c0930e0bd232871c6bbbf9c7d0dadff",
+      "replay_capture_id": "a3b96e08-0f12-4180-9fa7-922b501eed90",
+      "replay_capture_nonce": "247674d4-5c1e-421e-bc04-4142be43603a",
       "exact_match": true
     },
     {
       "scale_id": "cellular",
       "baseline_path": "runs/phase10/screenshots/cellular.png",
-      "baseline_sha256": "bfdab9a6023784e6d54b9b77f79171283465a9e2cfe7cd0f036858481365bbed",
+      "baseline_sha256": "5d8ff2a90d8cd166d93b4f23febe32b5c8ceb3b694b05d068b52187b175aefdc",
+      "baseline_capture_id": "1eba9c84-be64-4aac-887e-db4955d5c6fb",
+      "baseline_capture_nonce": "1f1b6b12-7809-4161-8000-7679c00b91df",
       "replay_path": "runs/phase10/visual-regression-replay/cellular.png",
-      "replay_sha256": "bfdab9a6023784e6d54b9b77f79171283465a9e2cfe7cd0f036858481365bbed",
+      "replay_sha256": "5d8ff2a90d8cd166d93b4f23febe32b5c8ceb3b694b05d068b52187b175aefdc",
+      "replay_capture_id": "a3b96e08-0f12-4180-9fa7-922b501eed90",
+      "replay_capture_nonce": "785f3a56-2b1c-47ac-8d72-98c36cedb919",
       "exact_match": true
     },
     {
       "scale_id": "tissue",
       "baseline_path": "runs/phase10/screenshots/tissue.png",
-      "baseline_sha256": "60142de57672d780a003993b76b72529472b7b6331ac031ebfbbc9746c6895ef",
+      "baseline_sha256": "145fa80652b33ebb57c9eaf315e9fe7718c8436ce0d26636448e5271391078b5",
+      "baseline_capture_id": "1eba9c84-be64-4aac-887e-db4955d5c6fb",
+      "baseline_capture_nonce": "a599c0f7-e465-4dd9-ae0c-54d9ec901263",
       "replay_path": "runs/phase10/visual-regression-replay/tissue.png",
-      "replay_sha256": "60142de57672d780a003993b76b72529472b7b6331ac031ebfbbc9746c6895ef",
+      "replay_sha256": "145fa80652b33ebb57c9eaf315e9fe7718c8436ce0d26636448e5271391078b5",
+      "replay_capture_id": "a3b96e08-0f12-4180-9fa7-922b501eed90",
+      "replay_capture_nonce": "636dceb6-92c5-4c36-b585-ec2b0e97296c",
       "exact_match": true
     }
   ],
-  "visual_regression_replay_pass": true,
+  "pixel_equality_observed": true,
+  "capture_provenance_status": "technical_untrusted",
+  "visual_regression_replay_pass": false,
+  "evidence_sha256": "47cf13cd0bee1b01d16281a7f905e78771ea7ea6bdb78b840f1217fcdf6a0a3d",
   "scientific_validated": false
 }

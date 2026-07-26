@@ -3,7 +3,7 @@
 assure silver
 
 
-struct PortabilityResult:
+pub struct PortabilityResult:
     schema: str
     profile_id: str
     profile_identity_sha256: str
@@ -75,6 +75,7 @@ struct PortabilityResult:
     corrupt_checkpoint_blocked: bool
     partial_checkpoint_blocked: bool
     worker_loss_failure_validated: bool
+    same_node_distributed_process_pass: bool
     distributed_validated: bool
     cross_node_distributed_validated: bool
     checkpoint_pass: bool
@@ -90,8 +91,10 @@ struct PortabilityResult:
     cpu_profile_qualified: bool
     gpu_profile_qualified: bool
     single_node_portability_pass: bool
+    local_technical_pass: bool
     portable_core_validated: bool
     direct_parity_pass: bool
+    phase9_admitted: bool
     phase9_validated: bool
     scientific_validated: bool
     evidence_class: str
@@ -144,20 +147,25 @@ struct PortabilityResult:
     invariant rejected_checkpoint_count == len(rejected_checkpoint_error_codes)
     invariant len(checkpoint_manifest_sha256) == 64
     invariant distributed_residual_micromolar >= 0.0
+    invariant same_node_distributed_process_pass == (checkpoint_pass and worker_loss_failure_validated)
+    invariant distributed_validated == (same_node_distributed_process_pass and cross_node_distributed_validated)
     invariant not cross_node_distributed_validated
     invariant device_loss_evidence_kind == "adapter_injected_mps_dispatch_loss" or device_loss_evidence_kind == "unavailable_mps_not_injected"
     invariant device_loss_recovery_residual_micromolar >= 0.0
     invariant not physical_device_loss_observed and not physical_device_loss_validated
+    invariant local_technical_pass == (single_node_portability_pass and cpu_zero_copy and same_node_distributed_process_pass and checkpoint_pass and worker_loss_failure_validated and device_loss_injection_observed and device_loss_recovery_pass)
+    invariant phase9_admitted == (local_technical_pass and direct_parity_pass and cross_node_distributed_validated and physical_device_loss_validated and sema_bridge_zero_copy_validated)
+    invariant phase9_validated == phase9_admitted and portable_core_validated == phase9_admitted
     invariant not scientific_validated
-    invariant evidence_class == "validated_phase9_technical_portability" or evidence_class == "incomplete_phase9_technical_portability"
+    invariant evidence_class == "local_technical_evidence" or evidence_class == "implemented_unvalidated"
     invariant len(direct_oracle_result_sha256) == 64
     invariant len(direct_oracle_artifact_sha256) == 64
     invariant len(direct_oracle_path) > 0 and direct_residual >= 0.0
     invariant len(result_sha256) == 64 and len(result_path) > 0
 
 
-bridge python.inline portable_backend from "foreign/python/portable_backend.py":
-    deps "python>=3.12,<3.13"
+pub bridge python.inline portable_backend from "foreign/python/portable_backend.py":
+    deps "python>=3.12,<3.13", "numpy==2.4.1", "torch==2.13.0"
     expose:
         def run_profile(config_path: str, oracle_path: str, output_path: str) -> PortabilityResult !{ffi.call}:
             sem "Measure digest-bound bulk ABI, equal-tolerance CPU/MPS, and bounded process/checkpoint recovery evidence"

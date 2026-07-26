@@ -1,10 +1,11 @@
 use std::fs;
-use std::path::PathBuf;
 use std::process::Command;
+
+mod common;
 
 #[test]
 fn cli_reports_the_runtime_dependency_journal_capability() {
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cli-journal-availability");
+    let root = common::fixture_root("cli-journal-availability");
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(

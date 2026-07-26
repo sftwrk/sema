@@ -1,6 +1,6 @@
 from robotics_cell.domain import FaultEvent, MotionPlan, RecoveryPlan
 
-policy CellRuntime:
+pub policy CellRuntime:
     allow:
         ffi.call
         fs.read("config/**"), fs.write("state/**")
@@ -21,7 +21,7 @@ policy CellRuntime:
             policy.change("CellRuntime")
     justification "Robot cell code may call approved hardware interfaces but generated recovery text cannot actuate or execute."
 
-policy OfflineSafeMode:
+pub policy OfflineSafeMode:
     allow:
         ffi.call
         fs.read("config/safe/**"), fs.write("state/safe/**")
@@ -34,7 +34,7 @@ policy OfflineSafeMode:
             fetch("https://vendor.example/patch")
     justification "Offline safe mode performs deterministic safe-stop and local recovery only."
 
-policy MaintenanceReview:
+pub policy MaintenanceReview:
     allow:
         fs.read("state/**"), fs.write("out/maintenance/**")
         model.invoke, model.embed

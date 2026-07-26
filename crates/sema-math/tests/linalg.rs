@@ -8,6 +8,8 @@ use sema_math::{
     LinalgError,
 };
 
+mod common;
+
 const PINNED_NUMPY: &str = "2.4.6";
 const SEED: u64 = 0x5345_4D41_4C49_4E41;
 const CONDITIONED_CASES: usize = 1_000;
@@ -16,18 +18,11 @@ const EIGH_CASES: usize = 200;
 const SINGULAR_CASES: usize = 100;
 
 fn oracle_python() -> Option<OsString> {
-    for variable in ["SEMA_LINALG_PYTHON", "SEMA_PYTHON"] {
-        if let Some(path) = std::env::var_os(variable) {
-            return Some(path);
-        }
-    }
-    let candidate =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.venv/bin/python3");
-    candidate.is_file().then(|| candidate.into_os_string())
+    common::oracle_python_or_explain(Some("SEMA_LINALG_PYTHON"), &["numpy"])
 }
 
 fn require_oracle() -> bool {
-    std::env::var_os("SEMA_REQUIRE_PYTHON_PARITY").is_some_and(|value| value == "1")
+    common::require_parity()
 }
 
 struct SplitMix64(u64);

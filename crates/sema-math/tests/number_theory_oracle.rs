@@ -10,6 +10,8 @@ use sema_math::{
     prime_count, prime_nth, totient, MAX_FACTOR_INPUT, MAX_PRIME_COUNT_INPUT, MAX_PRIME_INDEX,
 };
 
+mod common;
+
 const TIMEOUT: Duration = Duration::from_secs(20);
 const FACTOR_CASES: usize = 512;
 const INVERSE_CASES: usize = 256;
@@ -138,18 +140,17 @@ fn prime_corpus() -> Vec<(u64, u64)> {
 }
 
 fn python() -> Option<OsString> {
-    for variable in ["SEMA_NUMBER_THEORY_PYTHON", "SEMA_PYTHON"] {
-        if let Some(path) = std::env::var_os(variable) {
-            return Some(path);
-        }
-    }
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.venv/bin/python3");
-    path.is_file().then(|| path.into_os_string())
+    common::oracle_python_or_explain(Some("SEMA_NUMBER_THEORY_PYTHON"), &["sympy"])
 }
 
 #[test]
 fn bounded_number_theory_matches_pinned_sympy() {
-    let python = python().expect("missing pinned number-theory Python oracle");
+    let Some(python) = python() else {
+        // Unconfigured oracle: `oracle_python_or_explain` already printed the
+        // cause, so skip rather than fail. A CONFIGURED-but-unusable
+        // interpreter panics inside that helper and never reaches here.
+        return;
+    };
     let factor_cases = corpus();
     let inverse_cases = inverse_corpus();
     let crt_cases = crt_corpus();

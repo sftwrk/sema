@@ -34,7 +34,7 @@ def parse_attachment(path: str, report_id: str) -> ParsedSafetyFile !{fs.read, f
     text = pdf.extract_text(path)
     return ParsedSafetyFile(report_id=report_id, extracted_text=text, sha256=file_sha256(path))
 
-def possible_duplicate(a: AdverseEvent, b: AdverseEvent) -> bool !{model.invoke, model.embed}:
+def possible_duplicate(a: AdverseEvent, b: AdverseEvent) !{model.invoke, model.embed}:
     if not same_subject(a.subject, b.subject):
         return false
     event_match = a.narrative_summary ~= b.narrative_summary with judge=duplicate_embedder
@@ -49,7 +49,7 @@ def possible_duplicate(a: AdverseEvent, b: AdverseEvent) -> bool !{model.invoke,
         alpha=0.01,
     )
 
-def seriousness_rank(value: Seriousness) -> int !{}:
+def seriousness_rank(value: Seriousness):
     if value == Seriousness.death:
         return 3
     if value == Seriousness.life_threatening:
@@ -58,19 +58,19 @@ def seriousness_rank(value: Seriousness) -> int !{}:
         return 1
     return 0
 
-def max_seriousness(left: Seriousness, right: Seriousness) -> Seriousness !{}:
+def max_seriousness(left: Seriousness, right: Seriousness):
     if seriousness_rank(right) > seriousness_rank(left):
         return right
     return left
 
-def merge_expectedness(left: Expectedness, right: Expectedness) -> Expectedness !{}:
+def merge_expectedness(left: Expectedness, right: Expectedness):
     if left == Expectedness.unexpected or right == Expectedness.unexpected:
         return Expectedness.unexpected
     if left == Expectedness.insufficient_evidence or right == Expectedness.insufficient_evidence:
         return Expectedness.insufficient_evidence
     return Expectedness.expected
 
-def earliest(left: Option[i64], right: Option[i64]) -> Option[i64] !{}:
+def earliest(left: Option[i64], right: Option[i64]) -> Option[i64]:
     match left:
         case Some(left_epoch):
             match right:
@@ -81,14 +81,14 @@ def earliest(left: Option[i64], right: Option[i64]) -> Option[i64] !{}:
         case None:
             return right
 
-def unique_report_ids(values: list[str]) -> list[str] !{}:
+def unique_report_ids(values: list[str]):
     mut deduplicated: list[str] = []
     for value in values:
         if value not in deduplicated:
             deduplicated.append(value)
     return deduplicated
 
-def merge_events(existing: AdverseEvent, incoming: AdverseEvent) -> AdverseEvent !{model.invoke, model.embed}:
+def merge_events(existing: AdverseEvent, incoming: AdverseEvent) !{model.invoke, model.embed}:
     require same_subject(existing.subject, incoming.subject)
     if possible_duplicate(existing, incoming):
         return AdverseEvent(
@@ -104,7 +104,7 @@ def merge_events(existing: AdverseEvent, incoming: AdverseEvent) -> AdverseEvent
     return incoming
 
 @TrialSafetyOps
-def intake_reports(reports: list[SafetyReport], prior: list[AdverseEvent]) -> list[AdverseEvent] !{model.invoke, model.embed, fs.read, ffi.call, observe.record}:
+pub def intake_reports(reports: list[SafetyReport], prior: list[AdverseEvent]) -> list[AdverseEvent] !{model.invoke, model.embed, fs.read, ffi.call, observe.record}:
     # parallel is fail_fast by default (LANGUAGE §5.17): one failed extraction aborts
     # the batch as a typed ParallelError handled by the supervising scope.
     extracted = parallel [extract_adverse_event(report) for report in reports]

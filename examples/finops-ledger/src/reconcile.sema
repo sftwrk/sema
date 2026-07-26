@@ -12,25 +12,25 @@ worker ReconcileWorkers:
     merge ordered
     on_error fail_fast
 
-def exact_amount_match(bank: BankLine, entry: LedgerEntry) -> bool !{}:
+pub def exact_amount_match(bank: BankLine, entry: LedgerEntry) -> bool !{}:
     return same_currency(bank.amount, entry.amount) and amount_delta_abs(bank.amount, entry.amount) == 0
 
-def first_exact_match(bank: BankLine, ledger: list[LedgerEntry]) -> Option[LedgerEntry] !{}:
+def first_exact_match(bank: BankLine, ledger: list[LedgerEntry]):
     return parallel ledger find entry => exact_amount_match(bank, entry) by ReconcileWorkers ordered
 
-def memo_similarity(bank: BankLine, entry: LedgerEntry) -> Sim !{model.embed}:
+def memo_similarity(bank: BankLine, entry: LedgerEntry) !{model.embed}:
     # Calibrated similarity is useful for noisy bank descriptors but it remains
     # statistical and monitor-coupled.
     return bank.raw_description ~= entry.memo with judge=counterparty_embedder
 
-def candidate_score(bank: BankLine, entry: LedgerEntry) -> f32 !{model.embed}:
+pub def candidate_score(bank: BankLine, entry: LedgerEntry) -> f32 !{model.embed}:
     require same_currency(bank.amount, entry.amount)
     amount_penalty = f32(amount_delta_abs(bank.amount, entry.amount)) / max_abs(1.0, f32(abs(entry.amount.minor_units)))
     semantic_score = memo_similarity(bank, entry).score
     timing_penalty = min(0.3, abs(bank.posted_epoch_s - entry.booked_epoch_s) / 604800.0)
     return clamp(semantic_score - amount_penalty - timing_penalty, 0.0, 1.0)
 
-def propose_candidates(bank: BankLine, ledger: list[LedgerEntry]) -> list[MatchCandidate] !{fs.read, model.embed, observe.record}:
+pub def propose_candidates(bank: BankLine, ledger: list[LedgerEntry]) -> list[MatchCandidate] !{fs.read, model.embed, observe.record}:
     mut candidates: list[MatchCandidate] = []
     for entry in ledger:
         if not same_currency(bank.amount, entry.amount):
@@ -52,7 +52,7 @@ def propose_candidates(bank: BankLine, ledger: list[LedgerEntry]) -> list[MatchC
             candidates.append(candidate)
     return sort_by_score_desc(candidates)
 
-def decide_match(bank: BankLine, ledger: list[LedgerEntry]) -> ReconciliationDecision !{fs.read, model.embed, observe.record}:
+pub def decide_match(bank: BankLine, ledger: list[LedgerEntry]) -> ReconciliationDecision !{fs.read, model.embed, observe.record}:
     candidates = propose_candidates(bank, ledger)
     if len(candidates) == 0:
         decision = ReconciliationDecision(
@@ -86,7 +86,7 @@ def decide_match(bank: BankLine, ledger: list[LedgerEntry]) -> ReconciliationDec
     return decision |> ReconciliationMetrics.decision(bank_line_id=bank.id)
 
 @LedgerOps
-def reconcile_statement(lines: list[BankLine], ledger: list[LedgerEntry]) -> list[ReconciliationDecision] !{fs.read, model.embed, observe.record}:
+pub def reconcile_statement(lines: list[BankLine], ledger: list[LedgerEntry]) -> list[ReconciliationDecision] !{fs.read, model.embed, observe.record}:
     return parallel lines map line => decide_match(line, ledger) by ReconcileWorkers
 
 monitor reconciliation_drift on decide_match:

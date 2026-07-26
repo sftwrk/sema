@@ -46,7 +46,7 @@ test (the accumulation math itself is proven equivalent in `usage/`).
 ## Now driven by the Sema standard library
 
 These ports no longer *define* the components — they `import` them from the
-`std` package written in Sema and shipped with the compiler (`stdlib/sema/*.sema`,
+`std` package written in Sema and shipped with the compiler (`crates/sema-runtime/assets/stdlib/sema/*.sema`,
 see LANGUAGE §5.46). So the equivalence tests prove the **stdlib itself** matches
 the reference Python. A worked application built on the same stdlib —
 provenance + semantic dedup + a belief-driven `loop_until` + ambient metering +

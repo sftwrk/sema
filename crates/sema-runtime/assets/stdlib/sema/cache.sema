@@ -7,7 +7,7 @@ runs under `.sema/cache/` (see below).
 """
 
 # In-run memoization keyed on the callee and its arguments.
-def memoize(fn, args) -> any !{memory.read, memory.write}:
+pub def memoize(fn, args) -> any !{memory.read, memory.write}:
     key = str(fn) + ":" + str(args)
     if memory.has(key):
         return memory.get(key)
@@ -18,7 +18,7 @@ def memoize(fn, args) -> any !{memory.read, memory.write}:
 # Cross-run memoization: persist the JSON-encoded result under
 # `.sema/cache/<hash>.json`, keyed by (callee, arguments). Survives process
 # restarts, replacing a hand-built `cache_or_load` pickle path.
-def memoize_disk(fn, args) -> any !{fs.read, fs.write}:
+pub def memoize_disk(fn, args) -> any !{fs.read, fs.write}:
     key = str(fn) + ":" + str(args)
     path = ".sema/cache/" + str(hash(key)) + ".json"
     if fs.exists(path):

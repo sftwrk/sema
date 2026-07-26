@@ -1,0 +1,99 @@
+"""Automotive adaptive-aerodynamics lifecycle over Sema standard-library gates."""
+
+from std.adaptive_dynamics import ActivationDecision, ModelDescriptor, ModelLifecycle, RegimeStatus, ResidualDetector, SelectionPolicy, activate_validated, make_detector, update_detector, validate_candidate
+from std.epistemic import Assumption, Evidence, ValidityRegion
+
+assure silver
+
+
+pub struct AeroAdaptationSummary:
+    active_model_id: str
+    candidate_model_id: str
+    selected_model_id: str
+    lifecycle: str
+    regime: str
+    mode: str
+    validation_status: str
+    detector_score: f64
+    training_error: f64
+    validation_error: f64
+    invariant_violations: int
+    dwell_steps: int
+    hysteresis_margin: f64
+    activated: bool
+    reason: str
+    evidence_ids: list[str]
+    invariant len(active_model_id) > 0
+    invariant len(candidate_model_id) > 0
+    invariant len(selected_model_id) > 0
+    invariant detector_score >= 0.0
+    invariant training_error >= 0.0
+    invariant validation_error >= 0.0
+    invariant invariant_violations >= 0
+    invariant dwell_steps >= 0
+    invariant hysteresis_margin >= 0.0
+    invariant len(reason) > 0
+    invariant len(evidence_ids) <= 32
+
+
+pub def initial_aero_detector() -> ResidualDetector !{}:
+    return make_detector(32, 4, 1.5, 3, 0.01, 0.01)
+
+
+pub def update_aero_detector(detector: ResidualDetector, residual: f64, observed_at: f64) -> ResidualDetector !{}:
+    return update_detector(detector, residual, observed_at)
+
+
+pub def regime_label(detector: ResidualDetector) -> str !{}:
+    if detector.status == RegimeStatus.stable:
+        return "stable"
+    if detector.status == RegimeStatus.suspected:
+        return "suspected"
+    if detector.status == RegimeStatus.shifted:
+        return "shifted"
+    return "unknown"
+
+
+pub def retained_adaptation(detector: ResidualDetector, active_model_id: str) -> AeroAdaptationSummary !{}:
+    mode = "safe_unknown" if detector.status == RegimeStatus.unknown or detector.status == RegimeStatus.suspected else "retain"
+    reason = "residual history is not yet decisive" if mode == "safe_unknown" else "active aerodynamic model remains inside the observed regime"
+    return AeroAdaptationSummary(
+        active_model_id=active_model_id,
+        candidate_model_id="aero-rom-crosswind-v2",
+        selected_model_id=active_model_id,
+        lifecycle="active",
+        regime=regime_label(detector),
+        mode=mode,
+        validation_status="pending" if mode == "safe_unknown" else "not_required",
+        detector_score=detector.score,
+        training_error=0.0,
+        validation_error=0.0,
+        invariant_violations=0,
+        dwell_steps=12,
+        hysteresis_margin=0.01,
+        activated=false,
+        reason=reason,
+        evidence_ids=[],
+    )
+
+
+pub def evaluate_yaw_candidate(detector: ResidualDetector, step: int, observed_at: f64, speed_mps: f64, sideslip_deg: f64, holdout: dict[str, f64]) -> AeroAdaptationSummary !{}:
+    require detector.status == RegimeStatus.shifted
+    require step >= 1 and observed_at >= 0.0 and speed_mps >= 0.0
+    evidence_id = "panel-solve-yaw-holdout-v1"
+    policy = SelectionPolicy(min_validation_improvement=0.25, max_validation_error=0.04, max_invariant_violations=0, min_dwell_steps=12, hysteresis_margin=0.01, required_horizon_steps=12)
+    if speed_mps > 55.0 or abs(sideslip_deg) > 35.0:
+        return AeroAdaptationSummary(active_model_id="aero-rom-calm-v1", candidate_model_id="aero-rom-crosswind-v2", selected_model_id="aero-rom-calm-v1", lifecycle="proposed", regime="shifted", mode="safe_unknown", validation_status="blocked_out_of_scope", detector_score=detector.score, training_error=holdout["candidate_training_error"], validation_error=holdout["candidate_validation_error"], invariant_violations=int(holdout["invariant_violations"]), dwell_steps=policy.min_dwell_steps, hysteresis_margin=policy.hysteresis_margin, activated=false, reason="operating point is outside the declared speed and sideslip validity region", evidence_ids=[])
+    distance_to_boundary = min(55.0 - speed_mps, 35.0 - abs(sideslip_deg))
+    validity = ValidityRegion(label="speed 0-55 m/s; absolute apparent-wind sideslip <= 35 deg", in_scope=true, distance_to_boundary=distance_to_boundary, checked_at=observed_at)
+    assumption = Assumption(id="bounded-yaw-envelope", statement="Both reduced-order surrogates are fitted to and scored against the live source-panel solve inside the declared sideslip window; the panel solve itself carries an empirical viscous and base-pressure closure, not a governing CFD field", active=true, checked_at=observed_at, evidence_ids=[evidence_id])
+    active = ModelDescriptor(id="aero-rom-calm-v1", family="vehicle-aero-reduced", version=1, lifecycle=ModelLifecycle.active, parameter_names=["C_d0", "c_2"], parameters=[0.23, 0.48], structure_signature="quadratic-in-sideslip drag fitted over 0-8 deg", assumptions=[assumption], validity=validity, fit_error=holdout["active_training_error"], validation_error=holdout["active_validation_error"], created_at=0.0, activated_step=0)
+    candidate = ModelDescriptor(id="aero-rom-crosswind-v2", family="vehicle-aero-reduced", version=2, lifecycle=ModelLifecycle.proposed, parameter_names=["C_d0", "c_2", "c_4"], parameters=[0.23, 0.90, -2.19], structure_signature="quartic-in-sideslip drag and cubic side force fitted over 0-35 deg", assumptions=[assumption], validity=validity, fit_error=holdout["candidate_training_error"], validation_error=holdout["candidate_validation_error"], created_at=observed_at, activated_step=0)
+    evidence = Evidence(id=evidence_id, source="CircuitFrame source-panel solve swept over sideslip", observed_at=observed_at, reliability=0.72, summary="Training stations at 4 and 8 deg and held-out stations at 22 and 32 deg of apparent-wind sideslip, scored against the live panel solve; this is reduced-model evidence, not governing CFD", provenance=["aero.sema", "physics.sema", evidence_id])
+    validation = validate_candidate(active, candidate, holdout["candidate_training_error"], holdout["candidate_validation_error"], int(holdout["invariant_violations"]), [evidence], observed_at, policy)
+    decision = activate_validated(active, validation.model, step, step, [evidence], policy)
+    match decision:
+        case ActivationDecision.activated(previous, current, transition):
+            return AeroAdaptationSummary(active_model_id=previous.id, candidate_model_id=candidate.id, selected_model_id=current.id, lifecycle="active", regime="shifted", mode="structural_switch", validation_status="passed_reduced_analytic", detector_score=detector.score, training_error=validation.training_error, validation_error=validation.validation_error, invariant_violations=validation.invariant_violations, dwell_steps=policy.min_dwell_steps, hysteresis_margin=policy.hysteresis_margin, activated=true, reason=transition.reason, evidence_ids=[evidence_id])
+        case ActivationDecision.blocked(reason, transition):
+            return AeroAdaptationSummary(active_model_id=active.id, candidate_model_id=candidate.id, selected_model_id=active.id, lifecycle="validated_not_active", regime="shifted", mode="safe_unknown", validation_status="passed_reduced_analytic", detector_score=detector.score, training_error=validation.training_error, validation_error=validation.validation_error, invariant_violations=validation.invariant_violations, dwell_steps=policy.min_dwell_steps, hysteresis_margin=policy.hysteresis_margin, activated=false, reason=reason, evidence_ids=[evidence_id])

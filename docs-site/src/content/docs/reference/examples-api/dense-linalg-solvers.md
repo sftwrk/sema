@@ -2,7 +2,7 @@
 title: "dense-linalg-solvers"
 description: "The dense-linalg-solvers worked example."
 sidebar:
-  order: 17
+  order: 18
 ---
 
 > The dense-linalg-solvers worked example.
@@ -65,7 +65,7 @@ test "least squares returns the minimum-norm solution and diagnostics":
 test "rank deficiency has an explicit infinite condition number":
     check singular_condition() == math.inf
 
-def main() -> dict !{}:
+def main() !{}:
     profile = rectangular_profile()
     fit = minimum_norm_fit()[0]
     return {
@@ -92,10 +92,8 @@ Bounded SVD-derived dense-real solvers with explicit numerical evidence.
 # `def main`
 
 ```sema
-def main() -> dict !{}
+def main() !{}
 ```
-
-**Returns** `dict`
 
 **Effects** `!{}`
 

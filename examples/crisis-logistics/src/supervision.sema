@@ -5,7 +5,7 @@ from crisis_logistics.policies import CrisisService
 
 assure silver
 
-struct CrisisSnapshot:
+pub struct CrisisSnapshot:
     sem "Replayable service state for one coordination cycle"
     reports_seen: int
     incidents_open: int
@@ -15,13 +15,13 @@ struct CrisisSnapshot:
     invariant incidents_open >= 0
     invariant assignments_open >= 0
 
-struct CrisisCycleResult:
+pub struct CrisisCycleResult:
     sem "Policy-local cycle result handed back to the root for separate publication authority"
     snapshot: CrisisSnapshot
     incidents: list[Incident]
     plan: DispatchPlan
 
-def degraded_cycle_result(reports_seen: int, prior_incidents: list[Incident], now_epoch_s: i64) -> CrisisCycleResult !{}:
+def degraded_cycle_result(reports_seen: int, prior_incidents: list[Incident], now_epoch_s: i64):
     require reports_seen >= 0
     require now_epoch_s >= 0
     plan = DispatchPlan(
@@ -38,27 +38,27 @@ def degraded_cycle_result(reports_seen: int, prior_incidents: list[Incident], no
     )
     return CrisisCycleResult(snapshot=snapshot, incidents=prior_incidents, plan=plan)
 
-def persist_cycle(incidents: list[Incident], plan: DispatchPlan) -> None !{fs.write}:
+def persist_cycle(incidents: list[Incident], plan: DispatchPlan) !{fs.write}:
     fs.write("state/last-cycle.json", json.stringify({
         "incidents_open": len(incidents),
         "assignments_open": len(plan.assignments),
         "generated_epoch_s": plan.generated_epoch_s,
     }))
 
-def dispatch_gauntlet_smoke() -> bool !{}:
+def dispatch_gauntlet_smoke():
     # Real pre-acceptance obligation: the degraded path this scope falls back
     # to must itself uphold the cycle invariants before any patch is trusted.
     probe = degraded_cycle_result(0, [], 0)
     return probe.snapshot.degraded and len(probe.plan.assignments) == 0
 
-def failed_cycle_replays_fixed() -> bool !{}:
+def failed_cycle_replays_fixed():
     # Gate closed until a real replay harness exists — the patch stays
     # rejected and the cycle recovers via the degraded fallback.
     return false
 
 
 @CrisisService
-def run_coordination_cycle(raw_reports: list[Report], resources: list[Resource], prior_incidents: list[Incident], now_epoch_s: i64) -> CrisisCycleResult !{model.invoke, model.embed, fs.write, net.connect, ffi.call, code.patch}:
+pub def run_coordination_cycle(raw_reports: list[Report], resources: list[Resource], prior_incidents: list[Incident], now_epoch_s: i64) -> CrisisCycleResult !{model.invoke, model.embed, fs.write, net.connect, ffi.call, code.patch}:
     # Supervision scopes are structural. The healer cannot modify policy and can
     # only patch the blamed Sema region after replay and verification.
     supervise crisis_cycle:

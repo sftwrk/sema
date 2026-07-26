@@ -1247,7 +1247,7 @@ fn program_callback(
     operation: &str,
 ) -> R<Rc<FuncVal>> {
     match &expression.kind {
-        MathKind::Name(name) => context.funcs.get(name).cloned(),
+        MathKind::Name(name) => context.func(name),
         _ => match context.eval(expression)? {
             MathValue::Func(callback) => Some(callback),
             _ => None,

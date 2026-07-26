@@ -3,7 +3,7 @@
 assure silver
 
 
-struct CoarseStateResult:
+pub struct CoarseStateResult:
     schema: str
     analysis_id: str
     config_sha256: str
@@ -47,7 +47,7 @@ struct CoarseStateResult:
     invariant evidence_class == "exploratory"
 
 
-bridge python.inline coarse_backend from "foreign/python/coarse_backend.py":
+pub bridge python.inline coarse_backend from "foreign/python/coarse_backend.py":
     deps "python>=3.12,<3.13"
     expose:
         def analyze_coarse_state(

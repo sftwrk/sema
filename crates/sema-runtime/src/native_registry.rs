@@ -281,6 +281,10 @@ pub enum ReturnKind {
     /// Exactness-following scalar for ordinary iterables; `Tensor` for an
     /// axis-preserving tensor reduction.
     NumberOrTensor,
+    /// `mean`-like: division leaves the integers, so an exact iterable reduces
+    /// to a `rational` (`mean([1, 3])` is `2/1`) while any `float` keeps
+    /// `float`; a tensor still reduces elementwise.
+    RationalOrTensor,
     /// A `Tensor`.
     Tensor,
     /// Scalar `bool` for whole-tensor reductions; boolean `Tensor` with axis.
@@ -384,6 +388,7 @@ impl ReturnKind {
             ReturnKind::Rounded => "int | rational | float | list | tuple | Tensor | Sym | Approx",
             ReturnKind::Number => "int | rational | float",
             ReturnKind::NumberOrTensor => "int | rational | float | Tensor",
+            ReturnKind::RationalOrTensor => "rational | float | Tensor",
             ReturnKind::Tensor => "Tensor",
             ReturnKind::BoolOrTensor => "bool | Tensor",
             ReturnKind::Text => "str",
@@ -989,7 +994,7 @@ pub const NATIVE_SIGNATURES: &[NativeSignature] = &[
         params: &[("values", ArgDomain::NumericIterable)],
         keywords: KeywordPolicy::Only(&["axis", "keepdims"]),
         domain: "non-empty iterable, or finite f64/complex tensor with optional integer axis/keepdims",
-        returns: ReturnKind::NumberOrTensor,
+        returns: ReturnKind::RationalOrTensor,
         shape: ShapeBehavior::Reduction,
         effects: &[],
         example: "math.mean([1.0, 2.0, 4.0])",
@@ -2167,7 +2172,7 @@ pub const NATIVE_SIGNATURES: &[NativeSignature] = &[
         params: &[("values", ArgDomain::NumericIterable)],
         keywords: KeywordPolicy::Only(&["axis", "keepdims"]),
         domain: "non-empty iterable, or finite f64/complex tensor with optional integer axis/keepdims",
-        returns: ReturnKind::NumberOrTensor,
+        returns: ReturnKind::RationalOrTensor,
         shape: ShapeBehavior::Reduction,
         effects: &[],
         example: "mean([1.0, 2.0, 4.0])",
@@ -3455,14 +3460,14 @@ pub const NATIVE_SIGNATURES: &[NativeSignature] = &[
     equation_science("Jν", "special", &[("order", ArgDomain::Int), ("value", ArgDomain::Number)], ReturnKind::Float, ShapeBehavior::ScalarOnly, "same bounded integer-order finite-real domain as bessel_j", "Jν(0, 1.0)", "Unicode alias of the checked integer-order Bessel J function."),
     equation_science("Yν", "special", &[("order", ArgDomain::Int), ("value", ArgDomain::Number)], ReturnKind::Float, ShapeBehavior::ScalarOnly, "same bounded integer-order positive-real domain as bessel_y", "Yν(0, 1.0)", "Unicode alias of the checked integer-order Bessel Y function."),
     equation_science("ζ", "special", &[("value", ArgDomain::Number)], ReturnKind::Float, ShapeBehavior::ScalarOnly, "same finite-real domain as zeta", "ζ(2.0)", "Unicode alias of the bounded Riemann zeta function."),
-    equation_science("conjugate", "elementary", &[("value", ArgDomain::Any)], ReturnKind::Any, ShapeBehavior::Elementwise, "finite real/complex/symbolic scalar or rank-1/rank-2 dense real/complex value", "conjugate(complex(2.0, 3.0))", "Complex conjugation, preserving real values and dense shape."),
-    equation_science("conj", "elementary", &[("value", ArgDomain::Any)], ReturnKind::Any, ShapeBehavior::Elementwise, "same finite scalar and dense-container contract as conjugate", "conj(complex(2.0, 3.0))", "Compact alias of conjugate."),
-    equation_science("overbar", "elementary", &[("value", ArgDomain::Any)], ReturnKind::Any, ShapeBehavior::Elementwise, "same finite scalar and dense-container contract as conjugate", "overbar(complex(2.0, 3.0))", "Textual alias of complex conjugation."),
-    equation_science("real_part", "elementary", &[("value", ArgDomain::Any)], ReturnKind::Any, ShapeBehavior::Elementwise, "finite real/complex/symbolic scalar or rank-1/rank-2 dense real/complex value", "real_part(complex(2.0, 3.0))", "Real-part projection preserving dense shape."),
-    equation_science("Re", "elementary", &[("value", ArgDomain::Any)], ReturnKind::Any, ShapeBehavior::Elementwise, "same finite scalar and dense-container contract as real_part", "Re(complex(2.0, 3.0))", "Conventional alias of real_part."),
-    equation_science("imag_part", "elementary", &[("value", ArgDomain::Any)], ReturnKind::Any, ShapeBehavior::Elementwise, "finite real/complex/symbolic scalar or rank-1/rank-2 dense real/complex value", "imag_part(complex(2.0, 3.0))", "Imaginary-part projection preserving dense shape; real inputs yield exact or shaped zero."),
-    equation_science("Im", "elementary", &[("value", ArgDomain::Any)], ReturnKind::Any, ShapeBehavior::Elementwise, "same finite scalar and dense-container contract as imag_part", "Im(complex(2.0, 3.0))", "Conventional alias of imag_part."),
-    equation_science("polar", "elementary", &[("value", ArgDomain::Any)], ReturnKind::Any, ShapeBehavior::ScalarOnly, "one finite real or complex scalar; radius must remain finite", "polar(complex(0.0, 1.0))", "Principal polar pair (radius, angle) with angle in [-pi, pi]."),
+    equation_science("conjugate", "elementary", &[("value", ArgDomain::Any)], ReturnKind::Any, ShapeBehavior::Elementwise, "finite real/complex/symbolic scalar or rank-1/rank-2 dense real/complex value", "conjugate(imaginary_unit)", "Complex conjugation, preserving real values and dense shape."),
+    equation_science("conj", "elementary", &[("value", ArgDomain::Any)], ReturnKind::Any, ShapeBehavior::Elementwise, "same finite scalar and dense-container contract as conjugate", "conj(imaginary_unit)", "Compact alias of conjugate."),
+    equation_science("overbar", "elementary", &[("value", ArgDomain::Any)], ReturnKind::Any, ShapeBehavior::Elementwise, "same finite scalar and dense-container contract as conjugate", "overbar(imaginary_unit)", "Textual alias of complex conjugation."),
+    equation_science("real_part", "elementary", &[("value", ArgDomain::Any)], ReturnKind::Any, ShapeBehavior::Elementwise, "finite real/complex/symbolic scalar or rank-1/rank-2 dense real/complex value", "real_part(imaginary_unit)", "Real-part projection preserving dense shape."),
+    equation_science("Re", "elementary", &[("value", ArgDomain::Any)], ReturnKind::Any, ShapeBehavior::Elementwise, "same finite scalar and dense-container contract as real_part", "Re(imaginary_unit)", "Conventional alias of real_part."),
+    equation_science("imag_part", "elementary", &[("value", ArgDomain::Any)], ReturnKind::Any, ShapeBehavior::Elementwise, "finite real/complex/symbolic scalar or rank-1/rank-2 dense real/complex value", "imag_part(imaginary_unit)", "Imaginary-part projection preserving dense shape; real inputs yield exact or shaped zero."),
+    equation_science("Im", "elementary", &[("value", ArgDomain::Any)], ReturnKind::Any, ShapeBehavior::Elementwise, "same finite scalar and dense-container contract as imag_part", "Im(imaginary_unit)", "Conventional alias of imag_part."),
+    equation_science("polar", "elementary", &[("value", ArgDomain::Any)], ReturnKind::Any, ShapeBehavior::ScalarOnly, "one finite real or complex scalar; radius must remain finite", "polar(imaginary_unit)", "Principal polar pair (radius, angle) with angle in [-pi, pi]."),
     equation_science("mod", "arithmetic", &[("left", ArgDomain::Any), ("right", ArgDomain::Any)], ReturnKind::Any, ShapeBehavior::Elementwise, "two compatible exact, finite-real, symbolic, vector, or matrix numeric operands under ordinary equation broadcasting rules; divisor must be nonzero", "mod(17, 5)", "Python-compatible modulo as a callable alias of the % operator."),
     equation_science("greater", "sets_logic", &[("left", ArgDomain::Number), ("right", ArgDomain::Number)], ReturnKind::Bool, ShapeBehavior::ScalarOnly, "two ordered finite real or exact rational scalars", "greater(3, 2)", "Strict numeric greater-than predicate with exact comparison before any float boundary."),
     equation_science("supremum", "sets_logic", &[("values", ArgDomain::NumericIterable)], ReturnKind::Float, ShapeBehavior::Reduction, "one nonempty flat iterable of at most 1,000,000 finite real values", "supremum([1.0, 4.0, 2.0])", "Maximum of an explicit bounded finite numeric iterable."),
@@ -6180,10 +6185,60 @@ mod tests {
             names,
             INTERPOLATION_EQUATION_NAMES.iter().copied().collect()
         );
-        for name in INTERPOLATION_EQUATION_NAMES {
+        // The family has three genuinely different argument shapes, and the
+        // previous blanket `param_domain(1) == NumericIterable` was false for
+        // three of the nine members. Pin the real shapes instead: `bspline`'s
+        // second argument is a spline DEGREE and `resample`'s is an output
+        // COUNT (both integers), while `rbf_interpolate` is multivariate and
+        // takes its sample points as a matrix.
+        const EXPECTED: &[(&str, ArgDomain, ArgDomain)] = &[
+            ("bspline", ArgDomain::NumericIterable, ArgDomain::Int),
+            (
+                "cubic_spline",
+                ArgDomain::NumericIterable,
+                ArgDomain::NumericIterable,
+            ),
+            (
+                "interpolate",
+                ArgDomain::NumericIterable,
+                ArgDomain::NumericIterable,
+            ),
+            (
+                "linear_interpolate",
+                ArgDomain::NumericIterable,
+                ArgDomain::NumericIterable,
+            ),
+            (
+                "nearest_interpolate",
+                ArgDomain::NumericIterable,
+                ArgDomain::NumericIterable,
+            ),
+            (
+                "polynomial_interpolate",
+                ArgDomain::NumericIterable,
+                ArgDomain::NumericIterable,
+            ),
+            (
+                "rbf_interpolate",
+                ArgDomain::DenseRealMatrix,
+                ArgDomain::NumericIterable,
+            ),
+            ("resample", ArgDomain::NumericIterable, ArgDomain::Int),
+            (
+                "spline",
+                ArgDomain::NumericIterable,
+                ArgDomain::NumericIterable,
+            ),
+        ];
+        // Every member is covered, so adding one without a shape fails here.
+        assert_eq!(
+            EXPECTED.iter().map(|(name, ..)| *name).collect::<Vec<_>>(),
+            INTERPOLATION_EQUATION_NAMES.to_vec()
+        );
+        for (name, first, second) in EXPECTED {
             let signature = equation_member(name).unwrap();
-            assert_eq!(signature.param_domain(0), ArgDomain::NumericIterable);
-            assert_eq!(signature.param_domain(1), ArgDomain::NumericIterable);
+            assert_eq!(signature.param_domain(0), *first, "{name} argument 0");
+            assert_eq!(signature.param_domain(1), *second, "{name} argument 1");
         }
         assert_eq!(
             equation_member("interpolate").unwrap().param_domain(2),

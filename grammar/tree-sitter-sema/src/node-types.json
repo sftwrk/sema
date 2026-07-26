@@ -859,6 +859,10 @@
           "named": true
         },
         {
+          "type": "theorem_definition",
+          "named": true
+        },
+        {
           "type": "trait_definition",
           "named": true
         },
@@ -981,6 +985,10 @@
         },
         {
           "type": "link_clause",
+          "named": true
+        },
+        {
+          "type": "timeout_ms_clause",
           "named": true
         }
       ]
@@ -2267,6 +2275,10 @@
           "named": true
         },
         {
+          "type": "theorem_definition",
+          "named": true
+        },
+        {
           "type": "trait_definition",
           "named": true
         },
@@ -2429,7 +2441,7 @@
     "named": true,
     "fields": {},
     "children": {
-      "multiple": false,
+      "multiple": true,
       "required": true,
       "types": [
         {
@@ -3860,6 +3872,10 @@
           "named": true
         },
         {
+          "type": "theorem_definition",
+          "named": true
+        },
+        {
           "type": "trait_definition",
           "named": true
         },
@@ -4792,6 +4808,10 @@
         },
         {
           "type": "test_definition",
+          "named": true
+        },
+        {
+          "type": "theorem_definition",
           "named": true
         },
         {
@@ -6442,6 +6462,10 @@
           "named": true
         },
         {
+          "type": "theorem_definition",
+          "named": true
+        },
+        {
           "type": "trait_definition",
           "named": true
         },
@@ -6960,6 +6984,10 @@
         },
         {
           "type": "test_definition",
+          "named": true
+        },
+        {
+          "type": "theorem_definition",
           "named": true
         },
         {
@@ -7735,6 +7763,61 @@
     }
   },
   {
+    "type": "theorem_definition",
+    "named": true,
+    "fields": {
+      "body": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "eq_block",
+            "named": true
+          }
+        ]
+      },
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "parameters": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "parameters",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "timeout_ms_clause",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": false,
+      "required": true,
+      "types": [
+        {
+          "type": "number",
+          "named": true
+        },
+        {
+          "type": "string",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
     "type": "trait_definition",
     "named": true,
     "fields": {
@@ -8247,6 +8330,10 @@
         },
         {
           "type": "test_definition",
+          "named": true
+        },
+        {
+          "type": "theorem_definition",
           "named": true
         },
         {
@@ -9339,6 +9426,14 @@
     "named": false
   },
   {
+    "type": "theorem",
+    "named": false
+  },
+  {
+    "type": "timeout_ms",
+    "named": false
+  },
+  {
     "type": "toml",
     "named": false
   },
@@ -9563,6 +9658,14 @@
     "named": false
   },
   {
+    "type": "∏",
+    "named": false
+  },
+  {
+    "type": "∑",
+    "named": false
+  },
+  {
     "type": "∖",
     "named": false
   },
@@ -9660,6 +9763,14 @@
   },
   {
     "type": "⟩",
+    "named": false
+  },
+  {
+    "type": "⟹",
+    "named": false
+  },
+  {
+    "type": "⟺",
     "named": false
   },
   {

@@ -4,7 +4,7 @@
 from graphrag.types import Answer
 from graphrag.store import GraphRAG
 
-def json_ints(ids: list[int]) -> str !{}:
+pub def json_ints(ids: list[int]) -> str !{}:
     out = "["
     i = 0
     for x in ids:
@@ -14,7 +14,7 @@ def json_ints(ids: list[int]) -> str !{}:
         i = i + 1
     return out + "]"
 
-def json_floats(xs: list[f64]) -> str !{}:
+pub def json_floats(xs: list[f64]) -> str !{}:
     out = "["
     i = 0
     for x in xs:
@@ -24,11 +24,11 @@ def json_floats(xs: list[f64]) -> str !{}:
         i = i + 1
     return out + "]"
 
-def json_answer(a: Answer) -> str !{}:
+pub def json_answer(a: Answer) -> str !{}:
     txt = a.answer.replace("\"", "'")
     return "{\"answer\": \"" + txt + "\", \"sources\": " + json_ints(a.sources) + "}"
 
-def qparam(query: str, key: str) -> str !{}:
+def qparam(query: str, key: str) !{}:
     for p in query.split("&"):
         kv = p.split("=")
         if kv.first() == key:
@@ -38,7 +38,7 @@ def qparam(query: str, key: str) -> str !{}:
     return ""
 
 # GET /query?q=...  -> {answer, sources};  GET /search?q=... -> {query, ids}
-def handle(g: GraphRAG, req: dict) -> str !{}:
+pub def handle(g: GraphRAG, req: dict) -> str !{}:
     q = qparam(req.get("query"), "q")
     if len(q) == 0:
         return "{\"error\": \"missing q parameter\"}"

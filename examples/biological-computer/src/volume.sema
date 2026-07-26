@@ -5,7 +5,7 @@ from std.crypto import file_sha256
 assure silver
 
 
-struct BiologicalVolumeResult:
+pub struct BiologicalVolumeResult:
     schema: str
     profile_id: str
     config_sha256: str

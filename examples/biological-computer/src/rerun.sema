@@ -3,7 +3,7 @@
 assure silver
 
 
-struct RerunRecording:
+pub struct RerunRecording:
     schema: str
     path: str
     frames: int
@@ -42,7 +42,7 @@ struct RerunRecording:
     invariant equation_terms > 0 and equation_terms <= 32
 
 
-bridge python.inline rerun_projection from "foreign/python/rerun_projection.py":
+pub bridge python.inline rerun_projection from "foreign/python/rerun_projection.py":
     deps "python>=3.12,<3.13"
     expose:
         def record_run(

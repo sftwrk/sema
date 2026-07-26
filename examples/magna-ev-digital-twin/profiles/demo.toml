@@ -1,0 +1,46 @@
+[program]
+id = "circuitframe_ui_vertical_v1"
+working_name = "CircuitFrame Lab"
+customer_branding = false
+status = "research_demo"
+
+[vehicle]
+id = "circuitframe_gt_01"
+revision = 1
+category = "EU D-segment electric fastback crossover research concept"
+seats = 5
+drive = "dual_motor_awd"
+granularity = "major_assembly"
+opaque_supplier_components = ["airbag inflators", "semiconductor die internals", "tire compound formulation"]
+
+[rights]
+geometry = "original deterministic project geometry"
+reference_images = "intent only; no copied geometry"
+public_demo_assets = true
+supplier_data = false
+magna_trademark = false
+
+[tool_profile]
+name = "open_web_sema_v1"
+canonical_semantics = "Sema"
+web_geometry = "attributed CC BY exterior glTF plus FreeCAD/OCCT engineering reconstruction"
+web_renderer = "WebGL2"
+scene_exchange = "glTF 2.0 manifest"
+cad_authority = "not claimed by this profile"
+dynamics = "Sema coupled longitudinal/lateral/yaw/tire reduced model on assembly-derived mass, centre of gravity and yaw inertia"
+aerodynamics = "Sema 240-panel constant-strength source solve with an image ground plane, closed by an empirical viscous and base-pressure model; governing CFD and wind-tunnel correlation unavailable"
+electrical = "Sema pin-level netlist with DC modified nodal analysis, IPC-2221 conductor sizing and IEC 60664-1 creepage gates; EMC and transient analysis unavailable"
+thermal = "Sema eight-node coupled coolant network plus a lumped tire node; no 3D thermal solver"
+structure = "Sema joint mobility, port termination and static load-path equilibrium; no stress, modal or crash solve"
+robotics = "deterministic kinematic reach/collision demonstrator"
+
+[deployment]
+mode = "local_authenticated_workstation"
+viewer_port = 4174
+sema_port = 8794
+
+[acceptance]
+minimum_fps = 30
+target_fps = 60
+observation_hz = 20
+pick_p95_ms = 100

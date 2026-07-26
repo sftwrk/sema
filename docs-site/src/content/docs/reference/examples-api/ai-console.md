@@ -42,13 +42,13 @@ struct Vec3:
     y: f64
     z: f64
 
-operator +(a: Vec3, b: Vec3) -> Vec3 !{}:
+operator +(a: Vec3, b: Vec3) -> Vec3:
     return Vec3(x=a.x + b.x, y=a.y + b.y, z=a.z + b.z)
 
-operator *(a: Vec3, k: f64) -> Vec3 !{}:
+operator *(a: Vec3, k: f64) -> Vec3:
     return Vec3(x=a.x * k, y=a.y * k, z=a.z * k)
 
-def magnitude(v: Vec3) -> f64 !{}:
+def magnitude(v: Vec3):
     return math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z)
 
 # ---- a prompt template (§5.14) -------------------------------------------
@@ -83,7 +83,7 @@ test "explicit deterministic generation preserves batch cardinality and stream b
     ensure len(replies) == 3
     ensure all(len(reply) > 0 for reply in replies)
 
-def main() -> None !{model.invoke, fs.read, observe.record}:
+def main() !{model.invoke, fs.read, observe.record}:
     # 1) Operators + reduced-precision widths.
     a = Vec3(x=1.0, y=2.0, z=2.0)
     b = Vec3(x=0.0, y=0.0, z=1.0)
@@ -150,7 +150,7 @@ roles + token estimate + composition warnings) and model call recorded.
 # `def magnitude`
 
 ```sema
-def magnitude(v: Vec3) -> f64 !{}
+def magnitude(v: Vec3)
 ```
 
 **Parameters**
@@ -159,17 +159,11 @@ def magnitude(v: Vec3) -> f64 !{}
 |---|---|
 | `v` | `Vec3` |
 
-**Returns** `f64`
-
-**Effects** `!{}`
-
 # `def main`
 
 ```sema
-def main() -> None !{model.invoke, fs.read, observe.record}
+def main() !{model.invoke, fs.read, observe.record}
 ```
-
-**Returns** `None`
 
 **Effects** `!{model.invoke, fs.read, observe.record}`
 

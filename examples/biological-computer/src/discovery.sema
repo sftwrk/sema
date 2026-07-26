@@ -3,19 +3,19 @@
 assure silver
 
 
-enum CandidateKind:
+pub enum CandidateKind:
     molecule | bond | interaction | circuit | equation_change | experiment
 
 
-enum CandidateStatus:
+pub enum CandidateStatus:
     proposed | rejected | admitted | simulated | ranked | blocked
 
 
-enum CandidateClaim:
+pub enum CandidateClaim:
     unseen_in_bounded_search | predicted_interaction | simulated_association | experimentally_supported | clinical
 
 
-struct SearchBoundary:
+pub struct SearchBoundary:
     id: str
     description: str
     allowed_kinds: list[CandidateKind]
@@ -33,7 +33,7 @@ struct SearchBoundary:
     invariant len(safety_policy_id) > 0
 
 
-struct DiscoveryBatch:
+pub struct DiscoveryBatch:
     boundary_id: str
     round_index: int
     candidate_ids: list[str]
@@ -44,7 +44,7 @@ struct DiscoveryBatch:
     invariant requested_compute_units > 0
 
 
-struct CandidateHypothesis:
+pub struct CandidateHypothesis:
     id: str
     parent_ids: list[str]
     kind: CandidateKind
@@ -73,7 +73,7 @@ struct CandidateHypothesis:
     invariant requested_compute_units > 0
 
 
-struct CandidateEvidence:
+pub struct CandidateEvidence:
     candidate_id: str
     observation_ids: list[str]
     oracle_evidence_ids: list[str]
@@ -90,7 +90,7 @@ struct CandidateEvidence:
     invariant information_gain >= 0.0
 
 
-def within_boundary(candidate: CandidateHypothesis, boundary: SearchBoundary) -> bool !{}:
+def within_boundary(candidate: CandidateHypothesis, boundary: SearchBoundary):
     if candidate.requested_compute_units > boundary.max_compute_units:
         return false
     if candidate.prior_art_scope_id != boundary.id:
@@ -98,7 +98,7 @@ def within_boundary(candidate: CandidateHypothesis, boundary: SearchBoundary) ->
     return candidate.kind in boundary.allowed_kinds
 
 
-def validate_discovery_batch(
+pub def validate_discovery_batch(
     batch: DiscoveryBatch,
     candidates: list[CandidateHypothesis],
     boundary: SearchBoundary,
@@ -125,7 +125,7 @@ def validate_discovery_batch(
     return compute_units == batch.requested_compute_units
 
 
-def reject_candidate(candidate: CandidateHypothesis, reason: str) -> CandidateHypothesis !{}:
+def reject_candidate(candidate: CandidateHypothesis, reason: str):
     require len(reason) > 0
     mut reasons = candidate.rejection_reasons
     reasons.append(reason)
@@ -148,7 +148,7 @@ def reject_candidate(candidate: CandidateHypothesis, reason: str) -> CandidateHy
     )
 
 
-def admit_candidate(
+pub def admit_candidate(
     candidate: CandidateHypothesis,
     boundary: SearchBoundary,
     chemistry_valid: bool,
@@ -188,7 +188,7 @@ def admit_candidate(
     )
 
 
-def may_report_claim(evidence: CandidateEvidence) -> bool !{}:
+pub def may_report_claim(evidence: CandidateEvidence) -> bool !{}:
     if evidence.claim == CandidateClaim.clinical:
         return false
     if evidence.claim == CandidateClaim.unseen_in_bounded_search:

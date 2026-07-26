@@ -8,39 +8,53 @@ import shutil
 
 ROOT = Path(__file__).resolve().parents[2]
 DESTINATION = ROOT / "crates/sema-runtime/assets"
-SIZE_LIMITS_BYTES = {
+# Assets whose canonical copy lives at the repository root; `--sync` mirrors them
+# into the crate so Cargo and Maturin source distributions stay self-contained.
+MIRRORED_SIZE_LIMITS_BYTES = {
     "debug-ui/index.html": 16 * 1024,
     "debug-ui/styles.css": 32 * 1024,
     "debug-ui/dist/app.js": 128 * 1024,
-    "stdlib/sema/agent_loop.sema": 16 * 1024,
-    "stdlib/sema/adaptive_dynamics.sema": 16 * 1024,
-    "stdlib/sema/agents.sema": 16 * 1024,
-    "stdlib/sema/belief.sema": 16 * 1024,
-    "stdlib/sema/binary.sema": 16 * 1024,
-    "stdlib/sema/cache.sema": 16 * 1024,
-    "stdlib/sema/circuits.sema": 16 * 1024,
-    "stdlib/sema/collections.sema": 16 * 1024,
-    "stdlib/sema/completion.sema": 16 * 1024,
-    "stdlib/sema/document.sema": 16 * 1024,
-    "stdlib/sema/epistemic.sema": 16 * 1024,
-    "stdlib/sema/provenance.sema": 16 * 1024,
-    "stdlib/sema/quantities.sema": 16 * 1024,
-    "stdlib/sema/usage.sema": 16 * 1024,
-    "stdlib/sema/web.sema": 16 * 1024,
-    "stdlib/sema/world_model.sema": 16 * 1024,
 }
-ASSETS = tuple(SIZE_LIMITS_BYTES)
+# The Sema stdlib is authored directly in the crate: `sema-runtime/src/stdlib.rs`
+# embeds it with `include_str!`, so the crate copy is the only build input and a
+# root-level copy could only ever drift. It did — the former `stdlib/sema/` tree
+# never gained the crypto/files/json/toml modules and left this gate red. These
+# files are therefore budgeted here but never mirrored.
+EMBEDDED_DIR = "stdlib/sema"
+EMBEDDED_SIZE_LIMIT_BYTES = 16 * 1024
 TOTAL_LIMIT_BYTES = 224 * 1024
+
+
+def embedded_assets() -> tuple[str, ...]:
+    """Crate-authored stdlib modules, discovered so a new module needs no edit here."""
+    modules = (DESTINATION / EMBEDDED_DIR).glob("*.sema")
+    return tuple(sorted(f"{EMBEDDED_DIR}/{path.name}" for path in modules))
+
+
+def size_limits() -> dict[str, int]:
+    limits = {path: EMBEDDED_SIZE_LIMIT_BYTES for path in embedded_assets()}
+    return MIRRORED_SIZE_LIMITS_BYTES | limits
+
+
+# Import-time snapshot: `validate_packages.py` consumes this as the set of files
+# that must be present under the runtime asset directory of a built sdist.
+ASSETS = tuple(MIRRORED_SIZE_LIMITS_BYTES) + embedded_assets()
+
+
+def asset_source(relative: str) -> Path:
+    """Mirrored assets are authored at the repo root, embedded ones in the crate."""
+    base = ROOT if relative in MIRRORED_SIZE_LIMITS_BYTES else DESTINATION
+    return base / relative
 
 
 def fail(message: str) -> None:
     raise SystemExit(f"runtime-assets: {message}")
 
 
-def validate_sizes(sizes: dict[str, int]) -> None:
+def validate_sizes(sizes: dict[str, int], limits: dict[str, int]) -> None:
     oversized = {
         path: (sizes[path], limit)
-        for path, limit in SIZE_LIMITS_BYTES.items()
+        for path, limit in limits.items()
         if sizes[path] > limit
     }
     if oversized:
@@ -51,7 +65,7 @@ def validate_sizes(sizes: dict[str, int]) -> None:
 
 
 def validate() -> None:
-    expected = {Path(path) for path in ASSETS} | {Path("README.md")}
+    expected = {Path(path) for path in size_limits()} | {Path("README.md")}
     actual = {
         path.relative_to(DESTINATION)
         for path in DESTINATION.rglob("*")
@@ -61,9 +75,10 @@ def validate() -> None:
         missing = sorted(expected - actual)
         extra = sorted(actual - expected)
         fail(f"asset set differs: missing={missing}, extra={extra}")
+    # Only mirrored assets have a second copy that can drift; the stdlib has one.
     drift = [
         path
-        for path in ASSETS
+        for path in MIRRORED_SIZE_LIMITS_BYTES
         if (ROOT / path).read_bytes() != (DESTINATION / path).read_bytes()
     ]
     if drift:
@@ -71,14 +86,15 @@ def validate() -> None:
 
 
 def limit_negative_test() -> None:
-    sizes = {path: (ROOT / path).stat().st_size for path in ASSETS}
-    first = ASSETS[0]
+    limits = size_limits()
+    sizes = {path: asset_source(path).stat().st_size for path in limits}
+    first = next(iter(limits))
     for candidate in (
-        sizes | {first: SIZE_LIMITS_BYTES[first] + 1},
-        {path: TOTAL_LIMIT_BYTES // len(ASSETS) + 1 for path in ASSETS},
+        sizes | {first: limits[first] + 1},
+        {path: TOTAL_LIMIT_BYTES // len(limits) + 1 for path in limits},
     ):
         try:
-            validate_sizes(candidate)
+            validate_sizes(candidate, limits)
         except SystemExit:
             continue
         fail("negative byte-limit test accepted oversized assets")
@@ -100,14 +116,19 @@ def main() -> None:
     if mode == "self-test-limit":
         limit_negative_test()
         return
-    validate_sizes({path: (ROOT / path).stat().st_size for path in ASSETS})
+    limits = size_limits()
+    validate_sizes({path: asset_source(path).stat().st_size for path in limits}, limits)
     if mode == "sync":
-        for relative in ASSETS:
+        for relative in MIRRORED_SIZE_LIMITS_BYTES:
             target = DESTINATION / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / relative, target)
     validate()
-    print(f"runtime-assets: {len(ASSETS)} byte-identical copies valid")
+    mirrored = len(MIRRORED_SIZE_LIMITS_BYTES)
+    print(
+        f"runtime-assets: {len(limits)} bounded assets valid "
+        f"({mirrored} mirrored, {len(limits) - mirrored} crate-authored)"
+    )
 
 
 if __name__ == "__main__":

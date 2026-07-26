@@ -1,27 +1,10 @@
 //! Byte-offset spans and source maps for diagnostics.
+//!
+//! [`Span`] itself lives in `sema-syntax`, the dependency-free vocabulary crate,
+//! because `EffectRow::Wildcard` carries one. It is re-exported here so every
+//! `crate::span::Span` / `sema_core::span::Span` path keeps resolving.
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct Span {
-    pub start: u32,
-    pub end: u32,
-}
-
-impl Span {
-    pub fn new(start: u32, end: u32) -> Self {
-        Span { start, end }
-    }
-
-    pub fn merge(self, other: Span) -> Span {
-        Span {
-            start: self.start.min(other.start),
-            end: self.end.max(other.end),
-        }
-    }
-
-    pub fn dummy() -> Span {
-        Span { start: 0, end: 0 }
-    }
-}
+pub use sema_syntax::Span;
 
 /// Maps byte offsets to 1-based line/column pairs for rendering.
 pub struct SourceMap {

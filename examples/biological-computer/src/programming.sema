@@ -1,11 +1,12 @@
 """Typed, transactional biological programming plans for viewers and agents."""
 
+from biological_computer.design import compile_design_command, design_capabilities, design_spec_valid
 from biological_computer.physiology import initial_physiology_parameters, physiology_parameter_bounds, physiology_parameter_value_valid
 
 assure silver
 
 
-def initial_signal_values() -> dict[str, f64] !{}:
+def initial_signal_values():
     return {
         "glucose": 5.5,
         "oxygen": 8.0,
@@ -34,7 +35,7 @@ pub def initial_program_state() -> dict[str, any] !{}:
     }
 
 
-def normalized_signal(name: str) -> str !{}:
+def normalized_signal(name: str):
     if name == "thermal" or name == "thermal motion" or name == "temperature":
         return "molecular_temperature"
     if name == "bond stiffness" or name == "bonds":
@@ -42,40 +43,58 @@ def normalized_signal(name: str) -> str !{}:
     return name
 
 
-def signal_value_valid(name: str, value: f64) -> bool !{}:
-    if name == "glucose":
-        return value >= 2.5 and value <= 25.0
-    if name == "oxygen":
-        return value >= 1.0 and value <= 30.0
-    if name == "cytokine" or name == "attraction":
-        return value >= 0.0 and value <= 2.0
-    if name == "morphology" or name == "amplitude":
-        return value >= 0.2 and value <= 3.0
-    if name == "molecular_temperature" or name == "bond_stiffness":
-        return value >= 0.0 and value <= 4.0
-    if name == "meal_intensity":
-        return value >= 0.0 and value <= 4.0
-    if name == "exercise_intensity":
-        return value >= 0.0 and value <= 2.0
-    if name == "exogenous_insulin_micro_u_ml_day":
-        return value >= 0.0 and value <= 5000.0
-    if name == "immune_shielding":
-        return value >= 0.0 and value <= 1.0
-    if name == "graft_target_mg":
-        return value >= 0.0 and value <= 500.0
-    if name == "physiology_seconds_per_real_second":
-        return value >= 1.0 and value <= 86400.0
-    return false
+pub def signal_bounds() -> dict[str, list[f64]] !{}:
+    return {
+        "glucose": [2.5, 25.0],
+        "oxygen": [1.0, 30.0],
+        "cytokine": [0.0, 2.0],
+        "morphology": [0.2, 3.0],
+        "amplitude": [0.2, 3.0],
+        "attraction": [0.0, 2.0],
+        "molecular_temperature": [0.0, 4.0],
+        "bond_stiffness": [0.0, 4.0],
+        "meal_intensity": [0.0, 4.0],
+        "exercise_intensity": [0.0, 2.0],
+        "exogenous_insulin_micro_u_ml_day": [0.0, 5000.0],
+        "immune_shielding": [0.0, 1.0],
+        "graft_target_mg": [0.0, 500.0],
+        "physiology_seconds_per_real_second": [1.0, 86400.0],
+    }
 
 
-def signal_operation(name: str, value: f64) -> dict[str, any] !{}:
+def signal_value_valid(name: str, value: f64):
+    bounds = signal_bounds()
+    if not bounds.has(name):
+        return false
+    return value >= bounds[name][0] and value <= bounds[name][1]
+
+
+def signal_operation(name: str, value: f64):
     return {"kind": "set_signal", "name": normalized_signal(name), "value": value}
+
+
+def design_command_result(text: str):
+    compiled = compile_design_command(text)
+    if not compiled["ok"]:
+        return compiled
+    return {"ok": true, "operations": [{"kind": "design_species", "design": compiled}]}
+
+
+def design_command_valid(design: any) !{}:
+    if not (design is dict) or not all(design.has(field) for field in ["ok", "kind", "name"]):
+        return false
+    if not design["ok"]:
+        return false
+    if design["kind"] == "design":
+        return design.has("spec") and design_spec_valid(design["spec"])
+    return design["kind"] == "set_mechanism" and design.has("mechanism")
 
 
 pub def compile_biological_command(command: str) -> dict[str, any] !{}:
     if len(command) == 0 or len(command) > 320:
         return {"ok": false, "error": "ProgramCompileError", "detail": "command must contain 1..320 characters"}
-    mut text = command.lower().strip()
+    plain_command = command.lower().strip()
+    mut text = plain_command
     if text == "reset" or text == "reset simulation" or text == "restore baseline":
         return {"ok": true, "operations": [{"kind": "reset_program"}]}
     if text == "inhibit cytokine release":
@@ -106,6 +125,10 @@ pub def compile_biological_command(command: str) -> dict[str, any] !{}:
         text = text.slice(9, text.len())
     if text.startswith("decrease "):
         text = text.slice(9, text.len())
+    # No rule of the bounded grammar below begins with these two prefixes, so routing them here is
+    # observationally the same as falling through the match, and keeps the delegation out of a case arm.
+    if plain_command.startswith("design ") or plain_command.startswith("set mechanism of "):
+        return design_command_result(plain_command)
     match text:
         # Match the two-signal glucose/oxygen phrase shown in the programming console.
         case re"^glucose to (?P<glucose>-?[0-9]+(\.[0-9]+)?) and oxygen to (?P<oxygen>-?[0-9]+(\.[0-9]+)?)$":
@@ -153,7 +176,7 @@ pub def compile_biological_command(command: str) -> dict[str, any] !{}:
             return {"ok": false, "error": "ProgramCompileError", "detail": "command does not match the bounded biological programming grammar"}
 
 
-def program_operation_valid(operation: dict[str, any]) -> bool !{}:
+def program_operation_valid(operation: dict[str, any]) !{}:
     if not operation.has("kind"):
         return false
     if operation["kind"] == "reset_program":
@@ -169,6 +192,8 @@ def program_operation_valid(operation: dict[str, any]) -> bool !{}:
         return physiology_parameter_value_valid(operation["name"], operation["value"])
     if operation["kind"] == "remove_bond" or operation["kind"] == "add_bond":
         return operation.has("left") and operation.has("right")
+    if operation["kind"] == "design_species":
+        return operation.has("design") and design_command_valid(operation["design"])
     if operation["kind"] == "translate_atom":
         return operation.has("atom_index") and operation.has("delta_angstrom")
     return false
@@ -187,6 +212,7 @@ pub def apply_biological_program(state: dict[str, any], payload: dict[str, any])
     mut next_signals = {name: value for name, value in state["signals"].items()}
     mut next_parameters = {name: value for name, value in state["parameters"].items()}
     mut molecular_operations: list[dict[str, any]] = []
+    mut design_operations: list[dict[str, any]] = []
     mut summary: list[str] = []
     for operation in operations:
         if not program_operation_valid(operation):
@@ -214,6 +240,9 @@ pub def apply_biological_program(state: dict[str, any], payload: dict[str, any])
                 return {"ok": false, "error": "ProgramInvalid", "detail": "an equation parameter is outside its declared bound"}
             next_parameters[name] = value
             summary.append(name + "=" + str(value))
+        elif operation["kind"] == "design_species":
+            design_operations.append(operation["design"])
+            summary.append("design_species=" + operation["design"]["name"])
         else:
             molecular_operations.append(operation)
             summary.append(operation["kind"])
@@ -224,7 +253,7 @@ pub def apply_biological_program(state: dict[str, any], payload: dict[str, any])
         "parameters": next_parameters,
         "last_summary": summary,
     }
-    return {"ok": true, "state": next_state, "molecular_operations": molecular_operations, "summary": summary, "reset_molecular": operations[0]["kind"] == "reset_program"}
+    return {"ok": true, "state": next_state, "molecular_operations": molecular_operations, "design_operations": design_operations, "summary": summary, "reset_molecular": operations[0]["kind"] == "reset_program"}
 
 
 pub def programming_capabilities() -> dict[str, any] !{}:
@@ -233,23 +262,8 @@ pub def programming_capabilities() -> dict[str, any] !{}:
         "backend": "Sema",
         "max_operations": 16,
         "max_command_chars": 320,
-        "operations": ["set_signal", "set_parameter", "translate_atom", "add_bond", "remove_bond", "reset_program"],
-        "signals": {
-            "glucose": [2.5, 25.0],
-            "oxygen": [1.0, 30.0],
-            "cytokine": [0.0, 2.0],
-            "morphology": [0.2, 3.0],
-            "amplitude": [0.2, 3.0],
-            "attraction": [0.0, 2.0],
-            "molecular_temperature": [0.0, 4.0],
-            "bond_stiffness": [0.0, 4.0],
-            "meal_intensity": [0.0, 4.0],
-            "exercise_intensity": [0.0, 2.0],
-            "exogenous_insulin_micro_u_ml_day": [0.0, 5000.0],
-            "immune_shielding": [0.0, 1.0],
-            "graft_target_mg": [0.0, 500.0],
-            "physiology_seconds_per_real_second": [1.0, 86400.0],
-        },
+        "operations": ["set_signal", "set_parameter", "translate_atom", "add_bond", "remove_bond", "reset_program", "design_species"],
+        "signals": signal_bounds(),
         "parameters": physiology_parameter_bounds(),
         "examples": [
             "increase glucose to 8 and oxygen to 12",
@@ -257,7 +271,12 @@ pub def programming_capabilities() -> dict[str, any] !{}:
             "stiffen bonds",
             "translate atom 12 by 0.5 0 0",
             "remove bond 12 13",
+            "design peptide ACDEFG as probe-1 targeting insulin",
+            "design helix EALKAEALKA as shield-1 targeting interleukin_1_beta",
+            "design molecule sulfonylurea+benzene as agonist-1 targeting insulin",
+            "set mechanism of probe-1 to secretion_agonist",
         ],
+        "design_commands": design_capabilities()["commands"],
     }
 
 

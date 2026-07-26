@@ -3,15 +3,13 @@
 //! was never enforced — both fixed).
 
 use std::fs;
-use std::hash::{Hash, Hasher};
-use std::path::PathBuf;
+
+mod common;
 
 fn run(src: &str) -> Result<String, String> {
     // Key the temp dir on a content hash (not src.len()) so same-length sources
     // don't collide under parallel test execution.
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    src.hash(&mut h);
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("audit{:x}", h.finish()));
+    let root = common::fixture_root("audit");
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(root.join("src/main.sema"), src).unwrap();

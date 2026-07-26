@@ -67,6 +67,13 @@ def canonical_sha256(value: dict[str, Any]) -> str:
     return sha256(payload)
 
 
+def logical_project_path(path: Path) -> str:
+    resolved = path.resolve()
+    if not resolved.is_relative_to(PROJECT_ROOT):
+        raise ValueError("MesoscopicInputInvalid: logical path is outside project root")
+    return resolved.relative_to(PROJECT_ROOT).as_posix()
+
+
 def confined_file(raw_path: str, root: Path, max_bytes: int) -> tuple[Path, bytes]:
     path = Path(raw_path)
     if not path.is_absolute():
@@ -311,7 +318,7 @@ def qualify_readdy(config: dict[str, Any]) -> dict[str, Any]:
     if module_sha != str(adapter["module_sha256"]):
         return unavailable_readdy(config, "ReaDDy module digest differs from pinned wheel")
     kinetics = config["kinetics"]
-    source = verify_source(config)
+    source, _ = verify_source(config)
     target = run_readdy_trajectory(readdy, config, float(kinetics["dissociation_rate_per_s"]))
     lower_rate = max(
         float(kinetics["dissociation_rate_per_s"]) - float(kinetics["dissociation_rate_sem_per_s"]),
@@ -653,7 +660,7 @@ def run_profile(config_path: str, oracle_path: str, output_path: str) -> dict[st
         and oracle_residual <= float(validation["max_oracle_residual"])
     )
     result["direct_oracle_result_sha256"] = expected
-    result["direct_oracle_path"] = str(oracle_file)
+    result["direct_oracle_path"] = logical_project_path(oracle_file)
     result["direct_residual"] = oracle_residual
     result["direct_parity_pass"] = direct_parity_pass
     result["transfer_pass"] = result["transfer_pass"] and direct_parity_pass

@@ -2,7 +2,7 @@
 title: "langgraph-orchestrator-worker"
 description: "The langgraph-orchestrator-worker worked example."
 sidebar:
-  order: 23
+  order: 24
 ---
 
 > The langgraph-orchestrator-worker worked example.
@@ -51,7 +51,7 @@ assure silver
 TOPIC = "Reliable agent workflows"
 SCENARIO = "matrix00"
 
-def plan_sections(topic: str, count: int) -> list[str] !{}:
+def plan_sections(topic: str, count: int):
     if count == 3:
         return ["Context: " + topic, "Methods: " + topic, "Risks: " + topic]
     mut sections = []
@@ -105,7 +105,7 @@ circuit approved_report(topic: str, approved: bool, note: str) -> dict[str, any]
         return {"status": "approved", "report": report, "note": note, "summary": summary}
     return {"status": "awaiting_approval", "report": report, "summary": summary}
 
-def canonical(scenario: str, plan: list[str], sections: list[str], approval: any, interrupt: any, executed: int, reused: int, failed: int) -> str !{}:
+def canonical(scenario: str, plan: list[str], sections: list[str], approval: any, interrupt: any, executed: int, reused: int, failed: int):
     return json.dumps({
         "scenario": scenario,
         "final": {"topic": TOPIC, "plan": plan, "sections": sections, "approval": approval},
@@ -113,7 +113,7 @@ def canonical(scenario: str, plan: list[str], sections: list[str], approval: any
         "counters": {"executed": executed, "reused": reused, "failed": failed, "model_calls": executed + failed},
     })
 
-def run_fanout(count: int) -> str !{model.invoke}:
+def run_fanout(count: int) !{model.invoke}:
     mut calls = 0
     mut report = []
     with meter as usage:
@@ -121,7 +121,7 @@ def run_fanout(count: int) -> str !{model.invoke}:
         calls = usage.total_calls
     return canonical("fanout_" + str(count), plan_sections(TOPIC, count), report, None, None, calls, count - calls, 0)
 
-def run_retry() -> str !{model.invoke, agent.spawn}:
+def run_retry() !{model.invoke, agent.spawn}:
     mut calls = 0
     mut outcome = {}
     with meter as usage:
@@ -130,17 +130,17 @@ def run_retry() -> str !{model.invoke, agent.spawn}:
     failed = outcome["failed"]
     return canonical("retry_rollback", plan_sections(TOPIC, 3), outcome["report"], None, None, calls - failed, 0, failed)
 
-def approval_value(approved: bool, note: str) -> any !{}:
+def approval_value(approved: bool, note: str) -> any:
     if approved:
         return {"approved": approved, "note": note}
     return "pending"
 
-def interrupt_value(approved: bool, summary: str) -> any !{}:
+def interrupt_value(approved: bool, summary: str) -> any:
     if approved:
         return None
     return {"summary": summary}
 
-def run_approval(approved: bool) -> str !{model.invoke}:
+def run_approval(approved: bool) !{model.invoke}:
     mut calls = 0
     mut outcome = {}
     with meter as usage:
@@ -167,7 +167,7 @@ test "scripted executor drafts deterministically and fails the flaky first attem
     check scripted_executor({"agent": "flaky_writer", "inputs": {"section": "Methods: X", "attempt": 0}}) == ""
     check scripted_executor({"agent": "flaky_writer", "inputs": {"section": "Methods: X", "attempt": 1}}) == "drafted:Methods: X"
 
-def run_single(name: str) -> str !{model.invoke, agent.spawn}:
+def run_single(name: str) !{model.invoke, agent.spawn}:
     if name == "fanout01":
         return run_fanout(1)
     if name == "fanout03":
@@ -182,7 +182,7 @@ def run_single(name: str) -> str !{model.invoke, agent.spawn}:
         return run_approval(false)
     return run_approval(true)
 
-def main() -> str !{model.invoke, agent.spawn}:
+def main() !{model.invoke, agent.spawn}:
     require SCENARIO in ["matrix00", "fanout01", "fanout03", "fanout16", "fanout64", "retry000", "approve0", "approve1"]
     mut lines = []
     if SCENARIO == "matrix00":
@@ -226,7 +226,7 @@ source spans):
 # `def plan_sections`
 
 ```sema
-def plan_sections(topic: str, count: int) -> list[str] !{}
+def plan_sections(topic: str, count: int)
 ```
 
 **Parameters**
@@ -235,10 +235,6 @@ def plan_sections(topic: str, count: int) -> list[str] !{}
 |---|---|
 | `topic` | `str` |
 | `count` | `int` |
-
-**Returns** `list[str]`
-
-**Effects** `!{}`
 
 # `def scripted_executor`
 
@@ -339,7 +335,7 @@ circuit approved_report(topic: str, approved: bool, note: str) -> dict[str, any]
 # `def canonical`
 
 ```sema
-def canonical(scenario: str, plan: list[str], sections: list[str], approval: any, interrupt: any, executed: int, reused: int, failed: int) -> str !{}
+def canonical(scenario: str, plan: list[str], sections: list[str], approval: any, interrupt: any, executed: int, reused: int, failed: int)
 ```
 
 **Parameters**
@@ -355,14 +351,10 @@ def canonical(scenario: str, plan: list[str], sections: list[str], approval: any
 | `reused` | `int` |
 | `failed` | `int` |
 
-**Returns** `str`
-
-**Effects** `!{}`
-
 # `def run_fanout`
 
 ```sema
-def run_fanout(count: int) -> str !{model.invoke}
+def run_fanout(count: int) !{model.invoke}
 ```
 
 **Parameters**
@@ -371,24 +363,20 @@ def run_fanout(count: int) -> str !{model.invoke}
 |---|---|
 | `count` | `int` |
 
-**Returns** `str`
-
 **Effects** `!{model.invoke}`
 
 # `def run_retry`
 
 ```sema
-def run_retry() -> str !{model.invoke, agent.spawn}
+def run_retry() !{model.invoke, agent.spawn}
 ```
-
-**Returns** `str`
 
 **Effects** `!{model.invoke, agent.spawn}`
 
 # `def approval_value`
 
 ```sema
-def approval_value(approved: bool, note: str) -> any !{}
+def approval_value(approved: bool, note: str) -> any
 ```
 
 **Parameters**
@@ -400,12 +388,10 @@ def approval_value(approved: bool, note: str) -> any !{}
 
 **Returns** `any`
 
-**Effects** `!{}`
-
 # `def interrupt_value`
 
 ```sema
-def interrupt_value(approved: bool, summary: str) -> any !{}
+def interrupt_value(approved: bool, summary: str) -> any
 ```
 
 **Parameters**
@@ -417,12 +403,10 @@ def interrupt_value(approved: bool, summary: str) -> any !{}
 
 **Returns** `any`
 
-**Effects** `!{}`
-
 # `def run_approval`
 
 ```sema
-def run_approval(approved: bool) -> str !{model.invoke}
+def run_approval(approved: bool) !{model.invoke}
 ```
 
 **Parameters**
@@ -431,14 +415,12 @@ def run_approval(approved: bool) -> str !{model.invoke}
 |---|---|
 | `approved` | `bool` |
 
-**Returns** `str`
-
 **Effects** `!{model.invoke}`
 
 # `def run_single`
 
 ```sema
-def run_single(name: str) -> str !{model.invoke, agent.spawn}
+def run_single(name: str) !{model.invoke, agent.spawn}
 ```
 
 **Parameters**
@@ -447,17 +429,13 @@ def run_single(name: str) -> str !{model.invoke, agent.spawn}
 |---|---|
 | `name` | `str` |
 
-**Returns** `str`
-
 **Effects** `!{model.invoke, agent.spawn}`
 
 # `def main`
 
 ```sema
-def main() -> str !{model.invoke, agent.spawn}
+def main() !{model.invoke, agent.spawn}
 ```
-
-**Returns** `str`
 
 **Effects** `!{model.invoke, agent.spawn}`
 

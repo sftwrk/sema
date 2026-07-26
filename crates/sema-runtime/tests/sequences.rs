@@ -1,17 +1,12 @@
 //! Sequence operations (bug-fix pass): Python-style slicing, and orderable
 //! `sorted`/`min`/`max` that sort strings correctly and reject mixed/empty.
 
-use std::collections::hash_map::DefaultHasher;
 use std::fs;
-use std::hash::{Hash, Hasher};
-use std::path::PathBuf;
+
+mod common;
 
 fn eval(ret: &str, body: &str) -> Result<String, String> {
-    let mut h = DefaultHasher::new();
-    body.hash(&mut h);
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join("seq")
-        .join(format!("c{:x}", h.finish()));
+    let root = common::fixture_root("seq");
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(
@@ -93,7 +88,7 @@ fn method_op_as_free_function_hints() {
 
 #[test]
 fn slice_assignment_replaces_range() {
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("sliceassign");
+    let root = common::fixture_root("sliceassign");
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(
@@ -101,13 +96,18 @@ fn slice_assignment_replaces_range() {
         "def main() -> list[int] !{}:\n    xs = [1, 2, 3, 4, 5]\n    xs[1:3] = [9, 9, 9]\n    return xs\n",
     )
     .unwrap();
-    assert_eq!(
-        sema_runtime::run_project(&root)
-            .unwrap()
-            .main_result
-            .display(),
-        "[1, 9, 9, 9, 4, 5]"
-    );
+    // A slice target keeps the enclosing function interpreter-only, so pin both
+    // engines: the VM must reach the same splice through that documented fallback.
+    for vm in [false, true] {
+        assert_eq!(
+            sema_runtime::run_project_vm(&root, vm)
+                .unwrap()
+                .main_result
+                .display(),
+            "[1, 9, 9, 9, 4, 5]",
+            "vm={vm}"
+        );
+    }
 }
 
 #[test]
@@ -119,7 +119,7 @@ fn float_parses_strings() {
 #[test]
 fn dict_display_quotes_keys() {
     // A dict reads back with quoted string keys (matches quoted string values).
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("dictdisp");
+    let root = common::fixture_root("dictdisp");
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(

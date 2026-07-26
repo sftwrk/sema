@@ -6,7 +6,7 @@ from hybrid_interop.policies import TrustedBridge
 assure gold
 
 @TrustedBridge
-def review_document(doc: DocumentInput) -> DocumentReview !{ffi.call, model.embed, model.invoke, observe.record}:
+pub def review_document(doc: DocumentInput) -> DocumentReview !{ffi.call, model.embed, model.invoke, observe.record}:
     sem "Wrap Python, TypeScript, and C outputs in one validated Sema review"
     require len(doc.body) > 0
 
@@ -46,7 +46,7 @@ def build_document_review(
     distance: DistanceAudit,
     accepted: bool,
     explanation: str,
-) -> DocumentReview !{}:
+):
     review = DocumentReview(
         document_id=doc.id,
         features=features,
@@ -58,7 +58,7 @@ def build_document_review(
     ensure review.document_id == doc.id
     return review
 
-def accepts_bridge_outputs(risk: WebRisk, distance: DistanceAudit) -> bool !{}:
+def accepts_bridge_outputs(risk: WebRisk, distance: DistanceAudit):
     return risk.level != RiskLevel.blocked and distance.title_body_distance <= 1.2
 
 test "review construction preserves validated bridge evidence":

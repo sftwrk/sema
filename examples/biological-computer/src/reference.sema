@@ -3,7 +3,7 @@
 assure silver
 
 
-struct MolecularReferenceResult:
+pub struct MolecularReferenceResult:
     schema: str
     reference_id: str
     config_sha256: str
@@ -73,7 +73,7 @@ struct MolecularReferenceResult:
     invariant evidence_class == "condition_matched_public_reference" or evidence_class == "published_related_reference" or evidence_class == "failed_reference_reproduction"
 
 
-bridge python.inline molecular_reference from "foreign/python/reference_backend.py":
+pub bridge python.inline molecular_reference from "foreign/python/reference_backend.py":
     deps "python>=3.12,<3.13"
     expose:
         def run_reference(config_path: str, output_path: str) -> MolecularReferenceResult !{ffi.call}:

@@ -8,7 +8,7 @@ the mock; a real embedder plugs in through the same `~=` path). Emits stable cou
 so `dedup_verb_behaves` can assert grouping without depending on exact scores.
 """
 
-def main() -> str !{model.embed}:
+def main() !{model.embed}:
     items = ["cat", "cat", "dog", "cat", "dog"]
     deduped = semantic.dedup(items, 0.99)          # -> ["cat", "dog"]
     groups = semantic.cluster(items, 0.99)         # -> [[cat,cat,cat],[dog,dog]]

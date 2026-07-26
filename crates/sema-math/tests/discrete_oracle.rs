@@ -11,6 +11,8 @@ use sema_math::{
     permutations, shortest_path, stirling_number,
 };
 
+mod common;
+
 const CASES: usize = 32;
 const TIMEOUT: Duration = Duration::from_secs(60);
 const ORACLE: &str = r#"
@@ -136,11 +138,7 @@ for case in range(2):
 "#;
 
 fn python() -> Option<OsString> {
-    std::env::var_os("SEMA_PYTHON").or_else(|| {
-        let path =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.venv/bin/python3");
-        path.is_file().then(|| path.into_os_string())
-    })
+    common::oracle_python_or_explain(None, &["numpy", "scipy"])
 }
 
 fn ints(values: impl IntoIterator<Item = i64>) -> Vec<BigInt> {
@@ -258,12 +256,20 @@ fn matching_matrix(case: usize) -> Vec<Vec<f64>> {
 
 #[test]
 fn bounded_discrete_algorithms_match_pinned_numpy_scipy() {
-    let python = python().expect("missing pinned discrete Python oracle");
+    let Some(python) = python() else {
+        // Unconfigured oracle: `oracle_python_or_explain` already printed the
+        // cause, so skip rather than fail. A CONFIGURED-but-unusable
+        // interpreter panics inside that helper and never reaches here.
+        return;
+    };
     let unique = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-    let directory = std::env::temp_dir().join(format!("sema-discrete-oracle-{unique}"));
+    let directory = std::env::temp_dir().join(format!(
+        "sema-discrete-oracle-{}-{unique}",
+        std::process::id()
+    ));
     fs::create_dir_all(&directory).unwrap();
     let output = directory.join("output.txt");
     let error = directory.join("error.txt");

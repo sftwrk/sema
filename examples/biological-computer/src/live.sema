@@ -4,11 +4,13 @@ import http
 from std.crypto import file_sha256
 from std.json import decode as decode_json, encode as encode_json, read as read_json
 from biological_computer.agent import agent_capabilities, propose_agent_program
+from biological_computer.binding import binding_capabilities, dock_ligand, docking_rejection, initial_species_registry, occupancy_fraction, register_species, species_effect, species_public_state, species_registration_error
 from biological_computer.cortex import cortex_capabilities, propose_cortex
-from biological_computer.dynamics import apply_biological_intervention, dynamics_equations, initial_population_state, step_multiscale_dynamics
+from biological_computer.design import build_designed_structure, compile_design_command, design_capabilities, design_spec_valid
+from biological_computer.dynamics import AdaptationSummary, Phase8AdmissionEvidence, admit_association_model, apply_biological_intervention, dynamics_equations, initial_population_state, phase8_admission_evidence_complete, preview_unadmitted_multiscale_dynamics_step, step_multiscale_dynamics
 from biological_computer.molecular import apply_molecular_program, load_molecular_session, molecular_public_state, molecular_session_integrity, step_molecular_session, structure_key_supported
-from biological_computer.physiology import initial_physiology_state, physiology_public_state, step_physiology_state
-from biological_computer.programming import apply_biological_program, compile_biological_command, initial_program_state, programming_capabilities
+from biological_computer.physiology import initial_physiology_state, physiology_parameter_bounds, physiology_public_state, step_physiology_state
+from biological_computer.programming import apply_biological_program, compile_biological_command, initial_program_state, programming_capabilities, signal_bounds
 
 assure silver
 
@@ -21,6 +23,8 @@ struct LiveProfile:
     evidence_ids: list[str]
     scene_sha256: str
     population_cells: int
+    admission_evidence: Phase8AdmissionEvidence
+    adaptation: AdaptationSummary
     invariant len(model_id) > 0
     invariant association_rate > 0.0 and dissociation_rate > 0.0
     invariant len(initial_state) == 4
@@ -29,12 +33,48 @@ struct LiveProfile:
     invariant all(len(evidence_id) == 64 for evidence_id in evidence_ids)
     invariant len(scene_sha256) == 64
     invariant population_cells > 0 and population_cells <= 16384
+    invariant adaptation.candidate_model_id == model_id
+    invariant adaptation.admitted == false or phase8_admission_evidence_complete(admission_evidence)
 
 
-def load_live_profile() -> LiveProfile !{fs.read}:
-    source = read_json("runs/mesoscopic/reaction_diffusion.json")
+def load_live_profile() !{fs.read}:
+    ensure file_sha256("runs/mesoscopic/phase8-sema.json") == "9a38dc0a0057fcd667fa88e85d88d99a2d65755eefdf0813aa1337933ec419cc"
+    source = read_json("runs/mesoscopic/phase8-sema.json")
+    ensure source["result_sha256"] == "3164645981cd04fae5811856b166156769b39b35a85bf441748a468a24fa19f7"
     ensure source["schema"] == "sema.mesoscopic-result/v1"
     ensure source["direct_parity_pass"] and source["transfer_pass"]
+    ensure file_sha256("runs/readdy-calibration/sema.json") == "9000bb00e06c6b00daf03b075f834a46b7cfcaff7be4b61d4e393f3258758679"
+    readdy = read_json("runs/readdy-calibration/sema.json")
+    ensure readdy["schema"] == "sema.readdy-calibration-result/v1"
+    ensure readdy["result_sha256"] == "70ab940f6eecb9aaeb309a068ab20055a58e7df85f686be6fb7669c15cd4995a"
+    ensure file_sha256("runs/physicell/sema.json") == "27a819ceca949921ce75afe89632255a88c107b207ab224e28ea0498aa5b2c82"
+    physicell = read_json("runs/physicell/sema.json")
+    ensure physicell["schema"] == "sema.physicell-result/v1"
+    ensure physicell["result_sha256"] == "04c0f4cd8885e0dd88535a2e01e5b06d7609bd4cfdfa58f36ff28407fe463b97"
+    ensure physicell["phase8_result_sha256"] == source["result_sha256"]
+    ensure physicell["phase8_artifact_sha256"] == file_sha256("runs/mesoscopic/phase8-sema.json")
+    admission_evidence = Phase8AdmissionEvidence(
+        phase8_technical_pass=source["phase8_technical_pass"],
+        readdy_chronology_proven=readdy["heldout_evidence_admission"]["chronology_proven"],
+        readdy_qualification_pass=readdy["qualification_pass"],
+        readdy_convergence_pass=readdy["gates"]["convergence_pass"],
+        readdy_spatial_pass=readdy["gates"]["spatial_pass"],
+        readdy_admission_pass=readdy["phase8_scientific_validation"],
+        physicell_custom_insulin_pass=physicell["insulin_reaction_supported"],
+        physicell_target_rate_pass=physicell["target_rate_evidence"],
+        physicell_uncertainty_pass=physicell["scientific_uncertainty_evidence"],
+        physicell_scientific_pass=physicell["scientific_validated"],
+    )
+    adaptation = admit_association_model(
+        source["profile_id"],
+        source["association_rate_per_micromolar_s"],
+        source["dissociation_rate_per_s"],
+        source["source_kd_sem_micromolar"] / source["source_kd_micromolar"],
+        source["kd_relative_residual"],
+        source["result_sha256"],
+        source["simulated_time_s"],
+        admission_evidence,
+    )
     scene = read_json("viewer/public/data/scene.json")
     ensure scene["schema"] == "sema.multiscale-viewer/v4"
     return LiveProfile(
@@ -45,10 +85,12 @@ def load_live_profile() -> LiveProfile !{fs.read}:
         evidence_ids=[source["result_sha256"], source["direct_oracle_result_sha256"]],
         scene_sha256=file_sha256("viewer/public/data/scene.json"),
         population_cells=scene["scene_model"]["tissue"]["cell_count"],
+        admission_evidence=admission_evidence,
+        adaptation=adaptation,
     )
 
 
-def response(status: int, body: any) -> dict[str, any] !{}:
+def response(status: int, body: any) !{}:
     return {
         "status": status,
         "content_type": "application/json",
@@ -57,14 +99,62 @@ def response(status: int, body: any) -> dict[str, any] !{}:
     }
 
 
-def error_response(status: int, code: str, detail: str) -> dict[str, any] !{}:
+def error_response(status: int, code: str, detail: str) !{}:
     return response(status, {"schema": "sema.biological-live-error/v1", "error": code, "detail": detail})
 
 
-def status_response(profile: LiveProfile, session: dict[str, any]) -> dict[str, any] !{}:
+def active_species_registry(profile: LiveProfile, session: dict[str, any]):
+    return session["preview_species"] if profile.adaptation.exploratory else session["species"]
+
+
+def species_adjusted_program(program: dict[str, any], registry: dict[str, any]) !{}:
+    sem "Fold every introduced designed species into a bounded copy of the physiology parameters and signals"
+    introduced = species_public_state(registry)
+    if len(introduced) == 0:
+        return {"parameters": program["parameters"], "signals": program["signals"]}
+    parameter_bounds = physiology_parameter_bounds()
+    bounds = signal_bounds()
+    mut parameters = {name: value for name, value in program["parameters"].items()}
+    mut signals = {name: value for name, value in program["signals"].items()}
+    for species in introduced:
+        effect = species_effect(species["mechanism"], occupancy_fraction(species["kd_micromolar"], species["concentration_micromolar"]))
+        for key in effect.keys():
+            if key.startswith("parameter:"):
+                name = key.slice(10, len(key))
+                limits = parameter_bounds[name]
+                parameters[name] = max(limits[0], min(limits[1], parameters[name] * effect[key]))
+            elif key.startswith("signal_max:"):
+                name = key.slice(11, len(key))
+                limits = bounds[name]
+                signals[name] = max(limits[0], min(limits[1], max(signals[name], effect[key])))
+            elif key.startswith("signal_add:"):
+                name = key.slice(11, len(key))
+                limits = bounds[name]
+                signals[name] = max(limits[0], min(limits[1], signals[name] + effect[key]))
+    return {"parameters": parameters, "signals": signals}
+
+
+def status_response(profile: LiveProfile, session: dict[str, any]) !{}:
     mut molecular: any = None
     if session["molecular"] != None:
         molecular = molecular_public_state(session["molecular"])
+        molecular["generation"] = session["molecular_generation"]
+    mut visible_state = session["state"]
+    mut visible_sequence = session["sequence"]
+    mut visible_state_version = session["state_version"]
+    mut visible_generation = session["active_generation"]
+    mut visible_population = session["population"]
+    mut visible_physiology = session["physiology"]
+    mut visible_species = session["species"]
+    if profile.adaptation.exploratory:
+        visible_state = session["preview_state"]
+        visible_sequence = session["preview_sequence"]
+        visible_state_version = session["preview_state_version"]
+        visible_generation = session["preview_generation"]
+        visible_population = session["preview_population"]
+        visible_physiology = session["preview_physiology"]
+        visible_species = session["preview_species"]
+    effective = species_adjusted_program(session["program"], visible_species)
     return response(200, {
         "schema": "sema.biological-live-status/v1",
         "backend": "Sema",
@@ -75,44 +165,221 @@ def status_response(profile: LiveProfile, session: dict[str, any]) -> dict[str, 
         "state_names": ["insulin_monomer", "insulin_dimer", "cellular_signal", "tissue_response"],
         "state_units": ["micromolar", "micromolar", "fraction", "fraction"],
         "initial_state": profile.initial_state,
-        "state": session["state"],
-        "sequence": session["sequence"],
-        "state_version": session["state_version"],
+        "state": visible_state,
+        "sequence": visible_sequence,
+        "state_version": visible_state_version,
+        "generation": visible_generation,
+        "state_admission_status": profile.adaptation.admission_status,
+        "active_state": session["state"],
+        "active_state_version": session["state_version"],
+        "active_generation": session["active_generation"],
+        "preview_generation": session["preview_generation"],
+        "molecular_generation": session["molecular_generation"],
+        "phase8_technical_pass": profile.admission_evidence.phase8_technical_pass,
+        "readdy_validated": profile.admission_evidence.readdy_chronology_proven and profile.admission_evidence.readdy_qualification_pass and profile.admission_evidence.readdy_convergence_pass and profile.admission_evidence.readdy_spatial_pass and profile.admission_evidence.readdy_admission_pass,
+        "physicell_validated": profile.admission_evidence.physicell_custom_insulin_pass and profile.admission_evidence.physicell_target_rate_pass and profile.admission_evidence.physicell_uncertainty_pass and profile.admission_evidence.physicell_scientific_pass,
+        "phase8_admission_evidence_complete": phase8_admission_evidence_complete(profile.admission_evidence),
+        "admitted": profile.adaptation.admitted,
+        "activated": profile.adaptation.activated,
+        "exploratory": profile.adaptation.exploratory,
+        "evidence_reliability": profile.adaptation.evidence_reliability,
+        "parameter_apply_authorized": profile.adaptation.parameter_apply_authorized,
+        "decision_authority": false,
+        "technical_pass": profile.adaptation.admitted,
         "update_hz": 10,
         "scene_sha256": profile.scene_sha256,
         "evidence_ids": profile.evidence_ids,
-        "population": session["population"],
+        "population": visible_population,
         "program": session["program"],
-        "physiology": physiology_public_state(session["physiology"], session["program"]["signals"], session["program"]["parameters"]),
+        "physiology": physiology_public_state(visible_physiology, effective["signals"], effective["parameters"]),
         "programming_capabilities": programming_capabilities(),
         "molecular": molecular,
+        "species": species_public_state(visible_species),
+        "design_generation": session["design_generation"],
         "scientific_validated": false,
     })
 
 
-def has_step_fields(payload: dict[str, any]) -> bool !{}:
-    return all(payload.has(field) for field in ["sequence", "state_version", "dt_s", "target_tissue_response"])
+def step_input_error(payload: any) !{}:
+    if not (payload is dict):
+        return "step request must be an object"
+    required = ["generation", "molecular_generation", "sequence", "state_version", "dt_s", "target_tissue_response"]
+    if not all(payload.has(field) for field in required):
+        return "step request is missing a required field"
+    if not (payload["generation"] is int) or not (payload["molecular_generation"] is int) or not (payload["sequence"] is int) or not (payload["state_version"] is int):
+        return "generation, molecular_generation, sequence, and state_version must be integers"
+    if payload["generation"] < 0 or payload["molecular_generation"] < 0 or payload["sequence"] < 0 or payload["state_version"] < 0:
+        return "generation, molecular_generation, sequence, and state_version must be nonnegative"
+    if not (payload["dt_s"] is float) or payload["dt_s"] != payload["dt_s"] or payload["dt_s"] < 0.01 or payload["dt_s"] > 0.25:
+        return "dt_s must be a finite number in [0.01, 0.25]"
+    if not (payload["target_tissue_response"] is int or payload["target_tissue_response"] is float) or payload["target_tissue_response"] != payload["target_tissue_response"] or payload["target_tissue_response"] < 0.0 or payload["target_tissue_response"] > 1.0:
+        return "target_tissue_response must be a finite number in [0, 1]"
+    return ""
 
 
-def step_response(payload: dict[str, any], profile: LiveProfile, session: dict[str, any]) -> dict[str, any] !{}:
-    if not has_step_fields(payload):
-        return error_response(422, "LiveInputInvalid", "step request is missing a required field")
-    if session["last_step"] != None and payload["sequence"] == session["sequence"] and payload["state_version"] + 1 == session["state_version"]:
-        return response(200, session["last_step"])
-    if payload["sequence"] != session["sequence"] + 1 or payload["state_version"] != session["state_version"]:
+def canonical_step_request_identity(payload: dict[str, any], profile: LiveProfile, session: dict[str, any], admission_branch: str, step_state: any, step_population: any, step_physiology: any, step_species: any) !{}:
+    molecular_integrity = 1.0 if session["molecular"] is None else molecular_session_integrity(session["molecular"])
+    return encode_json({
+        "schema": "sema.biological-live-step-request-identity/v1",
+        "generation": payload["generation"],
+        "molecular_generation": payload["molecular_generation"],
+        "sequence": payload["sequence"],
+        "state_version": payload["state_version"],
+        "dt_s": payload["dt_s"],
+        "target_tissue_response": payload["target_tissue_response"],
+        "admission_branch": admission_branch,
+        "admission_status": profile.adaptation.admission_status,
+        "admitted": profile.adaptation.admitted,
+        "activated": profile.adaptation.activated,
+        "exploratory": profile.adaptation.exploratory,
+        "parameter_apply_authorized": profile.adaptation.parameter_apply_authorized,
+        "model_id": profile.model_id,
+        "association_rate": profile.association_rate,
+        "dissociation_rate": profile.dissociation_rate,
+        "evidence_ids": profile.evidence_ids,
+        "molecular_revision": session["molecular_revision"],
+        "molecular_integrity": molecular_integrity,
+        "program": session["program"],
+        "step_state": step_state,
+        "step_population": step_population,
+        "step_physiology": step_physiology,
+        "step_species": species_public_state(step_species),
+    })
+
+
+def live_step_response_body(step: any, generation: int, molecular_generation: int) !{}:
+    body = decode_json(encode_json(step))
+    body["generation"] = generation
+    body["molecular_generation"] = molecular_generation
+    return body
+
+
+def exploratory_step_response(payload: dict[str, any], profile: LiveProfile, session: dict[str, any]) !{}:
+    require profile.adaptation.exploratory and not profile.adaptation.admitted and not profile.adaptation.activated and not profile.adaptation.parameter_apply_authorized
+    if payload["generation"] != session["preview_generation"]:
+        return error_response(409, "LiveGenerationConflict", "generation does not match isolated exploratory_unadmitted preview state")
+    if payload["molecular_generation"] != session["molecular_generation"]:
+        return error_response(409, "MolecularGenerationConflict", "molecular generation does not match the state coupled to this live step")
+    mut step_state = session["preview_state"]
+    mut step_population = session["preview_population"]
+    mut step_physiology = session["preview_physiology"]
+    mut step_species = session["preview_species"]
+    mut retrying_retained_request = false
+    retry_context = session["preview_retry_context"]
+    retry_identifiers_match = retry_context != None and payload["generation"] == retry_context["generation"] and payload["sequence"] == retry_context["sequence"] and payload["state_version"] == retry_context["state_version"]
+    completed_identifiers_match = payload["generation"] == session["preview_generation"] and payload["sequence"] == session["preview_sequence"] and payload["state_version"] + 1 == session["preview_state_version"]
+    if retry_identifiers_match:
+        step_state = retry_context["state"]
+        step_population = retry_context["population"]
+        step_physiology = retry_context["physiology"]
+        step_species = retry_context["species"]
+        request_identity = canonical_step_request_identity(payload, profile, session, "exploratory_unadmitted", step_state, step_population, step_physiology, step_species)
+        if request_identity != retry_context["request_identity"]:
+            return error_response(409, "LiveRequestConflict", "step identifiers are already bound to a different exploratory request identity")
+        if session["preview_last_step"] != None and completed_identifiers_match:
+            return response(200, session["preview_last_step"])
+        retrying_retained_request = true
+    elif completed_identifiers_match:
+        return error_response(409, "LiveRequestConflict", "completed exploratory step identifiers have no matching retained request identity")
+    if not retrying_retained_request and (payload["sequence"] != session["preview_sequence"] + 1 or payload["state_version"] != session["preview_state_version"]):
+        return error_response(409, "LiveStateConflict", "sequence or state version does not match isolated exploratory_unadmitted preview state")
+    request_identity = canonical_step_request_identity(payload, profile, session, "exploratory_unadmitted", step_state, step_population, step_physiology, step_species)
+    effective = species_adjusted_program(session["program"], step_species)
+    physiology_state = step_physiology_state(step_physiology, payload["dt_s"], effective["signals"], effective["parameters"])
+    if not physiology_state["technical_pass"]:
+        return error_response(422, "PhysiologyPreviewRejected", "exploratory physiology preview solver evidence did not pass")
+    physiology = physiology_public_state(physiology_state, effective["signals"], effective["parameters"])
+    physiology_target = min(1.0, payload["target_tissue_response"] * min(1.0, physiology["beta_function_fraction"]) * (1.0 - physiology["cytokine_fraction"] * 0.4))
+    integrity = 1.0 if session["molecular"] is None else molecular_session_integrity(session["molecular"])
+    step = preview_unadmitted_multiscale_dynamics_step(
+        payload["sequence"],
+        payload["state_version"],
+        profile.model_id,
+        profile.adaptation,
+        step_state,
+        step_population,
+        physiology,
+        payload["dt_s"],
+        physiology_target,
+        1.0,
+        0.0001,
+        integrity,
+        profile.association_rate,
+        profile.dissociation_rate,
+        profile.evidence_ids,
+    )
+    ensure step.admission_status == "exploratory_unadmitted" and step.exploratory
+    ensure not step.admitted and not step.parameter_apply_authorized and not step.technical_pass and not step.scientific_validated
+    session["preview_retry_context"] = {
+        "generation": payload["generation"],
+        "sequence": payload["sequence"],
+        "state_version": payload["state_version"],
+        "request_identity": request_identity,
+        "state": step_state,
+        "population": step_population,
+        "physiology": step_physiology,
+        "species": step_species,
+    }
+    session["preview_state"] = step.state
+    session["preview_physiology"] = physiology_state
+    session["preview_population"] = step.population
+    session["preview_sequence"] = step.sequence
+    session["preview_state_version"] = step.state_version
+    step_body = live_step_response_body(step, session["preview_generation"], session["molecular_generation"])
+    session["preview_last_step"] = step_body
+    return response(200, step_body)
+
+
+def step_response(payload: any, profile: LiveProfile, session: dict[str, any]) !{}:
+    input_error = step_input_error(payload)
+    if len(input_error) > 0:
+        return error_response(422, "LiveInputInvalid", input_error)
+    if profile.adaptation.exploratory:
+        return exploratory_step_response(payload, profile, session)
+    if not phase8_admission_evidence_complete(profile.admission_evidence) or not profile.adaptation.admitted or not profile.adaptation.activated or not profile.adaptation.parameter_apply_authorized:
+        return error_response(409, "Phase8ModelUnadmitted", "Phase8 association rates cannot advance admitted live state")
+    if payload["generation"] != session["active_generation"]:
+        return error_response(409, "LiveGenerationConflict", "generation does not match Sema-owned admitted state")
+    if payload["molecular_generation"] != session["molecular_generation"]:
+        return error_response(409, "MolecularGenerationConflict", "molecular generation does not match the state coupled to this live step")
+    mut step_state = session["state"]
+    mut step_population = session["population"]
+    mut step_physiology = session["physiology"]
+    mut step_species = session["species"]
+    mut retrying_retained_request = false
+    retry_context = session["retry_context"]
+    retry_identifiers_match = retry_context != None and payload["generation"] == retry_context["generation"] and payload["sequence"] == retry_context["sequence"] and payload["state_version"] == retry_context["state_version"]
+    completed_identifiers_match = payload["generation"] == session["active_generation"] and payload["sequence"] == session["sequence"] and payload["state_version"] + 1 == session["state_version"]
+    if retry_identifiers_match:
+        step_state = retry_context["state"]
+        step_population = retry_context["population"]
+        step_physiology = retry_context["physiology"]
+        step_species = retry_context["species"]
+        request_identity = canonical_step_request_identity(payload, profile, session, "admitted_active", step_state, step_population, step_physiology, step_species)
+        if request_identity != retry_context["request_identity"]:
+            return error_response(409, "LiveRequestConflict", "step identifiers are already bound to a different admitted request identity")
+        if session["last_step"] != None and completed_identifiers_match:
+            return response(200, session["last_step"])
+        retrying_retained_request = true
+    elif completed_identifiers_match:
+        return error_response(409, "LiveRequestConflict", "completed admitted step identifiers have no matching retained request identity")
+    if not retrying_retained_request and (payload["sequence"] != session["sequence"] + 1 or payload["state_version"] != session["state_version"]):
         return error_response(409, "LiveStateConflict", "sequence or state version does not match Sema-owned state")
-    physiology_state = step_physiology_state(session["physiology"], payload["dt_s"], session["program"]["signals"], session["program"]["parameters"])
+    request_identity = canonical_step_request_identity(payload, profile, session, "admitted_active", step_state, step_population, step_physiology, step_species)
+    effective = species_adjusted_program(session["program"], step_species)
+    physiology_state = step_physiology_state(step_physiology, payload["dt_s"], effective["signals"], effective["parameters"])
     if not physiology_state["technical_pass"]:
         return error_response(422, "PhysiologyStepRejected", "Sema metabolic-immune solver evidence did not pass")
-    physiology = physiology_public_state(physiology_state, session["program"]["signals"], session["program"]["parameters"])
+    physiology = physiology_public_state(physiology_state, effective["signals"], effective["parameters"])
     physiology_target = min(1.0, payload["target_tissue_response"] * min(1.0, physiology["beta_function_fraction"]) * (1.0 - physiology["cytokine_fraction"] * 0.4))
     integrity = 1.0 if session["molecular"] is None else molecular_session_integrity(session["molecular"])
     step = step_multiscale_dynamics(
         payload["sequence"],
         payload["state_version"],
         profile.model_id,
-        session["state"],
-        session["population"],
+        profile.adaptation,
+        step_state,
+        step_population,
         physiology,
         payload["dt_s"],
         physiology_target,
@@ -125,24 +392,41 @@ def step_response(payload: dict[str, any], profile: LiveProfile, session: dict[s
     )
     if not step.technical_pass:
         return error_response(422, "LiveStepRejected", "Sema numerical or invariant evidence did not pass")
+    session["retry_context"] = {
+        "generation": payload["generation"],
+        "sequence": payload["sequence"],
+        "state_version": payload["state_version"],
+        "request_identity": request_identity,
+        "state": step_state,
+        "population": step_population,
+        "physiology": step_physiology,
+        "species": step_species,
+    }
     session["state"] = step.state
     session["physiology"] = physiology_state
     session["population"] = step.population
     session["sequence"] = step.sequence
     session["state_version"] = step.state_version
-    session["last_step"] = step
-    return response(200, step)
+    step_body = live_step_response_body(step, session["active_generation"], session["molecular_generation"])
+    session["last_step"] = step_body
+    return response(200, step_body)
 
 
-def has_intervention_fields(payload: dict[str, any]) -> bool !{}:
-    return all(payload.has(field) for field in ["state_version", "kind", "target_index", "target_kind", "magnitude", "amount", "molecule", "mutation", "seed_cells"])
+def has_intervention_fields(payload: dict[str, any]):
+    return all(payload.has(field) for field in ["generation", "state_version", "kind", "target_index", "target_kind", "magnitude", "amount", "molecule", "mutation", "seed_cells"])
 
 
-def intervention_response(payload: dict[str, any], profile: LiveProfile, session: dict[str, any]) -> dict[str, any] !{}:
+def intervention_response(payload: dict[str, any], profile: LiveProfile, session: dict[str, any]) !{}:
     if not has_intervention_fields(payload):
         return error_response(422, "LiveInterventionInvalid", "intervention request is missing a required field")
-    if payload["state_version"] != session["state_version"]:
-        return error_response(409, "LiveStateConflict", "state version does not match Sema-owned state")
+    if profile.adaptation.exploratory and payload["generation"] != session["preview_generation"]:
+        return error_response(409, "LiveGenerationConflict", "generation does not match isolated exploratory_unadmitted preview state")
+    if not profile.adaptation.exploratory and payload["generation"] != session["active_generation"]:
+        return error_response(409, "LiveGenerationConflict", "generation does not match Sema-owned admitted state")
+    if profile.adaptation.exploratory and payload["state_version"] != session["preview_state_version"]:
+        return error_response(409, "LiveStateConflict", "state version does not match isolated exploratory_unadmitted preview state")
+    if not profile.adaptation.exploratory and payload["state_version"] != session["state_version"]:
+        return error_response(409, "LiveStateConflict", "state version does not match Sema-owned admitted state")
     if not (payload["kind"] == "force" or payload["kind"] == "inject" or payload["kind"] == "mutate" or payload["kind"] == "ablate"):
         return error_response(422, "LiveInterventionInvalid", "unsupported intervention kind")
     if payload["target_index"] < -1 or payload["target_index"] >= 16384:
@@ -161,65 +445,348 @@ def intervention_response(payload: dict[str, any], profile: LiveProfile, session
         return error_response(422, "LiveInterventionInvalid", "mutation requires a population or tissue-cell target")
     if payload["seed_cells"] < 0 or payload["seed_cells"] > 32:
         return error_response(422, "LiveInterventionInvalid", "mutation seed count is outside its declared bound")
+    if profile.adaptation.exploratory:
+        preview_population = apply_biological_intervention(session["preview_population"], payload["kind"], payload["target_index"], payload["target_kind"], payload["magnitude"], payload["amount"], payload["molecule"], payload["mutation"], payload["seed_cells"])
+        session["preview_population"] = preview_population
+        session["preview_state_version"] = session["preview_state_version"] + 1
+        session["preview_last_step"] = None
+        session["preview_retry_context"] = None
+        return status_response(profile, session)
     population = apply_biological_intervention(session["population"], payload["kind"], payload["target_index"], payload["target_kind"], payload["magnitude"], payload["amount"], payload["molecule"], payload["mutation"], payload["seed_cells"])
     session["population"] = population
     session["state_version"] = session["state_version"] + 1
     session["last_step"] = None
+    session["retry_context"] = None
     return status_response(profile, session)
 
 
-def molecule_response(payload: dict[str, any], session: dict[str, any]) -> dict[str, any] !{fs.read}:
-    if not payload.has("key") or not structure_key_supported(payload["key"]):
+def store_species(profile: LiveProfile, session: dict[str, any], registry: dict[str, any]):
+    if profile.adaptation.exploratory:
+        session["preview_species"] = registry
+        session["preview_state_version"] = session["preview_state_version"] + 1
+        session["preview_last_step"] = None
+        session["preview_retry_context"] = None
+    else:
+        session["species"] = registry
+        session["state_version"] = session["state_version"] + 1
+        session["last_step"] = None
+        session["retry_context"] = None
+
+
+def docking_identity(target: dict[str, any], ligand: dict[str, any], budget: int) !{}:
+    return encode_json({
+        "schema": "sema.molecular-binding-request-identity/v1",
+        "ligand_source_sha256": ligand["source_sha256"],
+        "target_source_sha256": target["source_sha256"],
+        "budget": budget,
+    })
+
+
+def dock_design(session: dict[str, any], name: str, budget: int) !{fs.read}:
+    mut designs = session["designs"]
+    design = designs[name]
+    target_key = design["spec"]["target_key"]
+    if len(target_key) == 0:
+        return {"error": "DockingRejected", "detail": "the design carries no targeting clause, so there is no target to dock against", "design": design}
+    if not structure_key_supported(target_key):
+        return {"error": "MolecularStructureUnavailable", "detail": "the design target is not in the digest-bound molecular library", "design": design}
+    target = load_molecular_session(target_key)
+    identity = docking_identity(target, design["structure"], budget)
+    if design["docking_identity"] == identity:
+        return {"error": "", "detail": "", "design": design}
+    rejection = docking_rejection(target, design["structure"], budget)
+    if len(rejection) > 0:
+        return {"error": "DockingRejected", "detail": rejection, "design": design}
+    design["docking"] = dock_ligand(target, design["structure"], budget)
+    design["docking_identity"] = identity
+    designs[name] = design
+    session["designs"] = designs
+    return {"error": "", "detail": "", "design": design}
+
+
+def design_result_body(design: dict[str, any], species: any, summary: list[str]):
+    return {
+        "schema": "sema.molecular-design-result/v1",
+        "backend": "Sema",
+        "spec": design["spec"],
+        "structure": design["structure"],
+        "species": species,
+        "summary": summary,
+        "scientific_validated": false,
+    }
+
+
+def registration_error_response(registration: dict[str, str]) !{}:
+    status = 413 if registration["error"] == "SpeciesRegistryFull" else 422
+    return error_response(status, registration["error"], registration["detail"])
+
+
+def set_design_mechanism(compiled: dict[str, any], profile: LiveProfile, session: dict[str, any]) !{}:
+    sem "Re-declare what an existing design does biologically, committing the registry only once the species re-registers"
+    name = compiled["name"]
+    mut designs = session["designs"]
+    if not designs.has(name):
+        return error_response(404, "DesignUnknown", "no design with that name exists in this Sema session")
+    mechanism = compiled["mechanism"]
+    design = designs[name]
+    registry = active_species_registry(profile, session)
+    mut species: any = None
+    if registry.has(name):
+        introduced = registry[name]
+        registration = species_registration_error(registry, design["spec"], design["docking"], introduced["concentration_micromolar"], mechanism)
+        if len(registration["error"]) > 0:
+            return registration_error_response(registration)
+        next_registry = register_species(registry, design["spec"], design["structure"], design["docking"], introduced["concentration_micromolar"], mechanism, introduced["introduced_at_days"])
+        species = next_registry[name]
+        store_species(profile, session, next_registry)
+    design["mechanism"] = mechanism
+    designs[name] = design
+    session["designs"] = designs
+    session["design_generation"] = session["design_generation"] + 1
+    return response(200, design_result_body(design, species, ["design=" + name, "mechanism=" + mechanism]))
+
+
+def apply_design_command(compiled: dict[str, any], profile: LiveProfile, session: dict[str, any]) !{}:
+    if compiled["kind"] == "set_mechanism":
+        return set_design_mechanism(compiled, profile, session)
+    name = compiled["name"]
+    spec = compiled["spec"]
+    if not design_spec_valid(spec):
+        return error_response(422, "DesignRejected", "the compiled design specification is outside its declared bounds")
+    if active_species_registry(profile, session).has(name):
+        return error_response(409, "SpeciesStateConflict", "a designed species with that name is already introduced into the live tissue")
+    mut designs = session["designs"]
+    if not designs.has(name) and len(designs) >= design_capabilities()["max_designs"]:
+        return error_response(413, "DesignRegistryFull", "this Sema session already holds the maximum number of bounded designs")
+    structure = build_designed_structure(spec)
+    design = {"spec": spec, "structure": structure, "mechanism": spec["mechanism"], "docking": None, "docking_identity": ""}
+    designs[name] = design
+    session["designs"] = designs
+    session["design_generation"] = session["design_generation"] + 1
+    return response(200, design_result_body(design, None, [
+        "design=" + name,
+        "class=" + spec["class"],
+        "conformation=" + spec["conformation"],
+        "target=" + spec["target_key"],
+        "mechanism=" + spec["mechanism"],
+        "atoms=" + str(len(structure["atomic_numbers"])),
+        "bonds=" + str(len(structure["bonds"]) // 2),
+        "fidelity=" + structure["fidelity"],
+        "biological_match=" + structure["biological_match"],
+    ]))
+
+
+def design_mutation_identity(payload: dict[str, any]) !{}:
+    return encode_json({
+        "schema": "sema.biological-design-request-identity/v1",
+        "program_state_version": payload["program_state_version"],
+        "command": payload["command"],
+    })
+
+
+def design_response(payload: dict[str, any], profile: LiveProfile, session: dict[str, any]) !{}:
+    if not payload.has("program_state_version") or not payload.has("command"):
+        return error_response(422, "DesignCompileError", "program_state_version and command are required")
+    if payload["program_state_version"] != session["program"]["state_version"]:
+        return error_response(409, "DesignStateConflict", "program state version does not match Sema-owned program state")
+    request_identity = design_mutation_identity(payload)
+    if session["design_last_identity"] == request_identity and session["design_last_generation"] == session["design_generation"]:
+        return session["design_last_response"]
+    compiled = compile_design_command(payload["command"])
+    if not compiled["ok"]:
+        return error_response(422, compiled["error"], compiled["detail"])
+    applied = apply_design_command(compiled, profile, session)
+    if applied["status"] == 200:
+        session["design_last_identity"] = request_identity
+        session["design_last_response"] = applied
+        session["design_last_generation"] = session["design_generation"]
+    return applied
+
+
+def dock_response(payload: dict[str, any], session: dict[str, any]) !{fs.read}:
+    if not payload.has("generation") or not payload.has("name"):
+        return error_response(422, "DockingRejected", "generation and name are required")
+    if payload["generation"] != session["design_generation"]:
+        return error_response(409, "DesignStateConflict", "generation does not match the Sema-owned design registry")
+    if not session["designs"].has(payload["name"]):
+        return error_response(404, "DesignUnknown", "no design with that name exists in this Sema session")
+    budget = payload["budget"] if payload.has("budget") else 512
+    if budget < 64 or budget > 4096:
+        return error_response(422, "DockingRejected", "budget must be a pose count in [64, 4096]")
+    docked = dock_design(session, payload["name"], budget)
+    if len(docked["error"]) > 0:
+        return error_response(404 if docked["error"] == "MolecularStructureUnavailable" else 422, docked["error"], docked["detail"])
+    return response(200, docked["design"]["docking"])
+
+
+def introduce_response(payload: dict[str, any], profile: LiveProfile, session: dict[str, any]) !{fs.read}:
+    if not all(payload.has(field) for field in ["state_version", "generation", "name", "concentration_micromolar"]):
+        return error_response(422, "SpeciesRejected", "state_version, generation, name, and concentration_micromolar are required")
+    if payload["generation"] != session["design_generation"]:
+        return error_response(409, "DesignStateConflict", "generation does not match the Sema-owned design registry")
+    visible_state_version = session["preview_state_version"] if profile.adaptation.exploratory else session["state_version"]
+    if payload["state_version"] != visible_state_version:
+        return error_response(409, "SpeciesStateConflict", "state version does not match the Sema-owned live state")
+    name = payload["name"]
+    if not session["designs"].has(name):
+        return error_response(404, "DesignUnknown", "no design with that name exists in this Sema session")
+    docked = dock_design(session, name, 512)
+    if len(docked["error"]) > 0:
+        return error_response(404 if docked["error"] == "MolecularStructureUnavailable" else 422, docked["error"], docked["detail"])
+    design = docked["design"]
+    mechanism = payload["mechanism"] if payload.has("mechanism") else design["mechanism"]
+    concentration = payload["concentration_micromolar"]
+    registry = active_species_registry(profile, session)
+    registration = species_registration_error(registry, design["spec"], design["docking"], concentration, mechanism)
+    if len(registration["error"]) > 0:
+        return registration_error_response(registration)
+    physiology = session["preview_physiology"] if profile.adaptation.exploratory else session["physiology"]
+    store_species(profile, session, register_species(registry, design["spec"], design["structure"], design["docking"], concentration, mechanism, physiology["model_time_days"]))
+    return status_response(profile, session)
+
+
+def invalidate_molecular_step_caches(session: dict[str, any]):
+    session["molecular_revision"] = session["molecular_revision"] + 1
+    session["last_step"] = None
+    session["preview_last_step"] = None
+    session["molecular_last_step_identity"] = None
+    session["molecular_last_step_response"] = None
+    session["molecular_last_mutation_identity"] = None
+    session["molecular_last_mutation_response"] = None
+    session["molecular_last_mutation_generation"] = None
+    session["molecular_last_mutation_program_state_version"] = None
+
+
+def advance_molecular_generation(session: dict[str, any]):
+    session["molecular_generation"] = session["molecular_generation"] + 1
+    invalidate_molecular_step_caches(session)
+
+def molecular_mutation_identity(kind: str, payload: dict[str, any]) !{}:
+    return encode_json({
+        "schema": "sema.biological-molecular-mutation-request-identity/v1",
+        "kind": kind,
+        "payload": payload,
+    })
+
+
+def retained_molecular_mutation(identity: str, session: dict[str, any]):
+    return session["molecular_last_mutation_identity"] == identity and session["molecular_last_mutation_response"] != None and session["molecular_last_mutation_generation"] == session["molecular_generation"] and session["molecular_last_mutation_program_state_version"] == session["program"]["state_version"]
+
+
+def retain_molecular_mutation(identity: str, body: dict[str, any], session: dict[str, any]):
+    session["molecular_last_mutation_identity"] = identity
+    session["molecular_last_mutation_response"] = body
+    session["molecular_last_mutation_generation"] = session["molecular_generation"]
+    session["molecular_last_mutation_program_state_version"] = session["program"]["state_version"]
+
+
+def molecule_response(payload: dict[str, any], session: dict[str, any]) !{fs.read}:
+    if not payload.has("generation") or not payload.has("key"):
+        return error_response(422, "MolecularInputInvalid", "generation and key are required")
+    request_identity = molecular_mutation_identity("load", payload)
+    if retained_molecular_mutation(request_identity, session):
+        return response(200, session["molecular_last_mutation_response"])
+    if payload["generation"] != session["molecular_generation"]:
+        return error_response(409, "MolecularGenerationConflict", "generation does not match Sema-owned molecular state")
+    if not structure_key_supported(payload["key"]):
         return error_response(404, "MolecularStructureUnavailable", "the requested digest-bound molecular structure is unavailable")
     molecular = load_molecular_session(payload["key"])
     molecular["thermal_scale"] = session["program"]["signals"]["molecular_temperature"]
     molecular["bond_stiffness"] = session["program"]["signals"]["bond_stiffness"]
     session["molecular"] = molecular
-    return response(200, molecular_public_state(molecular))
+    advance_molecular_generation(session)
+    body = molecular_public_state(molecular)
+    body["generation"] = session["molecular_generation"]
+    retain_molecular_mutation(request_identity, body, session)
+    return response(200, body)
 
 
-def molecule_step_response(payload: dict[str, any], session: dict[str, any]) -> dict[str, any] !{}:
+def molecule_step_response(payload: dict[str, any], session: dict[str, any]) !{}:
+    if not all(payload.has(field) for field in ["generation", "key", "sequence", "state_version", "dt_s"]):
+        return error_response(422, "MolecularStepInvalid", "generation, key, sequence, state_version, and dt_s are required")
+    request_identity = molecular_mutation_identity("step", payload)
+    if retained_molecular_mutation(request_identity, session):
+        return response(200, session["molecular_last_mutation_response"])
     if session["molecular"] == None:
         return error_response(409, "MolecularStateUnavailable", "load a molecular structure before stepping it")
-    if not all(payload.has(field) for field in ["key", "sequence", "state_version", "dt_s"]):
-        return error_response(422, "MolecularStepInvalid", "key, sequence, state_version, and dt_s are required")
     molecular = session["molecular"]
+    if payload["generation"] != session["molecular_generation"]:
+        return error_response(409, "MolecularGenerationConflict", "generation does not match Sema-owned molecular state")
     if payload["key"] != molecular["key"]:
         return error_response(409, "MolecularStateConflict", "molecular source does not match Sema-owned state")
     if payload["dt_s"] <= 0.0 or payload["dt_s"] > 0.1:
         return error_response(422, "MolecularStepInvalid", "dt_s must be in (0, 0.1]")
     if payload["sequence"] == molecular["sequence"] and payload["state_version"] == molecular["state_version"]:
-        return response(200, molecular_public_state(molecular))
+        if session["molecular_last_step_identity"] == request_identity and session["molecular_last_step_response"] != None:
+            return response(200, session["molecular_last_step_response"])
+        return error_response(409, "MolecularRequestConflict", "molecular step identifiers are already bound to a different request identity")
     if payload["sequence"] != molecular["sequence"] + 1 or payload["state_version"] != molecular["state_version"]:
         return error_response(409, "MolecularStateConflict", "molecular sequence or state version does not match")
     session["molecular"] = step_molecular_session(molecular, payload["dt_s"])
-    return response(200, molecular_public_state(session["molecular"]))
+    advance_molecular_generation(session)
+    molecular_response_body = molecular_public_state(session["molecular"])
+    molecular_response_body["generation"] = session["molecular_generation"]
+    session["molecular_last_step_identity"] = request_identity
+    session["molecular_last_step_response"] = molecular_response_body
+    retain_molecular_mutation(request_identity, molecular_response_body, session)
+    return response(200, molecular_response_body)
 
 
-def direct_molecular_operations(operations: list[dict[str, any]]) -> bool !{}:
+def direct_molecular_operations(operations: list[dict[str, any]]):
     for operation in operations:
         if operation["kind"] == "translate_atom" or operation["kind"] == "add_bond" or operation["kind"] == "remove_bond":
             return true
     return false
 
 
-def program_response(payload: dict[str, any], session: dict[str, any]) -> dict[str, any] !{fs.read}:
+def program_response(payload: dict[str, any], profile: LiveProfile, session: dict[str, any]) !{fs.read}:
     if payload.has("command"):
         compiled = compile_biological_command(payload["command"])
         if not compiled["ok"]:
             return error_response(422, compiled["error"], compiled["detail"])
         payload["operations"] = compiled["operations"]
+    request_identity = molecular_mutation_identity("program", payload)
+    if retained_molecular_mutation(request_identity, session):
+        return response(200, session["molecular_last_mutation_response"])
     program_result = apply_biological_program(session["program"], payload)
     if not program_result["ok"]:
         status = 409 if program_result["error"] == "ProgramStateConflict" else 422
         return error_response(status, program_result["error"], program_result["detail"])
     molecular_operations = program_result["molecular_operations"]
     mut molecular: any = None
-    if program_result["reset_molecular"]:
-        session["physiology"] = initial_physiology_state()
+    if len(molecular_operations) > 0 and session["molecular"] is not None:
+        if not payload.has("molecular_generation"):
+            return error_response(422, "MolecularProgramInvalid", "molecular_generation is required for a molecular edit")
+        if payload["molecular_generation"] != session["molecular_generation"]:
+            return error_response(409, "MolecularGenerationConflict", "generation does not match Sema-owned molecular state")
+    mut reset_molecular: any = None
     if program_result["reset_molecular"] and session["molecular"] is not None:
-        session["molecular"] = load_molecular_session(session["molecular"]["key"])
-        molecular = molecular_public_state(session["molecular"])
+        reset_molecular = load_molecular_session(session["molecular"]["key"])
+    if program_result["reset_molecular"]:
+        if profile.adaptation.exploratory:
+            session["preview_generation"] = session["preview_generation"] + 1
+            session["preview_sequence"] = 0
+            session["preview_state_version"] = 0
+            session["preview_state"] = profile.initial_state
+            session["preview_population"] = initial_population_state(profile.population_cells)
+            session["preview_physiology"] = initial_physiology_state()
+            session["preview_last_step"] = None
+            session["preview_retry_context"] = None
+        else:
+            session["active_generation"] = session["active_generation"] + 1
+            session["sequence"] = 0
+            session["state_version"] = 0
+            session["state"] = profile.initial_state
+            session["population"] = initial_population_state(profile.population_cells)
+            session["physiology"] = initial_physiology_state()
+            session["last_step"] = None
+            session["retry_context"] = None
+        if reset_molecular is not None:
+            session["molecular"] = reset_molecular
+        advance_molecular_generation(session)
+        if session["molecular"] is not None:
+            molecular = molecular_public_state(session["molecular"])
+            molecular["generation"] = session["molecular_generation"]
     if len(molecular_operations) > 0:
         if session["molecular"] == None:
             if direct_molecular_operations(molecular_operations):
@@ -235,26 +802,41 @@ def program_response(payload: dict[str, any], session: dict[str, any]) -> dict[s
                 status = 409 if molecular_result["error"] == "MolecularStateConflict" else 422
                 return error_response(status, molecular_result["error"], molecular_result["detail"])
             session["molecular"] = molecular_result["session"]
+            advance_molecular_generation(session)
             molecular = molecular_public_state(session["molecular"])
+            molecular["generation"] = session["molecular_generation"]
+    for design_operation in program_result["design_operations"]:
+        design_result = apply_design_command(design_operation, profile, session)
+        if design_result["status"] != 200:
+            return design_result
     session["program"] = program_result["state"]
     session["last_step"] = None
-    return response(200, {
+    session["preview_last_step"] = None
+    body = {
         "schema": "sema.biological-program-result/v1",
         "backend": "Sema",
+        "active_generation": session["active_generation"],
+        "preview_generation": session["preview_generation"],
+        "molecular_generation": session["molecular_generation"],
         "program": session["program"],
         "molecular": molecular,
         "summary": program_result["summary"],
-    })
+    }
+    if program_result["reset_molecular"] or (len(molecular_operations) > 0 and session["molecular"] is not None):
+        retain_molecular_mutation(request_identity, body, session)
+    return response(200, body)
 
 
-def capabilities_response() -> dict[str, any] !{}:
+def capabilities_response() !{}:
     capabilities = programming_capabilities()
     capabilities["agent"] = agent_capabilities()
+    capabilities["binding"] = binding_capabilities()
     capabilities["cortex"] = cortex_capabilities()
+    capabilities["design"] = design_capabilities()
     return response(200, capabilities)
 
 
-def live_response(request: dict[str, any], profile: LiveProfile, session: dict[str, any]) -> dict[str, any] !{ffi.call, fs.read}:
+def live_response(request: dict[str, any], profile: LiveProfile, session: dict[str, any]) !{ffi.call, fs.read}:
     if request["method"] == "GET" and request["path"] == "/api/sema/status":
         return status_response(profile, session)
     if request["method"] == "GET" and request["path"] == "/api/sema/capabilities":
@@ -262,7 +844,10 @@ def live_response(request: dict[str, any], profile: LiveProfile, session: dict[s
     if request["method"] == "POST" and request["path"] == "/api/sema/step":
         if len(request["body"]) == 0 or len(request["body"]) > 4096:
             return error_response(413, "LiveInputInvalid", "step payload must contain at most 4096 bytes")
-        return step_response(decode_json(request["body"]), profile, session)
+        expect payload = decode_json(request["body"]):
+            return step_response(payload, profile, session)
+        except JsonError as error:
+            return error_response(422, "LiveInputInvalid", "step request must contain finite valid JSON")
     if request["method"] == "POST" and request["path"] == "/api/sema/intervene":
         if len(request["body"]) == 0 or len(request["body"]) > 4096:
             return error_response(413, "LiveInterventionInvalid", "intervention payload must contain at most 4096 bytes")
@@ -278,7 +863,19 @@ def live_response(request: dict[str, any], profile: LiveProfile, session: dict[s
     if request["method"] == "POST" and request["path"] == "/api/sema/program":
         if len(request["body"]) == 0 or len(request["body"]) > 8192:
             return error_response(413, "ProgramInvalid", "program payload must contain at most 8192 bytes")
-        return program_response(decode_json(request["body"]), session)
+        return program_response(decode_json(request["body"]), profile, session)
+    if request["method"] == "POST" and request["path"] == "/api/sema/design":
+        if len(request["body"]) == 0 or len(request["body"]) > 8192:
+            return error_response(413, "DesignCompileError", "design payload must contain at most 8192 bytes")
+        return design_response(decode_json(request["body"]), profile, session)
+    if request["method"] == "POST" and request["path"] == "/api/sema/dock":
+        if len(request["body"]) == 0 or len(request["body"]) > 4096:
+            return error_response(413, "DockingRejected", "docking payload must contain at most 4096 bytes")
+        return dock_response(decode_json(request["body"]), session)
+    if request["method"] == "POST" and request["path"] == "/api/sema/introduce":
+        if len(request["body"]) == 0 or len(request["body"]) > 4096:
+            return error_response(413, "SpeciesRejected", "introduction payload must contain at most 4096 bytes")
+        return introduce_response(decode_json(request["body"]), profile, session)
     if request["method"] == "POST" and request["path"] == "/api/sema/agent/propose":
         if len(request["body"]) == 0 or len(request["body"]) > 8192:
             return error_response(413, "AgentProposalInvalid", "agent proposal must contain at most 8192 bytes")
@@ -289,19 +886,25 @@ def live_response(request: dict[str, any], profile: LiveProfile, session: dict[s
     if request["method"] == "POST" and request["path"] == "/api/sema/cortex/propose":
         if len(request["body"]) == 0 or len(request["body"]) > 8192:
             return error_response(413, "CortexProposalInvalid", "Cortex proposal must contain at most 8192 bytes")
+        active_state_version_before = session["state_version"]
+        active_sequence_before = session["sequence"]
+        preview_state_version_before = session["preview_state_version"]
+        preview_sequence_before = session["preview_sequence"]
         cortex = propose_cortex(decode_json(request["body"]))
         if not cortex["ok"]:
             if cortex["error"] == "CortexProposalUnavailable":
                 return error_response(503, cortex["error"], cortex["detail"])
             return error_response(422, cortex["error"], cortex["detail"])
+        ensure session["state_version"] == active_state_version_before and session["sequence"] == active_sequence_before
+        ensure session["preview_state_version"] == preview_state_version_before and session["preview_sequence"] == preview_sequence_before
         return response(200, cortex["proposal"])
     return error_response(404, "NotFound", "unknown Sema live endpoint")
 
 
-def serve_live(port: int) -> None !{ffi.call, fs.read, net.listen}:
+pub def serve_live(port: int) -> None !{ffi.call, fs.read, net.listen}:
     sem "Serve the viewer's live equation steps from the same evidence-bound Sema model"
     require port >= 1024 and port <= 65535
     profile = load_live_profile()
-    session = {"sequence": 0, "state_version": 0, "state": profile.initial_state, "last_step": None, "population": initial_population_state(profile.population_cells), "program": initial_program_state(), "physiology": initial_physiology_state(), "molecular": None}
-    print("sema_live=http://127.0.0.1:" + str(port) + " model=" + profile.model_id + " scene_sha256=" + profile.scene_sha256)
+    session = {"sequence": 0, "state_version": 0, "active_generation": 0, "state": profile.initial_state, "last_step": None, "retry_context": None, "population": initial_population_state(profile.population_cells), "preview_sequence": 0, "preview_state_version": 0, "preview_generation": 0, "preview_state": profile.initial_state, "preview_last_step": None, "preview_retry_context": None, "preview_population": initial_population_state(profile.population_cells), "preview_physiology": initial_physiology_state(), "program": initial_program_state(), "physiology": initial_physiology_state(), "molecular": None, "molecular_generation": 0, "molecular_revision": 0, "molecular_last_step_identity": None, "molecular_last_step_response": None, "molecular_last_mutation_identity": None, "molecular_last_mutation_response": None, "molecular_last_mutation_generation": None, "molecular_last_mutation_program_state_version": None, "designs": {}, "design_generation": 0, "species": initial_species_registry(), "preview_species": initial_species_registry(), "design_last_identity": None, "design_last_response": None, "design_last_generation": None}
+    print("sema_live=http://127.0.0.1:" + str(port) + " model=" + profile.model_id + " admission_status=" + profile.adaptation.admission_status + " activated=" + str(profile.adaptation.activated) + " technical_pass=" + str(profile.adaptation.admitted) + " scientific_validated=false scene_sha256=" + profile.scene_sha256)
     http.serve(port, request => live_response(request, profile, session))

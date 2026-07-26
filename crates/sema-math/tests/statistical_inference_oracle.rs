@@ -9,6 +9,8 @@ use sema_math::{
     spearman_test, t_test_1samp, t_test_ind, t_test_rel,
 };
 
+mod common;
+
 const CASES: usize = 128;
 const OUTCOMES_PER_CASE: usize = 30;
 const TIMEOUT: Duration = Duration::from_secs(30);
@@ -187,16 +189,17 @@ fn actual(case: &Case) -> Vec<f64> {
 }
 
 fn python() -> Option<OsString> {
-    std::env::var_os("SEMA_PYTHON").or_else(|| {
-        let path =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.venv/bin/python3");
-        path.is_file().then(|| path.into_os_string())
-    })
+    common::oracle_python_or_explain(None, &["numpy", "scipy"])
 }
 
 #[test]
 fn bounded_statistical_inference_matches_pinned_scipy() {
-    let python = python().expect("missing pinned statistical-inference Python oracle");
+    let Some(python) = python() else {
+        // Unconfigured oracle: `oracle_python_or_explain` already printed the
+        // cause, so skip rather than fail. A CONFIGURED-but-unusable
+        // interpreter panics inside that helper and never reaches here.
+        return;
+    };
     let corpus = corpus();
     let unique = SystemTime::now()
         .duration_since(UNIX_EPOCH)

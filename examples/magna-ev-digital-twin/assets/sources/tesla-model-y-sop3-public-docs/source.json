@@ -1,0 +1,21 @@
+{
+  "schema": "sema.circuitframe-reference-source/v1",
+  "source_id": "tesla-model-y-sop3-berlin-public-docs",
+  "provider": "Tesla Service",
+  "vehicle_model": "Model Y",
+  "source_revision": "SOP3 Berlin, non-structural pack, 2022-01-06 through 2024-05-06",
+  "retrieved_at": "2026-07-22",
+  "declared_license": null,
+  "source_urls": {
+    "electrical_reference_index": "https://service.tesla.com/docs/ModelY/ElectricalReference/",
+    "connector_reference": "https://service.tesla.com/docs/ModelY/ElectricalReference/prog-188/connector/index.html",
+    "interactive_schematics": "https://service.tesla.com/docs/ModelY/ElectricalReference/prog-188/interactive/html/index.html",
+    "collision_repair_manual": "https://service.tesla.com/docs/BodyRepair/Body_Repair_Procedures/Model_Y/HTML/en-us/index.html",
+    "dimensional_specifications": "https://service.tesla.com/docs/BodyRepair/Body_Repair_Procedures/Model_Y/HTML/en-us/GUID-C5797770-FD0F-4A21-90C1-FC4E47976C95.html"
+  },
+  "access_status": "official index and revision metadata verified; referenced documents remain remote and are not redistributed",
+  "role": "service taxonomy, connector/schematic discovery, structural repair, and dimensional-reference source",
+  "authority": "reference only; no license to reproduce OEM CAD, no full-vehicle product structure, and no production or homologation claim",
+  "integration": "not bound as canonical internal geometry or physical routing; may guide a future clean-room reconstruction after legal and engineering review",
+  "artifacts": []
+}

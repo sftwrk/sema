@@ -13,7 +13,8 @@ use std::sync::Mutex;
 
 use sha2::{Digest, Sha256};
 
-static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+mod common;
+
 /// Serializes tests in this file: one test mutates `SEMA_DEBUG_SOURCE`, which
 /// every project load reads.
 static ENV_GUARD: Mutex<()> = Mutex::new(());
@@ -47,10 +48,7 @@ def main() -> None !{code.patch}:
 ";
 
 fn project(label: &str, config: Option<&str>, main: &str) -> PathBuf {
-    let unique = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join("debug-source-capture")
-        .join(format!("{label}-{unique}"));
+    let root = common::fixture_root("debug-source-capture").join(label);
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(root.join("src/main.sema"), main).unwrap();
@@ -511,7 +509,8 @@ fn assurance_mutants_never_capture_even_with_opt_in() {
             "test \"add\":\n    check add(1, 2) == 3\n",
         ),
     );
-    let report = sema_runtime::run_assure(&root, "gold").expect("assure gold");
+    let report =
+        sema_runtime::run_assure(&root, Some(sema_runtime::Grade::Gold)).expect("assure gold");
     assert!(report.mutation.is_some(), "gold grade ran mutants");
     let runs_dir = root.join(".sema/runs");
     let mut run_dirs = 0;

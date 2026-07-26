@@ -37,9 +37,105 @@ SUMMARY_FIELDS = (
     "evidence_class",
 )
 
+PHYSICAL_OBJECT_PROFILES = (
+    {
+        "kind": "granule", "label": "Secretory granule", "molecular_form": "vesicle", "source_binding": "context",
+        "shape": "phospholipid vesicle with condensed cargo", "behavior": "calcium-triggered transport, docking, and exocytosis",
+        "attractor": "plasma membrane release sites", "radius_nm": 150.0, "diffusion_um2_s": 0.04,
+        "attraction_strength": 0.72, "motion_amplitude_um": 0.34, "molecular_entities": 160,
+        "molecule_color": "#e8b955", "cargo_color": "#f2df91",
+    },
+    {
+        "kind": "mitochondrion", "label": "Mitochondrion", "molecular_form": "cristae", "source_binding": None,
+        "shape": "double-membrane capsule with folded cristae", "behavior": "ATP-coupled drift, fusion, fission, and cristae remodeling",
+        "attractor": "local ATP and calcium demand", "radius_nm": 500.0, "diffusion_um2_s": 0.003,
+        "attraction_strength": 0.18, "motion_amplitude_um": 0.14, "molecular_entities": 192,
+        "molecule_color": "#e27968", "cargo_color": "#f2bd85",
+    },
+    {
+        "kind": "receptor", "label": "Surface receptor", "molecular_form": "receptor", "source_binding": None,
+        "shape": "transmembrane dimer with extracellular arms", "behavior": "lateral diffusion, ligand binding, clustering, and internalization",
+        "attractor": "extracellular ligand field", "radius_nm": 8.0, "diffusion_um2_s": 0.08,
+        "attraction_strength": 0.84, "motion_amplitude_um": 0.12, "molecular_entities": 128,
+        "molecule_color": "#7ed9ba", "cargo_color": "#c6efe0",
+    },
+    {
+        "kind": "protein", "label": "Cytosolic protein", "molecular_form": "globular", "source_binding": "context",
+        "shape": "folded globular molecular assembly", "behavior": "Brownian diffusion, reversible binding, and turnover",
+        "attractor": "electrostatic and crowding field", "radius_nm": 2.5, "diffusion_um2_s": 15.0,
+        "attraction_strength": 0.36, "motion_amplitude_um": 0.24, "molecular_entities": 144,
+        "molecule_color": "#55c9d5", "cargo_color": "#a4e7ec",
+    },
+    {
+        "kind": "membrane", "label": "Plasma membrane", "molecular_form": "bilayer", "source_binding": None,
+        "shape": "opposed phospholipid leaflets with embedded proteins", "behavior": "lateral lipid flow, curvature response, and receptor confinement",
+        "attractor": "cholesterol, cortex, and extracellular matrix", "radius_nm": 10000.0, "diffusion_um2_s": 0.0,
+        "attraction_strength": 0.9, "motion_amplitude_um": 0.015, "molecular_entities": 192,
+        "molecule_color": "#72ccd0", "cargo_color": "#b9e6df",
+    },
+    {
+        "kind": "nucleus", "label": "Nuclear chromatin", "molecular_form": "chromatin", "source_binding": "nucleus",
+        "shape": "double-helix chromatin loops within a nuclear envelope", "behavior": "constrained chromatin motion and pore-mediated transport",
+        "attractor": "lamina attachment and transcriptional hubs", "radius_nm": 4100.0, "diffusion_um2_s": 0.0,
+        "attraction_strength": 0.64, "motion_amplitude_um": 0.008, "molecular_entities": 160,
+        "molecule_color": "#704b94", "cargo_color": "#c08ad0",
+    },
+    {
+        "kind": "cytoskeleton", "label": "Cytoskeletal filament", "molecular_form": "filament", "source_binding": None,
+        "shape": "polarized helical filament bundle", "behavior": "polymerization, depolymerization, tension, and cargo guidance",
+        "attractor": "membrane anchors and motor proteins", "radius_nm": 7.0, "diffusion_um2_s": 0.0,
+        "attraction_strength": 0.76, "motion_amplitude_um": 0.04, "molecular_entities": 192,
+        "molecule_color": "#7bd4bd", "cargo_color": "#c7f0de",
+    },
+    {
+        "kind": "endoplasmic-reticulum", "label": "Endoplasmic reticulum", "molecular_form": "cisternae", "source_binding": None,
+        "shape": "stacked membrane cisternae with lumenal protein cargo", "behavior": "protein folding, calcium exchange, and vesicle budding",
+        "attractor": "nuclear envelope and cytoskeletal tracks", "radius_nm": 2700.0, "diffusion_um2_s": 0.0,
+        "attraction_strength": 0.58, "motion_amplitude_um": 0.05, "molecular_entities": 192,
+        "molecule_color": "#d687b0", "cargo_color": "#f0bad2",
+    },
+    {
+        "kind": "lipid-droplet", "label": "Lipid droplet", "molecular_form": "monolayer", "source_binding": None,
+        "shape": "neutral-lipid core wrapped by a phospholipid monolayer", "behavior": "lipolysis, growth, fusion, and endoplasmic-reticulum exchange",
+        "attractor": "perilipin coat and metabolic demand", "radius_nm": 1600.0, "diffusion_um2_s": 0.0005,
+        "attraction_strength": 0.42, "motion_amplitude_um": 0.02, "molecular_entities": 160,
+        "molecule_color": "#e7c95d", "cargo_color": "#f4e9a0",
+    },
+    {
+        "kind": "vessel-wall", "label": "Endothelial wall", "molecular_form": "endothelial", "source_binding": "vessel",
+        "shape": "junction-linked endothelial molecular sheet", "behavior": "shear response, junction remodeling, and selective transport",
+        "attractor": "basement membrane and cell-cell junctions", "radius_nm": 4000.0, "diffusion_um2_s": 0.0,
+        "attraction_strength": 0.82, "motion_amplitude_um": 0.03, "molecular_entities": 192,
+        "molecule_color": "#d45b78", "cargo_color": "#f3a3b4",
+    },
+    {
+        "kind": "vessel-lumen", "label": "Blood plasma", "molecular_form": "plasma", "source_binding": None,
+        "shape": "advected soluble proteins, ions, and suspended cells", "behavior": "pressure-driven advection, diffusion, and wall exchange",
+        "attractor": "vascular flow and endothelial binding sites", "radius_nm": 3550.0, "diffusion_um2_s": 6.0,
+        "attraction_strength": 0.24, "motion_amplitude_um": 0.18, "molecular_entities": 192,
+        "molecule_color": "#8d4055", "cargo_color": "#e5b8c0",
+    },
+    {
+        "kind": "erythrocyte", "label": "Erythrocyte", "molecular_form": "hemoglobin", "source_binding": "erythrocyte",
+        "shape": "spectrin-supported biconcave membrane with hemoglobin tetramers", "behavior": "flow alignment, tank-treading, deformation, and oxygen transport",
+        "attractor": "vascular flow and oxygen gradient", "radius_nm": 3200.0, "diffusion_um2_s": 0.0001,
+        "attraction_strength": 0.3, "motion_amplitude_um": 0.12, "molecular_entities": 192,
+        "molecule_color": "#b73d4e", "cargo_color": "#ed8a96",
+    },
+)
+
+
+class VolumeSourceInvalid(ValueError):
+    pass
+
 
 def canonical_sha256(value: Any) -> str:
     payload = json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
+    return hashlib.sha256(payload).hexdigest()
+
+
+def sema_canonical_sha256(value: Any) -> str:
+    payload = json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
     return hashlib.sha256(payload).hexdigest()
 
 
@@ -66,21 +162,29 @@ def confined_output(raw_path: str) -> Path:
     return path
 
 
-def load_profile(config_path: str) -> tuple[dict[str, Any], bytes, dict[str, Any]]:
+def load_profile(config_path: str) -> tuple[dict[str, Any], bytes, dict[str, Any], str]:
     _, payload = confined_file(config_path, PROJECT_ROOT, 1_048_576)
     config = tomllib.loads(payload.decode())
     if config.get("schema") != "sema.biological-volume-profile/v1":
         raise ValueError("VolumeConfigInvalid: unsupported schema")
     source = config["source"]
     _, source_payload = confined_file(source["path"], RUN_ROOT, 1_048_576)
+    source_artifact_sha256 = hashlib.sha256(source_payload).hexdigest()
+    if source_artifact_sha256 != source["artifact_sha256"]:
+        raise VolumeSourceInvalid("mesoscopic source artifact digest differs")
     source_result = json.loads(source_payload)
+    claimed_result_sha256 = source_result.get("result_sha256")
+    logical_result_sha256 = canonical_sha256(
+        {key: value for key, value in source_result.items() if key != "result_sha256"}
+    )
     if (
         source_result.get("schema") != "sema.mesoscopic-result/v1"
-        or source_result.get("result_sha256") != source["result_sha256"]
+        or claimed_result_sha256 != source["result_sha256"]
+        or logical_result_sha256 != claimed_result_sha256
         or not source_result.get("transfer_pass")
     ):
-        raise ValueError("VolumeSourceInvalid: mesoscopic source identity differs")
-    return config, payload, source_result
+        raise VolumeSourceInvalid("mesoscopic source identity differs")
+    return config, payload, source_result, source_artifact_sha256
 
 
 def encode_rle(values: np.ndarray, max_bytes: int) -> str:
@@ -268,6 +372,9 @@ def tissue_scene(profile: dict[str, Any], seed: int) -> dict[str, Any]:
     )
     return {
         "schema": "sema.biological-tissue-instances/v1",
+        "geometry_origin": "simulated",
+        "geometry_fidelity": "derived_unvalidated",
+        "scientific_validated": False,
         "extent_um": extent.tolist(),
         "cell_count": len(types),
         "islet_count": len(centers),
@@ -419,6 +526,9 @@ def cellular_scene(profile: dict[str, Any], seed: int) -> dict[str, Any]:
     return {
         "schema": "sema.biological-cell-instances/v1",
         "entity_id": "CELL:BETA:0001",
+        "geometry_origin": "simulated",
+        "geometry_fidelity": "derived_unvalidated",
+        "scientific_validated": False,
         "radius_um": 10.0,
         "nucleus_radius_um": 4.1,
         "granules": encoded_array(granules, "<f4", 3),
@@ -465,13 +575,15 @@ def insulin_scene(profile: dict[str, Any]) -> dict[str, Any]:
 def detail_bindings(
     contexts: list[dict[str, Any]],
     molecular: dict[str, Any],
+    molecular_library: dict[str, Any],
 ) -> list[dict[str, Any]]:
     bindings = []
+    entries = {entry["key"]: entry for entry in molecular_library["entries"]}
+    source_bindings = molecular_library["bindings"]
     for context in contexts:
         context_id = context["id"]
-        canonical = context_id == "beta"
         bindings.append({
-            "id": f"{context_id}-to-cellular-detail-v2",
+            "id": f"{context_id}-to-cellular-detail-v3",
             "parent_scale": "tissue",
             "parent_selector": f"type={context_id}",
             "child_scale": "cellular",
@@ -482,30 +594,33 @@ def detail_bindings(
             "fidelity": "illustrative",
             "evidence_ids": [context["descriptor_profile_id"]],
         })
+        for profile in PHYSICAL_OBJECT_PROFILES:
+            binding_name = context_id if profile["source_binding"] == "context" else profile["source_binding"]
+            source = entries[source_bindings[binding_name]] if binding_name else None
+            bindings.append({
+                "id": f"{context_id}-{profile['kind']}-to-molecular-detail-v3",
+                "parent_scale": "cellular",
+                "parent_selector": f"context={context_id};kind={profile['kind']}",
+                "child_scale": "molecular",
+                "child_model_id": f"MOLECULAR:{source['key'].upper()}:SOURCE" if source else f"MOLECULAR:{context_id.upper()}:{profile['kind'].upper()}:PROFILE",
+                "default_child_kind": "source-atom" if source else "profile-atom",
+                "default_child_index": molecular["default_atom_index"] if source and source["key"] == "insulin" else 0,
+                "binding": f"{profile['label']} with digest-bound {source['label']} constituent" if source else f"{profile['label']} object-specific procedural molecular assembly",
+                "fidelity": "derived_unvalidated",
+                "evidence_ids": [source["source"]["sha256"]] if source else [context["descriptor_profile_id"]],
+            })
         bindings.append({
-            "id": f"{context_id}-cargo-to-molecular-detail-v2",
-            "parent_scale": "cellular",
-            "parent_selector": f"context={context_id};kind=protein",
-            "child_scale": "molecular",
-            "child_model_id": molecular["entity_id"] if canonical else f"MOLECULAR:{context_id.upper()}:PROFILE",
-            "default_child_kind": "protein-atom" if canonical else "profile-molecule",
-            "default_child_index": molecular["default_atom_index"] if canonical else 0,
-            "binding": "digest-bound insulin topology" if canonical else f"profile-bound illustrative {context['molecular_name']}",
-            "fidelity": "derived" if canonical else "illustrative",
-            "evidence_ids": [molecular["source_sha256"]] if canonical else [context["descriptor_profile_id"]],
+            "id": f"{context_id}-atom-to-neighborhood-detail-v3",
+            "parent_scale": "molecular",
+            "parent_selector": f"context={context_id};kind=atom",
+            "child_scale": "atomic",
+            "child_model_id": "NEIGHBORHOOD:SELECTED-OBJECT",
+            "default_child_kind": "atomic-neighborhood",
+            "default_child_index": 0,
+            "binding": "selected source or derived profile atom and bonded-neighborhood subset",
+            "fidelity": "derived_unvalidated",
+            "evidence_ids": [context["descriptor_profile_id"]],
         })
-    bindings.append({
-        "id": "atom-to-neighborhood-detail-v2",
-        "parent_scale": "molecular",
-        "parent_selector": "context=beta;kind=atom",
-        "child_scale": "atomic",
-        "child_model_id": "NEIGHBORHOOD:INSULIN:6S34",
-        "default_child_kind": "atomic-neighborhood",
-        "default_child_index": molecular["default_atom_index"],
-        "binding": "source atom and bonded-neighborhood subset",
-        "fidelity": "canonical",
-        "evidence_ids": [molecular["source_sha256"]],
-    })
     return bindings
 
 
@@ -567,7 +682,13 @@ def multiscale_scene(config: dict[str, Any]) -> dict[str, Any]:
             ],
             "propagation": "selected descendants receive detail; ancestors retain aggregate state",
         },
-        "detail_bindings": detail_bindings(cellular["contexts"], molecular),
+        "detail_bindings": detail_bindings(cellular["contexts"], molecular, molecular_library),
+        "physical_objects": {
+            "schema": "sema.cellular-physical-object-profiles/v1",
+            "fidelity": "derived_unvalidated",
+            "scientific_validated": False,
+            "profiles": [dict(profile) for profile in PHYSICAL_OBJECT_PROFILES],
+        },
         "molecular_library": molecular_library,
         "coupling": {
             "schema": "sema.multiscale-coupling/v1",
@@ -855,10 +976,11 @@ def cellular_volume(config: dict[str, Any], source: dict[str, Any]) -> dict[str,
         "schema": "sema.segment-volume/v1",
         "id": "cellular_spheroid_phantom_v1",
         "scale": "cellular",
-        "fidelity": "canonical",
+        "fidelity": "derived_unvalidated",
         "origin": "simulated",
+        "scientific_validated": False,
         "model_class": "bounded_reaction_diffusion_assay_phantom",
-        "warning": "Simulated assay phantom; not measured cell morphology",
+        "warning": "Simulated assay phantom; modeled geometry is derived and unvalidated, not measured cell morphology",
         "dimensions": dimensions,
         "voxel_size_um": profile["voxel_size_um"],
         "encoding": "rle-u8-v1",
@@ -916,10 +1038,11 @@ def tissue_volume(config: dict[str, Any]) -> dict[str, Any]:
         "schema": "sema.segment-volume/v1",
         "id": "tissue_perfusion_phantom_v1",
         "scale": "tissue",
-        "fidelity": "canonical",
+        "fidelity": "derived_unvalidated",
         "origin": "simulated",
+        "scientific_validated": False,
         "model_class": "bounded_reaction_diffusion_tissue_phantom",
-        "warning": "Simulated tissue phantom; not patient or microscopy data",
+        "warning": "Simulated tissue phantom; modeled geometry is derived and unvalidated, not patient or microscopy data",
         "dimensions": dimensions,
         "voxel_size_um": profile["voxel_size_um"],
         "encoding": "rle-u8-v1",
@@ -936,6 +1059,7 @@ def build_volumes(config: dict[str, Any], source: dict[str, Any]) -> dict[str, A
             "schema": source["schema"],
             "profile_id": source["profile_id"],
             "result_sha256": source["result_sha256"],
+            "artifact_sha256": source["artifact_sha256"],
             "observed_monomer_micromolar": source["observed_monomer_micromolar"],
             "observed_dimer_micromolar": source["observed_dimer_micromolar"],
             "simulated_time_s": source["simulated_time_s"],
@@ -947,7 +1071,8 @@ def build_volumes(config: dict[str, Any], source: dict[str, Any]) -> dict[str, A
 
 
 def evaluate_profile(config_path: str) -> tuple[dict[str, Any], dict[str, Any]]:
-    config, config_payload, source = load_profile(config_path)
+    config, config_payload, source, source_artifact_sha256 = load_profile(config_path)
+    source["artifact_sha256"] = source_artifact_sha256
     validation = config["validation"]
     frame_count = int(config["simulation"]["frames"])
     if frame_count < 2 or frame_count > int(validation["max_frames"]):
@@ -957,8 +1082,8 @@ def evaluate_profile(config_path: str) -> tuple[dict[str, Any], dict[str, Any]]:
         if len(dimensions) != 3 or min(dimensions) < 4 or math.prod(dimensions) > int(validation["max_voxels_per_frame"]):
             raise ValueError(f"VolumeConfigInvalid: {scale} dimensions exceed contract")
     volumes = build_volumes(config, source)
-    volume_payload = json.dumps(volumes, sort_keys=True, separators=(",", ":")).encode()
-    repeated_sha256 = canonical_sha256(build_volumes(config, source))
+    volume_payload = json.dumps(volumes, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+    repeated_sha256 = sema_canonical_sha256(build_volumes(config, source))
     volume_sha256 = hashlib.sha256(volume_payload).hexdigest()
     cellular = volumes["cellular"]
     tissue = volumes["tissue"]
@@ -978,7 +1103,10 @@ def evaluate_profile(config_path: str) -> tuple[dict[str, Any], dict[str, Any]]:
         and len({frame["signal_sha256"] for frame in tissue["frames"]}) == frame_count
     )
     deterministic_pass = volume_sha256 == repeated_sha256
-    source_binding_pass = source["result_sha256"] == config["source"]["result_sha256"]
+    source_binding_pass = (
+        source["result_sha256"] == config["source"]["result_sha256"]
+        and source_artifact_sha256 == config["source"]["artifact_sha256"]
+    )
     phase10_technical_pass = (
         deterministic_pass
         and source_binding_pass
@@ -994,6 +1122,7 @@ def evaluate_profile(config_path: str) -> tuple[dict[str, Any], dict[str, Any]]:
         "profile_id": config["id"],
         "config_sha256": hashlib.sha256(config_payload).hexdigest(),
         "source_result_sha256": source["result_sha256"],
+        "source_artifact_sha256": source_artifact_sha256,
         "frames": frame_count,
         "frame_interval_s": float(config["simulation"]["frame_interval_s"]),
         "cellular_voxels": math.prod(cellular["dimensions"]),
@@ -1013,7 +1142,7 @@ def evaluate_profile(config_path: str) -> tuple[dict[str, Any], dict[str, Any]]:
         "evidence_class": "bounded_simulated_volume" if phase10_technical_pass else "failed_simulated_volume",
         "volumes": volumes,
     }
-    result["result_sha256"] = canonical_sha256(result)
+    result["result_sha256"] = sema_canonical_sha256(result)
     return result, validation
 
 
@@ -1021,7 +1150,7 @@ def run_profile(config_path: str, output_path: str) -> dict[str, Any]:
     result, validation = evaluate_profile(config_path)
     output = confined_output(output_path)
     output.parent.mkdir(parents=True, exist_ok=True)
-    payload = (json.dumps(result, sort_keys=True, separators=(",", ":")) + "\n").encode()
+    payload = (json.dumps(result, sort_keys=True, separators=(",", ":"), ensure_ascii=False) + "\n").encode()
     if len(payload) > int(validation["max_output_bytes"]):
         raise ValueError("ResourceLimit: volume result exceeds output contract")
     temporary = output.with_suffix(".json.tmp")

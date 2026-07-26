@@ -12,7 +12,7 @@ use num_rational::BigRational;
 use sema_core::math_ast::*;
 
 use crate::approx_domains::Complex64;
-use crate::eval::{EvalCtx, R};
+use crate::eval::{constant_vars, EvalCtx, R};
 use crate::value::{exact_decimal_literal, exact_integer_literal, FuncBody, MathError, MathValue};
 
 const MAX_AUTODIFF_DIMENSION: usize = 1_000_000;
@@ -187,7 +187,7 @@ impl EvalCtx {
     /// target, or w.r.t. all free scalar variables of a bare expression.
     fn grad(&mut self, target: &MathExpr) -> R<MathValue> {
         if let MathKind::Call { func, .. } = &target.kind {
-            if matches!(&func.kind, MathKind::Name(name) if self.funcs.contains_key(name)) {
+            if matches!(&func.kind, MathKind::Name(name) if self.has_func(name)) {
                 let g = self.grad_call(target)?;
                 return Ok(if g.len() == 1 {
                     MathValue::Num(g[0])
@@ -236,7 +236,7 @@ impl EvalCtx {
 
     fn full_derivative(&mut self, target: &MathExpr, operation: &str) -> R<(DVal, usize)> {
         if let MathKind::Call { func, .. } = &target.kind {
-            if matches!(&func.kind, MathKind::Name(name) if self.funcs.contains_key(name)) {
+            if matches!(&func.kind, MathKind::Name(name) if self.has_func(name)) {
                 return self.dual_call_first_argument(target, operation);
             }
         }
@@ -280,13 +280,9 @@ impl EvalCtx {
                 })
             }
         };
-        let function = self
-            .funcs
-            .get(&function_name)
-            .cloned()
-            .ok_or(MathError::Undefined {
-                name: function_name,
-            })?;
+        let function = self.func(&function_name).ok_or(MathError::Undefined {
+            name: function_name,
+        })?;
         checked_call_arity(function.params.len(), args.len())?;
         let arguments = args
             .iter()
@@ -305,7 +301,7 @@ impl EvalCtx {
         checked_seed(dimension, operation)?;
         let seeded = seed_var(first, dimension, operation)?;
         let saved = std::mem::take(&mut self.vars);
-        self.vars = EvalCtx::new().vars;
+        self.vars = constant_vars();
         for (parameter, argument) in function.params.iter().zip(&arguments) {
             self.set_var(parameter, argument.clone());
         }
@@ -873,14 +869,14 @@ impl EvalCtx {
             };
         }
         // Inline a user-defined pure function.
-        if let Some(fv) = self.funcs.get(&name).cloned() {
+        if let Some(fv) = self.func(&name) {
             checked_call_arity(fv.params.len(), args.len())?;
             let mut inner: BTreeMap<String, DVal> = BTreeMap::new();
             for (p, a) in fv.params.iter().zip(args.iter()) {
                 inner.insert(p.clone(), self.eval_dual(a, denv, dim)?);
             }
             let saved = std::mem::take(&mut self.vars);
-            self.vars = EvalCtx::new().vars;
+            self.vars = constant_vars();
             for (param, value) in &inner {
                 self.vars.insert(param.clone(), primal_value(value));
             }
@@ -902,10 +898,10 @@ impl EvalCtx {
     ) -> R<DVal> {
         match body {
             FuncBody::Expr(e) => self.eval_dual(e, &denv, dim),
-            FuncBody::Block(items) => {
+            FuncBody::Block(def) => {
                 let mut denv = denv;
                 let mut last: Option<DVal> = None;
-                for it in items {
+                for it in &def.body {
                     match &it.kind {
                         EqItemKind::Define {
                             name,
@@ -933,6 +929,15 @@ impl EvalCtx {
                     }
                 }
                 last.ok_or(nd("differentiated function has no result"))
+            }
+            // Unreachable today: `apply_dual` is only entered from `dual_call`
+            // via a *named* lookup in the equation table, and a `∘`-built
+            // callable is a value, never a table entry. A composed callable
+            // reached syntactically (`(f ∘ g)(x)`) is already refused earlier
+            // as a non-named call. Fail typed rather than panic so a future
+            // caller gets a diagnostic instead of an abort.
+            FuncBody::Native { .. } | FuncBody::Compose { .. } => {
+                Err(nd("composed callable in a differentiated expression"))
             }
         }
     }

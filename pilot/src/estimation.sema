@@ -7,14 +7,14 @@ from pilot.equations import forecast_residual
 from std.adaptive_dynamics import CandidateValidation, ModelDescriptor, ModelLifecycle, SelectionPolicy, model_with_lifecycle, validate_candidate
 
 
-def mean(values: list[f64]) -> f64 !{}:
+pub def mean(values: list[f64]) -> f64 !{}:
     require len(values) > 0
     mut total = 0.0
     for value in values:
         total = total + value
     return total / f64(len(values))
 
-def maximum(values: list[f64]) -> f64 !{}:
+pub def maximum(values: list[f64]) -> f64 !{}:
     require len(values) > 0
     mut largest = values[0]
     for value in values:
@@ -23,7 +23,7 @@ def maximum(values: list[f64]) -> f64 !{}:
     return largest
 
 
-def population_scale(values: list[f64], center: f64) -> f64 !{}:
+pub def population_scale(values: list[f64], center: f64) -> f64 !{}:
     require len(values) > 0
     mut squared = 0.0
     for value in values:
@@ -32,7 +32,7 @@ def population_scale(values: list[f64], center: f64) -> f64 !{}:
     return math.sqrt(squared / f64(len(values)))
 
 
-def transition_errors(stream: list[Observation], start: int, count: int, dt: f64, parameters: LorenzParameters) -> list[f64] !{}:
+pub def transition_errors(stream: list[Observation], start: int, count: int, dt: f64, parameters: LorenzParameters) -> list[f64] !{}:
     require start >= 0 and count > 0 and start + count < len(stream)
     mut errors = []
     for offset in range(count):
@@ -41,11 +41,11 @@ def transition_errors(stream: list[Observation], start: int, count: int, dt: f64
     return errors
 
 
-def window_error(stream: list[Observation], start: int, count: int, dt: f64, parameters: LorenzParameters) -> f64 !{}:
+pub def window_error(stream: list[Observation], start: int, count: int, dt: f64, parameters: LorenzParameters) -> f64 !{}:
     return mean(transition_errors(stream, start, count, dt, parameters))
 
 
-def descriptor(id: str, parameters: LorenzParameters, lifecycle: ModelLifecycle, fit_error: f64, validation_error: f64, created_at: f64, activated_step: int) -> ModelDescriptor !{}:
+def descriptor(id: str, parameters: LorenzParameters, lifecycle: ModelLifecycle, fit_error: f64, validation_error: f64, created_at: f64, activated_step: int) !{}:
     assumption = benchmark_assumption("ode-family", "Lorenz state remains inside the bounded benchmark region", created_at, true)
     return ModelDescriptor(
         id=id,
@@ -64,7 +64,7 @@ def descriptor(id: str, parameters: LorenzParameters, lifecycle: ModelLifecycle,
     )
 
 
-def parameters_from_model(model: ModelDescriptor) -> LorenzParameters !{}:
+pub def parameters_from_model(model: ModelDescriptor) -> LorenzParameters !{}:
     require len(model.parameters) == 4
     family = ModelFamily.nominal
     if model.family == "forced":
@@ -72,11 +72,11 @@ def parameters_from_model(model: ModelDescriptor) -> LorenzParameters !{}:
     return LorenzParameters(sigma=model.parameters[0], rho=model.parameters[1], beta=model.parameters[2], forcing=model.parameters[3], family=family)
 
 
-def active_nominal(baseline_error: f64) -> ModelDescriptor !{}:
+pub def active_nominal(baseline_error: f64) -> ModelDescriptor !{}:
     return descriptor("nominal-v1", nominal_parameters(), ModelLifecycle.active, baseline_error, baseline_error, 0.0, 0)
 
 
-def best_parameter_candidate(stream: list[Observation], training_start: int, training_count: int, validation_start: int, validation_count: int, dt: f64, active: ModelDescriptor, policy: SelectionPolicy) -> CandidateValidation !{}:
+def best_parameter_candidate(stream: list[Observation], training_start: int, training_count: int, validation_start: int, validation_count: int, dt: f64, active: ModelDescriptor, policy: SelectionPolicy) !{}:
     rhos = [26.0, 27.0, 28.0, 29.0, 30.0]
     mut best_rho = rhos[0]
     mut best_training = window_error(stream, training_start, training_count, dt, LorenzParameters(sigma=10.0, rho=best_rho, beta=8.0 / 3.0, forcing=0.0, family=ModelFamily.nominal))
@@ -96,7 +96,7 @@ def best_parameter_candidate(stream: list[Observation], training_start: int, tra
     return validate_candidate(evaluated_active, candidate, best_training, validation_error, 0, [evidence], evidence.observed_at, policy)
 
 
-def best_structural_candidate(stream: list[Observation], training_start: int, training_count: int, validation_start: int, validation_count: int, dt: f64, active: ModelDescriptor, policy: SelectionPolicy) -> CandidateValidation !{}:
+def best_structural_candidate(stream: list[Observation], training_start: int, training_count: int, validation_start: int, validation_count: int, dt: f64, active: ModelDescriptor, policy: SelectionPolicy) !{}:
     forcings = [4.0, 6.0, 8.0, 10.0, 12.0]
     mut best_forcing = forcings[0]
     mut best_training = window_error(stream, training_start, training_count, dt, forced_parameters(best_forcing))
@@ -116,7 +116,7 @@ def best_structural_candidate(stream: list[Observation], training_start: int, tr
     return validate_candidate(evaluated_active, candidate, best_training, validation_error, 0, [evidence], evidence.observed_at, policy)
 
 
-def fit_candidates(stream: list[Observation], training_start: int, training_count: int, validation_start: int, validation_count: int, dt: f64, active: ModelDescriptor, policy: SelectionPolicy) -> CandidateBundle !{}:
+pub def fit_candidates(stream: list[Observation], training_start: int, training_count: int, validation_start: int, validation_count: int, dt: f64, active: ModelDescriptor, policy: SelectionPolicy) -> CandidateBundle !{}:
     parameter = best_parameter_candidate(stream, training_start, training_count, validation_start, validation_count, dt, active, policy)
     structural = best_structural_candidate(stream, training_start, training_count, validation_start, validation_count, dt, active, policy)
     return CandidateBundle(parameter=parameter, structural=structural)

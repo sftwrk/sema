@@ -1,0 +1,919 @@
+{
+  "schema": "sema.circuitframe-presentation-assets/v1",
+  "source": {
+    "id": "printables-model-1111101-stl-4641564",
+    "sha256": "aaf8a0da316b913b4559bcaa84f5a8cb9ae3e306b1297ee5d6e53b0c9ce0561b",
+    "license": "CC-BY-4.0",
+    "attribution": "Tesla Model Y (high detail) by Spark Models, remixed from SueRoger, used under CC BY 4.0."
+  },
+  "transformation": {
+    "axis_mapping": "source +Y to vehicle +X; source -X to vehicle +Y; source +Z to vehicle +Z",
+    "target_dimensions_m": {
+      "length_m": 4.75,
+      "width_m": 1.921,
+      "height_m": 1.624
+    },
+    "scale_by_source_axis": {
+      "x": 0.022271958436178557,
+      "y": 0.024205480656225,
+      "z": 0.024491676019087916
+    },
+    "centering": "longitudinal and lateral center at origin; minimum Z at ground"
+  },
+  "process": {
+    "tool": "CircuitFrame deterministic weld, quadric-decimation and closure-segmentation LOD builder",
+    "debranding": "Dense front and rear badge triangle regions are excluded before welding and replaced with neutral unbranded surfaces; final legal review remains required.",
+    "source_wheels": "The four 252-facet wheel components in the pinned source STL are preserved as separate tire/rim meshes, radially material-segmented, and animated around their measured source centers.",
+    "weld_tolerance_m": 0.00001,
+    "segmentation_crease_angle_deg": 35,
+    "panel_gap_probe_m": 0.003,
+    "simplifier": "meshoptimizer quadric error simplification via three/addons/libs/meshopt_simplifier.module.js with locked mesh borders",
+    "input_triangles": 1607862,
+    "welded_body_triangles": 1598590,
+    "degenerate_body_triangles": 0,
+    "note": "Visualization LODs only. Source-wheel separation and closure segmentation preserve presentation geometry but do not create engineering CAD, CFD, crash, manufacturing, or homologation authority."
+  },
+  "closures": [
+    {
+      "id": "door-front-left",
+      "mesh": "model-y-community-reference-closure-door-front-left",
+      "hinge_origin_m": [
+        -0.9475498795509338,
+        -0.7814554968919251,
+        0.7629363536834717
+      ],
+      "hinge_axis": [
+        0,
+        0,
+        -1
+      ],
+      "open_rad": 1.05,
+      "kind": "door",
+      "bounds_m": {
+        "minimum": [
+          -1.0436650514602661,
+          -0.9605000019073486,
+          0.26083385944366455
+        ],
+        "maximum": [
+          0.2761489748954773,
+          -0.6351273059844971,
+          1.2650388479232788
+        ]
+      },
+      "source_triangles": 42140
+    },
+    {
+      "id": "door-rear-left",
+      "mesh": "model-y-community-reference-closure-door-rear-left",
+      "hinge_origin_m": [
+        0.23195862770080566,
+        -0.8087243959444983,
+        0.8540858775377274
+      ],
+      "hinge_axis": [
+        0,
+        0,
+        -1
+      ],
+      "open_rad": 1.05,
+      "kind": "door",
+      "bounds_m": {
+        "minimum": [
+          0.004732757806777954,
+          -0.8699138760566711,
+          0.27697864174842834
+        ],
+        "maximum": [
+          1.3108625411987305,
+          -0.5072108507156372,
+          1.4311931133270264
+        ]
+      },
+      "source_triangles": 28734
+    },
+    {
+      "id": "door-front-right",
+      "mesh": "model-y-community-reference-closure-door-front-right",
+      "hinge_origin_m": [
+        -0.9474956393241882,
+        0.7814656219204312,
+        0.7299900650978088
+      ],
+      "hinge_axis": [
+        0,
+        0,
+        1
+      ],
+      "open_rad": 1.05,
+      "kind": "door",
+      "bounds_m": {
+        "minimum": [
+          -1.0436650514602661,
+          0.6587339043617249,
+          0.26083385944366455
+        ],
+        "maximum": [
+          0.2761489748954773,
+          0.9605000019073486,
+          1.1991462707519531
+        ]
+      },
+      "source_triangles": 42055
+    },
+    {
+      "id": "door-rear-right",
+      "mesh": "model-y-community-reference-closure-door-rear-right",
+      "hinge_origin_m": [
+        0.23195862770080566,
+        0.8079048470983643,
+        0.8545237332582474
+      ],
+      "hinge_axis": [
+        0,
+        0,
+        1
+      ],
+      "open_rad": 1.05,
+      "kind": "door",
+      "bounds_m": {
+        "minimum": [
+          0.004732757806777954,
+          0.5071595311164856,
+          0.27697864174842834
+        ],
+        "maximum": [
+          1.3108625411987305,
+          0.8698626756668091,
+          1.4320688247680664
+        ]
+      },
+      "source_triangles": 28466
+    },
+    {
+      "id": "hood",
+      "mesh": "model-y-community-reference-closure-hood",
+      "hinge_origin_m": [
+        -1.169258713722229,
+        -0.000025659799575805664,
+        1.0451033845283375
+      ],
+      "hinge_axis": [
+        0,
+        1,
+        0
+      ],
+      "open_rad": 0.8,
+      "kind": "hood",
+      "bounds_m": {
+        "minimum": [
+          -2.2826709747314453,
+          -0.642706036567688,
+          0.7711728811264038
+        ],
+        "maximum": [
+          -1.148759126663208,
+          0.6426547169685364,
+          1.0921528339385986
+        ]
+      },
+      "source_triangles": 18279
+    },
+    {
+      "id": "hatch",
+      "mesh": "model-y-community-reference-closure-hatch",
+      "hinge_origin_m": [
+        1.3638720372015012,
+        -0.00002562999725341797,
+        1.4585570096969604
+      ],
+      "hinge_axis": [
+        0,
+        -1,
+        0
+      ],
+      "open_rad": 1.15,
+      "kind": "hatch",
+      "bounds_m": {
+        "minimum": [
+          1.2086892127990723,
+          -0.6246297359466553,
+          0.9310334920883179
+        ],
+        "maximum": [
+          2.353851556777954,
+          0.6245784759521484,
+          1.4896974563598633
+        ]
+      },
+      "source_triangles": 70891
+    }
+  ],
+  "lods": [
+    {
+      "id": "hero",
+      "path": "model-y-hero.glb",
+      "bytes": 25181052,
+      "sha256": "4d6657c313118c7978398ba2e8d6f5888208e03f626848ec5c6c3db90facd088",
+      "vertices": 636440,
+      "triangles": 823792,
+      "shell_error_target_m": 0.0002,
+      "shell_error_m": 0.00019999842334073037,
+      "crease_angle_deg": 35,
+      "feature_lock_angle_deg": 100,
+      "complexity_cap": {
+        "vertices": 700000,
+        "triangles": 900000
+      },
+      "bounds_drift_m": [
+        0,
+        3.814697224768793e-9,
+        -4.6730041614040374e-8
+      ],
+      "removed_brand_region_triangles": {
+        "front_badge": 3965,
+        "rear_badge": 4299
+      },
+      "parts": [
+        {
+          "id": "body",
+          "vertices": 581608,
+          "triangles": 762159,
+          "simplification_error_m": 0.00019849232921842486,
+          "locked_vertices": 44922,
+          "normals_per_vertex": 1.5210329073139859,
+          "crease_reference_mean_deg": 6.949288890873463,
+          "crease_reference_max_deg": 98.34343915441704
+        },
+        {
+          "id": "closure-door-front-left",
+          "vertices": 8106,
+          "triangles": 8732,
+          "simplification_error_m": 0.00019933900330215693,
+          "locked_vertices": 2053,
+          "normals_per_vertex": 1.7324214575764052,
+          "crease_reference_mean_deg": 6.837275275076068,
+          "crease_reference_max_deg": 80.96063425012417
+        },
+        {
+          "id": "closure-door-rear-left",
+          "vertices": 6614,
+          "triangles": 6604,
+          "simplification_error_m": 0.00019928159599658102,
+          "locked_vertices": 1648,
+          "normals_per_vertex": 1.7904710341093666,
+          "crease_reference_mean_deg": 5.8202506380581225,
+          "crease_reference_max_deg": 76.78653573745154
+        },
+        {
+          "id": "closure-door-front-right",
+          "vertices": 7935,
+          "triangles": 8545,
+          "simplification_error_m": 0.00019730110943783075,
+          "locked_vertices": 2008,
+          "normals_per_vertex": 1.7306434023991275,
+          "crease_reference_mean_deg": 6.778618872004557,
+          "crease_reference_max_deg": 79.87685977492269
+        },
+        {
+          "id": "closure-door-rear-right",
+          "vertices": 6366,
+          "triangles": 6536,
+          "simplification_error_m": 0.00019924540538340807,
+          "locked_vertices": 1610,
+          "normals_per_vertex": 1.7355507088331517,
+          "crease_reference_mean_deg": 5.661494549590232,
+          "crease_reference_max_deg": 84.397825390643
+        },
+        {
+          "id": "closure-hood",
+          "vertices": 6917,
+          "triangles": 7469,
+          "simplification_error_m": 0.00019999842334073037,
+          "locked_vertices": 1681,
+          "normals_per_vertex": 1.67644207464857,
+          "crease_reference_mean_deg": 5.737809997126931,
+          "crease_reference_max_deg": 73.74746323272305
+        },
+        {
+          "id": "closure-hatch",
+          "vertices": 17294,
+          "triangles": 22739,
+          "simplification_error_m": 0.0001980702654691413,
+          "locked_vertices": 2787,
+          "normals_per_vertex": 1.4322153209109731,
+          "crease_reference_mean_deg": 4.244957021827935,
+          "crease_reference_max_deg": 90
+        },
+        {
+          "id": "wheel-front-left-tire",
+          "vertices": 200,
+          "triangles": 120,
+          "simplification_error_m": 0,
+          "locked_vertices": 0,
+          "normals_per_vertex": 2.0833333333333335,
+          "crease_reference_mean_deg": 0.0022824860458916,
+          "crease_reference_max_deg": 0.015805334691644243
+        },
+        {
+          "id": "wheel-front-left-rim",
+          "vertices": 200,
+          "triangles": 132,
+          "simplification_error_m": 0,
+          "locked_vertices": 0,
+          "normals_per_vertex": 1.9230769230769231,
+          "crease_reference_mean_deg": 0.0024894318987427693,
+          "crease_reference_max_deg": 0.016283230037347295
+        },
+        {
+          "id": "wheel-rear-left-tire",
+          "vertices": 200,
+          "triangles": 120,
+          "simplification_error_m": 0,
+          "locked_vertices": 0,
+          "normals_per_vertex": 2.0833333333333335,
+          "crease_reference_mean_deg": 0.003169235354376849,
+          "crease_reference_max_deg": 0.015278964857850366
+        },
+        {
+          "id": "wheel-rear-left-rim",
+          "vertices": 200,
+          "triangles": 132,
+          "simplification_error_m": 0,
+          "locked_vertices": 0,
+          "normals_per_vertex": 1.9230769230769231,
+          "crease_reference_mean_deg": 0.002316116248322416,
+          "crease_reference_max_deg": 0.015267640163552768
+        },
+        {
+          "id": "wheel-front-right-tire",
+          "vertices": 200,
+          "triangles": 120,
+          "simplification_error_m": 0,
+          "locked_vertices": 0,
+          "normals_per_vertex": 2.0833333333333335,
+          "crease_reference_mean_deg": 0.002097175455994252,
+          "crease_reference_max_deg": 0.016795693893886045
+        },
+        {
+          "id": "wheel-front-right-rim",
+          "vertices": 200,
+          "triangles": 132,
+          "simplification_error_m": 0,
+          "locked_vertices": 0,
+          "normals_per_vertex": 1.9230769230769231,
+          "crease_reference_mean_deg": 0.0022050203355462993,
+          "crease_reference_max_deg": 0.016112385926307347
+        },
+        {
+          "id": "wheel-rear-right-tire",
+          "vertices": 200,
+          "triangles": 120,
+          "simplification_error_m": 0,
+          "locked_vertices": 0,
+          "normals_per_vertex": 2.0833333333333335,
+          "crease_reference_mean_deg": 0.002794798111462569,
+          "crease_reference_max_deg": 0.016345788095535444
+        },
+        {
+          "id": "wheel-rear-right-rim",
+          "vertices": 200,
+          "triangles": 132,
+          "simplification_error_m": 0,
+          "locked_vertices": 0,
+          "normals_per_vertex": 1.9230769230769231,
+          "crease_reference_mean_deg": 0.00214961102166084,
+          "crease_reference_max_deg": 0.015389649464960646
+        }
+      ],
+      "separated_source_wheels": [
+        {
+          "corner": "front-left",
+          "center": [
+            -1.4651205029315018,
+            -0.6152472614964959,
+            0.3753609617894241
+          ],
+          "welded_center": [
+            -1.4651204943656921,
+            -0.6152472645044327,
+            0.37536097317934036
+          ],
+          "source_facets": 252
+        },
+        {
+          "corner": "rear-left",
+          "center": [
+            1.4073401487579251,
+            -0.6152472614964959,
+            0.3753609617894241
+          ],
+          "welded_center": [
+            1.4073401093482971,
+            -0.6152472645044327,
+            0.37536097317934036
+          ],
+          "source_facets": 252
+        },
+        {
+          "corner": "front-right",
+          "center": [
+            -1.4651205029315018,
+            0.6182796816186581,
+            0.3753604829692352
+          ],
+          "welded_center": [
+            -1.4651204943656921,
+            0.6182796657085419,
+            0.37536048144102097
+          ],
+          "source_facets": 252
+        },
+        {
+          "corner": "rear-right",
+          "center": [
+            1.4073401487579251,
+            0.6182796816186581,
+            0.3753612771100363
+          ],
+          "welded_center": [
+            1.4073401093482971,
+            0.6182796657085419,
+            0.37536126747727394
+          ],
+          "source_facets": 252
+        }
+      ]
+    },
+    {
+      "id": "medium",
+      "path": "model-y-medium.glb",
+      "bytes": 12746064,
+      "sha256": "c41f343f29a838f9bc11b494bfeb830b29d64794fe929349574a6f7b4ba9af3e",
+      "vertices": 351249,
+      "triangles": 357926,
+      "shell_error_target_m": 0.0005,
+      "shell_error_m": 0.0004982986720278859,
+      "crease_angle_deg": 35,
+      "feature_lock_angle_deg": 100,
+      "complexity_cap": {
+        "vertices": 390000,
+        "triangles": 400000
+      },
+      "bounds_drift_m": [
+        0,
+        3.814697224768793e-9,
+        -4.6730041614040374e-8
+      ],
+      "removed_brand_region_triangles": {
+        "front_badge": 3965,
+        "rear_badge": 4299
+      },
+      "parts": [
+        {
+          "id": "body",
+          "vertices": 317897,
+          "triangles": 330799,
+          "simplification_error_m": 0.0004968098364770412,
+          "locked_vertices": 44922,
+          "normals_per_vertex": 1.9069662813506656,
+          "crease_reference_mean_deg": 5.952382841829979,
+          "crease_reference_max_deg": 151.66041020846274
+        },
+        {
+          "id": "closure-door-front-left",
+          "vertices": 5462,
+          "triangles": 4708,
+          "simplification_error_m": 0.0004982986720278859,
+          "locked_vertices": 2053,
+          "normals_per_vertex": 2.0479940007499065,
+          "crease_reference_mean_deg": 6.823911720348095,
+          "crease_reference_max_deg": 77.65956158392797
+        },
+        {
+          "id": "closure-door-rear-left",
+          "vertices": 4495,
+          "triangles": 3392,
+          "simplification_error_m": 0.0004954131436534226,
+          "locked_vertices": 1648,
+          "normals_per_vertex": 2.1527777777777777,
+          "crease_reference_mean_deg": 5.40665416513461,
+          "crease_reference_max_deg": 76.25426538070437
+        },
+        {
+          "id": "closure-door-front-right",
+          "vertices": 5286,
+          "triangles": 4613,
+          "simplification_error_m": 0.0004958289791829884,
+          "locked_vertices": 2008,
+          "normals_per_vertex": 2.018327605956472,
+          "crease_reference_mean_deg": 6.833134599382469,
+          "crease_reference_max_deg": 75.64255520356329
+        },
+        {
+          "id": "closure-door-rear-right",
+          "vertices": 4362,
+          "triangles": 3342,
+          "simplification_error_m": 0.0004958737990818918,
+          "locked_vertices": 1610,
+          "normals_per_vertex": 2.1062288749396427,
+          "crease_reference_mean_deg": 5.41392434276478,
+          "crease_reference_max_deg": 74.10576671529046
+        },
+        {
+          "id": "closure-hood",
+          "vertices": 4850,
+          "triangles": 4089,
+          "simplification_error_m": 0.0004965057596564293,
+          "locked_vertices": 1681,
+          "normals_per_vertex": 1.9909688013136289,
+          "crease_reference_mean_deg": 5.573742526460994,
+          "crease_reference_max_deg": 79.03294673401749
+        },
+        {
+          "id": "closure-hatch",
+          "vertices": 7297,
+          "triangles": 5975,
+          "simplification_error_m": 0.0004940482322126627,
+          "locked_vertices": 2787,
+          "normals_per_vertex": 1.9753654574986466,
+          "crease_reference_mean_deg": 5.5021847727089055,
+          "crease_reference_max_deg": 73.21013295114275
+        },
+        {
+          "id": "wheel-front-left-tire",
+          "vertices": 200,
+          "triangles": 120,
+          "simplification_error_m": 0,
+          "locked_vertices": 0,
+          "normals_per_vertex": 2.0833333333333335,
+          "crease_reference_mean_deg": 0.0022824860458916,
+          "crease_reference_max_deg": 0.015805334691644243
+        },
+        {
+          "id": "wheel-front-left-rim",
+          "vertices": 200,
+          "triangles": 132,
+          "simplification_error_m": 0,
+          "locked_vertices": 0,
+          "normals_per_vertex": 1.9230769230769231,
+          "crease_reference_mean_deg": 0.0024894318987427693,
+          "crease_reference_max_deg": 0.016283230037347295
+        },
+        {
+          "id": "wheel-rear-left-tire",
+          "vertices": 200,
+          "triangles": 120,
+          "simplification_error_m": 0,
+          "locked_vertices": 0,
+          "normals_per_vertex": 2.0833333333333335,
+          "crease_reference_mean_deg": 0.003169235354376849,
+          "crease_reference_max_deg": 0.015278964857850366
+        },
+        {
+          "id": "wheel-rear-left-rim",
+          "vertices": 200,
+          "triangles": 132,
+          "simplification_error_m": 0,
+          "locked_vertices": 0,
+          "normals_per_vertex": 1.9230769230769231,
+          "crease_reference_mean_deg": 0.002316116248322416,
+          "crease_reference_max_deg": 0.015267640163552768
+        },
+        {
+          "id": "wheel-front-right-tire",
+          "vertices": 200,
+          "triangles": 120,
+          "simplification_error_m": 0,
+          "locked_vertices": 0,
+          "normals_per_vertex": 2.0833333333333335,
+          "crease_reference_mean_deg": 0.002097175455994252,
+          "crease_reference_max_deg": 0.016795693893886045
+        },
+        {
+          "id": "wheel-front-right-rim",
+          "vertices": 200,
+          "triangles": 132,
+          "simplification_error_m": 0,
+          "locked_vertices": 0,
+          "normals_per_vertex": 1.9230769230769231,
+          "crease_reference_mean_deg": 0.0022050203355462993,
+          "crease_reference_max_deg": 0.016112385926307347
+        },
+        {
+          "id": "wheel-rear-right-tire",
+          "vertices": 200,
+          "triangles": 120,
+          "simplification_error_m": 0,
+          "locked_vertices": 0,
+          "normals_per_vertex": 2.0833333333333335,
+          "crease_reference_mean_deg": 0.002794798111462569,
+          "crease_reference_max_deg": 0.016345788095535444
+        },
+        {
+          "id": "wheel-rear-right-rim",
+          "vertices": 200,
+          "triangles": 132,
+          "simplification_error_m": 0,
+          "locked_vertices": 0,
+          "normals_per_vertex": 1.9230769230769231,
+          "crease_reference_mean_deg": 0.00214961102166084,
+          "crease_reference_max_deg": 0.015389649464960646
+        }
+      ],
+      "separated_source_wheels": [
+        {
+          "corner": "front-left",
+          "center": [
+            -1.4651205029315018,
+            -0.6152472614964959,
+            0.3753609617894241
+          ],
+          "welded_center": [
+            -1.4651204943656921,
+            -0.6152472645044327,
+            0.37536097317934036
+          ],
+          "source_facets": 252
+        },
+        {
+          "corner": "rear-left",
+          "center": [
+            1.4073401487579251,
+            -0.6152472614964959,
+            0.3753609617894241
+          ],
+          "welded_center": [
+            1.4073401093482971,
+            -0.6152472645044327,
+            0.37536097317934036
+          ],
+          "source_facets": 252
+        },
+        {
+          "corner": "front-right",
+          "center": [
+            -1.4651205029315018,
+            0.6182796816186581,
+            0.3753604829692352
+          ],
+          "welded_center": [
+            -1.4651204943656921,
+            0.6182796657085419,
+            0.37536048144102097
+          ],
+          "source_facets": 252
+        },
+        {
+          "corner": "rear-right",
+          "center": [
+            1.4073401487579251,
+            0.6182796816186581,
+            0.3753612771100363
+          ],
+          "welded_center": [
+            1.4073401093482971,
+            0.6182796657085419,
+            0.37536126747727394
+          ],
+          "source_facets": 252
+        }
+      ]
+    },
+    {
+      "id": "compact",
+      "path": "model-y-compact.glb",
+      "bytes": 6442844,
+      "sha256": "c6070775ae904dd238457583e70f84b3514092cf6661fd3d2103419e625257c1",
+      "vertices": 192383,
+      "triangles": 150394,
+      "shell_error_target_m": 0.0015,
+      "shell_error_m": 0.0014986420283094049,
+      "crease_angle_deg": 35,
+      "feature_lock_angle_deg": 100,
+      "complexity_cap": {
+        "vertices": 215000,
+        "triangles": 170000
+      },
+      "bounds_drift_m": [
+        0,
+        3.814697224768793e-9,
+        -4.6730041614040374e-8
+      ],
+      "removed_brand_region_triangles": {
+        "front_badge": 3965,
+        "rear_badge": 4299
+      },
+      "parts": [
+        {
+          "id": "body",
+          "vertices": 162425,
+          "triangles": 128427,
+          "simplification_error_m": 0.0014909362653270364,
+          "locked_vertices": 44922,
+          "normals_per_vertex": 2.478862706794457,
+          "crease_reference_mean_deg": 5.0965004093278,
+          "crease_reference_max_deg": 96.01665635545909
+        },
+        {
+          "id": "closure-door-front-left",
+          "vertices": 4935,
+          "triangles": 3896,
+          "simplification_error_m": 0.0014964675065129995,
+          "locked_vertices": 2053,
+          "normals_per_vertex": 2.1826625386996903,
+          "crease_reference_mean_deg": 7.152898489052256,
+          "crease_reference_max_deg": 61.957597036734185
+        },
+        {
+          "id": "closure-door-rear-left",
+          "vertices": 3973,
+          "triangles": 2768,
+          "simplification_error_m": 0.00148560362868011,
+          "locked_vertices": 1648,
+          "normals_per_vertex": 2.2370495495495497,
+          "crease_reference_mean_deg": 5.877670533532377,
+          "crease_reference_max_deg": 63.77361422734322
+        },
+        {
+          "id": "closure-door-front-right",
+          "vertices": 4787,
+          "triangles": 3819,
+          "simplification_error_m": 0.0014986420283094049,
+          "locked_vertices": 2008,
+          "normals_per_vertex": 2.1543654365436544,
+          "crease_reference_mean_deg": 7.22786043834397,
+          "crease_reference_max_deg": 76.35636295709591
+        },
+        {
+          "id": "closure-door-rear-right",
+          "vertices": 3876,
+          "triangles": 2688,
+          "simplification_error_m": 0.001487486413680017,
+          "locked_vertices": 1610,
+          "normals_per_vertex": 2.2224770642201834,
+          "crease_reference_mean_deg": 5.765216359932137,
+          "crease_reference_max_deg": 71.05264839866079
+        },
+        {
+          "id": "closure-hood",
+          "vertices": 4187,
+          "triangles": 3037,
+          "simplification_error_m": 0.0014984735753387213,
+          "locked_vertices": 1681,
+          "normals_per_vertex": 2.1921465968586387,
+          "crease_reference_mean_deg": 5.868662440727301,
+          "crease_reference_max_deg": 71.49863289877109
+        },
+        {
+          "id": "closure-hatch",
+          "vertices": 6600,
+          "triangles": 4751,
+          "simplification_error_m": 0.001478561433032155,
+          "locked_vertices": 2787,
+          "normals_per_vertex": 2.1414665801427644,
+          "crease_reference_mean_deg": 6.133858129045146,
+          "crease_reference_max_deg": 68.81771757269061
+        },
+        {
+          "id": "wheel-front-left-tire",
+          "vertices": 200,
+          "triangles": 120,
+          "simplification_error_m": 0,
+          "locked_vertices": 0,
+          "normals_per_vertex": 2.0833333333333335,
+          "crease_reference_mean_deg": 0.0022824860458916,
+          "crease_reference_max_deg": 0.015805334691644243
+        },
+        {
+          "id": "wheel-front-left-rim",
+          "vertices": 200,
+          "triangles": 132,
+          "simplification_error_m": 0,
+          "locked_vertices": 0,
+          "normals_per_vertex": 1.9230769230769231,
+          "crease_reference_mean_deg": 0.0024894318987427693,
+          "crease_reference_max_deg": 0.016283230037347295
+        },
+        {
+          "id": "wheel-rear-left-tire",
+          "vertices": 200,
+          "triangles": 120,
+          "simplification_error_m": 0,
+          "locked_vertices": 0,
+          "normals_per_vertex": 2.0833333333333335,
+          "crease_reference_mean_deg": 0.003169235354376849,
+          "crease_reference_max_deg": 0.015278964857850366
+        },
+        {
+          "id": "wheel-rear-left-rim",
+          "vertices": 200,
+          "triangles": 132,
+          "simplification_error_m": 0,
+          "locked_vertices": 0,
+          "normals_per_vertex": 1.9230769230769231,
+          "crease_reference_mean_deg": 0.002316116248322416,
+          "crease_reference_max_deg": 0.015267640163552768
+        },
+        {
+          "id": "wheel-front-right-tire",
+          "vertices": 200,
+          "triangles": 120,
+          "simplification_error_m": 0,
+          "locked_vertices": 0,
+          "normals_per_vertex": 2.0833333333333335,
+          "crease_reference_mean_deg": 0.002097175455994252,
+          "crease_reference_max_deg": 0.016795693893886045
+        },
+        {
+          "id": "wheel-front-right-rim",
+          "vertices": 200,
+          "triangles": 132,
+          "simplification_error_m": 0,
+          "locked_vertices": 0,
+          "normals_per_vertex": 1.9230769230769231,
+          "crease_reference_mean_deg": 0.0022050203355462993,
+          "crease_reference_max_deg": 0.016112385926307347
+        },
+        {
+          "id": "wheel-rear-right-tire",
+          "vertices": 200,
+          "triangles": 120,
+          "simplification_error_m": 0,
+          "locked_vertices": 0,
+          "normals_per_vertex": 2.0833333333333335,
+          "crease_reference_mean_deg": 0.002794798111462569,
+          "crease_reference_max_deg": 0.016345788095535444
+        },
+        {
+          "id": "wheel-rear-right-rim",
+          "vertices": 200,
+          "triangles": 132,
+          "simplification_error_m": 0,
+          "locked_vertices": 0,
+          "normals_per_vertex": 1.9230769230769231,
+          "crease_reference_mean_deg": 0.00214961102166084,
+          "crease_reference_max_deg": 0.015389649464960646
+        }
+      ],
+      "separated_source_wheels": [
+        {
+          "corner": "front-left",
+          "center": [
+            -1.4651205029315018,
+            -0.6152472614964959,
+            0.3753609617894241
+          ],
+          "welded_center": [
+            -1.4651204943656921,
+            -0.6152472645044327,
+            0.37536097317934036
+          ],
+          "source_facets": 252
+        },
+        {
+          "corner": "rear-left",
+          "center": [
+            1.4073401487579251,
+            -0.6152472614964959,
+            0.3753609617894241
+          ],
+          "welded_center": [
+            1.4073401093482971,
+            -0.6152472645044327,
+            0.37536097317934036
+          ],
+          "source_facets": 252
+        },
+        {
+          "corner": "front-right",
+          "center": [
+            -1.4651205029315018,
+            0.6182796816186581,
+            0.3753604829692352
+          ],
+          "welded_center": [
+            -1.4651204943656921,
+            0.6182796657085419,
+            0.37536048144102097
+          ],
+          "source_facets": 252
+        },
+        {
+          "corner": "rear-right",
+          "center": [
+            1.4073401487579251,
+            0.6182796816186581,
+            0.3753612771100363
+          ],
+          "welded_center": [
+            1.4073401093482971,
+            0.6182796657085419,
+            0.37536126747727394
+          ],
+          "source_facets": 252
+        }
+      ]
+    }
+  ]
+}

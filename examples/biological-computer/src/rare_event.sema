@@ -3,7 +3,7 @@
 assure silver
 
 
-struct RareEventResult:
+pub struct RareEventResult:
     schema: str
     benchmark_id: str
     method: str
@@ -56,7 +56,7 @@ struct RareEventResult:
     invariant reference_free_energy_difference_kj_mol == 0.0
 
 
-bridge python.inline rare_event_backend from "foreign/python/rare_event_backend.py":
+pub bridge python.inline rare_event_backend from "foreign/python/rare_event_backend.py":
     deps "python>=3.12,<3.13"
     expose:
         def run_metadynamics(config_path: str, output_path: str) -> RareEventResult !{ffi.call}:

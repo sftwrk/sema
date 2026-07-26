@@ -1,8 +1,9 @@
 //! End-to-end coverage for native agents, circuits, and owned task handles.
 
 use std::fs;
-use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
+
+mod common;
 
 fn json_string_field<'a>(text: &'a str, name: &str) -> Option<&'a str> {
     text.split(&format!("\"{name}\":\""))
@@ -21,10 +22,7 @@ fn json_u64_field(text: &str, name: &str) -> Option<u64> {
 }
 
 fn project(src: &str, prefix: &str) -> PathBuf {
-    let mut hash = std::collections::hash_map::DefaultHasher::new();
-    src.hash(&mut hash);
-    let root =
-        PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("{prefix}-{:x}", hash.finish()));
+    let root = common::fixture_root("agent-circuit").join(prefix);
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(root.join("src/main.sema"), src).unwrap();
@@ -249,10 +247,7 @@ fn completed_agent_leaf_is_memoized_on_resume() {
         "def main() -> str !{model.invoke}:\n",
         "    return investigate(\"durable\")\n",
     );
-    let mut hash = std::collections::hash_map::DefaultHasher::new();
-    src.hash(&mut hash);
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("agent-resume-{:x}", hash.finish()));
+    let root = common::fixture_root("agent-resume");
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(root.join("src/main.sema"), src).unwrap();

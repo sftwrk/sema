@@ -25,7 +25,7 @@ const ui = Object.fromEntries(
     "frame-counter", "timeline", "speed-toggle", "proof-state", "proof-hash", "slice-control",
     "slice-value", "opacity-control", "opacity-value", "segment-control", "volume-frame-state",
     "fov-control", "focus-path", "scenario-control", "edit-form", "edit-input", "edit-apply",
-    "edit-propose", "edit-reset", "edit-status", "edit-equation", "edit-history",
+    "edit-propose", "edit-reset", "edit-status", "edit-equation", "edit-effect", "edit-history",
     "assistant-proposal", "assistant-summary", "assistant-rationale", "assistant-operations",
     "assistant-warning", "assistant-apply", "assistant-dismiss", "physiology-time",
     "physiology-glucose", "physiology-insulin", "physiology-beta", "physiology-immune",
@@ -36,6 +36,9 @@ const ui = Object.fromEntries(
     "force-magnitude", "force-magnitude-value", "force-tool", "molecule-kind", "molecule-dose",
     "molecule-inject", "mutation-kind", "mutation-seeds", "mutation-apply", "ablation-apply",
     "viable-count", "mutated-count", "adapted-count", "injected-count", "intervention-status",
+    "design-form", "design-input", "design-build", "design-dock", "design-mechanism",
+    "design-concentration", "design-budget", "design-introduce", "design-inspect", "design-capability",
+    "design-atoms", "design-kd", "design-dg", "design-occupancy", "design-status", "design-species",
   ].map((id) => [id, document.getElementById(id)]),
 );
 
@@ -60,17 +63,76 @@ function dialog(id: string) {
 }
 
 const SCALE_ORDER = ["atomic", "molecular", "cellular", "tissue"];
-const SCALE_PRESETS = { atomic: 15, molecular: 130, cellular: 445, tissue: 585 };
+const FOV_MIN = -130;
+const SCALE_PRESETS = { atomic: 22, molecular: 130, cellular: 445, tissue: 585 };
+const EMPTY_PICKABLES = Object.freeze([]);
+const ATOM_SELECTION_KINDS = new Set(["protein-atom", "source-atom", "profile-atom"]);
+const RESOLVE_COVERAGE = 0.10;
+const CELL_FRAME_COVERAGE = 0.25;
+const ATOM_PHASE_COVERAGE = 0.18;
+const SUBATOMIC_PHASE_COVERAGE = 0.55;
+const MAX_FOCUS_COVERAGE = 6;
+const MOLECULAR_DETAIL_MIN_COVERAGE = 0.08;
+const MOLECULAR_DETAIL_MAX_COVERAGE = 0.80;
+const MAX_ATOMIC_NUMBER = 30;
+const MAX_NUCLEONS = 70;
 const ELEMENTS = {
   1: [0xffffff, 0.27], 6: [0x36454f, 0.42], 7: [0x2f61ff, 0.39], 8: [0xf04444, 0.38],
   15: [0xff8a1f, 0.46], 16: [0xffcc20, 0.47],
 };
 const LOCAL_UNITS_PER_MICROMETER = Object.freeze({ tissue: 1 / 50, cellular: 1, molecular: 1000, atomic: 1000 });
+const TISSUE_UNITS_PER_MICROMETER = LOCAL_UNITS_PER_MICROMETER.tissue;
+const MICROMETERS_PER_NANOMETER = 1 / 1000;
+const CONSTITUENT_INSTANCE_CAP = 224;
+const RANDOM_CLOSE_PACKING = 0.64;
+const ENVELOPE_DISSOLVE_START = 0.55;
+const ENVELOPE_DISSOLVE_END = 3.2;
+const CONTENT_REVEAL_PIXELS = 1.5;
+const CONTEXT_CULL_COVERAGE = 90;
+const PARENT_DISSOLVE_START_COVERAGE = 0.02;
+const PARENT_DISSOLVE_END_COVERAGE = 0.12;
+const CAMERA_DISTANCE = 34;
+const CAMERA_FOV = 40;
+const AVOGADRO = 6.02214076e23;
+const SPECIES_TRACER_CAP = 512;
+const BUILTIN_MOLECULE_RADII_NM = Object.freeze({ insulin: 1.4, glucose: 0.38, cytokine: 1.8, oxygen: 0.15 });
+const BUILTIN_MOLECULE_COLORS = Object.freeze({ insulin: 0x66d5d6, glucose: 0xe0ba65, cytokine: 0xec6885, oxygen: 0x8eb6ff });
 const PHASE10_PROFILE_ID = "apple_m3_max_chrome_webgl2_v1";
 const PHASE10_SAMPLE_LIMITS = Object.freeze({ frames: 240, fps: 16, input: 512, updates: 256, gpu: 64, picks: 128 });
+// Literature-scale radii of the repeating unit each procedural assembly stands for, in nm.
+// Used only when no source structure is bound; declared derived, not measured.
+const FORM_CONSTITUENT_RADIUS_NM: Record<string, number> = {
+  bilayer: 0.45, monolayer: 0.45, lipid: 0.45, cristae: 5.0, receptor: 2.0, chromatin: 5.5,
+  filament: 2.7, cisternae: 3.0, endothelial: 4.0, plasma: 3.5, cytokine: 1.8, vesicle: 2.2,
+  hemoglobin: 2.75, globular: 2.5, cyclic: 1.2, helix: 1.5,
+};
+const CAPTURE_PAUSED = new URLSearchParams(window.location.search).get("phase10-capture") === "paused";
+const BIOLOGICAL_API_ENDPOINTS = Object.freeze([
+  { method: "GET", path: "/status", response_schema: "sema.biological-live-status/v1", mutates: false },
+  { method: "GET", path: "/capabilities", response_schema: "sema.biological-programming-capabilities/v1", mutates: false },
+  { method: "POST", path: "/step", response_schema: "sema.multiscale-dynamics-step/v1", mutates: true },
+  { method: "POST", path: "/intervene", response_schema: "sema.biological-live-status/v1", mutates: true },
+  { method: "POST", path: "/molecule", response_schema: "sema.molecular-session/v1", mutates: true },
+  { method: "POST", path: "/molecule/step", response_schema: "sema.molecular-session/v1", mutates: true },
+  { method: "POST", path: "/program", response_schema: "sema.biological-program-result/v1", mutates: true },
+  { method: "POST", path: "/design", response_schema: "sema.molecular-design-result/v1", mutates: true },
+  { method: "POST", path: "/dock", response_schema: "sema.molecular-binding-result/v1", mutates: true },
+  { method: "POST", path: "/introduce", response_schema: "sema.biological-live-status/v1", mutates: true },
+  { method: "POST", path: "/agent/propose", response_schema: "sema.biological-agent-proposal/v1", mutates: false },
+  { method: "POST", path: "/cortex/propose", response_schema: "sema.biological-llm-proposal/v1", mutates: false },
+]);
+const CELLULAR_OBJECT_KINDS = Object.freeze([
+  "granule", "mitochondrion", "receptor", "protein", "membrane", "nucleus", "cytoskeleton",
+  "endoplasmic-reticulum", "lipid-droplet", "vessel-wall", "vessel-lumen", "erythrocyte",
+]);
+const PROGRAM_EFFECTS = Object.freeze({
+  "simulate meal": { key: "meal", label: "MEAL RESPONSE", metric: "glucose_millimolar", unit: "mM", digits: 3 },
+  "simulate autoimmune attack": { key: "immune", label: "IMMUNE ATTACK", metric: "immune_effector_fraction", unit: "fraction", digits: 5 },
+  "transplant beta cells": { key: "graft", label: "β-CELL GRAFT", metric: "graft_beta_mass_mg", unit: "mg", digits: 3 },
+});
 
-const CELLULAR_BASE_QUATERNION = new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.15, 0.2, 0.05));
-const MOLECULAR_BASE_QUATERNION = new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.35, 0.45, 0.08));
+const CELLULAR_BASE_QUATERNION = new THREE.Quaternion();
+const MOLECULAR_BASE_QUATERNION = new THREE.Quaternion();
 const semaClient = new SemaClient();
 
 function initialEditState() {
@@ -87,6 +149,7 @@ const raycaster = new THREE.Raycaster();
 const dummy = new THREE.Object3D();
 const workA = new THREE.Vector3();
 const workB = new THREE.Vector3();
+const workC = new THREE.Vector3();
 const workQuaternion = new THREE.Quaternion();
 
 const workQuaternionB = new THREE.Quaternion();
@@ -111,7 +174,7 @@ const state = {
   dynamicUniforms: [],
   currentScale: null,
   frameIndex: 0,
-  playing: true,
+  playing: !CAPTURE_PAUSED,
   playbackSpeed: 1,
   lastTimestamp: 0,
   simulationTime: 0,
@@ -124,10 +187,11 @@ const state = {
   contextId: "beta",
   selectedProteinAtom: 0,
   focusLabels: ["PANCREAS", "ISLET 01", "β CELL 0001"],
-  focus: { contextId: "beta", tissueIndex: 0, vesselIndex: -1, cellularKind: "protein", cellularIndex: -1, atomIndex: -1 },
+  focus: { contextId: "beta", tissueIndex: 0, vesselIndex: -1, cellularKind: "protein", cellularIndex: 0, constituentIndex: 0, atomIndex: -1 },
   coupling: { molecularIntegrity: 1, secretionCapacity: 1, tissueResponse: 1, damagedBondImpact: 0 },
-  sema: { status: null, values: null, population: null, program: null, physiology: null as PhysiologyObservation | null, molecular: null, molecularIntegrity: 1, cellularGain: 1, sequence: 0, stateVersion: 0, accumulator: 0, pending: null, latencyMs: 0, fault: null, recoveries: 0, contentionAt: 0, recoveryPending: false, recoveryAttempts: 0, retryAt: 0 },
-  intervention: { injected: 0, mutated: new Set(), adapted: new Set(), dead: new Set(), collapsed: new Set(), injections: [], visualSignature: "" },
+  sema: { status: null, values: null, population: null, program: null, physiology: null as PhysiologyObservation | null, molecular: null, generation: 0, activeGeneration: 0, previewGeneration: 0, molecularGeneration: 0, designGeneration: 0, molecularIntegrity: 1, cellularGain: 1, sequence: 0, stateVersion: 0, accumulator: 0, pending: null, latencyMs: 0, fault: null, recoveries: 0, contentionAt: 0, recoveryPending: false, recoveryAttempts: 0, retryAt: 0 },
+  api: { cortexProposalPath: null as string | null },
+  intervention: { injected: 0, mutated: new Set(), adapted: new Set(), dead: new Set(), collapsed: new Set(), visualSignature: "" },
   visibility: { atoms: true, bonds: true },
   pointerDown: null,
   termRefs: new Map(),
@@ -153,24 +217,38 @@ const state = {
   edit: initialEditState(),
   assistantProposal: null as CodexProposal | null,
   editHistory: [],
+  programEffect: null,
   molecular: null,
+  proceduralMolecular: null,
   activeMolecularModel: null,
   molecularTargetKey: "insulin",
   molecularRequest: 0,
+  molecularLoadingKey: "",
+  pendingMolecularZoom: null,
+  atomicDetailAtomIndex: -1,
+  atomicDetailPhase: "whole-object",
+  lod: {
+    fovUm: 1000, cellCoverage: 0, organelleCoverage: 0, constituentCoverage: 0, atomCoverage: 0,
+    resolvedScale: "tissue", molecularDetail: 0, atomicPhase: "whole-object", subatomicOpacity: 0,
+  },
+  focusGlide: new THREE.Vector3(),
+  focusAnchorWorld: new THREE.Vector3(),
+  cellularFocusPoint: null as InstanceType<typeof THREE.Vector3> | null,
   representationMode: "composite",
   ribbonOpacity: 0.28,
   cellularSpatialKey: "",
   cellularFocusAnchor: new THREE.Vector3(),
   cellularFocusTarget: new THREE.Vector3(),
   cellularFocusScale: new THREE.Vector3(1, 1, 1),
-  lineageFocusPosition: new THREE.Vector3(),
-  lineageFocusKey: "",
-  molecularFocusAnchor: new THREE.Vector3(),
-  molecularFocusPosition: new THREE.Vector3(),
-  molecularFocusKey: "",
-  molecularFocusMode: "none",
-  molecularFrameInitialized: false,
-  semanticMagnification: 1,
+  focusWorldPosition: new THREE.Vector3(),
+  focusKey: "",
+  frames: { world: null, cell: null, organelle: null, constituent: null, atom: null },
+  envelopes: { organelle: null, constituent: null, atom: null },
+  suppressed: new Map(),
+  containment: { cellDiameterUm: 10, organelleDiameterUm: 0.3, constituentDiameterNm: 5, atomDiameterNm: 0.15 },
+  constituentSampling: { rendered: 0, estimated: 0, fraction: 1, radiusNm: 0 },
+  speciesTracers: new Map(),
+  design: { spec: null, structure: null, model: null, binding: null, species: [], root: null, busy: false },
   phase10: {
     sceneSha256: "",
     canonicalSha256: "",
@@ -213,6 +291,56 @@ async function decodeArray(record) {
   return values;
 }
 
+const localPreviewUrlProbeResults: Array<{ probe_id: string; value: string; rejected: boolean }> = [];
+
+function canonicalizeLocalPreviewUrl(value) {
+  if (typeof value !== "string" || value.length === 0) throw new Error("Measured anatomy local preview URL is absent");
+  const loopbackOrigin = new URL(window.location.origin);
+  if (!["http:", "https:"].includes(loopbackOrigin.protocol) || !["127.0.0.1", "localhost", "[::1]"].includes(loopbackOrigin.hostname.toLowerCase())) {
+    throw new Error("Measured anatomy local preview origin is not loopback");
+  }
+  // Detect percent-encoded dots and path separators before URL parsing can normalize them away.
+  if (/%(?:2e|2f|5c)/i.test(value)) throw new Error("Measured anatomy local preview URL contains an encoded path delimiter");
+  let parsed;
+  let decodedPath;
+  try {
+    parsed = new URL(value, loopbackOrigin);
+    decodedPath = decodeURIComponent(parsed.pathname);
+  } catch {
+    throw new Error("Measured anatomy local preview URL is malformed");
+  }
+  if (parsed.origin !== loopbackOrigin.origin || parsed.username || parsed.password || parsed.search || parsed.hash) {
+    throw new Error("Measured anatomy local preview URL escaped its loopback origin");
+  }
+  const components = decodedPath.split("/");
+  const filename = components[2] ?? "";
+  // Permit a conservative portable filename alphabet for the single direct child below /data.
+  if (components.length !== 3 || components[0] !== "" || components[1] !== "data" || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(filename) || filename === "." || filename === "..") {
+    throw new Error("Measured anatomy local preview URL is not a canonical /data file");
+  }
+  return `/data/${filename}`;
+}
+
+function exerciseLocalPreviewUrlProbes() {
+  const probes = [
+    { probe_id: "encoded_dot", value: "/data/%2e%2e/escape.jpg" },
+    { probe_id: "foreign_origin", value: "https://phase10-origin-probe.invalid/data/reference.jpg" },
+    { probe_id: "query", value: "/data/reference.jpg?variant=escape" },
+    { probe_id: "fragment", value: "/data/reference.jpg#escape" },
+  ];
+  localPreviewUrlProbeResults.length = 0;
+  for (const probe of probes) {
+    let rejected = false;
+    try {
+      canonicalizeLocalPreviewUrl(probe.value);
+    } catch {
+      rejected = true;
+    }
+    localPreviewUrlProbeResults.push({ ...probe, rejected });
+  }
+  if (localPreviewUrlProbeResults.some((probe) => !probe.rejected)) throw new Error("Measured anatomy local preview URL policy accepted an escape probe");
+}
+
 function validateData(data, expectedDigest, actualDigest) {
   if (expectedDigest.length !== 64 || expectedDigest !== actualDigest) throw new Error("Scene byte digest differs from its sidecar");
   if (typeof data.scene_sha256 !== "string" || data.scene_sha256.length !== 64) throw new Error("Canonical scene digest is absent");
@@ -220,12 +348,28 @@ function validateData(data, expectedDigest, actualDigest) {
   if (data.source?.mode !== "canonical_recording_replay") throw new Error("Scientific reference must be an explicit canonical replay");
   if (data.volumes?.schema !== "sema.biological-volume-frames/v2") throw new Error("Unsupported biological volume schema");
   if (data.scene_model?.schema !== "sema.biological-scene-model/v1") throw new Error("Unsupported biological scene model");
+  const api = data.api_contract;
   if (
-    data.api_contract?.schema !== "sema.biological-api/v1"
-    || data.api_contract.backend !== "Sema"
-    || data.api_contract.base_path !== "/api/sema"
-    || data.api_contract.state_ownership !== "sema"
-    || data.api_contract.endpoints?.length !== 8
+    api?.schema !== "sema.biological-api/v1"
+    || api.backend !== "Sema"
+    || api.base_path !== "/api/sema"
+    || api.state_ownership !== "sema"
+    || api.scientific_validated !== false
+    || api.conflict_status !== 409
+    || api.validation_status !== 422
+    || api.max_request_bytes !== 8192
+    || !Array.isArray(api.endpoints)
+    || api.endpoints.length !== BIOLOGICAL_API_ENDPOINTS.length
+    || BIOLOGICAL_API_ENDPOINTS.some((expected) => api.endpoints.filter((endpoint) => (
+      endpoint
+      && Object.keys(endpoint).length >= 4 && Object.keys(endpoint).length <= 5
+      && (endpoint.max_request_bytes === undefined
+        || (Number.isInteger(endpoint.max_request_bytes) && endpoint.max_request_bytes >= 0 && endpoint.max_request_bytes <= api.max_request_bytes))
+      && endpoint.method === expected.method
+      && endpoint.path === expected.path
+      && endpoint.response_schema === expected.response_schema
+      && endpoint.mutates === expected.mutates
+    )).length !== 1)
   ) throw new Error("Generated Sema API contract is absent or incompatible");
   if (data.scene_model.tissue.cell_count > data.scene_model.budgets.max_visible_instances) throw new Error("Scene instance budget exceeded");
   const contexts = data.scene_model.cellular?.contexts;
@@ -233,7 +377,24 @@ function validateData(data, expectedDigest, actualDigest) {
   if (!Array.isArray(contexts) || contexts.length !== expectedContexts.length || expectedContexts.some((id) => !contexts.some((entry) => entry.id === id))) {
     throw new Error("Biological descendant context profiles are incomplete");
   }
-  if (!Array.isArray(data.scene_model.detail_bindings) || data.scene_model.detail_bindings.length !== expectedContexts.length * 2 + 1) {
+  const physicalObjects = data.scene_model.physical_objects;
+  if (
+    physicalObjects?.schema !== "sema.cellular-physical-object-profiles/v1"
+    || physicalObjects.fidelity !== "derived_unvalidated"
+    || physicalObjects.scientific_validated !== false
+    || !Array.isArray(physicalObjects.profiles)
+    || physicalObjects.profiles.length !== CELLULAR_OBJECT_KINDS.length
+    || CELLULAR_OBJECT_KINDS.some((kind) => !physicalObjects.profiles.some((profile) => profile.kind === kind))
+    || physicalObjects.profiles.some((profile) => (
+      !profile.label || !profile.shape || !profile.behavior || !profile.attractor || !profile.molecular_form
+      || !Number.isFinite(profile.radius_nm) || profile.radius_nm <= 0
+      || !Number.isFinite(profile.diffusion_um2_s) || profile.diffusion_um2_s < 0
+      || !Number.isFinite(profile.attraction_strength) || profile.attraction_strength < 0 || profile.attraction_strength > 1
+      || !Number.isFinite(profile.motion_amplitude_um) || profile.motion_amplitude_um < 0
+      || !Number.isInteger(profile.molecular_entities) || profile.molecular_entities < 2 || profile.molecular_entities > 224
+    ))
+  ) throw new Error("Physical object profiles are incomplete");
+  if (!Array.isArray(data.scene_model.detail_bindings) || data.scene_model.detail_bindings.length !== expectedContexts.length * (CELLULAR_OBJECT_KINDS.length + 2)) {
     throw new Error("Biological descendant bindings are incomplete");
   }
   const library = data.scene_model.molecular_library;
@@ -244,9 +405,12 @@ function validateData(data, expectedDigest, actualDigest) {
     throw new Error("Source-bound molecular structure provenance is incomplete");
   }
   const measured = data.measurement_sources;
-  if (!Array.isArray(measured) || measured.length < 1 || measured.some((source) => source.fidelity !== "measured" || !source.license || !source.deep_zoom_url)) {
+  if (!Array.isArray(measured) || measured.length < 1 || measured.some((source) => source.fidelity !== "measured" || !source.license || !source.deep_zoom_url || !source.preview_url)) {
     throw new Error("Measured anatomy provenance is absent or incomplete");
   }
+  for (const source of measured) source.local_preview_url = canonicalizeLocalPreviewUrl(source.local_preview_url);
+  exerciseLocalPreviewUrlProbes();
+  return api.endpoints.find((endpoint) => endpoint.method === "POST" && endpoint.path === "/cortex/propose").path;
 }
 
 function recordBounded(samples, value, maximum) {
@@ -266,10 +430,13 @@ function primitiveBinding(object, primitiveIndex, instanceId = 0) {
   let canonicalEntityId;
   let evidenceId;
   let fidelity;
-  if (["source-atom", "atomic-neighborhood", "protein-atom"].includes(kind)) {
-    canonicalEntityId = `${source?.entry.key ?? state.model?.molecular.entity_id ?? "MOLECULAR:UNKNOWN"}:ATOM:${atomIndex}`;
-    evidenceId = source?.entry.source.sha256 ?? state.model?.molecular.source_sha256;
-    fidelity = source?.entry.fidelity ?? state.model?.molecular.fidelity ?? "unknown";
+  if (["source-atom", "atomic-neighborhood", "protein-atom", "profile-atom"].includes(kind)) {
+    const objectKind = object.userData.objectKind ?? state.focus.cellularKind;
+    canonicalEntityId = source
+      ? `${source.entry.key}:ATOM:${atomIndex}`
+      : `${state.model?.cellular.entity_id ?? "CELL:UNKNOWN"}:${state.contextId}:${objectKind}:ATOM:${atomIndex}`;
+    evidenceId = source?.entry.source.sha256 ?? bindingFor("cellular", `context=${state.contextId};kind=${objectKind}`)?.evidence_ids?.[0];
+    fidelity = source?.entry.fidelity ?? "derived_unvalidated";
   } else if (["source-chain", "source-surface"].includes(kind)) {
     const chain = source?.traces[object.userData.chainIndex]?.chain_id ?? "assembly";
     canonicalEntityId = `${source?.entry.key ?? "MOLECULAR:UNKNOWN"}:${kind === "source-chain" ? `CHAIN:${chain}` : "SURFACE"}`;
@@ -427,6 +594,10 @@ function phase10Snapshot() {
     },
     dropped_frames: state.droppedFrames,
     context_loss: structuredClone(state.phase10.contextLoss),
+    local_preview_url_policy: {
+      canonical_url: state.data?.measurement_sources[0]?.local_preview_url ?? "",
+      probes: structuredClone(localPreviewUrlProbeResults),
+    },
     external_reference: state.data ? {
       ...structuredClone(state.data.measurement_sources[0]),
       role: "external_reference_evidence",
@@ -483,6 +654,12 @@ function contextProfile(contextId = state.focus.contextId) {
   return profile;
 }
 
+function physicalObjectProfile(kind = state.focus.cellularKind ?? "protein") {
+  const profile = state.model.physical_objects.profiles.find((entry) => entry.kind === kind);
+  if (!profile) throw new Error(`No physical object profile exists for ${kind}`);
+  return profile;
+}
+
 function compositionProfile(contextId = state.focus.contextId) {
   const profile = state.data.composition_profiles[contextId];
   if (!profile) throw new Error(`No composition evidence exists for ${contextId}`);
@@ -512,7 +689,7 @@ function liftVertexColors(material, amount) {
   return material;
 }
 
-function installGpuDynamics(geometry, material, states, amplitude, types = new Float32Array(states.length / 4), kind = "all", populationScoped = false) {
+function installGpuDynamics(geometry, material, states, amplitude, types = new Float32Array(states.length / 4), kind = "all", populationScoped = false, attraction = 0) {
   geometry.setAttribute("instanceState", new THREE.InstancedBufferAttribute(states, 4));
   geometry.setAttribute("instanceType", new THREE.InstancedBufferAttribute(types, 1));
   const uniforms = {
@@ -524,6 +701,12 @@ function installGpuDynamics(geometry, material, states, amplitude, types = new F
     editTargetType: { value: -1 },
     editTargetPoint: { value: new THREE.Vector3() },
   };
+  const biologicalCue = {
+    granule: "scenarioVector.w",
+    mitochondrion: "scenarioVector.w",
+    receptor: "max(scenarioVector.x, scenarioVector.z)",
+    protein: "interactionActivity",
+  }[kind] ?? "0.0";
   const previousCompile = material.onBeforeCompile;
   const previousKey = material.customProgramCacheKey();
   material.onBeforeCompile = (shader) => {
@@ -561,22 +744,23 @@ function installGpuDynamics(geometry, material, states, amplitude, types = new F
            vec3 constrainedOscillation = mix(oscillation, oscillation - radialDirection * dot(oscillation, radialDirection), membraneBound);
            vec3 constrainedTarget = mix(targetDirection, targetDirection - radialDirection * dot(targetDirection, radialDirection), membraneBound);
            vec3 interactionMotion = tangentDirection * cos(phase * 0.61 + length(home) * 0.19) - radialDirection * (1.0 - membraneBound) * sin(phase * 0.43 + instanceState.x * 3.0) * 0.42;
+           vec3 intrinsicMotion = radialDirection * ${attraction.toFixed(4)} * ${biologicalCue} * (0.5 + 0.5 * sin(phase * 0.31 + instanceState.x));
            float migration = typeMatch * editMotion.w * (0.55 + 0.45 * sin(phase * 0.37));
-           mvPosition.xyz += motionEnabled * ${amplitude.toFixed(4)} * mix(1.0, editMotion.y, typeMatch) * ((0.72 + immune * scenarioVector.z * 2.2) * constrainedOscillation + interactionActivity * interactionMotion + 5.0 * migration * constrainedTarget);
+           mvPosition.xyz += motionEnabled * ${amplitude.toFixed(4)} * mix(1.0, editMotion.y, typeMatch) * ((0.72 + immune * scenarioVector.z * 2.2) * constrainedOscillation + interactionActivity * interactionMotion + intrinsicMotion + 5.0 * migration * constrainedTarget);
          #endif
          mvPosition = modelViewMatrix * mvPosition;
          gl_Position = projectionMatrix * mvPosition;`,
       );
   };
-  material.customProgramCacheKey = () => `${previousKey}-sema-gpu-live-dynamics-${amplitude}-${kind}`;
+  material.customProgramCacheKey = () => `${previousKey}-sema-gpu-live-dynamics-${amplitude}-${attraction}-${kind}`;
   state.dynamicUniforms.push({ uniforms, kind, populationScoped });
 }
 
 function setCylinder(mesh, index, start, end, radius) {
-  workA.subVectors(end, start);
-  const length = workA.length();
-  dummy.position.copy(start).addScaledVector(workA, 0.5);
-  workQuaternion.setFromUnitVectors(yAxis, workA.multiplyScalar(1 / Math.max(length, 1e-9)));
+  workC.subVectors(end, start);
+  const length = workC.length();
+  dummy.position.copy(start).addScaledVector(workC, 0.5);
+  workQuaternion.setFromUnitVectors(yAxis, workC.multiplyScalar(1 / Math.max(length, 1e-9)));
   dummy.quaternion.copy(workQuaternion);
   dummy.scale.set(radius, length, radius);
   dummy.updateMatrix();
@@ -595,13 +779,48 @@ function stabilizeRenderableBounds(group) {
 }
 
 function registerGroup(id, group, pickables) {
-  group.userData.opacity = 0;
-  group.userData.targetOpacity = id === state.currentScale ? 1 : 0;
+  group.userData.opacity = 1;
+  group.userData.targetOpacity = 1;
   group.visible = true;
   stabilizeRenderableBounds(group);
   state.groups.set(id, group);
   state.pickables.set(id, pickables);
-  state.scene.add(group);
+  const frames = state.frames;
+  const parent = { tissue: frames.world, cellular: frames.cell, molecular: frames.organelle, atomic: frames.atom }[id];
+  parent.add(group);
+  if (id === "tissue") group.add(frames.cell);
+  if (id === "cellular") group.add(frames.organelle);
+  if (id === "molecular") group.add(frames.constituent);
+}
+
+function readInstanceMatrix(mesh, index, target) {
+  const suppressed = state.suppressed.get(mesh);
+  if (suppressed?.index === index) target.copy(suppressed.matrix);
+  else mesh.getMatrixAt(index, target);
+  return target;
+}
+
+function suppressInstance(mesh, index) {
+  const previous = state.suppressed.get(mesh);
+  if (previous?.index === index) return;
+  if (previous) {
+    mesh.setMatrixAt(previous.index, previous.matrix);
+    state.suppressed.delete(mesh);
+  }
+  if (index < 0 || index >= mesh.count) {
+    mesh.instanceMatrix.needsUpdate = true;
+    return;
+  }
+  const matrix = new THREE.Matrix4();
+  mesh.getMatrixAt(index, matrix);
+  state.suppressed.set(mesh, { index, matrix });
+  // A zero-scaled instance still receives the GPU dynamics displacement, so park it off-view too.
+  dummy.position.setScalar(10000);
+  dummy.quaternion.identity();
+  dummy.scale.setScalar(0);
+  dummy.updateMatrix();
+  mesh.setMatrixAt(index, dummy.matrix);
+  mesh.instanceMatrix.needsUpdate = true;
 }
 
 function biconcaveDiscGeometry(rings = 10, segments = 28) {
@@ -887,8 +1106,8 @@ function instancedObjects(geometry, material, positions, scale, kind, states = n
       dynamicStates[index * 4 + 2] = (index % 5) / 5;
     }
   }
-  const amplitude = kind === "granule" ? 0.34 : kind === "receptor" ? 0.12 : 0.24;
-  installGpuDynamics(geometry, material, dynamicStates, amplitude, undefined, kind);
+  const profile = physicalObjectProfile(kind);
+  installGpuDynamics(geometry, material, dynamicStates, profile.motion_amplitude_um, undefined, kind, false, profile.attraction_strength);
   const mesh = new THREE.InstancedMesh(geometry, material, count);
   mesh.userData.kind = kind;
   mesh.frustumCulled = false;
@@ -1057,7 +1276,6 @@ function createCellular() {
   vascular.rotation.z = 0.58;
   cytoskeleton.userData.kind = "cytoskeleton";
   group.add(cytoskeleton, er, lipidDroplet, vascular);
-  group.rotation.set(-0.15, 0.2, 0.05);
   Object.assign(group.userData, {
     membrane, nucleus, granules, mitochondria, receptors, proteins, cytoskeleton,
     er, endoplasmicReticulum: er, lipidDroplet, vascular, vesselWall, vesselLumen, erythrocytes,
@@ -1069,11 +1287,15 @@ function createCellular() {
   applyCellularContext(contextProfile());
 }
 
-function rebuildCellularInstances(mesh, positions, context, role, baseScale) {
+function rebuildCellularInstances(mesh, positions, context, role) {
   const count = context.counts[role];
+  // Zymogen and lipid-adjacent granules are genuinely larger in these two cell types.
   const roleScale = role === "granule" && context.id === "acinar" ? 1.9
     : role === "granule" && context.id === "adipocyte" ? 2.4 : 1;
-  const objectRadius = baseScale * roleScale;
+  if (!mesh.geometry.boundingSphere) mesh.geometry.computeBoundingSphere();
+  const intrinsicRadius = Math.max(1e-6, mesh.geometry.boundingSphere.radius);
+  const instanceScale = physicalObjectProfile(role).radius_nm * MICROMETERS_PER_NANOMETER * roleScale / intrinsicRadius;
+  const objectRadius = intrinsicRadius * instanceScale;
   const axes = new THREE.Vector3(
     context.radius_um * context.shape[0],
     context.radius_um * context.shape[1],
@@ -1114,7 +1336,7 @@ function rebuildCellularInstances(mesh, positions, context, role, baseScale) {
     }
     mesh.userData.contextPositions.set([workA.x, workA.y, workA.z], index * 3);
     dummy.position.copy(workA);
-    dummy.scale.setScalar(objectRadius);
+    dummy.scale.setScalar(instanceScale);
     if (role === "receptor") dummy.quaternion.setFromUnitVectors(yAxis, workA.clone().normalize());
     else dummy.quaternion.setFromEuler(new THREE.Euler(index * 0.31, index * 0.17, index * 0.11));
     dummy.updateMatrix();
@@ -1139,24 +1361,31 @@ function applyCellularContext(context) {
     nucleus_offset_um: context.nucleus_offset_um.map((value) => value * radiusScale),
   };
   const { membrane, nucleus, granules, mitochondria, receptors, proteins, cytoskeleton, er, lipidDroplet, vascular } = group.userData;
-  membrane.visible = !vessel;
-  nucleus.visible = !vessel;
-  cytoskeleton.visible = !vessel;
-  er.visible = !vessel && profile.id !== "adipocyte";
-  vascular.visible = vessel;
-  granules.visible = !vessel;
-  mitochondria.visible = !vessel;
-  receptors.visible = !vessel;
-  proteins.visible = !vessel;
-  lipidDroplet.visible = profile.id === "adipocyte";
-  membrane.scale.set(
+  membrane.userData.semanticVisible = !vessel;
+  nucleus.userData.semanticVisible = !vessel;
+  cytoskeleton.userData.semanticVisible = !vessel;
+  er.userData.semanticVisible = !vessel && profile.id !== "adipocyte";
+  vascular.userData.semanticVisible = vessel;
+  granules.userData.semanticVisible = !vessel;
+  mitochondria.userData.semanticVisible = !vessel;
+  receptors.userData.semanticVisible = !vessel;
+  proteins.userData.semanticVisible = !vessel;
+  lipidDroplet.userData.semanticVisible = profile.id === "adipocyte";
+  nucleus.userData.featureUm = profile.nucleus_radius_um * 2;
+  membrane.userData.baseScale = new THREE.Vector3(
     profile.radius_um * profile.shape[0],
     profile.radius_um * profile.shape[1],
     profile.radius_um * profile.shape[2],
   );
+  membrane.scale.copy(membrane.userData.baseScale);
   membrane.material.color.set(profile.membrane_color);
   nucleus.position.fromArray(profile.nucleus_offset_um);
-  nucleus.scale.set(profile.nucleus_radius_um * 1.1, profile.nucleus_radius_um * 0.78, profile.nucleus_radius_um * 0.96);
+  nucleus.userData.baseScale = new THREE.Vector3(
+    profile.nucleus_radius_um * 1.1,
+    profile.nucleus_radius_um * 0.78,
+    profile.nucleus_radius_um * 0.96,
+  );
+  nucleus.scale.copy(nucleus.userData.baseScale);
   nucleus.material.color.set(profile.nucleus_color);
   lipidDroplet.scale.setScalar(profile.radius_um * 0.79);
   lipidDroplet.position.set(profile.radius_um * 0.08, 0, 0);
@@ -1164,10 +1393,10 @@ function applyCellularContext(context) {
   cytoskeleton.scale.fromArray(profile.shape).multiplyScalar(profile.radius_um / 10);
   granules.material.color.set(profile.cargo_color);
   proteins.material.color.set(profile.molecule_color);
-  rebuildCellularInstances(granules, state.decoded.granules, profile, "granule", 0.15);
-  rebuildCellularInstances(mitochondria, state.decoded.mitochondria, profile, "mitochondrion", 1);
-  rebuildCellularInstances(receptors, state.decoded.receptors, profile, "receptor", 1);
-  rebuildCellularInstances(proteins, state.decoded.proteins, profile, "protein", 1);
+  rebuildCellularInstances(granules, state.decoded.granules, profile, "granule");
+  rebuildCellularInstances(mitochondria, state.decoded.mitochondria, profile, "mitochondrion");
+  rebuildCellularInstances(receptors, state.decoded.receptors, profile, "receptor");
+  rebuildCellularInstances(proteins, state.decoded.proteins, profile, "protein");
   document.body.dataset.cellularContext = profile.id;
   document.body.dataset.cellularGranules = String(profile.counts.granule);
   document.body.dataset.cellularMitochondria = String(profile.counts.mitochondrion);
@@ -1182,81 +1411,19 @@ function atomStyle(atomicNumber) {
   return { color: new THREE.Color(entry[0]), radius: entry[1] };
 }
 
-function createElementAtomMeshes(geometry, atomIndices, capacity = 0, kind = "protein-atom") {
-  const grouped = new Map();
-  for (const atomicNumber of new Set([...Object.keys(ELEMENTS).map(Number), ...state.decoded.atomicNumbers])) grouped.set(atomicNumber, []);
-  for (const atom of atomIndices) {
-    const atomicNumber = state.decoded.atomicNumbers[atom];
-    if (!grouped.has(atomicNumber)) grouped.set(atomicNumber, []);
-    grouped.get(atomicNumber).push(atom);
-  }
-  const meshes = [];
-  const byAtomicNumber = new Map();
-  for (const [atomicNumber, indices] of grouped) {
-    const style = atomStyle(atomicNumber);
-    const material = makeMaterial({
-      color: style.color,
-      emissive: style.color,
-      emissiveIntensity: atomicNumber === 1 ? 0.06 : atomicNumber === 6 ? 0.04 : 0.18,
-      roughness: 0.48,
-      clearcoat: 0.08,
-      opacity: 1,
-    }, 1);
-    const mesh = new THREE.InstancedMesh(geometry, material, capacity || indices.length);
-    mesh.count = indices.length;
-    mesh.userData.kind = kind;
-    mesh.userData.atomMap = indices;
-    mesh.userData.atomicNumber = atomicNumber;
-    mesh.frustumCulled = false;
-    meshes.push(mesh);
-    byAtomicNumber.set(atomicNumber, mesh);
-  }
-  return { meshes, byAtomicNumber };
-}
-
 function createProtein() {
   const group = new THREE.Group();
   group.name = "molecular";
-  const sourcePositions = state.decoded.proteinPositions;
-  let radius = 0;
-  for (let index = 0; index < sourcePositions.length; index += 3) radius = Math.max(radius, Math.hypot(sourcePositions[index], sourcePositions[index + 1], sourcePositions[index + 2]));
-  const unitScale = 9.5 / radius;
-  const atomCount = state.decoded.atomicNumbers.length;
-  const basePositions = new Float32Array(sourcePositions.length);
-  for (let index = 0; index < sourcePositions.length; index += 1) basePositions[index] = sourcePositions[index] * unitScale;
-  const baseBondCount = state.decoded.proteinBonds.length / 2;
-  const bondCapacity = baseBondCount;
-  const bondPairs = new Uint16Array(bondCapacity * 2);
-  bondPairs.set(state.decoded.proteinBonds);
-  const bondRestLengths = new Float32Array(bondCapacity);
-  const activeBonds = new Uint8Array(bondCapacity);
-  for (let index = 0; index < baseBondCount; index += 1) {
-    const left = bondPairs[index * 2] * 3;
-    const right = bondPairs[index * 2 + 1] * 3;
-    bondRestLengths[index] = Math.hypot(
-      basePositions[right] - basePositions[left],
-      basePositions[right + 1] - basePositions[left + 1],
-      basePositions[right + 2] - basePositions[left + 2],
-    );
-    activeBonds[index] = 1;
-  }
-  const atomGeometry = new THREE.SphereGeometry(1, 14, 10);
-  const atomLayers = createElementAtomMeshes(atomGeometry, Array.from({ length: atomCount }, (_, index) => index));
-  const bondMaterial = liftVertexColors(makeMaterial({ color: 0x305a61, emissive: 0x0c2b31, emissiveIntensity: 0.38, roughness: 0.72, vertexColors: true, opacity: 0.82 }, 0.82), 0.42);
-  const bonds = new THREE.InstancedMesh(new THREE.CylinderGeometry(1, 1, 1, 7), bondMaterial, bondCapacity);
-  bonds.frustumCulled = false;
-  const canonicalRoot = new THREE.Group();
-  canonicalRoot.add(bonds, ...atomLayers.meshes);
   const contextGeometry = new THREE.SphereGeometry(1, 14, 10);
   const contextMaterial = makeMaterial({ color: 0x79ced6, emissive: 0x12333a, emissiveIntensity: 0.3, roughness: 0.38, clearcoat: 0.22, vertexColors: true, opacity: 0.96 }, 0.96);
-  const contextStates = new Float32Array(224 * 4);
-  for (let index = 0; index < 224; index += 1) {
+  const contextStates = new Float32Array(CONSTITUENT_INSTANCE_CAP * 4);
+  for (let index = 0; index < CONSTITUENT_INSTANCE_CAP; index += 1) {
     contextStates[index * 4] = (index * 0.61803398875) % 1;
     contextStates[index * 4 + 1] = 0.24 + (index % 11) * 0.04;
     contextStates[index * 4 + 2] = (index % 7) / 7;
   }
   installGpuDynamics(contextGeometry, contextMaterial, contextStates, 0.2, undefined, "protein");
-  const contextBeads = new THREE.InstancedMesh(contextGeometry, contextMaterial, 224);
+  const contextBeads = new THREE.InstancedMesh(contextGeometry, contextMaterial, CONSTITUENT_INSTANCE_CAP);
   contextBeads.count = 0;
   contextBeads.frustumCulled = false;
   contextBeads.userData.kind = "protein";
@@ -1264,7 +1431,7 @@ function createProtein() {
   const contextBonds = new THREE.InstancedMesh(
     new THREE.CylinderGeometry(1, 1, 1, 7),
     makeMaterial({ color: 0x426d74, emissive: 0x0c262c, emissiveIntensity: 0.24, roughness: 0.66, opacity: 0.76 }, 0.76),
-    224,
+    CONSTITUENT_INSTANCE_CAP,
   );
   contextBonds.count = 0;
   contextBonds.frustumCulled = false;
@@ -1272,36 +1439,105 @@ function createProtein() {
   contextRoot.add(contextBonds, contextBeads);
   const sourceRoot = new THREE.Group();
   sourceRoot.name = "source-bound-molecular-structure";
-  group.add(canonicalRoot, contextRoot, sourceRoot);
+  contextRoot.userData.lodOpacity = 1;
+  sourceRoot.userData.lodOpacity = 0;
+  const constituentEnvelope = new THREE.Mesh(
+    new THREE.SphereGeometry(1, 20, 14),
+    makeMaterial({ color: 0x79ced6, roughness: 0.34, transmission: 0.24, thickness: 0.5, opacity: 0.4, depthWrite: false, side: THREE.DoubleSide }, 0.4),
+  );
+  constituentEnvelope.name = "focused-constituent-envelope";
+  constituentEnvelope.visible = false;
+  state.envelopes.constituent = constituentEnvelope;
+  const organelleEnvelope = new THREE.Mesh(
+    new THREE.SphereGeometry(1, 24, 16),
+    makeMaterial({ color: 0xe8b955, roughness: 0.3, transmission: 0.2, thickness: 0.6, opacity: 0.34, depthWrite: false, side: THREE.DoubleSide }, 0.34),
+  );
+  organelleEnvelope.name = "focused-organelle-envelope";
+  organelleEnvelope.visible = false;
+  state.envelopes.organelle = organelleEnvelope;
+  group.add(contextRoot, constituentEnvelope, organelleEnvelope);
+  state.frames.constituent.add(sourceRoot);
   Object.assign(group.userData, {
-    unitScale, atomMeshes: atomLayers.meshes, bonds, canonicalRoot, contextRoot, sourceRoot,
-    contextBeads, contextBonds, contextPositions: new Float32Array(224 * 3),
-    contextBondPairs: new Uint16Array(224 * 2), contextBondCount: 0,
+    contextRoot, sourceRoot, constituentEnvelope, organelleEnvelope, contextBeads, contextBonds,
+    contextPickables: [contextBeads], contextPositions: new Float32Array(CONSTITUENT_INSTANCE_CAP * 3),
+    contextBondPairs: new Uint16Array(CONSTITUENT_INSTANCE_CAP * 2), contextBondCount: 0,
+    contextLocalRadius: 1, constituentRadiusNm: 1, contextGeometryScale: 1,
   });
-  group.quaternion.copy(MOLECULAR_BASE_QUATERNION);
-  state.molecular = {
-    basePositions,
-    positions: basePositions.slice(),
-    bondPairs,
-    bondRestLengths,
-    activeBonds,
-    baseBondCount,
-    bondCount: baseBondCount,
-    bondCapacity,
-    atomCount,
-    unitScale,
-    atomMeshes: atomLayers.meshes,
-    bonds,
-    bondColor: new THREE.Color(),
-    accumulator: 0,
-  };
-  updateMolecularMeshes();
-  registerGroup("molecular", group, [...atomLayers.meshes, contextBeads]);
+  registerGroup("molecular", group, [contextBeads]);
   applyMolecularContext(contextProfile());
 }
 
 function contextualMoleculePosition(form, index, count) {
   const ratio = index / Math.max(1, count - 1);
+  if (form === "vesicle" || form === "monolayer") {
+    const shellCount = form === "vesicle" ? Math.floor(count * 0.72) : count;
+    if (index < shellCount) {
+      const vertical = 1 - 2 * (index + 0.5) / shellCount;
+      const radial = Math.sqrt(Math.max(0, 1 - vertical * vertical));
+      const angle = index * 2.399963;
+      const radius = form === "vesicle" ? 5.2 : 5.8;
+      return workA.set(Math.cos(angle) * radial * radius, vertical * radius, Math.sin(angle) * radial * radius);
+    }
+    const local = (index - shellCount) / Math.max(1, count - shellCount - 1);
+    const angle = index * 2.399963;
+    const radius = 0.8 + local * 2.8;
+    return workA.set(Math.cos(angle) * radius, (local - 0.5) * 3.6, Math.sin(angle) * radius);
+  }
+  if (form === "cristae") {
+    const strand = index % 4;
+    const local = Math.floor(index / 4) / Math.max(1, Math.ceil(count / 4) - 1);
+    const angle = local * Math.PI * 8 + strand * Math.PI / 2;
+    return workA.set((local - 0.5) * 14, Math.sin(angle) * (2.1 - strand * 0.22), Math.cos(angle) * (3.1 - strand * 0.35));
+  }
+  if (form === "receptor") {
+    const branch = index % 2;
+    const local = Math.floor(index / 2) / Math.max(1, Math.ceil(count / 2) - 1);
+    const spread = Math.max(0, local - 0.48) * 8;
+    return workA.set((branch ? 1 : -1) * (0.45 + spread), (local - 0.35) * 13, Math.sin(local * Math.PI * 5 + branch) * 0.55);
+  }
+  if (form === "bilayer") {
+    const layer = index % 2;
+    const local = Math.floor(index / 2);
+    const column = local % 16;
+    const row = Math.floor(local / 16);
+    return workA.set((column - 7.5) * 0.76, layer ? 1.35 : -1.35, (row - 2.5) * 1.45 + (column % 2) * 0.25);
+  }
+  if (form === "chromatin") {
+    const strand = index % 2;
+    const local = Math.floor(index / 2) / Math.max(1, Math.ceil(count / 2) - 1);
+    const angle = local * Math.PI * 12 + strand * Math.PI;
+    return workA.set(Math.cos(angle) * 2.5, (local - 0.5) * 14, Math.sin(angle) * 2.5);
+  }
+  if (form === "filament") {
+    const filament = index % 4;
+    const local = Math.floor(index / 4) / Math.max(1, Math.ceil(count / 4) - 1);
+    const angle = local * Math.PI * 10 + filament * Math.PI / 2;
+    return workA.set((local - 0.5) * 16, Math.sin(angle) * 1.2 + (filament - 1.5) * 0.5, Math.cos(angle) * 1.2);
+  }
+  if (form === "cisternae") {
+    const layer = index % 6;
+    const local = Math.floor(index / 6) / Math.max(1, Math.ceil(count / 6) - 1);
+    const angle = local * Math.PI * 4;
+    return workA.set((local - 0.5) * 16, (layer - 2.5) * 0.72 + Math.sin(angle) * 0.28, Math.cos(angle + layer * 0.45) * (3.2 + layer * 0.2));
+  }
+  if (form === "endothelial") {
+    const column = index % 16;
+    const row = Math.floor(index / 16);
+    return workA.set((column - 7.5) * 0.78, (row - 5.5) * 0.72, Math.sin(column * 0.7 + row * 0.45) * 0.45);
+  }
+  if (form === "plasma") {
+    const angle = index * 2.399963;
+    const radial = 1.2 + (index % 11) * 0.52;
+    return workA.set(Math.cos(angle) * radial, (index * 1.37) % 12 - 6, Math.sin(angle) * radial);
+  }
+  if (form === "hemoglobin") {
+    const cluster = index % 4;
+    const local = Math.floor(index / 4);
+    const angle = local * 2.399963;
+    const vertical = 1 - 2 * (local + 0.5) / Math.ceil(count / 4);
+    const radial = Math.sqrt(Math.max(0, 1 - vertical * vertical)) * 2.1;
+    return workA.set((cluster % 2 ? 1 : -1) * 2.1 + Math.cos(angle) * radial, (cluster > 1 ? 1 : -1) * 2.1 + vertical * 2.1, Math.sin(angle) * radial);
+  }
   if (form === "cyclic") {
     const angle = ratio * Math.PI * 2;
     return workA.set(Math.cos(angle) * 5.2, Math.sin(angle) * 5.2, Math.sin(angle * 3) * 0.9);
@@ -1328,108 +1564,220 @@ function contextualMoleculePosition(form, index, count) {
     const angle = branch * Math.PI * 2 / 3 + local * Math.PI * 3;
     return workA.set(Math.cos(angle) * (1.2 + local * 4.4), (local - 0.5) * 7, Math.sin(angle) * (1.2 + local * 4.4));
   }
-  if (form === "vascular") {
-    if (index < 96) {
-      const column = index % 16;
-      const row = Math.floor(index / 16);
-      return workA.set((column - 7.5) * 0.72, row % 2 ? 2.2 : -2.2, (Math.floor(row / 2) - 1) * 3.1);
-    }
-    if (index < 160) {
-      const local = (index - 96) / 63;
-      return workA.set((local - 0.5) * 16, Math.sin(local * Math.PI * 6) * 1.2, Math.cos(local * Math.PI * 4) * 1.4);
-    }
-    const angle = index * 2.399963;
-    return workA.set(Math.cos(angle) * (2 + index % 6), -5 + (index * 1.37) % 10, Math.sin(angle) * (1.5 + index % 5));
-  }
   const angle = ratio * Math.PI * 8;
   return workA.set((ratio - 0.5) * 16, Math.sin(angle) * 1.5, Math.cos(angle) * 1.5);
 }
 
 function rebuildContextMolecules(context) {
   const group = state.groups.get("molecular");
-  const limits = { peptide: 64, cyclic: 48, helix: 72, globular: 144, lipid: 128, cytokine: 96, vascular: 192 };
-  const count = Math.min(limits[context.molecular_form] ?? 96, context.counts.protein);
-  const { contextBeads, contextBonds, contextPositions } = group.userData;
-  const moleculeColor = new THREE.Color(context.molecule_color);
-  const cargoColor = new THREE.Color(context.cargo_color);
+  const profile = physicalObjectProfile();
+  const count = profile.molecular_entities;
+  const { contextBeads, contextBonds, contextPositions, contextBondPairs } = group.userData;
+  const moleculeColor = new THREE.Color(profile.molecule_color);
+  const cargoColor = new THREE.Color(profile.cargo_color);
+  const atomicCycle = profile.molecular_form === "bilayer" || profile.molecular_form === "monolayer"
+    ? [6, 1, 8, 15] : profile.molecular_form === "hemoglobin" ? [6, 7, 8, 26] : [6, 7, 8, 1, 16];
+  const atomicNumbers = new Uint8Array(count);
+  const labels = new Array(count);
   let bondCount = 0;
+  let contextLocalRadius = 0;
+  const chainStride = {
+    bilayer: 2, chromatin: 2, cristae: 4, filament: 4, hemoglobin: 4, receptor: 2, cisternae: 6,
+  }[profile.molecular_form] ?? 1;
   contextBeads.count = count;
+  contextBeads.userData.kind = "profile-atom";
+  contextBeads.userData.objectKind = profile.kind;
+  contextBeads.userData.contextual = true;
+  contextBeads.userData.atomMap = Array.from({ length: count }, (_, index) => index);
   for (let index = 0; index < count; index += 1) {
-    contextualMoleculePosition(context.molecular_form, index, count);
+    contextualMoleculePosition(profile.molecular_form, index, count);
+    contextLocalRadius = Math.max(contextLocalRadius, workA.length() + 0.4);
     contextPositions.set([workA.x, workA.y, workA.z], index * 3);
-    const solute = context.molecular_form === "vascular" && index >= 160;
     dummy.position.copy(workA);
-    dummy.scale.setScalar(solute ? 0.24 + (index % 3) * 0.09 : 0.34 + (index % 5) * 0.035);
+    dummy.scale.setScalar(0.3 + (index % 5) * 0.035);
     dummy.quaternion.identity();
     dummy.updateMatrix();
     contextBeads.setMatrixAt(index, dummy.matrix);
-    contextBeads.setColorAt(index, solute || index % 7 === 0 ? cargoColor : moleculeColor);
-    const startsChain = index === 0
-      || (context.molecular_form === "lipid" && index % 16 === 0)
-      || (context.molecular_form === "cytokine" && index % 32 === 0)
-      || (context.molecular_form === "vascular" && (index === 96 || index === 160));
-    const unbondedSolute = context.molecular_form === "vascular" && index >= 160;
-    if (!startsChain && !unbondedSolute) {
-      group.userData.contextBondPairs[bondCount * 2] = index - 1;
-      group.userData.contextBondPairs[bondCount * 2 + 1] = index;
+    contextBeads.setColorAt(index, index % 7 === 0 ? cargoColor : moleculeColor);
+    atomicNumbers[index] = atomicCycle[index % atomicCycle.length];
+    labels[index] = `PROFILE:${profile.kind}:${String(index + 1).padStart(4, "0")}:A${index + 1}`;
+    const startsChain = index < chainStride
+      || (["endothelial", "lipid"].includes(profile.molecular_form) && index % 16 === 0)
+      || (profile.molecular_form === "bilayer" && Math.floor(index / 2) % 16 === 0)
+      || (profile.molecular_form === "cytokine" && index % 32 === 0)
+      || (profile.molecular_form === "vesicle" && index === Math.floor(count * 0.72));
+    if (!startsChain && profile.molecular_form !== "plasma") {
+      contextBondPairs[bondCount * 2] = index - chainStride;
+      contextBondPairs[bondCount * 2 + 1] = index;
       bondCount += 1;
     }
   }
+  const positions = contextPositions.slice(0, count * 3);
+  const bondPairs = contextBondPairs.slice(0, bondCount * 2);
+  const bondRestLengths = new Float32Array(bondCount);
+  for (let bond = 0; bond < bondCount; bond += 1) {
+    bondRestLengths[bond] = vectorAt(positions, bondPairs[bond * 2]).distanceTo(vectorAt(positions, bondPairs[bond * 2 + 1]));
+  }
+  state.proceduralMolecular = {
+    atomCount: count, positions, atomicNumbers, labels, bondCount, bondPairs, bondRestLengths,
+    activeBonds: new Uint8Array(bondCount).fill(1),
+  };
   group.userData.contextBondCount = bondCount;
-  contextBeads.instanceMatrix.needsUpdate = true;
-  contextBeads.boundingSphere = null;
+  group.userData.contextLocalRadius = contextLocalRadius;
   contextBeads.instanceColor.needsUpdate = true;
+  applyConstituentScale();
   updateContextBonds();
+  document.body.dataset.molecularObjectKind = profile.kind;
+  document.body.dataset.molecularAssembly = profile.molecular_form;
+  document.body.dataset.molecularBehavior = profile.behavior;
+  document.body.dataset.molecularAttractor = profile.attractor;
+  document.body.dataset.molecularRadiusNm = profile.radius_nm.toFixed(3);
   document.body.dataset.molecularEntities = String(count);
+  document.body.dataset.molecularBonds = String(bondCount);
+}
+
+function applyConstituentScale() {
+  const group = state.groups.get("molecular");
+  const profile = physicalObjectProfile();
+  const structure = state.activeMolecularModel?.structure;
+  const objectRadiusNm = profile.radius_nm;
+  const localRadius = Math.max(1e-6, group.userData.contextLocalRadius);
+  const singleMolecule = Boolean(structure) && objectRadiusNm <= structure.radiusNm * 1.6;
+  const constituentRadiusNm = structure
+    ? structure.radiusNm
+    : FORM_CONSTITUENT_RADIUS_NM[profile.molecular_form] ?? THREE.MathUtils.clamp(objectRadiusNm / 24, 0.32, objectRadiusNm / 3);
+  // Extended structures (a membrane, the ER, a nucleus) are not filled with a stretched copy of
+  // the layout: the assembly is a patch at true constituent scale sitting inside the parent.
+  const regionRadiusNm = Math.min(objectRadiusNm, constituentRadiusNm * localRadius);
+  const geometryScale = regionRadiusNm / localRadius;
+  const beads = group.userData.contextBeads;
+  const laidOut = state.proceduralMolecular?.atomCount ?? 0;
+  const packed = Math.max(1, Math.round(RANDOM_CLOSE_PACKING * (regionRadiusNm / constituentRadiusNm) ** 3));
+  const rendered = singleMolecule ? 0 : Math.min(laidOut, packed);
+  const beadScale = constituentRadiusNm / Math.max(1e-9, geometryScale);
+  beads.count = rendered;
+  for (let index = 0; index < rendered; index += 1) {
+    beads.getMatrixAt(index, dummy.matrix);
+    dummy.matrix.decompose(dummy.position, dummy.quaternion, dummy.scale);
+    dummy.scale.setScalar(beadScale);
+    dummy.updateMatrix();
+    beads.setMatrixAt(index, dummy.matrix);
+  }
+  beads.instanceMatrix.needsUpdate = true;
+  beads.boundingSphere = null;
+  group.userData.contextRoot.scale.setScalar(geometryScale);
+  group.userData.contextGeometryScale = geometryScale;
+  group.userData.constituentRadiusNm = constituentRadiusNm;
+  group.userData.regionRadiusNm = regionRadiusNm;
+  group.userData.singleMolecule = singleMolecule;
+  group.userData.contextBondRadius = beadScale * 0.24;
+  state.constituentSampling = singleMolecule
+    ? { rendered: 1, estimated: 1, fraction: 1, radiusNm: constituentRadiusNm }
+    : { rendered, estimated: packed, fraction: rendered / packed, radiusNm: constituentRadiusNm };
+  document.body.dataset.molecularConstituentRadiusNm = constituentRadiusNm.toExponential(3);
+  document.body.dataset.molecularRegionRadiusNm = regionRadiusNm.toExponential(3);
+  document.body.dataset.molecularContainment = singleMolecule ? "single-molecule" : "constituent-assembly";
 }
 
 function updateContextBonds() {
   const group = state.groups.get("molecular");
-  const { contextBonds, contextBondPairs, contextBondCount, contextPositions } = group.userData;
+  const { contextBonds, contextBondPairs, contextBondCount, contextPositions, singleMolecule } = group.userData;
+  const radius = group.userData.contextBondRadius ?? 0.055;
   for (let bond = 0; bond < contextBondCount; bond += 1) {
     workA.fromArray(contextPositions, contextBondPairs[bond * 2] * 3);
     workB.fromArray(contextPositions, contextBondPairs[bond * 2 + 1] * 3);
-    setCylinder(contextBonds, bond, workA, workB, 0.055);
+    setCylinder(contextBonds, bond, workA, workB, radius);
   }
-  contextBonds.count = contextBondCount;
+  contextBonds.count = singleMolecule ? 0 : Math.min(contextBondCount, group.userData.contextBeads.count);
   contextBonds.instanceMatrix.needsUpdate = true;
 }
 
-function molecularBindingKey(context) {
-  const bindings = state.model.molecular_library.bindings;
-  if (state.focus.cellularKind === "nucleus") return bindings.nucleus;
-  if (state.focus.cellularKind === "erythrocyte") return bindings.erythrocyte;
-  if (["vessel", "vessel-wall", "vessel-lumen"].includes(state.focus.cellularKind)) return bindings.vessel;
-  return bindings[context.id] ?? bindings.beta;
+function molecularBindingKey(context, objectKind = state.focus.cellularKind) {
+  const profile = physicalObjectProfile(objectKind);
+  if (!profile.source_binding) return null;
+  const binding = profile.source_binding === "context" ? context.id : profile.source_binding;
+  return state.model.molecular_library.bindings[binding] ?? null;
 }
 
-function molecularEntry(context = contextProfile()) {
-  const key = molecularBindingKey(context);
-  return state.model.molecular_library.entries.find((candidate) => candidate.key === key);
+function molecularEntry(context = contextProfile(), objectKind = state.focus.cellularKind) {
+  const key = molecularBindingKey(context, objectKind);
+  return key ? state.model.molecular_library.entries.find((candidate) => candidate.key === key) : null;
+}
+
+function updateMolecularLayerVisibility() {
+  const group = state.groups.get("molecular");
+  if (!group) return 0;
+  const model = state.activeMolecularModel;
+  const sourceActive = Boolean(model);
+  const sourcePending = !sourceActive && Boolean(state.molecularLoadingKey);
+  const { contextRoot, contextBeads, sourceRoot } = group.userData;
+  // Containment owns opacity; this only routes picking and reports which layer is resident.
+  const contextShown = !group.userData.singleMolecule && !sourcePending
+    && (contextRoot.userData.lodOpacity ?? 1) > 0.002;
+  contextRoot.visible = contextShown;
+  contextBeads.visible = contextShown;
+  const sourceShown = sourceActive && sourceRoot.visible && (sourceRoot.userData.lodOpacity ?? 1) > 0.002;
+  const pickables = sourceShown ? model.pickables
+    : sourcePending || !contextShown ? EMPTY_PICKABLES : group.userData.contextPickables;
+  if (state.pickables.get("molecular") !== pickables) state.pickables.set("molecular", pickables);
+  document.body.dataset.molecularStructureBlend = Number(sourceActive).toFixed(3);
+  document.body.dataset.molecularLayer = sourceActive ? "source" : sourcePending ? "staging" : "object";
+  return Number(sourceActive);
 }
 
 function applyMolecularVisibility() {
   const group = state.groups.get("molecular");
   const model = state.activeMolecularModel;
-  if (!group || !model) return;
-  const mode = state.currentScale === "atomic" ? "composite" : state.representationMode;
+  if (!group) return;
+  updateMolecularLayerVisibility();
+  if (!model) return;
+  const mode = state.lod.atomicPhase === "subatomic" ? "composite" : state.representationMode;
   model.setMode(mode, state.visibility.atoms, state.visibility.bonds, state.ribbonOpacity);
-  model.setDetail(molecularDetailForSlider(state.fovValue));
-  group.userData.sourceRoot.visible = true;
-  group.userData.canonicalRoot.visible = false;
-  group.userData.contextRoot.visible = false;
+  model.setDetail(state.lod.molecularDetail);
   for (const button of ui["representation-controls"].querySelectorAll("button")) {
     button.setAttribute("aria-pressed", String(button.dataset.molecularMode === state.representationMode));
   }
 }
 
+async function loadSemaMolecule(key: string) {
+  const previousGeneration = state.sema.molecularGeneration;
+  const session = await semaClient.loadMolecule(key, previousGeneration);
+  if (!Number.isInteger(session.generation) || session.generation !== previousGeneration + 1) {
+    throw new Error("Sema molecular load failed its generation contract");
+  }
+  state.sema.molecularGeneration = session.generation;
+  return session;
+}
+async function loadSelectedSemaMolecule(key: string) {
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    try {
+      const session = await runSemaTransaction(() => loadSemaMolecule(key));
+      clearSemaContention();
+      return session;
+    } catch (error) {
+      if (!isSemaStateConflict(error)) throw error;
+      recordSemaContention(error);
+      const { promise, resolve } = Promise.withResolvers<void>();
+      setTimeout(resolve, 8 + attempt * 11);
+      await promise;
+      await runSemaTransaction(() => loadSemaStatus(state.sema.status.scene_sha256));
+    }
+  }
+  const error = new Error("Sema-owned molecular state kept advancing during source loading");
+  error.name = "MolecularStateConflict";
+  throw error;
+}
+
+
 async function activateMolecularStructure(context) {
   const entry = molecularEntry(context);
-  if (!entry) throw new Error(`Molecular structure binding ${molecularBindingKey(context)} is absent`);
+  if (!entry) return;
+  const profile = physicalObjectProfile();
   const request = ++state.molecularRequest;
-  ui["structure-source"].textContent = `PDB ${entry.pdb_id} · loading Sema-owned coordinates`;
+  state.molecularLoadingKey = entry.key;
+  ui["structure-source"].textContent = `PDB ${entry.pdb_id} · loading ${profile.label.toLowerCase()} constituent`;
   try {
-    const session = await runSemaTransaction(() => semaClient.loadMolecule(entry.key));
+    const session = await loadSelectedSemaMolecule(entry.key);
     if (request !== state.molecularRequest) return;
     state.sema.molecular = session;
     state.sema.molecularIntegrity = session.integrity;
@@ -1439,23 +1787,47 @@ async function activateMolecularStructure(context) {
     group.userData.sourceRoot.add(model.root);
     state.activeMolecularModel = model;
     state.molecularTargetKey = entry.key;
-    state.pickables.set("molecular", model.pickables);
+    state.molecularLoadingKey = "";
+    applyConstituentScale();
+    updateContextBonds();
     state.pickables.set("atomic", model.atomicPickables);
-    const atomFocused = ["protein-atom", "source-atom"].includes(state.selected?.kind) || state.currentScale === "atomic";
-    state.selectedProteinAtom = atomFocused ? Math.min(state.selectedProteinAtom, model.structure.atomicNumbers.length - 1) : 0;
+    const atomFocused = ["protein-atom", "source-atom", "profile-atom"].includes(state.selected?.kind);
+    state.selectedProteinAtom = atomFocused
+      ? Math.min(state.selectedProteinAtom, model.structure.atomicNumbers.length - 1)
+      : centralAtomIndex();
     state.focus.atomIndex = atomFocused ? state.selectedProteinAtom : -1;
+    if (atomFocused) state.selected = { kind: "source-atom", index: state.selectedProteinAtom };
     applyMolecularVisibility();
-    if (state.currentScale === "atomic") rebuildAtomicNeighborhood(state.selectedProteinAtom);
-    ui["structure-source"].textContent = `PDB ${entry.pdb_id} · ${model.structure.atomicNumbers.length.toLocaleString()} atoms · ${model.structure.bonds.length / 2} bonds · ${model.structure.traces.length} ${model.structure.traces.length === 1 ? "chain" : "chains"}`;
+    rebuildSubatomicModel(state.selectedProteinAtom);
+    ui["structure-source"].textContent = `${profile.label} · PDB ${entry.pdb_id} constituent · ${model.structure.atomicNumbers.length.toLocaleString()} atoms · ${model.structure.bonds.length / 2} bonds`;
     document.body.dataset.molecularSource = entry.pdb_id;
     document.body.dataset.molecularEntities = String(model.structure.atomicNumbers.length);
     document.body.dataset.molecularBonds = String(model.structure.bonds.length / 2);
     document.body.dataset.molecularChains = String(model.structure.traces.length);
+    document.body.dataset.molecularStream = "source-bound";
+    delete document.body.dataset.semaError;
+    updateZoomTransforms(state.fovValue);
+    const pendingZoom = state.pendingMolecularZoom;
+    if (pendingZoom?.key === entry.key) {
+      document.body.dataset.zoomTransition = "source-staged";
+      requestAnimationFrame(() => {
+        if (state.pendingMolecularZoom !== pendingZoom) return;
+        state.pendingMolecularZoom = null;
+        delete document.body.dataset.zoomTransition;
+        animateFovTo(pendingZoom.to, pendingZoom.notify, pendingZoom.fast);
+      });
+    }
     updateRepresentation(state.currentScale);
     refreshFocusLabels();
     updateProbe();
   } catch (error) {
     if (request !== state.molecularRequest) return;
+    state.molecularLoadingKey = "";
+    if (state.pendingMolecularZoom?.key === entry.key) {
+      state.pendingMolecularZoom = null;
+      delete document.body.dataset.zoomTransition;
+      showBoundary("Bound structure failed to load; molecular zoom was not started.");
+    }
     ui["structure-source"].textContent = `Sema structure rejected · ${error instanceof Error ? error.message : String(error)}`;
     document.body.dataset.semaError = error instanceof Error ? error.message : String(error);
   }
@@ -1463,33 +1835,78 @@ async function activateMolecularStructure(context) {
 function applyMolecularContext(context) {
   const group = state.groups.get("molecular");
   if (!group) return;
+  const profile = physicalObjectProfile();
+  const entry = molecularEntry(context);
+  const targetKey = entry?.key ?? `profile:${context.id}:${profile.kind}`;
+  if (
+    targetKey === state.molecularTargetKey
+    && (state.activeMolecularModel || state.molecularLoadingKey === targetKey)
+  ) return;
+  state.pendingMolecularZoom = null;
+  state.focus.constituentIndex = 0;
+  delete document.body.dataset.zoomTransition;
+  group.userData.sourceRoot.clear();
   group.userData.sourceRoot.visible = false;
   state.activeMolecularModel = null;
-  state.molecularTargetKey = molecularBindingKey(context);
-  group.userData.canonicalRoot.visible = false;
+  state.atomicDetailAtomIndex = -1;
+  state.molecularTargetKey = targetKey;
   group.userData.contextRoot.visible = true;
   rebuildContextMolecules(context);
-  state.pickables.set("molecular", [...group.userData.atomMeshes, group.userData.contextBeads]);
+  state.pickables.set("molecular", group.userData.contextPickables);
+  state.pickables.set("atomic", state.groups.get("atomic")?.userData.subatomicPickables ?? []);
   document.body.dataset.molecularContext = context.id;
-  document.body.dataset.molecularFidelity = context.molecular_fidelity;
-  void activateMolecularStructure(context);
+  document.body.dataset.molecularFidelity = entry?.fidelity ?? "derived_unvalidated";
+  document.body.dataset.molecularSource = entry?.pdb_id ?? "PROCEDURAL";
+  document.body.dataset.molecularChains = entry ? String(entry.traces?.length ?? 0) : "0";
+  rebuildSubatomicModel(state.focus.atomIndex >= 0 ? state.focus.atomIndex : centralAtomIndex());
+  if (entry) void activateMolecularStructure(context);
+  else {
+    state.molecularLoadingKey = "";
+    state.molecularRequest += 1;
+    ui["structure-source"].textContent = `${profile.label} · object-specific derived molecular assembly`;
+    updateRepresentation(state.currentScale);
+    refreshFocusLabels();
+    updateProbe();
+  }
 }
 
 function currentAtomCount() {
-  return state.activeMolecularModel?.structure.atomicNumbers.length ?? state.molecular.atomCount;
+  return state.activeMolecularModel?.structure.atomicNumbers.length ?? state.proceduralMolecular?.atomCount ?? 0;
 }
 
 function currentAtomPosition(atomIndex) {
-  return state.activeMolecularModel ? sourceAtomPosition(state.activeMolecularModel, atomIndex) : vectorAt(state.molecular.positions, atomIndex);
+  if (state.activeMolecularModel) return sourceAtomPosition(state.activeMolecularModel, atomIndex);
+  // Procedural constituents live in the arbitrary layout units of contextRoot; report nanometres.
+  return vectorAt(state.proceduralMolecular.positions, atomIndex, state.groups.get("molecular").userData.contextGeometryScale);
 }
 
 function currentAtomicNumber(atomIndex) {
-  return state.activeMolecularModel?.structure.atomicNumbers[atomIndex] ?? state.decoded.atomicNumbers[atomIndex];
+  return state.activeMolecularModel?.structure.atomicNumbers[atomIndex] ?? state.proceduralMolecular.atomicNumbers[atomIndex];
 }
 
 function currentAtomRadius(atomIndex) {
-  if (!state.activeMolecularModel) return atomStyle(currentAtomicNumber(atomIndex)).radius;
-  return state.activeMolecularModel.structure.covalentRadii[atomIndex] * state.activeMolecularModel.structure.unitScale * 0.48;
+  if (state.activeMolecularModel) {
+    const structure = state.activeMolecularModel.structure;
+    return structure.covalentRadii[atomIndex] * structure.unitScale * 0.48;
+  }
+  return state.groups.get("molecular").userData.constituentRadiusNm;
+}
+
+function centralAtomIndex() {
+  const count = currentAtomCount();
+  if (count === 0) return 0;
+  if (state.activeMolecularModel) return nearestAtom(state.activeMolecularModel, workA.set(0, 0, 0));
+  const positions = state.proceduralMolecular.positions;
+  let nearest = 0;
+  let nearestDistance = Infinity;
+  for (let atom = 0; atom < count; atom += 1) {
+    const offset = atom * 3;
+    const distance = positions[offset] ** 2 + positions[offset + 1] ** 2 + positions[offset + 2] ** 2;
+    if (distance >= nearestDistance) continue;
+    nearest = atom;
+    nearestDistance = distance;
+  }
+  return nearest;
 }
 
 function molecularSessionMatchesActiveModel(session) {
@@ -1525,7 +1942,7 @@ async function reconcileActiveMolecularSession(session) {
   let activeSession = session;
   if (!molecularSessionMatchesActiveModel(activeSession)) {
     document.body.dataset.molecularStream = "reacquiring-source";
-    activeSession = await semaClient.loadMolecule(activeKey);
+    activeSession = await loadSemaMolecule(activeKey);
     if (state.activeMolecularModel?.structure.entry.key !== activeKey) return;
   }
   if (!syncActiveMolecularSession(activeSession)) throw new Error("Sema molecular source changed during reconciliation");
@@ -1533,183 +1950,178 @@ async function reconcileActiveMolecularSession(session) {
   state.sema.molecularIntegrity = activeSession.integrity;
 }
 
-function currentBondTopology() {
-  if (state.activeMolecularModel) {
-    const bonds = state.activeMolecularModel.structure.bonds;
-    return { count: bonds.length / 2, pairs: bonds, active: null, rest: null };
+function electronShellPopulation(electrons) {
+  const shells = [];
+  for (const capacity of [2, 8, 18, 32]) {
+    if (electrons === 0) break;
+    const population = Math.min(capacity, electrons);
+    shells.push(population);
+    electrons -= population;
   }
-  return {
-    count: state.molecular.bondCount,
-    pairs: state.molecular.bondPairs,
-    active: state.molecular.activeBonds,
-    rest: state.molecular.bondRestLengths,
-  };
+  return shells;
 }
 
-function bondedNeighborhood(atomIndex, maximumAtoms = 72) {
-  const topology = currentBondTopology();
-  const included = new Uint8Array(currentAtomCount());
-  const atoms = [atomIndex];
-  included[atomIndex] = 1;
-  for (let cursor = 0; cursor < atoms.length && atoms.length < maximumAtoms; cursor += 1) {
-    const atom = atoms[cursor];
-    for (let bond = 0; bond < topology.count && atoms.length < maximumAtoms; bond += 1) {
-      if (topology.active && !topology.active[bond]) continue;
-      const left = topology.pairs[bond * 2];
-      const right = topology.pairs[bond * 2 + 1];
-      const neighbor = left === atom ? right : right === atom ? left : -1;
-      if (neighbor < 0 || included[neighbor]) continue;
-      included[neighbor] = 1;
-      atoms.push(neighbor);
-    }
-  }
-  return atoms;
+function atomicConstituents(atomIndex) {
+  const protons = Math.min(MAX_ATOMIC_NUMBER, currentAtomicNumber(atomIndex));
+  const style = sourceAtomicStyle(protons);
+  const neutrons = Math.min(MAX_NUCLEONS - protons, Math.max(0, Math.round(style.mass) - protons));
+  return { protons, neutrons, electrons: protons, shells: electronShellPopulation(protons), style };
 }
 
-function rebuildAtomicNeighborhood(atomIndex) {
-  const group = state.groups.get("atomic");
-  if (!group || !state.molecular || currentAtomCount() === 0) return;
-  const selected = Math.max(0, Math.min(atomIndex, currentAtomCount() - 1));
-  state.selectedProteinAtom = selected;
-  state.focus.atomIndex = selected;
-  const center = currentAtomPosition(selected);
-  const atomMap = bondedNeighborhood(selected);
-  let radiusSquared = 0;
-  for (const atom of atomMap) radiusSquared = Math.max(radiusSquared, currentAtomPosition(atom).distanceToSquared(center));
-  group.userData.atomMap = atomMap;
-  group.userData.atomSet = new Set(atomMap);
-  group.userData.viewScale = 1;
-  group.userData.neighborhoodRadiusNm = Math.sqrt(radiusSquared);
-  group.userData.atomCount = atomMap.length;
-  updateAtomicMeshes();
+function createOrbitalGeometry(segments = 96) {
+  const positions = new Float32Array(segments * 3);
+  for (let index = 0; index < segments; index += 1) {
+    const angle = index / segments * Math.PI * 2;
+    positions[index * 3] = Math.cos(angle);
+    positions[index * 3 + 1] = Math.sin(angle);
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+  return geometry;
 }
 
-
-function updateAtomicMeshes() {
-  const group = state.groups.get("atomic");
-  if (!group?.userData.atomMap?.length || !state.molecular) return;
-  const center = currentAtomPosition(state.selectedProteinAtom);
-  const scale = group.userData.viewScale;
-  for (const mesh of group.userData.atomMeshes) {
-    mesh.count = 0;
-    mesh.userData.atomMap.length = 0;
-  }
-  for (const atom of group.userData.atomMap) {
-    const atomicNumber = currentAtomicNumber(atom);
-    const mesh = group.userData.atomMeshesByNumber.get(atomicNumber);
-    const instance = mesh.count;
-    dummy.position.copy(currentAtomPosition(atom).sub(center).multiplyScalar(scale));
-    dummy.scale.setScalar(currentAtomRadius(atom) * scale);
-    dummy.quaternion.identity();
-    dummy.updateMatrix();
-    mesh.setMatrixAt(instance, dummy.matrix);
-    mesh.userData.atomMap[instance] = atom;
-    mesh.count += 1;
-  }
-  for (const mesh of group.userData.atomMeshes) {
-    mesh.instanceMatrix.needsUpdate = true;
-    mesh.boundingSphere = null;
-  }
-  const topology = currentBondTopology();
-  const bonds = group.userData.bonds;
-  let cursor = 0;
-  for (let bond = 0; bond < topology.count && cursor < 192; bond += 1) {
-    if (topology.active && !topology.active[bond]) continue;
-    const left = topology.pairs[bond * 2];
-    const right = topology.pairs[bond * 2 + 1];
-    if (!group.userData.atomSet.has(left) || !group.userData.atomSet.has(right)) continue;
-    const start = currentAtomPosition(left).sub(center).multiplyScalar(scale);
-    const end = currentAtomPosition(right).sub(center).multiplyScalar(scale);
-    const sourceLength = start.distanceTo(end) / scale;
-    const strain = topology.rest ? Math.min(1, Math.abs(sourceLength - topology.rest[bond]) / Math.max(topology.rest[bond], 0.0001) * 9) : 0;
-    setCylinder(bonds, cursor, start, end, (0.022 + strain * 0.012) * scale);
-    group.userData.bondColor.setRGB(0.25 + strain * 0.6, 0.54 - strain * 0.24, 0.58 - strain * 0.3);
-    bonds.setColorAt(cursor, group.userData.bondColor);
-    cursor += 1;
-  }
-  bonds.count = cursor;
-  bonds.instanceMatrix.needsUpdate = true;
-  bonds.boundingSphere = null;
-  if (bonds.instanceColor) bonds.instanceColor.needsUpdate = true;
+function hasSelectedAtom() {
+  return state.focus.atomIndex >= 0 && ATOM_SELECTION_KINDS.has(state.selected?.kind);
 }
 
-function updateMolecularMeshes() {
-  const molecule = state.molecular;
-  if (!molecule) return;
-  for (const mesh of molecule.atomMeshes) {
-    for (let instance = 0; instance < mesh.userData.atomMap.length; instance += 1) {
-      const atom = mesh.userData.atomMap[instance];
-      const style = atomStyle(state.decoded.atomicNumbers[atom]);
-      dummy.position.copy(vectorAt(molecule.positions, atom));
-      dummy.scale.setScalar(style.radius * molecule.unitScale * 0.62);
-      dummy.quaternion.identity();
-      dummy.updateMatrix();
-      mesh.setMatrixAt(instance, dummy.matrix);
-    }
-    mesh.instanceMatrix.needsUpdate = true;
-    mesh.boundingSphere = null;
-  }
-  let cursor = 0;
-  for (let bond = 0; bond < molecule.bondCount; bond += 1) {
-    if (!molecule.activeBonds[bond]) continue;
-    const left = molecule.bondPairs[bond * 2];
-    const right = molecule.bondPairs[bond * 2 + 1];
-    const start = vectorAt(molecule.positions, left);
-    const end = vectorAt(molecule.positions, right);
-    const length = start.distanceTo(end);
-    const strain = Math.min(1, Math.abs(length - molecule.bondRestLengths[bond]) / Math.max(molecule.bondRestLengths[bond], 0.0001) * 9);
-    setCylinder(molecule.bonds, cursor, start, end, 0.038 + strain * 0.018);
-    molecule.bondColor.setRGB(0.28 + strain * 0.64, 0.58 - strain * 0.28, 0.62 - strain * 0.34);
-    molecule.bonds.setColorAt(cursor, molecule.bondColor);
-    cursor += 1;
-  }
-  molecule.bonds.count = cursor;
-  molecule.bonds.instanceMatrix.needsUpdate = true;
-  molecule.bonds.boundingSphere = null;
-  molecule.bonds.instanceColor.needsUpdate = true;
-  if (!state.activeMolecularModel) updateAtomicMeshes();
-  state.gpuUploadBytes += (molecule.atomCount + cursor) * 64;
+function atomicDetailPhase() {
+  return state.lod.atomicPhase;
 }
-
-
-
-
-
-function createAtomicLayers(geometry, capacity) {
-  const meshes = [];
-  const byAtomicNumber = new Map();
-  for (const atomicNumber of [1, 6, 7, 8, 9, 11, 12, 15, 16, 17, 20, 26, 30]) {
-    const style = sourceAtomicStyle(atomicNumber);
-    const mesh = new THREE.InstancedMesh(geometry, makeMaterial({
-      color: style.color,
-      emissive: style.color,
-      emissiveIntensity: atomicNumber === 6 ? 0.04 : 0.16,
-      roughness: 0.44,
-      clearcoat: 0.12,
-    }, 1), capacity);
-    mesh.count = 0;
-    mesh.userData.kind = "atomic-neighborhood";
-    mesh.userData.atomMap = [];
-    mesh.frustumCulled = false;
-    meshes.push(mesh);
-    byAtomicNumber.set(atomicNumber, mesh);
-  }
-  return { meshes, byAtomicNumber };
-}
-
 
 function createAtomic() {
   const group = new THREE.Group();
   group.name = "atomic";
-  const atomLayers = createAtomicLayers(new THREE.SphereGeometry(1, 20, 14), 72);
-  const bondMaterial = liftVertexColors(makeMaterial({ color: 0x294f55, emissive: 0x0b292e, emissiveIntensity: 0.38, roughness: 0.7, vertexColors: true, opacity: 0.78 }, 0.78), 0.4);
-  const bonds = new THREE.InstancedMesh(new THREE.CylinderGeometry(1, 1, 1, 10), bondMaterial, 192);
-  group.add(...atomLayers.meshes, bonds);
-  group.userData.atomMeshes = atomLayers.meshes;
-  group.userData.atomMeshesByNumber = atomLayers.byAtomicNumber;
-  group.userData.bonds = bonds;
-  group.userData.bondColor = new THREE.Color();
-  registerGroup("atomic", group, atomLayers.meshes);
+  const subatomicRoot = new THREE.Group();
+  subatomicRoot.name = "derived-subatomic-detail";
+  const nucleonGeometry = new THREE.SphereGeometry(1, 18, 12);
+  const protons = new THREE.InstancedMesh(nucleonGeometry, makeMaterial({
+    color: 0xff6f61, emissive: 0x9b241c, emissiveIntensity: 0.72, roughness: 0.34, clearcoat: 0.36,
+  }), MAX_NUCLEONS);
+  const neutrons = new THREE.InstancedMesh(nucleonGeometry, makeMaterial({
+    color: 0x7ba5b3, emissive: 0x244a57, emissiveIntensity: 0.46, roughness: 0.52, clearcoat: 0.18,
+  }), MAX_NUCLEONS);
+  const electrons = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 14, 10), makeMaterial({
+    color: 0x8df6ff, emissive: 0x47e9ff, emissiveIntensity: 2.2, roughness: 0.18, clearcoat: 0.6,
+  }), MAX_ATOMIC_NUMBER);
+  const orbitalMaterial = new THREE.LineBasicMaterial({ color: 0x4bdbe8, transparent: true, opacity: 0.34 });
+  orbitalMaterial.userData.baseOpacity = 0.34;
+  orbitalMaterial.userData.baseDepthWrite = false;
+  const orbitals = Array.from({ length: 4 }, () => new THREE.LineLoop(createOrbitalGeometry(), orbitalMaterial));
+  protons.userData.kind = "proton";
+  neutrons.userData.kind = "neutron";
+  electrons.userData.kind = "electron";
+  protons.frustumCulled = false;
+  neutrons.frustumCulled = false;
+  electrons.frustumCulled = false;
+  subatomicRoot.add(...orbitals, protons, neutrons, electrons);
+  subatomicRoot.visible = false;
+  const atomEnvelope = new THREE.Mesh(
+    new THREE.SphereGeometry(1, 20, 14),
+    makeMaterial({ color: 0x9fd7e2, roughness: 0.3, transmission: 0.3, thickness: 0.4, opacity: 0.36, depthWrite: false, side: THREE.DoubleSide }, 0.36),
+  );
+  atomEnvelope.name = "focused-atom-envelope";
+  atomEnvelope.visible = false;
+  state.envelopes.atom = atomEnvelope;
+  group.add(subatomicRoot, atomEnvelope);
+  Object.assign(group.userData, {
+    subatomicRoot, atomEnvelope, protons, neutrons, electrons, orbitals,
+    subatomicPickables: [protons, neutrons, electrons],
+    protonPositions: new Float32Array(MAX_NUCLEONS * 3), neutronPositions: new Float32Array(MAX_NUCLEONS * 3),
+    electronShells: new Uint8Array(MAX_ATOMIC_NUMBER), electronPhases: new Float32Array(MAX_ATOMIC_NUMBER),
+    protonCount: 0, neutronCount: 0, electronCount: 0, subatomicOpacity: 0,
+  });
+  registerGroup("atomic", group, [protons, neutrons, electrons]);
+}
+
+function setNucleonPositions(target, count, total, parity) {
+  const goldenAngle = Math.PI * (3 - Math.sqrt(5));
+  for (let index = 0; index < count; index += 1) {
+    const ordinal = (index + parity * 0.37) * total / count;
+    const y = count === 1 ? 0 : 1 - (index + parity * 0.31) / (count - 1 + parity * 0.62) * 2;
+    const radius = 0.034 * Math.cbrt(total) * (0.74 + 0.26 * (index + 1) / count);
+    const ring = Math.sqrt(Math.max(0, 1 - y * y));
+    target[index * 3] = Math.cos(ordinal * goldenAngle) * ring * radius;
+    target[index * 3 + 1] = y * radius;
+    target[index * 3 + 2] = Math.sin(ordinal * goldenAngle) * ring * radius;
+  }
+}
+
+function rebuildSubatomicModel(atomIndex) {
+  const group = state.groups.get("atomic");
+  if (!group || atomIndex < 0 || atomIndex >= currentAtomCount()) return;
+  const detail = atomicConstituents(atomIndex);
+  const total = detail.protons + detail.neutrons;
+  const data = group.userData;
+  data.protonCount = detail.protons;
+  data.neutronCount = detail.neutrons;
+  data.electronCount = detail.electrons;
+  data.protons.count = detail.protons;
+  data.neutrons.count = detail.neutrons;
+  data.electrons.count = detail.electrons;
+  setNucleonPositions(data.protonPositions, detail.protons, total, 0);
+  setNucleonPositions(data.neutronPositions, detail.neutrons, total, 1);
+  let electron = 0;
+  for (let shell = 0; shell < detail.shells.length; shell += 1) {
+    const population = detail.shells[shell];
+    const orbital = data.orbitals[shell];
+    orbital.visible = true;
+    orbital.scale.setScalar(0.28 + shell * 0.17);
+    orbital.rotation.set(0.42 + shell * 0.38, shell * 0.57, shell * 0.21);
+    for (let ordinal = 0; ordinal < population; ordinal += 1) {
+      data.electronShells[electron] = shell;
+      data.electronPhases[electron] = ordinal / population * Math.PI * 2 + shell * 0.41;
+      electron += 1;
+    }
+  }
+  for (let shell = detail.shells.length; shell < data.orbitals.length; shell += 1) data.orbitals[shell].visible = false;
+  const outerShellRadius = 0.28 + Math.max(0, detail.shells.length - 1) * 0.17;
+  data.subatomicRoot.scale.setScalar(currentAtomRadius(atomIndex) / outerShellRadius);
+  state.atomicDetailAtomIndex = atomIndex;
+  document.body.dataset.atomicProtons = String(detail.protons);
+  document.body.dataset.atomicNeutrons = String(detail.neutrons);
+  document.body.dataset.atomicElectrons = String(detail.electrons);
+  document.body.dataset.atomicShells = detail.shells.join(",");
+  document.body.dataset.atomicConstituentBasis = "neutral-atom-standard-weight-estimate";
+  updateSubatomicDynamics(true);
+  state.gpuUploadBytes += (total + detail.electrons) * 64;
+}
+
+function updateParticleMatrices(mesh, positions, count, time, phase) {
+  for (let index = 0; index < count; index += 1) {
+    dummy.position.fromArray(positions, index * 3);
+    dummy.position.x += Math.sin(time * 1.7 + index * 2.11 + phase) * 0.0025;
+    dummy.position.y += Math.cos(time * 1.3 + index * 1.67 + phase) * 0.0025;
+    dummy.scale.setScalar(0.027);
+    dummy.quaternion.identity();
+    dummy.updateMatrix();
+    mesh.setMatrixAt(index, dummy.matrix);
+  }
+  mesh.instanceMatrix.needsUpdate = true;
+}
+
+function updateSubatomicDynamics(force = false) {
+  const group = state.groups.get("atomic");
+  if (!group || (!force && group.userData.subatomicOpacity <= 0.002) || state.atomicDetailAtomIndex < 0) return;
+  const moving = state.playing && state.dynamics && !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (!force && !moving) return;
+  const data = group.userData;
+  const time = moving ? state.simulationTime : 0;
+  setNucleonPositions(data.protonPositions, data.protonCount, data.protonCount + data.neutronCount, 0);
+  setNucleonPositions(data.neutronPositions, data.neutronCount, data.protonCount + data.neutronCount, 1);
+  updateParticleMatrices(data.protons, data.protonPositions, data.protonCount, time, 0);
+  updateParticleMatrices(data.neutrons, data.neutronPositions, data.neutronCount, time, Math.PI);
+  for (let index = 0; index < data.electronCount; index += 1) {
+    const shell = data.electronShells[index];
+    const angle = data.electronPhases[index] + time * (0.72 + shell * 0.13) * (index % 2 ? -1 : 1);
+    dummy.position.set(Math.cos(angle) * (0.28 + shell * 0.17), Math.sin(angle) * (0.28 + shell * 0.17), 0);
+    workQuaternion.setFromEuler(data.orbitals[shell].rotation);
+    dummy.position.applyQuaternion(workQuaternion);
+    dummy.scale.setScalar(0.018);
+    dummy.quaternion.identity();
+    dummy.updateMatrix();
+    data.electrons.setMatrixAt(index, dummy.matrix);
+  }
+  data.electrons.instanceMatrix.needsUpdate = true;
 }
 
 function createRenderer() {
@@ -1766,6 +2178,13 @@ function createRenderer() {
   const rim = new THREE.DirectionalLight(0x68cbd8, 2.1);
   rim.position.set(-12, 4, -8);
   state.scene.add(rim);
+  for (const name of ["world", "cell", "organelle", "constituent", "atom"]) {
+    state.frames[name] = new THREE.Group();
+    state.frames[name].name = `${name}-frame`;
+    state.frames[name].userData.isFrame = true;
+  }
+  state.frames.constituent.add(state.frames.atom);
+  state.scene.add(state.frames.world);
   createTissue();
   createCellular();
   createProtein();
@@ -1782,18 +2201,32 @@ function resizeRenderer() {
   state.camera.updateProjectionMatrix();
 }
 
-function applyGroupOpacity(group) {
-  const contextOpacity = group.name === "tissue" || group.name === "cellular" ? state.contextOpacity : 1;
-  const groupOpacity = group.userData.opacity;
-  group.traverse((object) => {
-    if (!object.material) return;
+function applyRenderableOpacity(root, opacity) {
+  const pending = [root];
+  while (pending.length > 0) {
+    const object = pending.pop();
+    if (object.userData.isFrame) continue;
+    for (const child of object.children) pending.push(child);
+    if (!object.material) continue;
     const materials = Array.isArray(object.material) ? object.material : [object.material];
     for (const material of materials) {
       const base = material.userData.baseOpacity ?? material.opacity;
-      material.opacity = base * groupOpacity * contextOpacity;
+      material.opacity = base * opacity;
       material.depthWrite = material.alphaHash || (material.userData.baseDepthWrite && material.opacity > 0.985);
     }
-  });
+  }
+}
+
+function applyGroupOpacity(group) {
+  const contextOpacity = group.name === "tissue" || group.name === "cellular" ? state.contextOpacity : 1;
+  const opacity = group.userData.opacity * contextOpacity;
+  for (const child of group.children) {
+    if (child.userData.isFrame) continue;
+    applyRenderableOpacity(child, opacity * (child.userData.lodOpacity ?? 1));
+  }
+  // sourceRoot hangs off the constituent frame, so the frame-skipping walk above never reaches it.
+  const sourceRoot = group.userData.sourceRoot;
+  if (sourceRoot) applyRenderableOpacity(sourceRoot, opacity * sourceRoot.userData.lodOpacity);
 }
 
 function activeScenario() {
@@ -1872,11 +2305,8 @@ function updateDynamicUniforms() {
   }
 }
 
-function scaleForSlider(value) {
-  if (value < 30) return "atomic";
-  if (value < 300) return "molecular";
-  if (value < 500) return "cellular";
-  return "tissue";
+function fovForCoverage(featureUm, coverage) {
+  return 100 * (Math.log10(Math.max(1e-9, featureUm / coverage)) + 3);
 }
 
 function fovMicrometers(value) {
@@ -1885,7 +2315,9 @@ function fovMicrometers(value) {
 
 function formatFov(value) {
   const micrometers = fovMicrometers(value);
-  if (micrometers < 1) return [formatNumber(micrometers * 1000, micrometers < 0.01 ? 2 : 1), "nm"];
+  const nanometers = micrometers * 1000;
+  if (nanometers < 0.1) return [formatNumber(nanometers * 1000, 0), "pm"];
+  if (micrometers < 1) return [formatNumber(nanometers, micrometers < 0.01 ? 2 : 1), "nm"];
   if (micrometers < 1000) return [formatNumber(micrometers, micrometers < 10 ? 2 : 1), "µm"];
   return [formatNumber(micrometers / 1000, 2), "mm"];
 }
@@ -1895,23 +2327,30 @@ function smoothstep(minimum, maximum, value) {
   return ratio * ratio * (3 - 2 * ratio);
 }
 
-function hierarchicalVisibility(value) {
-  const atomicToMolecular = smoothstep(20, 45, value);
-  const molecularToCellular = smoothstep(330, 380, value);
-  const cellularReveal = smoothstep(300, 355, value);
-  const cellularToTissue = smoothstep(500, 545, value);
-  const tissueReveal = smoothstep(480, 525, value);
+function computeLod(fovUm) {
+  const containment = state.containment;
+  const cellCoverage = containment.cellDiameterUm / fovUm;
+  const organelleCoverage = containment.organelleDiameterUm / fovUm;
+  const constituentCoverage = containment.constituentDiameterNm * MICROMETERS_PER_NANOMETER / fovUm;
+  const atomCoverage = containment.atomDiameterNm * MICROMETERS_PER_NANOMETER / fovUm;
+  // Deepest level that is readable and not a wall; the cell decides tissue versus cellular so
+  // there is never a field of view that resolves to nothing.
+  const readable = (coverage) => coverage >= RESOLVE_COVERAGE && coverage < CONTEXT_CULL_COVERAGE;
+  const resolvedScale = hasSelectedAtom() && atomCoverage >= ATOM_PHASE_COVERAGE ? "atomic"
+    : readable(constituentCoverage) ? "molecular"
+      : cellCoverage >= CELL_FRAME_COVERAGE ? "cellular"
+        : "tissue";
+  const subatomicOpacity = hasSelectedAtom()
+    ? smoothstep(ATOM_PHASE_COVERAGE, SUBATOMIC_PHASE_COVERAGE, atomCoverage)
+    : 0;
+  const atomicPhase = !hasSelectedAtom() || atomCoverage < ATOM_PHASE_COVERAGE ? "whole-object"
+    : atomCoverage < SUBATOMIC_PHASE_COVERAGE ? "atom"
+      : "subatomic";
   return {
-    atomic: 1 - atomicToMolecular,
-    molecular: atomicToMolecular * (1 - molecularToCellular),
-    sourceMolecular: 1 - molecularToCellular,
-    cellular: cellularReveal * (1 - cellularToTissue),
-    tissue: tissueReveal,
+    fovUm, cellCoverage, organelleCoverage, constituentCoverage, atomCoverage, resolvedScale,
+    molecularDetail: smoothstep(MOLECULAR_DETAIL_MIN_COVERAGE, MOLECULAR_DETAIL_MAX_COVERAGE, constituentCoverage),
+    atomicPhase, subatomicOpacity,
   };
-}
-
-function molecularDetailForSlider(value) {
-  return 1 - smoothstep(55, 175, value);
 }
 
 function focusedCell() {
@@ -1961,70 +2400,64 @@ function focusNearestBoundCell(binding) {
   }
   if (nearest < 0) return false;
   const type = state.model.tissue.cell_types[state.decoded.tissueTypes[nearest]];
-  state.focus = { contextId: type.id, tissueIndex: nearest, vesselIndex: -1, cellularKind: null, cellularIndex: -1, atomIndex: -1 };
+  state.focus = { contextId: type.id, tissueIndex: nearest, vesselIndex: -1, cellularKind: null, cellularIndex: 0, constituentIndex: 0, atomIndex: -1 };
   state.selected = { kind: "tissue-cell", index: nearest, type, parent: state.decoded.tissueParents[nearest] };
   document.body.dataset.navigationResolution = binding.id;
   refreshFocusLabels();
   return true;
 }
 
+function deepestFocusFeature() {
+  const containment = state.containment;
+  // How far past its own size the deepest selected entity may be zoomed depends on whether
+  // anything is actually modelled inside it.
+  if (hasSelectedAtom()) {
+    return { diameterUm: containment.atomDiameterNm * MICROMETERS_PER_NANOMETER, coverage: MAX_FOCUS_COVERAGE, message: "" };
+  }
+  const constituentUm = containment.constituentDiameterNm * MICROMETERS_PER_NANOMETER;
+  if (state.activeMolecularModel) {
+    return { diameterUm: constituentUm, coverage: 2.5, message: "Select an individual atom before continuing inward" };
+  }
+  const molecular = state.groups.get("molecular");
+  if ((molecular?.userData.contextBeads.count ?? 0) > 0) {
+    const regionUm = molecular.userData.regionRadiusNm * 2 * MICROMETERS_PER_NANOMETER;
+    return { diameterUm: regionUm, coverage: 0.72, message: "Select an individual constituent before continuing inward" };
+  }
+  if (state.focus.cellularKind) {
+    return { diameterUm: containment.organelleDiameterUm, coverage: 1.2, message: "This structure has no bound constituent detail below it" };
+  }
+  return { diameterUm: containment.cellDiameterUm, coverage: 1.2, message: "Select an organelle before continuing inward" };
+}
+
 function boundFovToFocus(value, notify = false) {
-  const requested = Math.max(0, Math.min(600, Number(value)));
+  const requested = Math.max(FOV_MIN, Math.min(600, Number(value)));
   const bindings = state.model.detail_bindings ?? [];
   let focusChanged = false;
-  let cell = focusedCell();
   let cellBinding = bindingFor("tissue", `type=${state.focus.contextId}`);
   if (requested < 500 && !cellBinding) {
     const nearestBinding = bindings.find((entry) => entry.parent_scale === "tissue" && entry.parent_selector.startsWith("type=") && entry.parent_selector !== "type=vessel");
     focusChanged = focusNearestBoundCell(nearestBinding);
-    cell = focusedCell();
     cellBinding = bindingFor("tissue", `type=${state.focus.contextId}`);
   }
-  let minimum = cellBinding ? 0 : 500;
-  let molecularBinding = null;
-  if (requested < 300 && cellBinding) {
-    if (!state.focus.cellularKind) {
-      state.focus.cellularKind = cellBinding.default_child_kind;
-      state.focus.cellularIndex = cellBinding.default_child_index;
-      state.focus.atomIndex = -1;
-      state.selected = { kind: state.focus.cellularKind, index: state.focus.cellularIndex };
-      focusChanged = true;
-      refreshFocusLabels();
-    }
-    molecularBinding = bindingFor("cellular", `context=${state.focus.contextId};kind=${state.focus.cellularKind}`);
-    const sourceEntry = molecularEntry();
-    if (!molecularBinding && sourceEntry) molecularBinding = { id: `source:${sourceEntry.pdb_id}` };
-    if (!molecularBinding) {
-      state.focus.cellularKind = cellBinding.default_child_kind;
-      state.focus.cellularIndex = cellBinding.default_child_index;
-      state.focus.atomIndex = -1;
-      state.selected = { kind: state.focus.cellularKind, index: state.focus.cellularIndex };
-      focusChanged = true;
-      molecularBinding = bindingFor("cellular", `context=${state.focus.contextId};kind=${state.focus.cellularKind}`);
-      document.body.dataset.navigationResolution = `${cellBinding.id}>${molecularBinding?.id ?? "blocked"}`;
-      refreshFocusLabels();
-    }
-    if (!molecularBinding) minimum = 300;
+  let minimum = cellBinding ? FOV_MIN : 500;
+  let boundaryMessage = "No source-bound detail exists below this entity";
+  if (cellBinding && requested < fovForCoverage(state.containment.cellDiameterUm, RESOLVE_COVERAGE) && !state.focus.cellularKind) {
+    state.focus.cellularKind = cellBinding.default_child_kind;
+    state.focus.cellularIndex = 0;
+    state.focus.atomIndex = -1;
+    state.cellularFocusPoint = null;
+    document.body.dataset.navigationResolution = `${cellBinding.id}>implicit-${state.focus.cellularKind}`;
   }
-  if (requested < 60 && minimum === 0 && state.focus.atomIndex < 0) {
-    const sourceEntry = molecularEntry();
-    const atomicBinding = bindingFor("molecular", `context=${state.focus.contextId};kind=atom`)
-      ?? (sourceEntry ? { id: `source-atoms:${sourceEntry.pdb_id}`, default_child_index: 0 } : null);
-    if (!atomicBinding || !molecularBinding) {
-      if (requested < 30) minimum = 30;
-    } else {
-      state.focus.atomIndex = atomicBinding.default_child_index;
-      state.selectedProteinAtom = state.focus.atomIndex;
-      state.selected = { kind: state.activeMolecularModel ? "source-atom" : "protein-atom", index: state.focus.atomIndex };
-      focusChanged = true;
-      document.body.dataset.navigationResolution = `${cellBinding.id}>${molecularBinding.id}>${atomicBinding.id}`;
-      rebuildAtomicNeighborhood(state.focus.atomIndex);
-      refreshFocusLabels();
-    }
+  // Physical floor: the deepest selected entity may fill the view, never swallow it.
+  const deepest = deepestFocusFeature();
+  const floor = fovForCoverage(deepest.diameterUm, deepest.coverage);
+  if (cellBinding && floor > minimum) {
+    minimum = floor;
+    boundaryMessage = deepest.message || boundaryMessage;
   }
   const bounded = Math.max(minimum, requested);
   if (focusChanged) updateProbe();
-  if (notify && bounded !== requested) showBoundary("No source-bound detail exists below this entity");
+  if (notify && bounded > requested + 0.5) showBoundary(boundaryMessage);
   return bounded;
 }
 
@@ -2051,10 +2484,9 @@ function cellularFocusTransform(position, scale) {
   position.set(0, 0, 0);
   scale.set(1, 1, 1);
   if (mesh?.isInstancedMesh && state.focus.cellularIndex >= 0 && state.focus.cellularIndex < mesh.count) {
-    mesh.getMatrixAt(state.focus.cellularIndex, dummy.matrix);
-    dummy.matrix.decompose(position, workQuaternion, scale);
+    readInstanceMatrix(mesh, state.focus.cellularIndex, dummy.matrix).decompose(position, workQuaternion, scale);
   } else if (mesh) {
-    position.copy(mesh.position);
+    position.copy(state.cellularFocusPoint ?? mesh.position);
     scale.copy(mesh.scale);
   }
   return mesh;
@@ -2063,25 +2495,9 @@ function cellularFocusTransform(position, scale) {
 function cellularFocusRadiusUm(mesh) {
   const geometry = mesh?.geometry ?? mesh?.children.find((child) => child.geometry)?.geometry;
   if (geometry && !geometry.boundingSphere) geometry.computeBoundingSphere();
-  return THREE.MathUtils.clamp(
-    (geometry?.boundingSphere?.radius ?? 0.16) * Math.max(state.cellularFocusScale.x, state.cellularFocusScale.y, state.cellularFocusScale.z),
-    0.04,
-    8,
-  );
-}
-
-function focusedLineageWorldPosition() {
-  if (state.focus.cellularIndex >= 0) {
-    const cellular = state.groups.get("cellular");
-    cellular.updateWorldMatrix(true, false);
-    return cellular.localToWorld(state.cellularFocusTarget.clone());
-  }
-  const tissue = state.groups.get("tissue");
-  if (tissue && (state.focus.tissueIndex >= 0 || state.focus.vesselIndex >= 0)) {
-    tissue.updateWorldMatrix(true, false);
-    return tissue.localToWorld(scaleAnchor("tissue", state.fovValue));
-  }
-  return state.controls?.target.clone() ?? new THREE.Vector3();
+  const scale = Math.max(state.cellularFocusScale.x, state.cellularFocusScale.y, state.cellularFocusScale.z);
+  // Nanometre-scale organelles are legitimate here, so only guard against a degenerate zero.
+  return THREE.MathUtils.clamp((geometry?.boundingSphere?.radius ?? 0.16) * scale, 1e-4, 8);
 }
 
 function focusCameraOn(position) {
@@ -2107,25 +2523,20 @@ function updateCameraTween(timestamp) {
 
 function focusIndicatorCoverage() {
   const fovUm = fovMicrometers(state.fovValue);
-  if (state.fovValue < 45 && state.activeMolecularModel && state.focus.atomIndex >= 0) {
-    const radiusAngstrom = state.activeMolecularModel.structure.covalentRadii[state.focus.atomIndex] ?? 0;
-    return radiusAngstrom * 0.0002 / fovUm;
+  const containment = state.containment;
+  if (hasSelectedAtom()) return containment.atomDiameterNm * MICROMETERS_PER_NANOMETER / fovUm;
+  if (state.focus.cellularKind && state.focus.cellularIndex >= 0 && state.fovValue < 380) {
+    return containment.organelleDiameterUm / fovUm;
   }
-  const visibility = hierarchicalVisibility(state.fovValue);
-  if (state.activeMolecularModel && visibility.sourceMolecular > 0.08) {
-    return state.activeMolecularModel.structure.radiusNm * 0.002 * state.semanticMagnification / fovUm;
-  }
-  const cell = focusedCell();
-  if (cell) return state.decoded.tissueRadii[cell.index] * 2 / fovUm;
   if (state.focus.vesselIndex >= 0) return state.decoded.vesselRadii[state.focus.vesselIndex] * 2 / fovUm;
-  return 0;
+  return containment.cellDiameterUm / fovUm;
 }
 
 function focusIndicatorLabel() {
-  if (state.fovValue < 45 && state.focus.atomIndex >= 0) return atomMetadata(state.focus.atomIndex).label;
-  if (state.activeMolecularModel && hierarchicalVisibility(state.fovValue).sourceMolecular > 0.08) {
-    return state.activeMolecularModel.structure.entry.label;
-  }
+  if (atomicDetailPhase() === "subatomic") return "PROTON · NEUTRON · ELECTRON";
+  if (hasSelectedAtom()) return atomMetadata(state.focus.atomIndex).label;
+  const sourceOpacity = state.groups.get("molecular")?.userData.sourceRoot.userData.lodOpacity ?? 0;
+  if (state.activeMolecularModel && sourceOpacity >= 0.5) return state.activeMolecularModel.structure.entry.label;
   if (state.focus.cellularKind && state.fovValue < 380) return cellularFocusLabel(state.focus.cellularKind);
   return focusedCellLabels().at(-1) ?? "Selected entity";
 }
@@ -2136,10 +2547,7 @@ function updateSelectionIndicator() {
     indicator.hidden = true;
     return;
   }
-  const position = state.molecularFocusMode === "none" || state.fovValue >= 380
-    ? state.lineageFocusPosition.clone()
-    : state.molecularFocusPosition.clone();
-  const projected = position.project(state.camera);
+  const projected = state.focusWorldPosition.clone().project(state.camera);
   const coverage = focusIndicatorCoverage();
   const opacity = 0.92 * (1 - smoothstep(0.18, 0.46, coverage));
   const onscreen = projected.z > -1 && projected.z < 1 && Math.abs(projected.x) < 1.12 && Math.abs(projected.y) < 1.12;
@@ -2155,39 +2563,16 @@ function updateSelectionIndicator() {
   document.body.dataset.selectionOpacity = opacity.toFixed(4);
 }
 
-function molecularSemanticMagnification(value, focusMesh) {
-  const radiusNm = state.activeMolecularModel?.structure.radiusNm;
-  if (!radiusNm) return 1;
-  const fovUm = fovMicrometers(value);
-  const proxyCoverage = THREE.MathUtils.clamp(2 * cellularFocusRadiusUm(focusMesh) / fovUm, 0.1, 0.34);
-  const inspectionGrowth = 0.44 * (1 - smoothstep(130, 330, value));
-  const desiredCoverage = Math.min(0.78, proxyCoverage + inspectionGrowth);
-  return THREE.MathUtils.clamp(desiredCoverage * fovUm * 1000 / (2 * radiusNm), 1, 256);
+function envelopeOpacity(coverage) {
+  return 1 - 0.9 * smoothstep(ENVELOPE_DISSOLVE_START, ENVELOPE_DISSOLVE_END, coverage);
 }
 
-function scaleAnchor(scale, value) {
-  if (scale === "tissue" && state.focus.tissueIndex >= 0) {
-    return vectorAt(state.decoded.tissuePositions, state.focus.tissueIndex, 1 / 50);
-  }
-  if (scale === "tissue" && state.focus.vesselIndex >= 0) {
-    const offset = state.focus.vesselIndex * 6;
-    return new THREE.Vector3(
-      (state.decoded.vesselEdges[offset] + state.decoded.vesselEdges[offset + 3]) / 100,
-      (state.decoded.vesselEdges[offset + 1] + state.decoded.vesselEdges[offset + 4]) / 100,
-      (state.decoded.vesselEdges[offset + 2] + state.decoded.vesselEdges[offset + 5]) / 100,
-    );
-  }
-  if (scale === "cellular" && state.focus.cellularIndex >= 0) {
-    return state.cellularFocusAnchor.clone();
-  }
-  if (scale === "molecular" && state.activeMolecularModel && state.molecularFocusMode !== "none") {
-    return state.molecularFocusAnchor.clone();
-  }
-  if (scale === "molecular" && state.focus.atomIndex >= 0) {
-    const anchor = currentAtomPosition(Math.min(state.focus.atomIndex, currentAtomCount() - 1));
-    return state.activeMolecularModel ? anchor : anchor.multiplyScalar(1 - smoothstep(30, 60, value));
-  }
-  return new THREE.Vector3();
+function parentOpacity(childCoverage) {
+  return 1 - smoothstep(PARENT_DISSOLVE_START_COVERAGE, PARENT_DISSOLVE_END_COVERAGE, childCoverage);
+}
+
+function resolvable(featureUm, fovUm) {
+  return featureUm / fovUm > CONTENT_REVEAL_PIXELS / Math.max(1, ui.stage.clientHeight);
 }
 
 function cellularChildQuaternion() {
@@ -2195,154 +2580,304 @@ function cellularChildQuaternion() {
   const index = state.focus.cellularIndex;
   workQuaternion.identity();
   if (mesh?.isInstancedMesh && index >= 0 && index < mesh.count) {
-    mesh.getMatrixAt(index, dummy.matrix);
-    dummy.matrix.decompose(dummy.position, workQuaternion, dummy.scale);
+    readInstanceMatrix(mesh, index, dummy.matrix).decompose(dummy.position, workQuaternion, dummy.scale);
   } else if (mesh) {
     workQuaternion.copy(mesh.quaternion);
   }
   return workQuaternion;
 }
 
-function updateLineageFrames(deltaSeconds = 0) {
+function updateContainment() {
+  const cell = focusedCell();
+  const cellRadiusUm = cell
+    ? state.decoded.tissueRadii[cell.index]
+    : state.focus.vesselIndex >= 0 ? state.decoded.vesselRadii[state.focus.vesselIndex] : contextProfile().radius_um;
+  const organelleMesh = cellularFocusTransform(state.cellularFocusTarget, state.cellularFocusScale);
+  state.cellularFocusAnchor.copy(state.cellularFocusTarget);
+  const molecular = state.groups.get("molecular");
+  const atomIndex = Math.min(Math.max(0, state.focus.atomIndex), Math.max(0, currentAtomCount() - 1));
+  state.containment = {
+    cellDiameterUm: cellRadiusUm * 2,
+    organelleDiameterUm: cellularFocusRadiusUm(organelleMesh) * 2,
+    constituentDiameterNm: molecular.userData.constituentRadiusNm * 2,
+    atomDiameterNm: (currentAtomCount() > 0 ? currentAtomRadius(atomIndex) : 0.06) * 2,
+  };
+  return organelleMesh;
+}
+
+function updateNestedFrames() {
+  const frames = state.frames;
   const cellular = state.groups.get("cellular");
   const molecular = state.groups.get("molecular");
-  const atomic = state.groups.get("atomic");
-  if (!cellular || !molecular || !atomic) return;
+  frames.cell.scale.setScalar(TISSUE_UNITS_PER_MICROMETER);
   if (state.focus.contextId === "vessel" && state.focus.vesselIndex >= 0) {
     const offset = state.focus.vesselIndex * 6;
+    frames.cell.position.set(
+      (state.decoded.vesselEdges[offset] + state.decoded.vesselEdges[offset + 3]) / 100,
+      (state.decoded.vesselEdges[offset + 1] + state.decoded.vesselEdges[offset + 4]) / 100,
+      (state.decoded.vesselEdges[offset + 2] + state.decoded.vesselEdges[offset + 5]) / 100,
+    );
     workA.set(
       state.decoded.vesselEdges[offset + 3] - state.decoded.vesselEdges[offset],
       state.decoded.vesselEdges[offset + 4] - state.decoded.vesselEdges[offset + 1],
       state.decoded.vesselEdges[offset + 5] - state.decoded.vesselEdges[offset + 2],
     ).normalize();
     workB.copy(yAxis).applyQuaternion(cellular.userData.vascular.quaternion).normalize();
-    cellular.quaternion.setFromUnitVectors(workB, workA);
+    frames.cell.quaternion.setFromUnitVectors(workB, workA);
   } else if (state.focus.tissueIndex >= 0) {
     const index = state.focus.tissueIndex;
+    frames.cell.position.copy(vectorAt(state.decoded.tissuePositions, index, TISSUE_UNITS_PER_MICROMETER));
     dummy.rotation.set(index * 0.07, index * 0.11, index * 0.03);
-    cellular.quaternion.setFromEuler(dummy.rotation);
+    frames.cell.quaternion.setFromEuler(dummy.rotation);
   } else {
-    cellular.quaternion.copy(CELLULAR_BASE_QUATERNION);
+    frames.cell.position.set(0, 0, 0);
+    frames.cell.quaternion.identity();
   }
-  workQuaternionB.copy(cellular.quaternion).multiply(cellularChildQuaternion()).multiply(MOLECULAR_BASE_QUATERNION);
-  if (!state.molecularFrameInitialized) {
-    molecular.quaternion.copy(workQuaternionB);
-    state.molecularFrameInitialized = true;
-  } else {
-    molecular.quaternion.slerp(workQuaternionB, 1 - Math.exp(-12 * deltaSeconds));
+  frames.organelle.position.copy(state.cellularFocusTarget);
+  frames.organelle.quaternion.copy(cellularChildQuaternion());
+  frames.organelle.scale.setScalar(MICROMETERS_PER_NANOMETER);
+  const beads = molecular.userData.contextBeads;
+  const beadIndex = Math.min(Math.max(0, state.focus.constituentIndex), Math.max(0, beads.count - 1));
+  if (molecular.userData.singleMolecule || beads.count === 0) frames.constituent.position.set(0, 0, 0);
+  else {
+    frames.constituent.position
+      .fromArray(molecular.userData.contextPositions, beadIndex * 3)
+      .multiplyScalar(molecular.userData.contextGeometryScale);
   }
-  atomic.quaternion.copy(molecular.quaternion);
+  frames.atom.position.copy(currentAtomCount() > 0 && state.focus.atomIndex >= 0
+    ? currentAtomPosition(Math.min(state.focus.atomIndex, currentAtomCount() - 1))
+    : workC.set(0, 0, 0));
+  return beadIndex;
+}
+function updateAtomicDetail() {
+  const group = state.groups.get("atomic");
+  if (!group) return;
+  const { atomicPhase, subatomicOpacity } = state.lod;
+  group.userData.subatomicOpacity = subatomicOpacity;
+  group.userData.subatomicRoot.visible = subatomicOpacity > 0.002;
+  const pickables = atomicPhase === "subatomic" ? group.userData.subatomicPickables : EMPTY_PICKABLES;
+  if (state.pickables.get("atomic") !== pickables) state.pickables.set("atomic", pickables);
+  document.body.dataset.atomicDetail = atomicPhase;
+  document.body.dataset.atomicDetailOpacity = subatomicOpacity.toFixed(3);
+  if (atomicPhase === state.atomicDetailPhase) return;
+  state.atomicDetailPhase = atomicPhase;
+  if (atomicPhase === "subatomic") updateSubatomicDynamics(true);
+  updateRepresentation(state.currentScale);
+  updateProbe();
 }
 
-function updateZoomTransforms(value, deltaSeconds = 0) {
-  const visibility = hierarchicalVisibility(value);
-  const sourceHierarchy = Boolean(state.activeMolecularModel);
-  const cameraDistance = 34;
+
+function updateZoomTransforms(value) {
+  const frames = state.frames;
+  const fovUm = fovMicrometers(value);
+  const containment = state.containment;
   const cameraOffset = workA.subVectors(state.camera.position, state.controls.target);
   if (cameraOffset.lengthSq() < 0.001) cameraOffset.set(16, 9, 30);
-  state.camera.position.copy(state.controls.target).add(cameraOffset.setLength(cameraDistance));
-  state.camera.fov = 40;
+  state.camera.position.copy(state.controls.target).add(cameraOffset.setLength(CAMERA_DISTANCE));
+  state.camera.fov = CAMERA_FOV;
   state.camera.updateProjectionMatrix();
-  const cellular = state.groups.get("cellular");
-  const focusMesh = cellularFocusTransform(state.cellularFocusTarget, state.cellularFocusScale);
-  const focusKey = `${state.focus.contextId}:${state.focus.tissueIndex}:${state.focus.vesselIndex}:${state.focus.cellularKind}:${state.focus.cellularIndex}`;
-  if (focusKey !== state.lineageFocusKey) {
-    state.lineageFocusPosition.copy(focusedLineageWorldPosition());
-    state.lineageFocusKey = focusKey;
-    focusCameraOn(state.lineageFocusPosition);
-  }
-  state.cellularFocusAnchor.copy(state.cellularFocusTarget);
-  updateLineageFrames(deltaSeconds);
-  state.activeMolecularModel?.setDetail(molecularDetailForSlider(value));
-  const atomFocusKey = sourceHierarchy && state.focus.atomIndex >= 0
-    ? `${state.molecularTargetKey}:${state.focus.atomIndex}`
-    : "";
-  if (atomFocusKey && atomFocusKey !== state.molecularFocusKey) {
-    state.molecularFocusAnchor.copy(currentAtomPosition(Math.min(state.focus.atomIndex, currentAtomCount() - 1)));
-    state.molecularFocusPosition.copy(state.molecularFocusAnchor);
-    state.groups.get("molecular").localToWorld(state.molecularFocusPosition);
-    state.molecularFocusMode = "atom";
-    focusCameraOn(state.molecularFocusPosition);
-  } else if (!atomFocusKey && state.molecularFocusMode === "atom") {
-    state.molecularFocusMode = "none";
-  }
-  state.molecularFocusKey = atomFocusKey;
-  state.semanticMagnification = molecularSemanticMagnification(value, focusMesh);
-  const viewportHeight = 2 * cameraDistance * Math.tan(THREE.MathUtils.degToRad(state.camera.fov / 2));
-  const fovUm = fovMicrometers(value);
-  let focusError = 0;
-  for (const [scale, group] of state.groups) {
-    if (scale === "atomic" && sourceHierarchy) {
-      group.userData.targetOpacity = 0;
-      continue;
-    }
-    let objectScale = viewportHeight / (fovUm * LOCAL_UNITS_PER_MICROMETER[scale]);
-    const anchor = scaleAnchor(scale, value);
-    let target = null;
-    const lineageActive = state.focus.tissueIndex >= 0 || state.focus.vesselIndex >= 0;
-    if ((scale === "tissue" || scale === "cellular") && lineageActive) {
-      target = state.lineageFocusPosition;
-    } else if (scale === "molecular") {
-      if (sourceHierarchy) objectScale *= state.semanticMagnification;
-      target = state.molecularFocusMode === "none" ? state.lineageFocusPosition : state.molecularFocusPosition;
-    }
-    group.scale.setScalar(objectScale);
-    group.position.copy(anchor).multiplyScalar(-objectScale).applyQuaternion(group.quaternion);
-    if (target) group.position.add(target);
-    group.userData.targetOpacity = scale === "molecular" && sourceHierarchy ? visibility.sourceMolecular : visibility[scale];
-    const residual = anchor.clone().multiplyScalar(objectScale).applyQuaternion(group.quaternion).add(group.position);
-    if (target) residual.sub(target);
-    focusError = Math.max(focusError, residual.length());
-  }
-  document.body.dataset.cameraDistance = cameraDistance.toFixed(3);
-  const requestedScale = scaleForSlider(value);
-  const activeGeometryGroup = sourceHierarchy && requestedScale === "atomic" ? state.groups.get("molecular") : state.groups.get(requestedScale);
-  const sourceDiameterUm = (state.activeMolecularModel?.structure.radiusNm ?? 0) * 2 / 1000;
-  const lensValue = state.semanticMagnification < 10 ? formatNumber(state.semanticMagnification, 1) : Math.round(state.semanticMagnification);
-  const lens = visibility.sourceMolecular > 0.02 && state.semanticMagnification > 1.05 ? ` · SOURCE LENS ×${lensValue}` : "";
+  const organelleMesh = updateContainment();
+  const beadIndex = updateNestedFrames();
+  const viewportHeight = 2 * CAMERA_DISTANCE * Math.tan(THREE.MathUtils.degToRad(CAMERA_FOV / 2));
+  frames.world.scale.setScalar(viewportHeight / (fovUm * TISSUE_UNITS_PER_MICROMETER));
+  frames.world.position.set(0, 0, 0);
+  frames.world.updateMatrixWorld(true);
+  // Selecting a new entity moves the anchor; glide the residual away instead of snapping.
+  const focusKey = `${state.focus.contextId}:${state.focus.tissueIndex}:${state.focus.vesselIndex}`
+    + `:${state.focus.cellularKind}:${state.focus.cellularIndex}:${state.focus.constituentIndex}:${state.focus.atomIndex}`;
+  const anchor = frames.atom.getWorldPosition(workB).clone();
+  if (state.focusKey && focusKey !== state.focusKey) state.focusGlide.add(anchor).sub(state.focusAnchorWorld);
+  state.focusKey = focusKey;
+  state.focusAnchorWorld.copy(anchor);
+  frames.world.position.copy(anchor).negate().add(state.focusGlide);
+  frames.world.updateMatrixWorld(true);
+  state.focusWorldPosition.copy(state.focusGlide);
+  state.lod = computeLod(fovUm);
+  const { cellCoverage, organelleCoverage, constituentCoverage, atomCoverage, resolvedScale } = state.lod;
+  const constituentUm = containment.constituentDiameterNm * MICROMETERS_PER_NANOMETER;
+  const cellularVisible = resolvable(containment.cellDiameterUm, fovUm) && cellCoverage < CONTEXT_CULL_COVERAGE;
+  // The parent shell is gated by its own size; the constituents inside it by theirs, so a huge
+  // parent (membrane, nucleus, ER) still shows its interior once you are inside it.
+  const envelopeVisible = resolvable(containment.organelleDiameterUm, fovUm)
+    && organelleCoverage < CONTEXT_CULL_COVERAGE;
+  const molecularVisible = resolvable(constituentUm, fovUm) && constituentCoverage < CONTEXT_CULL_COVERAGE;
+  const sourceVisible = molecularVisible && Boolean(state.activeMolecularModel);
+  updateAtomicDetail();
+  applyContainmentVisibility({
+    organelleMesh, beadIndex, fovUm, cellCoverage, organelleCoverage, constituentCoverage, atomCoverage,
+    cellularVisible, envelopeVisible, molecularVisible, sourceVisible, subatomicOpacity: state.lod.subatomicOpacity,
+  });
+  state.activeMolecularModel?.setDetail(state.lod.molecularDetail);
   const [, unitName] = formatFov(value);
-  const scaleReadout = `${unitName} · ${requestedScale.toUpperCase()} · CONTINUOUS${lens}`;
+  const atomicReadout = resolvedScale === "atomic" ? ` · ${state.lod.atomicPhase.replace("-", " ").toUpperCase()}` : "";
+  const sampling = state.constituentSampling;
+  const samplingReadout = sampling.fraction < 0.999 && molecularVisible
+    ? ` · SAMPLED ${(sampling.fraction * 100).toPrecision(2)}%`
+    : "";
+  const scaleReadout = `${unitName} · ${resolvedScale.toUpperCase()}${atomicReadout} · NESTED${samplingReadout}`;
   if (ui["scale-range"].textContent !== scaleReadout) ui["scale-range"].textContent = scaleReadout;
-  document.body.dataset.zoomScale = activeGeometryGroup.scale.x.toFixed(4);
-  document.body.dataset.lodWeights = SCALE_ORDER.map((scale) => state.groups.get(scale).userData.targetOpacity.toFixed(3)).join(",");
-  document.body.dataset.sourceDetail = molecularDetailForSlider(value).toFixed(3);
-  document.body.dataset.semanticMagnification = state.semanticMagnification.toFixed(3);
-  document.body.dataset.sourceCoverage = (sourceDiameterUm * state.semanticMagnification / fovUm).toFixed(3);
-  document.body.dataset.lineageFocus = state.lineageFocusPosition.toArray().map((coordinate) => coordinate.toFixed(6)).join(",");
+  if (resolvedScale !== state.currentScale) activateScale(resolvedScale);
+  document.body.dataset.cameraDistance = CAMERA_DISTANCE.toFixed(3);
+  document.body.dataset.zoomScale = frames.world.scale.x.toExponential(4);
+  document.body.dataset.lodMode = "nested-containment";
+  document.body.dataset.lodWeights = [cellCoverage, organelleCoverage, constituentCoverage, atomCoverage]
+    .map((coverage) => coverage.toExponential(3)).join(",");
+  document.body.dataset.containmentUm = [
+    containment.cellDiameterUm,
+    containment.organelleDiameterUm,
+    containment.constituentDiameterNm * MICROMETERS_PER_NANOMETER,
+    containment.atomDiameterNm * MICROMETERS_PER_NANOMETER,
+  ].map((diameter) => diameter.toExponential(4)).join(",");
+  document.body.dataset.constituentSampling = `${sampling.rendered}/${sampling.estimated}`;
+  document.body.dataset.constituentSamplingFraction = sampling.fraction.toExponential(3);
+  document.body.dataset.sourceDetail = state.lod.molecularDetail.toFixed(3);
   document.body.dataset.viewTarget = state.controls.target.toArray().map((coordinate) => coordinate.toFixed(6)).join(",");
-  document.body.dataset.lodMode = sourceHierarchy ? "shared-source-hierarchy" : "bounded-fallback";
-  document.body.dataset.molecularFocus = state.molecularFocusPosition.toArray().map((coordinate) => coordinate.toFixed(6)).join(",");
-  document.body.dataset.focusError = focusError.toExponential(2);
+  document.body.dataset.focusError = frames.atom.getWorldPosition(workB).length().toExponential(2);
+  document.body.dataset.focusGlide = state.focusGlide.length().toExponential(2);
+}
+
+function applyContainmentVisibility(view) {
+  const tissue = state.groups.get("tissue");
+  const cellular = state.groups.get("cellular");
+  const molecular = state.groups.get("molecular");
+  const atomic = state.groups.get("atomic");
+  const cell = focusedCell();
+  const tissueEnvelope = parentOpacity(view.cellCoverage);
+  const tissueVisible = tissueEnvelope > 0.002;
+  for (const child of tissue.children) {
+    if (child.userData.isFrame) continue;
+    child.userData.lodOpacity = tissueEnvelope;
+    child.visible = tissueVisible && (child.userData.semanticVisible ?? true);
+  }
+  tissue.userData.targetOpacity = 1;
+  suppressInstance(tissue.userData.cells, cell ? cell.index : -1);
+  suppressInstance(tissue.userData.nuclei, cell ? cell.index : -1);
+  suppressInstance(tissue.userData.cargo, cell ? cell.index : -1);
+  const focusMesh = view.organelleMesh;
+  const cellContextOpacity = focusMesh ? parentOpacity(view.organelleCoverage) : 1;
+  const focusedObjectOpacity = parentOpacity(view.constituentCoverage);
+  cellular.userData.targetOpacity = view.cellularVisible ? 1 : 0;
+  // Every cellular structure fades and culls on its own physical size, not on a shared band.
+  const cellularFeatures = {
+    membrane: state.containment.cellDiameterUm,
+    nucleus: cellular.userData.nucleus.userData.featureUm,
+    granules: "granule", mitochondria: "mitochondrion", receptors: "receptor", proteins: "protein",
+    endoplasmicReticulum: "endoplasmic-reticulum", lipidDroplet: "lipid-droplet",
+    cytoskeleton: "cytoskeleton", vascular: "vessel-wall",
+  };
+  for (const [key, feature] of Object.entries(cellularFeatures)) {
+    const object = cellular.userData[key];
+    const featureUm = typeof feature === "string"
+      ? physicalObjectProfile(feature).radius_nm * 2 * MICROMETERS_PER_NANOMETER
+      : feature;
+    const coverage = featureUm / view.fovUm;
+    const carriesFocusedObject = focusMesh && !focusMesh.isInstancedMesh
+      && (object === focusMesh || object === focusMesh.parent);
+    const handoffOpacity = carriesFocusedObject ? focusedObjectOpacity : cellContextOpacity;
+    object.userData.lodOpacity = (carriesFocusedObject ? 1 : envelopeOpacity(coverage)) * handoffOpacity;
+    object.visible = (object.userData.semanticVisible ?? true)
+      && coverage < CONTEXT_CULL_COVERAGE && resolvable(featureUm, view.fovUm);
+  }
+  const organelleEnvelope = parentOpacity(view.constituentCoverage);
+  const envelope = state.envelopes.organelle;
+  envelope.visible = view.envelopeVisible && organelleEnvelope > 0.002 && Boolean(focusMesh?.isInstancedMesh);
+  if (envelope.visible) {
+    // The envelope lives in molecular (nm) space at the organelle frame, so it lands exactly
+    // where the suppressed cellular instance was, with that instance's own geometry.
+    envelope.geometry = focusMesh.geometry;
+    envelope.scale.copy(state.cellularFocusScale).multiplyScalar(1 / MICROMETERS_PER_NANOMETER);
+    envelope.userData.lodOpacity = organelleEnvelope;
+  }
+  if (focusMesh?.isInstancedMesh) suppressInstance(focusMesh, envelope.visible ? state.focus.cellularIndex : -1);
+  molecular.userData.targetOpacity = view.envelopeVisible || view.molecularVisible ? 1 : 0;
+  const contextOpacity = state.activeMolecularModel ? parentOpacity(view.constituentCoverage)
+    : hasSelectedAtom() ? 1 - view.subatomicOpacity : 1;
+  molecular.userData.contextRoot.userData.lodOpacity = view.molecularVisible ? contextOpacity : 0;
+  const contextShown = view.molecularVisible && !molecular.userData.singleMolecule && contextOpacity > 0.002;
+  molecular.userData.contextBeads.visible = contextShown;
+  molecular.userData.contextBonds.visible = molecular.userData.contextBeads.visible;
+  const sourceOpacity = view.sourceVisible ? 1 - view.subatomicOpacity : 0;
+  const sourceShown = sourceOpacity > 0.002;
+  molecular.userData.sourceRoot.userData.lodOpacity = sourceOpacity;
+  molecular.userData.sourceRoot.visible = sourceShown;
+  const constituentEnvelope = state.envelopes.constituent;
+  constituentEnvelope.visible = view.sourceVisible && !molecular.userData.singleMolecule
+    && contextOpacity > 0.002;
+  if (constituentEnvelope.visible) {
+    constituentEnvelope.position.copy(state.frames.constituent.position);
+    constituentEnvelope.scale.setScalar(state.containment.constituentDiameterNm / 2);
+    constituentEnvelope.userData.lodOpacity = contextOpacity;
+  }
+  suppressInstance(molecular.userData.contextBeads, sourceShown ? view.beadIndex : -1);
+  const model = state.activeMolecularModel;
+  const molecularPickables = sourceShown && model ? model.pickables
+    : contextShown ? molecular.userData.contextPickables : EMPTY_PICKABLES;
+  if (state.pickables.get("molecular") !== molecularPickables) state.pickables.set("molecular", molecularPickables);
+  atomic.userData.targetOpacity = view.subatomicOpacity > 0.002 ? 1 : 0;
+  atomic.userData.subatomicRoot.userData.lodOpacity = view.subatomicOpacity;
+  const atomEnvelope = state.envelopes.atom;
+  const atomEnvelopeOpacity = 1 - view.subatomicOpacity;
+  atomEnvelope.visible = view.subatomicOpacity > 0.002 && atomEnvelopeOpacity > 0.002;
+  atomEnvelope.scale.setScalar(state.containment.atomDiameterNm / 2);
+  atomEnvelope.userData.lodOpacity = atomEnvelopeOpacity;
+  const ball = state.activeMolecularModel?.ball;
+  const focusedAtom = state.focus.atomIndex;
+  if (ball && focusedAtom >= 0 && focusedAtom < ball.atomInstances.length) {
+    const [mesh, instance] = ball.atomInstances[focusedAtom];
+    suppressInstance(mesh, view.subatomicOpacity > 0.5 ? instance : -1);
+  }
 }
 
 function updateRepresentation(scale) {
   if (!scale || !state.data) return;
   const context = contextProfile();
   const composition = compositionProfile();
+  const object = physicalObjectProfile();
   const lod = state.data.lod.find((entry) => entry.id === scale);
   const structure = state.activeMolecularModel?.structure;
   const source = structure?.entry;
   const sourceScale = source && (scale === "molecular" || scale === "atomic");
-  const fidelity = sourceScale ? source.fidelity : lod.fidelity;
+  const profileScale = !source && (scale === "molecular" || scale === "atomic");
+  const phase = scale === "atomic" ? atomicDetailPhase() : "";
+  const fidelity = phase === "subatomic" ? "derived_illustrative" : sourceScale ? source.fidelity : profileScale ? "derived_unvalidated" : lod.fidelity;
   ui["fidelity-chip"].textContent = fidelity.toUpperCase().replaceAll("_", " ");
-  ui["fidelity-chip"].className = `fidelity ${sourceScale ? "derived" : fidelity}`;
-  const atomLabel = structure?.labels[state.selectedProteinAtom] ?? "selected atom";
-  const atomicNumber = structure?.atomicNumbers[state.selectedProteinAtom];
+  ui["fidelity-chip"].className = `fidelity ${sourceScale || profileScale ? "derived" : fidelity}`;
+  const atomLabel = structure?.labels[state.selectedProteinAtom] ?? state.proceduralMolecular?.labels[state.selectedProteinAtom] ?? "selected atom";
+  const atomicNumber = currentAtomCount() > 0 ? currentAtomicNumber(state.selectedProteinAtom) : null;
   const atom = atomicNumber ? atomMetadata(state.selectedProteinAtom) : null;
+  const detail = atomicNumber ? atomicConstituents(state.selectedProteinAtom) : null;
+  const molecularName = source ? `${source.label} · PDB ${source.pdb_id}` : `${object.label} · ${object.molecular_form} assembly`;
+  const names = {
+    "whole-object": `${molecularName} · complete all-atom structure`,
+    atom: `${atomLabel} · selected ${atom?.name} atom`,
+    subatomic: "Atomic constituents · proton / neutron / electron",
+  };
   ui["representation-name"].textContent = {
-    atomic: source ? `${atomLabel} · ${atom.name} · atom-centered source structure` : "Selected insulin residue · dynamic atom neighborhood",
-    molecular: source ? `${source.label} · PDB ${source.pdb_id}` : `${context.molecular_name} · loading source structure`,
+    atomic: names[phase],
+    molecular: molecularName,
     cellular: `${composition.name} · ${context.cellular_summary}`,
     tissue: "Dynamic endocrine / exocrine tissue · continuous microvasculature",
   }[scale];
-  ui["representation-note"].textContent = source && scale === "atomic"
-    ? `${atom.symbol} · Z=${atomicNumber} · ${formatNumber(atom.mass, 3)} u · atom-centered source coordinates · bonds resolved from the same structure`
-    : source && scale === "molecular"
-      ? `${structure.atomicNumbers.length.toLocaleString()} atoms · ${structure.bonds.length / 2} bonds · source surface → backbone → atoms as field of view narrows`
-      : scale === "molecular"
-        ? `Loading digest-verified PDB coordinates for ${composition.name}`
-        : lod.warning ?? "Evidence-bound representation";
+  ui["representation-note"].textContent = scale === "atomic" && phase === "whole-object"
+    ? `${structure?.atomicNumbers.length ?? state.proceduralMolecular.atomCount} atoms · ${structure ? structure.bonds.length / 2 : state.proceduralMolecular.bondCount} bonds · select an atom to continue inward`
+    : scale === "atomic" && phase === "subatomic"
+      ? `${detail.protons} protons · ${detail.neutrons} representative neutrons · ${detail.electrons} electrons · shells ${detail.shells.join(" / ")} · positions are illustrative`
+      : scale === "atomic"
+        ? `${atom.symbol} · Z=${atomicNumber} · selected source coordinate · continue inward to inspect constituents`
+        : source && scale === "molecular"
+          ? `${structure.atomicNumbers.length.toLocaleString()} atoms · ${structure.bonds.length / 2} bonds · source surface → backbone → atoms as field of view narrows`
+          : scale === "molecular"
+            ? `${state.proceduralMolecular.atomCount} constituents · ${state.proceduralMolecular.bondCount} bonds · ${object.attractor}`
+            : lod.warning ?? "Evidence-bound representation";
   ui["context-legend"].textContent = `${composition.name} · ${composition.hormone}`;
+  if (source) {
+    const edited = state.activeMolecularModel.root.userData.sourceGeometryEdited;
+    ui["structure-source"].textContent = phase === "subatomic"
+      ? `PDB ${source.pdb_id} atomic identity · constituent geometry derived illustrative`
+      : edited
+        ? `PDB ${source.pdb_id} · Sema coordinate edit · derived ribbon/surface hidden`
+        : `${source.label} · PDB ${source.pdb_id} constituent · ${structure.atomicNumbers.length.toLocaleString()} atoms · ${structure.bonds.length / 2} bonds`;
+  }
 }
 
 function applyBiologicalContext(contextId) {
@@ -2358,10 +2893,46 @@ function applyBiologicalContext(contextId) {
   updateRepresentation(state.currentScale);
 }
 
+function restoreSelectionForScale(scale) {
+  if (scale === "tissue" && !["tissue-cell", "vessel"].includes(state.selected?.kind)) {
+    if (state.focus.vesselIndex >= 0) {
+      state.selected = { kind: "vessel", index: state.focus.vesselIndex };
+    } else if (state.focus.tissueIndex >= 0) {
+      const index = state.focus.tissueIndex;
+      state.selected = {
+        kind: "tissue-cell",
+        index,
+        type: state.model.tissue.cell_types[state.decoded.tissueTypes[index]],
+        parent: state.decoded.tissueParents[index],
+      };
+    }
+    refreshFocusLabels();
+  } else if (
+    scale === "cellular"
+    && state.focus.cellularKind
+    && ["source-molecule", "protein-atom", "source-atom", "profile-atom"].includes(state.selected?.kind)
+  ) {
+    if (state.focus.cellularIndex >= 0) {
+      state.selected = { kind: state.focus.cellularKind, index: state.focus.cellularIndex, contextual: true };
+    } else if (state.focus.tissueIndex >= 0) {
+      const index = state.focus.tissueIndex;
+      state.selected = {
+        kind: "tissue-cell",
+        index,
+        type: state.model.tissue.cell_types[state.decoded.tissueTypes[index]],
+        parent: state.decoded.tissueParents[index],
+      };
+    }
+    refreshFocusLabels();
+  }
+}
+
 function activateScale(scale) {
   if (!SCALE_ORDER.includes(scale)) return;
   state.currentScale = scale;
   document.body.dataset.scale = scale;
+  ui["atom-tooltip"].hidden = true;
+  restoreSelectionForScale(scale);
   applyMolecularVisibility();
   if (scale === "molecular" && state.activeMolecularModel && !["source-atom", "protein-atom"].includes(state.selected?.kind)) {
     state.selected = { kind: "source-molecule", index: -1 };
@@ -2381,25 +2952,55 @@ function setFov(value, notify = false) {
   state.fovValue = bounded;
   input("fov-control").value = String(bounded);
   const [number] = formatFov(bounded);
-  const scale = scaleForSlider(bounded);
   ui["scale-name"].textContent = number;
   document.body.dataset.fovUm = fovMicrometers(bounded).toFixed(6);
   updateZoomTransforms(bounded);
-  if (scale !== state.currentScale) activateScale(scale);
+}
+
+function scaleTargetFov(scale) {
+  const containment = state.containment;
+  if (scale === "atomic") return fovForCoverage(containment.atomDiameterNm * MICROMETERS_PER_NANOMETER, 0.9);
+  if (scale === "molecular") {
+    const regionDiameterNm = (state.groups.get("molecular")?.userData.regionRadiusNm ?? containment.constituentDiameterNm / 2) * 2;
+    const diameterNm = state.activeMolecularModel ? containment.constituentDiameterNm : regionDiameterNm;
+    return fovForCoverage(diameterNm * MICROMETERS_PER_NANOMETER, 0.72);
+  }
+  if (scale === "cellular") return fovForCoverage(containment.cellDiameterUm, 0.72);
+  return fovForCoverage(containment.cellDiameterUm, 0.012);
+}
+
+function stageMolecularZoom(to, notify, fast) {
+  // A source structure is needed once the focused organelle is about to become readable.
+  const wantsSource = fovMicrometers(to) <= state.containment.organelleDiameterUm / RESOLVE_COVERAGE;
+  const entry = wantsSource ? molecularEntry() : null;
+  if (!entry || state.activeMolecularModel?.structure.entry.key === entry.key) {
+    if (!wantsSource) {
+      state.pendingMolecularZoom = null;
+      delete document.body.dataset.zoomTransition;
+    }
+    return false;
+  }
+  if (state.molecularLoadingKey !== entry.key) applyMolecularContext(contextProfile());
+  state.fovTween = null;
+  state.pendingMolecularZoom = { to, notify, fast, key: entry.key };
+  document.body.dataset.zoomTransition = "staging-source";
+  return true;
 }
 
 function animateFovTo(value, notify = true, fast = false) {
   const to = boundFovToFocus(value, notify);
+  if (stageMolecularZoom(to, notify, fast)) return;
   const distance = Math.abs(to - state.fovValue);
   const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   state.fovTween = {
     from: state.fovValue,
     to,
     startedAt: performance.now(),
-    duration: reducedMotion ? 1 : fast ? THREE.MathUtils.clamp(100 + distance, 130, 340) : THREE.MathUtils.clamp(520 + distance * 2.7, 600, 2200),
+    duration: reducedMotion ? 1
+      : fast ? THREE.MathUtils.clamp(100 + distance, 130, 340)
+        : THREE.MathUtils.clamp(520 + distance * 2.7, 600, 2200),
   };
 }
-
 function showBoundary(message) {
   clearTimeout(state.boundaryTimer);
   ui["boundary-message"].textContent = message;
@@ -2408,12 +3009,45 @@ function showBoundary(message) {
 }
 
 function currentPickables() {
-  return (state.pickables.get(state.currentScale) ?? []).filter((object) => {
+  const order = SCALE_ORDER.slice().reverse();
+  const index = order.indexOf(state.currentScale);
+  // Pick against the resolved level and the one nested inside it, so a child that is already
+  // on screen can be clicked without first stepping the zoom down to its own band.
+  const candidates = [state.currentScale, order[index + 1]].filter(Boolean)
+    .flatMap((scale) => state.pickables.get(scale) ?? []);
+  return candidates.filter((object) => {
+    if (!object.count && object.isInstancedMesh) return false;
     for (let ancestor = object; ancestor; ancestor = ancestor.parent) {
       if (!ancestor.visible) return false;
     }
     return true;
   });
+}
+
+function nearestScreenCandidate(radiusPixels = 30) {
+  // Constituents can be true-to-scale sub-pixel targets. Rather than inflate them, fall back to
+  // the nearest instance centre in screen space so they stay clickable at any field of view.
+  const cellular = state.groups.get("cellular");
+  if (!cellular) return null;
+  const height = Math.max(1, ui.stage.clientHeight);
+  const width = Math.max(1, ui.stage.clientWidth);
+  let best = null;
+  let bestDistance = radiusPixels;
+  for (const key of ["granules", "mitochondria", "receptors", "proteins"]) {
+    const mesh = cellular.userData[key];
+    if (!mesh || mesh.userData.semanticVisible === false || mesh.count === 0) continue;
+    mesh.updateWorldMatrix(true, false);
+    for (let instance = 0; instance < mesh.count; instance += 1) {
+      readInstanceMatrix(mesh, instance, dummy.matrix);
+      workC.setFromMatrixPosition(dummy.matrix).applyMatrix4(mesh.matrixWorld).project(state.camera);
+      if (workC.z < -1 || workC.z > 1) continue;
+      const distance = Math.hypot((workC.x - pointer.x) * width * 0.5, (workC.y - pointer.y) * height * 0.5);
+      if (distance >= bestDistance) continue;
+      bestDistance = distance;
+      best = { object: mesh, instanceId: instance, point: workC.clone().unproject(state.camera) };
+    }
+  }
+  return best;
 }
 
 function pickSceneEntity(event) {
@@ -2431,7 +3065,9 @@ function pickSceneEntity(event) {
   const intersection = intersections.find((hit) => selectable(hit) && hit.object.userData.kind === "nucleus")
     ?? (molecularOverview ? intersections.find((hit) => selectable(hit) && ["source-chain", "source-surface"].includes(hit.object.userData.kind)) : null)
     ?? intersections.find((hit) => selectable(hit) && !["membrane", "cytoskeleton", "vessel-wall", "vessel-lumen", "source-chain", "source-surface"].includes(hit.object.userData.kind))
-    ?? intersections.find(selectable) ?? null;
+    ?? intersections.find(selectable)
+    ?? (state.currentScale === "cellular" ? nearestScreenCandidate() : null)
+    ?? null;
   state.pickSamples[state.pickCursor] = performance.now() - startedAt;
   state.pickCursor = (state.pickCursor + 1) % state.pickSamples.length;
   state.pickCount = Math.min(state.pickCount + 1, state.pickSamples.length);
@@ -2459,15 +3095,18 @@ function cellularFocusLabel(kind) {
 
 function refreshFocusLabels() {
   const labels = focusedCellLabels();
-  if (state.focus.cellularKind) {
+  if (state.focus.cellularKind && state.focus.cellularIndex >= 0 && !["tissue-cell", "vessel"].includes(state.selected?.kind)) {
     labels.push(`${cellularFocusLabel(state.focus.cellularKind)} ${String(state.focus.cellularIndex + 1).padStart(3, "0")}`);
   }
   const model = state.activeMolecularModel?.structure;
   if (state.selected?.kind === "source-molecule" && model) {
     labels.push(`${model.entry.label.toUpperCase()} · PDB ${model.entry.pdb_id}`);
   }
-  if (state.focus.atomIndex >= 0) {
-    labels.push(model ? `${model.entry.label.toUpperCase()} · PDB ${model.entry.pdb_id}` : "INSULIN 6S34", model?.labels[state.focus.atomIndex] ?? state.model.molecular.labels[state.focus.atomIndex]);
+  if (state.focus.atomIndex >= 0 && ["protein-atom", "source-atom", "profile-atom"].includes(state.selected?.kind)) {
+    labels.push(
+      model ? `${model.entry.label.toUpperCase()} · PDB ${model.entry.pdb_id}` : physicalObjectProfile().label.toUpperCase(),
+      model?.labels[state.focus.atomIndex] ?? state.proceduralMolecular.labels[state.focus.atomIndex],
+    );
   }
   state.focusLabels = labels;
 }
@@ -2475,36 +3114,47 @@ function refreshFocusLabels() {
 function selectIntersection(hit, drillDown = false) {
   if (!hit) return;
   const kind = hit.object.userData.kind;
-  const molecularSelection = ["protein-atom", "source-atom", "atomic-neighborhood", "source-chain", "source-surface"].includes(kind);
-  if (!molecularSelection) {
-    state.molecularFocusKey = "";
-    state.molecularFocusMode = "none";
-  }
+  const molecularSelection = ["protein-atom", "source-atom", "profile-atom", "atomic-neighborhood", "source-chain", "source-surface"].includes(kind);
+  if (!molecularSelection) state.focus.constituentIndex = 0;
   let molecularTargetChanged = false;
   if (kind === "tissue-cell") {
     const index = hit.instanceId;
     const type = state.model.tissue.cell_types[state.decoded.tissueTypes[index]];
     const parent = state.decoded.tissueParents[index];
-    state.focus = { contextId: type.id, tissueIndex: index, vesselIndex: -1, cellularKind: null, cellularIndex: -1, atomIndex: -1 };
+    state.focus = { contextId: type.id, tissueIndex: index, vesselIndex: -1, cellularKind: null, cellularIndex: 0, constituentIndex: 0, atomIndex: -1 };
+    state.cellularFocusPoint = null;
     state.selected = { kind, index, type, parent };
     refreshFocusLabels();
   } else if (kind === "vessel") {
-    state.focus = { contextId: "vessel", tissueIndex: -1, vesselIndex: hit.instanceId, cellularKind: null, cellularIndex: -1, atomIndex: -1 };
+    state.focus = { contextId: "vessel", tissueIndex: -1, vesselIndex: hit.instanceId, cellularKind: null, cellularIndex: 0, constituentIndex: 0, atomIndex: -1 };
+    state.cellularFocusPoint = null;
     state.selected = { kind, index: hit.instanceId };
     refreshFocusLabels();
-  } else if (["granule", "mitochondrion", "receptor", "protein", "membrane", "nucleus", "cytoskeleton", "endoplasmic-reticulum", "lipid-droplet", "vessel-wall", "vessel-lumen", "erythrocyte"].includes(kind)) {
+  } else if (CELLULAR_OBJECT_KINDS.includes(kind)) {
+    const index = hit.instanceId ?? 0;
+    const entry = molecularEntry(contextProfile(), kind);
+    molecularTargetChanged = state.focus.cellularKind !== kind
+      || state.focus.cellularIndex !== index
+      || Boolean(entry && !state.activeMolecularModel && state.molecularLoadingKey !== entry.key);
     state.focus.cellularKind = kind;
-    state.focus.cellularIndex = hit.instanceId ?? 0;
+    state.focus.cellularIndex = index;
     state.focus.atomIndex = -1;
-    state.selected = { kind, index: state.focus.cellularIndex, contextual: hit.object.userData.contextual === true };
-    molecularTargetChanged = true;
+    // An extended structure has no single centre, so the constituent patch sits where it was picked.
+    state.cellularFocusPoint = hit.object.isInstancedMesh
+      ? null
+      : state.groups.get("cellular").worldToLocal(hit.point.clone());
+    state.selected = { kind, index, contextual: hit.object.userData.contextual === true };
     refreshFocusLabels();
-  } else if (["protein-atom", "source-atom", "atomic-neighborhood"].includes(kind)) {
+  } else if (["protein-atom", "source-atom", "profile-atom", "atomic-neighborhood"].includes(kind)) {
     const atomIndex = hit.object.userData.atomMap[hit.instanceId];
     state.focus.atomIndex = atomIndex;
     state.selectedProteinAtom = atomIndex;
-    state.selected = { kind: state.activeMolecularModel ? "source-atom" : "protein-atom", index: atomIndex };
-    rebuildAtomicNeighborhood(atomIndex);
+    state.selected = {
+      kind: state.activeMolecularModel ? "source-atom" : "profile-atom",
+      index: atomIndex,
+      contextual: !state.activeMolecularModel,
+    };
+    rebuildSubatomicModel(atomIndex);
     refreshFocusLabels();
   } else if (kind === "source-chain" || kind === "source-surface") {
     if (drillDown) {
@@ -2513,17 +3163,11 @@ function selectIntersection(hit, drillDown = false) {
       state.focus.atomIndex = atomIndex;
       state.selectedProteinAtom = atomIndex;
       state.selected = { kind: "source-atom", index: atomIndex };
-      rebuildAtomicNeighborhood(atomIndex);
+      rebuildSubatomicModel(atomIndex);
     } else {
-      const molecular = state.groups.get("molecular");
-      state.molecularFocusPosition.copy(hit.point);
-      state.molecularFocusAnchor.copy(hit.point);
-      molecular.worldToLocal(state.molecularFocusAnchor);
-      state.molecularFocusKey = "";
-      state.molecularFocusMode = "surface";
-      focusCameraOn(state.molecularFocusPosition);
-      state.focus.atomIndex = -1;
       state.selected = { kind: "source-molecule", index: hit.object.userData.chainIndex ?? -1 };
+      state.focus.atomIndex = -1;
+      focusCameraOn(new THREE.Vector3());
     }
     refreshFocusLabels();
   }
@@ -2535,9 +3179,9 @@ function selectIntersection(hit, drillDown = false) {
 
 function atomMetadata(index) {
   const source = state.activeMolecularModel?.structure;
-  const label = source?.labels[index] ?? state.model.molecular.labels[index];
+  const label = source?.labels[index] ?? state.proceduralMolecular.labels[index];
   const [chain = "—", residueNumber = "—", residue = "—", atomName = "—"] = label.split(":");
-  const atomicNumber = source?.atomicNumbers[index] ?? state.decoded.atomicNumbers[index];
+  const atomicNumber = currentAtomicNumber(index);
   const style = sourceAtomicStyle(atomicNumber);
   return {
     index,
@@ -2552,6 +3196,19 @@ function atomMetadata(index) {
     covalent: source?.covalentRadii[index] ?? atomStyle(atomicNumber).radius,
     vdw: source?.vdwRadii[index] ?? atomStyle(atomicNumber).radius,
   };
+}
+
+function subatomicProbeRows(index) {
+  if (state.currentScale !== "atomic" || atomicDetailPhase() !== "subatomic") return [];
+  const detail = atomicConstituents(index);
+  const motion = state.playing && state.dynamics && !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  return [
+    ["Subatomic lens", "Derived illustrative · not source-resolved"],
+    ["Nucleus model", `${detail.protons} protons · ${detail.neutrons} representative neutrons`],
+    ["Electron model", `${detail.electrons} electrons · neutral atom · shell occupancy ${detail.shells.join(" / ")}`],
+    ["Motion", motion ? "Time-based bounded orbital guide active" : "Static · playback or reduced-motion gate"],
+    ["Scientific limit", "Neutrons estimated from rounded standard atomic weight; guides are not quantum orbitals"],
+  ];
 }
 
 function probeRows() {
@@ -2585,31 +3242,21 @@ function probeRows() {
       ["Geometry", "Illustrative continuous microvascular segment"],
     ];
   }
-  const cellularKinds = ["granule", "mitochondrion", "receptor", "protein", "membrane", "nucleus", "cytoskeleton", "endoplasmic-reticulum", "lipid-droplet", "vessel-wall", "vessel-lumen", "erythrocyte"];
-  if (cellularKinds.includes(state.selected.kind)) {
-    const makeup = {
-      granule: `${context.cargo_name} · membrane · granule matrix`,
-      mitochondrion: "Outer membrane · inner membrane · cristae · matrix",
-      receptor: "Transmembrane protein · extracellular and cytosolic domains",
-      protein: context.molecular_name,
-      membrane: "Phospholipid bilayer · cholesterol · membrane proteins",
-      nucleus: "Nuclear envelope · chromatin · DNA · nucleoplasm",
-      cytoskeleton: "Actin filaments · intermediate filaments · microtubules",
-      "endoplasmic-reticulum": "Membrane cisternae · lumen · ribosome-bound sheets",
-      "lipid-droplet": "Neutral-lipid core · phospholipid monolayer · associated proteins",
-      "vessel-wall": "Endothelial membrane · glycocalyx · junctional proteins",
-      "vessel-lumen": "Plasma · erythrocytes · soluble proteins and ions",
-      erythrocyte: "Lipid membrane · spectrin cytoskeleton · hemoglobin-rich cytosol",
-    }[state.selected.kind];
+  if (CELLULAR_OBJECT_KINDS.includes(state.selected.kind)) {
+    const profile = physicalObjectProfile(state.selected.kind);
+    const source = molecularEntry(context, state.selected.kind);
     return [
-      ["Entity", `${cellularFocusLabel(state.selected.kind)} ${state.selected.index + 1}`],
+      ["Entity", `${profile.label} ${state.selected.index + 1}`],
       ["Parent", focusedCellLabels().slice(0, 3).at(-1)],
       ["Biological context", composition.name],
-      ["Made of", makeup],
-      ["Molecular descendant", molecularEntry()?.label ?? context.molecular_name],
-      ["Motion", state.dynamics ? "GPU equation active" : "Paused"],
-      ["Fidelity", state.selected.contextual ? context.molecular_fidelity : "illustrative"],
-      ["Geometry", "Compartment-constrained biological model"],
+      ["Molecular assembly", profile.shape],
+      ["Molecular descendant", source ? `${source.label} · constituent source` : `${profile.label} · object-specific derived profile`],
+      ["Physical radius", `${formatNumber(profile.radius_nm, profile.radius_nm < 10 ? 2 : 0)} nm`],
+      ["Diffusion", `${formatNumber(profile.diffusion_um2_s, profile.diffusion_um2_s < 0.01 ? 4 : 2)} µm²/s`],
+      ["Attractor", `${profile.attractor} · strength ${formatNumber(profile.attraction_strength, 2)}`],
+      ["Behavior", profile.behavior],
+      ["Motion", state.dynamics ? `${formatNumber(profile.motion_amplitude_um, 3)} µm GPU equation active` : "Paused"],
+      ["Fidelity", "Derived unvalidated · no scientific admission"],
     ];
   }
   if (state.selected.kind === "source-molecule") {
@@ -2627,11 +3274,20 @@ function probeRows() {
       ["Source page", source.entry.source_page],
     ];
   }
-  if (state.selected.kind === "protein-atom" || state.selected.kind === "source-atom") {
+  if (["protein-atom", "source-atom", "profile-atom"].includes(state.selected.kind)) {
     const index = state.selected.index;
     const source = state.activeMolecularModel?.structure;
+    const metadata = atomMetadata(index);
+    if (state.currentScale === "atomic" && atomicDetailPhase() === "subatomic") {
+      return [
+        ["Entity", "Proton / neutron / electron model"],
+        ...subatomicProbeRows(index),
+        ["Parent atom", `${metadata.label} · ${metadata.name} (${metadata.symbol})`],
+        ["Parent structure", source ? `${source.entry.label} · PDB ${source.entry.pdb_id}` : physicalObjectProfile().label],
+        ["Coordinate fidelity", source ? source.entry.fidelity.replaceAll("_", " ") : "Derived unvalidated procedural profile"],
+      ];
+    }
     if (source) {
-      const metadata = atomMetadata(index);
       const position = currentAtomPosition(index);
       return [
         ["Entity", metadata.label],
@@ -2640,25 +3296,26 @@ function probeRows() {
         ["Chain / residue / atom", `${metadata.chain} / ${metadata.residue} ${metadata.residueNumber} / ${metadata.atomName}`],
         ["Centered coordinate", `${formatNumber(position.x, 3)}, ${formatNumber(position.y, 3)}, ${formatNumber(position.z, 3)} nm`],
         ["Covalent / van der Waals radius", `${formatNumber(metadata.covalent * 100, 0)} / ${formatNumber(metadata.vdw * 100, 0)} pm`],
+        ...subatomicProbeRows(index),
         ["Bonded neighborhood", `${state.groups.get("atomic").userData.atomCount} atoms · source topology`],
         ["Structure", `${source.entry.label} · PDB ${source.entry.pdb_id}`],
         ["Source / compiled digest", `${source.entry.source.sha256.slice(0, 12)} / ${source.entry.sha256.slice(0, 12)}`],
         ["Coordinate fidelity", source.entry.fidelity.replaceAll("_", " ")],
-        ["Representation", state.currentScale === "atomic" ? "atom neighborhood · balls + bonds" : state.representationMode.replaceAll("_", " ")],
+        ["Representation", state.currentScale === "atomic" ? atomicDetailPhase() === "subatomic" ? "derived subatomic constituent lens" : "atom neighborhood · balls + bonds" : state.representationMode.replaceAll("_", " ")],
         ["Source page", source.entry.source_page],
       ];
     }
-    const profile = state.model.scientific_compute.profiles.find((entry) => entry.method === "learned_potential" && entry.qualified);
+    const object = physicalObjectProfile();
     return [
-      ["Entity", state.model.molecular.labels[index]],
-      ["Atomic number", String(state.decoded.atomicNumbers[index])],
-      ["Structure", "RCSB 6S34 · assembly 1"],
-      ["Source", state.model.molecular.source_sha256.slice(0, 16)],
-      ["Geometry", "Canonical reconstructed structure"],
-      ["Interaction profile", profile.id],
-      ["Computed properties", profile.properties.join(" · ")],
-      ["Selected profile topology changes", profile.supports_topology_change ? "Qualified" : "Blocked · fixed topology"],
-      ["Molecular integrity", `${formatNumber(state.coupling.molecularIntegrity * 100, 1)}% · illustrative coupling`],
+      ["Entity", metadata.label],
+      ["Element", `${metadata.name} (${metadata.symbol})`],
+      ["Atomic number / mass", `${metadata.atomicNumber} / ${formatNumber(metadata.mass, 3)} u`],
+      ["Centered coordinate", currentAtomPosition(index).toArray().map((value) => formatNumber(value, 3)).join(", ")],
+      ...subatomicProbeRows(index),
+      ["Bonded neighborhood", `${state.groups.get("atomic").userData.atomCount} profile atoms`],
+      ["Object assembly", `${object.label} · ${object.shape}`],
+      ["Attractor / behavior", `${object.attractor} · ${object.behavior}`],
+      ["Coordinate fidelity", "Derived unvalidated procedural profile"],
     ];
   }
   return null;
@@ -2691,7 +3348,19 @@ function updateProbe() {
 function tooltipLabel(hit) {
   if (!hit) return "";
   const kind = hit.object.userData.kind;
-  if (hit.object.userData.contextual) return `${contextProfile().molecular_name} element ${(hit.instanceId ?? 0) + 1}`;
+  const particleNumber = (hit.instanceId ?? 0) + 1;
+  if (kind === "proton") return `Proton ${particleNumber}\nPositive nucleon · nucleus\nDerived illustrative position`;
+  if (kind === "neutron") return `Representative neutron ${particleNumber}\nNeutral nucleon · nucleus\nCount estimated from rounded standard atomic weight`;
+  if (kind === "electron") {
+    const shell = state.groups.get("atomic").userData.electronShells[hit.instanceId] + 1;
+    return `Electron ${particleNumber} · shell ${shell}\nNegative charge carrier · neutral-atom model\nAnimated guide position · not a quantum orbital`;
+  }
+  if (atomicDetailPhase() === "subatomic") return "";
+  if (kind === "profile-atom") {
+    const atom = atomMetadata(hit.object.userData.atomMap[hit.instanceId]);
+    return `${physicalObjectProfile(hit.object.userData.objectKind).label} constituent ${hit.instanceId + 1}\n${atom.symbol} · ${atom.name} · Z=${atom.atomicNumber} · ${formatNumber(atom.mass, 3)} u\n${physicalObjectProfile(hit.object.userData.objectKind).behavior}`;
+  }
+  if (hit.object.userData.contextual) return `${physicalObjectProfile(kind).label} ${(hit.instanceId ?? 0) + 1}`;
   if (kind === "tissue-cell") return `${state.model.tissue.cell_types[state.decoded.tissueTypes[hit.instanceId]].name} ${hit.instanceId + 1}`;
   if (["protein-atom", "source-atom", "atomic-neighborhood"].includes(kind)) {
     const atom = atomMetadata(hit.object.userData.atomMap[hit.instanceId]);
@@ -2706,14 +3375,13 @@ function tooltipLabel(hit) {
 }
 
 function descendSelection() {
-  if (!state.selected) return;
-  if (state.selected.kind === "tissue-cell" || state.selected.kind === "vessel") {
-    animateFovTo(SCALE_PRESETS.cellular);
-  } else if (state.selected.kind === "protein-atom" || state.selected.kind === "source-atom") {
-    animateFovTo(SCALE_PRESETS.atomic);
-  } else {
-    animateFovTo(SCALE_PRESETS.molecular);
-  }
+  const selected = state.selected;
+  if (!selected) return;
+  if (ATOM_SELECTION_KINDS.has(selected.kind)) return animateFovTo(scaleTargetFov("atomic"));
+  if (selected.kind === "tissue-cell" || selected.kind === "vessel") return animateFovTo(scaleTargetFov("cellular"));
+  if (selected.kind === "source-molecule") return animateFovTo(scaleTargetFov("molecular"));
+  // A cellular object descends to the assembly that fills it.
+  animateFovTo(fovForCoverage(state.containment.organelleDiameterUm, 0.72));
 }
 
 
@@ -2726,9 +3394,10 @@ function installSceneInteractions() {
   state.renderer.domElement.addEventListener("pointermove", (event) => {
     recordBounded(state.phase10.inputTimestamps, performance.now(), PHASE10_SAMPLE_LIMITS.input);
     const hit = pickSceneEntity(event);
-    ui["atom-tooltip"].hidden = !hit;
-    if (!hit) return;
-    ui["atom-tooltip"].textContent = tooltipLabel(hit);
+    const label = tooltipLabel(hit);
+    ui["atom-tooltip"].hidden = !label;
+    if (!label) return;
+    ui["atom-tooltip"].textContent = label;
     const bounds = ui.stage.getBoundingClientRect();
     ui["atom-tooltip"].style.left = `${event.clientX - bounds.left + 12}px`;
     ui["atom-tooltip"].style.top = `${event.clientY - bounds.top + 12}px`;
@@ -2773,11 +3442,13 @@ function filterTissue() {
     group.userData.cells.setColorAt(index, color);
   }
   group.userData.cells.instanceColor.needsUpdate = true;
-  group.userData.vessels.visible = state.population === "all" || state.population === "vessel";
-  group.userData.cells.visible = state.population !== "vessel";
-  group.userData.cargo.visible = state.population !== "vessel";
-  group.userData.nuclei.visible = state.population !== "vessel";
-  for (const shell of group.userData.compositionShells) shell.visible = state.population === "all" || shell.userData.typeIndex === selectedType;
+  group.userData.vessels.userData.semanticVisible = state.population === "all" || state.population === "vessel";
+  group.userData.cells.userData.semanticVisible = state.population !== "vessel";
+  group.userData.cargo.userData.semanticVisible = state.population !== "vessel";
+  group.userData.nuclei.userData.semanticVisible = state.population !== "vessel";
+  for (const shell of group.userData.compositionShells) {
+    shell.userData.semanticVisible = state.population === "all" || shell.userData.typeIndex === selectedType;
+  }
   state.gpuUploadBytes += group.userData.cellCount * 16;
 }
 
@@ -2851,6 +3522,14 @@ function updateDynamicsPanel() {
   const key = `${state.currentScale}:${state.sema.sequence}:${state.edit.version}:${state.dynamics}`;
   if (key === state.interactionKey) return;
   state.interactionKey = key;
+  // The compute ladder follows the containment ladder: coarser scales run fewer, cheaper solvers.
+  const ladder = {
+    tissue: "physiology RK45 ODE",
+    cellular: "physiology RK45 ODE + cellular population",
+    molecular: "physiology RK45 ODE + cellular population + bounded molecular mechanics",
+    atomic: "physiology RK45 ODE + cellular population + bounded molecular mechanics + derived constituents",
+  }[state.currentScale] ?? "physiology RK45 ODE";
+  document.body.dataset.solverLadder = ladder;
   ui["term-list"].hidden = liveInteractions;
   ui["interaction-list"].hidden = !liveInteractions;
   ui["dynamics-title"].textContent = liveInteractions ? "LIVE INTERACTIONS" : "REFERENCE DYNAMICS";
@@ -2946,6 +3625,25 @@ function appendEditHistory(command: string, version: number) {
 }
 
 function projectProgramResult(result: ProgramResult, command: string) {
+  if (
+    !Number.isInteger(result.active_generation)
+    || !Number.isInteger(result.preview_generation)
+    || !Number.isInteger(result.molecular_generation)
+    || result.active_generation < 0
+    || result.preview_generation < 0
+    || result.molecular_generation < 0
+    || (result.molecular !== null && result.molecular.generation !== result.molecular_generation)
+  ) throw new Error("Sema program result failed its generation contract");
+  state.sema.activeGeneration = result.active_generation;
+  state.sema.previewGeneration = result.preview_generation;
+  state.sema.molecularGeneration = result.molecular_generation;
+  state.sema.generation = state.sema.status?.exploratory ? result.preview_generation : result.active_generation;
+  if (state.sema.status) {
+    state.sema.status.active_generation = result.active_generation;
+    state.sema.status.preview_generation = result.preview_generation;
+    state.sema.status.molecular_generation = result.molecular_generation;
+    state.sema.status.generation = state.sema.generation;
+  }
   const signals = result.program.signals;
   state.sema.program = result.program;
   state.edit = {
@@ -2967,17 +3665,15 @@ function projectProgramResult(result: ProgramResult, command: string) {
     if (syncActiveMolecularSession(result.molecular)) {
       state.pickables.set("molecular", state.activeMolecularModel.pickables);
       state.pickables.set("atomic", state.activeMolecularModel.atomicPickables);
-      if (state.currentScale === "atomic") rebuildAtomicNeighborhood(state.selectedProteinAtom);
+      rebuildSubatomicModel(state.selectedProteinAtom);
       applyMolecularVisibility();
     }
   }
   state.dynamics = true;
-  state.playing = true;
   updateMultiscaleCoupling();
   updateDynamicUniforms();
   ui["force-toggle"].textContent = "SEMA DYNAMICS ON";
   ui["force-toggle"].setAttribute("aria-pressed", "true");
-  ui["play-toggle"].classList.remove("paused");
   ui["edit-status"].classList.remove("rejected");
   ui["edit-status"].querySelector("strong").textContent = `E${String(state.edit.version).padStart(3, "0")} · SEMA COMMITTED`;
   ui["edit-status"].querySelector("small").textContent = `${result.summary.length} bounded operation${result.summary.length === 1 ? "" : "s"} committed by Sema; scientific validation status is unchanged.`;
@@ -2996,6 +3692,7 @@ async function submitBiologicalEdit(command: string) {
   const result = await runSemaTransaction(() => semaClient.program({
     program_state_version: state.sema.program.state_version,
     molecular_state_version: state.sema.molecular?.state_version,
+    molecular_generation: state.sema.molecularGeneration,
     command: normalized,
   }));
   projectProgramResult(result, normalized);
@@ -3057,6 +3754,7 @@ async function applyScenario(index: number) {
   const result = await runSemaTransaction(() => semaClient.program({
     program_state_version: state.sema.program.state_version,
     molecular_state_version: state.sema.molecular?.state_version,
+    molecular_generation: state.sema.molecularGeneration,
     operations: scenario.program_operations,
   }));
   state.scenarioIndex = index;
@@ -3116,7 +3814,7 @@ async function requestAssistantProposal() {
   ui["assistant-warning"].textContent = "";
   document.body.dataset.assistantStatus = "running";
   try {
-    const result = await semaClient.proposeCortex({
+    const result = await semaClient.proposeCortex(state.api.cortexProposalPath, {
       prompt,
       scenario_id: activeScenario().id,
       program: state.sema.program,
@@ -3140,6 +3838,7 @@ async function applyAssistantProposal() {
     const result = await runSemaTransaction(() => semaClient.program({
       program_state_version: state.sema.program.state_version,
       molecular_state_version: state.sema.molecular?.state_version,
+      molecular_generation: state.sema.molecularGeneration,
       operations,
     }));
     projectProgramResult(result, `GPT-5.6-Sol · ${proposal.summary}`);
@@ -3153,8 +3852,8 @@ async function applyAssistantProposal() {
 
 function bindMeasuredReference() {
   const source = state.data.measurement_sources[0];
-  image("measurement-thumb").src = source.preview_url;
-  image("measurement-image").src = source.preview_url;
+  image("measurement-thumb").src = source.local_preview_url;
+  image("measurement-image").src = source.local_preview_url;
   ui["measurement-title"].textContent = source.title;
   ui["measurement-modality"].textContent = `MEASURED · ${source.modality.toUpperCase()}`;
   ui["measurement-attribution"].textContent = `${source.attribution}. ${source.warning}`;
@@ -3174,9 +3873,7 @@ function setTopologyVisibility(kind, visible) {
     if (kind === "atoms") molecular.userData.contextBeads.visible = visible;
     else molecular.userData.contextBonds.visible = visible;
   }
-  const atomic = state.groups.get("atomic");
-  if (kind === "atoms") for (const mesh of atomic.userData.atomMeshes) mesh.visible = visible;
-  else atomic.userData.bonds.visible = visible;
+  applyMolecularVisibility();
   const button = ui[`${kind}-toggle`];
   button.setAttribute("aria-pressed", String(visible));
   button.textContent = `${kind.toUpperCase()} ${visible ? "ON" : "OFF"}`;
@@ -3229,8 +3926,8 @@ function clearSemaContention() {
 }
 
 function isSemaStateConflict(error) {
-  return error instanceof SemaApiError && (error.code === "LiveStateConflict" || error.code === "MolecularStateConflict")
-    || error instanceof Error && (error.name === "LiveStateConflict" || error.name === "MolecularStateConflict");
+  return error instanceof SemaApiError && ["LiveStateConflict", "MolecularStateConflict", "LiveGenerationConflict", "MolecularGenerationConflict"].includes(error.code)
+    || error instanceof Error && ["LiveStateConflict", "MolecularStateConflict", "LiveGenerationConflict", "MolecularGenerationConflict"].includes(error.name);
 }
 
 async function postSemaTransition(path, createPayload) {
@@ -3243,7 +3940,7 @@ async function postSemaTransition(path, createPayload) {
     });
     const result = await response.json();
     if (response.ok) return { payload, result };
-    if (response.status !== 409 || result.error !== "LiveStateConflict") throw new Error(result.detail ?? `Sema transition failed (${response.status})`);
+    if (response.status !== 409 || !["LiveStateConflict", "MolecularStateConflict", "LiveGenerationConflict", "MolecularGenerationConflict"].includes(result.error)) throw new Error(result.detail ?? `Sema transition failed (${response.status})`);
     recordSemaContention(result.detail);
     const { promise, resolve } = Promise.withResolvers<void>();
     setTimeout(resolve, 8 + attempt * 11);
@@ -3324,7 +4021,7 @@ function selectionScale(selection) {
   if (!selection) return state.currentScale;
   if (selection.contextual) return "molecular";
   if (selection.kind === "tissue-cell" || selection.kind === "vessel") return "tissue";
-  if (selection.kind === "protein-atom" || selection.kind === "source-atom") return state.currentScale === "atomic" ? "atomic" : "molecular";
+  if (["protein-atom", "source-atom", "profile-atom"].includes(selection.kind)) return state.currentScale === "atomic" ? "atomic" : "molecular";
   return "cellular";
 }
 
@@ -3342,13 +4039,13 @@ function selectedEntityPosition(selection) {
   }
   const mesh = cellularObjectMesh(selection.kind);
   if (mesh?.userData.contextPositions) return vectorAt(mesh.userData.contextPositions, selection.index);
-  if ((selection.kind === "protein-atom" || selection.kind === "source-atom") && state.currentScale === "molecular") return currentAtomPosition(selection.index);
+  if (["protein-atom", "source-atom", "profile-atom"].includes(selection.kind) && state.currentScale === "molecular") return currentAtomPosition(selection.index);
   if (mesh?.position) return mesh.position.clone();
   return new THREE.Vector3();
 }
 
 function forceDirection(selection, magnitude) {
-  const atomSelected = selection.kind === "protein-atom" || selection.kind === "source-atom";
+  const atomSelected = ["protein-atom", "source-atom", "profile-atom"].includes(selection.kind);
   const group = state.groups.get(atomSelected ? "molecular" : selectionScale(selection));
   group.updateWorldMatrix(true, false);
   return state.camera.getWorldDirection(new THREE.Vector3())
@@ -3377,8 +4074,13 @@ function projectForce(selection, magnitude) {
     const molecular = state.groups.get("molecular");
     translateInstance(molecular.userData.contextBeads, selection.index, direction);
     const offset = selection.index * 3;
-    for (let axis = 0; axis < 3; axis += 1) molecular.userData.contextPositions[offset + axis] += direction.getComponent(axis);
+    for (let axis = 0; axis < 3; axis += 1) {
+      const delta = direction.getComponent(axis);
+      molecular.userData.contextPositions[offset + axis] += delta;
+      state.proceduralMolecular.positions[offset + axis] += delta;
+    }
     updateContextBonds();
+    rebuildSubatomicModel(selection.index);
   } else if (selection.kind === "source-atom" || selection.kind === "protein-atom") {
     return;
   } else {
@@ -3395,35 +4097,61 @@ function projectForce(selection, magnitude) {
   }
 }
 
-function projectInjection(molecule, dose, selection) {
-  const group = state.groups.get(selectionScale(selection));
-  const count = Math.min(64, Math.ceil(dose * 2) + 8);
-  const colors = { insulin: 0x66d5d6, glucose: 0xe0ba65, cytokine: 0xec6885, oxygen: 0x8eb6ff };
-  const mesh = new THREE.InstancedMesh(
-    new THREE.SphereGeometry(0.035, 8, 6),
-    makeMaterial({ color: colors[molecule], emissive: colors[molecule], emissiveIntensity: 0.42, roughness: 0.32, opacity: 0.9 }, 0.9),
-    count,
-  );
-  mesh.name = `injected-${molecule}`;
-  const center = selectedEntityPosition(selection);
-  for (let index = 0; index < count; index += 1) {
-    const radius = 0.4 + (index % 7) * 0.09;
-    dummy.position.set(Math.sin(index * 2.4) * radius, Math.cos(index * 1.7) * radius * 0.7, Math.sin(index * 0.91) * radius).add(center);
-    dummy.scale.setScalar(0.7 + (index % 3) * 0.16);
-    dummy.quaternion.identity();
+function speciesMoleculeCount(concentrationMicromolar, radiusUm) {
+  // c [mol/L] * N_A * V [L]; 1 um^3 = 1e-15 L.
+  const volumeLitres = 4 / 3 * Math.PI * radiusUm ** 3 * 1e-15;
+  return concentrationMicromolar * 1e-6 * AVOGADRO * volumeLitres;
+}
+
+function renderSpeciesTracers(name, radiusNm, color, concentrationMicromolar) {
+  const cellular = state.groups.get("cellular");
+  const cellRadiusUm = state.containment.cellDiameterUm / 2;
+  const population = speciesMoleculeCount(concentrationMicromolar, cellRadiusUm);
+  const rendered = Math.max(0, Math.min(SPECIES_TRACER_CAP, Math.round(population)));
+  let mesh = state.speciesTracers.get(name);
+  if (!mesh) {
+    mesh = new THREE.InstancedMesh(
+      new THREE.IcosahedronGeometry(1, 1),
+      makeMaterial({ color, emissive: color, emissiveIntensity: 0.55, roughness: 0.34, opacity: 0.94 }, 0.94),
+      SPECIES_TRACER_CAP,
+    );
+    mesh.name = `designed-species-${name}`;
+    mesh.frustumCulled = false;
+    mesh.userData.kind = "designed-species";
+    mesh.userData.speciesName = name;
+    cellular.add(mesh);
+    state.speciesTracers.set(name, mesh);
+  }
+  mesh.count = rendered;
+  mesh.userData.semanticVisible = rendered > 0;
+  mesh.userData.featureUm = radiusNm * 2 * MICROMETERS_PER_NANOMETER;
+  const axes = contextProfile().shape;
+  for (let index = 0; index < rendered; index += 1) {
+    const height = 1 - 2 * (index + 0.5) / rendered;
+    const ring = Math.sqrt(Math.max(0, 1 - height * height));
+    const angle = index * 2.399963;
+    const shell = 0.24 + 0.72 * ((index * 0.6180339887) % 1) ** (1 / 3);
+    dummy.position.set(
+      Math.cos(angle) * ring * shell * cellRadiusUm * axes[0],
+      height * shell * cellRadiusUm * axes[1],
+      Math.sin(angle) * ring * shell * cellRadiusUm * axes[2],
+    );
+    dummy.quaternion.setFromEuler(new THREE.Euler(index * 0.41, index * 0.23, index * 0.17));
+    dummy.scale.setScalar(radiusNm * MICROMETERS_PER_NANOMETER);
     dummy.updateMatrix();
     mesh.setMatrixAt(index, dummy.matrix);
   }
   mesh.instanceMatrix.needsUpdate = true;
-  group.add(mesh);
-  state.intervention.injections.push(mesh);
-  if (state.intervention.injections.length > 4) state.intervention.injections.shift().removeFromParent();
+  mesh.boundingSphere = null;
+  state.gpuUploadBytes += rendered * 64;
+  return { population, rendered };
 }
 
 async function submitIntervention(kind) {
   const selection = state.selected ? { ...state.selected } : null;
   let targetIndex = selection?.index ?? -1;
   let targetKind = selection?.kind ?? "population";
+  if (targetKind === "profile-atom") targetKind = physicalObjectProfile().kind;
   if (kind === "force" && !selection) throw new Error("Select an entity before applying force");
   if (kind === "force" && (selection.kind === "source-atom" || selection.kind === "protein-atom") && !state.activeMolecularModel) {
     throw new Error("Load the Sema molecular source before applying atom force");
@@ -3441,6 +4169,7 @@ async function submitIntervention(kind) {
   return runSemaTransaction(async () => {
     const { payload, result: status } = await postSemaTransition("/api/sema/intervene", () => ({
       state_version: state.sema.stateVersion,
+      generation: state.sema.generation,
       kind,
       target_index: targetIndex,
       target_kind: targetKind,
@@ -3455,6 +4184,10 @@ async function submitIntervention(kind) {
     state.sema.status = status;
     state.sema.values = [...status.state];
     state.sema.sequence = status.sequence;
+    state.sema.generation = status.generation;
+    state.sema.activeGeneration = status.active_generation;
+    state.sema.previewGeneration = status.preview_generation;
+    state.sema.molecularGeneration = status.molecular_generation;
     state.sema.stateVersion = status.state_version;
     state.sema.program = status.program;
     state.sema.molecular = status.molecular;
@@ -3464,6 +4197,7 @@ async function submitIntervention(kind) {
       const direction = forceDirection(selection, magnitude).divideScalar(state.activeMolecularModel.structure.unitScale);
       const result = await semaClient.program({
         program_state_version: state.sema.program.state_version,
+        molecular_generation: state.sema.molecularGeneration,
         molecular_state_version: state.sema.molecular.state_version,
         operations: [{
           kind: "translate_atom",
@@ -3476,7 +4210,10 @@ async function submitIntervention(kind) {
       applyMolecularVisibility();
       ui["structure-source"].textContent = `PDB ${state.activeMolecularModel.structure.entry.pdb_id} · Sema coordinate edit · derived ribbon/surface hidden`;
     } else if (kind === "force") projectForce(selection, magnitude);
-    if (kind === "inject") projectInjection(molecule, amount, selection);
+    if (kind === "inject") {
+      const tracer = renderSpeciesTracers(molecule, BUILTIN_MOLECULE_RADII_NM[molecule], BUILTIN_MOLECULE_COLORS[molecule], status.population.injected_micromolar);
+      document.body.dataset.injectedTracers = `${tracer.rendered}/${Math.round(tracer.population)}`;
+    }
     if (kind === "mutate" && targetKind === "tissue-cell") state.intervention.mutated.add(targetIndex);
     if (kind === "ablate") state.intervention.dead.add(targetIndex);
     state.intervention.visualSignature = "";
@@ -3486,6 +4223,176 @@ async function submitIntervention(kind) {
     document.body.dataset.semaStateVersion = String(status.state_version);
     updateProbe();
   });
+}
+
+function designStatus(message, rejected = false) {
+  ui["design-status"].textContent = message;
+  ui["design-status"].classList.toggle("rejected", rejected);
+  document.body.dataset.designStatus = rejected ? "rejected" : "ok";
+}
+
+function renderDesignSpecies(species) {
+  state.design.species = species;
+  const list = ui["design-species"];
+  list.replaceChildren(...species.map((entry) => {
+    const item = document.createElement("li");
+    const name = document.createElement("strong");
+    name.textContent = entry.name;
+    const detail = document.createElement("span");
+    const effects = Object.entries(entry.effect).map(([key, value]) => `${key}=${formatNumber(value, 3)}`).join(" · ");
+    detail.textContent = `${entry.mechanism} · ${formatNumber(entry.concentration_micromolar, 3)} µM · Kd ${formatNumber(entry.kd_micromolar, 3)} µM`
+      + ` · occupancy ${formatNumber(entry.occupancy_fraction * 100, 2)}%${effects ? ` · ${effects}` : ""}`;
+    item.append(name, detail);
+    return item;
+  }));
+  document.body.dataset.designSpecies = species.map((entry) => `${entry.name}:${entry.occupancy_fraction.toFixed(6)}`).join(",");
+  const active = species.find((entry) => entry.name === state.design.spec?.name);
+  if (!active) return;
+  ui["design-occupancy"].textContent = `${formatNumber(active.occupancy_fraction * 100, 2)}%`;
+  // /introduce re-docks at the service default budget, so the registered Kd is authoritative.
+  ui["design-kd"].textContent = formatNumber(active.kd_micromolar, 3);
+}
+
+function placeDesignedLigand() {
+  const model = state.design.model;
+  if (!model) return;
+  const binding = state.design.binding;
+  if (binding) {
+    model.root.position.set(0, 0, 0);
+    model.root.quaternion.identity();
+    return;
+  }
+  // Undocked ligands park beside the target so both are on screen at the same physical scale.
+  const clearance = state.containment.constituentDiameterNm / 2 + model.structure.radiusNm + 0.4;
+  model.root.position.set(clearance, 0, 0);
+  model.root.quaternion.identity();
+}
+
+function mountDesignedStructure(payload) {
+  state.design.model?.root.removeFromParent();
+  const model = buildStructure(structureFromSema(payload));
+  model.setMode("ball_stick", true, true, state.ribbonOpacity);
+  model.setDetail(1);
+  model.root.name = `designed-${payload.key}`;
+  // The engineered ligand sits inside a source protein of the same colours, so tint it brass.
+  model.root.traverse((object) => {
+    const mesh = object as InstanceType<typeof THREE.Mesh>;
+    if (!mesh.material) return;
+    for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
+      const physical = material as InstanceType<typeof THREE.MeshPhysicalMaterial>;
+      physical.emissive?.setHex(0xc6a96a);
+      physical.emissiveIntensity = 0.85;
+    }
+  });
+  const halo = new THREE.Mesh(
+    new THREE.SphereGeometry(1, 20, 14),
+    makeMaterial({ color: 0xc6a96a, roughness: 0.32, transmission: 0.3, opacity: 0.22, depthWrite: false, side: THREE.DoubleSide }, 0.22),
+  );
+  halo.name = "designed-ligand-halo";
+  halo.scale.setScalar(structureFromSema(payload).radiusNm * 1.35);
+  model.root.add(halo);
+  state.frames.constituent.add(model.root);
+  state.design.model = model;
+  state.design.structure = payload;
+  placeDesignedLigand();
+  ui["design-atoms"].textContent = `${payload.atomic_numbers.length} / ${payload.bonds.length / 2}`;
+  document.body.dataset.designStructureSha256 = payload.asset_sha256;
+  document.body.dataset.designFidelity = payload.fidelity;
+  return model;
+}
+
+async function submitDesign(command: string) {
+  if (!command.trim()) return;
+  await runSemaTransaction(async () => {
+    const result = await semaClient.design({ program_state_version: state.sema.program.state_version, command: command.trim() });
+    if (result.schema !== "sema.molecular-design-result/v1" || result.scientific_validated !== false) {
+      throw new Error("Sema design result failed its schema contract");
+    }
+    state.design.spec = result.spec;
+    state.design.binding = null;
+    mountDesignedStructure(result.structure);
+    input("design-mechanism").value = result.spec.mechanism;
+    ui["design-kd"].textContent = "—";
+    ui["design-dg"].textContent = "—";
+    ui["design-occupancy"].textContent = "—";
+    designStatus(`${result.spec.label} built · ${result.summary.join(" · ")}`);
+    document.body.dataset.designName = result.spec.name;
+    document.body.dataset.designSpecSha256 = result.spec.spec_sha256;
+  });
+  await runSemaTransaction(() => loadSemaStatus(state.sema.status.scene_sha256));
+}
+
+async function submitDock() {
+  const spec = state.design.spec;
+  if (!spec) throw new Error("Build a designed structure before docking");
+  // Sema's HTTP service is serial, so a dock blocks every other call for its whole duration.
+  const budget = Number(input("design-budget").value);
+  state.design.busy = true;
+  designStatus(`Docking ${spec.name} against ${spec.target_key} over ${budget} poses · Sema is serial, the live feed pauses…`);
+  document.body.dataset.designBusy = "dock";
+  try {
+    await runSemaTransaction(async () => {
+      const binding = await semaClient.dock({ generation: state.sema.designGeneration, name: spec.name, budget });
+      if (binding.schema !== "sema.molecular-binding-result/v1" || binding.evidence_class !== "derived_illustrative") {
+        throw new Error("Sema binding result failed its schema contract");
+      }
+      state.design.binding = binding;
+      syncStructure(state.design.model, { ...state.design.structure, positions: binding.ligand_positions_angstrom });
+      placeDesignedLigand();
+      ui["design-kd"].textContent = formatNumber(binding.kd_micromolar, 3);
+      ui["design-dg"].textContent = formatNumber(binding.delta_g_kj_mol, 2);
+      designStatus(
+        `Docked into ${binding.target_key} · ${binding.contacts.length} contacts · buried ${formatNumber(binding.buried_fraction * 100, 1)}%`
+        + ` · ${binding.poses_evaluated} poses · ${binding.scoring_function} · ${binding.calibration.note}`,
+      );
+      document.body.dataset.designKdMicromolar = binding.kd_micromolar.toExponential(4);
+      document.body.dataset.designDeltaGKjMol = binding.delta_g_kj_mol.toFixed(4);
+      document.body.dataset.designPoses = String(binding.poses_evaluated);
+    });
+  } finally {
+    state.design.busy = false;
+    delete document.body.dataset.designBusy;
+  }
+}
+
+async function submitIntroduce() {
+  const spec = state.design.spec;
+  if (!spec) throw new Error("Build a designed structure before introducing it");
+  const concentration = Number(input("design-concentration").value);
+  const mechanism = input("design-mechanism").value;
+  await runSemaTransaction(async () => {
+    const status = await semaClient.introduce({
+      state_version: state.sema.stateVersion,
+      generation: state.sema.designGeneration,
+      name: spec.name,
+      concentration_micromolar: concentration,
+      mechanism,
+    });
+    validateSemaStatus(status, state.sema.status.scene_sha256);
+    state.sema.status = status;
+    state.sema.values = [...status.state];
+    state.sema.sequence = status.sequence;
+    state.sema.generation = status.generation;
+    state.sema.activeGeneration = status.active_generation;
+    state.sema.previewGeneration = status.preview_generation;
+    state.sema.molecularGeneration = status.molecular_generation;
+    state.sema.stateVersion = status.state_version;
+    state.sema.program = status.program;
+    clearSemaFault();
+    clearSemaContention();
+    renderDesignSpecies(status.species ?? []);
+    const radiusNm = state.design.model?.structure.radiusNm ?? 1;
+    const tracer = renderSpeciesTracers(spec.name, radiusNm, 0xc6a96a, concentration);
+    updatePhysiologyObservation(status.physiology);
+    reconcilePopulationVisuals(status.population);
+    designStatus(
+      `${spec.label} introduced at ${formatNumber(concentration, 3)} µM · ${tracer.rendered} of ${Math.round(tracer.population).toLocaleString("en-US")}`
+      + ` molecules drawn in the focused cell · mechanism ${mechanism} · Sema state V${status.state_version}`,
+    );
+    document.body.dataset.semaStateVersion = String(status.state_version);
+    document.body.dataset.designTracers = `${tracer.rendered}/${Math.round(tracer.population)}`;
+  });
+  await runSemaTransaction(() => loadSemaStatus(state.sema.status.scene_sha256));
 }
 
 
@@ -3519,15 +4426,27 @@ function installInterface() {
       rejectBiologicalEdit(error);
     }
   });
-  for (const button of document.querySelectorAll<HTMLElement>(".scale-stop")) button.addEventListener("click", () => animateFovTo(SCALE_PRESETS[button.dataset.scale]));
+  for (const scaleButton of document.querySelectorAll<HTMLElement>(".scale-stop")) {
+    scaleButton.addEventListener("click", () => {
+      animateFovTo(scaleTargetFov(scaleButton.dataset.scale));
+    });
+  }
   ui["fov-control"].addEventListener("input", () => {
+    const to = boundFovToFocus(input("fov-control").value, true);
+    if (stageMolecularZoom(to, true, false)) {
+      input("fov-control").value = String(state.fovValue);
+      return;
+    }
     state.fovTween = null;
-    setFov(input("fov-control").value, true);
+    setFov(to, true);
   });
+  ui["play-toggle"].classList.toggle("paused", !state.playing);
+  ui["play-toggle"].setAttribute("aria-label", state.playing ? "Pause trajectory" : "Play trajectory");
   ui["play-toggle"].addEventListener("click", () => {
     state.playing = !state.playing;
     ui["play-toggle"].classList.toggle("paused", !state.playing);
     ui["play-toggle"].setAttribute("aria-label", state.playing ? "Pause trajectory" : "Play trajectory");
+    updateProbe();
   });
   input("timeline").max = String(state.data.frames.length - 1);
   ui.timeline.addEventListener("input", () => {
@@ -3545,6 +4464,7 @@ function installInterface() {
     state.dynamics = !state.dynamics;
     ui["force-toggle"].textContent = state.dynamics ? "SEMA DYNAMICS ON" : "SEMA DYNAMICS OFF";
     ui["force-toggle"].setAttribute("aria-pressed", String(state.dynamics));
+    updateProbe();
   });
   ui["atoms-toggle"].addEventListener("click", () => setTopologyVisibility("atoms", !state.visibility.atoms));
   ui["bonds-toggle"].addEventListener("click", () => setTopologyVisibility("bonds", !state.visibility.bonds));
@@ -3638,6 +4558,34 @@ function installInterface() {
       ui["edit-input"].focus();
     });
   }
+  ui["design-form"].addEventListener("submit", async (event) => {
+    event.preventDefault();
+    try {
+      await submitDesign(input("design-input").value);
+    } catch (error) {
+      designStatus(error instanceof Error ? error.message : String(error), true);
+    }
+  });
+  for (const action of [["design-dock", submitDock], ["design-introduce", submitIntroduce]] as const) {
+    ui[action[0]].addEventListener("click", async () => {
+      try {
+        await action[1]();
+      } catch (error) {
+        designStatus(error instanceof Error ? error.message : String(error), true);
+      }
+    });
+  }
+  ui["design-inspect"].addEventListener("click", () => {
+    if (!state.design.model) return designStatus("Build a designed structure first", true);
+    const spanNm = Math.max(state.containment.constituentDiameterNm, state.design.model.structure.radiusNm * 4);
+    animateFovTo(100 * (Math.log10(spanNm * MICROMETERS_PER_NANOMETER * 2.4) + 3), false);
+  });
+  for (const example of document.querySelectorAll<HTMLElement>("[data-design-example]")) {
+    example.addEventListener("click", () => {
+      input("design-input").value = example.dataset.designExample;
+      ui["design-input"].focus();
+    });
+  }
   installSceneInteractions();
 }
 
@@ -3649,8 +4597,8 @@ function updateCellularDynamics() {
   const morphology = applies ? state.edit.morphologyScale : 1;
   const signal = scenarioVector();
   const pulse = state.dynamics && state.playing ? state.coupling.secretionCapacity * Math.sin(state.simulationTime * (1.4 + signal.x)) * (0.012 + signal.x * 0.01) : 0;
-  group.userData.membrane.scale.setScalar(morphology * (1 + pulse));
-  group.userData.nucleus.scale.set(1.1, 0.78, 0.96).multiplyScalar(1 + pulse * 0.35);
+  group.userData.membrane.scale.copy(group.userData.membrane.userData.baseScale).multiplyScalar(morphology * (1 + pulse));
+  group.userData.nucleus.scale.copy(group.userData.nucleus.userData.baseScale).multiplyScalar(1 + pulse * 0.35);
   if (state.dynamics) {
     group.userData.er.rotation.y = state.simulationTime * 0.09;
     group.userData.er.rotation.z = Math.sin(state.simulationTime * 0.23) * 0.08;
@@ -3660,6 +4608,22 @@ function updateCellularDynamics() {
 }
 
 function validateSemaStatus(status, sceneSha256) {
+  const admittedStatus = status.state_admission_status === "admitted"
+    && status.admitted === true
+    && status.activated === true
+    && status.exploratory === false
+    && status.evidence_reliability === 1
+    && status.parameter_apply_authorized === true
+    && status.technical_pass === true;
+  const exploratoryStatus = status.state_admission_status === "exploratory_unadmitted"
+    && status.admitted === false
+    && status.activated === false
+    && status.exploratory === true
+    && status.evidence_reliability === 0
+    && status.parameter_apply_authorized === false
+    && status.decision_authority === false
+    && status.technical_pass === false;
+  if (!admittedStatus && !exploratoryStatus) throw new Error("Live Sema admission status is internally inconsistent");
   if (
     status.schema !== "sema.biological-live-status/v1"
     || status.backend !== "Sema"
@@ -3680,6 +4644,16 @@ function validateSemaStatus(status, sceneSha256) {
     || typeof status.program.signals !== "object"
     || typeof status.program.parameters !== "object"
     || !validPhysiologyObservation(status.physiology)
+    || !Number.isInteger(status.generation)
+    || !Number.isInteger(status.active_generation)
+    || !Number.isInteger(status.preview_generation)
+    || !Number.isInteger(status.molecular_generation)
+    || status.generation < 0
+    || status.active_generation < 0
+    || status.preview_generation < 0
+    || status.molecular_generation < 0
+    || status.generation !== (status.exploratory ? status.preview_generation : status.active_generation)
+    || (status.molecular !== null && status.molecular?.generation !== status.molecular_generation)
     || (status.molecular !== null && status.molecular?.schema !== "sema.molecular-session/v1")
   ) throw new Error("Live Sema status does not match the verified scene contract");
 }
@@ -3702,6 +4676,10 @@ async function loadSemaStatus(sceneSha256) {
   state.sema.values = [...status.state];
   state.sema.sequence = status.sequence;
   state.sema.stateVersion = status.state_version;
+  state.sema.generation = status.generation;
+  state.sema.activeGeneration = status.active_generation;
+  state.sema.previewGeneration = status.preview_generation;
+  state.sema.molecularGeneration = status.molecular_generation;
   state.sema.population = status.population;
   state.sema.program = status.program;
   await reconcileActiveMolecularSession(status.molecular);
@@ -3719,14 +4697,24 @@ async function loadSemaStatus(sceneSha256) {
     structuralEdits: state.sema.molecular?.structure.structural_edits ?? 0,
   };
   updatePhysiologyObservation(status.physiology);
+  renderDesignSpecies(status.species ?? []);
+  state.sema.designGeneration = status.design_generation ?? 0;
+  document.body.dataset.designGeneration = String(state.sema.designGeneration);
   document.body.dataset.semaBackend = "live";
   document.body.dataset.semaEquation = `${status.equation_id}@${status.equation_version}`;
   document.body.dataset.semaScientificValidated = String(status.scientific_validated);
+  document.body.dataset.semaAdmissionStatus = status.state_admission_status;
+  document.body.dataset.semaActivated = String(status.activated);
+  document.body.dataset.semaTechnicalPass = String(status.technical_pass);
   document.body.dataset.semaSequence = String(status.sequence);
   document.body.dataset.semaStateVersion = String(status.state_version);
   document.body.dataset.semaState = status.state.map((value) => value.toFixed(9)).join(",");
   clearSemaFault();
   clearSemaContention();
+  if (status.exploratory) {
+    ui["volume-stream-state"].textContent = "SEMA · EXPLORATORY_UNADMITTED PREVIEW · NO APPLY OR DECISION AUTHORITY";
+    ui["volume-stream-state"].className = "value-unknown";
+  }
   if (state.model) reconcilePopulationVisuals(status.population);
 }
 
@@ -3760,14 +4748,29 @@ async function recoverSemaFault(timestamp) {
 }
 
 
-function validateSemaStep(step: DynamicsStep, sequence: number, stateVersion: number) {
+function validateSemaStep(step: DynamicsStep, sequence: number, stateVersion: number, generation: number, molecularGeneration: number) {
+  const admittedStep = step.admission_status === "admitted"
+    && step.admitted === true
+    && step.exploratory === false
+    && step.parameter_apply_authorized === true
+    && step.technical_pass === true;
+  const exploratoryStep = step.admission_status === "exploratory_unadmitted"
+    && step.admitted === false
+    && step.exploratory === true
+    && step.parameter_apply_authorized === false
+    && step.technical_pass === false;
+  if (!admittedStep && !exploratoryStep) throw new Error("Live Sema step admission status is internally inconsistent");
   if (
     step.schema !== "sema.multiscale-dynamics-step/v1"
     || step.sequence !== sequence
     || step.state_version !== stateVersion + 1
     || step.model_id !== state.sema.status.model_id
     || step.equation_id !== state.sema.status.equation_id
-    || step.technical_pass !== true
+    || step.admission_status !== state.sema.status.state_admission_status
+    || step.admitted !== state.sema.status.admitted
+    || step.exploratory !== state.sema.status.exploratory
+    || step.generation !== generation
+    || step.molecular_generation !== molecularGeneration
     || step.scientific_validated !== false
     || step.molecular_mass_relative_residual > 1e-8
     || !Array.isArray(step.state)
@@ -3778,12 +4781,13 @@ function validateSemaStep(step: DynamicsStep, sequence: number, stateVersion: nu
   ) throw new Error("Live Sema step failed its version, identity, or numerical contract");
 }
 
-function validateMolecularStep(step: MolecularSession, sequence: number, stateVersion: number) {
+function validateMolecularStep(step: MolecularSession, sequence: number, stateVersion: number, generation: number) {
   if (
     step.schema !== "sema.molecular-session/v1"
     || step.backend !== "Sema"
     || step.sequence !== sequence
     || step.state_version !== stateVersion
+    || step.generation !== generation + 1
     || step.structure.positions.length !== step.structure.atomic_numbers.length * 3
     || step.structure.bonds.length % 2 !== 0
   ) throw new Error("Sema molecular step failed its version or geometry contract");
@@ -3791,7 +4795,7 @@ function validateMolecularStep(step: MolecularSession, sequence: number, stateVe
 
 async function requestSemaStep(deltaSeconds: number) {
   const sema = state.sema;
-  if (!sema.status || sema.fault || !state.playing || !state.dynamics) return;
+  if (!sema.status || sema.fault || !state.playing || !state.dynamics || state.design.busy) return;
   const interval = 1 / sema.status.update_hz;
   sema.accumulator += deltaSeconds;
   if (sema.pending || sema.accumulator < interval) return;
@@ -3801,15 +4805,19 @@ async function requestSemaStep(deltaSeconds: number) {
     await runSemaTransaction(async () => {
       const demand = THREE.MathUtils.clamp(scenarioVector().w, 0, 1);
       const { payload, result: step } = await postSemaTransition("/api/sema/step", () => ({
+        generation: sema.generation,
+        molecular_generation: sema.molecularGeneration,
         sequence: sema.sequence + 1,
         state_version: sema.stateVersion,
         dt_s: interval,
         target_tissue_response: 0.02 + 0.08 * demand,
       }));
-      validateSemaStep(step, payload.sequence, payload.state_version);
+      validateSemaStep(step, payload.sequence, payload.state_version, payload.generation, payload.molecular_generation);
       sema.values = step.state;
       sema.sequence = step.sequence;
       sema.stateVersion = step.state_version;
+      sema.generation = step.generation;
+      sema.molecularGeneration = step.molecular_generation;
       sema.population = step.population;
       updatePhysiologyObservation(step.physiology);
       sema.molecularIntegrity = step.molecular_integrity;
@@ -3819,7 +4827,7 @@ async function requestSemaStep(deltaSeconds: number) {
       recordBounded(state.phase10.semaUpdates, {
         timestamp_ms: performance.now(),
         sequence: sema.sequence,
-        canonical: true,
+        canonical: step.admitted,
         simulation_digest: state.data.source.result_sha256,
         dt_s: interval,
       }, PHASE10_SAMPLE_LIMITS.updates);
@@ -3830,9 +4838,11 @@ async function requestSemaStep(deltaSeconds: number) {
       ) {
         const molecularSequence = sema.molecular.sequence + 1;
         const molecularStateVersion = sema.molecular.state_version;
-        const molecular = await semaClient.stepMolecule(sema.molecular.structure.key, molecularSequence, molecularStateVersion, interval);
-        validateMolecularStep(molecular, molecularSequence, molecularStateVersion);
+        const molecularGeneration = sema.molecularGeneration;
+        const molecular = await semaClient.stepMolecule(sema.molecular.structure.key, molecularSequence, molecularStateVersion, molecularGeneration, interval);
+        validateMolecularStep(molecular, molecularSequence, molecularStateVersion, molecularGeneration);
         sema.molecular = molecular;
+        sema.molecularGeneration = molecular.generation;
         syncActiveMolecularSession(molecular);
         state.gpuUploadBytes += (molecular.structure.atomic_numbers.length + molecular.structure.bonds.length / 2) * 64;
       }
@@ -3878,7 +4888,12 @@ function updateTelemetry(timestamp) {
   }, PHASE10_SAMPLE_LIMITS.gpu);
   const level = state.model.field_of_view.levels.find((entry) => entry.id === state.currentScale);
   state.visibleInstances = resources.visible_instances;
-  const activeBonds = state.sema.molecular ? state.sema.molecular.structure.bonds.length / 2 : state.molecular.baseBondCount;
+  const activeBonds = state.activeMolecularModel
+    ? state.activeMolecularModel.structure.bonds.length / 2 : state.proceduralMolecular.bondCount;
+  const molecular = state.groups.get("molecular").userData;
+  const detailBonds = molecular.sourceRoot.visible && state.activeMolecularModel
+    ? state.activeMolecularModel.structure.bonds.length / 2
+    : molecular.contextBonds.visible ? molecular.contextBonds.count : 0;
   ui["render-rate"].textContent = `${formatNumber(fps, 1)} FPS`;
   ui["projection-latency"].textContent = `${formatNumber(p95, 2)} ms`;
   ui["geometry-origin"].textContent = `${state.gpuUploadBytes.toLocaleString("en-US")} B`;
@@ -3886,7 +4901,9 @@ function updateTelemetry(timestamp) {
     ? "SEMA · SYNC RETRYING · VIEW CONTINUOUS"
     : state.sema.contentionAt > 0 && timestamp - state.sema.contentionAt < 1500
       ? "SEMA · CONTENDED · VIEW CONTINUOUS"
-      : `SEMA ${state.sema.status.update_hz} Hz · VIEW ${state.currentScale === "molecular" || state.currentScale === "atomic" ? 120 : level.update_hz} Hz`;
+      : state.sema.status.exploratory
+        ? `SEMA ${state.sema.status.update_hz} Hz · EXPLORATORY_UNADMITTED PREVIEW · NO APPLY OR DECISION AUTHORITY`
+        : `SEMA ${state.sema.status.update_hz} Hz · VIEW ${state.currentScale === "molecular" || state.currentScale === "atomic" ? 120 : level.update_hz} Hz`;
   ui["volume-frame-state"].textContent = `SEMA S${String(state.sema.sequence).padStart(4, "0")} · V${String(state.sema.stateVersion).padStart(4, "0")} · E${String(state.edit.version).padStart(3, "0")}`;
   ui["render-rate"].className = fps >= 30 ? "value-good" : "value-unknown";
   ui["projection-latency"].className = p95 <= state.model.budgets.max_projection_latency_ms ? "value-good" : "value-unknown";
@@ -3898,12 +4915,12 @@ function updateTelemetry(timestamp) {
   document.body.dataset.selectedEntity = state.focusLabels.at(-1);
   document.body.dataset.simulationTime = state.simulationTime.toFixed(4);
   document.body.dataset.activeBonds = String(activeBonds);
-  document.body.dataset.visibleBonds = String(state.activeMolecularModel && ["molecular", "atomic"].includes(state.currentScale) ? state.activeMolecularModel.structure.bonds.length / 2 : state.currentScale === "atomic" ? state.groups.get("atomic").userData.bonds.count : activeBonds);
+  document.body.dataset.visibleBonds = String(["molecular", "atomic"].includes(state.currentScale) ? detailBonds : activeBonds);
   document.body.dataset.molecularIntegrity = state.coupling.molecularIntegrity.toFixed(6);
   document.body.dataset.secretionCapacity = state.coupling.secretionCapacity.toFixed(6);
   document.body.dataset.tissueResponse = state.coupling.tissueResponse.toFixed(6);
   updateDynamicsPanel();
-  if (state.selected?.kind === "protein-atom" || state.selected?.kind === "source-atom") updateProbe();
+  if (["protein-atom", "source-atom", "profile-atom"].includes(state.selected?.kind)) updateProbe();
   state.gpuUploadBytes = 32;
   state.renderFrames = 0;
   state.renderStartedAt = timestamp;
@@ -3930,7 +4947,9 @@ function animate(timestamp) {
     setFov(THREE.MathUtils.lerp(state.fovTween.from, state.fovTween.to, eased));
     if (progress === 1) state.fovTween = null;
   }
-  updateZoomTransforms(state.fovValue, deltaSeconds);
+  if (state.focusGlide.lengthSq() > 1e-12) state.focusGlide.multiplyScalar(Math.exp(-7 * deltaSeconds));
+  else state.focusGlide.set(0, 0, 0);
+  updateZoomTransforms(state.fovValue);
   if (state.playing) {
     state.simulationTime += deltaSeconds * state.playbackSpeed;
     const frame = Math.floor(state.simulationTime * 24) % state.data.frames.length;
@@ -3941,6 +4960,7 @@ function animate(timestamp) {
   void requestSemaStep(deltaSeconds);
   updateCellularDynamics();
   updateDynamicUniforms();
+  updateSubatomicDynamics();
   for (const group of state.groups.values()) {
     group.userData.opacity = THREE.MathUtils.damp(group.userData.opacity, group.userData.targetOpacity, 12, deltaSeconds);
     applyGroupOpacity(group);
@@ -3962,7 +4982,7 @@ async function boot() {
     const expectedDigest = (await digestResponse.text()).trim().slice(0, 64);
     const actualDigest = await hexDigest(sceneBytes);
     const data = JSON.parse(new TextDecoder().decode(sceneBytes));
-    validateData(data, expectedDigest, actualDigest);
+    state.api.cortexProposalPath = validateData(data, expectedDigest, actualDigest);
     state.data = data;
     state.model = data.scene_model;
     state.decoded = await prepareModel(state.model);
@@ -3979,6 +4999,13 @@ async function boot() {
       return;
     }
     await loadSemaStatus(actualDigest);
+    const capabilities = await semaClient.capabilities();
+    if (capabilities.design) {
+      ui["design-capability"].textContent =
+        `${capabilities.design.max_designs} DESIGNS · ≤${capabilities.design.max_atoms} ATOMS · ENGINEERED UNVALIDATED`;
+      input("design-input").placeholder = capabilities.design.examples[0];
+      document.body.dataset.designFragments = String(capabilities.design.fragments.length);
+    }
     buildSparkline();
     buildEquationTerms();
     buildInteractionTerms();
@@ -3991,7 +5018,12 @@ async function boot() {
     setFrame(0);
     state.selected = { kind: "tissue-cell", index: 0, type: state.model.tissue.cell_types[0], parent: 0 };
     applyBiologicalContext("beta");
-    state.focus = { contextId: "beta", tissueIndex: 0, vesselIndex: -1, cellularKind: null, cellularIndex: -1, atomIndex: -1 };
+    const rootBinding = bindingFor("tissue", "type=beta");
+    state.focus = {
+      contextId: "beta", tissueIndex: 0, vesselIndex: -1,
+      cellularKind: rootBinding?.default_child_kind ?? "protein",
+      cellularIndex: 0, constituentIndex: 0, atomIndex: -1,
+    };
     refreshFocusLabels();
     updateProbe();
     document.body.classList.add("source-ready");

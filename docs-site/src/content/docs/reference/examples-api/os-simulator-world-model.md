@@ -2,7 +2,7 @@
 title: "os-simulator-world-model"
 description: "The os-simulator-world-model worked example."
 sidebar:
-  order: 24
+  order: 27
 ---
 
 > The os-simulator-world-model worked example.
@@ -49,11 +49,11 @@ struct ShellHidden:
     invariant denied_actions >= 0
 
 
-def model_bounds() -> any !{}:
+def model_bounds() !{}:
     return bounds(8, 8, 64, 32)
 
 
-def initial_state() -> State !{}:
+def initial_state() !{}:
     return state(
         ShellState(cwd="/root", phase=0, steps=0),
         ShellHidden(artifact_present=false, denied_actions=0),
@@ -63,7 +63,7 @@ def initial_state() -> State !{}:
     )
 
 
-def shell_invariant(item: State) -> bool !{}:
+def shell_invariant(item: State):
     world = item.visible
     private = item.hidden.value
     if world.steps != item.tick or private.denied_actions < 0:
@@ -79,7 +79,7 @@ def shell_invariant(item: State) -> bool !{}:
     return true
 
 
-def shell_action(command: str) -> Action !{}:
+def shell_action(command: str) !{}:
     require len(command) > 0
     return action("shell.command", command)
 
@@ -92,7 +92,7 @@ def shell_transition(
     output: str,
     valid: bool,
     changed: bool,
-) -> Transition !{}:
+) !{}:
     require selected.kind == "shell.command"
     private = before.hidden.value
     denied = private.denied_actions + (0 if valid else 1)
@@ -113,12 +113,12 @@ def shell_transition(
     )
 
 
-def reject(before: State, selected: Action, reason: str) -> Transition !{}:
+def reject(before: State, selected: Action, reason: str) !{}:
     world = before.visible
     return shell_transition(before, selected, world.cwd, world.phase, reason, false, false)
 
 
-def apply_action(before: State, selected: Action) -> Transition !{}:
+def apply_action(before: State, selected: Action) !{}:
     require selected.kind == "shell.command"
     world = before.visible
     command = selected.payload
@@ -146,7 +146,7 @@ def apply_action(before: State, selected: Action) -> Transition !{}:
     return reject(before, selected, "invalid action: " + command)
 
 
-def render(item: Transition) -> str !{}:
+def render(item: Transition):
     validity = "ok" if item.accepted else "invalid"
     mutation = "changed" if item.observation.value["changed"] else "stable"
     goal = "done" if item.terminal.done else "open"
@@ -154,7 +154,7 @@ def render(item: Transition) -> str !{}:
     return str(world.steps) + "|" + item.action.payload + "|" + validity + "|" + mutation + "|" + world.cwd + "|" + goal + "|" + item.observation.value["output"]
 
 
-def choose_action(item: State) -> Action !{}:
+def choose_action(item: State) !{}:
     world = item.visible
     if world.phase == 0:
         return shell_action("cat README.txt")
@@ -167,17 +167,17 @@ def choose_action(item: State) -> Action !{}:
     return shell_action("finish")
 
 
-def advance_policy(trace: Trajectory) -> Trajectory !{}:
+def advance_policy(trace: Trajectory) !{}:
     if trace.state.visible.phase == 5:
         return trace
     return advance(trace, choose_action(trace.state), apply_action, shell_invariant)
 
 
-def converge(trace: Trajectory) -> Trajectory !{}:
+def converge(trace: Trajectory) !{}:
     return loop_until(trace, 8, advance_policy, lambda value: value.state.visible.phase == 5)
 
 
-def fixed_query(trace: Trajectory) -> str !{}:
+def fixed_query(trace: Trajectory):
     world = trace.state.visible
     return str(world.steps) + "|pwd|ok|stable|" + world.cwd + "|done|fixed point: goal already satisfied"
 
@@ -211,7 +211,7 @@ test "bounded policy reaches an exact replayable absorbing fixed point":
     ensure len(unsafe.transitions) == len(solved.transitions)
 
 
-def has_invalid_action(trace: Trajectory) -> bool !{}:
+def has_invalid_action(trace: Trajectory):
     for item in trace.transitions:
         if not item.accepted:
             return true
@@ -226,7 +226,7 @@ circuit project_shell(solved: Trajectory, exact: Trajectory, branches: any, redu
     project_shrink(reduced)
 
 
-def main() -> str !{observe.record}:
+def main() !{observe.record}:
     trace = start(initial_state(), model_bounds(), shell_invariant)
     solved = converge(advance(trace, shell_action("rm -rf /"), apply_action, shell_invariant))
     ensure solved.state.visible.phase == 5
@@ -292,27 +292,23 @@ absorbing terminal that never touches the host filesystem.
 # `def model_bounds`
 
 ```sema
-def model_bounds() -> any !{}
+def model_bounds() !{}
 ```
-
-**Returns** `any`
 
 **Effects** `!{}`
 
 # `def initial_state`
 
 ```sema
-def initial_state() -> State !{}
+def initial_state() !{}
 ```
-
-**Returns** `State`
 
 **Effects** `!{}`
 
 # `def shell_invariant`
 
 ```sema
-def shell_invariant(item: State) -> bool !{}
+def shell_invariant(item: State)
 ```
 
 **Parameters**
@@ -321,14 +317,10 @@ def shell_invariant(item: State) -> bool !{}
 |---|---|
 | `item` | `State` |
 
-**Returns** `bool`
-
-**Effects** `!{}`
-
 # `def shell_action`
 
 ```sema
-def shell_action(command: str) -> Action !{}
+def shell_action(command: str) !{}
 ```
 
 **Parameters**
@@ -337,14 +329,12 @@ def shell_action(command: str) -> Action !{}
 |---|---|
 | `command` | `str` |
 
-**Returns** `Action`
-
 **Effects** `!{}`
 
 # `def shell_transition`
 
 ```sema
-def shell_transition(before: State, selected: Action, cwd: str, phase: int, output: str, valid: bool, changed: bool) -> Transition !{}
+def shell_transition(before: State, selected: Action, cwd: str, phase: int, output: str, valid: bool, changed: bool) !{}
 ```
 
 **Parameters**
@@ -359,14 +349,12 @@ def shell_transition(before: State, selected: Action, cwd: str, phase: int, outp
 | `valid` | `bool` |
 | `changed` | `bool` |
 
-**Returns** `Transition`
-
 **Effects** `!{}`
 
 # `def reject`
 
 ```sema
-def reject(before: State, selected: Action, reason: str) -> Transition !{}
+def reject(before: State, selected: Action, reason: str) !{}
 ```
 
 **Parameters**
@@ -377,14 +365,12 @@ def reject(before: State, selected: Action, reason: str) -> Transition !{}
 | `selected` | `Action` |
 | `reason` | `str` |
 
-**Returns** `Transition`
-
 **Effects** `!{}`
 
 # `def apply_action`
 
 ```sema
-def apply_action(before: State, selected: Action) -> Transition !{}
+def apply_action(before: State, selected: Action) !{}
 ```
 
 **Parameters**
@@ -394,14 +380,12 @@ def apply_action(before: State, selected: Action) -> Transition !{}
 | `before` | `State` |
 | `selected` | `Action` |
 
-**Returns** `Transition`
-
 **Effects** `!{}`
 
 # `def render`
 
 ```sema
-def render(item: Transition) -> str !{}
+def render(item: Transition)
 ```
 
 **Parameters**
@@ -410,14 +394,10 @@ def render(item: Transition) -> str !{}
 |---|---|
 | `item` | `Transition` |
 
-**Returns** `str`
-
-**Effects** `!{}`
-
 # `def choose_action`
 
 ```sema
-def choose_action(item: State) -> Action !{}
+def choose_action(item: State) !{}
 ```
 
 **Parameters**
@@ -426,14 +406,12 @@ def choose_action(item: State) -> Action !{}
 |---|---|
 | `item` | `State` |
 
-**Returns** `Action`
-
 **Effects** `!{}`
 
 # `def advance_policy`
 
 ```sema
-def advance_policy(trace: Trajectory) -> Trajectory !{}
+def advance_policy(trace: Trajectory) !{}
 ```
 
 **Parameters**
@@ -441,15 +419,13 @@ def advance_policy(trace: Trajectory) -> Trajectory !{}
 | name | type |
 |---|---|
 | `trace` | `Trajectory` |
-
-**Returns** `Trajectory`
 
 **Effects** `!{}`
 
 # `def converge`
 
 ```sema
-def converge(trace: Trajectory) -> Trajectory !{}
+def converge(trace: Trajectory) !{}
 ```
 
 **Parameters**
@@ -457,15 +433,13 @@ def converge(trace: Trajectory) -> Trajectory !{}
 | name | type |
 |---|---|
 | `trace` | `Trajectory` |
-
-**Returns** `Trajectory`
 
 **Effects** `!{}`
 
 # `def fixed_query`
 
 ```sema
-def fixed_query(trace: Trajectory) -> str !{}
+def fixed_query(trace: Trajectory)
 ```
 
 **Parameters**
@@ -473,15 +447,11 @@ def fixed_query(trace: Trajectory) -> str !{}
 | name | type |
 |---|---|
 | `trace` | `Trajectory` |
-
-**Returns** `str`
-
-**Effects** `!{}`
 
 # `def has_invalid_action`
 
 ```sema
-def has_invalid_action(trace: Trajectory) -> bool !{}
+def has_invalid_action(trace: Trajectory)
 ```
 
 **Parameters**
@@ -489,10 +459,6 @@ def has_invalid_action(trace: Trajectory) -> bool !{}
 | name | type |
 |---|---|
 | `trace` | `Trajectory` |
-
-**Returns** `bool`
-
-**Effects** `!{}`
 
 # `circuit project_shell`
 
@@ -516,10 +482,8 @@ circuit project_shell(solved: Trajectory, exact: Trajectory, branches: any, redu
 # `def main`
 
 ```sema
-def main() -> str !{observe.record}
+def main() !{observe.record}
 ```
-
-**Returns** `str`
 
 **Effects** `!{observe.record}`
 

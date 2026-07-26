@@ -3,7 +3,7 @@
 import math
 from graphrag.types import Scored
 
-def cosine(a: list[f64], b: list[f64]) -> f64 !{}:
+pub def cosine(a: list[f64], b: list[f64]) -> f64 !{}:
     na = math.sqrt(dot(a, a))
     nb = math.sqrt(dot(b, b))
     if na == 0.0 or nb == 0.0:
@@ -13,10 +13,10 @@ def cosine(a: list[f64], b: list[f64]) -> f64 !{}:
 # Descending by score, ties broken by ascending id — the stdlib sort provides
 # exactly this total order (a Scored has .score and .id), so we use it directly
 # instead of hand-rolling a comparator loop.
-def rank(items: list[Scored]) -> list[Scored] !{}:
+pub def rank(items: list[Scored]) -> list[Scored] !{}:
     return sort_by_score_desc(items)
 
-def take(items: list[Scored], n: int) -> list[Scored] !{}:
+pub def take(items: list[Scored], n: int) -> list[Scored] !{}:
     out = []
     i = 0
     for it in items:

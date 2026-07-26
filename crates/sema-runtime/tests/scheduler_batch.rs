@@ -3,11 +3,12 @@
 //! mock; distribution + remote round-trip verified on-device with a live endpoint.
 
 use std::fs;
-use std::path::PathBuf;
+
+mod common;
 
 #[test]
 fn generate_batch_is_order_preserving() {
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("schedbatch");
+    let root = common::fixture_root("schedbatch");
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(root.join("sema.toml"), "[engine]\ndeterministic = true\n").unwrap();
@@ -27,7 +28,7 @@ fn generate_batch_is_order_preserving() {
 
 #[test]
 fn explicit_remote_failure_fails_the_whole_batch() {
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("schedbatch-remote-failure");
+    let root = common::fixture_root("schedbatch-remote-failure");
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(
@@ -50,7 +51,7 @@ fn explicit_remote_failure_fails_the_whole_batch() {
 
 #[test]
 fn remote_scheduler_requires_declared_network_authority() {
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("schedbatch-net-authority");
+    let root = common::fixture_root("schedbatch-net-authority");
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(
@@ -72,7 +73,7 @@ fn remote_scheduler_requires_declared_network_authority() {
 
 #[test]
 fn batch_budget_is_checked_after_all_local_calls() {
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("schedbatch-budget");
+    let root = common::fixture_root("schedbatch-budget");
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(
@@ -88,7 +89,7 @@ fn batch_budget_is_checked_after_all_local_calls() {
 
 #[test]
 fn scheduler_fanout_and_item_counts_are_bounded() {
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("schedbatch-fanout-bound");
+    let root = common::fixture_root("schedbatch-fanout-bound");
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).unwrap();
     let endpoints = (0..17)
@@ -110,7 +111,7 @@ fn scheduler_fanout_and_item_counts_are_bounded() {
         .expect("fanout rejected");
     assert!(error.contains("RemoteModelResourceError"), "{error}");
 
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("schedbatch-item-bound");
+    let root = common::fixture_root("schedbatch-item-bound");
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).unwrap();
     let prompts = std::iter::repeat_n("\"x\"", 1025)
@@ -131,7 +132,7 @@ fn scheduler_fanout_and_item_counts_are_bounded() {
 
 #[test]
 fn endpoint_policy_is_checked_before_remote_io() {
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("schedbatch-endpoint-policy");
+    let root = common::fixture_root("schedbatch-endpoint-policy");
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(

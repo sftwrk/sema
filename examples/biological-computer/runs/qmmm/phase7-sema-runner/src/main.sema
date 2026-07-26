@@ -10,7 +10,7 @@ bridge python.inline qmmm_backend from "foreign/python/qmmm_bridge.py":
             sem "Execute only the pinned 6S34 insulin fixed-partition QM/MM profile"
 
 
-def main() -> None !{ffi.call}:
+def main() !{ffi.call}:
     result = qmmm_backend.run_profile(
         "qmmm_multicode.toml",
         "runs/qmmm/phase7-direct.json",

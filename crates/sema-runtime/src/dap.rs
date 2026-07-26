@@ -18,7 +18,9 @@ use std::sync::{
 };
 use std::thread;
 
-use sema_core::ast::{BinOp, DeclKind, Expr, ExprKind, FStringPart, Lit, Stmt, StmtKind, UnaryOp};
+use sema_core::ast::{
+    BinOp, DeclKind, Directive, Expr, ExprKind, FStringPart, Lit, Stmt, StmtKind, UnaryOp,
+};
 use sema_core::span::{SourceMap, Span};
 
 use crate::env::Env;
@@ -801,7 +803,10 @@ fn stmt_lines_ctx(
         // verifying a breakpoint there would lie (§3.6 no-silent-no-op).
         if in_supervise {
             if let StmtKind::Directive { name, .. } = &stmt.kind {
-                if matches!(name.as_str(), "restart" | "fallback" | "on_error" | "heal") {
+                if matches!(
+                    name,
+                    Directive::Restart | Directive::Fallback | Directive::OnError | Directive::Heal
+                ) {
                     continue;
                 }
             }
@@ -849,7 +854,7 @@ fn stmt_lines_ctx(
                 body,
                 map,
                 in_callable,
-                in_supervise || name == "supervise",
+                in_supervise || name == &Directive::Supervise,
                 out,
             ),
             _ => {}

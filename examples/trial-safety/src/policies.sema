@@ -1,6 +1,6 @@
 from trial_safety.domain import ReviewPacket, SafetyReport
 
-policy TrialSafetyOps:
+pub policy TrialSafetyOps:
     allow:
         fs.read("inbound/**"), fs.read("state/**"), fs.write("state/**")
         # nested BoardReview writes out/board/**; the outer meet must admit it
@@ -22,7 +22,7 @@ policy TrialSafetyOps:
             policy.change("TrialSafetyOps")
     justification "Trial safety reports contain PHI and adversarial text; extraction cannot execute or exfiltrate content."
 
-policy BoardReview:
+pub policy BoardReview:
     allow:
         fs.read("state/review/**"), fs.write("out/board/**")
         model.invoke, model.embed
@@ -36,7 +36,7 @@ policy BoardReview:
             code.exec(ReviewPacket.deidentified_summary)
     justification "Board packets stay local until a separate human-approved regulatory export."
 
-policy RegulatoryExport:
+pub policy RegulatoryExport:
     allow:
         fs.write("out/regulatory/**")
         net.connect("regulator-gateway.internal:443")
@@ -50,7 +50,7 @@ policy RegulatoryExport:
             submit_regulatory_notice("https://unknown.example/safety")
     justification "Regulatory export is endpoint-bound and contains only approved deidentified packets."
 
-def mask_labeled_identifier(text: str, label: str) -> str !{}:
+def mask_labeled_identifier(text: str, label: str) !{}:
     mut out = ""
     mut redact = false
     mut i = 0
@@ -75,13 +75,13 @@ def mask_labeled_identifier(text: str, label: str) -> str !{}:
         i = i + 1
     return out
 
-def remove_patient_identifiers(text: str) -> str !{}:
+def remove_patient_identifiers(text: str) !{}:
     mut safe = text
     for label in ["patient name", "date of birth", "medical record", "subject id", "patient", "subject", "mrn", "dob", "email", "phone"]:
         safe = mask_labeled_identifier(safe, label)
     return safe
 
-def redact_phi(text: str) -> str !{}:
+pub def redact_phi(text: str) -> str !{}:
     ensure len(result) == len(text)
     return remove_patient_identifiers(text)
 

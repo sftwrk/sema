@@ -4,20 +4,29 @@ assure silver
 
 
 bridge python.inline portable_backend from "foreign/python/portable_backend.py":
-    deps "python>=3.12,<3.13"
+    deps "python>=3.12,<3.13", "numpy==2.4.1", "torch==2.13.0"
     expose:
         def run_profile(config_path: str, oracle_path: str, output_path: str) -> dict[str, any] !{ffi.call}:
             sem "Execute only the Phase 9 portability profile"
 
 
-def main() -> None !{ffi.call}:
+def main() !{ffi.call}:
     result = portable_backend.run_profile(
         "portable.toml",
         "runs/portable/direct-phase9.json",
         "runs/portable/sema-phase9.json",
     )
     ensure result["direct_parity_pass"]
-    ensure result["phase9_validated"]
-    ensure not result["scientific_validated"]
+    ensure result["local_technical_pass"]
+    ensure result["same_node_distributed_process_pass"]
+    ensure not result["distributed_validated"]
+    ensure not result["cross_node_distributed_validated"]
     ensure not result["physical_device_loss_validated"]
+    ensure not result["sema_bridge_zero_copy_validated"]
+    ensure not result["phase9_admitted"]
+    ensure not result["phase9_validated"]
+    ensure not result["scientific_validated"]
+    ensure result["evidence_class"] == "local_technical_evidence"
+    print("phase9_local_technical_pass=" + str(result["local_technical_pass"]))
+    print("phase9_admission=" + str(result["phase9_admitted"]))
     print("phase9_result_sha256=" + result["result_sha256"])

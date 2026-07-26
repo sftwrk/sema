@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
+    "crates/sema-syntax",
     "crates/sema-core",
     "crates/sema-runtime",
     "crates/sema-cli",
@@ -20,9 +21,25 @@ publish = false
 repository = "https://github.com/Xpitfire/sema"
 
 [workspace.dependencies]
+sema-syntax = { path = "crates/sema-syntax" }
 sema-core = { path = "crates/sema-core" }
 sema-runtime = { path = "crates/sema-runtime" }
 unicode-ident = "1.0.24"
+
+# Dev/test builds keep line tables but drop full DWARF. Measured on this
+# workspace (M3 Max, clean target, nothing else running): a full
+# `cargo test --workspace --all-targets --no-run` produces 178 test binaries in
+# ~32 s and 6.9 GB, against ~35 s and 7.7 GB with full debuginfo. Panic
+# backtraces keep file/line, which is what the suite actually needs; full DWARF
+# only pays off under an interactive Rust debugger, and the `sema dap` surface
+# debugs Sema programs rather than the compiler.
+#
+# The dominant cost is NOT compilation. It is that 168 integration-test files
+# link 178 separate binaries, each statically embedding the whole runtime
+# (~26 MB apiece = 4.5 GB of the 6.9 GB). Consolidating those into a handful of
+# binaries is the remaining structural win; see docs/REDESIGN-2026-07-25.md.
+[profile.dev]
+debug = "line-tables-only"
 
 # Optimized artifacts built by cargo-dist.
 [profile.dist]

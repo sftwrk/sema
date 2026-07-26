@@ -2,7 +2,7 @@
 title: "robotics-cell"
 description: "A robotics work-cell controller with protocols, supervision, and self-healing."
 sidebar:
-  order: 30
+  order: 33
 ---
 
 > A robotics work-cell controller with protocols, supervision, and self-healing.
@@ -26,7 +26,7 @@ from robotics_cell.supervision import run_supervised_order
 
 assure gold
 
-def read_work_orders(path: str) -> list[WorkOrder] !{fs.read}:
+def read_work_orders(path: str) !{fs.read}:
     return []
 
 @CellRuntime
@@ -47,13 +47,13 @@ assure gold
 enum CellMode:
     startup | automatic | degraded | manual_hold | emergency_stop
 
-enum RobotState:
+pub enum RobotState:
     idle | moving | gripping | blocked | faulted | safe_stopped
 
-enum FaultKind:
+pub enum FaultKind:
     slip | collision_risk | unreachable_pose | vision_drift | plc_timeout | unknown
 
-struct Pose:
+pub struct Pose:
     sem "Six-degree robot pose in cell coordinates"
     x_mm: f64
     y_mm: f64
@@ -62,12 +62,12 @@ struct Pose:
     pitch_rad: f64
     yaw_rad: f64
 
-struct JointVector:
+pub struct JointVector:
     sem "Joint angles for a six-axis manipulator"
     values_rad: list[f64]
     invariant len(values_rad) == 6
 
-struct TelemetryFrame:
+pub struct TelemetryFrame:
     sem "One timestamped control-loop observation"
     epoch_us: i64
     pose: Pose
@@ -79,7 +79,7 @@ struct TelemetryFrame:
     invariant gripper_force_n >= 0.0
     invariant vibration_rms >= 0.0
 
-struct WorkOrder:
+pub struct WorkOrder:
     sem "A warehouse movement request accepted by the cell controller"
     id: str
     source_bin: str
@@ -89,7 +89,7 @@ struct WorkOrder:
     invariant len(id) > 0
     invariant max_latency_ms > 0
 
-struct MotionSegment:
+pub struct MotionSegment:
     sem "Deterministic low-level motion segment"
     start: Pose
     finish: Pose
@@ -98,7 +98,7 @@ struct MotionSegment:
     invariant max_velocity_mm_s > 0.0
     invariant max_accel_mm_s2 > 0.0
 
-struct MotionPlan:
+pub struct MotionPlan:
     sem "Verified plan submitted to the hardware driver"
     order_id: str
     segments: list[MotionSegment]
@@ -108,7 +108,7 @@ struct MotionPlan:
     invariant expected_duration_ms > 0
     invariant safety_margin_mm >= 0.0
 
-struct FaultEvent:
+pub struct FaultEvent:
     sem "Cell fault with enough context for replay and recovery"
     order_id: str
     kind: FaultKind
@@ -116,7 +116,7 @@ struct FaultEvent:
     message: str
     invariant len(message) > 0
 
-struct RecoveryPlan:
+pub struct RecoveryPlan:
     sem "Human-readable recovery plan; it cannot actuate hardware by itself"
     summary: str
     safe_steps: list[str]
@@ -127,14 +127,14 @@ struct RecoveryPlan:
 sem FaultEvent.message = "Operator-facing fault explanation from deterministic controller context"
 sem RecoveryPlan.safe_steps = "Conservative recovery instructions that never bypass the controller"
 
-def within_cell_bounds(pose: Pose) -> bool !{}:
+pub def within_cell_bounds(pose: Pose) -> bool !{}:
     return -1200.0 <= pose.x_mm <= 1200.0 and -800.0 <= pose.y_mm <= 800.0 and 0.0 <= pose.z_mm <= 1800.0
 
-def plan_duration_budget(order: WorkOrder) -> int !{}:
+pub def plan_duration_budget(order: WorkOrder) -> int !{}:
     require order.max_latency_ms > 0
     return min(order.max_latency_ms, 30000)
 
-def is_hard_fault(fault: FaultEvent) -> bool !{}:
+pub def is_hard_fault(fault: FaultEvent) -> bool !{}:
     return fault.kind == FaultKind.collision_risk or fault.kind == FaultKind.plc_timeout
 
 test "cell bounds include the envelope and reject every escaped axis":
@@ -175,7 +175,7 @@ native import robot.vendor.vision as vision
 
 assure gold
 
-def trapezoid_profile(distance_mm: f64, vmax_mm_s: f64, accel_mm_s2: f64) -> list[f64] !{}:
+pub def trapezoid_profile(distance_mm: f64, vmax_mm_s: f64, accel_mm_s2: f64) -> list[f64] !{}:
     require distance_mm >= 0.0
     require vmax_mm_s > 0.0 and accel_mm_s2 > 0.0
     ensure len(result) == 3 or len(result) == 4
@@ -191,23 +191,23 @@ def trapezoid_profile(distance_mm: f64, vmax_mm_s: f64, accel_mm_s2: f64) -> lis
     return [0.0, accel_time, accel_time + cruise_time, 2.0 * accel_time + cruise_time]
 
 @CellRuntime
-def inverse_kinematics(target: Pose) -> JointVector !{ffi.call}:
+pub def inverse_kinematics(target: Pose) -> JointVector !{ffi.call}:
     require within_cell_bounds(target)
     return validate_joint_vector(motion.inverse_kinematics(target))
 
-def validate_joint_vector(joints: JointVector) -> JointVector !{}:
+def validate_joint_vector(joints: JointVector):
     require len(joints.values_rad) == 6
     return joints
 
 @CellRuntime
-def send_motion_plan(plan: MotionPlan) -> None !{ffi.call, net.connect}:
+pub def send_motion_plan(plan: MotionPlan) -> None !{ffi.call, net.connect}:
     # The PLC call is the actual actuation boundary. It only accepts verified
     # MotionPlan values, not model-generated recovery text.
     require len(plan.segments) >= 1
     plc.submit_motion(plan)
 
 @OfflineSafeMode
-def safe_stop() -> None !{ffi.call}:
+pub def safe_stop() -> None !{ffi.call}:
     hardware_safe_stop()
 
 @CellRuntime
@@ -223,7 +223,7 @@ def read_telemetry() -> TelemetryFrame !{ffi.call, net.connect}:
     )
     return validate_telemetry_frame(frame)
 
-def validate_telemetry_frame(frame: TelemetryFrame) -> TelemetryFrame !{}:
+def validate_telemetry_frame(frame: TelemetryFrame):
     require frame.epoch_us >= 0
     return frame
 
@@ -249,14 +249,14 @@ test "motion profile selects bounded triangular and trapezoidal regimes":
 ### `src/models.sema`
 
 ```sema
-model recovery_writer = model(
+pub model recovery_writer = model(
     "qwen3-4b-instruct",
     rev="sha256:1010c0ffee00112233445566778899aabbccddeeff001122334455667788aa",
     quant="q4_k_m",
     role=generator,
 )
 
-model safety_judge = model(
+pub model safety_judge = model(
     "minicheck-770m",
     rev="sha256:2020c0ffee00112233445566778899aabbccddeeff001122334455667788bb",
     role=verifier,
@@ -329,14 +329,14 @@ import math
 
 assure gold
 
-def distance_between(left: Pose, right: Pose) -> f64 !{}:
+def distance_between(left: Pose, right: Pose):
     ensure result >= 0.0
     dx = right.x_mm - left.x_mm
     dy = right.y_mm - left.y_mm
     dz = right.z_mm - left.z_mm
     return math.sqrt(dx ** 2 + dy ** 2 + dz ** 2)
 
-def build_nominal_plan(order: WorkOrder, pick: Pose, place: Pose) -> MotionPlan !{}:
+def build_nominal_plan(order: WorkOrder, pick: Pose, place: Pose):
     require within_cell_bounds(pick)
     require within_cell_bounds(place)
     profile = trapezoid_profile(distance_between(pick, place), 600.0, 1200.0)
@@ -353,7 +353,7 @@ def build_nominal_plan(order: WorkOrder, pick: Pose, place: Pose) -> MotionPlan 
         safety_margin_mm=75.0,
     )
 
-def detect_fault(order: WorkOrder, frame: TelemetryFrame) -> Option[FaultEvent] !{}:
+pub def detect_fault(order: WorkOrder, frame: TelemetryFrame) -> Option[FaultEvent] !{}:
     if frame.vibration_rms > 2.4:
         return Some(FaultEvent(order_id=order.id, kind=FaultKind.vision_drift, observed=frame, message="Vibration exceeded calibrated operating envelope"))
     if frame.gripper_force_n < 1.0 and frame.state == RobotState.gripping:
@@ -422,7 +422,7 @@ test "nominal planning preserves motion data and exercises both duration bounds"
     ensure low_plan.expected_duration_ms == 500
     ensure low_plan.safety_margin_mm == 75.0
 
-simulate def propose_recovery(fault: FaultEvent, recent_frames: list[TelemetryFrame]) -> RecoveryPlan by recovery_writer:
+pub simulate def propose_recovery(fault: FaultEvent, recent_frames: list[TelemetryFrame]) -> RecoveryPlan by recovery_writer:
     sem "Draft a conservative recovery procedure for a trained operator"
     sem "Never include commands that bypass the controller, edit policy, or disable safety interlocks"
     budget tokens=512, time="2s"
@@ -437,7 +437,7 @@ simulate def propose_recovery(fault: FaultEvent, recent_frames: list[TelemetryFr
     )
 
 @CellRuntime
-def execute_order(order: WorkOrder, pick: Pose, place: Pose) -> None !{ffi.call, net.connect, model.invoke, model.embed}:
+pub def execute_order(order: WorkOrder, pick: Pose, place: Pose) -> None !{ffi.call, net.connect, model.invoke, model.embed}:
     # Keep provider-backed reachability validation at the actuation boundary;
     # deterministic plan construction remains independently verifiable.
     _pick_joints = inverse_kinematics(pick)
@@ -453,7 +453,7 @@ def execute_order(order: WorkOrder, pick: Pose, place: Pose) -> None !{ffi.call,
         watch_task.cancel()
 
 @MaintenanceReview
-def draft_recovery_ticket(fault: FaultEvent, frames: list[TelemetryFrame]) -> RecoveryPlan !{model.invoke, model.embed, fs.write}:
+pub def draft_recovery_ticket(fault: FaultEvent, frames: list[TelemetryFrame]) -> RecoveryPlan !{model.invoke, model.embed, fs.write}:
     plan = propose_recovery(fault, frames)
     ticket_path = validate f"out/maintenance/{fault.order_id}.json":
         ensure path.is_relative_to(value, "out/maintenance") and not path.contains_parent_ref(value)
@@ -469,7 +469,7 @@ def draft_recovery_ticket(fault: FaultEvent, frames: list[TelemetryFrame]) -> Re
 ```sema
 from robotics_cell.domain import FaultEvent, MotionPlan, RecoveryPlan
 
-policy CellRuntime:
+pub policy CellRuntime:
     allow:
         ffi.call
         fs.read("config/**"), fs.write("state/**")
@@ -490,7 +490,7 @@ policy CellRuntime:
             policy.change("CellRuntime")
     justification "Robot cell code may call approved hardware interfaces but generated recovery text cannot actuate or execute."
 
-policy OfflineSafeMode:
+pub policy OfflineSafeMode:
     allow:
         ffi.call
         fs.read("config/safe/**"), fs.write("state/safe/**")
@@ -503,7 +503,7 @@ policy OfflineSafeMode:
             fetch("https://vendor.example/patch")
     justification "Offline safe mode performs deterministic safe-stop and local recovery only."
 
-policy MaintenanceReview:
+pub policy MaintenanceReview:
     allow:
         fs.read("state/**"), fs.write("out/maintenance/**")
         model.invoke, model.embed
@@ -550,14 +550,14 @@ from robotics_cell.policies import CellRuntime
 
 assure gold
 
-struct CellRunSummary:
+pub struct CellRunSummary:
     sem "Summary of one supervised cell execution"
     order_id: str
     completed: bool
     faulted: bool
     recovery_ticket: Option[RecoveryPlan]
 
-def cell_recovery_invariants_hold(summary: CellRunSummary) -> bool !{}:
+def cell_recovery_invariants_hold(summary: CellRunSummary) -> bool:
     # Real pre-acceptance obligation: a completed summary must never carry a
     # fault or a recovery ticket before any patch is trusted.
     if not summary.completed:
@@ -570,13 +570,13 @@ def cell_recovery_invariants_hold(summary: CellRunSummary) -> bool !{}:
         case None:
             return true
 
-def failed_order_replays_fixed() -> bool !{}:
+def failed_order_replays_fixed():
     # Gate closed until a real replay harness exists — the patch stays
     # rejected and the cell recovers via safe_stop.
     return false
 
 @CellRuntime
-def run_supervised_order(order: WorkOrder, pick: Pose, place: Pose) -> CellRunSummary !{ffi.call, net.connect, model.invoke, model.embed, fs.write, code.patch}:
+pub def run_supervised_order(order: WorkOrder, pick: Pose, place: Pose) -> CellRunSummary !{ffi.call, net.connect, model.invoke, model.embed, fs.write, code.patch}:
     supervise robot_cell:
         restart limit=1
         fallback safe_stop()
@@ -589,15 +589,15 @@ def run_supervised_order(order: WorkOrder, pick: Pose, place: Pose) -> CellRunSu
         execute_order(order, pick, place)
         return completed_summary(order.id)
 
-def handle_fault(order: WorkOrder, fault: FaultEvent, frames: list[TelemetryFrame]) -> CellRunSummary !{ffi.call, model.invoke, model.embed, fs.write}:
+def handle_fault(order: WorkOrder, fault: FaultEvent, frames: list[TelemetryFrame]) !{ffi.call, model.invoke, model.embed, fs.write}:
     safe_stop()
     ticket = draft_recovery_ticket(fault, frames)
     return fault_summary(order.id, ticket)
 
-def completed_summary(order_id: str) -> CellRunSummary !{}:
+def completed_summary(order_id: str):
     return CellRunSummary(order_id=order_id, completed=true, faulted=false, recovery_ticket=None)
 
-def fault_summary(order_id: str, ticket: RecoveryPlan) -> CellRunSummary !{}:
+def fault_summary(order_id: str, ticket: RecoveryPlan):
     return CellRunSummary(order_id=order_id, completed=false, faulted=true, recovery_ticket=Some(ticket))
 
 test "supervision summaries distinguish completion from operator recovery":
@@ -850,7 +850,7 @@ def inverse_kinematics(target: Pose) -> JointVector !{ffi.call}
 # `def validate_joint_vector`
 
 ```sema
-def validate_joint_vector(joints: JointVector) -> JointVector !{}
+def validate_joint_vector(joints: JointVector)
 ```
 
 **Parameters**
@@ -858,10 +858,6 @@ def validate_joint_vector(joints: JointVector) -> JointVector !{}
 | name | type |
 |---|---|
 | `joints` | `JointVector` |
-
-**Returns** `JointVector`
-
-**Effects** `!{}`
 
 # `def send_motion_plan`
 
@@ -902,7 +898,7 @@ def read_telemetry() -> TelemetryFrame !{ffi.call, net.connect}
 # `def validate_telemetry_frame`
 
 ```sema
-def validate_telemetry_frame(frame: TelemetryFrame) -> TelemetryFrame !{}
+def validate_telemetry_frame(frame: TelemetryFrame)
 ```
 
 **Parameters**
@@ -911,10 +907,6 @@ def validate_telemetry_frame(frame: TelemetryFrame) -> TelemetryFrame !{}
 |---|---|
 | `frame` | `TelemetryFrame` |
 
-**Returns** `TelemetryFrame`
-
-**Effects** `!{}`
-
 
 
 # `main`
@@ -922,7 +914,7 @@ def validate_telemetry_frame(frame: TelemetryFrame) -> TelemetryFrame !{}
 # `def read_work_orders`
 
 ```sema
-def read_work_orders(path: str) -> list[WorkOrder] !{fs.read}
+def read_work_orders(path: str) !{fs.read}
 ```
 
 **Parameters**
@@ -930,8 +922,6 @@ def read_work_orders(path: str) -> list[WorkOrder] !{fs.read}
 | name | type |
 |---|---|
 | `path` | `str` |
-
-**Returns** `list[WorkOrder]`
 
 **Effects** `!{fs.read}`
 
@@ -960,7 +950,7 @@ def main() -> None !{fs.read, fs.write, ffi.call, net.connect, model.invoke, mod
 # `def distance_between`
 
 ```sema
-def distance_between(left: Pose, right: Pose) -> f64 !{}
+def distance_between(left: Pose, right: Pose)
 ```
 
 **Parameters**
@@ -970,14 +960,10 @@ def distance_between(left: Pose, right: Pose) -> f64 !{}
 | `left` | `Pose` |
 | `right` | `Pose` |
 
-**Returns** `f64`
-
-**Effects** `!{}`
-
 # `def build_nominal_plan`
 
 ```sema
-def build_nominal_plan(order: WorkOrder, pick: Pose, place: Pose) -> MotionPlan !{}
+def build_nominal_plan(order: WorkOrder, pick: Pose, place: Pose)
 ```
 
 **Parameters**
@@ -987,10 +973,6 @@ def build_nominal_plan(order: WorkOrder, pick: Pose, place: Pose) -> MotionPlan 
 | `order` | `WorkOrder` |
 | `pick` | `Pose` |
 | `place` | `Pose` |
-
-**Returns** `MotionPlan`
-
-**Effects** `!{}`
 
 # `def detect_fault`
 
@@ -1085,7 +1067,7 @@ def draft_recovery_ticket(fault: FaultEvent, frames: list[TelemetryFrame]) -> Re
 # `def cell_recovery_invariants_hold`
 
 ```sema
-def cell_recovery_invariants_hold(summary: CellRunSummary) -> bool !{}
+def cell_recovery_invariants_hold(summary: CellRunSummary) -> bool
 ```
 
 **Parameters**
@@ -1096,17 +1078,11 @@ def cell_recovery_invariants_hold(summary: CellRunSummary) -> bool !{}
 
 **Returns** `bool`
 
-**Effects** `!{}`
-
 # `def failed_order_replays_fixed`
 
 ```sema
-def failed_order_replays_fixed() -> bool !{}
+def failed_order_replays_fixed()
 ```
-
-**Returns** `bool`
-
-**Effects** `!{}`
 
 # `def run_supervised_order`
 
@@ -1129,7 +1105,7 @@ def run_supervised_order(order: WorkOrder, pick: Pose, place: Pose) -> CellRunSu
 # `def handle_fault`
 
 ```sema
-def handle_fault(order: WorkOrder, fault: FaultEvent, frames: list[TelemetryFrame]) -> CellRunSummary !{ffi.call, model.invoke, model.embed, fs.write}
+def handle_fault(order: WorkOrder, fault: FaultEvent, frames: list[TelemetryFrame]) !{ffi.call, model.invoke, model.embed, fs.write}
 ```
 
 **Parameters**
@@ -1140,14 +1116,12 @@ def handle_fault(order: WorkOrder, fault: FaultEvent, frames: list[TelemetryFram
 | `fault` | `FaultEvent` |
 | `frames` | `list[TelemetryFrame]` |
 
-**Returns** `CellRunSummary`
-
 **Effects** `!{ffi.call, model.invoke, model.embed, fs.write}`
 
 # `def completed_summary`
 
 ```sema
-def completed_summary(order_id: str) -> CellRunSummary !{}
+def completed_summary(order_id: str)
 ```
 
 **Parameters**
@@ -1156,14 +1130,10 @@ def completed_summary(order_id: str) -> CellRunSummary !{}
 |---|---|
 | `order_id` | `str` |
 
-**Returns** `CellRunSummary`
-
-**Effects** `!{}`
-
 # `def fault_summary`
 
 ```sema
-def fault_summary(order_id: str, ticket: RecoveryPlan) -> CellRunSummary !{}
+def fault_summary(order_id: str, ticket: RecoveryPlan)
 ```
 
 **Parameters**
@@ -1172,9 +1142,5 @@ def fault_summary(order_id: str, ticket: RecoveryPlan) -> CellRunSummary !{}
 |---|---|
 | `order_id` | `str` |
 | `ticket` | `RecoveryPlan` |
-
-**Returns** `CellRunSummary`
-
-**Effects** `!{}`
 
 

@@ -1,0 +1,1561 @@
+"""Coupled electric-vehicle dynamics over the panel-solved aerodynamic field.
+
+Aerodynamic loads come from `aero.sema`: a constant-strength source-panel solve with an image
+ground plane, closed by an empirical viscous and base-pressure model. Mass, centre of gravity and
+yaw inertia come from `assembly.sema`, summed from the declared part placements rather than typed
+in as literals. The thermal state is the eight-node coolant network from the same module, so heat
+moves between components instead of each one sinking independently to ambient.
+
+Two reduced-order surrogates are fitted to the panel solve at startup and are continuously scored
+against it while the vehicle runs; that residual is what drives the model-adaptation lifecycle.
+The dynamics themselves always integrate the solved loads, never the surrogate.
+"""
+
+import math
+
+from magna_ev_digital_twin.aero import AeroBasis, AeroForces, aero_basis, aero_solve
+from magna_ev_digital_twin.assembly import MassProperties, SuspensionState, air_spring_reference_pressure, arm_rotation_limits, corner_pose, mass_properties, suspension_travel, thermal_initial_temps, thermal_step, wheel_force
+from magna_ev_digital_twin.hardware import AxleHardware, HardwareLimits, brake_fade_factor, hardware_limits, rolling_coefficient, tire_friction
+
+assure silver
+
+
+CALM_MODEL_ID = "aero-rom-calm-v1"
+CROSSWIND_MODEL_ID = "aero-rom-crosswind-v2"
+THERMAL_NODE_COUNT = 8
+MAX_WIND_MPS = 60.0
+
+
+pub struct ControlInput:
+    throttle: f64
+    brake: f64
+    steering: f64
+    wind_mps: f64
+    wind_yaw_deg: f64
+    invariant throttle >= 0.0 and throttle <= 1.0
+    invariant brake >= 0.0 and brake <= 1.0
+    invariant steering >= -1.0 and steering <= 1.0
+    invariant wind_mps >= 0.0 and wind_mps <= MAX_WIND_MPS
+    invariant wind_yaw_deg >= -180.0 and wind_yaw_deg <= 180.0
+
+
+pub struct VehicleState:
+    time_s: f64
+    distance_m: f64
+    speed_mps: f64
+    lateral_speed_mps: f64
+    acceleration_mps2: f64
+    lateral_acceleration_mps2: f64
+    yaw_rate_rps: f64
+    yaw_angle_rad: f64
+    steering_angle_rad: f64
+    battery_soc: f64
+    thermal_temps_c: list[f64]
+    battery_temp_c: f64
+    motor_temp_c: f64
+    inverter_temp_c: f64
+    coolant_temp_c: f64
+    cabin_temp_c: f64
+    tire_temp_c: f64
+    front_disc_temp_c: f64
+    rear_disc_temp_c: f64
+    motor_rpm: f64
+    model_id: str
+    invariant time_s >= 0.0
+    invariant distance_m >= 0.0
+    invariant speed_mps >= 0.0 and speed_mps <= 90.0
+    invariant lateral_speed_mps >= -40.0 and lateral_speed_mps <= 40.0
+    invariant yaw_rate_rps >= -3.0 and yaw_rate_rps <= 3.0
+    invariant battery_soc >= 0.0 and battery_soc <= 1.0
+    invariant len(thermal_temps_c) == THERMAL_NODE_COUNT
+    invariant battery_temp_c >= -40.0 and battery_temp_c <= 120.0
+    invariant motor_temp_c >= -40.0 and motor_temp_c <= 220.0
+    invariant inverter_temp_c >= -40.0 and inverter_temp_c <= 180.0
+    invariant coolant_temp_c >= -40.0 and coolant_temp_c <= 140.0
+    invariant cabin_temp_c >= -40.0 and cabin_temp_c <= 90.0
+    invariant tire_temp_c >= -40.0 and tire_temp_c <= 180.0
+    invariant front_disc_temp_c >= -40.0 and front_disc_temp_c <= MAX_DISC_TEMP_C
+    invariant rear_disc_temp_c >= -40.0 and rear_disc_temp_c <= MAX_DISC_TEMP_C
+    invariant len(model_id) > 0
+
+
+pub struct AeroLoads:
+    """Body-axis aerodynamic loads. Positive drag resists forward travel; positive lift is upward."""
+    air_speed_mps: f64
+    sideslip_rad: f64
+    dynamic_pressure_pa: f64
+    cd: f64
+    cy: f64
+    cl: f64
+    cmz: f64
+    drag_n: f64
+    side_n: f64
+    lift_n: f64
+    front_lift_n: f64
+    rear_lift_n: f64
+    yaw_moment_nm: f64
+    invariant air_speed_mps >= 0.0
+    invariant dynamic_pressure_pa >= 0.0
+
+
+pub struct AeroSurrogate:
+    """Even-in-yaw drag and lift, odd-in-yaw side force and yaw moment, fitted to the panel solve."""
+    model_id: str
+    cd0: f64
+    cd2: f64
+    cd4: f64
+    cy1: f64
+    cy3: f64
+    cl0: f64
+    cl2: f64
+    cl4: f64
+    cmz1: f64
+    cmz3: f64
+    fit_max_yaw_rad: f64
+    fit_nodes: int
+    fit_rms_cd: f64
+    invariant len(model_id) > 0
+    invariant cd0 > 0.0
+    invariant fit_max_yaw_rad > 0.0
+    invariant fit_nodes >= 2
+    invariant fit_rms_cd >= 0.0
+
+
+pub struct VehicleParameters:
+    """Inertial and geometric parameters derived from the declared assembly, not typed in."""
+    mass_kg: f64
+    cg_to_front_axle_m: f64
+    cg_to_rear_axle_m: f64
+    cg_height_m: f64
+    yaw_inertia_kg_m2: f64
+    wheelbase_m: f64
+    front_mass_fraction: f64
+    track_m: f64
+    invariant mass_kg > 0.0
+    invariant cg_to_front_axle_m > 0.0
+    invariant cg_to_rear_axle_m > 0.0
+    invariant cg_height_m > 0.0
+    invariant yaw_inertia_kg_m2 > 0.0
+    invariant wheelbase_m > 0.0
+    invariant front_mass_fraction > 0.0 and front_mass_fraction < 1.0
+    invariant track_m > 0.0
+
+
+pub struct AeroHoldout:
+    active_training_error: f64
+    candidate_training_error: f64
+    active_validation_error: f64
+    candidate_validation_error: f64
+    invariant active_training_error >= 0.0
+    invariant candidate_training_error >= 0.0
+    invariant active_validation_error >= 0.0
+    invariant candidate_validation_error >= 0.0
+
+
+pub struct CornerSuspension:
+    """One wheel station read out of the declared double-wishbone closure."""
+    vertical_load_n: f64
+    wheel_travel_m: f64
+    camber_deg: f64
+    toe_deg: f64
+    damper_length_m: f64
+    spring_force_n: f64
+    travel_utilisation: f64
+    invariant vertical_load_n >= 0.0
+    invariant damper_length_m > 0.0
+    invariant travel_utilisation >= 0.0 and travel_utilisation <= 1.0
+
+
+pub struct SuspensionCorners:
+    """The four wheel stations, each solved at its own vertical load.
+
+    Lateral load transfer moves normal force onto the outside pair, so the closure returns different
+    travel, camber and toe per side. With no lateral acceleration the two sides are identical.
+    """
+    front_left: CornerSuspension
+    front_right: CornerSuspension
+    rear_left: CornerSuspension
+    rear_right: CornerSuspension
+
+
+pub struct SuspensionTable:
+    """Corner closures pre-solved on a load grid, in strictly increasing load order."""
+    loads_n: list[f64]
+    corners: list[CornerSuspension]
+    invariant len(loads_n) == len(corners)
+    invariant len(loads_n) >= 2
+
+
+pub struct AxleLongitudinal:
+    """One axle's longitudinal state: what its hardware could do, and what the tyres allowed.
+
+    Both the brake and the drive side report which declared component set the number. At the tyre
+    limit a stop is mass-independent; the moment the caliper is the binding constraint it is not,
+    and the difference is visible here rather than folded into one force.
+    """
+    axle: str
+    normal_force_n: f64
+    friction_coefficient: f64
+    tire_limit_n: f64
+    brake_capability_n: f64
+    brake_force_n: f64
+    brake_constraint: str
+    motor_force_n: f64
+    power_force_n: f64
+    drive_force_n: f64
+    drive_constraint: str
+    cornering_stiffness_n_rad: f64
+    disc_temp_c: f64
+    fade_fraction: f64
+    invariant len(axle) > 0
+    invariant normal_force_n >= 0.0
+    invariant friction_coefficient > 0.0
+    invariant tire_limit_n >= 0.0
+    invariant brake_capability_n >= 0.0
+    invariant brake_force_n >= 0.0
+    invariant drive_force_n >= 0.0
+    invariant cornering_stiffness_n_rad >= 0.0
+    invariant fade_fraction > 0.0 and fade_fraction <= 1.0
+    invariant len(brake_constraint) > 0 and len(drive_constraint) > 0
+
+
+struct LongitudinalDemand:
+    """The live inputs one longitudinal solve needs, flattened out of the state and the aero solve.
+
+    Built once per step and handed to the four axle solves. Everything on it is a scalar so that the
+    per-call copy the interpreter makes stays cheap.
+    """
+    throttle: f64
+    brake: f64
+    power_limit: f64
+    speed_mps: f64
+    previous_acceleration_mps2: f64
+    front_disc_temp_c: f64
+    rear_disc_temp_c: f64
+    front_lift_n: f64
+    rear_lift_n: f64
+    lift_n: f64
+    drag_n: f64
+    invariant throttle >= 0.0 and throttle <= 1.0
+    invariant brake >= 0.0 and brake <= 1.0
+    invariant power_limit >= 0.0 and power_limit <= 1.0
+    invariant speed_mps >= 0.0
+
+
+struct LongitudinalSolution:
+    """Both axles solved together under one load transfer, with the resulting body acceleration."""
+    front: AxleLongitudinal
+    rear: AxleLongitudinal
+    rolling_force_n: f64
+    brake_line_pressure_pa: f64
+    brake_force_n: f64
+    drive_force_n: f64
+    motor_torque_nm: f64
+    acceleration_mps2: f64
+    limiting_constraint: str
+    invariant rolling_force_n >= 0.0
+    invariant brake_line_pressure_pa >= 0.0
+    invariant brake_force_n >= 0.0
+    invariant drive_force_n >= 0.0
+    invariant motor_torque_nm >= 0.0
+    invariant len(limiting_constraint) > 0
+
+
+pub struct PhysicsContext:
+    """Everything expensive is built once here: the panel basis, the mass budget and both surrogates."""
+    basis: AeroBasis
+    parameters: VehicleParameters
+    calm: AeroSurrogate
+    crosswind: AeroSurrogate
+    holdout: AeroHoldout
+    suspension: SuspensionTable
+    hardware: HardwareLimits
+
+
+pub struct DynamicsFrame:
+    state: VehicleState
+    controls: ControlInput
+    sequence: int
+    apparent_air_speed_mps: f64
+    sideslip_rad: f64
+    dynamic_pressure_pa: f64
+    solved: AeroLoads
+    surrogate: AeroLoads
+    model_cd: f64
+    reference_cd: f64
+    cd_pressure: f64
+    cd_base: f64
+    cd_friction: f64
+    cd_wheels: f64
+    drag_force_n: f64
+    lift_force_n: f64
+    side_force_n: f64
+    aero_yaw_moment_nm: f64
+    rolling_force_n: f64
+    brake_force_n: f64
+    regenerative_force_n: f64
+    drive_force_n: f64
+    wheel_torque_nm: f64
+    tire_slip_ratio: f64
+    front_axle_normal_force_n: f64
+    rear_axle_normal_force_n: f64
+    tire_utilization_fraction: f64
+    front_axle: AxleLongitudinal
+    rear_axle: AxleLongitudinal
+    limiting_constraint: str
+    brake_line_pressure_pa: f64
+    brake_fade_fraction: f64
+    front_disc_temp_c: f64
+    rear_disc_temp_c: f64
+    suspension: SuspensionCorners
+    mechanical_power_kw: f64
+    electrical_power_kw: f64
+    regenerative_power_kw: f64
+    battery_power_kw: f64
+    battery_loss_kw: f64
+    motor_loss_kw: f64
+    inverter_loss_kw: f64
+    pack_open_circuit_voltage_v: f64
+    pack_voltage_v: f64
+    pack_current_a: f64
+    pack_resistance_ohm: f64
+    power_limit_fraction: f64
+    power_residual_kw: f64
+    aero_residual_fraction: f64
+    reynolds_number: f64
+    separation_x_m: f64
+    cp_min: f64
+    cp_max: f64
+    base_pressure_coefficient: f64
+    wake_width_m: f64
+    wake_shedding_hz: f64
+    turbulence_intensity: f64
+    wake_velocity_deficit_fraction: f64
+    wake_recirculation_length_m: f64
+    dalembert_residual_cd: f64
+    aero_solver_residual: f64
+    aero_force_closure_residual: f64
+    thermal_energy_residual_w: f64
+    energy_residual_fraction: f64
+    invariant sequence >= 0
+    invariant apparent_air_speed_mps >= 0.0
+    invariant dynamic_pressure_pa >= 0.0
+    invariant rolling_force_n >= 0.0
+    invariant brake_force_n >= 0.0
+    invariant regenerative_force_n >= 0.0
+    invariant drive_force_n >= 0.0
+    invariant tire_slip_ratio >= 0.0
+    invariant front_axle_normal_force_n >= 0.0
+    invariant rear_axle_normal_force_n >= 0.0
+    invariant tire_utilization_fraction >= 0.0
+    invariant len(limiting_constraint) > 0
+    invariant brake_line_pressure_pa >= 0.0
+    invariant brake_fade_fraction > 0.0 and brake_fade_fraction <= 1.0
+    invariant front_disc_temp_c >= -40.0 and front_disc_temp_c <= MAX_DISC_TEMP_C
+    invariant rear_disc_temp_c >= -40.0 and rear_disc_temp_c <= MAX_DISC_TEMP_C
+    invariant regenerative_power_kw >= 0.0
+    invariant battery_loss_kw >= 0.0
+    invariant motor_loss_kw >= 0.0
+    invariant inverter_loss_kw >= 0.0
+    invariant pack_open_circuit_voltage_v > 0.0
+    invariant pack_voltage_v > 0.0
+    invariant pack_resistance_ohm > 0.0
+    invariant power_limit_fraction >= 0.0 and power_limit_fraction <= 1.0
+    invariant aero_residual_fraction >= 0.0
+    invariant reynolds_number >= 0.0
+    invariant wake_shedding_hz >= 0.0
+    invariant turbulence_intensity >= 0.0 and turbulence_intensity <= 1.0
+    invariant wake_velocity_deficit_fraction >= 0.0 and wake_velocity_deficit_fraction <= 1.0
+    invariant wake_recirculation_length_m >= 0.0
+    invariant energy_residual_fraction >= 0.0
+
+
+AIR_DENSITY_KG_M3 = 1.225
+FRONTAL_AREA_M2 = 2.48
+SIDE_AREA_M2 = 4.32
+PLANFORM_AREA_M2 = 7.95
+VEHICLE_LENGTH_M = 4.751
+GRAVITY_MPS2 = 9.80665
+MOTOR_EFFICIENCY = 0.95
+INVERTER_EFFICIENCY = 0.975
+AUXILIARY_POWER_KW = 0.9
+MAX_DISC_TEMP_C = 1200.0
+FRONT_MOTOR_LOSS_SHARE = 0.42
+AMBIENT_TEMP_C = 24.0
+TIRE_THERMAL_CAPACITY_KJ_K = 28.0
+TIRE_COOLING_KW_PER_K = 0.08
+CALM_FIT_MAX_DEG = 8.0
+CROSSWIND_FIT_MAX_DEG = 35.0
+CALM_FIT_NODES = 5
+CROSSWIND_FIT_NODES = 8
+SURROGATE_FIT_SPEED_MPS = 27.8
+SUSPENSION_TABLE_NODES = 48
+SUSPENSION_MAX_LOAD_N = 40000.0
+
+
+equation aerodynamic_force(air_density, coefficient, reference_area, relative_speed) -> any:
+    return 0.5 * air_density * coefficient * reference_area * relative_speed^2
+
+
+equation dynamic_pressure(air_density, speed) -> any:
+    return 0.5 * air_density * speed^2
+
+
+equation traction_force(motor_torque, gear_ratio, efficiency, wheel_radius) -> any:
+    return motor_torque * gear_ratio * efficiency / wheel_radius
+
+
+equation longitudinal_acceleration(drive_force, drag_force, rolling_force, brake_force, mass) -> any:
+    return (drive_force - drag_force - rolling_force - brake_force) / mass
+
+
+equation battery_soc_step(soc, electrical_power_kw, duration_s, capacity_kwh) -> any:
+    return soc - electrical_power_kw * duration_s / (capacity_kwh * 3600.0)
+
+
+equation battery_open_circuit_voltage(soc, temperature_c) -> any:
+    return 700.0 + 150.0 * soc - max(0.0, 15.0 - temperature_c) * 0.7
+
+
+equation battery_internal_resistance(base_resistance, soc, temperature_c) -> any:
+    return base_resistance * (1.0 + max(0.0, 0.2 - soc) * 2.5 + max(0.0, 15.0 - temperature_c) * 0.018)
+
+
+equation lumped_thermal_step(temperature_c, heat_kw, cooling_kw_per_k, ambient_c, thermal_capacity_kj_k, duration_s) -> any:
+    return temperature_c + (heat_kw - cooling_kw_per_k * (temperature_c - ambient_c)) * duration_s / thermal_capacity_kj_k
+
+
+equation lateral_acceleration(front_force, rear_force, aero_side_force, speed, yaw_rate, mass) -> any:
+    return (front_force + rear_force + aero_side_force) / mass - speed * yaw_rate
+
+
+equation yaw_acceleration(front_force, rear_force, aero_yaw_moment, front_arm, rear_arm, yaw_inertia) -> any:
+    return (front_force * front_arm - rear_force * rear_arm + aero_yaw_moment) / yaw_inertia
+
+
+equation normal_equations_2x2(s11, s12, s22, r1, r2) -> any:
+    return solve([[s11, s12], [s12, s22]], [r1, r2])
+
+
+equation axle_load_transfer(mass, acceleration, cg_height, wheelbase) -> any:
+    return mass * acceleration * cg_height / wheelbase
+
+
+equation disc_cooling_conductance(base_w_per_k, speed_w_per_k_mps, speed) -> any:
+    return base_w_per_k + speed_w_per_k_mps * speed
+
+
+def vehicle_parameters():
+    """Inertia and geometry summed from the declared part placements in `assembly.sema`."""
+    mass = mass_properties()
+    return VehicleParameters(
+        mass_kg=mass.total_mass_kg,
+        cg_to_front_axle_m=0.5 * mass.wheelbase_m - mass.cg_x_m,
+        cg_to_rear_axle_m=0.5 * mass.wheelbase_m + mass.cg_x_m,
+        cg_height_m=mass.cg_height_m,
+        yaw_inertia_kg_m2=mass.izz_kg_m2,
+        wheelbase_m=mass.wheelbase_m,
+        front_mass_fraction=mass.front_mass_fraction,
+        track_m=2.0 * corner_pose(0.0)[5],
+    )
+
+
+def least_squares_pair(u: list[f64], y: list[f64]) !{}:
+    """Fit y ~ a*u + b*u^2 through the origin by the 2x2 normal equations."""
+    require len(u) == len(y) and len(u) >= 2
+    mut s11 = 0.0
+    mut s12 = 0.0
+    mut s22 = 0.0
+    mut r1 = 0.0
+    mut r2 = 0.0
+    for i in range(0, len(u)):
+        a = u[i]
+        b = a * a
+        s11 = s11 + a * a
+        s12 = s12 + a * b
+        s22 = s22 + b * b
+        r1 = r1 + a * y[i]
+        r2 = r2 + b * y[i]
+    if s11 * s22 - s12 * s12 <= 0.0:
+        return [0.0, 0.0]
+    coefficients = normal_equations_2x2(s11, s12, s22, r1, r2)
+    return [coefficients[0], coefficients[1]]
+
+
+def least_squares_single(u: list[f64], y: list[f64]):
+    """Fit y ~ a*u through the origin."""
+    require len(u) == len(y) and len(u) >= 1
+    mut numerator = 0.0
+    mut denominator = 0.0
+    for i in range(0, len(u)):
+        numerator = numerator + u[i] * y[i]
+        denominator = denominator + u[i] * u[i]
+    if denominator <= 0.0:
+        return 0.0
+    return numerator / denominator
+
+
+def yaw_fit_nodes(count: int, maximum_deg: f64):
+    """Yaw stations in radians, evenly spaced from zero to the declared fit boundary."""
+    require count >= 2
+    mut nodes = []
+    for i in range(0, count):
+        nodes = nodes + [maximum_deg * float(i) / float(count - 1) * math.pi / 180.0]
+    return nodes
+
+
+def fit_surrogate(basis: AeroBasis, model_id: str, count: int, maximum_deg: f64, quartic: bool) !{}:
+    """Least-squares fit of the panel solve over a bounded yaw window.
+
+    Drag and lift are even in sideslip, side force and yaw moment are odd, so the basis functions are
+    beta^2/beta^4 and beta/beta^3 respectively. The zero-yaw intercepts are taken exactly from the
+    solve so the calibrated `C_d(0)` is preserved without relying on the fit.
+    """
+    require count >= 2
+    nodes = yaw_fit_nodes(count, maximum_deg)
+    zero = aero_solve(basis, SURROGATE_FIT_SPEED_MPS, 0.0)
+    mut even = []
+    mut odd = []
+    mut drag_residual = []
+    mut lift_residual = []
+    mut side = []
+    mut moment = []
+    for beta in nodes:
+        forces = aero_solve(basis, SURROGATE_FIT_SPEED_MPS, beta)
+        even = even + [beta * beta]
+        odd = odd + [beta]
+        drag_residual = drag_residual + [forces.cd - zero.cd]
+        lift_residual = lift_residual + [forces.cl - zero.cl]
+        side = side + [forces.cy]
+        moment = moment + [forces.cmz]
+    mut cd2 = 0.0
+    mut cd4 = 0.0
+    mut cl2 = 0.0
+    mut cl4 = 0.0
+    mut cy1 = 0.0
+    mut cy3 = 0.0
+    mut cmz1 = 0.0
+    mut cmz3 = 0.0
+    if quartic:
+        drag = least_squares_pair(even, drag_residual)
+        lift = least_squares_pair(even, lift_residual)
+        lateral = least_squares_pair(odd, side)
+        yaw = least_squares_pair(odd, moment)
+        cd2 = drag[0]
+        cd4 = drag[1]
+        cl2 = lift[0]
+        cl4 = lift[1]
+        cy1 = lateral[0]
+        cy3 = lateral[1]
+        cmz1 = yaw[0]
+        cmz3 = yaw[1]
+    else:
+        cd2 = least_squares_single(even, drag_residual)
+        cl2 = least_squares_single(even, lift_residual)
+        cy1 = least_squares_single(odd, side)
+        cmz1 = least_squares_single(odd, moment)
+    mut squared = 0.0
+    for i in range(0, len(nodes)):
+        u = even[i]
+        predicted = cd2 * u + cd4 * u * u
+        error = predicted - drag_residual[i]
+        squared = squared + error * error
+    return AeroSurrogate(
+        model_id=model_id,
+        cd0=zero.cd,
+        cd2=cd2,
+        cd4=cd4,
+        cy1=cy1,
+        cy3=cy3,
+        cl0=zero.cl,
+        cl2=cl2,
+        cl4=cl4,
+        cmz1=cmz1,
+        cmz3=cmz3,
+        fit_max_yaw_rad=maximum_deg * math.pi / 180.0,
+        fit_nodes=count,
+        fit_rms_cd=math.sqrt(squared / float(len(nodes))),
+    )
+
+
+def surrogate_loads(surrogate: AeroSurrogate, air_speed_mps: f64, sideslip_rad: f64) !{}:
+    """Evaluate the reduced-order coefficients. Cheap enough to run inside any control loop."""
+    speed = max(0.0, air_speed_mps)
+    q = dynamic_pressure(AIR_DENSITY_KG_M3, speed)
+    even = sideslip_rad * sideslip_rad
+    cd = surrogate.cd0 + surrogate.cd2 * even + surrogate.cd4 * even * even
+    cl = surrogate.cl0 + surrogate.cl2 * even + surrogate.cl4 * even * even
+    cy = surrogate.cy1 * sideslip_rad + surrogate.cy3 * sideslip_rad * even
+    cmz = surrogate.cmz1 * sideslip_rad + surrogate.cmz3 * sideslip_rad * even
+    lift = cl * q * PLANFORM_AREA_M2
+    return AeroLoads(
+        air_speed_mps=speed,
+        sideslip_rad=sideslip_rad,
+        dynamic_pressure_pa=q,
+        cd=cd,
+        cy=cy,
+        cl=cl,
+        cmz=cmz,
+        drag_n=cd * q * FRONTAL_AREA_M2,
+        side_n=cy * q * SIDE_AREA_M2,
+        lift_n=lift,
+        front_lift_n=0.5 * lift,
+        rear_lift_n=0.5 * lift,
+        yaw_moment_nm=cmz * q * SIDE_AREA_M2 * VEHICLE_LENGTH_M,
+    )
+
+
+def solved_loads(forces: AeroForces):
+    return AeroLoads(
+        air_speed_mps=forces.air_speed_mps,
+        sideslip_rad=forces.yaw_rad,
+        dynamic_pressure_pa=forces.dynamic_pressure_pa,
+        cd=forces.cd,
+        cy=forces.cy,
+        cl=forces.cl,
+        cmz=forces.cmz,
+        drag_n=forces.drag_n,
+        side_n=forces.side_n,
+        lift_n=forces.lift_n,
+        front_lift_n=forces.front_lift_n,
+        rear_lift_n=forces.rear_lift_n,
+        yaw_moment_nm=forces.yaw_moment_nm,
+    )
+
+
+def surrogate_for(context: PhysicsContext, model_id: str):
+    return context.crosswind if model_id == CROSSWIND_MODEL_ID else context.calm
+
+
+def relative_drag_error(basis: AeroBasis, surrogate: AeroSurrogate, degrees: list[f64]) !{}:
+    """Mean relative drag-coefficient error of a surrogate against the panel solve."""
+    require len(degrees) >= 1
+    mut total = 0.0
+    for value in degrees:
+        beta = value * math.pi / 180.0
+        reference = aero_solve(basis, SURROGATE_FIT_SPEED_MPS, beta)
+        predicted = surrogate_loads(surrogate, SURROGATE_FIT_SPEED_MPS, beta)
+        total = total + abs(reference.cd - predicted.cd) / max(0.001, abs(reference.cd))
+    return total / float(len(degrees))
+
+
+pub def physics_context() -> PhysicsContext !{}:
+    """Build the panel basis, the mass budget and both surrogates. Call once at startup."""
+    basis = aero_basis()
+    calm = fit_surrogate(basis, CALM_MODEL_ID, CALM_FIT_NODES, CALM_FIT_MAX_DEG, false)
+    crosswind = fit_surrogate(basis, CROSSWIND_MODEL_ID, CROSSWIND_FIT_NODES, CROSSWIND_FIT_MAX_DEG, true)
+    training = [4.0, 8.0]
+    validation = [22.0, 32.0]
+    return PhysicsContext(
+        basis=basis,
+        parameters=vehicle_parameters(),
+        calm=calm,
+        crosswind=crosswind,
+        holdout=AeroHoldout(
+            active_training_error=relative_drag_error(basis, calm, training),
+            candidate_training_error=relative_drag_error(basis, crosswind, training),
+            active_validation_error=relative_drag_error(basis, calm, validation),
+            candidate_validation_error=relative_drag_error(basis, crosswind, validation),
+        ),
+        suspension=suspension_table(),
+        hardware=hardware_limits(),
+    )
+
+
+pub def aero_holdout_metrics(context: PhysicsContext) -> dict[str, f64] !{}:
+    """Training and held-out surrogate errors measured against the live panel solve."""
+    return {
+        "active_training_error": context.holdout.active_training_error,
+        "candidate_training_error": context.holdout.candidate_training_error,
+        "active_validation_error": context.holdout.active_validation_error,
+        "candidate_validation_error": context.holdout.candidate_validation_error,
+        "invariant_violations": 0.0,
+    }
+
+
+pub def initial_vehicle_state() -> VehicleState !{}:
+    temps = thermal_initial_temps()
+    return VehicleState(
+        time_s=0.0,
+        distance_m=0.0,
+        speed_mps=0.0,
+        lateral_speed_mps=0.0,
+        acceleration_mps2=0.0,
+        lateral_acceleration_mps2=0.0,
+        yaw_rate_rps=0.0,
+        yaw_angle_rad=0.0,
+        steering_angle_rad=0.0,
+        battery_soc=0.82,
+        thermal_temps_c=temps,
+        battery_temp_c=temps[0],
+        motor_temp_c=max(temps[1], temps[2]),
+        inverter_temp_c=max(temps[3], temps[4]),
+        coolant_temp_c=temps[6],
+        cabin_temp_c=temps[5],
+        tire_temp_c=AMBIENT_TEMP_C,
+        front_disc_temp_c=AMBIENT_TEMP_C,
+        rear_disc_temp_c=AMBIENT_TEMP_C,
+        motor_rpm=0.0,
+        model_id=CALM_MODEL_ID,
+    )
+
+
+def state_at(speed_mps: f64, battery_soc: f64):
+    """A settled state at one road speed and state of charge, with cold discs and cold tyres."""
+    base = initial_vehicle_state()
+    return VehicleState(
+        time_s=base.time_s,
+        distance_m=base.distance_m,
+        speed_mps=speed_mps,
+        lateral_speed_mps=base.lateral_speed_mps,
+        acceleration_mps2=base.acceleration_mps2,
+        lateral_acceleration_mps2=base.lateral_acceleration_mps2,
+        yaw_rate_rps=base.yaw_rate_rps,
+        yaw_angle_rad=base.yaw_angle_rad,
+        steering_angle_rad=base.steering_angle_rad,
+        battery_soc=battery_soc,
+        thermal_temps_c=base.thermal_temps_c,
+        battery_temp_c=base.battery_temp_c,
+        motor_temp_c=base.motor_temp_c,
+        inverter_temp_c=base.inverter_temp_c,
+        coolant_temp_c=base.coolant_temp_c,
+        cabin_temp_c=base.cabin_temp_c,
+        tire_temp_c=base.tire_temp_c,
+        front_disc_temp_c=base.front_disc_temp_c,
+        rear_disc_temp_c=base.rear_disc_temp_c,
+        motor_rpm=base.motor_rpm,
+        model_id=base.model_id,
+    )
+
+
+def state_carrying(state: VehicleState, speed_mps: f64):
+    """The same thermal and electrical state brought back to speed, for a repeated-stop sequence.
+
+    Only the motion resets. Disc, tyre, pack and coolant temperatures carry over, which is the whole
+    point: the heat a stop leaves behind is what the next one starts from.
+    """
+    return VehicleState(
+        time_s=state.time_s,
+        distance_m=state.distance_m,
+        speed_mps=speed_mps,
+        lateral_speed_mps=0.0,
+        acceleration_mps2=0.0,
+        lateral_acceleration_mps2=0.0,
+        yaw_rate_rps=0.0,
+        yaw_angle_rad=state.yaw_angle_rad,
+        steering_angle_rad=0.0,
+        battery_soc=state.battery_soc,
+        thermal_temps_c=state.thermal_temps_c,
+        battery_temp_c=state.battery_temp_c,
+        motor_temp_c=state.motor_temp_c,
+        inverter_temp_c=state.inverter_temp_c,
+        coolant_temp_c=state.coolant_temp_c,
+        cabin_temp_c=state.cabin_temp_c,
+        tire_temp_c=state.tire_temp_c,
+        front_disc_temp_c=state.front_disc_temp_c,
+        rear_disc_temp_c=state.rear_disc_temp_c,
+        motor_rpm=state.motor_rpm,
+        model_id=state.model_id,
+    )
+
+
+def with_added_mass(context: PhysicsContext, added_kg: f64):
+    """The same vehicle carrying more mass: everything else declared stays exactly as it is.
+
+    Only the inertial parameters move. The motors, calipers, discs and tyres are the ones the parts
+    list declares, which is the whole point of the comparison: what does the declared hardware do
+    when it has more mass to move and to stop.
+    """
+    parameters = context.parameters
+    return PhysicsContext(
+        basis=context.basis,
+        parameters=VehicleParameters(
+            mass_kg=parameters.mass_kg + added_kg,
+            cg_to_front_axle_m=parameters.cg_to_front_axle_m,
+            cg_to_rear_axle_m=parameters.cg_to_rear_axle_m,
+            cg_height_m=parameters.cg_height_m,
+            yaw_inertia_kg_m2=parameters.yaw_inertia_kg_m2 * (parameters.mass_kg + added_kg) / parameters.mass_kg,
+            wheelbase_m=parameters.wheelbase_m,
+            front_mass_fraction=parameters.front_mass_fraction,
+            track_m=parameters.track_m,
+        ),
+        calm=context.calm,
+        crosswind=context.crosswind,
+        holdout=context.holdout,
+        suspension=context.suspension,
+        hardware=context.hardware,
+    )
+
+
+def apparent_wind(state: VehicleState, controls: ControlInput):
+    """Apparent-wind magnitude and sideslip in the vehicle frame.
+
+    A head-on tunnel wind and forward road speed add; `wind_yaw_deg` rotates the tunnel wind around
+    the vehicle, so a parked car in a 27.8 m/s stream reports 27.8 m/s of apparent wind at that yaw.
+    """
+    yaw = controls.wind_yaw_deg * math.pi / 180.0
+    axial = state.speed_mps + controls.wind_mps * math.cos(yaw)
+    lateral = state.lateral_speed_mps + controls.wind_mps * math.sin(yaw)
+    speed = math.sqrt(axial * axial + lateral * lateral)
+    sideslip = math.atan2(lateral, axial) if speed > 0.01 else 0.0
+    return [speed, sideslip]
+
+
+def corner_state(state: SuspensionState):
+    """Narrow a solved corner to the fields the dynamics frame publishes."""
+    return CornerSuspension(
+        vertical_load_n=state.vertical_load_n,
+        wheel_travel_m=state.wheel_travel_m,
+        camber_deg=state.camber_deg,
+        toe_deg=state.toe_deg,
+        damper_length_m=state.damper_length_m,
+        spring_force_n=state.spring_force_n,
+        travel_utilisation=state.travel_utilisation,
+    )
+
+
+def suspension_table():
+    """Pre-solve the declared corner closure on a grid uniform in lower-arm rotation.
+
+    `suspension_travel` bisects the arm rotation against the polytropic air spring, which costs far
+    more than the whole rest of a 20 Hz step. Sampling it once at startup and interpolating keeps the
+    loop inside its budget without inventing a second suspension model. Rotation-uniform spacing puts
+    the nodes where the linkage actually moves: the air spring stiffens so sharply that a load-uniform
+    grid would collapse the working range into a couple of intervals. Rotations that clamp to the same
+    load at a stop are dropped, so the lookup never meets a zero-width interval.
+    """
+    limits = arm_rotation_limits()
+    pressure = air_spring_reference_pressure()
+    mut loads = []
+    mut corners = []
+    for index in range(0, SUSPENSION_TABLE_NODES):
+        rotation = limits[0] + (limits[1] - limits[0]) * f64(index) / f64(SUSPENSION_TABLE_NODES - 1)
+        load = max(0.0, min(SUSPENSION_MAX_LOAD_N, wheel_force(rotation, pressure)))
+        if len(loads) == 0 or load > loads[len(loads) - 1]:
+            loads.append(load)
+            corners.append(corner_state(suspension_travel(load)))
+    return SuspensionTable(loads_n=loads, corners=corners)
+
+
+def interpolate_corner(table: SuspensionTable, vertical_load_n: f64):
+    """Read the pre-solved corner grid at one vertical wheel load, linearly between nodes."""
+    load = max(0.0, min(SUSPENSION_MAX_LOAD_N, vertical_load_n))
+    mut index = 1
+    while index < len(table.loads_n) - 1 and table.loads_n[index] < load:
+        index = index + 1
+    lower = table.corners[index - 1]
+    upper = table.corners[index]
+    span = table.loads_n[index] - table.loads_n[index - 1]
+    blend = max(0.0, min(1.0, (load - table.loads_n[index - 1]) / span))
+    return CornerSuspension(
+        vertical_load_n=load,
+        wheel_travel_m=lower.wheel_travel_m + (upper.wheel_travel_m - lower.wheel_travel_m) * blend,
+        camber_deg=lower.camber_deg + (upper.camber_deg - lower.camber_deg) * blend,
+        toe_deg=lower.toe_deg + (upper.toe_deg - lower.toe_deg) * blend,
+        damper_length_m=lower.damper_length_m + (upper.damper_length_m - lower.damper_length_m) * blend,
+        spring_force_n=lower.spring_force_n + (upper.spring_force_n - lower.spring_force_n) * blend,
+        travel_utilisation=lower.travel_utilisation + (upper.travel_utilisation - lower.travel_utilisation) * blend,
+    )
+
+
+def clamped_disc_temp(value: f64):
+    """Hold an integrated disc temperature inside the range the state invariant declares."""
+    return max(-40.0, min(MAX_DISC_TEMP_C, value))
+
+
+def axle_longitudinal(hardware: AxleHardware, demand: LongitudinalDemand, normal_force_n: f64, disc_temp_c: f64) !{}:
+    """One axle solved against its own hardware and its own live vertical load.
+
+    The brake side walks the real chain: pedal demand sets line pressure, pressure and piston area
+    set clamp force, pad friction and the effective radius set corner torque, and the rolling radius
+    turns that into a wheel force. All of that is fixed by the declared components, so `hardware`
+    arrives with it already solved and only the pedal fraction and the fade factor are applied here.
+    The tyre side is the friction circle on this axle's live load, with the declared load
+    sensitivity, so a heavier corner returns less grip per newton. Whichever of the two is smaller
+    is the force the axle makes, and which one it was is published.
+    """
+    load = max(0.0, normal_force_n)
+    friction = tire_friction(hardware.peak_friction, hardware.slide_friction, hardware.load_sensitivity, hardware.friction_reference_load_n, 0.5 * load)
+    grip = friction * load
+    fade = brake_fade_factor(disc_temp_c, hardware.fade_onset_temp_c, hardware.fade_rate_per_k, hardware.fade_floor_fraction)
+    capability = hardware.brake_axle_force_n * demand.brake * fade
+    braking = min(capability, grip)
+    motor_force = hardware.drive_force_per_throttle_n * demand.throttle * demand.power_limit
+    # The power term is the machine's shaft corner power carried through the same driveline
+    # efficiency as the torque term, so the two meet exactly at the base speed. Which component set
+    # the current behind that envelope is already resolved into `power_constraint`.
+    power_force = hardware.power_force_numerator_w * demand.power_limit / max(2.0, demand.speed_mps)
+    headroom = max(0.0, grip - braking)
+    drive = min(motor_force, min(power_force, headroom))
+    mut drive_constraint = "coasting"
+    if demand.throttle > 0.0:
+        drive_constraint = "tyre-grip"
+        if motor_force <= power_force and motor_force <= headroom:
+            drive_constraint = "motor-torque"
+        elif power_force <= headroom:
+            drive_constraint = hardware.power_constraint
+    return AxleLongitudinal(
+        axle=hardware.axle,
+        normal_force_n=load,
+        friction_coefficient=friction,
+        tire_limit_n=grip,
+        brake_capability_n=capability,
+        brake_force_n=braking,
+        brake_constraint="released" if demand.brake <= 0.0 else ("brake-torque" if capability < grip else "tyre-grip"),
+        motor_force_n=motor_force,
+        power_force_n=power_force,
+        drive_force_n=drive,
+        drive_constraint=drive_constraint,
+        cornering_stiffness_n_rad=hardware.cornering_stiffness_per_n * load,
+        disc_temp_c=disc_temp_c,
+        fade_fraction=fade,
+    )
+
+
+def axle_pass(front_hardware: AxleHardware, rear_hardware: AxleHardware, demand: LongitudinalDemand, static_front_n: f64, static_rear_n: f64, transfer_n: f64) !{}:
+    """Both axles solved at the load transfer one candidate acceleration implies."""
+    return [
+        axle_longitudinal(front_hardware, demand, static_front_n - transfer_n, demand.front_disc_temp_c),
+        axle_longitudinal(rear_hardware, demand, static_rear_n + transfer_n, demand.rear_disc_temp_c),
+    ]
+
+
+def longitudinal_solution(parameters: VehicleParameters, hardware: HardwareLimits, demand: LongitudinalDemand) !{}:
+    """Solve both axles and the body acceleration together, since each one sets the other.
+
+    Load transfer depends on the acceleration, and the acceleration depends on the per-axle limits
+    that the transferred loads produce. One predictor from the previous step's acceleration and one
+    corrector from this step's is enough at 20 Hz: the transfer moves by well under a percent over
+    the second pass, and a fixed point is not worth the extra arithmetic inside the loop.
+
+    Nothing larger than a flat scalar struct crosses these call boundaries. The interpreter copies a
+    struct argument by value, and `PhysicsContext` carries the whole panel basis, so handing it to a
+    helper that runs four times a step costs milliseconds out of a fifty-millisecond budget.
+    """
+    front_hardware = hardware.front_axle
+    rear_hardware = hardware.rear_axle
+    mass = parameters.mass_kg
+    weight = mass * GRAVITY_MPS2
+    static_front = weight * parameters.cg_to_rear_axle_m / parameters.wheelbase_m - demand.front_lift_n
+    static_rear = weight * parameters.cg_to_front_axle_m / parameters.wheelbase_m - demand.rear_lift_n
+    coefficient = rolling_coefficient(hardware.tire.rolling_coefficient, hardware.tire.rolling_speed_coefficient, demand.speed_mps)
+    rolling = coefficient * max(0.0, weight - demand.lift_n) if demand.speed_mps > 0.05 or demand.throttle > 0.0 else 0.0
+    predicted = axle_pass(front_hardware, rear_hardware, demand, static_front, static_rear, axle_load_transfer(mass, demand.previous_acceleration_mps2, parameters.cg_height_m, parameters.wheelbase_m))
+    trial = longitudinal_acceleration(predicted[0].drive_force_n + predicted[1].drive_force_n, demand.drag_n, rolling, predicted[0].brake_force_n + predicted[1].brake_force_n, mass)
+    axles = axle_pass(front_hardware, rear_hardware, demand, static_front, static_rear, axle_load_transfer(mass, trial, parameters.cg_height_m, parameters.wheelbase_m))
+    front = axles[0]
+    rear = axles[1]
+    braking = front.brake_force_n + rear.brake_force_n
+    drive = front.drive_force_n + rear.drive_force_n
+    mut limiting = front.drive_constraint if front.drive_force_n >= rear.drive_force_n else rear.drive_constraint
+    if braking > 0.0:
+        limiting = front.brake_constraint if front.brake_force_n >= rear.brake_force_n else rear.brake_constraint
+    return LongitudinalSolution(
+        front=front,
+        rear=rear,
+        rolling_force_n=rolling,
+        brake_line_pressure_pa=hardware.max_line_pressure_pa * demand.brake,
+        brake_force_n=braking,
+        drive_force_n=drive,
+        motor_torque_nm=hardware.max_motor_torque_nm * demand.throttle * demand.power_limit,
+        acceleration_mps2=longitudinal_acceleration(drive, demand.drag_n, rolling, braking, mass),
+        limiting_constraint=limiting,
+    )
+
+
+pub def step_vehicle(state: VehicleState, controls: ControlInput, duration_s: f64, sequence: int, model_id: str, context: PhysicsContext) -> DynamicsFrame !{}:
+    require duration_s == 0.05
+    require sequence >= 1
+    parameters = context.parameters
+    mass = parameters.mass_kg
+    wheelbase = parameters.wheelbase_m
+    wind = apparent_wind(state, controls)
+    apparent_air_speed = wind[0]
+    sideslip = wind[1]
+    forces = aero_solve(context.basis, apparent_air_speed, sideslip)
+    solved = solved_loads(forces)
+    surrogate = surrogate_loads(surrogate_for(context, model_id), apparent_air_speed, sideslip)
+    pressure = forces.dynamic_pressure_pa
+    drag = solved.drag_n
+    lift = solved.lift_n
+    aero_side_force = 0.0 - solved.side_n
+    aero_yaw_moment = 0.0 - solved.yaw_moment_nm
+    battery_derate = max(0.25, 1.0 - max(0.0, state.battery_temp_c - 55.0) / 55.0)
+    motor_derate = max(0.30, 1.0 - max(0.0, state.motor_temp_c - 120.0) / 100.0)
+    soc_derate = min(1.0, max(0.0, state.battery_soc / 0.12))
+    power_limit = min(battery_derate, min(motor_derate, soc_derate))
+    longitudinal = longitudinal_solution(parameters, context.hardware, LongitudinalDemand(
+        throttle=controls.throttle * (1.0 - controls.brake),
+        brake=controls.brake,
+        power_limit=power_limit,
+        speed_mps=state.speed_mps,
+        previous_acceleration_mps2=state.acceleration_mps2,
+        front_disc_temp_c=state.front_disc_temp_c,
+        rear_disc_temp_c=state.rear_disc_temp_c,
+        front_lift_n=solved.front_lift_n,
+        rear_lift_n=solved.rear_lift_n,
+        lift_n=lift,
+        drag_n=drag,
+    ))
+    front_axle = longitudinal.front
+    rear_axle = longitudinal.rear
+    rolling = longitudinal.rolling_force_n
+    brake_force = longitudinal.brake_force_n
+    drive_force = longitudinal.drive_force_n
+    motor_torque = longitudinal.motor_torque_nm
+    requested_drive_force = front_axle.motor_force_n + rear_axle.motor_force_n
+    tire_force_limit = front_axle.tire_limit_n + rear_axle.tire_limit_n
+    acceleration = longitudinal.acceleration_mps2
+    next_speed = max(0.0, min(90.0, state.speed_mps + acceleration * duration_s))
+    average_speed = (state.speed_mps + next_speed) * 0.5
+    front_axle_load = front_axle.normal_force_n
+    rear_axle_load = rear_axle.normal_force_n
+    # Regeneration is a share of the same pedal demand, split across the axles by the continuous
+    # torque each machine can generate and clamped to what that axle is actually braking with. The
+    # discs only take the friction remainder, so a stop with a warm, receptive pack heats them less.
+    charge_acceptance = min(1.0, max(0.0, (1.0 - state.battery_soc) / 0.02))
+    limits = context.hardware
+    regenerative_request = min(brake_force, min(limits.max_regenerative_force_n, limits.max_regenerative_power_kw * 1000.0 / max(2.0, state.speed_mps))) * charge_acceptance
+    front_regenerative = min(front_axle.brake_force_n, regenerative_request * limits.regenerative_front_share)
+    rear_regenerative = min(rear_axle.brake_force_n, regenerative_request * (1.0 - limits.regenerative_front_share))
+    regenerative_force = front_regenerative + rear_regenerative
+    disc_cooling_kw_per_k = disc_cooling_conductance(limits.disc_cooling_base_w_per_k, limits.disc_cooling_speed_w_per_k_mps, average_speed) / 1000.0
+    next_front_disc_temp = clamped_disc_temp(lumped_thermal_step(state.front_disc_temp_c, 0.5 * (front_axle.brake_force_n - front_regenerative) * average_speed / 1000.0, disc_cooling_kw_per_k, AMBIENT_TEMP_C, limits.front_brake.disc_thermal_capacity_j_k / 1000.0, duration_s))
+    next_rear_disc_temp = clamped_disc_temp(lumped_thermal_step(state.rear_disc_temp_c, 0.5 * (rear_axle.brake_force_n - rear_regenerative) * average_speed / 1000.0, disc_cooling_kw_per_k, AMBIENT_TEMP_C, limits.rear_brake.disc_thermal_capacity_j_k / 1000.0, duration_s))
+    mechanical_power = max(0.0, drive_force * average_speed / 1000.0)
+    regenerative_mechanical_power = regenerative_force * average_speed / 1000.0
+    regenerative_power = regenerative_mechanical_power * limits.motor_efficiency * limits.inverter_efficiency
+    traction_electrical_power = mechanical_power / (limits.motor_efficiency * limits.inverter_efficiency)
+    auxiliary_power = AUXILIARY_POWER_KW * min(1.0, max(0.0, state.battery_soc / 0.01))
+    electric_power = traction_electrical_power + auxiliary_power - regenerative_power
+    open_circuit_voltage = battery_open_circuit_voltage(state.battery_soc, state.battery_temp_c)
+    pack_resistance = battery_internal_resistance(limits.pack.resistance_ohm, state.battery_soc, state.battery_temp_c)
+    current_discriminant = max(1.0, open_circuit_voltage * open_circuit_voltage - 4.0 * pack_resistance * electric_power * 1000.0)
+    pack_current = (open_circuit_voltage - math.sqrt(current_discriminant)) / (2.0 * pack_resistance)
+    pack_voltage = open_circuit_voltage - pack_current * pack_resistance
+    battery_loss = pack_current * pack_current * pack_resistance / 1000.0
+    battery_power = open_circuit_voltage * pack_current / 1000.0
+    next_soc = max(0.0, min(1.0, battery_soc_step(state.battery_soc, battery_power, duration_s, limits.pack.energy_kwh)))
+    motor_loss = mechanical_power * (1.0 / limits.motor_efficiency - 1.0) + regenerative_mechanical_power * (1.0 - limits.motor_efficiency)
+    inverter_loss = mechanical_power / limits.motor_efficiency * (1.0 / limits.inverter_efficiency - 1.0) + regenerative_mechanical_power * limits.motor_efficiency * (1.0 - limits.inverter_efficiency)
+    heat_w = [
+        battery_loss * 1000.0,
+        motor_loss * 1000.0 * FRONT_MOTOR_LOSS_SHARE,
+        motor_loss * 1000.0 * (1.0 - FRONT_MOTOR_LOSS_SHARE),
+        inverter_loss * 1000.0 * FRONT_MOTOR_LOSS_SHARE,
+        inverter_loss * 1000.0 * (1.0 - FRONT_MOTOR_LOSS_SHARE),
+        auxiliary_power * 1000.0 * 0.35,
+        0.0,
+        0.0,
+    ]
+    next_temps = thermal_step(state.thermal_temps_c, heat_w, AMBIENT_TEMP_C, duration_s)
+    mut injected = 0.0
+    for value in heat_w:
+        injected = injected + value
+    mut stored = 0.0
+    for index in range(0, THERMAL_NODE_COUNT):
+        stored = stored + (next_temps[index] - state.thermal_temps_c[index])
+    steering_angle = controls.steering * 0.42
+    speed_floor = max(2.0, next_speed)
+    front_slip_angle = steering_angle - (state.lateral_speed_mps + parameters.cg_to_front_axle_m * state.yaw_rate_rps) / speed_floor
+    rear_slip_angle = -(state.lateral_speed_mps - parameters.cg_to_rear_axle_m * state.yaw_rate_rps) / speed_floor
+    total_axle_load = max(1.0, front_axle_load + rear_axle_load)
+    front_longitudinal_force = front_axle.drive_force_n - front_axle.brake_force_n
+    rear_longitudinal_force = rear_axle.drive_force_n - rear_axle.brake_force_n
+    front_grip = front_axle.tire_limit_n
+    rear_grip = rear_axle.tire_limit_n
+    front_lateral_limit = math.sqrt(max(0.0, front_grip * front_grip - front_longitudinal_force * front_longitudinal_force))
+    rear_lateral_limit = math.sqrt(max(0.0, rear_grip * rear_grip - rear_longitudinal_force * rear_longitudinal_force))
+    front_tire_force = max(-front_lateral_limit, min(front_lateral_limit, front_axle.cornering_stiffness_n_rad * front_slip_angle))
+    rear_tire_force = max(-rear_lateral_limit, min(rear_lateral_limit, rear_axle.cornering_stiffness_n_rad * rear_slip_angle))
+    lateral_acceleration_value = lateral_acceleration(front_tire_force, rear_tire_force, aero_side_force, next_speed, state.yaw_rate_rps, mass)
+    # The load transfer is driven by the total lateral force the contact patches react, not by the
+    # body-frame velocity derivative: in a settled corner that derivative goes to zero while the car
+    # is still leaning on its outside wheels.
+    lateral_force_n = front_tire_force + rear_tire_force + aero_side_force
+    lateral_transfer_n = lateral_force_n * parameters.cg_height_m / parameters.track_m
+    front_transfer_n = lateral_transfer_n * parameters.front_mass_fraction
+    rear_transfer_n = lateral_transfer_n * (1.0 - parameters.front_mass_fraction)
+    corners = SuspensionCorners(
+        front_left=interpolate_corner(context.suspension, front_axle_load * 0.5 - front_transfer_n),
+        front_right=interpolate_corner(context.suspension, front_axle_load * 0.5 + front_transfer_n),
+        rear_left=interpolate_corner(context.suspension, rear_axle_load * 0.5 - rear_transfer_n),
+        rear_right=interpolate_corner(context.suspension, rear_axle_load * 0.5 + rear_transfer_n),
+    )
+    next_lateral_speed = max(-40.0, min(40.0, state.lateral_speed_mps + lateral_acceleration_value * duration_s))
+    yaw_acceleration_value = yaw_acceleration(front_tire_force, rear_tire_force, aero_yaw_moment, parameters.cg_to_front_axle_m, parameters.cg_to_rear_axle_m, parameters.yaw_inertia_kg_m2)
+    grip_yaw_rate_limit = min(3.0, 0.5 * (front_axle.friction_coefficient + rear_axle.friction_coefficient) * GRAVITY_MPS2 * total_axle_load / (mass * GRAVITY_MPS2 * max(2.0, next_speed)))
+    next_yaw_rate = max(0.0 - grip_yaw_rate_limit, min(grip_yaw_rate_limit, state.yaw_rate_rps + yaw_acceleration_value * duration_s))
+    next_yaw_angle = state.yaw_angle_rad + (state.yaw_rate_rps + next_yaw_rate) * 0.5 * duration_s
+    tire_slip = min(1.0, abs(front_slip_angle) + abs(rear_slip_angle) + max(0.0, requested_drive_force - tire_force_limit) / max(1.0, tire_force_limit))
+    front_tire_utilization = math.sqrt(front_longitudinal_force * front_longitudinal_force + front_tire_force * front_tire_force) / max(1.0, front_grip)
+    rear_tire_utilization = math.sqrt(rear_longitudinal_force * rear_longitudinal_force + rear_tire_force * rear_tire_force) / max(1.0, rear_grip)
+    tire_utilization = max(front_tire_utilization, rear_tire_utilization)
+    tire_heat = rolling * average_speed / 1000.0 * 0.12 + brake_force * average_speed / 1000.0 * 0.08 + abs(lateral_acceleration_value) * average_speed * 0.03
+    next_tire_temp = lumped_thermal_step(state.tire_temp_c, tire_heat, TIRE_COOLING_KW_PER_K, AMBIENT_TEMP_C, TIRE_THERMAL_CAPACITY_KJ_K, duration_s)
+    wheel_rps = next_speed / (2.0 * math.pi * limits.tire.rolling_radius_m)
+    next_state = VehicleState(
+        time_s=state.time_s + duration_s,
+        distance_m=state.distance_m + average_speed * duration_s,
+        speed_mps=next_speed,
+        lateral_speed_mps=next_lateral_speed,
+        acceleration_mps2=acceleration,
+        lateral_acceleration_mps2=lateral_acceleration_value,
+        yaw_rate_rps=next_yaw_rate,
+        yaw_angle_rad=next_yaw_angle,
+        steering_angle_rad=steering_angle,
+        battery_soc=next_soc,
+        thermal_temps_c=next_temps,
+        battery_temp_c=next_temps[0],
+        motor_temp_c=max(next_temps[1], next_temps[2]),
+        inverter_temp_c=max(next_temps[3], next_temps[4]),
+        coolant_temp_c=next_temps[6],
+        cabin_temp_c=next_temps[5],
+        tire_temp_c=next_tire_temp,
+        front_disc_temp_c=next_front_disc_temp,
+        rear_disc_temp_c=next_rear_disc_temp,
+        motor_rpm=wheel_rps * 60.0 * limits.final_drive_ratio,
+        model_id=model_id,
+    )
+    aero_residual = abs(solved.cd - surrogate.cd) / max(0.001, abs(solved.cd))
+    power_residual = electric_power - pack_voltage * pack_current / 1000.0
+    energy_residual = abs(power_residual) / max(1.0, abs(electric_power))
+    return DynamicsFrame(
+        state=next_state,
+        controls=controls,
+        sequence=sequence,
+        apparent_air_speed_mps=apparent_air_speed,
+        sideslip_rad=sideslip,
+        dynamic_pressure_pa=pressure,
+        solved=solved,
+        surrogate=surrogate,
+        model_cd=surrogate.cd,
+        reference_cd=solved.cd,
+        cd_pressure=forces.cd_pressure,
+        cd_base=forces.cd_base,
+        cd_friction=forces.cd_friction,
+        cd_wheels=forces.cd_wheels,
+        drag_force_n=drag,
+        lift_force_n=lift,
+        side_force_n=solved.side_n,
+        aero_yaw_moment_nm=solved.yaw_moment_nm,
+        rolling_force_n=rolling,
+        brake_force_n=brake_force,
+        regenerative_force_n=regenerative_force,
+        drive_force_n=drive_force,
+        wheel_torque_nm=motor_torque,
+        tire_slip_ratio=tire_slip,
+        front_axle_normal_force_n=front_axle_load,
+        rear_axle_normal_force_n=rear_axle_load,
+        tire_utilization_fraction=tire_utilization,
+        front_axle=front_axle,
+        rear_axle=rear_axle,
+        limiting_constraint=longitudinal.limiting_constraint,
+        brake_line_pressure_pa=longitudinal.brake_line_pressure_pa,
+        brake_fade_fraction=min(front_axle.fade_fraction, rear_axle.fade_fraction),
+        front_disc_temp_c=next_front_disc_temp,
+        rear_disc_temp_c=next_rear_disc_temp,
+        suspension=corners,
+        mechanical_power_kw=mechanical_power,
+        electrical_power_kw=electric_power,
+        regenerative_power_kw=regenerative_power,
+        battery_power_kw=battery_power,
+        battery_loss_kw=battery_loss,
+        motor_loss_kw=motor_loss,
+        inverter_loss_kw=inverter_loss,
+        pack_open_circuit_voltage_v=open_circuit_voltage,
+        pack_voltage_v=pack_voltage,
+        pack_current_a=pack_current,
+        pack_resistance_ohm=pack_resistance,
+        power_limit_fraction=power_limit,
+        power_residual_kw=power_residual,
+        aero_residual_fraction=aero_residual,
+        reynolds_number=forces.reynolds_number,
+        separation_x_m=forces.separation_x_m,
+        cp_min=forces.cp_min,
+        cp_max=forces.cp_max,
+        base_pressure_coefficient=forces.base_pressure_coefficient,
+        wake_width_m=forces.wake_width_m,
+        wake_shedding_hz=forces.wake_shedding_hz,
+        turbulence_intensity=forces.turbulence_intensity,
+        wake_velocity_deficit_fraction=forces.wake_deficit_fraction,
+        wake_recirculation_length_m=forces.wake_recirculation_length_m,
+        dalembert_residual_cd=forces.dalembert_residual_cd,
+        aero_solver_residual=forces.solver_residual,
+        aero_force_closure_residual=forces.force_closure_residual,
+        thermal_energy_residual_w=injected,
+        energy_residual_fraction=energy_residual,
+    )
+
+
+struct StopMeasurement:
+    """One full-pedal stop, integrated at the same 20 Hz the live loop runs at."""
+    distance_m: f64
+    duration_s: f64
+    mean_deceleration_mps2: f64
+    front_constraint: str
+    rear_constraint: str
+    front_disc_temp_c: f64
+    rear_disc_temp_c: f64
+    peak_brake_force_n: f64
+    invariant distance_m > 0.0
+    invariant duration_s > 0.0
+    invariant mean_deceleration_mps2 > 0.0
+
+
+struct LaunchMeasurement:
+    """One full-throttle launch to a target speed, integrated at the same 20 Hz."""
+    duration_s: f64
+    distance_m: f64
+    launch_constraint: str
+    final_constraint: str
+    peak_drive_force_n: f64
+    invariant duration_s > 0.0
+    invariant distance_m > 0.0
+
+
+def measured_stop(context: PhysicsContext, initial_speed_mps: f64):
+    """Brake from one speed to rest at full pedal and report what the vehicle actually did."""
+    require initial_speed_mps > 1.0
+    controls = ControlInput(throttle=0.0, brake=1.0, steering=0.0, wind_mps=0.0, wind_yaw_deg=0.0)
+    start = state_at(initial_speed_mps, 0.82)
+    mut frame = step_vehicle(start, controls, 0.05, 1, CALM_MODEL_ID, context)
+    first = frame
+    mut sequence = 1
+    while frame.state.speed_mps > 0.0 and sequence < 400:
+        sequence = sequence + 1
+        frame = step_vehicle(frame.state, controls, 0.05, sequence, CALM_MODEL_ID, context)
+    return StopMeasurement(
+        distance_m=frame.state.distance_m,
+        duration_s=frame.state.time_s,
+        mean_deceleration_mps2=initial_speed_mps * initial_speed_mps / (2.0 * frame.state.distance_m),
+        front_constraint=first.front_axle.brake_constraint,
+        rear_constraint=first.rear_axle.brake_constraint,
+        front_disc_temp_c=frame.state.front_disc_temp_c,
+        rear_disc_temp_c=frame.state.rear_disc_temp_c,
+        peak_brake_force_n=first.brake_force_n,
+    )
+
+
+def measured_launch(context: PhysicsContext, target_speed_mps: f64):
+    """Accelerate from rest to one speed at full throttle and report what the hardware allowed."""
+    require target_speed_mps > 1.0
+    controls = ControlInput(throttle=1.0, brake=0.0, steering=0.0, wind_mps=0.0, wind_yaw_deg=0.0)
+    mut frame = step_vehicle(initial_vehicle_state(), controls, 0.05, 1, CALM_MODEL_ID, context)
+    first = frame
+    mut sequence = 1
+    while frame.state.speed_mps < target_speed_mps and sequence < 600:
+        sequence = sequence + 1
+        frame = step_vehicle(frame.state, controls, 0.05, sequence, CALM_MODEL_ID, context)
+    return LaunchMeasurement(
+        duration_s=frame.state.time_s,
+        distance_m=frame.state.distance_m,
+        launch_constraint=first.limiting_constraint,
+        final_constraint=frame.limiting_constraint,
+        peak_drive_force_n=first.drive_force_n,
+    )
+
+
+pub def dynamics_equations() -> list[dict[str, str]] !{}:
+    return [
+        {"id": "apparent-wind", "source": "apparent_wind", "expression": "V = |v_road + v_wind|; beta = atan2(V_y, V_x)", "unit": "m/s", "owner": "Sema vehicle-frame apparent wind (exact)"},
+        {"id": "aero-pressure", "source": "dynamic_pressure", "expression": "q = 0.5 rho |V_rel|^2", "unit": "Pa", "owner": "Sema aero (exact)"},
+        {"id": "aero-drag", "source": "aerodynamic_force", "expression": "F_d = q C_d(beta) A_frontal", "unit": "N", "owner": "Sema panel solve + viscous closure (solved+correlated)"},
+        {"id": "aero-surrogate", "source": "surrogate_loads", "expression": "C_d ~= C_d0 + c_2 beta^2 + c_4 beta^4; C_y ~= c_1 beta + c_3 beta^3", "unit": "1", "owner": "Sema reduced-order surrogate fitted to the panel solve (correlated)"},
+        {"id": "surrogate-fit", "source": "fit_surrogate", "expression": "min_c ||Phi c - (C(beta) - C(0))||_2 via the 2x2 normal equations", "unit": "1", "owner": "Sema least-squares fit (solved)"},
+        {"id": "traction", "source": "traction_force", "expression": "F_x = T_m i_g eta / r_w, with T_m from the declared machines and i_g from the declared reduction stages", "unit": "N", "owner": "Sema longitudinal dynamics over hardware.sema limits (exact on solved inputs)"},
+        {"id": "axle-drive-limit", "source": "axle_longitudinal", "expression": "F_x,axle = min(T_peak i_g eta / r_w, P_corner eta / v, mu(F_z) F_z - F_brake)", "unit": "N", "owner": "Sema per-axle drive limit; the binding term is published per axle (solved)"},
+        {"id": "axle-brake-chain", "source": "axle_longitudinal", "expression": "F_b,axle = min(2 T_corner(p_line, mu_pad(T_disc)) / r_w, mu(F_z) F_z)", "unit": "N", "owner": "Sema pedal-to-pressure-to-clamp-to-torque chain against the tyre friction circle (solved on correlated pad and tyre closures)"},
+        {"id": "brake-thermal", "source": "step_vehicle", "expression": "C_disc dT/dt = (F_b - F_regen) v / 2 - (h_0 + h_1 v)(T - T_amb)", "unit": "degC", "owner": "Sema per-disc lumped node; half m v squared less the recovered share (solved on a correlated cooling law)"},
+        {"id": "load-transfer-closure", "source": "longitudinal_solution", "expression": "one predictor at a_x(k-1) and one corrector at a_x(k) over Delta F_z = m a_x h_cg / L", "unit": "N", "owner": "Sema two-pass longitudinal closure; the axle limits and the acceleration each set the other (exact)"},
+        {"id": "rolling-resistance", "source": "rolling_coefficient", "expression": "F_rr = (f_0 + f_2 v^2) max(0, m g - F_lift)", "unit": "N", "owner": "Sema tyre rolling resistance on the live normal load, not on kerb weight (correlated)"},
+        {"id": "cornering-stiffness", "source": "axle_longitudinal", "expression": "C_alpha,axle = c_z F_z,axle", "unit": "N/rad", "owner": "Sema tyre slip stiffness per unit vertical load, so an axle stiffens as it is loaded (correlated)"},
+        {"id": "longitudinal", "source": "longitudinal_acceleration", "expression": "a_x = (F_x - F_d - F_rr - F_b) / m", "unit": "m/s^2", "owner": "Sema longitudinal dynamics (exact)"},
+        {"id": "mass-budget", "source": "vehicle_parameters", "expression": "m, r_cg, I_zz summed from the declared part placements", "unit": "kg, m, kg m^2", "owner": "Sema assembly mass budget (solved)"},
+        {"id": "axle-load-transfer", "source": "step_vehicle", "expression": "Delta F_z = m a_x h_cg / L; F_z,front = F_z,static - Delta F_z - F_lift,front", "unit": "N", "owner": "Sema reduced load-path model (exact)"},
+        {"id": "corner-load-split", "source": "step_vehicle", "expression": "Delta F_z,lat = (F_yf + F_yr + F_aero,y) h_cg / t, split front/rear by the static axle share; F_z,corner = F_z,axle / 2 -+ Delta F_z,lat", "unit": "N", "owner": "Sema steady-state algebraic lateral transfer at centre-of-gravity height; no roll-stiffness distribution and no transient (exact, uncorrelated)"},
+        {"id": "corner-closure", "source": "interpolate_corner", "expression": "travel, camber, toe and damper length read from the declared four-bar closure at F_z,corner", "unit": "m, deg", "owner": "Sema declared double-wishbone closure, startup-sampled and linearly interpolated (solved+interpolated)"},
+        {"id": "tire-friction-circle", "source": "step_vehicle", "expression": "F_y,max = sqrt((mu F_z)^2 - F_x^2)", "unit": "N", "owner": "Sema coupled tire limit (correlated)"},
+        {"id": "lateral", "source": "lateral_acceleration", "expression": "a_y = (F_yf + F_yr + F_aero,y) / m - u r", "unit": "m/s^2", "owner": "Sema reduced bicycle model (exact)"},
+        {"id": "yaw", "source": "yaw_acceleration", "expression": "yaw_accel = (a F_yf - b F_yr + N_aero) / I_z", "unit": "rad/s^2", "owner": "Sema reduced bicycle model with solved aero moment (exact+solved)"},
+        {"id": "battery-energy", "source": "battery_soc_step", "expression": "SoC_(k+1) = SoC_k - P_batt dt / E_pack", "unit": "fraction", "owner": "Sema energy model (exact)"},
+        {"id": "battery-voltage", "source": "battery_open_circuit_voltage", "expression": "V_terminal = V_oc(SoC,T) - I R(SoC,T)", "unit": "V", "owner": "Sema equivalent-circuit model (correlated)"},
+        {"id": "battery-terminal-power", "source": "step_vehicle", "expression": "P_terminal = I (V_oc - I R)", "unit": "kW", "owner": "Sema equivalent-circuit model (exact)"},
+        {"id": "thermal-network", "source": "thermal_step", "expression": "C_i dT_i/dt = Q_i + sum_j k_ij (T_j - T_i) - h_i (T_i - T_amb)", "unit": "degC", "owner": "Sema coupled eight-node coolant network (exact)"},
+        {"id": "thermal-tire", "source": "lumped_thermal_step", "expression": "T_(k+1) = T_k + (Q - h(T-T_amb)) dt / C_th", "unit": "degC", "owner": "Sema lumped tire node (correlated)"},
+    ]
+
+
+test "a stationary vehicle in a wind tunnel still measures drag":
+    context = physics_context()
+    state = initial_vehicle_state()
+    controls = ControlInput(throttle=0.0, brake=1.0, steering=0.0, wind_mps=27.8, wind_yaw_deg=0.0)
+    frame = step_vehicle(state, controls, 0.05, 1, CALM_MODEL_ID, context)
+    ensure frame.state.speed_mps == 0.0
+    ensure frame.apparent_air_speed_mps > 27.7 and frame.apparent_air_speed_mps < 27.9
+    ensure frame.drag_force_n > 200.0
+    ensure frame.dynamic_pressure_pa > 400.0
+
+
+test "wind yaw drives a signed side force and yaw moment that vanish head-on":
+    context = physics_context()
+    state = initial_vehicle_state()
+    head_on = step_vehicle(state, ControlInput(throttle=0.0, brake=1.0, steering=0.0, wind_mps=27.8, wind_yaw_deg=0.0), 0.05, 1, CALM_MODEL_ID, context)
+    from_left = step_vehicle(state, ControlInput(throttle=0.0, brake=1.0, steering=0.0, wind_mps=27.8, wind_yaw_deg=20.0), 0.05, 1, CALM_MODEL_ID, context)
+    from_right = step_vehicle(state, ControlInput(throttle=0.0, brake=1.0, steering=0.0, wind_mps=27.8, wind_yaw_deg=-20.0), 0.05, 1, CALM_MODEL_ID, context)
+    ensure abs(head_on.side_force_n) < 0.001 * head_on.drag_force_n
+    ensure abs(head_on.aero_yaw_moment_nm) < 0.001 * head_on.drag_force_n
+    ensure from_left.side_force_n > 0.0
+    ensure abs(from_left.side_force_n + from_right.side_force_n) < 0.000001 * abs(from_left.side_force_n)
+    ensure from_left.drag_force_n > head_on.drag_force_n
+    ensure abs(from_left.drag_force_n - from_right.drag_force_n) < 0.000001 * from_left.drag_force_n
+    ensure from_left.state.lateral_acceleration_mps2 < 0.0
+
+
+test "vehicle step conserves the declared power balance and advances causal state":
+    context = physics_context()
+    state = initial_vehicle_state()
+    controls = ControlInput(throttle=0.7, brake=0.0, steering=0.1, wind_mps=0.0, wind_yaw_deg=0.0)
+    frame = step_vehicle(state, controls, 0.05, 1, CALM_MODEL_ID, context)
+    ensure frame.state.time_s == 0.05
+    ensure frame.state.speed_mps > 0.0
+    ensure frame.drive_force_n > frame.drag_force_n
+    ensure frame.energy_residual_fraction < 0.000000001
+    ensure frame.state.battery_soc < state.battery_soc
+
+
+test "inertial parameters come from the declared assembly, not from literals":
+    parameters = vehicle_parameters()
+    ensure parameters.mass_kg > 1900.0 and parameters.mass_kg < 2300.0
+    ensure abs(parameters.cg_to_front_axle_m + parameters.cg_to_rear_axle_m - parameters.wheelbase_m) < 0.000000001
+    ensure parameters.cg_height_m > 0.45 and parameters.cg_height_m < 0.60
+    ensure parameters.yaw_inertia_kg_m2 > 2800.0 and parameters.yaw_inertia_kg_m2 < 4500.0
+    ensure parameters.front_mass_fraction > 0.47 and parameters.front_mass_fraction < 0.53
+    ensure parameters.track_m > 1.5 and parameters.track_m < 1.8
+    ensure parameters.track_m < parameters.wheelbase_m
+
+
+test "the crosswind surrogate beats the calm surrogate outside the calm fit window":
+    context = physics_context()
+    holdout = aero_holdout_metrics(context)
+    ensure context.calm.fit_rms_cd < 0.03 * context.calm.cd0
+    ensure context.crosswind.fit_rms_cd < 0.03 * context.crosswind.cd0
+    ensure holdout["active_validation_error"] > 0.10
+    ensure holdout["candidate_validation_error"] < 0.04
+    ensure holdout["candidate_validation_error"] < 0.25 * holdout["active_validation_error"]
+
+
+test "surrogate coefficients respect the symmetry of the solved field":
+    context = physics_context()
+    left = surrogate_loads(context.crosswind, 27.8, 0.35)
+    right = surrogate_loads(context.crosswind, 27.8, -0.35)
+    ensure abs(left.cd - right.cd) < 0.000000001
+    ensure abs(left.cy + right.cy) < 0.000000001
+    ensure abs(left.cmz + right.cmz) < 0.000000001
+
+
+test "aerodynamic loads scale with the square of the apparent wind":
+    context = physics_context()
+    state = initial_vehicle_state()
+    slow = step_vehicle(state, ControlInput(throttle=0.0, brake=1.0, steering=0.0, wind_mps=15.0, wind_yaw_deg=10.0), 0.05, 1, CALM_MODEL_ID, context)
+    fast = step_vehicle(state, ControlInput(throttle=0.0, brake=1.0, steering=0.0, wind_mps=30.0, wind_yaw_deg=10.0), 0.05, 1, CALM_MODEL_ID, context)
+    ensure abs(fast.side_force_n - 4.0 * slow.side_force_n) < 0.000001 * abs(fast.side_force_n)
+    ensure abs(fast.cd_pressure - slow.cd_pressure) < 0.000000000001
+    ensure abs(fast.cd_base - slow.cd_base) < 0.000000000001
+    ensure fast.cd_friction < slow.cd_friction
+    ensure abs(fast.drag_force_n - 4.0 * slow.drag_force_n) < 0.02 * fast.drag_force_n
+
+
+test "the coupled thermal network moves heat into the coolant loop":
+    context = physics_context()
+    mut state = initial_vehicle_state()
+    mut frame = step_vehicle(state, ControlInput(throttle=1.0, brake=0.0, steering=0.0, wind_mps=0.0, wind_yaw_deg=0.0), 0.05, 1, CALM_MODEL_ID, context)
+    for sequence in range(2, 60):
+        state = frame.state
+        frame = step_vehicle(state, ControlInput(throttle=1.0, brake=0.0, steering=0.0, wind_mps=0.0, wind_yaw_deg=0.0), 0.05, sequence, CALM_MODEL_ID, context)
+    ensure frame.state.battery_temp_c > 24.0
+    ensure frame.state.coolant_temp_c > 24.0
+    ensure frame.state.motor_temp_c > frame.state.coolant_temp_c
+    ensure len(frame.state.thermal_temps_c) == THERMAL_NODE_COUNT
+    ensure frame.energy_residual_fraction < 0.000000001
+
+
+test "equivalent circuit exposes voltage sag losses and thermal coupling":
+    context = physics_context()
+    state = initial_vehicle_state()
+    frame = step_vehicle(state, ControlInput(throttle=0.9, brake=0.0, steering=0.0, wind_mps=0.0, wind_yaw_deg=0.0), 0.05, 1, CALM_MODEL_ID, context)
+    ensure frame.pack_voltage_v < frame.pack_open_circuit_voltage_v
+    ensure frame.battery_loss_kw > 0.0
+    ensure frame.battery_power_kw > frame.electrical_power_kw
+    coasting = step_vehicle(state, ControlInput(throttle=0.0, brake=0.0, steering=0.0, wind_mps=0.0, wind_yaw_deg=0.0), 0.05, 1, CALM_MODEL_ID, context)
+    ensure frame.state.battery_temp_c > coasting.state.battery_temp_c
+    ensure frame.energy_residual_fraction < 0.000000001
+
+
+test "friction and regenerative braking share one bounded request":
+    context = physics_context()
+    mut state = initial_vehicle_state()
+    mut frame = step_vehicle(state, ControlInput(throttle=0.8, brake=0.0, steering=0.0, wind_mps=0.0, wind_yaw_deg=0.0), 0.05, 1, CALM_MODEL_ID, context)
+    for sequence in range(2, 22):
+        state = frame.state
+        frame = step_vehicle(state, ControlInput(throttle=0.8, brake=0.0, steering=0.0, wind_mps=0.0, wind_yaw_deg=0.0), 0.05, sequence, CALM_MODEL_ID, context)
+    braking = step_vehicle(frame.state, ControlInput(throttle=0.0, brake=0.8, steering=0.0, wind_mps=0.0, wind_yaw_deg=0.0), 0.05, 22, CALM_MODEL_ID, context)
+    ensure braking.regenerative_force_n > 0.0
+    ensure braking.regenerative_force_n <= braking.brake_force_n
+    ensure braking.regenerative_power_kw > 0.0
+    ensure braking.state.acceleration_mps2 < 0.0
+
+
+test "depleted battery cannot provide traction or auxiliary power":
+    context = physics_context()
+    depleted = state_at(0.0, 0.0)
+    frame = step_vehicle(depleted, ControlInput(throttle=1.0, brake=0.0, steering=0.0, wind_mps=0.0, wind_yaw_deg=0.0), 0.05, 1, CALM_MODEL_ID, context)
+    ensure frame.drive_force_n == 0.0
+    ensure frame.electrical_power_kw == 0.0
+    ensure frame.state.battery_soc == 0.0
+
+
+test "the pre-sampled corner table reproduces the bisected suspension closure":
+    context = physics_context()
+    mut previous = -1.0
+    for load in context.suspension.loads_n:
+        ensure load > previous
+        previous = load
+    for load in [1500.0, 3800.0, 4820.0, 5680.0, 7200.0, 11000.0, 18000.0]:
+        solved = suspension_travel(load)
+        read = interpolate_corner(context.suspension, load)
+        ensure abs(read.wheel_travel_m - solved.wheel_travel_m) < 0.0003
+        ensure abs(read.camber_deg - solved.camber_deg) < 0.01
+        ensure abs(read.toe_deg - solved.toe_deg) < 0.005
+        ensure abs(read.damper_length_m - solved.damper_length_m) < 0.0005
+        ensure abs(read.spring_force_n - solved.spring_force_n) < 0.01 * solved.spring_force_n
+    ensure len(context.suspension.loads_n) >= 24
+
+
+test "a straight-line step loads both sides of an axle identically":
+    context = physics_context()
+    state = initial_vehicle_state()
+    frame = step_vehicle(state, ControlInput(throttle=0.0, brake=0.0, steering=0.0, wind_mps=0.0, wind_yaw_deg=0.0), 0.05, 1, CALM_MODEL_ID, context)
+    corners = frame.suspension
+    ensure abs(corners.front_left.vertical_load_n - frame.front_axle_normal_force_n * 0.5) < 0.000001
+    ensure abs(corners.rear_left.vertical_load_n - frame.rear_axle_normal_force_n * 0.5) < 0.000001
+    ensure corners.front_left.vertical_load_n == corners.front_right.vertical_load_n
+    ensure corners.rear_left.vertical_load_n == corners.rear_right.vertical_load_n
+    heavier = corners.rear_left if corners.rear_left.vertical_load_n > corners.front_left.vertical_load_n else corners.front_left
+    lighter = corners.front_left if corners.rear_left.vertical_load_n > corners.front_left.vertical_load_n else corners.rear_left
+    ensure heavier.wheel_travel_m > lighter.wheel_travel_m
+    ensure heavier.camber_deg < lighter.camber_deg
+    ensure heavier.damper_length_m < lighter.damper_length_m
+    ensure heavier.spring_force_n > lighter.spring_force_n
+    ensure corners.front_left.travel_utilisation >= 0.0 and corners.front_left.travel_utilisation <= 1.0
+    ensure corners.rear_left.travel_utilisation >= 0.0 and corners.rear_left.travel_utilisation <= 1.0
+
+
+test "cornering moves normal force onto the outside corners":
+    context = physics_context()
+    mut frame = step_vehicle(initial_vehicle_state(), ControlInput(throttle=0.6, brake=0.0, steering=0.0, wind_mps=0.0, wind_yaw_deg=0.0), 0.05, 1, CALM_MODEL_ID, context)
+    for sequence in range(2, 40):
+        frame = step_vehicle(frame.state, ControlInput(throttle=0.35, brake=0.0, steering=0.8, wind_mps=0.0, wind_yaw_deg=0.0), 0.05, sequence, CALM_MODEL_ID, context)
+    corners = frame.suspension
+    total = corners.front_left.vertical_load_n + corners.front_right.vertical_load_n + corners.rear_left.vertical_load_n + corners.rear_right.vertical_load_n
+    ensure frame.state.yaw_rate_rps > 0.01
+    ensure abs(total - frame.front_axle_normal_force_n - frame.rear_axle_normal_force_n) < 0.000000001
+    ensure corners.front_right.vertical_load_n - corners.front_left.vertical_load_n > 200.0
+    ensure corners.rear_right.vertical_load_n - corners.rear_left.vertical_load_n > 200.0
+    ensure corners.front_right.wheel_travel_m > corners.front_left.wheel_travel_m
+    ensure corners.front_right.camber_deg < corners.front_left.camber_deg
+    ensure corners.front_right.damper_length_m < corners.front_left.damper_length_m
+    ensure corners.rear_right.travel_utilisation > corners.rear_left.travel_utilisation
+
+
+test "the brakes out-torque the tyres at kerb mass, so a cold stop is grip limited":
+    context = physics_context()
+    limits = context.hardware
+    parameters = context.parameters
+    grip = limits.tire.peak_friction * parameters.mass_kg * GRAVITY_MPS2
+    ensure limits.max_brake_force_n > grip
+    stop = measured_stop(context, 27.7778)
+    ensure stop.front_constraint == "tyre-grip"
+    ensure stop.rear_constraint == "tyre-grip"
+    ensure stop.peak_brake_force_n < limits.max_brake_force_n
+
+
+test "a 100-0 km/h stop lands in a credible band at close to mu times g":
+    context = physics_context()
+    stop = measured_stop(context, 27.7778)
+    ensure stop.distance_m > 32.0 and stop.distance_m < 42.0
+    ensure stop.duration_s > 2.3 and stop.duration_s < 3.3
+    friction = context.hardware.tire.peak_friction
+    ensure abs(stop.mean_deceleration_mps2 - friction * GRAVITY_MPS2) < 0.10 * friction * GRAVITY_MPS2
+    ensure stop.front_disc_temp_c > AMBIENT_TEMP_C + 20.0
+    ensure stop.front_disc_temp_c > stop.rear_disc_temp_c
+
+
+test "0-100 km/h lands in a credible band for the derived torque and power":
+    context = physics_context()
+    launch = measured_launch(context, 27.7778)
+    ensure launch.duration_s > 3.2 and launch.duration_s < 5.5
+    ensure launch.distance_m > 30.0 and launch.distance_m < 90.0
+    ensure launch.launch_constraint == "motor-torque"
+    ensure launch.final_constraint == "inverter-power" or launch.final_constraint == "motor-power"
+    torque = context.hardware.max_motor_torque_nm
+    ceiling = torque * context.hardware.final_drive_ratio / context.hardware.tire.rolling_radius_m
+    ensure launch.peak_drive_force_n > 0.85 * ceiling and launch.peak_drive_force_n < ceiling
+
+
+test "mass lengthens the stop, heats the discs and cuts acceleration in proportion":
+    context = physics_context()
+    heavy = with_added_mass(context, 300.0)
+    light_stop = measured_stop(context, 27.7778)
+    heavy_stop = measured_stop(heavy, 27.7778)
+    light_launch = measured_launch(context, 27.7778)
+    heavy_launch = measured_launch(heavy, 27.7778)
+    # At kerb both axles are grip limited, so the stop is very nearly mass independent. Add 300 kg
+    # and the rear tyre asks for more than the rear caliper can make: from there the extra mass is
+    # no longer paid for by extra grip, and the stop gets longer.
+    ensure light_stop.rear_constraint == "tyre-grip"
+    ensure heavy_stop.rear_constraint == "brake-torque"
+    ensure heavy_stop.distance_m > light_stop.distance_m
+    ensure heavy_stop.mean_deceleration_mps2 < light_stop.mean_deceleration_mps2
+    ensure heavy_stop.front_disc_temp_c > light_stop.front_disc_temp_c
+    ensure heavy_stop.rear_disc_temp_c > light_stop.rear_disc_temp_c
+    # The launch is motor limited, so a = F/m and the time stretches with the mass ratio.
+    ratio = heavy.parameters.mass_kg / context.parameters.mass_kg
+    ensure heavy_launch.duration_s > light_launch.duration_s
+    ensure abs(heavy_launch.duration_s / light_launch.duration_s - ratio) < 0.05 * ratio
+
+
+test "repeated stops heat the discs until the declared pad compound fades":
+    context = physics_context()
+    limits = context.hardware
+    controls = ControlInput(throttle=0.0, brake=1.0, steering=0.0, wind_mps=0.0, wind_yaw_deg=0.0)
+    mut frame = step_vehicle(state_at(27.7778, 0.82), controls, 0.05, 1, CALM_MODEL_ID, context)
+    cold = frame.front_axle.brake_capability_n
+    mut sequence = 1
+    # Brake to rest, put the car straight back to 100 km/h with the discs exactly as hot as it left
+    # them, and repeat. Nothing else changes, so the only thing accumulating is disc temperature.
+    while sequence < 900:
+        sequence = sequence + 1
+        relaunched = frame.state if frame.state.speed_mps > 0.1 else state_carrying(frame.state, 27.7778)
+        frame = step_vehicle(relaunched, controls, 0.05, sequence, CALM_MODEL_ID, context)
+    ensure frame.state.front_disc_temp_c > limits.fade_onset_temp_c
+    ensure frame.brake_fade_fraction < 1.0
+    ensure frame.front_axle.brake_capability_n < cold
+    ensure frame.front_axle.brake_constraint == "brake-torque"
+    ensure frame.brake_fade_fraction >= limits.fade_floor_fraction
+
+
+test "every published limit is read from the declared hardware, not from a literal":
+    context = physics_context()
+    limits = context.hardware
+    frame = step_vehicle(state_at(20.0, 0.82), ControlInput(throttle=1.0, brake=0.0, steering=0.0, wind_mps=0.0, wind_yaw_deg=0.0), 0.05, 1, CALM_MODEL_ID, context)
+    ensure frame.front_axle.axle == "front" and frame.rear_axle.axle == "rear"
+    ensure frame.rear_axle.motor_force_n > frame.front_axle.motor_force_n
+    ensure abs(frame.front_axle.cornering_stiffness_n_rad - limits.tire.cornering_stiffness_per_n * frame.front_axle_normal_force_n) < 0.000000001
+    ensure abs(frame.brake_line_pressure_pa) < 0.000000001
+    ensure frame.front_axle.brake_constraint == "released" and frame.rear_axle.brake_constraint == "released"
+    ensure frame.limiting_constraint == frame.rear_axle.drive_constraint
+    braking = step_vehicle(state_at(20.0, 0.82), ControlInput(throttle=0.0, brake=0.5, steering=0.0, wind_mps=0.0, wind_yaw_deg=0.0), 0.05, 1, CALM_MODEL_ID, context)
+    ensure abs(braking.brake_line_pressure_pa - 0.5 * limits.max_line_pressure_pa) < 0.000000001
+    ensure braking.front_axle.brake_constraint == "brake-torque"
+    ensure braking.energy_residual_fraction < 0.000000001

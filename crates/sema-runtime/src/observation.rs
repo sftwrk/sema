@@ -372,12 +372,11 @@ pub(crate) struct OperationObservation {
 }
 
 pub(crate) fn function_node_kind(def: &FnDef) -> &'static str {
-    if def.effects.as_ref().is_some_and(|effects| {
-        effects.iter().any(|effect| {
-            effect.path.first().is_some_and(|root| {
-                matches!(root.as_str(), "lean" | "proof" | "solver" | "smt" | "z3")
-            })
-        })
+    if def.effects.effects().iter().any(|effect| {
+        effect
+            .path
+            .first()
+            .is_some_and(|root| matches!(root.as_str(), "lean" | "proof" | "solver" | "smt" | "z3"))
     }) {
         "proof"
     } else {

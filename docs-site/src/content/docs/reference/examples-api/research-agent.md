@@ -2,7 +2,7 @@
 title: "research-agent"
 description: "A bounded research agent: loop … until, budgets, monitors, and tool calling."
 sidebar:
-  order: 29
+  order: 32
 ---
 
 > A bounded research agent: loop … until, budgets, monitors, and tool calling.
@@ -55,7 +55,7 @@ struct Synthesis:
     cost: f64
 
 
-def source_docs() -> list[Doc] !{}:
+def source_docs() !{}:
     return [
         Doc(text="Solar capacity grew [1]. Costs fell [2].",
             citations=[Cit(url="iea.org", start=20, end=23), Cit(url="irena.org", start=36, end=39)]),
@@ -64,7 +64,7 @@ def source_docs() -> list[Doc] !{}:
     ]
 
 
-def rewritten_sections(docs: list[Doc]) -> list[str] !{}:
+def rewritten_sections(docs: list[Doc]) !{}:
     ids = build_url_to_id(docs)
     mut sections: list[str] = []
     for d in docs:
@@ -72,12 +72,12 @@ def rewritten_sections(docs: list[Doc]) -> list[str] !{}:
     return sections
 
 
-def canonical_facts() -> list[str] !{model.embed}:
+def canonical_facts() !{model.embed}:
     ensure result == ["costs fell", "capacity grew"]
     return semantic.dedup(["costs fell", "costs fell", "capacity grew"], 0.99)
 
 
-def clamped_threshold(threshold: f64) -> f64 !{}:
+def clamped_threshold(threshold: f64):
     ensure result >= 0.0 and result <= 1.0
     if threshold < 0.0:
         return 0.0
@@ -86,7 +86,7 @@ def clamped_threshold(threshold: f64) -> f64 !{}:
     return threshold
 
 
-def evaluate_belief(threshold: f64) -> BeliefRun !{}:
+def evaluate_belief(threshold: f64) !{}:
     ensure result.iterations >= 0 and result.iterations <= 3
     ensure result.reached == (result.confidence >= clamped_threshold(threshold))
     ensure result.reached or result.iterations == 3
@@ -102,12 +102,12 @@ def evaluate_belief(threshold: f64) -> BeliefRun !{}:
 
 
 @provides("generate")
-def deterministic_generate(_prompt: str, _max_tokens: int) -> str !{}:
+def deterministic_generate(_prompt: str, _max_tokens: int) -> str:
     ensure result == "Renewable capacity is growing while costs decline."
     return "Renewable capacity is growing while costs decline."
 
 
-def synthesize() -> Synthesis !{model.invoke}:
+def synthesize() !{model.invoke}:
     ensure result.text == "Renewable capacity is growing while costs decline."
     ensure result.model_calls == 1
     ensure result.cost >= 0.0
@@ -121,7 +121,7 @@ def synthesize() -> Synthesis !{model.invoke}:
     return Synthesis(text=text, model_calls=calls, cost=cost)
 
 
-def research_report(sections: list[str], takeaways: list[str], confidence: f64) -> Report !{}:
+def research_report(sections: list[str], takeaways: list[str], confidence: f64) !{}:
     return Report(
         title="Renewable Energy Findings",
         context="Auto-synthesized from 2 sources.",
@@ -134,7 +134,7 @@ def research_report(sections: list[str], takeaways: list[str], confidence: f64) 
     )
 
 
-def main() -> None !{model.invoke, model.embed, observe.record}:
+def main() !{model.invoke, model.embed, observe.record}:
     # 1. Sources with local citations → stable global ids + rewritten text.
     docs = source_docs()
     sections = rewritten_sections(docs)
@@ -243,17 +243,15 @@ Run:  sema run examples/research-agent
 # `def source_docs`
 
 ```sema
-def source_docs() -> list[Doc] !{}
+def source_docs() !{}
 ```
-
-**Returns** `list[Doc]`
 
 **Effects** `!{}`
 
 # `def rewritten_sections`
 
 ```sema
-def rewritten_sections(docs: list[Doc]) -> list[str] !{}
+def rewritten_sections(docs: list[Doc]) !{}
 ```
 
 **Parameters**
@@ -262,24 +260,20 @@ def rewritten_sections(docs: list[Doc]) -> list[str] !{}
 |---|---|
 | `docs` | `list[Doc]` |
 
-**Returns** `list[str]`
-
 **Effects** `!{}`
 
 # `def canonical_facts`
 
 ```sema
-def canonical_facts() -> list[str] !{model.embed}
+def canonical_facts() !{model.embed}
 ```
-
-**Returns** `list[str]`
 
 **Effects** `!{model.embed}`
 
 # `def clamped_threshold`
 
 ```sema
-def clamped_threshold(threshold: f64) -> f64 !{}
+def clamped_threshold(threshold: f64)
 ```
 
 **Parameters**
@@ -287,15 +281,11 @@ def clamped_threshold(threshold: f64) -> f64 !{}
 | name | type |
 |---|---|
 | `threshold` | `f64` |
-
-**Returns** `f64`
-
-**Effects** `!{}`
 
 # `def evaluate_belief`
 
 ```sema
-def evaluate_belief(threshold: f64) -> BeliefRun !{}
+def evaluate_belief(threshold: f64) !{}
 ```
 
 **Parameters**
@@ -303,15 +293,13 @@ def evaluate_belief(threshold: f64) -> BeliefRun !{}
 | name | type |
 |---|---|
 | `threshold` | `f64` |
-
-**Returns** `BeliefRun`
 
 **Effects** `!{}`
 
 # `def deterministic_generate`
 
 ```sema
-def deterministic_generate(_prompt: str, _max_tokens: int) -> str !{}
+def deterministic_generate(_prompt: str, _max_tokens: int) -> str
 ```
 
 **Parameters**
@@ -323,22 +311,18 @@ def deterministic_generate(_prompt: str, _max_tokens: int) -> str !{}
 
 **Returns** `str`
 
-**Effects** `!{}`
-
 # `def synthesize`
 
 ```sema
-def synthesize() -> Synthesis !{model.invoke}
+def synthesize() !{model.invoke}
 ```
-
-**Returns** `Synthesis`
 
 **Effects** `!{model.invoke}`
 
 # `def research_report`
 
 ```sema
-def research_report(sections: list[str], takeaways: list[str], confidence: f64) -> Report !{}
+def research_report(sections: list[str], takeaways: list[str], confidence: f64) !{}
 ```
 
 **Parameters**
@@ -349,17 +333,13 @@ def research_report(sections: list[str], takeaways: list[str], confidence: f64) 
 | `takeaways` | `list[str]` |
 | `confidence` | `f64` |
 
-**Returns** `Report`
-
 **Effects** `!{}`
 
 # `def main`
 
 ```sema
-def main() -> None !{model.invoke, model.embed, observe.record}
+def main() !{model.invoke, model.embed, observe.record}
 ```
-
-**Returns** `None`
 
 **Effects** `!{model.invoke, model.embed, observe.record}`
 

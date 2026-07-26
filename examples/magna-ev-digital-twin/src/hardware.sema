@@ -1,0 +1,1263 @@
+"""Engineering specification of the declared drive, brake, tyre, pack and gear hardware.
+
+The vehicle's mass is summed from the declared part placements in `assembly.sema`, but until now
+nothing that accelerated or stopped that mass was declared: peak torque, drive power, brake force,
+regenerative force, pack energy, pack resistance, tyre grip, cornering stiffness and rolling
+resistance were all bare literals in `physics.sema`. This module declares the engineering
+parameters of the components `vehicle.sema` already lists and derives those limits from them, so
+the performance follows from the hardware rather than sitting beside it.
+
+Every specification is keyed to the part id it represents, and `part_reconciliation()` checks that
+each id resolves in `vehicle_parts()`, that the declared instance counts agree, and that the mass
+the specification implies matches the mass the part already declares. `hardware_limits()` fails
+loudly on any mismatch, so a specification cannot quietly drift away from the part it describes.
+
+Honesty: these are engineered assumptions for a reconstruction, not OEM data. No motor was
+dynamometer tested, no caliper was pressure tested and no cell was cycled. Each declared parameter
+carries a `solved`, `correlated` or `assumed` tag in `hardware_parameters()`, using the same
+vocabulary as the aerodynamic and assembly modules: `assumed` for a bounded engineering choice,
+`correlated` for an empirical closure with a cited form, `solved` for a value that falls out of a
+closed derivation over the declared inputs.
+"""
+
+import math
+
+from magna_ev_digital_twin.domain import PartDefinition
+from magna_ev_digital_twin.vehicle import vehicle_nets, vehicle_parts
+
+assure silver
+
+
+SOURCE_SOLVED = "solved"
+SOURCE_CORRELATED = "correlated"
+SOURCE_ASSUMED = "assumed"
+
+GRAVITY_MPS2 = 9.80665
+ROOT_THREE = 1.7320508075688772
+ROOT_TWO = 1.4142135623730951
+INCH_M = 0.0254
+
+# Shared inverter design choices: one silicon generation and one DC-link ripple budget for both
+# units, so only the current rating, the on-state resistance and the housing differ per axle.
+INVERTER_SWITCHING_FREQUENCY_HZ = 12000.0
+INVERTER_DC_LINK_RIPPLE_V = 8.0
+INVERTER_SWITCHING_ENERGY_MJ_PER_A = 0.060
+INVERTER_CAPACITOR_KG_PER_MF = 3.0
+INVERTER_MODULE_KG_PER_100A = 0.16
+INVERTER_SWITCH_COUNT = 6.0
+
+# Shared machine build: mean density of the active stack (laminations, copper, magnets, slot air)
+# and the assembled-to-active mass ratio that covers housing, shaft, bearings and end windings.
+MOTOR_ACTIVE_DENSITY_KG_M3 = 4400.0
+MOTOR_ASSEMBLED_MASS_FACTOR = 1.34
+MOTOR_EFFICIENCY = 0.95
+
+# Shared friction-brake material and hydraulic limits, common to both axles.
+PAD_FRICTION_COEFFICIENT = 0.42
+MAX_LINE_PRESSURE_PA = 16000000.0
+DISC_DENSITY_KG_M3 = 7200.0
+DISC_SPECIFIC_HEAT_J_KG_K = 460.0
+FADE_ONSET_TEMP_C = 340.0
+FADE_RATE_PER_K = 0.0012
+FADE_FLOOR_FRACTION = 0.45
+DISC_COOLING_BASE_W_PER_K = 1.6
+DISC_COOLING_SPEED_W_PER_K_MPS = 0.75
+
+STEEL_DENSITY_KG_M3 = 7850.0
+GEAR_MESH_EFFICIENCY = 0.985
+GEAR_BLANK_WEB_FACTOR = 0.62
+GEARBOX_HOUSING_MASS_FACTOR = 1.16
+
+MASS_TOLERANCE_FRACTION = 0.03
+
+
+struct TractionMotorSpec:
+    """One interior-permanent-magnet traction machine, keyed to its declared drive part."""
+    part_id: str
+    pole_pairs: int
+    rotor_radius_m: f64
+    stack_length_m: f64
+    stator_outer_radius_m: f64
+    magnet_flux_linkage_wb: f64
+    d_axis_inductance_h: f64
+    q_axis_inductance_h: f64
+    peak_phase_current_a: f64
+    continuous_phase_current_a: f64
+    current_angle_deg: f64
+    max_speed_rpm: f64
+    invariant len(part_id) > 0
+    invariant pole_pairs >= 1
+    invariant rotor_radius_m > 0.0 and rotor_radius_m < stator_outer_radius_m
+    invariant stack_length_m > 0.0
+    invariant magnet_flux_linkage_wb > 0.0
+    invariant q_axis_inductance_h >= d_axis_inductance_h and d_axis_inductance_h > 0.0
+    invariant peak_phase_current_a >= continuous_phase_current_a and continuous_phase_current_a > 0.0
+    invariant current_angle_deg >= 0.0 and current_angle_deg < 90.0
+    invariant max_speed_rpm > 0.0
+
+
+struct InverterSpec:
+    """One traction inverter, keyed to its declared power-electronics part."""
+    part_id: str
+    dc_link_voltage_v: f64
+    peak_phase_current_a: f64
+    on_state_resistance_ohm: f64
+    housing_mass_kg: f64
+    net_id: str
+    invariant len(part_id) > 0
+    invariant dc_link_voltage_v > 0.0
+    invariant peak_phase_current_a > 0.0
+    invariant on_state_resistance_ohm > 0.0
+    invariant housing_mass_kg > 0.0
+    invariant len(net_id) > 0
+
+
+struct BrakeCornerSpec:
+    """One brake-by-wire corner module. Both axles are instances of the declared `brakes` part."""
+    part_id: str
+    axle: str
+    disc_outer_radius_m: f64
+    disc_inner_radius_m: f64
+    hat_radius_m: f64
+    disc_thickness_m: f64
+    vent_solid_fraction: f64
+    piston_count: int
+    piston_bore_m: f64
+    caliper_mass_kg: f64
+    pad_mass_kg: f64
+    actuator_mass_kg: f64
+    invariant len(part_id) > 0
+    invariant disc_outer_radius_m > disc_inner_radius_m and disc_inner_radius_m > hat_radius_m
+    invariant disc_thickness_m > 0.0
+    invariant vent_solid_fraction > 0.0 and vent_solid_fraction <= 1.0
+    invariant piston_count >= 1
+    invariant piston_bore_m > 0.0
+    invariant caliper_mass_kg > 0.0 and pad_mass_kg > 0.0 and actuator_mass_kg > 0.0
+
+
+struct TireSpec:
+    """The declared road tyre, in the size notation moulded on its sidewall."""
+    part_id: str
+    section_width_m: f64
+    aspect_ratio: f64
+    rim_diameter_in: f64
+    rolling_radius_factor: f64
+    load_index_kg: f64
+    peak_friction: f64
+    slide_friction: f64
+    load_sensitivity: f64
+    friction_reference_load_fraction: f64
+    cornering_stiffness_per_n: f64
+    rolling_coefficient: f64
+    rolling_speed_coefficient: f64
+    carcass_thickness_m: f64
+    carcass_density_kg_m3: f64
+    invariant len(part_id) > 0
+    invariant section_width_m > 0.0 and aspect_ratio > 0.0 and rim_diameter_in > 0.0
+    invariant rolling_radius_factor > 0.0 and rolling_radius_factor <= 1.0
+    invariant load_index_kg > 0.0
+    invariant peak_friction > slide_friction and slide_friction > 0.0
+    invariant load_sensitivity >= 0.0
+    invariant friction_reference_load_fraction > 0.0 and friction_reference_load_fraction <= 1.0
+    invariant cornering_stiffness_per_n > 0.0
+    invariant rolling_coefficient > 0.0 and rolling_speed_coefficient >= 0.0
+    invariant carcass_thickness_m > 0.0 and carcass_density_kg_m3 > 0.0
+
+
+struct PackSpec:
+    """The declared battery modules, described at the cell that fills them."""
+    part_id: str
+    module_count: int
+    series_per_module: int
+    parallel_per_module: int
+    cell_nominal_voltage_v: f64
+    cell_capacity_ah: f64
+    cell_resistance_ohm: f64
+    cell_specific_energy_wh_kg: f64
+    module_packaging_factor: f64
+    module_interconnect_resistance_ohm: f64
+    pack_bus_resistance_ohm: f64
+    cell_pulse_charge_c_rate: f64
+    cell_pulse_discharge_c_rate: f64
+    invariant len(part_id) > 0
+    invariant module_count >= 1 and series_per_module >= 1 and parallel_per_module >= 1
+    invariant cell_nominal_voltage_v > 0.0 and cell_capacity_ah > 0.0
+    invariant cell_resistance_ohm > 0.0 and cell_specific_energy_wh_kg > 0.0
+    invariant module_packaging_factor >= 1.0
+    invariant module_interconnect_resistance_ohm >= 0.0 and pack_bus_resistance_ohm >= 0.0
+    invariant cell_pulse_charge_c_rate > 0.0 and cell_pulse_discharge_c_rate > 0.0
+
+
+struct GearStageSpec:
+    """One helical reduction stage, described by the two pitch diameters that set its ratio."""
+    pinion_pitch_diameter_m: f64
+    wheel_pitch_diameter_m: f64
+    face_width_m: f64
+    invariant wheel_pitch_diameter_m > pinion_pitch_diameter_m and pinion_pitch_diameter_m > 0.0
+    invariant face_width_m > 0.0
+
+
+struct GearboxSpec:
+    """The declared single-speed reduction gearset, one unit per drive axle."""
+    part_id: str
+    unit_count: int
+    first: GearStageSpec
+    second: GearStageSpec
+    invariant len(part_id) > 0
+    invariant unit_count >= 1
+
+
+pub struct MotorLimits:
+    """What one traction machine can actually deliver through its own inverter."""
+    part_id: str
+    inverter_part_id: str
+    effective_peak_current_a: f64
+    current_limited_by: str
+    peak_torque_nm: f64
+    continuous_torque_nm: f64
+    base_speed_rpm: f64
+    max_speed_rpm: f64
+    constant_power_ratio: f64
+    corner_power_kw: f64
+    stator_flux_linkage_wb: f64
+    power_factor: f64
+    inverter_apparent_power_kva: f64
+    inverter_peak_power_kw: f64
+    inverter_loss_kw: f64
+    dc_link_peak_current_a: f64
+    airgap_shear_stress_kpa: f64
+    invariant len(part_id) > 0
+    invariant effective_peak_current_a > 0.0
+    invariant peak_torque_nm > continuous_torque_nm and continuous_torque_nm > 0.0
+    invariant base_speed_rpm > 0.0 and max_speed_rpm > base_speed_rpm
+    invariant corner_power_kw > 0.0
+    invariant power_factor > 0.0 and power_factor <= 1.0
+    invariant inverter_peak_power_kw > 0.0
+    invariant airgap_shear_stress_kpa > 0.0
+
+
+pub struct BrakeAxleLimits:
+    """Both corner modules of one axle, reduced to the numbers the dynamics needs."""
+    part_id: str
+    axle: str
+    effective_radius_m: f64
+    piston_area_m2: f64
+    clamp_force_n: f64
+    corner_torque_nm: f64
+    axle_force_n: f64
+    disc_mass_kg: f64
+    disc_thermal_capacity_j_k: f64
+    invariant len(part_id) > 0
+    invariant effective_radius_m > 0.0
+    invariant piston_area_m2 > 0.0
+    invariant clamp_force_n > 0.0
+    invariant corner_torque_nm > 0.0
+    invariant axle_force_n > 0.0
+    invariant disc_thermal_capacity_j_k > 0.0
+
+
+pub struct TireLimits:
+    """The contact-patch model the dynamics reads, evaluated against live corner loads."""
+    part_id: str
+    unloaded_radius_m: f64
+    rolling_radius_m: f64
+    rated_load_n: f64
+    friction_reference_load_n: f64
+    peak_friction: f64
+    slide_friction: f64
+    load_sensitivity: f64
+    cornering_stiffness_per_n: f64
+    rolling_coefficient: f64
+    rolling_speed_coefficient: f64
+    invariant len(part_id) > 0
+    invariant rolling_radius_m > 0.0 and rolling_radius_m < unloaded_radius_m
+    invariant rated_load_n > 0.0 and friction_reference_load_n > 0.0
+    invariant peak_friction > slide_friction and slide_friction > 0.0
+
+
+pub struct PackLimits:
+    """The traction pack, summed from the declared cell out to the terminals."""
+    part_id: str
+    cell_count: int
+    series_count: int
+    parallel_count: int
+    energy_kwh: f64
+    nominal_voltage_v: f64
+    resistance_ohm: f64
+    charge_power_kw: f64
+    discharge_power_kw: f64
+    mass_kg: f64
+    invariant len(part_id) > 0
+    invariant cell_count >= 1
+    invariant energy_kwh > 0.0
+    invariant nominal_voltage_v > 0.0
+    invariant resistance_ohm > 0.0
+    invariant charge_power_kw > 0.0 and discharge_power_kw > 0.0
+    invariant mass_kg > 0.0
+
+
+struct PartReconciliation:
+    """One declared part, checked against the specification that claims to describe it."""
+    part_id: str
+    resolved: bool
+    declared_count: int
+    expected_count: int
+    declared_mass_kg: f64
+    derived_mass_kg: f64
+    mass_error_fraction: f64
+    tolerance_fraction: f64
+    derivation: str
+    passed: bool
+    invariant len(part_id) > 0
+    invariant expected_count >= 1
+    invariant mass_error_fraction >= 0.0
+    invariant tolerance_fraction >= 0.0
+    invariant len(derivation) > 0
+
+
+pub struct AxleHardware:
+    """Everything one axle's 20 Hz longitudinal solve needs, pre-solved into flat scalars.
+
+    Nothing on this struct depends on the live vehicle state, so it is built once with the rest of
+    the hardware. The loop is then left with only the arithmetic that genuinely varies: the friction
+    circle on this axle's live vertical load, the fade factor at its live disc temperature, and the
+    comparison that decides which of the two is binding. Keeping it flat also keeps it cheap to pass
+    around: the interpreter copies a struct argument by value, so the per-step helpers must never be
+    handed anything that carries the panel basis or a pre-sampled table.
+    """
+    axle: str
+    brake_axle_force_n: f64
+    drive_force_per_throttle_n: f64
+    power_force_numerator_w: f64
+    power_constraint: str
+    peak_friction: f64
+    slide_friction: f64
+    load_sensitivity: f64
+    friction_reference_load_n: f64
+    cornering_stiffness_per_n: f64
+    fade_onset_temp_c: f64
+    fade_rate_per_k: f64
+    fade_floor_fraction: f64
+    disc_thermal_capacity_j_k: f64
+    invariant len(axle) > 0 and len(power_constraint) > 0
+    invariant brake_axle_force_n > 0.0
+    invariant drive_force_per_throttle_n > 0.0
+    invariant power_force_numerator_w > 0.0
+    invariant peak_friction > slide_friction and slide_friction > 0.0
+    invariant load_sensitivity >= 0.0
+    invariant friction_reference_load_n > 0.0
+    invariant cornering_stiffness_per_n > 0.0
+    invariant fade_onset_temp_c > 0.0
+    invariant fade_rate_per_k >= 0.0
+    invariant fade_floor_fraction > 0.0 and fade_floor_fraction <= 1.0
+    invariant disc_thermal_capacity_j_k > 0.0
+
+
+pub struct HardwareLimits:
+    """Everything `physics.sema` used to hardcode, derived from the declared components."""
+    front_motor: MotorLimits
+    rear_motor: MotorLimits
+    front_brake: BrakeAxleLimits
+    rear_brake: BrakeAxleLimits
+    tire: TireLimits
+    pack: PackLimits
+    front_axle: AxleHardware
+    rear_axle: AxleHardware
+    final_drive_ratio: f64
+    gearbox_efficiency: f64
+    motor_efficiency: f64
+    inverter_efficiency: f64
+    max_motor_torque_nm: f64
+    max_drive_power_kw: f64
+    max_brake_force_n: f64
+    max_regenerative_force_n: f64
+    max_regenerative_power_kw: f64
+    regenerative_front_share: f64
+    max_line_pressure_pa: f64
+    pad_friction: f64
+    fade_onset_temp_c: f64
+    fade_rate_per_k: f64
+    fade_floor_fraction: f64
+    disc_cooling_base_w_per_k: f64
+    disc_cooling_speed_w_per_k_mps: f64
+    driveline_top_speed_mps: f64
+    invariant final_drive_ratio > 1.0
+    invariant gearbox_efficiency > 0.0 and gearbox_efficiency <= 1.0
+    invariant max_motor_torque_nm > 0.0
+    invariant max_drive_power_kw > 0.0
+    invariant motor_efficiency > 0.0 and motor_efficiency <= 1.0
+    invariant inverter_efficiency > 0.0 and inverter_efficiency <= 1.0
+    invariant max_brake_force_n > 0.0
+    invariant max_regenerative_force_n > 0.0
+    invariant max_regenerative_power_kw > 0.0
+    invariant regenerative_front_share > 0.0 and regenerative_front_share < 1.0
+    invariant fade_onset_temp_c > 0.0
+    invariant fade_rate_per_k >= 0.0
+    invariant fade_floor_fraction > 0.0 and fade_floor_fraction <= 1.0
+    invariant driveline_top_speed_mps > 0.0
+    invariant max_line_pressure_pa > 0.0
+
+
+equation ipm_shaft_torque(pole_pairs, flux_linkage, d_inductance, q_inductance, current, angle_rad) -> any:
+    return 1.5 * pole_pairs * current * cos(angle_rad) * (flux_linkage + (q_inductance - d_inductance) * current * sin(angle_rad))
+
+
+equation stator_flux_linkage(flux_linkage, d_inductance, q_inductance, current, angle_rad) -> any:
+    return sqrt((flux_linkage - d_inductance * current * sin(angle_rad))^2 + (q_inductance * current * cos(angle_rad))^2)
+
+
+equation voltage_limited_speed(dc_link_voltage, stator_flux, pole_pairs) -> any:
+    return dc_link_voltage / (sqrt(3.0) * stator_flux * pole_pairs)
+
+
+equation airgap_shear_stress(torque, rotor_radius, stack_length) -> any:
+    return torque / (2.0 * 3.141592653589793 * rotor_radius^2 * stack_length)
+
+
+equation uniform_pressure_radius(outer_radius, inner_radius) -> any:
+    return (2.0 / 3.0) * (outer_radius^3 - inner_radius^3) / (outer_radius^2 - inner_radius^2)
+
+
+equation caliper_clamp_force(line_pressure, piston_count, piston_bore) -> any:
+    return line_pressure * piston_count * 3.141592653589793 * (piston_bore / 2.0)^2
+
+
+equation corner_brake_torque(pad_friction, clamp_force, effective_radius) -> any:
+    return 2.0 * pad_friction * clamp_force * effective_radius
+
+
+pub equation brake_fade_factor(disc_temp_c, onset_c, rate_per_k, floor_fraction) -> any:
+    return max(floor_fraction, 1.0 - rate_per_k * max(0.0, disc_temp_c - onset_c))
+
+
+pub equation tire_friction(peak, slide, sensitivity, reference_load, corner_load) -> any:
+    return max(slide, min(peak, peak * (1.0 - sensitivity * (corner_load / reference_load - 1.0))))
+
+
+pub equation rolling_coefficient(base, speed_coefficient, speed) -> any:
+    return base + speed_coefficient * speed^2
+
+
+def front_motor_spec():
+    """Front machine: smaller rotor, more turns, sized for the lighter front axle duty."""
+    return TractionMotorSpec(
+        part_id="front-motor",
+        pole_pairs=4,
+        rotor_radius_m=0.078,
+        stack_length_m=0.160,
+        stator_outer_radius_m=0.140,
+        magnet_flux_linkage_wb=0.260,
+        d_axis_inductance_h=0.00070,
+        q_axis_inductance_h=0.00095,
+        peak_phase_current_a=145.0,
+        continuous_phase_current_a=65.0,
+        current_angle_deg=15.0,
+        max_speed_rpm=17000.0,
+    )
+
+
+def rear_motor_spec():
+    """Rear machine: longer, wider rotor and roughly twice the current for the primary drive axle."""
+    return TractionMotorSpec(
+        part_id="rear-motor",
+        pole_pairs=4,
+        rotor_radius_m=0.093,
+        stack_length_m=0.170,
+        stator_outer_radius_m=0.150,
+        magnet_flux_linkage_wb=0.212,
+        d_axis_inductance_h=0.00030,
+        q_axis_inductance_h=0.00044,
+        peak_phase_current_a=355.0,
+        continuous_phase_current_a=145.0,
+        current_angle_deg=15.0,
+        max_speed_rpm=16000.0,
+    )
+
+
+def front_inverter_spec():
+    """Front inverter: standalone subframe housing, rated above the machine it feeds."""
+    return InverterSpec(part_id="front-inverter", dc_link_voltage_v=800.0, peak_phase_current_a=160.0, on_state_resistance_ohm=0.0045, housing_mass_kg=8.20, net_id="hv-pack-front")
+
+
+def rear_inverter_spec():
+    """Rear inverter: shares the drive-unit casting, and is the binding current limit of that axle."""
+    return InverterSpec(part_id="rear-inverter", dc_link_voltage_v=800.0, peak_phase_current_a=335.0, on_state_resistance_ohm=0.0028, housing_mass_kg=6.20, net_id="hv-pack-rear")
+
+
+def front_brake_spec():
+    """Front corner: 355 mm vented disc, four-piston fixed caliper."""
+    return BrakeCornerSpec(part_id="brakes", axle="front", disc_outer_radius_m=0.1775, disc_inner_radius_m=0.1175, hat_radius_m=0.090, disc_thickness_m=0.032, vent_solid_fraction=0.60, piston_count=4, piston_bore_m=0.024, caliper_mass_kg=6.60, pad_mass_kg=1.55, actuator_mass_kg=2.90)
+
+
+def rear_brake_spec():
+    """Rear corner: 330 mm vented disc, two-piston caliper carrying the park-brake actuator."""
+    return BrakeCornerSpec(part_id="brakes", axle="rear", disc_outer_radius_m=0.1650, disc_inner_radius_m=0.1120, hat_radius_m=0.085, disc_thickness_m=0.022, vent_solid_fraction=0.65, piston_count=2, piston_bore_m=0.022, caliper_mass_kg=5.20, pad_mass_kg=1.15, actuator_mass_kg=4.15)
+
+
+def tire_spec():
+    """255/45 R21 summer tyre on all four corners."""
+    return TireSpec(
+        part_id="tires",
+        section_width_m=0.255,
+        aspect_ratio=0.45,
+        rim_diameter_in=21.0,
+        rolling_radius_factor=0.97,
+        load_index_kg=950.0,
+        peak_friction=1.04,
+        slide_friction=0.86,
+        load_sensitivity=0.09,
+        friction_reference_load_fraction=0.55,
+        cornering_stiffness_per_n=8.2,
+        rolling_coefficient=0.0088,
+        rolling_speed_coefficient=0.0000038,
+        carcass_thickness_m=0.0098,
+        carcass_density_kg_m3=1140.0,
+    )
+
+
+def pack_spec():
+    """Twenty-four 9s2p prismatic NMC modules wired in series into one 216s2p traction pack."""
+    return PackSpec(
+        part_id="battery-modules",
+        module_count=24,
+        series_per_module=9,
+        parallel_per_module=2,
+        cell_nominal_voltage_v=3.68,
+        cell_capacity_ah=57.9,
+        cell_resistance_ohm=0.00072,
+        cell_specific_energy_wh_kg=240.0,
+        module_packaging_factor=1.142,
+        module_interconnect_resistance_ohm=0.00022,
+        pack_bus_resistance_ohm=0.0040,
+        cell_pulse_charge_c_rate=2.0,
+        cell_pulse_discharge_c_rate=5.0,
+    )
+
+
+def gearbox_spec():
+    """Two helical stages per drive unit; their pitch diameters are what make the 9.1:1 final drive."""
+    return GearboxSpec(
+        part_id="reduction-gears",
+        unit_count=2,
+        first=GearStageSpec(pinion_pitch_diameter_m=0.062, wheel_pitch_diameter_m=0.217, face_width_m=0.045),
+        second=GearStageSpec(pinion_pitch_diameter_m=0.078, wheel_pitch_diameter_m=0.2028, face_width_m=0.052),
+    )
+
+
+def motor_limits(motor: TractionMotorSpec, inverter: InverterSpec) !{}:
+    """Solve one machine at its own current limit, then at whichever limit its inverter imposes.
+
+    Torque is the interior-permanent-magnet expression: magnet torque plus the reluctance term the
+    declared saliency provides at the declared current angle. The base speed is where the stator
+    flux linkage the same operating point produces can no longer be driven at the space-vector
+    voltage ceiling, and the constant-power region runs from there to the declared maximum speed.
+    Power factor comes out of the corner-point voltage and current phasors rather than being
+    declared, so the inverter's apparent-power rating and the machine's shaft power stay consistent.
+    """
+    current = min(motor.peak_phase_current_a, inverter.peak_phase_current_a)
+    angle = motor.current_angle_deg * math.pi / 180.0
+    torque = ipm_shaft_torque(f64(motor.pole_pairs), motor.magnet_flux_linkage_wb, motor.d_axis_inductance_h, motor.q_axis_inductance_h, current, angle)
+    flux = stator_flux_linkage(motor.magnet_flux_linkage_wb, motor.d_axis_inductance_h, motor.q_axis_inductance_h, current, angle)
+    mechanical_rps = voltage_limited_speed(inverter.dc_link_voltage_v, flux, f64(motor.pole_pairs))
+    electrical_rps = mechanical_rps * f64(motor.pole_pairs)
+    direct_current = 0.0 - current * math.sin(angle)
+    quadrature_current = current * math.cos(angle)
+    direct_voltage = 0.0 - electrical_rps * motor.q_axis_inductance_h * quadrature_current
+    quadrature_voltage = electrical_rps * (motor.magnet_flux_linkage_wb + motor.d_axis_inductance_h * direct_current)
+    real_power = 1.5 * (direct_voltage * direct_current + quadrature_voltage * quadrature_current)
+    apparent_power = 1.5 * inverter.dc_link_voltage_v / ROOT_THREE * current
+    switching_loss = INVERTER_SWITCH_COUNT * INVERTER_SWITCHING_FREQUENCY_HZ * INVERTER_SWITCHING_ENERGY_MJ_PER_A * current / 1000.0
+    conduction_loss = 3.0 * (current / ROOT_TWO) * (current / ROOT_TWO) * inverter.on_state_resistance_ohm
+    inverter_loss = (switching_loss + conduction_loss) / 1000.0
+    corner_power = torque * mechanical_rps / 1000.0
+    return MotorLimits(
+        part_id=motor.part_id,
+        inverter_part_id=inverter.part_id,
+        effective_peak_current_a=current,
+        current_limited_by="motor-winding" if motor.peak_phase_current_a <= inverter.peak_phase_current_a else "inverter-rating",
+        peak_torque_nm=torque,
+        continuous_torque_nm=ipm_shaft_torque(f64(motor.pole_pairs), motor.magnet_flux_linkage_wb, motor.d_axis_inductance_h, motor.q_axis_inductance_h, motor.continuous_phase_current_a, angle),
+        base_speed_rpm=mechanical_rps * 60.0 / (2.0 * math.pi),
+        max_speed_rpm=motor.max_speed_rpm,
+        constant_power_ratio=motor.max_speed_rpm / (mechanical_rps * 60.0 / (2.0 * math.pi)),
+        corner_power_kw=corner_power,
+        stator_flux_linkage_wb=flux,
+        power_factor=real_power / apparent_power,
+        inverter_apparent_power_kva=apparent_power / 1000.0,
+        inverter_peak_power_kw=real_power / 1000.0,
+        inverter_loss_kw=inverter_loss,
+        dc_link_peak_current_a=(real_power / 1000.0 + inverter_loss) * 1000.0 / inverter.dc_link_voltage_v,
+        airgap_shear_stress_kpa=airgap_shear_stress(torque, motor.rotor_radius_m, motor.stack_length_m) / 1000.0,
+    )
+
+
+def brake_axle_limits(corner: BrakeCornerSpec, rolling_radius_m: f64) !{}:
+    """Pressure, clamp force, corner torque and the wheel force both corners of one axle can make.
+
+    The effective radius is the uniform-pressure integral over the swept annulus, and the disc
+    thermal mass is the vented swept volume in cast iron. That thermal mass is what turns half m v
+    squared into a disc temperature, so a heavier car heats the same disc further on the same stop.
+    """
+    effective_radius = uniform_pressure_radius(corner.disc_outer_radius_m, corner.disc_inner_radius_m)
+    clamp_force = caliper_clamp_force(MAX_LINE_PRESSURE_PA, f64(corner.piston_count), corner.piston_bore_m)
+    torque = corner_brake_torque(PAD_FRICTION_COEFFICIENT, clamp_force, effective_radius)
+    swept_volume = math.pi * (corner.disc_outer_radius_m * corner.disc_outer_radius_m - corner.hat_radius_m * corner.hat_radius_m) * corner.disc_thickness_m * corner.vent_solid_fraction
+    disc_mass = DISC_DENSITY_KG_M3 * swept_volume
+    return BrakeAxleLimits(
+        part_id=corner.part_id,
+        axle=corner.axle,
+        effective_radius_m=effective_radius,
+        piston_area_m2=clamp_force / MAX_LINE_PRESSURE_PA,
+        clamp_force_n=clamp_force,
+        corner_torque_nm=torque,
+        axle_force_n=2.0 * torque / rolling_radius_m,
+        disc_mass_kg=disc_mass,
+        disc_thermal_capacity_j_k=disc_mass * DISC_SPECIFIC_HEAT_J_KG_K,
+    )
+
+
+def tire_limits():
+    """Turn the moulded tyre size into the radius, rated load and grip model the dynamics reads."""
+    spec = tire_spec()
+    rim_radius = spec.rim_diameter_in * INCH_M / 2.0
+    unloaded_radius = rim_radius + spec.section_width_m * spec.aspect_ratio
+    rated_load = spec.load_index_kg * GRAVITY_MPS2
+    return TireLimits(
+        part_id=spec.part_id,
+        unloaded_radius_m=unloaded_radius,
+        rolling_radius_m=unloaded_radius * spec.rolling_radius_factor,
+        rated_load_n=rated_load,
+        friction_reference_load_n=rated_load * spec.friction_reference_load_fraction,
+        peak_friction=spec.peak_friction,
+        slide_friction=spec.slide_friction,
+        load_sensitivity=spec.load_sensitivity,
+        cornering_stiffness_per_n=spec.cornering_stiffness_per_n,
+        rolling_coefficient=spec.rolling_coefficient,
+        rolling_speed_coefficient=spec.rolling_speed_coefficient,
+    )
+
+
+def pack_limits():
+    """Sum 24 declared modules of cells into pack energy, voltage, resistance, power and mass."""
+    spec = pack_spec()
+    series = spec.module_count * spec.series_per_module
+    strings = spec.parallel_per_module
+    cells = series * strings
+    capacity_ah = f64(strings) * spec.cell_capacity_ah
+    nominal_voltage = f64(series) * spec.cell_nominal_voltage_v
+    cell_mass = spec.cell_nominal_voltage_v * spec.cell_capacity_ah / spec.cell_specific_energy_wh_kg
+    return PackLimits(
+        part_id=spec.part_id,
+        cell_count=cells,
+        series_count=series,
+        parallel_count=strings,
+        energy_kwh=nominal_voltage * capacity_ah / 1000.0,
+        nominal_voltage_v=nominal_voltage,
+        resistance_ohm=f64(series) * spec.cell_resistance_ohm / f64(strings) + f64(spec.module_count) * spec.module_interconnect_resistance_ohm + spec.pack_bus_resistance_ohm,
+        charge_power_kw=nominal_voltage * spec.cell_pulse_charge_c_rate * capacity_ah / 1000.0,
+        discharge_power_kw=nominal_voltage * spec.cell_pulse_discharge_c_rate * capacity_ah / 1000.0,
+        mass_kg=f64(cells) * cell_mass * spec.module_packaging_factor,
+    )
+
+
+def final_drive_ratio():
+    """The 9.1:1 reduction is the product of the two declared stage pitch-diameter ratios."""
+    gearbox = gearbox_spec()
+    return gearbox.first.wheel_pitch_diameter_m / gearbox.first.pinion_pitch_diameter_m * gearbox.second.wheel_pitch_diameter_m / gearbox.second.pinion_pitch_diameter_m
+
+
+def gear_blank_mass(stage: GearStageSpec):
+    """Both gear blanks of one stage as webbed steel discs of their pitch diameter and face width."""
+    area = math.pi / 4.0 * (stage.pinion_pitch_diameter_m * stage.pinion_pitch_diameter_m + stage.wheel_pitch_diameter_m * stage.wheel_pitch_diameter_m)
+    return area * stage.face_width_m * STEEL_DENSITY_KG_M3 * GEAR_BLANK_WEB_FACTOR
+
+
+def derived_part_mass(part_id: str) !{}:
+    """Mass the declared specification implies for one part, summed over its declared instances."""
+    if part_id == "front-motor" or part_id == "rear-motor":
+        motor = front_motor_spec() if part_id == "front-motor" else rear_motor_spec()
+        return math.pi * motor.stator_outer_radius_m * motor.stator_outer_radius_m * motor.stack_length_m * MOTOR_ACTIVE_DENSITY_KG_M3 * MOTOR_ASSEMBLED_MASS_FACTOR
+    if part_id == "front-inverter" or part_id == "rear-inverter":
+        inverter = front_inverter_spec() if part_id == "front-inverter" else rear_inverter_spec()
+        capacitance_mf = 0.5 * inverter.peak_phase_current_a / (2.0 * INVERTER_SWITCHING_FREQUENCY_HZ * INVERTER_DC_LINK_RIPPLE_V) * 1000.0
+        return capacitance_mf * INVERTER_CAPACITOR_KG_PER_MF + INVERTER_SWITCH_COUNT * inverter.peak_phase_current_a / 100.0 * INVERTER_MODULE_KG_PER_100A + inverter.housing_mass_kg
+    if part_id == "brakes":
+        radius = tire_limits().rolling_radius_m
+        front = brake_axle_limits(front_brake_spec(), radius)
+        rear = brake_axle_limits(rear_brake_spec(), radius)
+        front_spec = front_brake_spec()
+        rear_spec = rear_brake_spec()
+        return 2.0 * (front.disc_mass_kg + front_spec.caliper_mass_kg + front_spec.pad_mass_kg + front_spec.actuator_mass_kg) + 2.0 * (rear.disc_mass_kg + rear_spec.caliper_mass_kg + rear_spec.pad_mass_kg + rear_spec.actuator_mass_kg)
+    if part_id == "tires":
+        spec = tire_spec()
+        limits = tire_limits()
+        rim_radius = spec.rim_diameter_in * INCH_M / 2.0
+        tread_area = 2.0 * math.pi * limits.unloaded_radius_m * spec.section_width_m
+        sidewall_area = 2.0 * math.pi * (limits.unloaded_radius_m * limits.unloaded_radius_m - rim_radius * rim_radius)
+        return 4.0 * (tread_area + sidewall_area) * spec.carcass_thickness_m * spec.carcass_density_kg_m3
+    if part_id == "battery-modules":
+        return pack_limits().mass_kg
+    gearbox = gearbox_spec()
+    return f64(gearbox.unit_count) * (gear_blank_mass(gearbox.first) + gear_blank_mass(gearbox.second)) * GEARBOX_HOUSING_MASS_FACTOR
+
+
+def declared_part(part_id: str):
+    """The declared part this specification claims to describe. Fails loudly on an unknown id."""
+    for part in vehicle_parts():
+        if part.id == part_id:
+            return part
+    ensure false
+    return vehicle_parts()[0]
+
+
+def part_derivation(part_id: str):
+    """One sentence naming what the derived mass for this part is actually built from."""
+    if part_id == "front-motor" or part_id == "rear-motor":
+        return "active stack volume from the declared stator outer radius and stack length, at the shared active density and assembled-to-active mass ratio"
+    if part_id == "front-inverter" or part_id == "rear-inverter":
+        return "DC-link capacitance sized from the declared peak phase current and ripple budget, plus six power modules at the declared current rating, plus the declared housing"
+    if part_id == "brakes":
+        return "four vented cast-iron discs from the declared swept annulus, plus the declared caliper, pad and actuator masses per corner"
+    if part_id == "tires":
+        return "four carcasses as a tread band and two sidewall annuli at the declared thickness and compound density"
+    if part_id == "battery-modules":
+        return "432 cells at the declared cell specific energy, times the declared module packaging factor"
+    return "four webbed steel gear blanks per unit at their declared pitch diameters and face widths, times the declared housing mass factor"
+
+
+def reconcile_part(part_id: str, expected_count: int) !{}:
+    """Check one specification against the part it claims to describe: identity, count and mass."""
+    part = declared_part(part_id)
+    derived = derived_part_mass(part_id)
+    error = abs(derived - part.mass_kg) / part.mass_kg
+    return PartReconciliation(
+        part_id=part_id,
+        resolved=true,
+        declared_count=part.count,
+        expected_count=expected_count,
+        declared_mass_kg=part.mass_kg,
+        derived_mass_kg=derived,
+        mass_error_fraction=error,
+        tolerance_fraction=MASS_TOLERANCE_FRACTION,
+        derivation=part_derivation(part_id),
+        passed=part.count == expected_count and error <= MASS_TOLERANCE_FRACTION,
+    )
+
+
+def part_reconciliation() !{}:
+    """Every specification checked against `vehicle_parts()`, in the order the drive chain runs."""
+    return [
+        reconcile_part("front-motor", 1),
+        reconcile_part("rear-motor", 1),
+        reconcile_part("front-inverter", 1),
+        reconcile_part("rear-inverter", 1),
+        reconcile_part("reduction-gears", 2),
+        reconcile_part("brakes", 4),
+        reconcile_part("tires", 4),
+        reconcile_part("battery-modules", 24),
+    ]
+
+
+def net_current_limit(net_id: str):
+    """Declared maximum current of one high-voltage net, read out of `vehicle_nets()`."""
+    for net in vehicle_nets("circuitframe"):
+        if net.id == net_id:
+            return net.maximum_current_a
+    ensure false
+    return 0.0
+
+
+def generating_power(motor: MotorLimits):
+    """Electrical power one machine can regenerate: its continuous torque at its own base speed.
+
+    A braking burst is short, but the machines still recover at their continuous rating rather than
+    their peak: peak current is a traction-side thermal allowance the pad-and-disc side never needs.
+    """
+    return motor.corner_power_kw * motor.continuous_torque_nm / motor.peak_torque_nm
+
+
+def axle_hardware(axle: str, motor: MotorLimits, brake: BrakeAxleLimits, tire: TireLimits, ratio: f64, efficiency: f64):
+    """Collapse one axle's declared machine, inverter, calipers and tyres into per-step scalars."""
+    return AxleHardware(
+        axle=axle,
+        brake_axle_force_n=brake.axle_force_n,
+        drive_force_per_throttle_n=motor.peak_torque_nm * ratio * efficiency / tire.rolling_radius_m,
+        power_force_numerator_w=motor.corner_power_kw * 1000.0 * efficiency,
+        power_constraint="inverter-power" if motor.current_limited_by == "inverter-rating" else "motor-power",
+        peak_friction=tire.peak_friction,
+        slide_friction=tire.slide_friction,
+        load_sensitivity=tire.load_sensitivity,
+        friction_reference_load_n=tire.friction_reference_load_n,
+        cornering_stiffness_per_n=tire.cornering_stiffness_per_n,
+        fade_onset_temp_c=FADE_ONSET_TEMP_C,
+        fade_rate_per_k=FADE_RATE_PER_K,
+        fade_floor_fraction=FADE_FLOOR_FRACTION,
+        disc_thermal_capacity_j_k=brake.disc_thermal_capacity_j_k,
+    )
+
+
+pub def hardware_limits() -> HardwareLimits !{}:
+    """Derive every performance limit `physics.sema` needs, and refuse to return a drifted set.
+
+    The reconciliation runs first. A specification whose part id no longer resolves, whose instance
+    count no longer matches the declared count, or whose derived mass has drifted outside the stated
+    tolerance stops the build here rather than quietly feeding a wrong limit into the dynamics.
+    """
+    reconciliation = part_reconciliation()
+    for row in reconciliation:
+        ensure row.resolved and row.passed
+    front = motor_limits(front_motor_spec(), front_inverter_spec())
+    rear = motor_limits(rear_motor_spec(), rear_inverter_spec())
+    ensure front.dc_link_peak_current_a <= net_current_limit(front_inverter_spec().net_id)
+    ensure rear.dc_link_peak_current_a <= net_current_limit(rear_inverter_spec().net_id)
+    tire = tire_limits()
+    pack = pack_limits()
+    ratio = final_drive_ratio()
+    efficiency = GEAR_MESH_EFFICIENCY * GEAR_MESH_EFFICIENCY
+    front_brake = brake_axle_limits(front_brake_spec(), tire.rolling_radius_m)
+    rear_brake = brake_axle_limits(rear_brake_spec(), tire.rolling_radius_m)
+    regenerative_torque = front.continuous_torque_nm + rear.continuous_torque_nm
+    driveline = MOTOR_EFFICIENCY * (1.0 - (front.inverter_loss_kw + rear.inverter_loss_kw) / (front.corner_power_kw + rear.corner_power_kw)) * efficiency
+    return HardwareLimits(
+        front_motor=front,
+        rear_motor=rear,
+        front_brake=front_brake,
+        rear_brake=rear_brake,
+        tire=tire,
+        pack=pack,
+        front_axle=axle_hardware("front", front, front_brake, tire, ratio, driveline),
+        rear_axle=axle_hardware("rear", rear, rear_brake, tire, ratio, driveline),
+        final_drive_ratio=ratio,
+        gearbox_efficiency=efficiency,
+        motor_efficiency=MOTOR_EFFICIENCY,
+        inverter_efficiency=1.0 - (front.inverter_loss_kw + rear.inverter_loss_kw) / (front.corner_power_kw + rear.corner_power_kw),
+        max_motor_torque_nm=front.peak_torque_nm + rear.peak_torque_nm,
+        max_brake_force_n=front_brake.axle_force_n + rear_brake.axle_force_n,
+        max_drive_power_kw=front.corner_power_kw + rear.corner_power_kw,
+        max_regenerative_force_n=regenerative_torque * ratio * efficiency / tire.rolling_radius_m,
+        max_regenerative_power_kw=min(pack.charge_power_kw, generating_power(front) + generating_power(rear)),
+        regenerative_front_share=front.continuous_torque_nm / regenerative_torque,
+        max_line_pressure_pa=MAX_LINE_PRESSURE_PA,
+        pad_friction=PAD_FRICTION_COEFFICIENT,
+        fade_onset_temp_c=FADE_ONSET_TEMP_C,
+        fade_rate_per_k=FADE_RATE_PER_K,
+        fade_floor_fraction=FADE_FLOOR_FRACTION,
+        disc_cooling_base_w_per_k=DISC_COOLING_BASE_W_PER_K,
+        disc_cooling_speed_w_per_k_mps=DISC_COOLING_SPEED_W_PER_K_MPS,
+        driveline_top_speed_mps=min(front.max_speed_rpm, rear.max_speed_rpm) / 60.0 / ratio * 2.0 * math.pi * tire.rolling_radius_m,
+    )
+
+
+def parameter_row(part_id: str, key: str, label: str, value: f64, unit: str, source: str, note: str):
+    """One declared scalar with the part it belongs to and how it was arrived at."""
+    return {"id": part_id + "." + key, "part_id": part_id, "label": label, "value": value, "unit": unit, "source": source, "note": note}
+
+
+def motor_parameters(motor: TractionMotorSpec):
+    """Provenance rows for one machine, read straight off the specification struct."""
+    return [
+        parameter_row(motor.part_id, "pole-pairs", "Pole pairs", f64(motor.pole_pairs), "1", SOURCE_ASSUMED, "eight-pole rotor, the usual choice for this speed and frequency class"),
+        parameter_row(motor.part_id, "rotor-radius", "Rotor radius", motor.rotor_radius_m, "m", SOURCE_ASSUMED, "sized so the derived peak torque sits near 47 kPa of airgap shear stress"),
+        parameter_row(motor.part_id, "stack-length", "Active stack length", motor.stack_length_m, "m", SOURCE_ASSUMED, "sets the torque per unit shear stress and, with the stator radius, the machine mass"),
+        parameter_row(motor.part_id, "stator-outer-radius", "Stator outer radius", motor.stator_outer_radius_m, "m", SOURCE_ASSUMED, "outer envelope of the active stack; drives the reconciled machine mass"),
+        parameter_row(motor.part_id, "magnet-flux-linkage", "Magnet flux linkage", motor.magnet_flux_linkage_wb, "Wb", SOURCE_ASSUMED, "800 V winding, so roughly twice the flux linkage and half the current of a 400 V machine"),
+        parameter_row(motor.part_id, "d-axis-inductance", "d-axis inductance", motor.d_axis_inductance_h, "H", SOURCE_ASSUMED, "saturated value at peak current; no current-dependent inductance map is claimed"),
+        parameter_row(motor.part_id, "q-axis-inductance", "q-axis inductance", motor.q_axis_inductance_h, "H", SOURCE_ASSUMED, "the declared saliency is what produces the reluctance share of the derived torque"),
+        parameter_row(motor.part_id, "peak-phase-current", "Peak phase current", motor.peak_phase_current_a, "A", SOURCE_ASSUMED, "winding thermal and demagnetisation limit for a bounded peak-power burst"),
+        parameter_row(motor.part_id, "continuous-phase-current", "Continuous phase current", motor.continuous_phase_current_a, "A", SOURCE_ASSUMED, "liquid-cooled continuous rating; sets the derived regenerative torque"),
+        parameter_row(motor.part_id, "current-angle", "MTPA current angle", motor.current_angle_deg, "deg", SOURCE_CORRELATED, "fixed maximum-torque-per-amp angle; a real controller would walk this with speed and temperature"),
+        parameter_row(motor.part_id, "max-speed", "Maximum speed", motor.max_speed_rpm, "rpm", SOURCE_ASSUMED, "rotor burst and bearing limit; with the base speed it sets the constant-power region"),
+    ]
+
+
+def inverter_parameters(inverter: InverterSpec):
+    """Provenance rows for one inverter, read straight off the specification struct."""
+    return [
+        parameter_row(inverter.part_id, "dc-link-voltage", "DC link voltage", inverter.dc_link_voltage_v, "V", SOURCE_ASSUMED, "800 V class, consistent with the declared HV net voltage and the derived pack nominal"),
+        parameter_row(inverter.part_id, "peak-phase-current", "Peak phase current", inverter.peak_phase_current_a, "A", SOURCE_ASSUMED, "silicon carbide module rating; caps the machine when it is below the winding limit"),
+        parameter_row(inverter.part_id, "on-state-resistance", "On-state resistance", inverter.on_state_resistance_ohm, "ohm", SOURCE_ASSUMED, "per-phase conduction path through the paralleled dies"),
+        parameter_row(inverter.part_id, "housing-mass", "Housing and coldplate mass", inverter.housing_mass_kg, "kg", SOURCE_ASSUMED, "front unit is standalone in the subframe, rear shares the drive-unit casting"),
+    ]
+
+
+def brake_parameters(corner: BrakeCornerSpec):
+    """Provenance rows for one brake corner, read straight off the specification struct."""
+    return [
+        parameter_row(corner.part_id, corner.axle + ".disc-outer-radius", corner.axle + " disc outer radius", corner.disc_outer_radius_m, "m", SOURCE_ASSUMED, "swept annulus outer edge; with the inner edge it fixes the effective radius"),
+        parameter_row(corner.part_id, corner.axle + ".disc-inner-radius", corner.axle + " disc inner radius", corner.disc_inner_radius_m, "m", SOURCE_ASSUMED, "inner edge of the pad sweep"),
+        parameter_row(corner.part_id, corner.axle + ".hat-radius", corner.axle + " disc hat radius", corner.hat_radius_m, "m", SOURCE_ASSUMED, "mounting hat; excluded from the thermal mass because it is not swept"),
+        parameter_row(corner.part_id, corner.axle + ".disc-thickness", corner.axle + " disc thickness", corner.disc_thickness_m, "m", SOURCE_ASSUMED, "vented disc overall thickness"),
+        parameter_row(corner.part_id, corner.axle + ".vent-solid-fraction", corner.axle + " vented solid fraction", corner.vent_solid_fraction, "1", SOURCE_CORRELATED, "solid fraction of a vaned vented disc; sets both the disc mass and its thermal capacity"),
+        parameter_row(corner.part_id, corner.axle + ".piston-count", corner.axle + " piston count", f64(corner.piston_count), "1", SOURCE_ASSUMED, "fixed-caliper pistons per side"),
+        parameter_row(corner.part_id, corner.axle + ".piston-bore", corner.axle + " piston bore", corner.piston_bore_m, "m", SOURCE_ASSUMED, "with the line pressure this is the whole clamp force"),
+        parameter_row(corner.part_id, corner.axle + ".caliper-mass", corner.axle + " caliper mass", corner.caliper_mass_kg, "kg", SOURCE_ASSUMED, "aluminium fixed caliper body"),
+        parameter_row(corner.part_id, corner.axle + ".pad-mass", corner.axle + " pad set mass", corner.pad_mass_kg, "kg", SOURCE_ASSUMED, "both pads including backing plates"),
+        parameter_row(corner.part_id, corner.axle + ".actuator-mass", corner.axle + " actuator mass", corner.actuator_mass_kg, "kg", SOURCE_ASSUMED, "brake-by-wire actuator and local electronics; the rear also carries the park-brake motor"),
+    ]
+
+
+def shared_parameters():
+    """Provenance rows for the constants shared across specifications and reconciliations."""
+    spec = tire_spec()
+    pack = pack_spec()
+    gearbox = gearbox_spec()
+    return [
+        parameter_row("front-motor", "active-density", "Active stack mean density", MOTOR_ACTIVE_DENSITY_KG_M3, "kg/m^3", SOURCE_CORRELATED, "volume-mean of laminations, copper, magnets and slot air; shared by both machines"),
+        parameter_row("front-motor", "assembled-mass-factor", "Assembled to active mass ratio", MOTOR_ASSEMBLED_MASS_FACTOR, "1", SOURCE_ASSUMED, "housing, shaft, bearings and end windings over the active stack; shared by both machines"),
+        parameter_row("front-motor", "efficiency", "Shaft efficiency at the corner point", MOTOR_EFFICIENCY, "1", SOURCE_CORRELATED, "lumped copper, iron, magnet and windage loss for a liquid-cooled traction machine; no loss map is claimed, so this stays declared rather than derived"),
+        parameter_row("front-inverter", "switching-frequency", "Switching frequency", INVERTER_SWITCHING_FREQUENCY_HZ, "Hz", SOURCE_ASSUMED, "shared silicon carbide switching frequency"),
+        parameter_row("front-inverter", "switching-energy", "Switching energy coefficient", INVERTER_SWITCHING_ENERGY_MJ_PER_A, "mJ/A", SOURCE_CORRELATED, "turn-on, turn-off and reverse-recovery energy per amp at the declared DC link voltage"),
+        parameter_row("front-inverter", "dc-link-ripple", "DC link ripple budget", INVERTER_DC_LINK_RIPPLE_V, "V", SOURCE_ASSUMED, "sizes the film capacitor, and through it the reconciled inverter mass"),
+        parameter_row("front-inverter", "capacitor-specific-mass", "Capacitor specific mass", INVERTER_CAPACITOR_KG_PER_MF, "kg/mF", SOURCE_CORRELATED, "900 V film capacitor mass per millifarad"),
+        parameter_row("front-inverter", "module-specific-mass", "Power module specific mass", INVERTER_MODULE_KG_PER_100A, "kg/100A", SOURCE_CORRELATED, "module, substrate and busbar mass per hundred amps per switch"),
+        parameter_row("brakes", "pad-friction", "Pad friction coefficient", PAD_FRICTION_COEFFICIENT, "1", SOURCE_CORRELATED, "cold organic pad against cast iron; the fade curve degrades it with disc temperature"),
+        parameter_row("brakes", "max-line-pressure", "Maximum line pressure", MAX_LINE_PRESSURE_PA, "Pa", SOURCE_ASSUMED, "160 bar at full pedal demand; the pedal-to-pressure map is taken as linear"),
+        parameter_row("brakes", "disc-density", "Disc material density", DISC_DENSITY_KG_M3, "kg/m^3", SOURCE_ASSUMED, "grey cast iron"),
+        parameter_row("brakes", "disc-specific-heat", "Disc specific heat", DISC_SPECIFIC_HEAT_J_KG_K, "J/(kg.K)", SOURCE_CORRELATED, "grey cast iron; with the swept mass this is the whole disc thermal capacity"),
+        parameter_row("brakes", "fade-onset", "Fade onset temperature", FADE_ONSET_TEMP_C, "degC", SOURCE_CORRELATED, "temperature above which the declared pad compound starts losing friction"),
+        parameter_row("brakes", "fade-rate", "Fade rate", FADE_RATE_PER_K, "1/K", SOURCE_CORRELATED, "fractional friction loss per kelvin above onset"),
+        parameter_row("brakes", "fade-floor", "Fade floor", FADE_FLOOR_FRACTION, "1", SOURCE_CORRELATED, "residual friction fraction the compound never falls below"),
+        parameter_row("brakes", "disc-cooling-base", "Disc cooling at rest", DISC_COOLING_BASE_W_PER_K, "W/K", SOURCE_CORRELATED, "natural convection and radiation from one disc"),
+        parameter_row("brakes", "disc-cooling-speed", "Disc cooling per unit speed", DISC_COOLING_SPEED_W_PER_K_MPS, "W/(K.m/s)", SOURCE_CORRELATED, "forced convection through the vanes, linear in road speed"),
+        parameter_row(spec.part_id, "section-width", "Section width", spec.section_width_m, "m", SOURCE_ASSUMED, "moulded tyre size 255/45 R21"),
+        parameter_row(spec.part_id, "aspect-ratio", "Aspect ratio", spec.aspect_ratio, "1", SOURCE_ASSUMED, "sidewall height as a fraction of section width"),
+        parameter_row(spec.part_id, "rim-diameter", "Rim diameter", spec.rim_diameter_in, "in", SOURCE_ASSUMED, "matches the declared alloy wheel"),
+        parameter_row(spec.part_id, "rolling-radius-factor", "Rolling radius factor", spec.rolling_radius_factor, "1", SOURCE_CORRELATED, "loaded rolling radius over unloaded radius for a laden radial tyre"),
+        parameter_row(spec.part_id, "load-index", "Load index mass", spec.load_index_kg, "kg", SOURCE_ASSUMED, "load index 106; four corners must cover the laden vehicle with margin"),
+        parameter_row(spec.part_id, "peak-friction", "Peak friction coefficient", spec.peak_friction, "1", SOURCE_CORRELATED, "dry asphalt summer compound at the reference load"),
+        parameter_row(spec.part_id, "slide-friction", "Sliding friction coefficient", spec.slide_friction, "1", SOURCE_CORRELATED, "past the peak of the slip curve; also the floor of the load-sensitivity model"),
+        parameter_row(spec.part_id, "load-sensitivity", "Friction load sensitivity", spec.load_sensitivity, "1", SOURCE_CORRELATED, "fractional friction loss per unit of relative overload; this is how added mass costs grip"),
+        parameter_row(spec.part_id, "friction-reference-load", "Friction reference load fraction", spec.friction_reference_load_fraction, "1", SOURCE_CORRELATED, "fraction of the load-index maximum at which the friction figures are quoted"),
+        parameter_row(spec.part_id, "cornering-stiffness", "Cornering stiffness per unit load", spec.cornering_stiffness_per_n, "1/rad", SOURCE_CORRELATED, "linear-range slip stiffness per newton of vertical load, so an axle stiffens as it is loaded"),
+        parameter_row(spec.part_id, "rolling-coefficient", "Rolling resistance coefficient", spec.rolling_coefficient, "1", SOURCE_CORRELATED, "standing-start value; ISO 28580 class for a low-rolling-resistance EV tyre"),
+        parameter_row(spec.part_id, "rolling-speed-coefficient", "Rolling resistance speed term", spec.rolling_speed_coefficient, "s^2/m^2", SOURCE_CORRELATED, "quadratic speed growth from carcass hysteresis"),
+        parameter_row(spec.part_id, "carcass-thickness", "Carcass thickness", spec.carcass_thickness_m, "m", SOURCE_ASSUMED, "mean rubber and belt thickness used for the reconciled tyre mass"),
+        parameter_row(spec.part_id, "carcass-density", "Carcass density", spec.carcass_density_kg_m3, "kg/m^3", SOURCE_ASSUMED, "rubber, steel belt and textile composite"),
+        parameter_row(pack.part_id, "module-count", "Module count", f64(pack.module_count), "1", SOURCE_ASSUMED, "checked against the declared part instance count"),
+        parameter_row(pack.part_id, "series-per-module", "Cells in series per module", f64(pack.series_per_module), "1", SOURCE_ASSUMED, "24 modules of 9 in series make the 216s string"),
+        parameter_row(pack.part_id, "parallel-per-module", "Cells in parallel per module", f64(pack.parallel_per_module), "1", SOURCE_ASSUMED, "sets pack capacity and divides the cell resistance"),
+        parameter_row(pack.part_id, "cell-nominal-voltage", "Cell nominal voltage", pack.cell_nominal_voltage_v, "V", SOURCE_ASSUMED, "prismatic nickel-manganese-cobalt chemistry"),
+        parameter_row(pack.part_id, "cell-capacity", "Cell capacity", pack.cell_capacity_ah, "Ah", SOURCE_ASSUMED, "with the series and parallel counts this is the whole pack energy"),
+        parameter_row(pack.part_id, "cell-resistance", "Cell internal resistance", pack.cell_resistance_ohm, "ohm", SOURCE_CORRELATED, "DC internal resistance of a power-oriented prismatic cell at 25 degrees"),
+        parameter_row(pack.part_id, "cell-specific-energy", "Cell specific energy", pack.cell_specific_energy_wh_kg, "Wh/kg", SOURCE_CORRELATED, "cell-level energy density; with the packaging factor it is the reconciled module mass"),
+        parameter_row(pack.part_id, "module-packaging-factor", "Module packaging factor", pack.module_packaging_factor, "1", SOURCE_ASSUMED, "busbars, frame, cooling plate and sensing over bare cell mass"),
+        parameter_row(pack.part_id, "module-interconnect-resistance", "Module interconnect resistance", pack.module_interconnect_resistance_ohm, "ohm", SOURCE_ASSUMED, "inter-module busbar and joint resistance"),
+        parameter_row(pack.part_id, "pack-bus-resistance", "Pack bus resistance", pack.pack_bus_resistance_ohm, "ohm", SOURCE_ASSUMED, "contactors, fuse and pack terminals"),
+        parameter_row(pack.part_id, "charge-c-rate", "Cell pulse charge rate", pack.cell_pulse_charge_c_rate, "1/h", SOURCE_CORRELATED, "regenerative charge acceptance for a bounded pulse; caps the derived regenerative power"),
+        parameter_row(pack.part_id, "discharge-c-rate", "Cell pulse discharge rate", pack.cell_pulse_discharge_c_rate, "1/h", SOURCE_CORRELATED, "peak discharge pulse the cell will take"),
+        parameter_row(gearbox.part_id, "stage-1-pinion", "First stage pinion pitch diameter", gearbox.first.pinion_pitch_diameter_m, "m", SOURCE_ASSUMED, "with the wheel diameter this is the 3.5:1 first stage"),
+        parameter_row(gearbox.part_id, "stage-1-wheel", "First stage wheel pitch diameter", gearbox.first.wheel_pitch_diameter_m, "m", SOURCE_ASSUMED, "first reduction wheel"),
+        parameter_row(gearbox.part_id, "stage-1-face", "First stage face width", gearbox.first.face_width_m, "m", SOURCE_ASSUMED, "helical face width; enters the reconciled gearbox mass only"),
+        parameter_row(gearbox.part_id, "stage-2-pinion", "Second stage pinion pitch diameter", gearbox.second.pinion_pitch_diameter_m, "m", SOURCE_ASSUMED, "with the wheel diameter this is the 2.6:1 second stage"),
+        parameter_row(gearbox.part_id, "stage-2-wheel", "Second stage wheel pitch diameter", gearbox.second.wheel_pitch_diameter_m, "m", SOURCE_ASSUMED, "output wheel on the differential carrier"),
+        parameter_row(gearbox.part_id, "stage-2-face", "Second stage face width", gearbox.second.face_width_m, "m", SOURCE_ASSUMED, "helical face width; enters the reconciled gearbox mass only"),
+        parameter_row(gearbox.part_id, "mesh-efficiency", "Mesh efficiency per stage", GEAR_MESH_EFFICIENCY, "1", SOURCE_CORRELATED, "loaded helical mesh, churning and bearing drag; applied once per stage"),
+        parameter_row(gearbox.part_id, "blank-web-factor", "Gear blank web factor", GEAR_BLANK_WEB_FACTOR, "1", SOURCE_ASSUMED, "webbed blank mass over the solid disc of the same pitch diameter"),
+        parameter_row(gearbox.part_id, "housing-mass-factor", "Gearbox housing mass factor", GEARBOX_HOUSING_MASS_FACTOR, "1", SOURCE_ASSUMED, "casing, shafts, bearings, oil and differential over the gear blanks"),
+    ]
+
+
+def hardware_parameters():
+    """The whole provenance ledger, built from the specification structs so it cannot drift."""
+    return (motor_parameters(front_motor_spec())
+        + motor_parameters(rear_motor_spec())
+        + inverter_parameters(front_inverter_spec())
+        + inverter_parameters(rear_inverter_spec())
+        + brake_parameters(front_brake_spec())
+        + brake_parameters(rear_brake_spec())
+        + shared_parameters())
+
+
+def motor_export(limits: MotorLimits):
+    return {
+        "part_id": limits.part_id,
+        "inverter_part_id": limits.inverter_part_id,
+        "effective_peak_current_a": limits.effective_peak_current_a,
+        "current_limited_by": limits.current_limited_by,
+        "peak_torque_nm": limits.peak_torque_nm,
+        "continuous_torque_nm": limits.continuous_torque_nm,
+        "base_speed_rpm": limits.base_speed_rpm,
+        "max_speed_rpm": limits.max_speed_rpm,
+        "constant_power_ratio": limits.constant_power_ratio,
+        "corner_power_kw": limits.corner_power_kw,
+        "power_factor": limits.power_factor,
+        "inverter_apparent_power_kva": limits.inverter_apparent_power_kva,
+        "inverter_peak_power_kw": limits.inverter_peak_power_kw,
+        "inverter_loss_kw": limits.inverter_loss_kw,
+        "dc_link_peak_current_a": limits.dc_link_peak_current_a,
+        "airgap_shear_stress_kpa": limits.airgap_shear_stress_kpa,
+    }
+
+
+def brake_export(limits: BrakeAxleLimits):
+    return {
+        "part_id": limits.part_id,
+        "axle": limits.axle,
+        "effective_radius_m": limits.effective_radius_m,
+        "piston_area_m2": limits.piston_area_m2,
+        "clamp_force_n": limits.clamp_force_n,
+        "corner_torque_nm": limits.corner_torque_nm,
+        "axle_force_n": limits.axle_force_n,
+        "disc_mass_kg": limits.disc_mass_kg,
+        "disc_thermal_capacity_j_k": limits.disc_thermal_capacity_j_k,
+    }
+
+
+def reconciliation_export(row: PartReconciliation):
+    return {
+        "part_id": row.part_id,
+        "resolved": row.resolved,
+        "declared_count": row.declared_count,
+        "expected_count": row.expected_count,
+        "declared_mass_kg": row.declared_mass_kg,
+        "derived_mass_kg": row.derived_mass_kg,
+        "mass_error_fraction": row.mass_error_fraction,
+        "tolerance_fraction": row.tolerance_fraction,
+        "derivation": row.derivation,
+        "passed": row.passed,
+    }
+
+
+pub def hardware_export() -> dict[str, any] !{}:
+    """API payload: the derived limits, the declared parameters behind them, and the reconciliation."""
+    limits = hardware_limits()
+    tire = limits.tire
+    pack = limits.pack
+    return {
+        "schema": "sema.circuitframe-hardware/v1",
+        "authority": "engineered component assumptions for a reconstruction; no dynamometer, pressure-rig, tyre-rig or cell-cycling evidence exists for any value here",
+        "method": "every performance limit is derived from the declared parameters of a part that already exists in vehicle.sema, and every specification is reconciled against that part's declared instance count and mass",
+        "front_motor": motor_export(limits.front_motor),
+        "rear_motor": motor_export(limits.rear_motor),
+        "front_brake": brake_export(limits.front_brake),
+        "rear_brake": brake_export(limits.rear_brake),
+        "tire": {
+            "part_id": tire.part_id,
+            "size": "255/45 R21",
+            "unloaded_radius_m": tire.unloaded_radius_m,
+            "rolling_radius_m": tire.rolling_radius_m,
+            "rated_load_n": tire.rated_load_n,
+            "friction_reference_load_n": tire.friction_reference_load_n,
+            "peak_friction": tire.peak_friction,
+            "slide_friction": tire.slide_friction,
+            "load_sensitivity": tire.load_sensitivity,
+            "cornering_stiffness_per_n": tire.cornering_stiffness_per_n,
+            "rolling_coefficient": tire.rolling_coefficient,
+            "rolling_speed_coefficient": tire.rolling_speed_coefficient,
+        },
+        "pack": {
+            "part_id": pack.part_id,
+            "cell_count": pack.cell_count,
+            "series_count": pack.series_count,
+            "parallel_count": pack.parallel_count,
+            "energy_kwh": pack.energy_kwh,
+            "nominal_voltage_v": pack.nominal_voltage_v,
+            "resistance_ohm": pack.resistance_ohm,
+            "charge_power_kw": pack.charge_power_kw,
+            "discharge_power_kw": pack.discharge_power_kw,
+            "mass_kg": pack.mass_kg,
+        },
+        "driveline": {
+            "part_id": "reduction-gears",
+            "final_drive_ratio": limits.final_drive_ratio,
+            "gearbox_efficiency": limits.gearbox_efficiency,
+            "motor_efficiency": limits.motor_efficiency,
+            "inverter_efficiency": limits.inverter_efficiency,
+            "top_speed_mps": limits.driveline_top_speed_mps,
+        },
+        "limits": {
+            "max_motor_torque_nm": limits.max_motor_torque_nm,
+            "max_drive_power_kw": limits.max_drive_power_kw,
+            "max_brake_force_n": limits.max_brake_force_n,
+            "max_regenerative_force_n": limits.max_regenerative_force_n,
+            "max_regenerative_power_kw": limits.max_regenerative_power_kw,
+            "regenerative_front_share": limits.regenerative_front_share,
+            "max_line_pressure_pa": limits.max_line_pressure_pa,
+            "pad_friction": limits.pad_friction,
+            "fade_onset_temp_c": limits.fade_onset_temp_c,
+            "fade_rate_per_k": limits.fade_rate_per_k,
+            "fade_floor_fraction": limits.fade_floor_fraction,
+        },
+        "chain": {
+            "drive": "front-motor + rear-motor peak shaft torque at the effective peak current -> reduction-gears final drive and mesh efficiency -> tires rolling radius -> wheel force, held above the machine's own base speed to its corner shaft power and bounded by that axle's tyre friction circle. Where the inverter's current rating is below the winding rating it is the inverter that set the torque, and `current_limited_by` names which one did",
+            "brake": "pedal demand -> brakes line pressure -> caliper clamp force -> corner torque at the derived effective radius -> tires rolling radius -> axle force, then bounded by the tyre friction circle on that axle's live vertical load",
+            "energy": "battery-modules cells -> pack energy, nominal voltage and internal resistance -> terminal power and regenerative charge acceptance",
+        },
+        "parameters": hardware_parameters(),
+        "reconciliation": [reconciliation_export(row) for row in part_reconciliation()],
+        "scientific_validated": false,
+    }
+
+
+pub def hardware_equations() -> list[dict[str, str]] !{}:
+    """Manifest rows for the hardware model, in the same shape as physics.sema:dynamics_equations()."""
+    return [
+        {"id": "ipm-torque", "source": "ipm_shaft_torque", "expression": "T = 3/2 p I cos(gamma) (lambda_m + (L_q - L_d) I sin(gamma))", "unit": "N.m", "owner": "Sema interior-permanent-magnet machine on declared winding parameters (solved on assumed inputs)"},
+        {"id": "stator-flux", "source": "stator_flux_linkage", "expression": "psi_s = sqrt((lambda_m - L_d I sin gamma)^2 + (L_q I cos gamma)^2)", "unit": "Wb", "owner": "Sema machine flux at the peak-torque operating point (solved)"},
+        {"id": "base-speed", "source": "voltage_limited_speed", "expression": "omega_m = V_dc / (sqrt(3) psi_s p)", "unit": "rad/s", "owner": "Sema space-vector voltage ceiling; start of the constant-power region (solved)"},
+        {"id": "inverter-power", "source": "motor_limits", "expression": "P_inv = 3/2 (V_dc/sqrt3) I cos(phi) - 6 f_sw k_sw I - 3 (I/sqrt2)^2 R_on", "unit": "kW", "owner": "Sema inverter apparent power at the derived corner power factor, less switching and conduction loss (solved on correlated loss coefficients)"},
+        {"id": "airgap-shear", "source": "airgap_shear_stress", "expression": "sigma = T / (2 pi r_rotor^2 l_stack)", "unit": "Pa", "owner": "Sema machine sizing check; a credible liquid-cooled peak is 40-55 kPa (correlated)"},
+        {"id": "brake-effective-radius", "source": "uniform_pressure_radius", "expression": "r_eff = 2/3 (r_o^3 - r_i^3) / (r_o^2 - r_i^2)", "unit": "m", "owner": "Sema uniform-pressure pad sweep (solved)"},
+        {"id": "brake-clamp", "source": "caliper_clamp_force", "expression": "F_clamp = p_line n_piston pi (d_bore/2)^2", "unit": "N", "owner": "Sema hydraulic caliper (exact)"},
+        {"id": "brake-torque", "source": "corner_brake_torque", "expression": "T_corner = 2 mu_pad F_clamp r_eff", "unit": "N.m", "owner": "Sema friction brake, two pads per disc (exact on a correlated pad friction)"},
+        {"id": "brake-fade", "source": "brake_fade_factor", "expression": "mu(T) = max(f_floor, 1 - k_fade max(0, T_disc - T_onset)) mu_pad", "unit": "1", "owner": "Sema pad fade curve above the declared onset temperature (correlated)"},
+        {"id": "disc-thermal-mass", "source": "brake_axle_limits", "expression": "C_disc = rho_iron pi (r_o^2 - r_hat^2) t phi_vent c_iron", "unit": "J/K", "owner": "Sema vented swept-volume disc thermal mass (solved on assumed geometry)"},
+        {"id": "tire-load-sensitivity", "source": "tire_friction", "expression": "mu(F_z) = clamp(mu_peak (1 - k_load (F_z/F_ref - 1)), mu_slide, mu_peak)", "unit": "1", "owner": "Sema tyre load sensitivity; this is why added mass buys less grip than it costs (correlated)"},
+        {"id": "tire-rolling", "source": "rolling_coefficient", "expression": "f_r(v) = f_0 + f_2 v^2", "unit": "1", "owner": "Sema rolling resistance with a quadratic speed term (correlated)"},
+        {"id": "tire-radius", "source": "tire_limits", "expression": "r_roll = k_roll (d_rim/2 + w_section a_ratio)", "unit": "m", "owner": "Sema moulded tyre size to loaded rolling radius (solved on a correlated deflection factor)"},
+        {"id": "pack-topology", "source": "pack_limits", "expression": "E = n_s n_p V_cell C_cell; V = n_s V_cell; R = n_s R_cell / n_p + n_mod R_link + R_bus", "unit": "kWh, V, ohm", "owner": "Sema series-parallel cell summation over the declared modules (solved)"},
+        {"id": "pack-mass-closure", "source": "reconcile_part", "expression": "|m_derived - m_declared| / m_declared <= tol", "unit": "1", "owner": "Sema specification-to-part reconciliation; fails the build on drift (solved)"},
+        {"id": "final-drive", "source": "final_drive_ratio", "expression": "i = (d_w1/d_p1) (d_w2/d_p2)", "unit": "1", "owner": "Sema two-stage helical reduction from the declared pitch diameters (exact)"},
+    ]
+
+
+test "every hardware specification resolves to a declared part with the declared count and mass":
+    rows = part_reconciliation()
+    ensure len(rows) == 8
+    for row in rows:
+        ensure row.resolved
+        ensure row.declared_count == row.expected_count
+        ensure row.mass_error_fraction <= row.tolerance_fraction
+        ensure row.passed
+    ensure declared_part("battery-modules").count == 24
+    ensure declared_part("brakes").count == 4
+    ensure declared_part("tires").count == 4
+    ensure declared_part("reduction-gears").count == 2
+
+
+test "derived pack energy, nominal voltage and mass land on the declared pack":
+    pack = pack_limits()
+    ensure pack.cell_count == 432 and pack.series_count == 216 and pack.parallel_count == 2
+    ensure pack.energy_kwh > 91.0 and pack.energy_kwh < 93.0
+    ensure pack.nominal_voltage_v > 760.0 and pack.nominal_voltage_v < 840.0
+    ensure abs(pack.mass_kg - 438.0) < 0.02 * 438.0
+    ensure pack.resistance_ohm > 0.0 and pack.resistance_ohm < 0.15
+    ensure pack.charge_power_kw > 150.0 and pack.charge_power_kw < 220.0
+    ensure pack.discharge_power_kw > pack.charge_power_kw
+
+
+test "the declared reduction stages make the 9.1 final drive and a credible tyre radius":
+    limits = hardware_limits()
+    ensure abs(limits.final_drive_ratio - 9.1) < 0.000000001
+    ensure abs(limits.tire.rolling_radius_m - 0.3695) < 0.005
+    ensure limits.tire.rolling_radius_m < limits.tire.unloaded_radius_m
+    ensure limits.driveline_top_speed_mps > 55.0 and limits.driveline_top_speed_mps < 90.0
+
+
+test "each machine runs at the lower of its own winding limit and its inverter rating":
+    limits = hardware_limits()
+    ensure limits.front_motor.current_limited_by == "motor-winding"
+    ensure limits.rear_motor.current_limited_by == "inverter-rating"
+    ensure limits.rear_motor.effective_peak_current_a == rear_inverter_spec().peak_phase_current_a
+    ensure limits.front_motor.effective_peak_current_a == front_motor_spec().peak_phase_current_a
+    ensure limits.rear_motor.peak_torque_nm > limits.front_motor.peak_torque_nm
+    for motor in [limits.front_motor, limits.rear_motor]:
+        ensure motor.airgap_shear_stress_kpa > 30.0 and motor.airgap_shear_stress_kpa < 60.0
+        ensure motor.constant_power_ratio > 2.5 and motor.constant_power_ratio < 5.0
+        ensure motor.base_speed_rpm > 3000.0 and motor.base_speed_rpm < 6500.0
+        ensure motor.power_factor > 0.8
+        ensure motor.dc_link_peak_current_a < 520.0
+
+
+test "the derived limits reproduce the literals they replace":
+    limits = hardware_limits()
+    ensure abs(limits.max_motor_torque_nm - 660.0) < 0.02 * 660.0
+    ensure abs(limits.max_drive_power_kw - 320.0) < 0.06 * 320.0
+    ensure abs(limits.pack.energy_kwh - 92.0) < 0.02 * 92.0
+    ensure limits.max_regenerative_force_n > 5000.0 and limits.max_regenerative_force_n < 7000.0
+    # The 180 kW regenerative literal is what the declared cells will accept, and the pack lands on
+    # it. The machines cannot deliver it: two liquid-cooled stators generate 133 kW at their
+    # continuous rating, so the recovery limit is the drive units, not the pack.
+    ensure abs(limits.pack.charge_power_kw - 180.0) < 0.06 * 180.0
+    ensure limits.max_regenerative_power_kw < limits.pack.charge_power_kw
+    ensure limits.max_regenerative_power_kw > 110.0 and limits.max_regenerative_power_kw < 160.0
+    # The brake force is the one limit that must not reproduce its literal: 14.5 kN was below the
+    # tyre limit at kerb mass, which would make every stop brake-bound. A real system is sized above
+    # the contact patch it feeds.
+    ensure limits.max_brake_force_n > 25000.0
+
+
+test "the provenance ledger covers every specification and carries only known source tags":
+    rows = hardware_parameters()
+    ensure len(rows) >= 80
+    mut seen = []
+    for row in rows:
+        ensure row["source"] == SOURCE_SOLVED or row["source"] == SOURCE_CORRELATED or row["source"] == SOURCE_ASSUMED
+        ensure len(str(row["note"])) > 0
+        ensure not contains_id(seen, str(row["id"]))
+        seen = seen + [str(row["id"])]
+    for part_id in ["front-motor", "rear-motor", "front-inverter", "rear-inverter", "brakes", "tires", "battery-modules", "reduction-gears"]:
+        ensure ledger_covers(rows, part_id)
+
+
+def contains_id(seen: list[str], value: str):
+    for item in seen:
+        if item == value:
+            return true
+    return false
+
+
+def ledger_covers(rows: list[dict[str, any]], part_id: str):
+    for row in rows:
+        if row["part_id"] == part_id:
+            return true
+    return false
+
+
+test "the ledger reports the same numbers the specification structs carry":
+    rows = hardware_parameters()
+    motor = rear_motor_spec()
+    pack = pack_spec()
+    mut checked = 0
+    for row in rows:
+        if row["id"] == "rear-motor.magnet-flux-linkage":
+            ensure row["value"] == motor.magnet_flux_linkage_wb
+            checked = checked + 1
+        if row["id"] == "rear-motor.peak-phase-current":
+            ensure row["value"] == motor.peak_phase_current_a
+            checked = checked + 1
+        if row["id"] == "battery-modules.cell-capacity":
+            ensure row["value"] == pack.cell_capacity_ah
+            checked = checked + 1
+        if row["id"] == "brakes.front.piston-bore":
+            ensure row["value"] == front_brake_spec().piston_bore_m
+            checked = checked + 1
+    ensure checked == 4
+
+
+test "the export carries the derived limits, the parameters and the reconciliation":
+    payload = hardware_export()
+    ensure payload["schema"] == "sema.circuitframe-hardware/v1"
+    ensure len(payload["reconciliation"]) == 8
+    ensure len(payload["parameters"]) >= 80
+    ensure payload["limits"]["max_motor_torque_nm"] > 600.0
+    ensure payload["front_motor"]["current_limited_by"] == "motor-winding"
+    ensure payload["rear_motor"]["current_limited_by"] == "inverter-rating"
+    for row in payload["reconciliation"]:
+        ensure row["passed"] and row["resolved"]
+    rows = hardware_equations()
+    ensure len(rows) >= 12
+    for row in rows:
+        ensure len(row["id"]) > 0 and len(row["source"]) > 0 and len(row["expression"]) > 0 and len(row["unit"]) > 0 and len(row["owner"]) > 0
+
+
+test "tyre friction falls as the corner it carries is loaded":
+    tire = tire_limits()
+    light = tire_friction(tire.peak_friction, tire.slide_friction, tire.load_sensitivity, tire.friction_reference_load_n, 0.5 * tire.friction_reference_load_n)
+    reference = tire_friction(tire.peak_friction, tire.slide_friction, tire.load_sensitivity, tire.friction_reference_load_n, tire.friction_reference_load_n)
+    heavy = tire_friction(tire.peak_friction, tire.slide_friction, tire.load_sensitivity, tire.friction_reference_load_n, 2.0 * tire.friction_reference_load_n)
+    ensure abs(reference - tire.peak_friction) < 0.000000001
+    ensure light == tire.peak_friction
+    ensure heavy < reference
+    ensure heavy >= tire.slide_friction
+    ensure tire_friction(tire.peak_friction, tire.slide_friction, tire.load_sensitivity, tire.friction_reference_load_n, 20.0 * tire.friction_reference_load_n) == tire.slide_friction
+
+
+test "pad friction is unaffected below the fade onset and degrades above it":
+    limits = hardware_limits()
+    cold = brake_fade_factor(limits.fade_onset_temp_c - 100.0, limits.fade_onset_temp_c, limits.fade_rate_per_k, limits.fade_floor_fraction)
+    warm = brake_fade_factor(limits.fade_onset_temp_c + 200.0, limits.fade_onset_temp_c, limits.fade_rate_per_k, limits.fade_floor_fraction)
+    cooked = brake_fade_factor(limits.fade_onset_temp_c + 2000.0, limits.fade_onset_temp_c, limits.fade_rate_per_k, limits.fade_floor_fraction)
+    ensure cold == 1.0
+    ensure warm < 1.0 and warm > limits.fade_floor_fraction
+    ensure cooked == limits.fade_floor_fraction

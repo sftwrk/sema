@@ -7,7 +7,7 @@ from pilot.simulation import generate_world, observations
 from std.adaptive_dynamics import ModelLifecycle, ValidationStatus
 
 
-def run_pilot() -> Result[PilotReport, str] !{}:
+pub def run_pilot() -> Result[PilotReport, str] !{}:
     steps = 40
     shift_step = 18
     dt = 0.02
@@ -83,5 +83,5 @@ circuit execute_pilot() -> Result[PilotReport, str] !{observe.record}:
             return Ok(report)
 
 
-def main() -> Result[PilotReport, str] !{observe.record}:
+def main() !{observe.record}:
     return execute_pilot()

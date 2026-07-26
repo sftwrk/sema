@@ -1,0 +1,955 @@
+"""Automotive-native Sema HTTP service for CircuitFrame Lab.
+
+Everything expensive is solved once when the service starts: the source-panel aerodynamic basis, both
+reduced-order surrogates, the mass and joint budget, and the four printed-circuit boards with their DC
+nodal solutions. The 20 Hz drive loop and the on-demand wind-tunnel measurement then reuse those caches.
+"""
+
+import http
+import math
+from std.adaptive_dynamics import RegimeStatus, append_bounded
+from std.json import decode as decode_json, encode as encode_json
+from magna_ev_digital_twin.adaptation import evaluate_yaw_candidate, initial_aero_detector, regime_label, retained_adaptation, update_aero_detector
+from magna_ev_digital_twin.aero import aero_basis_export, aero_equations, aero_solve
+from magna_ev_digital_twin.assembly import assembly_equations, assembly_export
+from magna_ev_digital_twin.hardware import hardware_equations, hardware_export
+from magna_ev_digital_twin.authoring import compile_circuit_description
+from magna_ev_digital_twin.candidate import optimize_panel
+from magna_ev_digital_twin.pcb import pcb_equations, pcb_export
+from magna_ev_digital_twin.physics import ControlInput, PhysicsContext, aero_holdout_metrics, dynamics_equations, initial_vehicle_state, physics_context, step_vehicle
+from magna_ev_digital_twin.vehicle import source_gate, vehicle_manifest, vehicle_net_comparison
+
+assure silver
+
+
+MAX_WIND_MPS = 60.0
+AERO_PROVENANCE = {
+    "cd": "solved+correlated",
+    "cl": "solved+correlated",
+    "cy": "solved+correlated",
+    "cmz": "solved+correlated",
+    "cd_pressure": "solved topology + correlated base pressure",
+    "cd_base": "solved topology + correlated base pressure",
+    "cd_friction": "correlated",
+    "cd_wheels": "correlated",
+    "drag_n": "solved+correlated",
+    "lift_n": "solved+correlated",
+    "side_n": "solved+correlated",
+    "yaw_moment_nm": "solved+correlated",
+    "front_lift_n": "solved+correlated",
+    "rear_lift_n": "solved+correlated",
+    "dynamic_pressure_pa": "exact",
+    "reynolds_number": "exact",
+    "separation_x_m": "solved",
+    "cp_min": "solved",
+    "cp_max": "solved",
+    "base_pressure_coefficient": "correlated",
+    "wake_width_m": "solved",
+    "wake_deficit_fraction": "correlated",
+    "wake_shedding_hz": "correlated",
+    "turbulence_intensity": "correlated",
+    "wake_recirculation_length_m": "correlated",
+    "dalembert_residual_cd": "numerical",
+    "solver_residual": "numerical",
+    "force_closure_residual": "numerical",
+}
+AERO_METHOD = "3D constant-strength source-panel solve with an image ground plane, closed by an empirical viscous and base-pressure model; not a governing CFD field"
+RESIDUAL_HISTORY_CAPACITY = 120
+SWEEP_STEPS = 200
+SWEEP_RAMP_STEPS = 40
+SWEEP_TARGET_SIDESLIP_DEG = 25.0
+SWEEP_MIN_WIND_MPS = 6.0
+SWEEP_MAX_WIND_MPS = 30.0
+# The candidate's declared validity region, mirrored from `evaluate_yaw_candidate` in adaptation.sema
+# so the viewer can state the limits before a demonstration runs instead of hard-coding them.
+# `the declared validity region is published and enforced` pins the two together.
+ENVELOPE_MAX_SPEED_MPS = 55.0
+ENVELOPE_MAX_SIDESLIP_DEG = 35.0
+CALM_MODEL_ID = "aero-rom-calm-v1"
+SAMPLED_EQUATION_IDS = ["surrogate-fit", "mass-budget", "panel-neumann", "panel-influence", "panel-ground-image", "centre-of-mass", "parallel-axis", "axle-load-split", "four-bar-closure", "motion-ratio", "air-spring", "bump-steer", "ipm-torque", "stator-flux", "base-speed", "inverter-power", "airgap-shear", "brake-effective-radius", "brake-clamp", "brake-torque", "disc-thermal-mass", "tire-radius", "pack-topology", "pack-mass-closure", "final-drive"]
+PER_STEP_EQUATION_IDS = ["thermal-network"]
+THERMAL_EQUATION_IDS = ["thermal-network", "thermal-tire", "thermal-stability"]
+
+
+def response(status: int, body: any) !{}:
+    return {
+        "status": status,
+        "content_type": "application/json",
+        "headers": {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
+        "body": encode_json(body),
+    }
+
+
+def error_response(status: int, code: str, detail: str) !{}:
+    return response(status, {"schema": "sema.circuitframe-error/v1", "error": code, "detail": detail})
+
+
+def physical_actions_allowed():
+    return source_gate()["physical_completeness"]
+
+
+def evidence_export_allowed():
+    return source_gate()["presentation_qualified"]
+
+
+def initial_session(context: PhysicsContext):
+    detector = initial_aero_detector()
+    return {
+        "generation": 0,
+        "sequence": 0,
+        "state_version": 0,
+        "state": initial_vehicle_state(),
+        "frame": None,
+        "detector": detector,
+        "model_id": "aero-rom-calm-v1",
+        "adaptation": retained_adaptation(detector, "aero-rom-calm-v1"),
+        "candidate": None,
+        "panel_width_mm": 90.0,
+        "vehicle_revision": 1,
+        "assembly_step": 11,
+        "configuration_variant": "circuitframe",
+        "context": context,
+        "aero_basis_payload": None,
+        "pcb_payload": None,
+        "assembly_payload": None,
+        "hardware_payload": None,
+        "residual_history": initial_residual_history(),
+        "sweep": idle_sweep(),
+    }
+
+
+def cached_aero_basis(session: dict[str, any]):
+    if session["aero_basis_payload"] is None:
+        session["aero_basis_payload"] = aero_basis_export(session["context"].basis)
+    return session["aero_basis_payload"]
+
+
+def cached_pcb(session: dict[str, any]):
+    if session["pcb_payload"] is None:
+        session["pcb_payload"] = pcb_export()
+    return session["pcb_payload"]
+
+
+def cached_assembly(session: dict[str, any]):
+    if session["assembly_payload"] is None:
+        session["assembly_payload"] = assembly_export()
+    return session["assembly_payload"]
+
+
+def cached_hardware(session: dict[str, any]):
+    """The derived component limits and their reconciliation. Solved once with the context."""
+    if session["hardware_payload"] is None:
+        session["hardware_payload"] = hardware_export()
+    return session["hardware_payload"]
+
+
+def progress_report():
+    return [
+        {"id": "foundation", "label": "Sema automotive core", "percent": 100, "state": "implemented"},
+        {"id": "vehicle", "label": "Evidence-aware EV reconstruction", "percent": 88, "state": "attributed exterior with separated wheel surfaces plus 737-feature FreeCAD/OCCT mechanical assembly, source-measured wheel/body clearances, wheelhouse-cut chassis, axle-bounded battery packaging, mounted controllers, wheel/occupant route collision gates, declared-part semantic ledger, and source-gated browser LODs; OEM manufacturing authority and validation remain open"},
+        {"id": "circuit", "label": "Conventional / CircuitFrame E/E", "percent": 78, "state": "four reconstructed boards with pin-level nets, layer stackups, routed copper, vias and DC modified-nodal-analysis solutions, IPC-2221 conductor sizing, IEC 60664-1 creepage gates, generated netlists, and a quantified harness-versus-structural-conductor comparison over the same nine vehicle nets; packaging, EMC, shielding and physical validation remain open"},
+        {"id": "motion", "label": "Coupled vehicle dynamics", "percent": 72, "state": "live longitudinal, lateral, yaw, tire, equivalent-circuit battery and eight-node coupled thermal network driven by mass, centre of gravity and yaw inertia summed from the declared part placements; production parameterisation and correlation absent"},
+        {"id": "flow", "label": "Aerodynamics", "percent": 74, "state": "240-panel constant-strength source solve with an image ground plane, two exact freestream modes, Stratford separation walks and a calibrated base-pressure closure produce yaw-dependent drag, lift, side force and yaw moment; the browser advects smoke through the same solved singularity field. Governing CFD, wind-tunnel correlation and transient wake resolution remain absent"},
+        {"id": "build", "label": "Manufacturing and robot sequence", "percent": 40, "state": "complete canonical assembly by default with operation scrubbing, named parametric robot/cell geometry, and declared-operation replay; reach, collision, tooling, and process feasibility remain unvalidated"},
+        {"id": "experience", "label": "Premium web experience", "percent": 94, "state": "attributed metallic exterior, source-gated mechanical LODs, engineering cutaways, model-matched wheel kinematics, configuration comparison, wind-tunnel smoke and surface-pressure modes, live multiphysics, and evidence-aware inspection"},
+        {"id": "handoff", "label": "Engineering export", "percent": 58, "state": "source ledger, evidence manifest, selected-configuration GLB, FCStd/STEP engineering reconstruction, generated board netlists, and semantic BOM/BOP declarations available; receiving-tool reconciliation and FMI remain unavailable"},
+    ]
+
+
+def contains(values: list[str], value: str):
+    for item in values:
+        if item == value:
+            return true
+    return false
+
+
+def equation_phase(id: str, live: bool):
+    """Where a body is evaluated: inside every 20 Hz step, once at startup, or only when asked."""
+    if contains(SAMPLED_EQUATION_IDS, id):
+        return "sampled"
+    if contains(PER_STEP_EQUATION_IDS, id):
+        return "per_step"
+    return "on_demand" if not live else "per_step"
+
+
+def grouped_equations(rows: list[dict[str, str]], group: str, live: bool):
+    """Tag each declared equation with the subsystem that owns it and when its body runs."""
+    return [{"id": row["id"], "source": row["source"], "expression": row["expression"], "unit": row["unit"], "owner": row["owner"], "group": "thermal network" if contains(THERMAL_EQUATION_IDS, row["id"]) else group, "phase": equation_phase(row["id"], live)} for row in rows]
+
+
+def initial_residual_history():
+    return {"residual": [], "score": [], "count": 0, "last_sequence": 0, "activated_at_sequence": 0}
+
+
+def pushed_residual_history(history: dict[str, any], residual: f64, score: f64, sequence: int, activated: bool) !{}:
+    """Bounded ring of the surrogate-versus-solved residual and the detector score that tracks it."""
+    return {
+        "residual": append_bounded(history["residual"], residual, RESIDUAL_HISTORY_CAPACITY),
+        "score": append_bounded(history["score"], score, RESIDUAL_HISTORY_CAPACITY),
+        "count": history["count"] + 1,
+        "last_sequence": sequence,
+        "activated_at_sequence": sequence if activated else history["activated_at_sequence"],
+    }
+
+
+def idle_sweep():
+    return {"active": false, "index": 0, "commanded_wind_mps": 0.0, "commanded_yaw_deg": 0.0, "restarted_from_calm": false}
+
+
+def sweep_command(index: int, speed_mps: f64):
+    """Wind speed and bearing that put the apparent wind at the scripted sideslip. Returns [m/s, deg].
+
+    The demonstration commands a sideslip, not a wind. A fixed crosswind that walks a parked car
+    clear of the calm model's window barely moves the apparent angle at motorway speed, so a fixed
+    wind would quietly stop demonstrating anything above about 30 m/s. Solving the wind vector for
+    the target angle keeps it meaningful at any road speed, and both commanded values are published
+    every step so nothing about the operating point is hidden.
+    """
+    target_rad = SWEEP_TARGET_SIDESLIP_DEG * min(1.0, f64(index) / f64(SWEEP_RAMP_STEPS)) * math.pi / 180.0
+    lateral_demand = max(0.0, speed_mps) * math.sin(target_rad)
+    wind = max(SWEEP_MIN_WIND_MPS, min(SWEEP_MAX_WIND_MPS, lateral_demand / 0.8))
+    bearing = target_rad + math.asin(min(1.0, lateral_demand / wind))
+    return [wind, bearing * 180.0 / math.pi]
+
+
+def advanced_sweep(sweep: dict[str, any], controls: ControlInput):
+    if not sweep["active"]:
+        return sweep
+    index = sweep["index"] + 1
+    return {"active": index < SWEEP_STEPS, "index": index, "commanded_wind_mps": controls.wind_mps, "commanded_yaw_deg": controls.wind_yaw_deg, "restarted_from_calm": sweep["restarted_from_calm"]}
+
+
+def detector_body(session: dict[str, any]):
+    detector = session["detector"]
+    return {
+        "score": detector.score,
+        "threshold": detector.score_threshold,
+        "status": regime_label(detector),
+        "consecutive_high": detector.consecutive_high,
+        "required_consecutive": detector.required_consecutive,
+        "window_size": detector.window_size,
+        "min_samples": detector.min_samples,
+        "baseline_mean": detector.baseline_mean,
+        "baseline_scale": detector.baseline_scale,
+    }
+
+
+def residual_history_body(session: dict[str, any]):
+    """The whole ring, served on status only; a step carries one new sample and the client appends."""
+    history = session["residual_history"]
+    return {
+        "capacity": RESIDUAL_HISTORY_CAPACITY,
+        "count": history["count"],
+        "last_sequence": history["last_sequence"],
+        "activated_at_sequence": history["activated_at_sequence"],
+        "threshold": session["detector"].score_threshold,
+        "residual": history["residual"],
+        "score": history["score"],
+    }
+
+
+def sweep_body(session: dict[str, any]):
+    sweep = session["sweep"]
+    return {
+        "kind": "scripted demonstration: a bounded ramp that walks the apparent-wind sideslip out of the calm surrogate's fitted window and holds it there. The detector, the validation gate and any activation that follow are the ordinary live lifecycle, not a replay",
+        "active": sweep["active"],
+        "step_index": sweep["index"],
+        "total_steps": SWEEP_STEPS,
+        "remaining_steps": max(0, SWEEP_STEPS - sweep["index"]),
+        "ramp_steps": SWEEP_RAMP_STEPS,
+        "target_sideslip_deg": SWEEP_TARGET_SIDESLIP_DEG,
+        "min_wind_mps": SWEEP_MIN_WIND_MPS,
+        "max_wind_mps": SWEEP_MAX_WIND_MPS,
+        "envelope_max_speed_mps": ENVELOPE_MAX_SPEED_MPS,
+        "envelope_max_sideslip_deg": ENVELOPE_MAX_SIDESLIP_DEG,
+        "drives": ["wind_mps", "wind_yaw_deg"],
+        "commanded_wind_mps": sweep["commanded_wind_mps"],
+        "commanded_yaw_deg": sweep["commanded_yaw_deg"],
+        "restarted_from_calm": sweep["restarted_from_calm"],
+    }
+
+
+def all_equations():
+    return (grouped_equations(dynamics_equations(), "dynamics", true)
+        + grouped_equations(aero_equations(), "aero panel solve", true)
+        + grouped_equations(pcb_equations(), "board analysis", false)
+        + grouped_equations(assembly_equations(), "assembly", false)
+        + grouped_equations(hardware_equations(), "declared hardware", false))
+
+
+def status_body(session: dict[str, any]):
+    context = session["context"]
+    parameters = context.parameters
+    return {
+        "schema": "sema.circuitframe-live-status/v1",
+        "backend": "Sema",
+        "configuration_id": "circuitframe_gt_01",
+        "configuration_variant": session["configuration_variant"],
+        "configuration_revision": session["vehicle_revision"],
+        "generation": session["generation"],
+        "sequence": session["sequence"],
+        "state_version": session["state_version"],
+        "update_hz": 20,
+        "state": session["state"],
+        "frame": session["frame"],
+        "model_id": session["model_id"],
+        "adaptation": session["adaptation"],
+        "detector": detector_body(session),
+        "residual_history": residual_history_body(session),
+        "sweep": sweep_body(session),
+        "equations": all_equations(),
+        "vehicle": vehicle_manifest(session["configuration_variant"]),
+        "vehicle_nets": vehicle_net_comparison(),
+        "panel": {"id": "sill-panel-left", "width_mm": session["panel_width_mm"], "revision": session["vehicle_revision"], "fidelity": "derived"},
+        "assembly_step": session["assembly_step"],
+        "progress": progress_report(),
+        "mass_properties": {
+            "total_mass_kg": parameters.mass_kg,
+            "cg_to_front_axle_m": parameters.cg_to_front_axle_m,
+            "cg_to_rear_axle_m": parameters.cg_to_rear_axle_m,
+            "cg_height_m": parameters.cg_height_m,
+            "yaw_inertia_kg_m2": parameters.yaw_inertia_kg_m2,
+            "wheelbase_m": parameters.wheelbase_m,
+            "track_m": parameters.track_m,
+            "front_mass_fraction": parameters.front_mass_fraction,
+            "source": "mass, centre of gravity and yaw inertia summed from the declared part placements in assembly.sema; track read from the declared suspension hardpoints",
+        },
+        "hardware": cached_hardware(session),
+        "surrogates": {
+            "active": {"id": context.calm.model_id, "fit_max_yaw_deg": context.calm.fit_max_yaw_rad * 180.0 / 3.141592653589793, "fit_nodes": context.calm.fit_nodes, "fit_rms_cd": context.calm.fit_rms_cd},
+            "candidate": {"id": context.crosswind.model_id, "fit_max_yaw_deg": context.crosswind.fit_max_yaw_rad * 180.0 / 3.141592653589793, "fit_nodes": context.crosswind.fit_nodes, "fit_rms_cd": context.crosswind.fit_rms_cd},
+            "holdout": aero_holdout_metrics(context),
+        },
+        "capabilities": {
+            "live_reduced_dynamics": true,
+            "coupled_longitudinal_lateral_yaw": true,
+            "equivalent_circuit_battery": true,
+            "coupled_thermal_network": true,
+            "derived_mass_budget": true,
+            "derived_hardware_limits": true,
+            "component_reconciled_performance": true,
+            "source_panel_aerodynamics": true,
+            "yaw_dependent_aero_coefficients": true,
+            "wind_tunnel_measurement": true,
+            "surface_pressure_field": true,
+            "pin_level_netlist": true,
+            "dc_nodal_analysis": true,
+            "ipc_conductor_sizing": true,
+            "kinematic_joint_model": true,
+            "adaptive_aero_model": true,
+            "candidate_search_algorithm": true,
+            "physical_candidate_evaluation": false,
+            "robot_kinematic_replay": true,
+            "parametric_mechanical_assembly": true,
+            "step_engineering_reconstruction": true,
+            "evidence_export": true,
+            "qualification_matrix": true,
+            "governing_cfd": false,
+            "governing_structural_dynamics": false,
+            "manufacturing_cad_authority": false,
+            "decision_authority": false,
+        },
+        "fidelity": {
+            "vehicle_geometry": "CC BY community exterior + source-gated FreeCAD/OCCT engineering reconstruction; not OEM manufacturing CAD",
+            "dynamics": "live coupled reduced longitudinal/lateral/yaw/tire model on assembly-derived inertia, with every performance limit derived from the declared motors, inverters, brakes, tyres, pack and reduction gears and reconciled against those parts' declared counts and masses; uncorrelated parameters and no dynamometer, pressure-rig, tyre-rig or cell-cycling evidence",
+            "aerodynamics": AERO_METHOD,
+            "electrical": "live equivalent-circuit battery plus DC modified-nodal-analysis over reconstructed boards; EMC, transient and physical routing validation absent",
+            "thermal": "live eight-node coupled coolant network, a lumped tire node and a per-axle brake-disc node integrating the friction share of each stop against the derived disc thermal mass; no 3D thermal solver or correlation",
+            "structure": "live axle reactions, joint mobility and static load-path equilibrium only; no stress, deformation, modal, fatigue, or crash solve",
+            "robotics": "deterministic kinematic demonstrator",
+        },
+        "scientific_validated": false,
+        "production_complete": false,
+        "major_assembly_complete": false,
+    }
+
+
+def number_field_valid(payload: dict[str, any], field: str, minimum: f64, maximum: f64):
+    if not payload.has(field) or not (payload[field] is int or payload[field] is float):
+        return false
+    value = f64(payload[field])
+    return value == value and value >= minimum and value <= maximum
+
+
+def measurement_body(forces: any):
+    return {
+        "cd": forces.cd,
+        "cl": forces.cl,
+        "cy": forces.cy,
+        "cmz": forces.cmz,
+        "cd_pressure": forces.cd_pressure,
+        "cd_base": forces.cd_base,
+        "cd_friction": forces.cd_friction,
+        "cd_wheels": forces.cd_wheels,
+        "drag_n": forces.drag_n,
+        "lift_n": forces.lift_n,
+        "side_n": forces.side_n,
+        "yaw_moment_nm": forces.yaw_moment_nm,
+        "front_lift_n": forces.front_lift_n,
+        "rear_lift_n": forces.rear_lift_n,
+        "dynamic_pressure_pa": forces.dynamic_pressure_pa,
+        "reynolds_number": forces.reynolds_number,
+        "separation_x_m": forces.separation_x_m,
+        "cp_min": forces.cp_min,
+        "cp_max": forces.cp_max,
+        "base_pressure_coefficient": forces.base_pressure_coefficient,
+        "wake_width_m": forces.wake_width_m,
+        "wake_deficit_fraction": forces.wake_deficit_fraction,
+        "wake_shedding_hz": forces.wake_shedding_hz,
+        "turbulence_intensity": forces.turbulence_intensity,
+        "wake_recirculation_length_m": forces.wake_recirculation_length_m,
+        "dalembert_residual_cd": forces.dalembert_residual_cd,
+        "solver_residual": forces.solver_residual,
+        "force_closure_residual": forces.force_closure_residual,
+    }
+
+
+def tunnel_response(payload: any, session: dict[str, any]) !{}:
+    """On-demand wind-tunnel measurement: the car is held, the stream runs, the loads are integrated."""
+    if not (payload is dict):
+        return error_response(422, "TunnelInvalid", "wind tunnel request must be an object")
+    if not number_field_valid(payload, "wind_mps", 0.0, MAX_WIND_MPS) or not number_field_valid(payload, "yaw_deg", -180.0, 180.0):
+        return error_response(422, "TunnelInvalid", "wind_mps must be 0-60 m/s and yaw_deg must be -180..180")
+    wind_mps = f64(payload["wind_mps"])
+    yaw_deg = f64(payload["yaw_deg"])
+    yaw_rad = yaw_deg * 3.141592653589793 / 180.0
+    forces = aero_solve(session["context"].basis, wind_mps, yaw_rad)
+    return response(200, {
+        "schema": "sema.circuitframe-wind-tunnel/v1",
+        "method": AERO_METHOD,
+        "wind_mps": wind_mps,
+        "yaw_deg": yaw_deg,
+        "yaw_rad": yaw_rad,
+        "measurement": measurement_body(forces),
+        "provenance": AERO_PROVENANCE,
+        "surface_cp": forces.surface_cp,
+        "scientific_validated": false,
+    })
+
+
+def step_response(payload: any, session: dict[str, any]) !{}:
+    if not (payload is dict):
+        return error_response(422, "StepInvalid", "step request must be an object")
+    required = ["generation", "sequence", "state_version", "dt_s", "throttle", "brake", "steering", "wind_mps", "wind_yaw_deg"]
+    if not all(payload.has(field) for field in required):
+        return error_response(422, "StepInvalid", "step request is missing a required field")
+    if not (payload["generation"] is int) or not (payload["sequence"] is int) or not (payload["state_version"] is int):
+        return error_response(422, "StepInvalid", "generation, sequence and state_version must be integers")
+    expected_generation = session["generation"]
+    expected_sequence = session["sequence"]
+    expected_state_version = session["state_version"]
+    expected_state = session["state"]
+    expected_detector = session["detector"]
+    expected_model_id = session["model_id"]
+    if payload["generation"] != expected_generation:
+        return error_response(409, "GenerationConflict", "generation does not match Sema-owned state")
+    if payload["sequence"] != expected_sequence + 1 or payload["state_version"] != expected_state_version:
+        return error_response(409, "StateConflict", "sequence or state version does not match Sema-owned state")
+    if not number_field_valid(payload, "dt_s", 0.05, 0.05) or not number_field_valid(payload, "throttle", 0.0, 1.0) or not number_field_valid(payload, "brake", 0.0, 1.0) or not number_field_valid(payload, "steering", -1.0, 1.0) or not number_field_valid(payload, "wind_mps", 0.0, MAX_WIND_MPS) or not number_field_valid(payload, "wind_yaw_deg", -180.0, 180.0):
+        return error_response(422, "StepInvalid", "numeric controls must be finite, in range, and use the fixed 0.05 s integration interval")
+    dt_s = f64(payload["dt_s"])
+    mut controls = ControlInput(
+        throttle=f64(payload["throttle"]),
+        brake=f64(payload["brake"]),
+        steering=f64(payload["steering"]),
+        wind_mps=f64(payload["wind_mps"]),
+        wind_yaw_deg=f64(payload["wind_yaw_deg"]),
+    )
+    sweep = session["sweep"]
+    if sweep["active"]:
+        command = sweep_command(sweep["index"], expected_state.speed_mps)
+        controls = ControlInput(throttle=controls.throttle, brake=controls.brake, steering=controls.steering, wind_mps=command[0], wind_yaw_deg=command[1])
+    sequence = payload["sequence"]
+    context = session["context"]
+    frame = step_vehicle(expected_state, controls, dt_s, sequence, expected_model_id, context)
+    detector = update_aero_detector(expected_detector, frame.aero_residual_fraction, frame.state.time_s)
+    adaptation = retained_adaptation(detector, expected_model_id)
+    next_model_id = expected_model_id
+    if detector.status == RegimeStatus.shifted and expected_model_id == "aero-rom-calm-v1":
+        adaptation = evaluate_yaw_candidate(detector, sequence, frame.state.time_s, frame.state.speed_mps, frame.sideslip_rad * 180.0 / 3.141592653589793, aero_holdout_metrics(context))
+        if adaptation.activated:
+            next_model_id = adaptation.selected_model_id
+    if session["generation"] != expected_generation or session["sequence"] != expected_sequence or session["state_version"] != expected_state_version:
+        return error_response(409, "LifecycleConflict", "Sema-owned state changed before the step could commit")
+    session["model_id"] = next_model_id
+    session["state"] = frame.state
+    session["frame"] = frame
+    session["detector"] = detector
+    session["adaptation"] = adaptation
+    session["sequence"] = sequence
+    session["state_version"] = expected_state_version + 1
+    session["residual_history"] = pushed_residual_history(session["residual_history"], frame.aero_residual_fraction, detector.score, sequence, adaptation.activated)
+    session["sweep"] = advanced_sweep(sweep, controls)
+    return response(200, {
+        "schema": "sema.circuitframe-dynamics-frame/v1",
+        "generation": session["generation"],
+        "sequence": session["sequence"],
+        "state_version": session["state_version"],
+        "frame": frame,
+        "adaptation": adaptation,
+        "model_id_next": session["model_id"],
+        "residual_sample": {"sequence": sequence, "residual": frame.aero_residual_fraction, "score": detector.score, "threshold": detector.score_threshold, "status": regime_label(detector), "consecutive_high": detector.consecutive_high, "samples_seen": session["residual_history"]["count"], "activated_at_sequence": session["residual_history"]["activated_at_sequence"]},
+        "sweep": {"active": session["sweep"]["active"], "step_index": session["sweep"]["index"], "remaining_steps": max(0, SWEEP_STEPS - session["sweep"]["index"]), "commanded_wind_mps": session["sweep"]["commanded_wind_mps"], "commanded_yaw_deg": session["sweep"]["commanded_yaw_deg"]},
+        "provenance": AERO_PROVENANCE,
+        "fidelity": AERO_METHOD,
+        "scientific_validated": false,
+    })
+
+
+def reset_session(session: dict[str, any]):
+    reset = initial_session(session["context"])
+    session["generation"] = session["generation"] + 1
+    session["sequence"] = reset["sequence"]
+    session["state_version"] = reset["state_version"]
+    session["state"] = reset["state"]
+    session["frame"] = reset["frame"]
+    session["detector"] = reset["detector"]
+    session["model_id"] = reset["model_id"]
+    session["adaptation"] = reset["adaptation"]
+    session["candidate"] = None
+    session["assembly_step"] = reset["assembly_step"]
+    session["residual_history"] = reset["residual_history"]
+    session["sweep"] = reset["sweep"]
+
+
+def reset_response(session: dict[str, any]) !{}:
+    reset_session(session)
+    session["panel_width_mm"] = 90.0
+    session["vehicle_revision"] = 1
+    session["configuration_variant"] = "circuitframe"
+    return response(200, status_body(session))
+
+
+def candidate_response(session: dict[str, any]) !{}:
+    if not physical_actions_allowed():
+        return error_response(409, "SourceVehicleRequired", "physical conductor candidate evaluation requires the reconstructed geometry, loads, routing, materials, and process data")
+    preview = optimize_panel(session["vehicle_revision"])
+    session["candidate"] = preview["selected"]
+    return response(200, preview)
+
+
+def commit_response(payload: any, session: dict[str, any]) !{}:
+    if not physical_actions_allowed():
+        return error_response(409, "SourceVehicleRequired", "candidate commit is blocked until the approved reconstruction source stack and physical routing are loaded")
+    if not (payload is dict) or not payload.has("candidate_id") or not payload.has("base_revision"):
+        return error_response(422, "CandidateCommitInvalid", "candidate_id and base_revision are required")
+    if session["candidate"] is None:
+        return error_response(409, "CandidateMissing", "create a candidate preview before commit")
+    candidate = session["candidate"]
+    if payload["candidate_id"] != candidate.id or payload["base_revision"] != session["vehicle_revision"] or candidate.base_revision != session["vehicle_revision"]:
+        return error_response(409, "CandidateConflict", "candidate identity or base revision is stale")
+    if not candidate.passed:
+        return error_response(422, "CandidateRejected", candidate.reason)
+    session["panel_width_mm"] = candidate.width_mm
+    session["vehicle_revision"] = session["vehicle_revision"] + 1
+    session["candidate"] = None
+    return response(200, {
+        "schema": "sema.circuitframe-candidate-commit/v1",
+        "candidate_id": candidate.id,
+        "configuration_revision": session["vehicle_revision"],
+        "panel_width_mm": session["panel_width_mm"],
+        "committed": true,
+        "reason": candidate.reason,
+    })
+
+
+def assembly_step_response(payload: any, session: dict[str, any]) !{}:
+    if not (payload is dict) or not payload.has("step") or not payload.has("generation") or not (payload["step"] is int) or not (payload["generation"] is int):
+        return error_response(422, "AssemblyStepInvalid", "step and generation must be integers")
+    expected_generation = session["generation"]
+    if payload["generation"] != expected_generation:
+        return error_response(409, "GenerationConflict", "assembly generation does not match Sema-owned state")
+    manifest = vehicle_manifest(session["configuration_variant"])
+    if payload["step"] < 0 or payload["step"] >= len(manifest["operations"]):
+        return error_response(422, "AssemblyStepInvalid", "step is outside the operation graph")
+    if session["generation"] != expected_generation:
+        return error_response(409, "LifecycleConflict", "Sema-owned state changed before the assembly step could commit")
+    session["assembly_step"] = payload["step"]
+    return response(200, {"schema": "sema.circuitframe-assembly-state/v1", "generation": session["generation"], "step": session["assembly_step"], "operation": manifest["operations"][session["assembly_step"]]})
+
+
+def sweep_state_body(session: dict[str, any]):
+    return {
+        "schema": "sema.circuitframe-regime-sweep/v1",
+        "sweep": sweep_body(session),
+        "detector": detector_body(session),
+        "residual_history": residual_history_body(session),
+        "adaptation": session["adaptation"],
+        "model_id": session["model_id"],
+    }
+
+
+def regime_sweep_response(payload: any, session: dict[str, any]) !{}:
+    """Arm or disarm the bounded wind-yaw demonstration; it never advances the causal sequence itself.
+
+    Anything short of an explicit `{"action": "start"}` disarms, so an empty body, `{}`, an explicit
+    stop or a cancel flag all reliably stop the demonstration.
+    """
+    if not (payload is dict):
+        return error_response(422, "RegimeSweepInvalid", "regime sweep request must be an object")
+    if payload.has("action") and not (payload["action"] is str):
+        return error_response(422, "RegimeSweepInvalid", "action must be start or stop")
+    action = str(payload["action"]) if payload.has("action") else "stop"
+    if action != "start" and action != "stop":
+        return error_response(422, "RegimeSweepInvalid", "action must be start or stop")
+    cancel = payload.has("cancel") and payload["cancel"] is bool and payload["cancel"]
+    if action == "stop" or cancel:
+        session["sweep"] = idle_sweep()
+        return response(200, sweep_state_body(session))
+    restart = payload.has("restart_from_calm") and payload["restart_from_calm"] is bool and payload["restart_from_calm"]
+    if restart:
+        detector = initial_aero_detector()
+        session["detector"] = detector
+        session["model_id"] = CALM_MODEL_ID
+        session["adaptation"] = retained_adaptation(detector, CALM_MODEL_ID)
+        session["residual_history"] = initial_residual_history()
+    session["sweep"] = {"active": true, "index": 0, "commanded_wind_mps": SWEEP_MIN_WIND_MPS, "commanded_yaw_deg": 0.0, "restarted_from_calm": restart}
+    return response(200, sweep_state_body(session))
+
+
+def configuration_response(payload: any, session: dict[str, any]) !{}:
+    if not (payload is dict) or not payload.has("configuration") or not (payload["configuration"] is str):
+        return error_response(422, "ConfigurationInvalid", "configuration must be conventional or circuitframe")
+    configuration = str(payload["configuration"])
+    if configuration != "conventional" and configuration != "circuitframe":
+        return error_response(422, "ConfigurationInvalid", "configuration must be conventional or circuitframe")
+    reset_session(session)
+    session["configuration_variant"] = configuration
+    session["panel_width_mm"] = 90.0
+    return response(200, {
+        "schema": "sema.circuitframe-configuration-view/v1",
+        "configuration": configuration,
+        "shared_identity": "circuitframe_gt_01",
+        "authority": "configuration-specific semantic routes and process delta over shared reconstruction identities; physical deltas remain engineered assumptions",
+        "state_reset": true,
+        "generation": session["generation"],
+    })
+
+
+def export_response(session: dict[str, any]) !{}:
+    if not evidence_export_allowed():
+        return error_response(409, "SourceVehicleRequired", "evidence export is blocked until attributed presentation geometry is loaded")
+    return response(200, {
+        "schema": "sema.circuitframe-engineering-export/v1",
+        "configuration_id": "circuitframe_gt_01",
+        "configuration_revision": session["vehicle_revision"],
+        "authority": "Sema semantic/evidence manifest with attributed exterior and assumption-derived parametric assembly; no OEM manufacturing authority",
+        "vehicle": vehicle_manifest(session["configuration_variant"]),
+        "vehicle_nets": vehicle_net_comparison(),
+        "assembly": cached_assembly(session),
+        "pcb": cached_pcb(session),
+        "aerodynamics": cached_aero_basis(session),
+        "equations": all_equations(),
+        "runtime": {"model_id": session["model_id"], "state": session["state"], "frame": session["frame"], "panel_width_mm": session["panel_width_mm"]},
+        "configuration_variant": session["configuration_variant"],
+        "representations": [
+            {"format": "glTF 2.0", "status": "generated web scene", "authority": "attributed exterior plus byte-verified engineering reconstruction"},
+            {"format": "STEP AP242", "status": "generated parametric reconstruction", "authority": "FreeCAD/OCCT engineering assumptions; not OEM manufacturing CAD or certified PMI"},
+            {"format": "FreeCAD FCStd", "status": "generated parametric master", "authority": "open-profile engineering reconstruction"},
+            {"format": "KiCad flat netlist", "status": "generated per board", "authority": "Sema reconstructed boards; not a manufacturable fabrication package"},
+            {"format": "FMI/SSP", "status": "contract only", "authority": "Sema reduced-model implementation"},
+            {"format": "BOM/MBOM/BOP", "status": "major-assembly manifest", "authority": "Sema research profile"},
+        ],
+        "losses": ["no OEM revision-certified manufacturing B-rep or JT", "no homologation evidence", "no governing CFD/FEA/crash", "no wind-tunnel or dynamometer correlation", "no EMC or transient circuit analysis", "supplier internals opaque"],
+    })
+
+
+def authoring_response(payload: any) !{}:
+    if not (payload is dict) or not payload.has("description") or not (payload["description"] is str):
+        return error_response(422, "AuthoringInvalid", "authoring request requires a description string")
+    description = str(payload["description"])
+    if len(description) == 0 or len(description) > 2048:
+        return error_response(413, "AuthoringInvalid", "description must contain between 1 and 2048 characters")
+    result = compile_circuit_description(description)
+    return response(200, {"schema": "sema.circuitframe-authoring/v1", "result": result})
+
+
+def live_response(request: dict[str, any], session: dict[str, any]) !{}:
+    if request["method"] == "GET" and request["path"] == "/api/sema/health":
+        return response(200, {"status": "ok", "backend": "Sema", "schema": "sema.circuitframe-health/v1"})
+    if request["method"] == "GET" and request["path"] == "/api/sema/status":
+        return response(200, status_body(session))
+    if request["method"] == "GET" and request["path"] == "/api/sema/aero/basis":
+        return response(200, cached_aero_basis(session))
+    if request["method"] == "GET" and request["path"] == "/api/sema/pcb":
+        return response(200, cached_pcb(session))
+    if request["method"] == "GET" and request["path"] == "/api/sema/assembly":
+        return response(200, cached_assembly(session))
+    if request["method"] == "GET" and request["path"] == "/api/sema/export":
+        return export_response(session)
+    if request["method"] == "POST" and request["path"] == "/api/sema/reset":
+        return reset_response(session)
+    if request["method"] == "POST" and request["path"] == "/api/sema/tunnel":
+        if len(request["body"]) == 0 or len(request["body"]) > 1024:
+            return error_response(413, "TunnelInvalid", "wind tunnel request must contain at most 1024 bytes")
+        expect payload = decode_json(request["body"]):
+            return tunnel_response(payload, session)
+        except JsonError as error:
+            return error_response(422, "TunnelInvalid", "wind tunnel request must contain valid JSON")
+    if request["method"] == "POST" and request["path"] == "/api/sema/configuration":
+        if len(request["body"]) == 0 or len(request["body"]) > 1024:
+            return error_response(413, "ConfigurationInvalid", "configuration request must contain at most 1024 bytes")
+        expect payload = decode_json(request["body"]):
+            return configuration_response(payload, session)
+        except JsonError as error:
+            return error_response(422, "ConfigurationInvalid", "configuration request must contain valid JSON")
+    if request["method"] == "POST" and request["path"] == "/api/sema/authoring":
+        if len(request["body"]) == 0 or len(request["body"]) > 4096:
+            return error_response(413, "AuthoringInvalid", "authoring request must contain at most 4096 bytes")
+        expect payload = decode_json(request["body"]):
+            return authoring_response(payload)
+        except JsonError as error:
+            return error_response(422, "AuthoringInvalid", "authoring request must contain valid JSON")
+    if request["method"] == "POST" and request["path"] == "/api/sema/candidate":
+        return candidate_response(session)
+    if request["method"] == "POST" and request["path"] == "/api/sema/candidate/commit":
+        if len(request["body"]) == 0 or len(request["body"]) > 2048:
+            return error_response(413, "CandidateCommitInvalid", "candidate commit must contain at most 2048 bytes")
+        expect payload = decode_json(request["body"]):
+            return commit_response(payload, session)
+        except JsonError as error:
+            return error_response(422, "CandidateCommitInvalid", "candidate commit must contain valid JSON")
+    if request["method"] == "POST" and request["path"] == "/api/sema/assembly":
+        if len(request["body"]) == 0 or len(request["body"]) > 1024:
+            return error_response(413, "AssemblyStepInvalid", "assembly request must contain at most 1024 bytes")
+        expect payload = decode_json(request["body"]):
+            return assembly_step_response(payload, session)
+        except JsonError as error:
+            return error_response(422, "AssemblyStepInvalid", "assembly request must contain valid JSON")
+    if request["method"] == "POST" and request["path"] == "/api/sema/regime-sweep":
+        if len(request["body"]) > 1024:
+            return error_response(413, "RegimeSweepInvalid", "regime sweep request must contain at most 1024 bytes")
+        if len(request["body"]) == 0:
+            return regime_sweep_response({}, session)
+        expect payload = decode_json(request["body"]):
+            return regime_sweep_response(payload, session)
+        except JsonError as error:
+            return error_response(422, "RegimeSweepInvalid", "regime sweep request must contain valid JSON")
+    if request["method"] == "POST" and request["path"] == "/api/sema/step":
+        if len(request["body"]) == 0 or len(request["body"]) > 4096:
+            return error_response(413, "StepInvalid", "step request must contain at most 4096 bytes")
+        expect payload = decode_json(request["body"]):
+            return step_response(payload, session)
+        except JsonError as error:
+            return error_response(422, "StepInvalid", "step request must contain valid finite JSON")
+    return error_response(404, "NotFound", "unknown CircuitFrame Sema endpoint: " + str(request["method"]) + " " + str(request["path"]))
+
+
+pub def serve_live(port: int) -> None !{net.listen}:
+    sem "Serve an automotive-native CircuitFrame vehicle, aerodynamic, circuit, assembly, physics, adaptive-model and evidence API"
+    require port >= 1024 and port <= 65535
+    context = physics_context()
+    session = initial_session(context)
+    cached_aero_basis(session)
+    cached_pcb(session)
+    cached_assembly(session)
+    print("circuitframe_sema=http://127.0.0.1:" + str(port)
+        + " configuration=circuitframe_gt_01 model=" + session["model_id"]
+        + " panels=" + str(context.basis.panel_count)
+        + " mass_kg=" + str(context.parameters.mass_kg))
+    http.serve(port, request => live_response(request, session))
+
+
+test "a parked car in the tunnel measures yaw-dependent loads":
+    session = initial_session(physics_context())
+    head_on = tunnel_response({"wind_mps": 27.8, "yaw_deg": 0.0}, session)
+    yawed = tunnel_response({"wind_mps": 27.8, "yaw_deg": 25.0}, session)
+    still = tunnel_response({"wind_mps": 0.0, "yaw_deg": 0.0}, session)
+    rejected = tunnel_response({"wind_mps": 90.0, "yaw_deg": 0.0}, session)
+    head_on_body = decode_json(head_on["body"])
+    yawed_body = decode_json(yawed["body"])
+    still_body = decode_json(still["body"])
+    ensure head_on["status"] == 200 and yawed["status"] == 200 and still["status"] == 200
+    ensure rejected["status"] == 422
+    ensure head_on_body["measurement"]["drag_n"] > 200.0
+    ensure yawed_body["measurement"]["cd"] > head_on_body["measurement"]["cd"]
+    ensure yawed_body["measurement"]["side_n"] > 0.0
+    ensure still_body["measurement"]["drag_n"] == 0.0
+    ensure len(head_on_body["surface_cp"]) == session["context"].basis.panel_count
+    ensure head_on_body["provenance"]["cd_friction"] == "correlated"
+
+
+test "the aerodynamic basis, boards and assembly are served from one solve":
+    session = initial_session(physics_context())
+    basis = cached_aero_basis(session)
+    boards = cached_pcb(session)
+    assembly = cached_assembly(session)
+    ensure basis["schema"] == "sema.circuitframe-aero-basis/v1"
+    ensure boards["schema"] == "sema.circuitframe-pcb/v1"
+    ensure assembly["schema"] == "sema.circuitframe-assembly/v1"
+    ensure len(basis["panels"]) == session["context"].basis.panel_count
+    ensure session["aero_basis_payload"] is not None
+    ensure session["pcb_payload"] is not None
+    ensure session["assembly_payload"] is not None
+
+
+test "physical commit fails closed while evidence export stays truthful":
+    session = initial_session(physics_context())
+    step = step_response({"generation": session["generation"], "sequence": 1, "state_version": session["state_version"], "dt_s": 0.05, "throttle": 0.4, "brake": 0.0, "steering": 0.0, "wind_mps": 4.0, "wind_yaw_deg": 30.0}, session)
+    candidate = candidate_response(session)
+    commit = commit_response({"candidate_id": "none", "base_revision": 1}, session)
+    export = export_response(session)
+    payload = decode_json(export["body"])
+    ensure candidate["status"] == 409
+    ensure commit["status"] == 409
+    ensure step["status"] == 200
+    ensure export["status"] == 200
+    ensure payload["representations"][1]["status"] == "generated parametric reconstruction"
+    ensure payload["runtime"]["frame"]["sequence"] == 1
+
+
+test "the harness comparison quantifies the CircuitFrame conductor delta":
+    rows = vehicle_net_comparison()
+    mut lighter = 0
+    mut fewer_connectors = 0
+    for row in rows:
+        if row["delta"]["mass_kg"] < 0.0:
+            lighter = lighter + 1
+        if row["delta"]["connectors"] < 0:
+            fewer_connectors = fewer_connectors + 1
+        ensure row["variants"]["conventional"]["resistance_mohm"] > 0.0
+        ensure row["variants"]["circuitframe"]["length_m"] < row["variants"]["conventional"]["length_m"]
+    ensure len(rows) == 9
+    ensure lighter == 9
+    ensure fewer_connectors == 9
+
+
+test "assembly selection rejects a stale lifecycle generation":
+    session = initial_session(physics_context())
+    stale_generation = session["generation"]
+    selected = configuration_response({"configuration": "circuitframe"}, session)
+    rejected = assembly_step_response({"generation": stale_generation, "step": 3}, session)
+    ensure selected["status"] == 200
+    ensure rejected["status"] == 409
+    ensure session["assembly_step"] == 11
+
+
+test "configuration comparison accepts only declared variants":
+    session = initial_session(physics_context())
+    selected = configuration_response({"configuration": "circuitframe"}, session)
+    rejected = configuration_response({"configuration": "prototype"}, session)
+    ensure selected["status"] == 200
+    ensure session["configuration_variant"] == "circuitframe"
+    ensure rejected["status"] == 422
+    conventional = vehicle_manifest("conventional")
+    circuitframe = vehicle_manifest("circuitframe")
+    ensure conventional["configuration_delta"]["changed_net_ids"] == circuitframe["configuration_delta"]["changed_net_ids"]
+    ensure conventional["nets"][0].route != circuitframe["nets"][0].route
+    ensure conventional["operations"][1].name != circuitframe["operations"][1].name
+    ensure session["generation"] == 1
+
+
+test "invalid numeric controls fail as typed client errors":
+    session = initial_session(physics_context())
+    invalid_range = step_response({"generation": 0, "sequence": 1, "state_version": 0, "dt_s": 0.05, "throttle": 2.0, "brake": 0.0, "steering": 0.0, "wind_mps": 0.0, "wind_yaw_deg": 0.0}, session)
+    invalid_type = step_response({"generation": 0, "sequence": 1, "state_version": 0, "dt_s": "0.05", "throttle": 0.4, "brake": 0.0, "steering": 0.0, "wind_mps": 0.0, "wind_yaw_deg": 0.0}, session)
+    invalid_rate = step_response({"generation": 0, "sequence": 1, "state_version": 0, "dt_s": 0.1, "throttle": 0.4, "brake": 0.0, "steering": 0.0, "wind_mps": 0.0, "wind_yaw_deg": 0.0}, session)
+    invalid_wind = step_response({"generation": 0, "sequence": 1, "state_version": 0, "dt_s": 0.05, "throttle": 0.4, "brake": 0.0, "steering": 0.0, "wind_mps": 75.0, "wind_yaw_deg": 0.0}, session)
+    ensure invalid_range["status"] == 422
+    ensure invalid_type["status"] == 422
+    ensure invalid_rate["status"] == 422
+    ensure invalid_wind["status"] == 422
+
+
+test "generation transition rejects stale step without mutation":
+    session = initial_session(physics_context())
+    stale_step = {"generation": 0, "sequence": 1, "state_version": 0, "dt_s": 0.05, "throttle": 0.4, "brake": 0.0, "steering": 0.0, "wind_mps": 0.0, "wind_yaw_deg": 0.0}
+    selected = configuration_response({"configuration": "circuitframe"}, session)
+    rejected = step_response(stale_step, session)
+    ensure selected["status"] == 200
+    ensure rejected["status"] == 409
+    ensure session["generation"] == 1
+    ensure session["sequence"] == 0
+
+
+test "the residual ring is bounded and the newest sample rides on every step":
+    session = initial_session(physics_context())
+    mut sequence = 0
+    mut last = {}
+    while sequence < RESIDUAL_HISTORY_CAPACITY + 10:
+        sequence = sequence + 1
+        last = decode_json(step_response({"generation": 0, "sequence": sequence, "state_version": sequence - 1, "dt_s": 0.05, "throttle": 0.3, "brake": 0.0, "steering": 0.0, "wind_mps": 6.0, "wind_yaw_deg": 12.0}, session)["body"])
+    status = status_body(session)
+    history = status["residual_history"]
+    ensure len(history["residual"]) == RESIDUAL_HISTORY_CAPACITY
+    ensure len(history["score"]) == RESIDUAL_HISTORY_CAPACITY
+    ensure history["count"] == sequence
+    ensure history["last_sequence"] == sequence
+    ensure history["threshold"] == status["detector"]["threshold"]
+    ensure last["residual_sample"]["residual"] == history["residual"][RESIDUAL_HISTORY_CAPACITY - 1]
+    ensure last["residual_sample"]["score"] == history["score"][RESIDUAL_HISTORY_CAPACITY - 1]
+    ensure last["residual_sample"]["samples_seen"] == sequence
+    ensure not last.has("residual_history")
+
+
+test "the scripted sweep drives the declared yaw ramp, passes the gate and always disarms":
+    session = initial_session(physics_context())
+    rejected = regime_sweep_response({"action": "rewind"}, session)
+    armed = regime_sweep_response({"action": "start"}, session)
+    ensure rejected["status"] == 422
+    ensure armed["status"] == 200
+    ensure session["sweep"]["active"] and not session["sweep"]["restarted_from_calm"]
+    mut sequence = 0
+    while sequence < 60 and session["model_id"] == CALM_MODEL_ID:
+        sequence = sequence + 1
+        step_response({"generation": 0, "sequence": sequence, "state_version": sequence - 1, "dt_s": 0.05, "throttle": 0.35, "brake": 0.0, "steering": 0.0, "wind_mps": 0.0, "wind_yaw_deg": 0.0}, session)
+    frame = session["frame"]
+    adaptation = session["adaptation"]
+    ensure frame.controls.wind_mps >= SWEEP_MIN_WIND_MPS and frame.controls.wind_mps <= SWEEP_MAX_WIND_MPS
+    ensure frame.controls.wind_yaw_deg > 0.0
+    ensure abs(frame.sideslip_rad * 180.0 / math.pi) <= 35.0
+    ensure session["model_id"] == "aero-rom-crosswind-v2"
+    ensure adaptation.activated and adaptation.validation_error < 0.04 and adaptation.invariant_violations == 0
+    ensure session["residual_history"]["activated_at_sequence"] == sequence
+    ensure session["sweep"]["index"] == sequence and session["sweep"]["active"]
+    disarmed = regime_sweep_response({}, session)
+    ensure disarmed["status"] == 200
+    ensure not session["sweep"]["active"] and session["sweep"]["index"] == 0
+
+
+test "resetting the causal state clears the residual ring and disarms the sweep":
+    session = initial_session(physics_context())
+    regime_sweep_response({"action": "start"}, session)
+    step_response({"generation": 0, "sequence": 1, "state_version": 0, "dt_s": 0.05, "throttle": 0.3, "brake": 0.0, "steering": 0.0, "wind_mps": 0.0, "wind_yaw_deg": 0.0}, session)
+    ensure session["residual_history"]["count"] == 1 and session["sweep"]["active"]
+    reset_session(session)
+    ensure session["residual_history"]["count"] == 0
+    ensure len(session["residual_history"]["residual"]) == 0
+    ensure not session["sweep"]["active"]
+
+
+test "every declared equation carries a subsystem group and an evaluation phase":
+    rows = all_equations()
+    mut per_step = 0
+    mut sampled = 0
+    mut on_demand = 0
+    for row in rows:
+        ensure len(row["group"]) > 0 and len(row["owner"]) > 0 and len(row["expression"]) > 0
+        if row["phase"] == "per_step":
+            per_step = per_step + 1
+        elif row["phase"] == "sampled":
+            sampled = sampled + 1
+        else:
+            on_demand = on_demand + 1
+    ensure per_step + sampled + on_demand == len(rows)
+    ensure sampled == len(SAMPLED_EQUATION_IDS)
+    ensure per_step > sampled and on_demand > 0
+    ensure contains([row["group"] for row in rows], "thermal network")
+    ensure contains([row["group"] for row in rows], "aero panel solve")
+
+
+test "the declared validity region is published and enforced":
+    session = initial_session(physics_context())
+    published = sweep_body(session)
+    ensure published["envelope_max_speed_mps"] == 55.0
+    ensure published["envelope_max_sideslip_deg"] == 35.0
+    detector = initial_aero_detector()
+    mut shifted = detector
+    for index in range(0, 8):
+        shifted = update_aero_detector(shifted, 0.4, f64(index) * 0.05)
+    inside = evaluate_yaw_candidate(shifted, 24, 1.2, published["envelope_max_speed_mps"] - 1.0, 20.0, aero_holdout_metrics(session["context"]))
+    too_fast = evaluate_yaw_candidate(shifted, 24, 1.2, published["envelope_max_speed_mps"] + 1.0, 20.0, aero_holdout_metrics(session["context"]))
+    too_yawed = evaluate_yaw_candidate(shifted, 24, 1.2, 20.0, published["envelope_max_sideslip_deg"] + 1.0, aero_holdout_metrics(session["context"]))
+    ensure inside.activated
+    ensure not too_fast.activated and too_fast.validation_status == "blocked_out_of_scope"
+    ensure not too_yawed.activated and too_yawed.validation_status == "blocked_out_of_scope"

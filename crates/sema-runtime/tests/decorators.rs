@@ -3,14 +3,12 @@
 //! bottom-up, and a decorator can short-circuit.
 
 use std::fs;
-use std::hash::{Hash, Hasher};
-use std::path::PathBuf;
+
+mod common;
 
 fn run(src: &str) -> Result<String, String> {
     // Content-hash the dir name so same-length sources don't collide in parallel.
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    src.hash(&mut h);
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("deco{:x}", h.finish()));
+    let root = common::fixture_root("deco");
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(root.join("src/main.sema"), src).unwrap();

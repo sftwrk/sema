@@ -5,7 +5,7 @@ from biological_computer.domain import PhaseEvidence, PhaseState
 assure silver
 
 
-struct QmMmPartition:
+pub struct QmMmPartition:
     id: str
     qm_atom_indices: list[int]
     mm_atom_indices: list[int]
@@ -23,7 +23,7 @@ struct QmMmPartition:
     invariant len(backend_profile_id) > 0
 
 
-struct ParameterizationEdge:
+pub struct ParameterizationEdge:
     id: str
     source_model_id: str
     target_model_id: str
@@ -42,7 +42,7 @@ struct ParameterizationEdge:
     invariant len(evidence_ids) <= 128
 
 
-struct PlatformBenchmark:
+pub struct PlatformBenchmark:
     profile_id: str
     hardware: str
     operating_system: str
@@ -74,15 +74,15 @@ struct PlatformBenchmark:
 
 
 
-enum NativeKernelKind:
+pub enum NativeKernelKind:
     sema_aot | rust_native | c_abi | cpp_abi | ecosystem_bridge
 
 
-enum AcceleratorKind:
+pub enum AcceleratorKind:
     cpu | apple_metal | apple_mps | mlx | cuda | hip | webgl2 | webgpu
 
 
-struct KernelDemand:
+pub struct KernelDemand:
     operation: str
     precision: str
     tolerance_profile: str
@@ -99,7 +99,7 @@ struct KernelDemand:
     invariant maximum_resident_memory_bytes >= 0
 
 
-struct NativeAccelerationProfile:
+pub struct NativeAccelerationProfile:
     profile_id: str
     kernel_id: str
     native_kind: NativeKernelKind
@@ -138,7 +138,7 @@ struct NativeAccelerationProfile:
     invariant len(benchmark_evidence_ids) <= 128
 
 
-struct AccelerationDecision:
+pub struct AccelerationDecision:
     selected: bool
     profile_id: str
     native_kind: NativeKernelKind
@@ -148,14 +148,14 @@ struct AccelerationDecision:
     invariant len(reason) > 0
 
 
-def operation_supported(operation: str, supported_operations: list[str]) -> bool !{}:
+def operation_supported(operation: str, supported_operations: list[str]):
     for supported in supported_operations:
         if supported == operation:
             return true
     return false
 
 
-def acceleration_priority(accelerator: AcceleratorKind) -> int !{}:
+def acceleration_priority(accelerator: AcceleratorKind):
     if accelerator == AcceleratorKind.cuda:
         return 100
     if accelerator == AcceleratorKind.mlx:
@@ -173,7 +173,7 @@ def acceleration_priority(accelerator: AcceleratorKind) -> int !{}:
     return 50
 
 
-def acceleration_profile_eligible(profile: NativeAccelerationProfile, demand: KernelDemand) -> bool !{}:
+def acceleration_profile_eligible(profile: NativeAccelerationProfile, demand: KernelDemand):
     if not profile.available or not profile.qualified:
         return false
     if len(profile.oracle_evidence_ids) == 0 or len(profile.benchmark_evidence_ids) == 0:
@@ -191,7 +191,7 @@ def acceleration_profile_eligible(profile: NativeAccelerationProfile, demand: Ke
     return profile.resident_memory_bytes <= demand.maximum_resident_memory_bytes
 
 
-def select_native_acceleration(demand: KernelDemand, profiles: list[NativeAccelerationProfile]) -> AccelerationDecision !{}:
+pub def select_native_acceleration(demand: KernelDemand, profiles: list[NativeAccelerationProfile]) -> AccelerationDecision !{}:
     mut best_p95_ms = 0.0
     mut best_throughput_per_s = 0.0
     mut best_transfer_bytes = 0
@@ -220,7 +220,7 @@ def select_native_acceleration(demand: KernelDemand, profiles: list[NativeAccele
             decision = AccelerationDecision(selected=true, profile_id=profile.profile_id, native_kind=profile.native_kind, accelerator=profile.accelerator, zero_copy=profile.zero_copy, reason="selected by measured p95 latency, throughput, transfer cost, zero-copy, then accelerator tie-break")
     return decision
 
-def indices_unique(values: list[int]) -> bool !{}:
+def indices_unique(values: list[int]):
     mut left = 0
     for value in values:
         mut right = 0
@@ -232,7 +232,7 @@ def indices_unique(values: list[int]) -> bool !{}:
     return true
 
 
-def lists_disjoint(left_values: list[int], right_values: list[int]) -> bool !{}:
+def lists_disjoint(left_values: list[int], right_values: list[int]):
     for left in left_values:
         for right in right_values:
             if left == right:
@@ -240,7 +240,7 @@ def lists_disjoint(left_values: list[int], right_values: list[int]) -> bool !{}:
     return true
 
 
-def qmmm_partition_valid(partition: QmMmPartition, atom_count: int) -> bool !{}:
+pub def qmmm_partition_valid(partition: QmMmPartition, atom_count: int) -> bool !{}:
     require atom_count > 0
     if not indices_unique(partition.qm_atom_indices) or not indices_unique(partition.mm_atom_indices):
         return false
@@ -255,7 +255,7 @@ def qmmm_partition_valid(partition: QmMmPartition, atom_count: int) -> bool !{}:
     return len(partition.qm_atom_indices) + len(partition.mm_atom_indices) == atom_count
 
 
-def parameterization_valid(edge: ParameterizationEdge) -> bool !{}:
+pub def parameterization_valid(edge: ParameterizationEdge) -> bool !{}:
     if len(edge.evidence_ids) == 0:
         return false
     for uncertainty in edge.uncertainties:
@@ -267,10 +267,10 @@ def parameterization_valid(edge: ParameterizationEdge) -> bool !{}:
     return true
 
 
-def benchmark_comparable(reference: PlatformBenchmark, candidate: PlatformBenchmark) -> bool !{}:
+pub def benchmark_comparable(reference: PlatformBenchmark, candidate: PlatformBenchmark) -> bool !{}:
     return reference.model_digest == candidate.model_digest and reference.tolerance_profile == candidate.tolerance_profile and reference.backend == candidate.backend
 
 
-def unavailable_phase(phase: int, profile_id: str, backend: str) -> PhaseEvidence !{}:
+def unavailable_phase(phase: int, profile_id: str, backend: str):
     require len(backend) > 0
     return PhaseEvidence(phase=phase, state=PhaseState.blocked, profile_id=profile_id, positive_evidence=[], negative_evidence=[], blockers=[backend + " backend has not been qualified"])

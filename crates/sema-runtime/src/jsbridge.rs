@@ -8,6 +8,8 @@
 //!
 //! The interpreter is chosen by `config node.bin` → `$SEMA_NODE` → `node`.
 
+use std::time::Duration;
+
 use sema_core::span::Span;
 
 use crate::errors::ExecResult;
@@ -407,8 +409,13 @@ impl JsWorker {
         self.worker.scratch_path()
     }
 
+    #[cfg(test)]
     fn request(&mut self, json: &str) -> Result<Value, ChildError> {
-        let line = self.worker.request(json)?;
+        self.request_with_timeout(json, DEFAULT_WORKER_LIMITS.timeout)
+    }
+
+    fn request_with_timeout(&mut self, json: &str, timeout: Duration) -> Result<Value, ChildError> {
+        let line = self.worker.request_with_timeout(json, timeout)?;
         let resp = match crate::json::parse(&line) {
             Ok(response) => response,
             Err(error) => {
@@ -468,8 +475,18 @@ impl Interp {
         Ok(())
     }
 
-    fn js_request(&mut self, ctx: &Ctx, json: &str, span: Span) -> ExecResult<Value> {
-        let res = self.js.as_mut().unwrap().request(json);
+    fn js_request(
+        &mut self,
+        ctx: &Ctx,
+        json: &str,
+        span: Span,
+        timeout: Duration,
+    ) -> ExecResult<Value> {
+        let res = self
+            .js
+            .as_mut()
+            .unwrap()
+            .request_with_timeout(json, timeout);
         match res {
             Ok(v) => Ok(v),
             Err(error) => {
@@ -498,6 +515,7 @@ impl Interp {
         name: &str,
         params: &[Value],
         span: Span,
+        request_timeout: Duration,
     ) -> BridgeOutcome {
         let Some(source) = &target.source else {
             return BridgeOutcome::Error(self.flow_err(
@@ -522,7 +540,11 @@ impl Interp {
         }
         self.journal.record(
             "bridge.call",
-            &[("lang", "js".into()), ("fn", name.to_string())],
+            &[
+                ("lang", "js".into()),
+                ("fn", name.to_string()),
+                ("timeout_ms", request_timeout.as_millis().to_string()),
+            ],
         );
 
         if self.bridge_loaded.insert(target.cache_id.clone()) {
@@ -532,7 +554,7 @@ impl Interp {
                 crate::json::escape(source_text),
                 source.kind == "typescript"
             );
-            if let Err(f) = self.js_request(ctx, &req, span) {
+            if let Err(f) = self.js_request(ctx, &req, span, request_timeout) {
                 self.bridge_loaded.remove(&target.cache_id);
                 return BridgeOutcome::Error(f);
             }
@@ -549,7 +571,7 @@ impl Interp {
             crate::json::escape(name),
             encoded_args
         );
-        match self.js_request(ctx, &req, span) {
+        match self.js_request(ctx, &req, span, request_timeout) {
             Ok(v) => BridgeOutcome::Value(v),
             Err(f) => BridgeOutcome::Error(f),
         }

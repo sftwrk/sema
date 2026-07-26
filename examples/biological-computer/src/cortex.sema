@@ -12,7 +12,7 @@ bridge python.inline cortex_sdk_backend from "foreign/python/cortex_sdk_backend.
             sem "Request one bounded proposal from a warm Cortex session without mutating live state"
 
 
-def cortex_units() -> dict[str, str] !{}:
+def cortex_units():
     return {
         "glucose": "mmol/L",
         "oxygen": "kPa",
@@ -48,7 +48,7 @@ def cortex_units() -> dict[str, str] !{}:
     }
 
 
-def cortex_operation_error(operation: any) -> str !{}:
+def cortex_operation_error(operation: any) !{}:
     if not (operation is dict):
         return "Cortex operation must be an object"
     if not all(operation.has(field) for field in ["kind", "name", "value", "unit"]):
@@ -73,7 +73,7 @@ def cortex_operation_error(operation: any) -> str !{}:
     return ""
 
 
-def cortex_proposal_error(proposal: any) -> str !{}:
+def cortex_proposal_error(proposal: any) !{}:
     if not (proposal is dict):
         return "Cortex proposal must be an object"
     required = ["schema", "provider", "harness", "model", "summary", "rationale", "assumptions", "warnings", "operations", "requires_explicit_apply", "scientific_validated"]

@@ -55,8 +55,12 @@ fn scientific_domains_runs_and_passes_silver_assurance() {
     let dir = examples_root().join("scientific-domains");
     let outcome = sema_runtime::run_project(&dir).expect("scientific-domains run");
     assert_eq!(outcome.project, "scientific_domains");
-    let report = sema_runtime::run_assure(&dir, "silver").expect("scientific-domains assure");
+    let report = sema_runtime::run_assure(&dir, Some(sema_runtime::Grade::Silver))
+        .expect("scientific-domains assure");
     assert_eq!(report.grade, "silver");
-    assert_eq!(report.tests.len(), 21);
+    // Every `test` block in the example must reach assure; the literal is a
+    // tripwire for a block being silently dropped, so it moves when the example
+    // gains one (22 since `∘` composition got its own test).
+    assert_eq!(report.tests.len(), 22);
     assert!(report.pass, "tests: {:?}", report.tests);
 }

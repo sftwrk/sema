@@ -3,8 +3,8 @@ id = "insulin_dimer_reaction_diffusion_v1"
 
 [source]
 path = "runs/insulin/human_itc.json"
-result_sha256 = "07d0efe705a83f57b84c6bf577ac29ad6917a7e908400f094cc45ea36b3f1549"
-artifact_sha256 = "929dd6651e0e0176a8dd385aed09340f4178dbc0370afc5a8c19788907f45a5b"
+result_sha256 = "876735b36c5310de640a346b8ced53529ffccd7c57c34afe29fd34b8b6c10bca"
+artifact_sha256 = "d8f7cc8a5789918f333fcb64da4a8f95a21a268c78bb3fc6bb4a5a8213371b87"
 
 [kinetics]
 association_rate_per_micromolar_s = 1.0

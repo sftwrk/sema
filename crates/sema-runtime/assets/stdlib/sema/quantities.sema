@@ -7,7 +7,7 @@ inference are intentionally outside this bounded foundation.
 """
 
 
-struct Dimension:
+pub struct Dimension:
     length: int
     mass: int
     time: int
@@ -24,7 +24,7 @@ struct Dimension:
     invariant luminosity >= -16 and luminosity <= 16
 
 
-struct Unit:
+pub struct Unit:
     symbol: str
     dimension: Dimension
     scale_to_si: f64
@@ -32,133 +32,133 @@ struct Unit:
     invariant scale_to_si > 0.0
 
 
-struct Quantity:
+pub struct Quantity:
     si_value: f64
     dimension: Dimension
     display_unit: Unit
     invariant same_dimension(dimension, display_unit.dimension)
 
 
-def dimensionless() -> Dimension !{}:
+pub def dimensionless() -> Dimension !{}:
     return Dimension(length=0, mass=0, time=0, current=0, temperature=0, amount=0, luminosity=0)
 
 
-def length_dimension() -> Dimension !{}:
+pub def length_dimension() -> Dimension !{}:
     return Dimension(length=1, mass=0, time=0, current=0, temperature=0, amount=0, luminosity=0)
 
 
-def mass_dimension() -> Dimension !{}:
+pub def mass_dimension() -> Dimension !{}:
     return Dimension(length=0, mass=1, time=0, current=0, temperature=0, amount=0, luminosity=0)
 
 
-def time_dimension() -> Dimension !{}:
+pub def time_dimension() -> Dimension !{}:
     return Dimension(length=0, mass=0, time=1, current=0, temperature=0, amount=0, luminosity=0)
 
 
-def current_dimension() -> Dimension !{}:
+pub def current_dimension() -> Dimension !{}:
     return Dimension(length=0, mass=0, time=0, current=1, temperature=0, amount=0, luminosity=0)
 
 
-def temperature_dimension() -> Dimension !{}:
+pub def temperature_dimension() -> Dimension !{}:
     return Dimension(length=0, mass=0, time=0, current=0, temperature=1, amount=0, luminosity=0)
 
 
-def amount_dimension() -> Dimension !{}:
+pub def amount_dimension() -> Dimension !{}:
     return Dimension(length=0, mass=0, time=0, current=0, temperature=0, amount=1, luminosity=0)
 
 
-def luminosity_dimension() -> Dimension !{}:
+pub def luminosity_dimension() -> Dimension !{}:
     return Dimension(length=0, mass=0, time=0, current=0, temperature=0, amount=0, luminosity=1)
 
 
-def same_dimension(left: Dimension, right: Dimension) -> bool !{}:
+pub def same_dimension(left: Dimension, right: Dimension) -> bool !{}:
     return left.length == right.length and left.mass == right.mass and left.time == right.time and left.current == right.current and left.temperature == right.temperature and left.amount == right.amount and left.luminosity == right.luminosity
 
 
-def multiply_dimensions(left: Dimension, right: Dimension) -> Dimension !{}:
+pub def multiply_dimensions(left: Dimension, right: Dimension) -> Dimension !{}:
     return Dimension(length=left.length + right.length, mass=left.mass + right.mass, time=left.time + right.time, current=left.current + right.current, temperature=left.temperature + right.temperature, amount=left.amount + right.amount, luminosity=left.luminosity + right.luminosity)
 
 
-def divide_dimensions(left: Dimension, right: Dimension) -> Dimension !{}:
+pub def divide_dimensions(left: Dimension, right: Dimension) -> Dimension !{}:
     return Dimension(length=left.length - right.length, mass=left.mass - right.mass, time=left.time - right.time, current=left.current - right.current, temperature=left.temperature - right.temperature, amount=left.amount - right.amount, luminosity=left.luminosity - right.luminosity)
 
 
-def power_dimension(value: Dimension, exponent: int) -> Dimension !{}:
+pub def power_dimension(value: Dimension, exponent: int) -> Dimension !{}:
     require exponent >= -16 and exponent <= 16
     return Dimension(length=value.length * exponent, mass=value.mass * exponent, time=value.time * exponent, current=value.current * exponent, temperature=value.temperature * exponent, amount=value.amount * exponent, luminosity=value.luminosity * exponent)
 
 
-def unit(symbol: str, scale_to_si: f64, dimension: Dimension) -> Unit !{}:
+pub def unit(symbol: str, scale_to_si: f64, dimension: Dimension) -> Unit !{}:
     return Unit(symbol=symbol, dimension=dimension, scale_to_si=scale_to_si)
 
 
-def scalar_unit() -> Unit !{}:
+pub def scalar_unit() -> Unit !{}:
     return unit("1", 1.0, dimensionless())
 
 
-def seconds() -> Unit !{}:
+pub def seconds() -> Unit !{}:
     return unit("s", 1.0, time_dimension())
 
 
-def milliseconds() -> Unit !{}:
+pub def milliseconds() -> Unit !{}:
     return unit("ms", 0.001, time_dimension())
 
 
-def meters() -> Unit !{}:
+pub def meters() -> Unit !{}:
     return unit("m", 1.0, length_dimension())
 
 
-def kilometers() -> Unit !{}:
+pub def kilometers() -> Unit !{}:
     return unit("km", 1000.0, length_dimension())
 
 
-def kilograms() -> Unit !{}:
+pub def kilograms() -> Unit !{}:
     return unit("kg", 1.0, mass_dimension())
 
 
-def quantity(value: f64, source_unit: Unit) -> Quantity !{}:
+pub def quantity(value: f64, source_unit: Unit) -> Quantity !{}:
     return Quantity(si_value=value * source_unit.scale_to_si, dimension=source_unit.dimension, display_unit=source_unit)
 
 
-def convert(value: Quantity, target_unit: Unit) -> Quantity !{}:
+pub def convert(value: Quantity, target_unit: Unit) -> Quantity !{}:
     require same_dimension(value.dimension, target_unit.dimension)
     return Quantity(si_value=value.si_value, dimension=value.dimension, display_unit=target_unit)
 
 
-def display_value(value: Quantity) -> f64 !{}:
+pub def display_value(value: Quantity) -> f64 !{}:
     return value.si_value / value.display_unit.scale_to_si
 
 
-def canonical_unit(symbol: str, dimension: Dimension) -> Unit !{}:
+def canonical_unit(symbol: str, dimension: Dimension):
     return Unit(symbol=symbol, dimension=dimension, scale_to_si=1.0)
 
 
-operator +(left: Quantity, right: Quantity) -> Quantity !{}:
+operator +(left: Quantity, right: Quantity) -> Quantity:
     require same_dimension(left.dimension, right.dimension)
     return Quantity(si_value=left.si_value + right.si_value, dimension=left.dimension, display_unit=left.display_unit)
 
 
-operator -(left: Quantity, right: Quantity) -> Quantity !{}:
+operator -(left: Quantity, right: Quantity) -> Quantity:
     require same_dimension(left.dimension, right.dimension)
     return Quantity(si_value=left.si_value - right.si_value, dimension=left.dimension, display_unit=left.display_unit)
 
 
-operator *(left: Quantity, right: Quantity) -> Quantity !{}:
+operator *(left: Quantity, right: Quantity) -> Quantity:
     combined = multiply_dimensions(left.dimension, right.dimension)
     return Quantity(si_value=left.si_value * right.si_value, dimension=combined, display_unit=canonical_unit(left.display_unit.symbol + "*" + right.display_unit.symbol, combined))
 
 
-operator /(left: Quantity, right: Quantity) -> Quantity !{}:
+operator /(left: Quantity, right: Quantity) -> Quantity:
     require right.si_value != 0.0
     combined = divide_dimensions(left.dimension, right.dimension)
     return Quantity(si_value=left.si_value / right.si_value, dimension=combined, display_unit=canonical_unit(left.display_unit.symbol + "/" + right.display_unit.symbol, combined))
 
 
-def scale(value: Quantity, factor: f64) -> Quantity !{}:
+pub def scale(value: Quantity, factor: f64) -> Quantity !{}:
     return Quantity(si_value=value.si_value * factor, dimension=value.dimension, display_unit=value.display_unit)
 
 
-def powi(value: Quantity, exponent: int) -> Quantity !{}:
+pub def powi(value: Quantity, exponent: int) -> Quantity !{}:
     require exponent >= -16 and exponent <= 16
     if exponent < 0:
         require value.si_value != 0.0
@@ -166,9 +166,9 @@ def powi(value: Quantity, exponent: int) -> Quantity !{}:
     return Quantity(si_value=value.si_value ** exponent, dimension=powered, display_unit=canonical_unit(value.display_unit.symbol + "^" + str(exponent), powered))
 
 
-def derivative_dimension(state: Dimension, independent: Dimension) -> Dimension !{}:
+def derivative_dimension(state: Dimension, independent: Dimension):
     return divide_dimensions(state, independent)
 
 
-def derivative_compatible(state: Dimension, independent: Dimension, derivative: Dimension) -> bool !{}:
+pub def derivative_compatible(state: Dimension, independent: Dimension, derivative: Dimension) -> bool !{}:
     return same_dimension(derivative_dimension(state, independent), derivative)

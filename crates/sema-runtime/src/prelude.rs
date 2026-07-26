@@ -288,7 +288,7 @@ fn cli_flag(program_args: &[String], option: &str) -> Result<bool, String> {
 const HTTP_REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Namespace roots that resolve to a module handle whose members dispatch here.
-const NAMESPACES: &[&str] = &[
+pub(crate) const NAMESPACES: &[&str] = &[
     "log",
     "path",
     "sql",
@@ -588,6 +588,13 @@ const BUILTINS: &[&str] = &[
     "signal",
 ];
 
+/// Whether `name` is a free builtin the prelude exposes at top level, as
+/// opposed to a namespace handle. Effect inference needs the distinction: a
+/// bare call to one of these resolves to the builtin table, not to nothing.
+pub(crate) fn is_builtin(name: &str) -> bool {
+    BUILTINS.contains(&name)
+}
+
 pub fn is_prelude_name(name: &str) -> bool {
     name == "None" || NAMESPACES.contains(&name) || BUILTINS.contains(&name)
 }
@@ -613,11 +620,15 @@ pub fn call_builtin(
     if let Some((ns, op)) = name.split_once('.') {
         return call_namespaced(interp, ctx, ns, op, args, kwargs, span);
     }
-    if let Some(effect) = builtin_effect(name) {
-        interp.check_effect_op(ctx, span, effect)?;
+    // Same authority as the namespaced path: one table, one entry point.
+    let demand =
+        crate::effect_demand::required_effects(&crate::effect_demand::Callee::Builtin { name });
+    let demanded = demand.enforceable().first();
+    if let Some(effect) = demanded {
+        interp.check_effect_op(ctx, span, effect.path())?;
     }
-    let operation_kind = builtin_effect(name).map(|effect| {
-        if effect.starts_with("model.") {
+    let operation_kind = demanded.map(|effect| {
+        if effect.path().starts_with("model.") {
             "model"
         } else {
             "effect"
@@ -2371,17 +2382,25 @@ pub(crate) fn call_namespaced(
     // SQL and subprocess boundaries classify concrete resources themselves;
     // checking only the API verb here would discard scoped authority.
     let precise_resource_gate = ns == "db" || ns == "proc" || ns == "code" && op == "exec";
+    // The one authority on what a call demands (`crate::effect_demand`). An
+    // `Unknown` answer gates nothing here — `lean`/`smt`/`cas`/`skills`/`python`
+    // bind their concrete resource downstream and run their own scoped gate.
+    let demand =
+        crate::effect_demand::required_effects(&crate::effect_demand::Callee::Namespaced {
+            ns,
+            op,
+        });
+    let demanded = demand.enforceable().first();
     if !precise_resource_gate {
-        if let Some(effect) = namespaced_effect(ns, op) {
+        if let Some(effect) = demanded {
             if ns == "observe" && op == "record" {
-                interp.check_effect_op_deferred(ctx, span, effect)?;
+                interp.check_effect_op_deferred(ctx, span, effect.path())?;
             } else {
-                interp.check_effect_op(ctx, span, effect)?;
+                interp.check_effect_op(ctx, span, effect.path())?;
             }
         }
     }
-    let operation_kind =
-        crate::observation::namespaced_node_kind(ns, namespaced_effect(ns, op).is_some());
+    let operation_kind = crate::observation::namespaced_node_kind(ns, demanded.is_some());
     let observation = if interp.journal.observations_enabled() && !interp.circuit_stack.is_empty() {
         match operation_kind {
             Some(node_kind) => interp.begin_operation_observation(
@@ -3151,15 +3170,6 @@ pub(crate) fn call_namespaced(
 
 // --- helpers ---------------------------------------------------------------
 
-fn builtin_effect(name: &str) -> Option<&'static str> {
-    match name {
-        "embed" => Some("model.embed"),
-        "generate" | "generate_batch" | "generate_stream" | "caption" | "ocr" | "vqa"
-        | "transcribe" | "transcribe_stream" => Some("model.invoke"),
-        _ => None,
-    }
-}
-
 fn finite_result(
     interp: &Interp,
     ctx: &Ctx,
@@ -3682,159 +3692,17 @@ fn model_max_tokens(
     Ok(parsed)
 }
 
-fn namespaced_effect(ns: &str, op: &str) -> Option<&'static str> {
-    match ns {
-        "log" => Some("observe.record"),
-        "path" => match op {
-            "exists" => Some("fs.read"),
-            _ => None,
-        },
-        "fs" => match op {
-            "read" | "read_text" | "read_bytes" | "read_json" | "read_csv" | "list" | "exists"
-            | "is_dir" | "is_file" => Some("fs.read"),
-            "write" | "write_text" | "write_bytes" | "append" | "remove" | "delete" | "mkdir"
-            | "touch" | "copy" | "move" | "rename" => Some("fs.write"),
-            _ => None,
-        },
-        "env" => match op {
-            "var" | "get" | "read" | "has" | "all" => Some("env.read"),
-            "set" | "unset" => Some("env.write"),
-            _ => None,
-        },
-        "memory" => match op {
-            "get" | "recall" | "query" | "has" | "keys" | "list" | "search" => Some("memory.read"),
-            "set" | "put" | "store" | "retain" | "delete" | "remove" | "forget" | "clear" => {
-                Some("memory.write")
-            }
-            _ => None,
-        },
-        "proc" => match op {
-            "run" | "spawn" | "exec" | "shell" => Some("proc.run"),
-            _ => None,
-        },
-        // `lean.check` owns a two-phase source/pin-bound resource gate after
-        // pure arity/type/size/fragment validation and before toolchain I/O.
-        "lean" => None,
-        // `smt.solve`/`smt.check` validate and parse first, then bind the
-        // configured executable spelling into their `proc.run` resource gate.
-        "smt" => None,
-        // `cas.*` validates and encodes first, then binds the configured Python
-        // spelling into its own `proc.run` resource gate before worker startup.
-        "cas" => None,
-        "net" => match op {
-            "connect" | "get" | "delete" | "head" | "post" | "put" | "patch" | "request"
-            | "fetch" => Some("net.connect"),
-            _ => None,
-        },
-        "http" => match op {
-            "serve" => Some("net.listen"),
-            _ => None,
-        },
-        "code" => match op {
-            "exec" => Some("code.exec"),
-            "patch" | "hotpatch" | "reload" | "revert" => Some("code.patch"),
-            "gen" => Some("model.invoke"),
-            _ => None,
-        },
-        "db" => match op {
-            "query" | "read" | "select" | "count" => Some("db.read"),
-            "exec" | "write" | "run" | "clear" | "drop" | "insert" => Some("db.write"),
-            _ => None,
-        },
-        "ui" => match op {
-            "render" | "show" | "print" | "display" | "update" => Some("ui.render"),
-            "notify" | "alert" => Some("ui.notify"),
-            "prompt" | "input" => Some("human.approve"),
-            _ => None,
-        },
-        "io" => match op {
-            "read_file" | "read" | "lines" | "exists" => Some("fs.read"),
-            "write_file" | "write" => Some("fs.write"),
-            "print" | "println" | "print_line" => Some("ui.render"),
-            "eprint" | "error" => Some("ui.notify"),
-            _ => None,
-        },
-        "csv" => match op {
-            "read_rows" => Some("fs.read"),
-            _ => None,
-        },
-        "json" => match op {
-            "parse" | "read" | "items" => Some("fs.read"),
-            _ => None,
-        },
-        "yaml" => match op {
-            "parse" | "read" => Some("fs.read"),
-            _ => None,
-        },
-        "clock" => match op {
-            "wall_s" | "wall_now" | "wall_ms" | "mono_ms" => Some("clock.read"),
-            _ => None,
-        },
-        "semantic" => match op {
-            "similar" | "cluster" | "dedup" => Some("model.embed"),
-            _ => Some("model.invoke"),
-        },
-        "observe" => Some("observe.record"),
-        "simulation" => Some("observe.record"),
-        "event" => Some("event.emit"),
-        "config" => Some("config.read"),
-        "package" => Some("package.install"),
-        // skills.load/dir perform their resource-aware fs.read check after
-        // validating and canonicalizing the project-relative path. Context and
-        // registration are pure in-memory operations.
-        "skills" => None,
-        "tools" | "mcp" => Some("ffi.call"),
-        // Python operations own a resource-aware gate after their module,
-        // callable, or object identity has been validated.
-        "python" => None,
-        _ => None,
-    }
-}
-
-/// Whether `op` is a recognized operation on the effect namespace `ns` (§3.6).
-/// Effect *rows* are open (you may declare any capability), but a *call* to an
-/// operation must name a real one — this catches typos that would otherwise
-/// silently journal an effect and return `None`. Each list is a superset of the
-/// canonical §3.6 effect vocabulary for that namespace plus the standard callable
-/// surface; an unrecognized op errors.
+/// Whether `op` is a recognized operation on the journaled effect namespace
+/// `ns` (§3.6). Effect *rows* are open (you may declare any capability), but a
+/// *call* to an operation must name a real one — this catches typos that would
+/// otherwise silently journal an effect and return `None`.
+///
+/// Only the namespaces whose crossing IS the journal entry reach here; every
+/// other namespace (`fs`, `net`, `proc`, `code`, `memory`, `env`, `ui`, …) is
+/// dispatched earlier to its real implementation in `crate::native_ops`, which
+/// rejects an unknown op itself. Listing those here again only invited drift.
 fn effect_op_known(ns: &str, op: &str) -> bool {
     let ops: &[&str] = match ns {
-        "fs" => &[
-            "read",
-            "read_text",
-            "read_bytes",
-            "read_json",
-            "read_csv",
-            "write",
-            "write_text",
-            "write_bytes",
-            "append",
-            "exists",
-            "list",
-            "glob",
-            "walk",
-            "remove",
-            "delete",
-            "mkdir",
-            "copy",
-            "move",
-            "rename",
-            "stat",
-            "size",
-            "is_dir",
-            "is_file",
-            "touch",
-        ],
-        "net" => &[
-            "connect", "listen", "get", "post", "put", "patch", "delete", "head", "request",
-            "resolve", "ping", "download", "upload", "send", "receive",
-        ],
-        "code" => &[
-            "exec", "patch", "gen", "eval", "format", "lint", "parse", "run", "compile",
-        ],
-        "proc" => &[
-            "spawn", "run", "exec", "shell", "kill", "wait", "signal", "pid",
-        ],
         "observe" => &[
             "record",
             "export",
@@ -3850,12 +3718,7 @@ fn effect_op_known(ns: &str, op: &str) -> bool {
             "flush",
         ],
         "simulation" => &["transition", "replay", "branch", "shrink"],
-        "memory" => &[
-            "query", "retain", "get", "set", "put", "delete", "remove", "search", "recall",
-            "store", "list", "forget", "clear", "keys", "has",
-        ],
         "event" => &["emit", "subscribe", "publish", "dispatch", "send"],
-        "env" => &["var", "read", "get", "set", "has", "all", "unset"],
         "config" => &[
             "get",
             "model",
@@ -3875,9 +3738,6 @@ fn effect_op_known(ns: &str, op: &str) -> bool {
             "update",
             "upgrade",
             "search",
-        ],
-        "ui" => &[
-            "render", "show", "prompt", "alert", "notify", "update", "print", "display", "input",
         ],
         _ => return true, // unknown namespace: leave to the generic effect boundary
     };

@@ -5,7 +5,7 @@ from graphrag.types import Chunk, Scored, Answer
 from graphrag.embed import embed, project, build_proj, round6
 from graphrag.similarity import cosine, rank, take
 
-struct GraphRAG:
+pub struct GraphRAG:
     chunks: list[Chunk]
     adj: dict                 # str(id) -> list[int]  (kNN neighbours)
     proj: Tensor              # projection matrix, K rows x D cols
@@ -62,7 +62,7 @@ struct GraphRAG:
                 hits.append(c.id)
         return hits
 
-def add_unique(seen: dict, out: list[int], id: int) -> None !{}:
+def add_unique(seen: dict, out: list[int], id: int):
     k = str(id)
     if not seen.has(k):
         seen.set(k, true)
@@ -70,7 +70,7 @@ def add_unique(seen: dict, out: list[int], id: int) -> None !{}:
 
 # Build the whole index: embed + project every chunk, then a kNN graph over the
 # full-dimensional cosine similarity.
-def build_index(lines: list[str], dim: int, kdim: int, kn: int) -> GraphRAG !{}:
+pub def build_index(lines: list[str], dim: int, kdim: int, kn: int) -> GraphRAG !{}:
     proj = tensor(build_proj(kdim, dim))   # K x D projection matrix as a tensor
     chunks = []
     cid = 0

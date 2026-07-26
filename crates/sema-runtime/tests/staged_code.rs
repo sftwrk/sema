@@ -1,14 +1,11 @@
 //! General staged-code admission and the stricter Code[Agent] envelope path.
 
 use std::fs;
-use std::hash::{Hash, Hasher};
-use std::path::PathBuf;
+
+mod common;
 
 fn run(src: &str) -> Result<String, String> {
-    let mut hash = std::collections::hash_map::DefaultHasher::new();
-    src.hash(&mut hash);
-    let root =
-        PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("staged-code-{:x}", hash.finish()));
+    let root = common::fixture_root("staged-code");
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(root.join("src/main.sema"), src).unwrap();

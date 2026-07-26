@@ -1,0 +1,65 @@
+{
+  "schema": "sema.circuitframe-reference-source/v1",
+  "source_id": "ennoid-bms-daf72c9",
+  "source_repository": "https://github.com/EnnoidMe/ENNOID-BMS",
+  "source_commit": "daf72c927d4134cad95bb57da6d85807adf948b0",
+  "retrieved_at": "2026-07-22",
+  "repository_declared_license": "GPL-3.0",
+  "role": "separate open BMS topology and PCB-schematic comparator",
+  "applicability": "ENNOID documents a modular master/slave BMS for packs up to 400 V; it is not an 800 V Model Y or CircuitFrame design.",
+  "authority": "reference only; no canonical vehicle geometry, routing, production, safety, or homologation authority",
+  "integration": "not merged into Model Y identities and not accepted by the physical-completeness gate",
+  "legal_review": "required before redistribution or design reuse; repository license coverage for every hardware artifact has not been independently adjudicated",
+  "artifact_availability": "metadata and verified digests only; source artifacts and generated inventory are not redistributed by this repository",
+  "regeneration": "requires an operator-supplied local checkout at the pinned commit outside this repository",
+  "artifacts": [
+    {
+      "source_path": "LICENSE",
+      "bytes": 35149,
+      "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+      "role": "repository license"
+    },
+    {
+      "source_path": "Datasheet.pdf",
+      "bytes": 769400,
+      "sha256": "55aa3034d2d4596e24564ce1558043e2c59ea5a3731426894c4cec146bcd1647",
+      "role": "BMS architecture and operating reference"
+    },
+    {
+      "source_path": "Master/HV/PCB/BMS-Master.sch",
+      "bytes": 28835,
+      "sha256": "5991893c6cc8f3a71e60ffa5e3ff07d79b60984233521b449b30da64ab0224c7",
+      "role": "KiCad hierarchy root"
+    },
+    {
+      "source_path": "Master/HV/PCB/CAN.sch",
+      "bytes": 7867,
+      "sha256": "b5eef48ac06b0438d0ca72c9375feac3861fc9315862849c5b376c4d3f2827b4",
+      "role": "isolated CAN interface"
+    },
+    {
+      "source_path": "Master/HV/PCB/MCU.sch",
+      "bytes": 28448,
+      "sha256": "efce30b0ea1210461257b29debdfa2672554eff7728a58348ba06f79f57d861b",
+      "role": "controller circuit"
+    },
+    {
+      "source_path": "Master/HV/PCB/PowerMonitor.sch",
+      "bytes": 62915,
+      "sha256": "10e92037b014e01d30325a27f568875a0ef04311edefe6bc71fec6746746b1dc",
+      "role": "pack voltage and current monitoring"
+    },
+    {
+      "source_path": "Master/HV/PCB/PowerSupply.sch",
+      "bytes": 23350,
+      "sha256": "4ee23da84a08fd694c0f7c19e61436e3a4b9a646a896aee3ef2415869703c658",
+      "role": "board power supply"
+    },
+    {
+      "source_path": "Master/HV/PCB/cell.sch",
+      "bytes": 12179,
+      "sha256": "f9e65c5babc4c5719e49d79c0389815b9bf5ecf92279aa2568fde4a813c593be",
+      "role": "cell monitoring interface"
+    }
+  ]
+}

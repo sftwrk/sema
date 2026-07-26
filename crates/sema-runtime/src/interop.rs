@@ -23,9 +23,13 @@
 
 use std::collections::BTreeMap;
 use std::rc::Rc;
+use std::time::Duration;
 
 use num_traits::ToPrimitive;
-use sema_core::ast::{BridgeDecl, FnDef, StmtKind, Type, TypeKind, TypeParam};
+use sema_core::ast::{
+    AssignTarget, BridgeDecl, Directive, Expr, ExprKind, FnDef, Lit, StmtKind, Type, TypeKind,
+    TypeParam,
+};
 use sema_core::span::Span;
 
 use crate::dict::DictVal;
@@ -47,6 +51,156 @@ pub(crate) fn live_bridge_family(mode: &str) -> Option<LiveBridgeFamily> {
         "c.abi" => Some(LiveBridgeFamily::C),
         _ => None,
     }
+}
+
+#[derive(Debug)]
+pub(crate) struct BridgeTimeoutDirectiveError {
+    pub span: Span,
+    pub message: String,
+}
+
+const C_ABI_TIMEOUT_UNSUPPORTED: &str =
+    "`timeout_ms` is unsupported for `c.abi` bridges because in-process native calls are not interruptible";
+
+fn expression_begins_with_timeout_ms(expression: &Expr) -> bool {
+    match &expression.kind {
+        ExprKind::Name(name) => name == "timeout_ms",
+        ExprKind::Attr { obj, .. }
+        | ExprKind::Index { obj, .. }
+        | ExprKind::Slice { obj, .. }
+        | ExprKind::SemIndex { obj, .. }
+        | ExprKind::Call { func: obj, .. } => expression_begins_with_timeout_ms(obj),
+        ExprKind::Unary { expr, .. } | ExprKind::Try(expr) => {
+            expression_begins_with_timeout_ms(expr)
+        }
+        ExprKind::Binary { left, .. }
+        | ExprKind::Sim { left, .. }
+        | ExprKind::Tap { value: left, .. } => expression_begins_with_timeout_ms(left),
+        ExprKind::Cond { then, .. } => expression_begins_with_timeout_ms(then),
+        ExprKind::Is { value, .. } => expression_begins_with_timeout_ms(value),
+        _ => false,
+    }
+}
+
+fn assignment_targets_timeout_ms(target: &AssignTarget) -> bool {
+    match target {
+        AssignTarget::Name(name) => name == "timeout_ms",
+        AssignTarget::Expr(expression) => expression_begins_with_timeout_ms(expression),
+        AssignTarget::Pattern(pattern) => pattern_targets_timeout_ms(pattern),
+    }
+}
+
+fn pattern_targets_timeout_ms(pattern: &sema_core::ast::Pattern) -> bool {
+    match &pattern.kind {
+        sema_core::ast::PatternKind::Bind(name) => name == "timeout_ms",
+        sema_core::ast::PatternKind::Ctor { path, args, fields } => {
+            path.iter().any(|name| name == "timeout_ms")
+                || args.iter().any(pattern_targets_timeout_ms)
+                || fields.iter().any(|(name, pattern)| {
+                    name == "timeout_ms" || pattern_targets_timeout_ms(pattern)
+                })
+        }
+        sema_core::ast::PatternKind::Tuple(items) | sema_core::ast::PatternKind::Or(items) => {
+            items.iter().any(pattern_targets_timeout_ms)
+        }
+        _ => false,
+    }
+}
+
+/// Parse the optional bridge request ceiling without allowing a malformed
+/// directive to collapse to the default. Static checking and runtime lowering
+/// both use this function so their accepted syntax and bounds cannot diverge.
+pub(crate) fn bridge_request_timeout(
+    decl: &BridgeDecl,
+) -> Result<Option<Duration>, BridgeTimeoutDirectiveError> {
+    let mut directive = None;
+    for statement in &decl.items {
+        match &statement.kind {
+            StmtKind::Directive { name, .. } if name == &Directive::TimeoutMs => {
+                if directive.is_some() {
+                    return Err(BridgeTimeoutDirectiveError {
+                        span: statement.span,
+                        message: "`timeout_ms` may appear at most once in a bridge".into(),
+                    });
+                }
+                directive = Some(statement);
+            }
+            StmtKind::Expr(expression) if expression_begins_with_timeout_ms(expression) => {
+                return Err(BridgeTimeoutDirectiveError {
+                    span: statement.span,
+                    message: "`timeout_ms` must use bridge directive syntax without parentheses or operators".into(),
+                });
+            }
+            StmtKind::Assign { target, .. } if assignment_targets_timeout_ms(target) => {
+                return Err(BridgeTimeoutDirectiveError {
+                    span: statement.span,
+                    message: "`timeout_ms` must use bridge directive syntax and cannot be assigned"
+                        .into(),
+                });
+            }
+            StmtKind::Field(field) if field.name == "timeout_ms" => {
+                return Err(BridgeTimeoutDirectiveError {
+                    span: statement.span,
+                    message: "`timeout_ms` must use bridge directive syntax and cannot be declared as a field".into(),
+                });
+            }
+            _ => {}
+        }
+    }
+
+    let Some(statement) = directive else {
+        return Ok(None);
+    };
+    let StmtKind::Directive {
+        args, kwargs, body, ..
+    } = &statement.kind
+    else {
+        unreachable!("timeout directive was selected structurally")
+    };
+    if args.len() != 1 || !kwargs.is_empty() || body.is_some() {
+        return Err(BridgeTimeoutDirectiveError {
+            span: statement.span,
+            message: "`timeout_ms` requires exactly one positional base-10 integer or quoted decimal string argument and no keyword arguments or body".into(),
+        });
+    }
+
+    let maximum = crate::pybridge::process_limits::MAX_WORKER_REQUEST_TIMEOUT.as_millis() as u64;
+    let milliseconds = match &args[0].kind {
+        ExprKind::Lit(Lit::Str(raw)) => {
+            if raw.is_empty() || !raw.bytes().all(|byte| byte.is_ascii_digit()) {
+                return Err(BridgeTimeoutDirectiveError {
+                    span: args[0].span,
+                    message: "`timeout_ms` string must contain only base-10 digits".into(),
+                });
+            }
+            raw.parse::<u64>().map_err(|_| ())
+        }
+        ExprKind::Lit(Lit::Int(value)) => u64::try_from(*value).map_err(|_| ()),
+        ExprKind::Lit(Lit::BigInt(raw)) => raw.parse::<u64>().map_err(|_| ()),
+        _ => return Err(BridgeTimeoutDirectiveError {
+            span: args[0].span,
+            message:
+                "`timeout_ms` argument must be a base-10 integer or a quoted string containing one"
+                    .into(),
+        }),
+    }
+    .map_err(|_| BridgeTimeoutDirectiveError {
+        span: args[0].span,
+        message: format!("`timeout_ms` must be within 1..={maximum} milliseconds"),
+    })?;
+    if !(1..=maximum).contains(&milliseconds) {
+        return Err(BridgeTimeoutDirectiveError {
+            span: args[0].span,
+            message: format!("`timeout_ms` must be within 1..={maximum} milliseconds"),
+        });
+    }
+    if decl.mode == "c.abi" {
+        return Err(BridgeTimeoutDirectiveError {
+            span: statement.span,
+            message: C_ABI_TIMEOUT_UNSUPPORTED.into(),
+        });
+    }
+    Ok(Some(Duration::from_millis(milliseconds)))
 }
 
 impl LiveBridgeFamily {
@@ -77,6 +231,9 @@ pub(crate) struct BridgeTarget {
     pub symbol: Option<String>,
     /// Stable id for module caching (module::bridge).
     pub cache_id: String,
+    /// Parsed per-request ceiling. `Err` preserves an invalid directive so
+    /// runtime lowering cannot silently substitute the ordinary default.
+    pub request_timeout: Result<Option<Duration>, BridgeTimeoutDirectiveError>,
 }
 
 impl BridgeTarget {
@@ -325,9 +482,10 @@ impl Interp {
                 StmtKind::Foreign { lang, text } => Some((lang.clone(), text.clone())),
                 _ => None,
             });
-            let link =
-                directive_str(decl, "link").map(|(path, kw)| (path, kw.get("sha256").cloned()));
-            let symbol = expose_directive_str(decl, name, "symbol").map(|(s, _)| s);
+            let link = directive_str(decl, &Directive::Link)
+                .map(|(path, kw)| (path, kw.get("sha256").cloned()));
+            let symbol = expose_directive_str(decl, name, &Directive::Symbol).map(|(s, _)| s);
+            let request_timeout = bridge_request_timeout(decl);
             return Some(BridgeTarget {
                 mode: decl.mode.clone(),
                 family: live_bridge_family(&decl.mode),
@@ -336,10 +494,24 @@ impl Interp {
                 inline,
                 link,
                 symbol,
+                request_timeout,
                 cache_id: bridge_key.clone(),
             });
         }
         None
+    }
+
+    /// Consume stored bridge timeout syntax/family errors before argument,
+    /// governance, approval, compiler, or foreign-runtime work can mask them.
+    pub(crate) fn validate_bridge_timeout(
+        &self,
+        ctx: &Ctx,
+        target: &BridgeTarget,
+    ) -> ExecResult<()> {
+        match &target.request_timeout {
+            Ok(_) => Ok(()),
+            Err(error) => self.err_at(ctx, error.span, "BridgeConfigError", &error.message),
+        }
     }
 
     /// Reject C execution modes that must fail before any compiler discovery,
@@ -392,14 +564,26 @@ impl Interp {
         params: &[Value],
         def: &Rc<FnDef>,
     ) -> Option<ExecResult<Value>> {
+        let family = target.family?;
+        let request_timeout = match &target.request_timeout {
+            Ok(Some(timeout)) => *timeout,
+            Ok(None) => crate::pybridge::process_limits::DEFAULT_WORKER_LIMITS.timeout,
+            Err(error) => {
+                return Some(self.err_at(ctx, error.span, "BridgeConfigError", &error.message))
+            }
+        };
         if let Err(error) = self.preflight_bridge_call(ctx, target, def.span) {
             return Some(Err(error));
         }
         let ret = def.ret.clone();
         let span = def.span;
-        let outcome = match target.family? {
-            LiveBridgeFamily::Python => self.py_bridge_call(ctx, target, name, params, span),
-            LiveBridgeFamily::JavaScript => self.js_bridge_call(ctx, target, name, params, span),
+        let outcome = match family {
+            LiveBridgeFamily::Python => {
+                self.py_bridge_call(ctx, target, name, params, span, request_timeout)
+            }
+            LiveBridgeFamily::JavaScript => {
+                self.js_bridge_call(ctx, target, name, params, span, request_timeout)
+            }
             LiveBridgeFamily::C => self.c_bridge_call(ctx, target, name, params, def, span),
         };
         match outcome {
@@ -1002,6 +1186,7 @@ impl Interp {
         name: &str,
         params: &[Value],
         span: Span,
+        request_timeout: Duration,
     ) -> BridgeOutcome {
         let Some(source) = &target.source else {
             return BridgeOutcome::Error(self.flow_err(
@@ -1034,7 +1219,11 @@ impl Interp {
         }
         self.journal.record(
             "bridge.call",
-            &[("lang", "python".into()), ("fn", name.to_string())],
+            &[
+                ("lang", "python".into()),
+                ("fn", name.to_string()),
+                ("timeout_ms", request_timeout.as_millis().to_string()),
+            ],
         );
 
         // Load the module once (worker also guards duplicate exec).
@@ -1045,7 +1234,7 @@ impl Interp {
                 crate::json::escape(&source.logical_path),
                 crate::json::escape(&code)
             );
-            if let Err(f) = self.py_request(ctx, &req, span) {
+            if let Err(f) = self.py_request_with_timeout(ctx, &req, span, request_timeout) {
                 self.bridge_loaded.remove(&target.cache_id);
                 return BridgeOutcome::Error(f);
             }
@@ -1062,7 +1251,7 @@ impl Interp {
             crate::json::escape(name),
             encoded_args
         );
-        match self.py_request(ctx, &req, span) {
+        match self.py_request_with_timeout(ctx, &req, span, request_timeout) {
             Ok(value) => {
                 let scope = crate::pybridge::python_bridge_scope(&target.cache_id, name);
                 BridgeOutcome::Value(self.attach_pyobj_scope(value, &scope))
@@ -1096,7 +1285,7 @@ fn bridge_exposes(decl: &BridgeDecl, name: &str, span: Span) -> bool {
                 name: dn,
                 body: Some(body),
                 ..
-            } if dn == "expose" => {
+            } if dn == &Directive::Expose => {
                 for inner in body {
                     if let StmtKind::Def(d) = &inner.kind {
                         if d.name == name && d.span == span {
@@ -1113,7 +1302,7 @@ fn bridge_exposes(decl: &BridgeDecl, name: &str, span: Span) -> bool {
 
 /// A top-level directive `kw "path" [k="v"]` in the bridge body -> (first string
 /// arg, kwargs-as-strings).
-fn directive_str(decl: &BridgeDecl, kw: &str) -> Option<(String, BTreeMap<String, String>)> {
+fn directive_str(decl: &BridgeDecl, kw: &Directive) -> Option<(String, BTreeMap<String, String>)> {
     for stmt in &decl.items {
         if let StmtKind::Directive {
             name, args, kwargs, ..
@@ -1133,8 +1322,8 @@ fn directive_str(decl: &BridgeDecl, kw: &str) -> Option<(String, BTreeMap<String
 }
 
 /// A directive `kw "arg"` inside a specific expose def's body (e.g. `symbol`).
-fn expose_directive_str(decl: &BridgeDecl, fn_name: &str, kw: &str) -> Option<(String, ())> {
-    fn scan(body: &[sema_core::ast::Stmt], fn_name: &str, kw: &str) -> Option<String> {
+fn expose_directive_str(decl: &BridgeDecl, fn_name: &str, kw: &Directive) -> Option<(String, ())> {
+    fn scan(body: &[sema_core::ast::Stmt], fn_name: &str, kw: &Directive) -> Option<String> {
         for s in body {
             if let StmtKind::Def(d) = &s.kind {
                 if d.name == fn_name {
@@ -1161,7 +1350,7 @@ fn expose_directive_str(decl: &BridgeDecl, fn_name: &str, kw: &str) -> Option<(S
                 name,
                 body: Some(body),
                 ..
-            } if name == "expose" => {
+            } if name == &Directive::Expose => {
                 if let Some(s) = scan(body, fn_name, kw) {
                     return Some((s, ()));
                 }
@@ -1239,6 +1428,7 @@ mod approval_resource_tests {
             inline: None,
             link: Some(("foreign/lib.dylib".into(), Some("0".repeat(64)))),
             symbol: Some(symbol.into()),
+            request_timeout: Ok(None),
             cache_id: "main::native".into(),
         }
     }
@@ -1265,6 +1455,7 @@ mod approval_resource_tests {
             inline: None,
             link: None,
             symbol: Some("run".into()),
+            request_timeout: Ok(None),
             cache_id: "main::native".into(),
         }
     }

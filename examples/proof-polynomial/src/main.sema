@@ -26,7 +26,7 @@ test "checked polynomial proof outcomes remain distinct":
     check false_square().status == "disproved"
     check domain_sensitive().status == "unknown"
 
-def main() -> str !{observe.record}:
+def main() !{observe.record}:
     proved = binomial_cube()
     disproved = false_square()
     unknown = domain_sensitive()

@@ -82,38 +82,38 @@ struct ResumeExecution:
     invariant midpoint_message_count == 2
     invariant duplicate_count >= 0
 
-def success(value: int) -> Outcome !{}:
+def success(value: int):
     return Outcome(kind=OutcomeKind.success, value=Some(value), error=None)
 
-def failure(name: str) -> Outcome !{}:
+def failure(name: str):
     require len(name) > 0
     return Outcome(kind=OutcomeKind.failure, value=None, error=Some(name))
 
-def outcome_value(outcome: Outcome) -> int !{}:
+def outcome_value(outcome: Outcome) -> int:
     match outcome.value:
         case Some(value):
             return value
         case None:
             return 0
 
-def outcome_error(outcome: Outcome) -> str !{}:
+def outcome_error(outcome: Outcome) -> str:
     match outcome.error:
         case Some(error):
             return error
         case None:
             return ""
 
-def outcome_tag(outcome: Outcome) -> str !{}:
+def outcome_tag(outcome: Outcome):
     return "ok" if outcome.kind == OutcomeKind.success else "error"
 
-def candidate_for(request: Request) -> Candidate !{}:
+def candidate_for(request: Request):
     if request.rhs == 0:
         outcome = failure("ZeroDivisionError")
         return Candidate(outcome=outcome, content="candidate:error:" + outcome_error(outcome))
     outcome = success(request.lhs // request.rhs)
     return Candidate(outcome=outcome, content="candidate:ok:" + str(outcome_value(outcome)))
 
-def verdict_for(candidate: Candidate) -> Verdict !{}:
+def verdict_for(candidate: Candidate):
     if candidate.outcome.kind == OutcomeKind.failure:
         return Verdict(outcome=candidate.outcome,
                        content="final:error:" + outcome_error(candidate.outcome) + ":TERMINATE")
@@ -121,7 +121,7 @@ def verdict_for(candidate: Candidate) -> Verdict !{}:
                    content="final:ok:" + str(outcome_value(candidate.outcome)) + ":TERMINATE")
 
 @provides("agent.execute")
-def scripted_model(packet: dict[str, any]) -> any !{}:
+def scripted_model(packet: dict[str, any]) -> any:
     if packet["agent"] == "solver":
         return candidate_for(packet["inputs"]["request"])
     if packet["agent"] == "verifier":
@@ -136,19 +136,19 @@ agent verifier(candidate: Candidate) -> Verdict by verifier_model:
     sem "Verify the candidate and emit the bounded terminal verdict"
     budget model_calls=1, tokens=64
 
-def user_event(request: Request) -> dict[str, any] !{}:
+def user_event(request: Request):
     return {"ordinal": 0, "source": "user", "kind": "TextMessage",
             "content": "floor_div " + str(request.lhs) + " " + str(request.rhs)}
 
-def agent_event(ordinal: int, source: str, content: str) -> dict[str, any] !{}:
+def agent_event(ordinal: int, source: str, content: str):
     return {"ordinal": ordinal, "source": source, "kind": "TextMessage", "content": content}
 
-def outcome_payload(outcome: Outcome) -> dict[str, any] !{}:
+def outcome_payload(outcome: Outcome):
     if outcome.kind == OutcomeKind.failure:
         return {"kind": "error", "value": None, "error": outcome_error(outcome)}
     return {"kind": "ok", "value": outcome_value(outcome), "error": None}
 
-def outcome_from_payload(raw: dict[str, any]) -> Outcome !{}:
+def outcome_from_payload(raw: dict[str, any]):
     require raw["kind"] == "ok" or raw["kind"] == "error"
     if raw["kind"] == "ok":
         ensure raw["value"] != None
@@ -159,26 +159,26 @@ def outcome_from_payload(raw: dict[str, any]) -> Outcome !{}:
     ensure len(raw["error"]) > 0
     return failure(raw["error"])
 
-def save_midpoint(request: Request, candidate: Candidate, generation: int) -> TeamState !{}:
+def save_midpoint(request: Request, candidate: Candidate, generation: int):
     return TeamState(request=request, candidate=candidate,
                      messages=[user_event(request), agent_event(1, "solver", candidate.content)],
                      next_speaker="verifier", generation=generation)
 
-def serialize_midpoint(state: TeamState) -> str !{}:
+def serialize_midpoint(state: TeamState):
     return json.dumps({"request": {"lhs": state.request.lhs, "rhs": state.request.rhs},
                        "candidate": {"outcome": outcome_payload(state.candidate.outcome),
                                      "content": state.candidate.content},
                        "messages": state.messages, "next_speaker": state.next_speaker,
                        "generation": state.generation})
 
-def loaded_event(raw: dict[str, any], ordinal: int, source: str) -> dict[str, any] !{}:
+def loaded_event(raw: dict[str, any], ordinal: int, source: str):
     require raw["ordinal"] == ordinal
     require raw["source"] == source
     require raw["kind"] == "TextMessage"
     require len(raw["content"]) > 0
     return agent_event(ordinal, source, raw["content"])
 
-def load_midpoint(encoded: str) -> TeamState !{}:
+def load_midpoint(encoded: str):
     raw = json.loads(encoded)
     ensure raw["next_speaker"] == "verifier"
     ensure raw["generation"] >= 0
@@ -194,19 +194,19 @@ def load_midpoint(encoded: str) -> TeamState !{}:
     return TeamState(request=request, candidate=candidate, messages=[first, second],
                      next_speaker="verifier", generation=raw["generation"])
 
-def final_payload(outcome: Outcome) -> dict[str, any] !{}:
+def final_payload(outcome: Outcome):
     if outcome.kind == OutcomeKind.failure:
         return {"status": "error", "value": None, "error": outcome_error(outcome)}
     return {"status": "ok", "value": outcome_value(outcome), "error": None}
 
-def agent_message_count(messages: list[dict[str, any]]) -> int !{}:
+def agent_message_count(messages: list[dict[str, any]]):
     mut count = 0
     for message in messages:
         if message["source"] == "solver" or message["source"] == "verifier":
             count = count + 1
     return count
 
-def duplicate_messages(prior: list[dict[str, any]], resumed: list[dict[str, any]]) -> int !{}:
+def duplicate_messages(prior: list[dict[str, any]], resumed: list[dict[str, any]]):
     mut count = 0
     for later in resumed:
         for earlier in prior:
@@ -214,15 +214,15 @@ def duplicate_messages(prior: list[dict[str, any]], resumed: list[dict[str, any]
                 count = count + 1
     return count
 
-def run_view(messages: list[dict[str, any]], verdict: Verdict) -> dict[str, any] !{}:
+def run_view(messages: list[dict[str, any]], verdict: Verdict):
     return {"events": messages, "final": final_payload(verdict.outcome),
             "stop_reason": "text_mention", "message_count": len(messages),
             "model_calls": agent_message_count(messages)}
 
-def initial_team(request: Request) -> ResetTeam !{}:
+def initial_team(request: Request):
     return ResetTeam(request=request, messages=[], next_speaker="solver", generation=0)
 
-def execute_from_start(team: ResetTeam) -> Execution !{model.invoke}:
+def execute_from_start(team: ResetTeam) !{model.invoke}:
     require team.next_speaker == "solver"
     candidate = solver(team.request)
     verdict = verifier(candidate)
@@ -232,10 +232,10 @@ def execute_from_start(team: ResetTeam) -> Execution !{model.invoke}:
                      used=UsedTeam(request=team.request, messages=messages,
                                    generation=team.generation))
 
-def uninterrupted(request: Request) -> Execution !{model.invoke}:
+def uninterrupted(request: Request) !{model.invoke}:
     return execute_from_start(initial_team(request))
 
-def resumed(request: Request) -> ResumeExecution !{model.invoke}:
+def resumed(request: Request) !{model.invoke}:
     candidate = solver(request)
     encoded = serialize_midpoint(save_midpoint(request, candidate, 0))
     loaded = load_midpoint(encoded)
@@ -251,11 +251,11 @@ def resumed(request: Request) -> ResumeExecution !{model.invoke}:
     return ResumeExecution(execution=execution, midpoint_message_count=midpoint_count,
                            duplicate_count=duplicates)
 
-def reset_team(used: UsedTeam) -> ResetTeam !{}:
+def reset_team(used: UsedTeam):
     return ResetTeam(request=Request(lhs=used.request.lhs, rhs=used.request.rhs),
                      messages=[], next_speaker="solver", generation=used.generation + 1)
 
-def rerun_after_reset(used: UsedTeam) -> Execution !{model.invoke}:
+def rerun_after_reset(used: UsedTeam) !{model.invoke}:
     return execute_from_start(reset_team(used))
 
 circuit case_paths(request: Request) -> dict[str, any] !{model.invoke}:
@@ -276,7 +276,7 @@ circuit case_paths(request: Request) -> dict[str, any] !{model.invoke}:
             "resume_duplicate_count": restored.duplicate_count,
             "save_load_equal": save_load_equal, "reset_equal": reset_equal}
 
-def corpus() -> dict[str, any] !{model.invoke}:
+def corpus() !{model.invoke}:
     inputs = [Request(lhs=7, rhs=3), Request(lhs=-7, rhs=3),
               Request(lhs=7, rhs=-3), Request(lhs=-7, rhs=-3),
               Request(lhs=0, rhs=5), Request(lhs=5, rhs=0)]
@@ -312,7 +312,7 @@ test "midpoint crosses JSON and reset consumes used state":
     ensure len(reset.messages) == 0
     ensure reset.next_speaker == "solver"
 
-def main() -> str !{model.invoke}:
+def main() !{model.invoke}:
     return json.dumps(corpus())
 ```
 
@@ -421,7 +421,7 @@ Bounded AutoGen arithmetic-team parity with persisted typed state.
 # `def success`
 
 ```sema
-def success(value: int) -> Outcome !{}
+def success(value: int)
 ```
 
 **Parameters**
@@ -430,14 +430,10 @@ def success(value: int) -> Outcome !{}
 |---|---|
 | `value` | `int` |
 
-**Returns** `Outcome`
-
-**Effects** `!{}`
-
 # `def failure`
 
 ```sema
-def failure(name: str) -> Outcome !{}
+def failure(name: str)
 ```
 
 **Parameters**
@@ -446,14 +442,10 @@ def failure(name: str) -> Outcome !{}
 |---|---|
 | `name` | `str` |
 
-**Returns** `Outcome`
-
-**Effects** `!{}`
-
 # `def outcome_value`
 
 ```sema
-def outcome_value(outcome: Outcome) -> int !{}
+def outcome_value(outcome: Outcome) -> int
 ```
 
 **Parameters**
@@ -464,12 +456,10 @@ def outcome_value(outcome: Outcome) -> int !{}
 
 **Returns** `int`
 
-**Effects** `!{}`
-
 # `def outcome_error`
 
 ```sema
-def outcome_error(outcome: Outcome) -> str !{}
+def outcome_error(outcome: Outcome) -> str
 ```
 
 **Parameters**
@@ -479,13 +469,11 @@ def outcome_error(outcome: Outcome) -> str !{}
 | `outcome` | `Outcome` |
 
 **Returns** `str`
-
-**Effects** `!{}`
 
 # `def outcome_tag`
 
 ```sema
-def outcome_tag(outcome: Outcome) -> str !{}
+def outcome_tag(outcome: Outcome)
 ```
 
 **Parameters**
@@ -494,14 +482,10 @@ def outcome_tag(outcome: Outcome) -> str !{}
 |---|---|
 | `outcome` | `Outcome` |
 
-**Returns** `str`
-
-**Effects** `!{}`
-
 # `def candidate_for`
 
 ```sema
-def candidate_for(request: Request) -> Candidate !{}
+def candidate_for(request: Request)
 ```
 
 **Parameters**
@@ -510,14 +494,10 @@ def candidate_for(request: Request) -> Candidate !{}
 |---|---|
 | `request` | `Request` |
 
-**Returns** `Candidate`
-
-**Effects** `!{}`
-
 # `def verdict_for`
 
 ```sema
-def verdict_for(candidate: Candidate) -> Verdict !{}
+def verdict_for(candidate: Candidate)
 ```
 
 **Parameters**
@@ -526,14 +506,10 @@ def verdict_for(candidate: Candidate) -> Verdict !{}
 |---|---|
 | `candidate` | `Candidate` |
 
-**Returns** `Verdict`
-
-**Effects** `!{}`
-
 # `def scripted_model`
 
 ```sema
-def scripted_model(packet: dict[str, any]) -> any !{}
+def scripted_model(packet: dict[str, any]) -> any
 ```
 
 **Parameters**
@@ -543,8 +519,6 @@ def scripted_model(packet: dict[str, any]) -> any !{}
 | `packet` | `dict[str, any]` |
 
 **Returns** `any`
-
-**Effects** `!{}`
 
 # `agent solver`
 
@@ -577,7 +551,7 @@ agent verifier(candidate: Candidate) -> Verdict
 # `def user_event`
 
 ```sema
-def user_event(request: Request) -> dict[str, any] !{}
+def user_event(request: Request)
 ```
 
 **Parameters**
@@ -586,14 +560,10 @@ def user_event(request: Request) -> dict[str, any] !{}
 |---|---|
 | `request` | `Request` |
 
-**Returns** `dict[str, any]`
-
-**Effects** `!{}`
-
 # `def agent_event`
 
 ```sema
-def agent_event(ordinal: int, source: str, content: str) -> dict[str, any] !{}
+def agent_event(ordinal: int, source: str, content: str)
 ```
 
 **Parameters**
@@ -604,14 +574,10 @@ def agent_event(ordinal: int, source: str, content: str) -> dict[str, any] !{}
 | `source` | `str` |
 | `content` | `str` |
 
-**Returns** `dict[str, any]`
-
-**Effects** `!{}`
-
 # `def outcome_payload`
 
 ```sema
-def outcome_payload(outcome: Outcome) -> dict[str, any] !{}
+def outcome_payload(outcome: Outcome)
 ```
 
 **Parameters**
@@ -620,14 +586,10 @@ def outcome_payload(outcome: Outcome) -> dict[str, any] !{}
 |---|---|
 | `outcome` | `Outcome` |
 
-**Returns** `dict[str, any]`
-
-**Effects** `!{}`
-
 # `def outcome_from_payload`
 
 ```sema
-def outcome_from_payload(raw: dict[str, any]) -> Outcome !{}
+def outcome_from_payload(raw: dict[str, any])
 ```
 
 **Parameters**
@@ -636,14 +598,10 @@ def outcome_from_payload(raw: dict[str, any]) -> Outcome !{}
 |---|---|
 | `raw` | `dict[str, any]` |
 
-**Returns** `Outcome`
-
-**Effects** `!{}`
-
 # `def save_midpoint`
 
 ```sema
-def save_midpoint(request: Request, candidate: Candidate, generation: int) -> TeamState !{}
+def save_midpoint(request: Request, candidate: Candidate, generation: int)
 ```
 
 **Parameters**
@@ -654,14 +612,10 @@ def save_midpoint(request: Request, candidate: Candidate, generation: int) -> Te
 | `candidate` | `Candidate` |
 | `generation` | `int` |
 
-**Returns** `TeamState`
-
-**Effects** `!{}`
-
 # `def serialize_midpoint`
 
 ```sema
-def serialize_midpoint(state: TeamState) -> str !{}
+def serialize_midpoint(state: TeamState)
 ```
 
 **Parameters**
@@ -670,14 +624,10 @@ def serialize_midpoint(state: TeamState) -> str !{}
 |---|---|
 | `state` | `TeamState` |
 
-**Returns** `str`
-
-**Effects** `!{}`
-
 # `def loaded_event`
 
 ```sema
-def loaded_event(raw: dict[str, any], ordinal: int, source: str) -> dict[str, any] !{}
+def loaded_event(raw: dict[str, any], ordinal: int, source: str)
 ```
 
 **Parameters**
@@ -688,14 +638,10 @@ def loaded_event(raw: dict[str, any], ordinal: int, source: str) -> dict[str, an
 | `ordinal` | `int` |
 | `source` | `str` |
 
-**Returns** `dict[str, any]`
-
-**Effects** `!{}`
-
 # `def load_midpoint`
 
 ```sema
-def load_midpoint(encoded: str) -> TeamState !{}
+def load_midpoint(encoded: str)
 ```
 
 **Parameters**
@@ -704,14 +650,10 @@ def load_midpoint(encoded: str) -> TeamState !{}
 |---|---|
 | `encoded` | `str` |
 
-**Returns** `TeamState`
-
-**Effects** `!{}`
-
 # `def final_payload`
 
 ```sema
-def final_payload(outcome: Outcome) -> dict[str, any] !{}
+def final_payload(outcome: Outcome)
 ```
 
 **Parameters**
@@ -720,14 +662,10 @@ def final_payload(outcome: Outcome) -> dict[str, any] !{}
 |---|---|
 | `outcome` | `Outcome` |
 
-**Returns** `dict[str, any]`
-
-**Effects** `!{}`
-
 # `def agent_message_count`
 
 ```sema
-def agent_message_count(messages: list[dict[str, any]]) -> int !{}
+def agent_message_count(messages: list[dict[str, any]])
 ```
 
 **Parameters**
@@ -736,14 +674,10 @@ def agent_message_count(messages: list[dict[str, any]]) -> int !{}
 |---|---|
 | `messages` | `list[dict[str, any]]` |
 
-**Returns** `int`
-
-**Effects** `!{}`
-
 # `def duplicate_messages`
 
 ```sema
-def duplicate_messages(prior: list[dict[str, any]], resumed: list[dict[str, any]]) -> int !{}
+def duplicate_messages(prior: list[dict[str, any]], resumed: list[dict[str, any]])
 ```
 
 **Parameters**
@@ -753,14 +687,10 @@ def duplicate_messages(prior: list[dict[str, any]], resumed: list[dict[str, any]
 | `prior` | `list[dict[str, any]]` |
 | `resumed` | `list[dict[str, any]]` |
 
-**Returns** `int`
-
-**Effects** `!{}`
-
 # `def run_view`
 
 ```sema
-def run_view(messages: list[dict[str, any]], verdict: Verdict) -> dict[str, any] !{}
+def run_view(messages: list[dict[str, any]], verdict: Verdict)
 ```
 
 **Parameters**
@@ -770,14 +700,10 @@ def run_view(messages: list[dict[str, any]], verdict: Verdict) -> dict[str, any]
 | `messages` | `list[dict[str, any]]` |
 | `verdict` | `Verdict` |
 
-**Returns** `dict[str, any]`
-
-**Effects** `!{}`
-
 # `def initial_team`
 
 ```sema
-def initial_team(request: Request) -> ResetTeam !{}
+def initial_team(request: Request)
 ```
 
 **Parameters**
@@ -786,14 +712,10 @@ def initial_team(request: Request) -> ResetTeam !{}
 |---|---|
 | `request` | `Request` |
 
-**Returns** `ResetTeam`
-
-**Effects** `!{}`
-
 # `def execute_from_start`
 
 ```sema
-def execute_from_start(team: ResetTeam) -> Execution !{model.invoke}
+def execute_from_start(team: ResetTeam) !{model.invoke}
 ```
 
 **Parameters**
@@ -802,14 +724,12 @@ def execute_from_start(team: ResetTeam) -> Execution !{model.invoke}
 |---|---|
 | `team` | `ResetTeam` |
 
-**Returns** `Execution`
-
 **Effects** `!{model.invoke}`
 
 # `def uninterrupted`
 
 ```sema
-def uninterrupted(request: Request) -> Execution !{model.invoke}
+def uninterrupted(request: Request) !{model.invoke}
 ```
 
 **Parameters**
@@ -817,15 +737,13 @@ def uninterrupted(request: Request) -> Execution !{model.invoke}
 | name | type |
 |---|---|
 | `request` | `Request` |
-
-**Returns** `Execution`
 
 **Effects** `!{model.invoke}`
 
 # `def resumed`
 
 ```sema
-def resumed(request: Request) -> ResumeExecution !{model.invoke}
+def resumed(request: Request) !{model.invoke}
 ```
 
 **Parameters**
@@ -834,14 +752,12 @@ def resumed(request: Request) -> ResumeExecution !{model.invoke}
 |---|---|
 | `request` | `Request` |
 
-**Returns** `ResumeExecution`
-
 **Effects** `!{model.invoke}`
 
 # `def reset_team`
 
 ```sema
-def reset_team(used: UsedTeam) -> ResetTeam !{}
+def reset_team(used: UsedTeam)
 ```
 
 **Parameters**
@@ -849,15 +765,11 @@ def reset_team(used: UsedTeam) -> ResetTeam !{}
 | name | type |
 |---|---|
 | `used` | `UsedTeam` |
-
-**Returns** `ResetTeam`
-
-**Effects** `!{}`
 
 # `def rerun_after_reset`
 
 ```sema
-def rerun_after_reset(used: UsedTeam) -> Execution !{model.invoke}
+def rerun_after_reset(used: UsedTeam) !{model.invoke}
 ```
 
 **Parameters**
@@ -865,8 +777,6 @@ def rerun_after_reset(used: UsedTeam) -> Execution !{model.invoke}
 | name | type |
 |---|---|
 | `used` | `UsedTeam` |
-
-**Returns** `Execution`
 
 **Effects** `!{model.invoke}`
 
@@ -889,20 +799,16 @@ circuit case_paths(request: Request) -> dict[str, any] !{model.invoke}
 # `def corpus`
 
 ```sema
-def corpus() -> dict[str, any] !{model.invoke}
+def corpus() !{model.invoke}
 ```
-
-**Returns** `dict[str, any]`
 
 **Effects** `!{model.invoke}`
 
 # `def main`
 
 ```sema
-def main() -> str !{model.invoke}
+def main() !{model.invoke}
 ```
-
-**Returns** `str`
 
 **Effects** `!{model.invoke}`
 

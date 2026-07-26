@@ -168,7 +168,7 @@ impl Interp {
             Stmt {
                 span: dummy,
                 kind: StmtKind::Directive {
-                    name: "use".to_string(),
+                    name: Directive::Use,
                     args: vec![tools_name, dynamic_name],
                     kwargs: Vec::new(),
                     body: None,
@@ -177,7 +177,7 @@ impl Interp {
             Stmt {
                 span: dummy,
                 kind: StmtKind::Directive {
-                    name: "budget".to_string(),
+                    name: Directive::Budget,
                     args: Vec::new(),
                     kwargs: vec![
                         ("model_calls".to_string(), int_expr(model_calls)),
@@ -204,7 +204,7 @@ impl Interp {
                 kind: ParamKind::Normal,
             }],
             ret: Some(named_type(&output_type, span)),
-            effects: None,
+            effects: EffectRow::Inferred,
             by: Some(Expr {
                 span,
                 kind: ExprKind::Name(model),

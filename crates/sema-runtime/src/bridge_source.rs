@@ -5,7 +5,7 @@ use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 
-use sema_core::ast::{BridgeDecl, StmtKind};
+use sema_core::ast::{BridgeDecl, Directive, StmtKind};
 use sha2::{Digest, Sha256};
 
 use crate::interop::{live_bridge_family, LiveBridgeFamily};
@@ -949,7 +949,7 @@ fn link_directive(decl: &BridgeDecl) -> Result<Option<(String, Option<String>)>,
         else {
             continue;
         };
-        if name != "link" {
+        if name != &Directive::Link {
             continue;
         }
         if found.is_some() {
@@ -999,7 +999,7 @@ fn validate_symbol_directives(decl: &BridgeDecl, family: LiveBridgeFamily) -> Re
                         args,
                         kwargs,
                         body,
-                    } if name == "symbol" => Some((args, kwargs, body)),
+                    } if name == &Directive::Symbol => Some((args, kwargs, body)),
                     _ => None,
                 })
                 .collect::<Vec<_>>();
@@ -1041,7 +1041,7 @@ fn validate_symbol_directives(decl: &BridgeDecl, family: LiveBridgeFamily) -> Re
             ..
         } = &statement.kind
         {
-            if name == "expose" {
+            if name == &Directive::Expose {
                 validate_body(body, family)?;
             }
         }
@@ -1211,8 +1211,14 @@ pub(crate) fn percent_encode_resource(value: &str) -> String {
 mod tests {
     use super::*;
 
+    /// Fixture root for one test, unique across concurrent `cargo test` runs.
+    ///
+    /// `temp_dir()` is shared by every process on the machine and this helper
+    /// opens with `remove_dir_all`, so without the process id one run wipes a
+    /// concurrent run's live fixture. `tag` is the per-test discriminator and
+    /// must stay distinct across this module's tests.
     fn root(tag: &str) -> PathBuf {
-        let root = std::env::temp_dir().join(format!("bridge-source-{tag}"));
+        let root = std::env::temp_dir().join(format!("bridge-source-{}-{tag}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("foreign")).unwrap();
         root

@@ -12,7 +12,7 @@ struct Case:
     elapsed_min: f64
     max_time_min: f64
 
-def budget_consumed(c: Case) -> f64 !{}:
+def budget_consumed(c: Case):
     mut iter_ratio = 0.0
     if c.max_iters > 0:
         iter_ratio = (c.iteration - 1) / c.max_iters
@@ -21,10 +21,10 @@ def budget_consumed(c: Case) -> f64 !{}:
         time_ratio = c.elapsed_min / c.max_time_min
     return min(1.0, max(iter_ratio, time_ratio))
 
-def r6(x: f64) -> f64 !{}:
+def r6(x: f64):
     return round(x * 1000000.0) / 1000000.0
 
-def main() -> str !{}:
+def main():
     cases = [
         Case(iteration=1, max_iters=8, elapsed_min=0.0, max_time_min=30.0),
         Case(iteration=5, max_iters=8, elapsed_min=10.0, max_time_min=30.0),

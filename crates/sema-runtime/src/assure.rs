@@ -24,9 +24,17 @@ use sema_core::parser;
 
 use crate::check::{check_project, Severity};
 use crate::dict::DictVal;
-use crate::interp::Interp;
+use crate::interp::{Ctx, Interp};
 use crate::value::{FnVal, Value};
 
+/// Generated cases per property, for `ensure` fuzzing and for trait laws alike
+/// (`run_trait_law_properties`) — a law and a postcondition carry identical
+/// evidentiary weight by construction. Deliberately *not* a project knob: the
+/// tunable is `assurance.max_executions`, which bounds total cost, so a project
+/// can cap how long assurance runs but cannot quietly weaken what "no
+/// counterexample found" is worth. 64 is the smallest power of two that reaches
+/// past the small-integer and short-sequence generators' interesting range
+/// while keeping a whole gold run (one suite per mutant) affordable.
 const PROPERTY_CASES: usize = 64;
 const MAX_PROPERTY_ATTEMPTS: usize = PROPERTY_CASES * 16;
 const MAX_GEN_DEPTH: usize = 8;
@@ -41,12 +49,40 @@ const MAX_GOLD_TARGETS: usize = 32;
 const DEFAULT_MAX_ASSURANCE_EXECUTIONS: usize = 100_000;
 const MAX_ASSURANCE_EXECUTIONS: usize = 1_000_000;
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Grade {
+/// Property rows produced by trait-law checking carry this prefix. Laws share
+/// the `properties` channel with `ensure` fuzzing on purpose: a falsified law
+/// then fails `assure` exactly the way a falsified postcondition does, and
+/// mutation testing counts a mutant that breaks a law as killed.
+pub const LAW_PROPERTY_PREFIX: &str = "law ";
+/// Extra assignments drawn after a law is first falsified, purely to look for
+/// a shorter witness to print. Random generation offers no ordering to shrink
+/// along, so "minimal" here means "smallest assignment seen", not a minimum.
+const LAW_SHRINK_SAMPLES: usize = 32;
+/// Receiver parameter of the synthesized receiver-first wrapper for a trait
+/// method. Double-underscored so it cannot collide with a quantified name.
+const LAW_RECEIVER: &str = "__law_self";
+/// Prefix on every "this law did not run" inadequacy. A law that never ran is
+/// not a law that held, so the two are never allowed to read alike.
+const LAW_NOT_EXERCISED: &str = "law not exercised: ";
+
+/// Assurance strength. `Ord` is the strength order, which is what lets a more
+/// specific scope raise the floor without any scope being able to lower it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Grade {
     Bronze,
     Silver,
     Gold,
 }
+
+/// Accepted grade spellings, weakest first. Named once so the parser and every
+/// usage message stay in sync.
+pub const GRADE_NAMES: [&str; 3] = ["bronze", "silver", "gold"];
+
+/// Grade for a run where neither `--grade` nor the project declares one.
+/// Silver is the historical `sema assure` default and the level at which the
+/// gate is worth something: it demands explicit effect rows and at least one
+/// executable test or generated property.
+pub const DEFAULT_ASSURE_GRADE: Grade = Grade::Silver;
 
 impl Grade {
     fn parse(value: &str, source: &str) -> Result<Self, String> {
@@ -60,7 +96,13 @@ impl Grade {
         }
     }
 
-    fn label(self) -> &'static str {
+    /// Parse a `--grade` flag value. An unrecognised spelling is an error that
+    /// names the accepted grades instead of being forwarded to the engine.
+    pub fn parse_flag(value: &str) -> Result<Self, String> {
+        Self::parse(value, "--grade")
+    }
+
+    pub fn label(self) -> &'static str {
         match self {
             Self::Bronze => "bronze",
             Self::Silver => "silver",
@@ -69,10 +111,74 @@ impl Grade {
     }
 }
 
+/// Why a `test` block ended.
+///
+/// Assurance is fail-closed: [`TestOutcome::passed`] returns `true` for
+/// `Passed` and nothing else. The match there is exhaustive rather than
+/// wildcarded, so a variant added later cannot slip through as green — the
+/// compiler stops the build until someone classifies it, and the correct
+/// answer for anything not explicitly successful is "not passed".
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TestOutcome {
+    /// Ran to completion and recorded no contract failure.
+    Passed,
+    /// A non-aborting contract (`check`) recorded a false verdict. The block
+    /// itself returned `Ok`, which is precisely how this used to score green.
+    ContractFailed,
+    /// Raised a runtime error: a violated `require`/`ensure`/`invariant`, an
+    /// effect or policy breach, or any other `Flow::Error`.
+    Errored,
+    /// Left the block through control flow a test cannot use.
+    ControlFlow,
+    /// The whole-assurance execution budget ran out before the block ran, so
+    /// no evidence exists either way.
+    BudgetExhausted,
+}
+
+impl TestOutcome {
+    /// Fail-closed pass predicate: only an explicitly successful run passes.
+    pub fn passed(&self) -> bool {
+        match self {
+            Self::Passed => true,
+            // Listed exhaustively, never `_`, so adding an outcome forces a
+            // deliberate decision here. Not-passed is the safe answer.
+            Self::ContractFailed | Self::Errored | Self::ControlFlow | Self::BudgetExhausted => {
+                false
+            }
+        }
+    }
+
+    /// Whether this outcome is *evidence the test failed*, as distinct from the
+    /// absence of evidence.
+    ///
+    /// Both block the gate — [`Self::passed`] is false for either, and a run
+    /// with no evidence is amber, which is not green. The split only chooses
+    /// the colour: a falsified contract is red, while a test the execution
+    /// budget never reached is incomplete, not refuted. Keeping the honest
+    /// `tests: N/M` count and the red/amber verdict on separate predicates is
+    /// what lets a skipped test appear in the denominator without being
+    /// reported as a falsification it never was.
+    fn is_falsification(&self) -> bool {
+        match self {
+            Self::ContractFailed | Self::Errored | Self::ControlFlow => true,
+            Self::Passed | Self::BudgetExhausted => false,
+        }
+    }
+}
+
+/// One `test` block's result.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TestReport {
+    pub name: String,
+    pub outcome: TestOutcome,
+    /// Why a non-passing outcome failed, ready for a CI log. Empty on `Passed`.
+    pub detail: String,
+}
+
 pub struct AssureReport {
-    pub tests: Vec<(String, bool, String)>, // (name, passed, detail)
+    pub tests: Vec<TestReport>,
     pub properties: Vec<(String, usize, Option<String>)>, // (fn, cases, counterexample)
-    pub mutation: Option<(usize, usize)>,   // (killed, total)
+    pub mutation: Option<(usize, usize)>,                 // (killed, total)
     pub mutation_eligible: Option<usize>,
     /// Per-`@assure(gold)` callable scores: (name, killed, sampled, eligible).
     pub mutation_targets: Vec<(String, usize, usize, usize)>,
@@ -129,8 +235,20 @@ impl AssureBudget {
     }
 }
 
-/// Run the verification engine over a project at the requested grade.
-pub fn run_assure(root: &Path, grade: &str) -> Result<AssureReport, String> {
+/// Run the verification engine over a project.
+///
+/// `grade` is the `--grade` flag: `Some` overrides every declared grade,
+/// `None` means "not requested" and defers entirely to the project. Keeping
+/// absence distinct from a value is load-bearing — substituting a default here
+/// makes an unspecified run indistinguishable from an explicit one and lets the
+/// substituted value outrank the manifest. See [`resolve_grade`] for precedence.
+///
+/// The flag selects the level this run *executes and scores* at. It does not
+/// relax the static gate: `check_project` below enforces the project's own
+/// declared floor, so `--grade bronze` on a project that declares gold still
+/// has to pass gold's static requirements. A CLI flag may choose how much
+/// evidence to gather; it may not waive what the project demands of itself.
+pub fn run_assure(root: &Path, grade: Option<Grade>) -> Result<AssureReport, String> {
     let canonical_root = crate::loader::canonical_project_root(root)?;
     let root = canonical_root.as_path();
     let diags = check_project(root)?;
@@ -166,7 +284,10 @@ pub fn run_assure(root: &Path, grade: &str) -> Result<AssureReport, String> {
                 .to_string(),
         ));
     }
-    let tests_pass = tests.iter().all(|(_, ok, _)| *ok);
+    // Red means "something was refuted". A test the budget never reached is
+    // already non-passing and already carries an inadequacy, which makes the
+    // run amber — non-green either way, but not a falsification.
+    let tests_pass = tests.iter().all(|test| !test.outcome.is_falsification());
     let props_pass = properties.iter().all(|(_, _, cx)| cx.is_none());
 
     // Mutation adequacy only runs after a complete, passing baseline. Mutating
@@ -245,16 +366,33 @@ fn assurance_execution_limit(root: &Path) -> Result<usize, String> {
     Ok(parsed)
 }
 
+/// Resolve the grade a run executes at (§5.18).
+///
+/// An explicit `--grade` flag overrides everything: it is a deliberate operator
+/// instruction, and the report names the grade that ran, so an overridden run
+/// is self-labelling. This is the one place a CLI beats the manifest.
+///
+/// Absent the flag, the project decides. Declared grades compose as a *floor*,
+/// weakest to strongest: manifest `[assurance] default` < module `assure` <
+/// per-function `@assure`. A narrower scope can only raise assurance, never
+/// lower it, matching `check.rs`'s `module_grade`/`function_grade` so `sema
+/// check` and `sema assure` never disagree about what a project demands — and
+/// so no single module can quietly opt a project out of its own gate.
+///
+/// A project that declares nothing runs at [`DEFAULT_ASSURE_GRADE`].
 fn resolve_grade(
     root: &Path,
     parsed: &[(String, String, Module)],
-    requested: &str,
+    requested: Option<Grade>,
 ) -> Result<Grade, String> {
-    let mut effective = Grade::parse(requested, "CLI")?;
-    let config = crate::config::Config::load(root)?;
-    if let Some(value) = config.values.get("assurance.default") {
-        effective = effective.max(Grade::parse(value, "sema.toml [assurance] default")?);
+    if let Some(grade) = requested {
+        return Ok(grade);
     }
+    let config = crate::config::Config::load(root)?;
+    let mut effective = match config.values.get("assurance.default") {
+        Some(value) => Grade::parse(value, "sema.toml [assurance] default")?,
+        None => DEFAULT_ASSURE_GRADE,
+    };
     for (module_name, _, module) in parsed {
         for decl in &module.decls {
             if let DeclKind::Assure { grade } = &decl.kind {
@@ -309,109 +447,111 @@ fn function_grade(def: &FnDef) -> Result<Option<Grade>, String> {
     Grade::parse(value, &format!("@assure on {}()", def.name)).map(Some)
 }
 
+/// The `sema assure --grade silver|gold` half of the row mandate. Agreement
+/// with `crate::check::effect_rows` needs both halves to match, and both are
+/// shared rather than reimplemented: the *decision* is
+/// `effect_infer::required_row_reason`, and the *input* is the summary
+/// `typecheck::infer_effects` returns — which is literally `check_and_infer`'s
+/// own front half, so effect inference here sees the same inferred `-> T`s the
+/// diagnostic saw. Sharing only the decision was not enough: this gate used to
+/// feed effect inference an empty return-type map, and would then demand a row
+/// on a caller `sema check` accepted, the moment a module-private return type
+/// was omitted. Pinned in both directions by `tests::assure_matches_check`
+/// below, and end to end by the `effect_rows_check` integration suite.
 fn enforce_cli_grade(parsed: &[(String, String, Module)], grade: &str) -> Result<(), String> {
     if !matches!(grade, "silver" | "gold") {
         return Ok(());
     }
-    let mut defs = Vec::new();
-    for (_, _, module) in parsed {
+    let modules = parsed
+        .iter()
+        .map(|(_, _, module)| module)
+        .collect::<Vec<_>>();
+    let effects = crate::typecheck::infer_effects(&modules);
+    for (index, module) in modules.iter().enumerate() {
         for decl in &module.decls {
-            collect_defs(&decl.kind, &mut defs);
             if let DeclKind::Operator(operator) = &decl.kind {
                 if !operator.simulate && operator.by.is_none() {
+                    // An operator binds no importable name (§5.18), so it is
+                    // never part of the public surface.
                     enforce_effect_row(
                         &format!("operator {}", operator.op),
-                        operator.effects.as_deref(),
+                        &operator.effects,
+                        effects.row(index, decl.span),
+                        false,
                         grade,
                     )?;
                 }
             }
         }
-    }
-    for def in defs {
-        if def.sig_only || def.simulate || def.by.is_some() || def.from.is_some() {
-            continue;
+        for (def, public) in crate::visibility::callables(module) {
+            if def.sig_only || def.simulate || def.by.is_some() || def.from.is_some() {
+                continue;
+            }
+            enforce_effect_row(
+                &format!("{}()", def.name),
+                &def.effects,
+                effects.row(index, def.span),
+                public,
+                grade,
+            )?;
         }
-        enforce_effect_row(&format!("{}()", def.name), def.effects.as_deref(), grade)?;
     }
     Ok(())
 }
 
-fn enforce_effect_row(name: &str, effects: Option<&[Effect]>, grade: &str) -> Result<(), String> {
+fn enforce_effect_row(
+    name: &str,
+    effects: &EffectRow,
+    inferred: Option<&crate::effect_infer::InferredRow>,
+    public: bool,
+    grade: &str,
+) -> Result<(), String> {
     match effects {
-        Some(effects) if row_is_wildcard(effects) => Err(format!(
+        EffectRow::Wildcard(_) => Err(format!(
             "{name} uses !{{*}}, which is not allowed at assure {grade}"
         )),
-        None => Err(format!(
-            "{name} has no effect row; assure {grade} requires explicit !{{...}}"
-        )),
-        _ => Ok(()),
+        EffectRow::Inferred => {
+            match crate::effect_infer::required_row_reason(inferred, public) {
+                Some(reason) => Err(format!(
+                    "{name} has no effect row; assure {grade} requires an explicit !{{...}} here because {reason}"
+                )),
+                None => Ok(()),
+            }
+        }
+        EffectRow::Declared(_) => Ok(()),
     }
 }
 
-fn collect_defs<'a>(kind: &'a DeclKind, out: &mut Vec<&'a FnDef>) {
+/// Whether assurance can actually instantiate a suite of this kind, i.e. whether
+/// its contracts are exercised rather than merely recorded as unmet.
+///
+/// Exhaustive on purpose. This used to be spelled negatively at three call
+/// sites — `kw != "template" && kw != "policy" && kw != "context"` — so adding a
+/// suite kind silently enrolled it in the "inadequate" bucket without anyone
+/// deciding. Now the compiler stops the build until someone does.
+fn assurance_instantiates(kind: SuiteKind) -> bool {
     match kind {
-        // `provide` has no effect-row slot in the grammar (§5.15).
-        DeclKind::Def(def) => {
-            out.push(def);
-            collect_block_defs(&def.body, out);
-        }
-        DeclKind::Agent(agent) => {
-            out.push(&agent.callable);
-            collect_block_defs(&agent.callable.body, out);
-        }
-        DeclKind::Circuit(circuit) => {
-            out.push(&circuit.callable);
-            collect_block_defs(&circuit.callable.body, out);
-        }
-        DeclKind::Struct(value) => collect_block_defs(&value.items, out),
-        DeclKind::Enum(value) => collect_block_defs(&value.items, out),
-        DeclKind::Trait(value) | DeclKind::Suite(value) => collect_block_defs(&value.body, out),
-        DeclKind::Impl(value) => collect_block_defs(&value.items, out),
-        DeclKind::Bridge(value) => collect_block_defs(&value.items, out),
-        DeclKind::Provide(def) => collect_block_defs(&def.body, out),
-        DeclKind::Operator(operator) => collect_block_defs(&operator.body, out),
-        DeclKind::Test { body, .. } => collect_block_defs(body, out),
-        DeclKind::Stmt(statement) => collect_block_defs(std::slice::from_ref(statement), out),
-        _ => {}
-    }
-}
-
-fn collect_block_defs<'a>(block: &'a [Stmt], out: &mut Vec<&'a FnDef>) {
-    for stmt in block {
-        match &stmt.kind {
-            StmtKind::Def(def) => {
-                out.push(def);
-                collect_block_defs(&def.body, out);
-            }
-            StmtKind::If { arms, else_ } => {
-                for (_, body) in arms {
-                    collect_block_defs(body, out);
-                }
-                if let Some(body) = else_ {
-                    collect_block_defs(body, out);
-                }
-            }
-            StmtKind::While { body, .. }
-            | StmtKind::LoopUntil { body, .. }
-            | StmtKind::For { body, .. }
-            | StmtKind::With { body, .. } => collect_block_defs(body, out),
-            StmtKind::Match { arms, .. } => {
-                for arm in arms {
-                    collect_block_defs(&arm.body, out);
-                }
-            }
-            StmtKind::Expect { body, excepts, .. } => {
-                collect_block_defs(body, out);
-                for arm in excepts {
-                    collect_block_defs(&arm.body, out);
-                }
-            }
-            StmtKind::Directive {
-                body: Some(body), ..
-            } => collect_block_defs(body, out),
-            _ => {}
-        }
+        // Fuzzed for real: `template` through its synthesized `__head`
+        // signature, `policy` through its helper defs, `context` through its
+        // declared transitions. See the three arms in
+        // `collect_inadequate_contract_surfaces`.
+        SuiteKind::Template | SuiteKind::Policy | SuiteKind::Context => true,
+        SuiteKind::Monitor
+        | SuiteKind::Worker
+        | SuiteKind::Event
+        | SuiteKind::Subscriber
+        | SuiteKind::Args
+        | SuiteKind::Config
+        | SuiteKind::Container
+        | SuiteKind::Component
+        | SuiteKind::Collector
+        | SuiteKind::Protocol
+        | SuiteKind::Supervise
+        | SuiteKind::Service
+        | SuiteKind::Scope
+        // `trait` reaches assurance as `DeclKind::Trait`, handled separately;
+        // as a suite kind it carries no instantiable contract either.
+        | SuiteKind::Trait => false,
     }
 }
 
@@ -498,7 +638,7 @@ fn run_suite(
     budget: &mut AssureBudget,
 ) -> Result<
     (
-        Vec<(String, bool, String)>,
+        Vec<TestReport>,
         Vec<(String, usize, Option<String>)>,
         Vec<(String, String)>,
     ),
@@ -515,24 +655,48 @@ fn run_suite(
         for decl in &module.decls {
             if let DeclKind::Test { name: tname, body } = &decl.kind {
                 if let Err(detail) = budget.take() {
-                    inadequacies.push((format!("test {tname}"), detail));
+                    // Still recorded as a row: a test that never ran must not
+                    // vanish from `tests: N/M`, or an exhausted run reports a
+                    // clean sweep of the handful of tests it got to. The
+                    // inadequacy carries the explanation.
+                    inadequacies.push((format!("test {tname}"), detail.clone()));
+                    tests.push(TestReport {
+                        name: tname.clone(),
+                        outcome: TestOutcome::BudgetExhausted,
+                        detail,
+                    });
                     continue;
                 }
                 let ctx = interp.ctx(name);
                 let body = body.clone();
-                match interp.exec_block(&ctx, &body) {
-                    Ok(()) => tests.push((tname.clone(), true, String::new())),
-                    Err(crate::errors::Flow::Error(e)) => tests.push((
-                        tname.clone(),
-                        false,
+                // A failed `check` is *recorded*, not raised (see
+                // `Interp::run_check`), so the block's `Result` alone cannot
+                // tell a clean run from a falsified one — that gap is what let
+                // a `check false` test report as passing. Clear first so a
+                // failure from module init or an earlier block is never
+                // attributed to this test.
+                interp.contract_failures.clear();
+                let result = interp.exec_block(&ctx, &body);
+                let contract_failures = std::mem::take(&mut interp.contract_failures);
+                let (outcome, detail) = match result {
+                    Err(crate::errors::Flow::Error(e)) => (
+                        TestOutcome::Errored,
                         format!("{}: {}", e.kind(), e.message()),
-                    )),
-                    Err(flow) => tests.push((
-                        tname.clone(),
-                        false,
+                    ),
+                    Err(flow) => (
+                        TestOutcome::ControlFlow,
                         format!("unexpected control flow {flow:?}"),
-                    )),
-                }
+                    ),
+                    Ok(()) if !contract_failures.is_empty() => {
+                        (TestOutcome::ContractFailed, contract_failures.join("; "))
+                    }
+                    Ok(()) => (TestOutcome::Passed, String::new()),
+                };
+                tests.push(TestReport {
+                    name: tname.clone(),
+                    outcome,
+                    detail,
+                });
             }
         }
     }
@@ -623,6 +787,16 @@ fn run_suite(
             &mut inadequacies,
             &mut context_coverage,
         );
+        run_trait_law_properties(
+            &mut interp,
+            name,
+            module,
+            parsed,
+            &mut rng,
+            budget,
+            &mut properties,
+            &mut inadequacies,
+        );
     }
     for (_, _, module) in parsed {
         collect_inadequate_contract_surfaces(module, &context_coverage, &mut inadequacies);
@@ -648,7 +822,7 @@ fn record_context_coverage(
         let StmtKind::Directive { name, args, .. } = &statement.kind else {
             continue;
         };
-        if name != "use"
+        if name != &Directive::Use
             || !matches!(args.first().map(|arg| &arg.kind), Some(ExprKind::Name(kind)) if kind == "context")
         {
             continue;
@@ -791,7 +965,9 @@ fn run_special_properties(
                     }
                 }
             }
-            DeclKind::Suite(suite) if suite.kw == "template" && has_ensure(&suite.body) => {
+            DeclKind::Suite(suite)
+                if suite.kw == SuiteKind::Template && has_ensure(&suite.body) =>
+            {
                 let name = format!("template {}", suite.name);
                 let Some(head) = suite
                     .body
@@ -841,7 +1017,7 @@ fn run_special_properties(
                     Err(detail) => inadequacies.push((name, detail)),
                 }
             }
-            DeclKind::Suite(suite) if suite.kw == "policy" => {
+            DeclKind::Suite(suite) if suite.kw == SuiteKind::Policy => {
                 for statement in &suite.body {
                     let StmtKind::Def(def) = &statement.kind else {
                         continue;
@@ -944,40 +1120,36 @@ fn collect_inadequate_contract_surfaces(
                 "module statement",
                 inadequacies,
             ),
+            // `law` clauses are no longer listed here: `run_trait_law_properties`
+            // instantiates each one against every conforming type the project
+            // declares and reports a real property result. What remains
+            // unmodelled is a trait method's own `ensure` row, which is only
+            // fuzzed where the method has a concrete receiver to generate.
             DeclKind::Trait(trait_decl) => {
                 for statement in &trait_decl.body {
-                    match &statement.kind {
-                        StmtKind::Def(def) if has_signature_ensure(&def.body) => {
+                    if let StmtKind::Def(def) = &statement.kind {
+                        if has_signature_ensure(&def.body) {
                             inadequacies.push((
                                 format!("trait {}.{}", trait_decl.name, def.name),
-                                "trait-law property instantiation is not yet implemented".into(),
-                            ))
+                                "assurance does not yet instantiate a trait method's `ensure` against its conforming types"
+                                    .into(),
+                            ));
                         }
-                        StmtKind::Directive { name, .. } if name == "law" => inadequacies.push((
-                            format!("trait {} law", trait_decl.name),
-                            "trait-law property instantiation is not yet implemented".into(),
-                        )),
-                        _ => {}
                     }
                 }
             }
-            DeclKind::Suite(suite) if suite.kw == "context" => {
+            DeclKind::Suite(suite) if suite.kw == SuiteKind::Context => {
                 collect_inadequate_context_contracts(suite, context_coverage, inadequacies);
             }
             DeclKind::Suite(suite)
-                if suite.kw != "template"
-                    && suite.kw != "policy"
-                    && suite.kw != "context"
-                    && has_ensure(&suite.body) =>
+                if !assurance_instantiates(suite.kw) && has_ensure(&suite.body) =>
             {
                 inadequacies.push((
                     format!("{} {}", suite.kw, suite.name),
                     "assurance cannot yet instantiate this contract-bearing suite".into(),
                 ));
             }
-            DeclKind::Suite(suite)
-                if suite.kw != "template" && suite.kw != "policy" && suite.kw != "context" =>
-            {
+            DeclKind::Suite(suite) if !assurance_instantiates(suite.kw) => {
                 for statement in &suite.body {
                     if let StmtKind::Def(def) = &statement.kind {
                         if !def.sig_only && has_signature_ensure(&def.body) {
@@ -1013,7 +1185,7 @@ fn collect_inadequate_context_contracts(
             else {
                 return None;
             };
-            (name == "transition").then(|| {
+            (name == &Directive::Transition).then(|| {
                 let event = kwargs
                     .iter()
                     .find(|(key, _)| key == "on")
@@ -1073,7 +1245,7 @@ fn collect_inadequate_context_contracts(
     for statement in &suite.body {
         if matches!(
             &statement.kind,
-            StmtKind::Directive { name, .. } if name == "transition"
+            StmtKind::Directive { name, .. } if name == &Directive::Transition
         ) || !stmt_has_ensure(statement)
         {
             continue;
@@ -1180,6 +1352,23 @@ fn collect_bridge_defs<'a>(block: &'a Block, defs: &mut Vec<&'a FnDef>) {
     }
 }
 
+/// Drain a non-aborting contract failure recorded while evaluating one property
+/// case. `check` records instead of raising (see `Interp::run_check`), so a call
+/// that returned `Ok` may still have falsified a contract — for a property that
+/// is a counterexample, never a passing case. Callers clear the collector
+/// immediately before the call so generation and precondition probing cannot
+/// contaminate the verdict.
+fn drained_contract_counterexample(interp: &mut Interp, arg_show: &[String]) -> Option<String> {
+    let failures = std::mem::take(&mut interp.contract_failures);
+    (!failures.is_empty()).then(|| {
+        format!(
+            "{} on inputs ({})",
+            failures.join("; "),
+            arg_show.join(", ")
+        )
+    })
+}
+
 fn fuzz_operator(
     interp: &mut Interp,
     module: &str,
@@ -1198,9 +1387,13 @@ fn fuzz_operator(
             args.push(gen.gen(interp, &ctx, rng, &mut gen_budget)?);
         }
         let arg_show: Vec<String> = args.iter().map(Value::display).collect();
+        interp.contract_failures.clear();
         budget.take()?;
         match interp.call_operator(index, args[0].clone(), args[1].clone()) {
             Ok(_) => {
+                if let Some(counterexample) = drained_contract_counterexample(interp, &arg_show) {
+                    return Ok((cases + 1, Some(counterexample)));
+                }
                 cases += 1;
                 if cases == PROPERTY_CASES {
                     return Ok((cases, None));
@@ -1305,6 +1498,473 @@ fn run_method_properties(
             _ => {}
         }
     }
+}
+
+// ---- trait laws: universally quantified properties over conforming types ---
+//
+// See `crate::trait_law` for what a law *means* (the binding convention). This
+// section is about when one runs and what evidence it produces. A law is
+// property-tested exactly like an `ensure` postcondition: the same
+// `PROPERTY_CASES` budget, the same generators, the same grading. Passing means
+// no counterexample was found in that many cases — never that the law is proved.
+
+/// One `(trait, law, type)` obligation raised by a conformance the project
+/// declares.
+struct LawTarget {
+    /// Module the conforming type is declared in — the scope `Self` values are
+    /// generated in.
+    module: String,
+    self_type: Type,
+    /// Bare type name, the key `Interp::methods` and `Interp::conformances` use.
+    type_name: String,
+    /// Trait that *declares* the law, which may be a supertrait of the trait
+    /// the type actually named.
+    trait_name: String,
+    law: Rc<crate::trait_law::TraitLaw>,
+}
+
+/// Outcome of checking one law against one type.
+enum LawOutcome {
+    Checked {
+        cases: usize,
+        counterexample: Option<String>,
+    },
+    /// The law never ran. A law that never ran is not a law that held, so this
+    /// is inadequate evidence (amber) and never a pass.
+    NotExercised(String),
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_trait_law_properties(
+    interp: &mut Interp,
+    module_name: &str,
+    module: &Module,
+    parsed: &[(String, String, Module)],
+    rng: &mut Rng,
+    budget: &mut AssureBudget,
+    properties: &mut Vec<(String, usize, Option<String>)>,
+    inadequacies: &mut Vec<(String, String)>,
+) {
+    for target in law_targets(module_name, module, interp) {
+        let label = format!(
+            "{LAW_PROPERTY_PREFIX}{}.{} for {}",
+            target.trait_name, target.law.name, target.type_name
+        );
+        match check_law(interp, &target, parsed, rng, budget) {
+            Ok(LawOutcome::Checked {
+                cases,
+                counterexample,
+            }) => properties.push((label, cases, counterexample)),
+            Ok(LawOutcome::NotExercised(reason)) => {
+                inadequacies.push((label, format!("{LAW_NOT_EXERCISED}{reason}")))
+            }
+            Err(detail) => inadequacies.push((label, detail)),
+        }
+    }
+}
+
+/// Every law obligation a module's declarations raise.
+///
+/// Conformance comes from the project AST — a `struct T (Ord)` / `enum T (Ord)`
+/// header list, or an `impl Ord for T` block — while the laws come from
+/// `Interp::traits`, which spans the stdlib and installed packages. So a
+/// project that implements a stdlib trait still gets that trait's laws checked.
+/// The scoping is deliberate: `assure` produces evidence about the code in this
+/// project, and a package's own conformances are that package's evidence to
+/// produce.
+fn law_targets(module_name: &str, module: &Module, interp: &Interp) -> Vec<LawTarget> {
+    let mut targets = Vec::new();
+    for decl in &module.decls {
+        let (self_type, declared) = match &decl.kind {
+            DeclKind::Struct(owner) => (named_type(decl.span, &owner.name), owner.traits.clone()),
+            DeclKind::Enum(owner) => (named_type(decl.span, &owner.name), owner.traits.clone()),
+            DeclKind::Impl(value) => {
+                let Some(trait_name) = &value.trait_name else {
+                    continue;
+                };
+                (value.for_type.clone(), vec![trait_name.clone()])
+            }
+            _ => continue,
+        };
+        for trait_name in declared {
+            collect_trait_laws(interp, &trait_name, module_name, &self_type, &mut targets);
+        }
+    }
+    targets
+}
+
+fn named_type(span: sema_core::span::Span, name: &str) -> Type {
+    Type {
+        span,
+        kind: TypeKind::Named {
+            path: vec![name.to_string()],
+            args: Vec::new(),
+        },
+    }
+}
+
+/// Append the laws of `trait_name` and of its transitive supertraits, so an
+/// `Ord` conformance is held to `Eq`'s laws too. Duplicates are dropped: a type
+/// can reach one trait through both a header list and an `impl`, or through two
+/// supertrait paths.
+fn collect_trait_laws(
+    interp: &Interp,
+    trait_name: &str,
+    module: &str,
+    self_type: &Type,
+    targets: &mut Vec<LawTarget>,
+) {
+    let type_name = type_key(self_type);
+    let mut seen: Vec<String> = Vec::new();
+    let mut queue = vec![trait_name.to_string()];
+    while let Some(name) = queue.pop() {
+        if seen.contains(&name) {
+            continue;
+        }
+        seen.push(name.clone());
+        let Some(info) = interp.traits.get(&name) else {
+            continue;
+        };
+        queue.extend(info.supertraits.iter().cloned());
+        for law in &info.laws {
+            let duplicate = targets.iter().any(|target| {
+                target.trait_name == name
+                    && target.law.name == law.name
+                    && target.type_name == type_name
+            });
+            if duplicate {
+                continue;
+            }
+            targets.push(LawTarget {
+                module: module.to_string(),
+                self_type: self_type.clone(),
+                type_name: type_name.clone(),
+                trait_name: name.clone(),
+                law: law.clone(),
+            });
+        }
+    }
+}
+
+/// The runtime identity of a type: its last path segment, which is the key
+/// `register_method` and `record_conformances` use.
+fn type_key(ty: &Type) -> String {
+    match &ty.kind {
+        TypeKind::Named { path, .. } => path.last().cloned().unwrap_or_default(),
+        _ => "<anonymous>".to_string(),
+    }
+}
+
+/// Property-test one law against one conforming type.
+fn check_law(
+    interp: &mut Interp,
+    target: &LawTarget,
+    parsed: &[(String, String, Module)],
+    rng: &mut Rng,
+    budget: &mut AssureBudget,
+) -> Result<LawOutcome, String> {
+    let Some(law_module) = interp
+        .traits
+        .get(&target.trait_name)
+        .map(|info| info.module.clone())
+    else {
+        return Ok(LawOutcome::NotExercised(format!(
+            "trait `{}` is not loaded",
+            target.trait_name
+        )));
+    };
+    // Rules 1 and 3 of the binding convention: methods of the trait and its
+    // supertraits, and names that already resolve where the law was written.
+    let methods = trait_method_names(interp, &target.trait_name);
+    let law_env = interp.menv(&law_module);
+    let free = crate::trait_law::free_names(
+        &target.law.property,
+        &|name| methods.contains(name),
+        &|name| {
+            law_env.get(name).is_some()
+                || crate::prelude::is_prelude_name(name)
+                || crate::prelude::is_stdlib_module(name)
+        },
+    );
+
+    // Rule 1, receiver-first form: `compare(a, b)` needs the implementing type
+    // to actually provide `compare`. Grafted supertrait defaults count.
+    let mut wrappers = Vec::with_capacity(free.methods.len());
+    for method in &free.methods {
+        let Some((def, _)) = interp
+            .methods
+            .get(&target.type_name)
+            .and_then(|table| table.get(method))
+            .cloned()
+        else {
+            return Ok(LawOutcome::NotExercised(format!(
+                "`{}` provides no method `{method}`",
+                target.type_name
+            )));
+        };
+        let Some(wrapper) = receiver_first_wrapper(&def) else {
+            return Ok(LawOutcome::NotExercised(format!(
+                "trait method `{method}` has no `self` receiver or takes `*args`/`**kwargs`, which the receiver-first law form cannot forward — write `x.{method}(…)` in the law instead"
+            )));
+        };
+        wrappers.push((method.clone(), wrapper));
+    }
+
+    // Rule 4: every remaining free name ranges over `Self`, so `Self` has to be
+    // generatable. A law with no free names is a closed proposition — one case
+    // says everything repeating it 64 times would.
+    let generator = if free.quantified.is_empty() {
+        None
+    } else {
+        let mut stack = Vec::new();
+        let mut nodes = 0;
+        match gen_for_type(
+            &target.self_type,
+            &target.module,
+            parsed,
+            &mut stack,
+            &mut nodes,
+            0,
+        ) {
+            Ok(generator) => Some(generator),
+            Err(detail) => {
+                return Ok(LawOutcome::NotExercised(format!(
+                    "cannot generate Self (`{}`): {detail}",
+                    target.type_name
+                )))
+            }
+        }
+    };
+
+    // Module-level names resolve where the law was written (rule 3), so the law
+    // runs in the trait's module. Quantified values and method wrappers go into
+    // a child scope so nothing leaks back into the module environment.
+    let base = interp.ctx(&law_module);
+    let ctx = Ctx {
+        module: base.module,
+        env: base.env.child(),
+    };
+    for (method, wrapper) in &wrappers {
+        match interp.eval(&ctx, wrapper) {
+            Ok(value) => ctx.env.declare(method, value),
+            Err(flow) => {
+                return Ok(LawOutcome::NotExercised(format!(
+                    "could not build a receiver-first wrapper for `{method}`: {}",
+                    flow_detail(&flow)
+                )))
+            }
+        }
+    }
+
+    let target_cases = if free.quantified.is_empty() {
+        1
+    } else {
+        PROPERTY_CASES
+    };
+    let mut cases = 0;
+    let mut smallest: Option<(usize, String)> = None;
+    for _ in 0..target_cases {
+        cases += 1;
+        if let Some(found) = law_case(
+            interp,
+            &ctx,
+            target,
+            &free.quantified,
+            generator.as_ref(),
+            rng,
+            budget,
+        )? {
+            smallest = Some(found);
+            break;
+        }
+    }
+    // Falsified: keep drawing, bounded, and keep the shortest witness found.
+    // Shrinking is reporting polish, never evidence — if a draw runs out of
+    // budget here, the counterexample already found still stands.
+    if smallest.is_some() {
+        for _ in 0..LAW_SHRINK_SAMPLES {
+            let Ok(Some(found)) = law_case(
+                interp,
+                &ctx,
+                target,
+                &free.quantified,
+                generator.as_ref(),
+                rng,
+                budget,
+            ) else {
+                continue;
+            };
+            if smallest.as_ref().is_some_and(|(best, _)| found.0 < *best) {
+                smallest = Some(found);
+            }
+        }
+    }
+    Ok(LawOutcome::Checked {
+        cases,
+        counterexample: smallest.map(|(_, rendered)| rendered),
+    })
+}
+
+/// Draw one assignment for every quantified name, evaluate the property, and
+/// return `Some((size, rendering))` when the law does not hold for it. `size`
+/// is the rendered assignment's length — the ordering used to choose which
+/// witness to print.
+///
+/// `Err` means the case never ran: a generator that succeeded to *build* can
+/// still fail to *produce* a value (an unsatisfiable struct `where` clause, a
+/// blown generation budget), and that is a law that did not run, not a law
+/// that held.
+fn law_case(
+    interp: &mut Interp,
+    ctx: &Ctx,
+    target: &LawTarget,
+    quantified: &[String],
+    generator: Option<&Gen>,
+    rng: &mut Rng,
+    budget: &mut AssureBudget,
+) -> Result<Option<(usize, String)>, String> {
+    let mut gen_budget = GenBudget::new();
+    let mut bindings = Vec::with_capacity(quantified.len());
+    for name in quantified {
+        let ungeneratable = |detail: String| {
+            format!(
+                "{LAW_NOT_EXERCISED}cannot generate Self (`{}`): {detail}",
+                target.type_name
+            )
+        };
+        let generator = generator.ok_or_else(|| ungeneratable("no generator was built".into()))?;
+        let value = generator
+            .gen(interp, ctx, rng, &mut gen_budget)
+            .map_err(ungeneratable)?;
+        bindings.push((name.as_str(), value.display()));
+        ctx.env.declare(name, value);
+    }
+    budget.take()?;
+    // A law body may call trait methods whose own bodies contain a `check`,
+    // which records without aborting. Clear immediately before evaluating so
+    // generation cannot contaminate the verdict.
+    interp.contract_failures.clear();
+    // A law may be written with Sema's three-valued connectives (`⇒`, `⇔`),
+    // which yield `Truth` rather than `bool`. `Truth.unknown` is neither a hold
+    // nor a refutation, so it is reported verbatim rather than coerced: a law
+    // that goes indeterminate on real values is not evidence of anything.
+    let reason = match interp.eval(ctx, &target.law.property) {
+        Ok(Value::Bool(true)) | Ok(Value::Truth(crate::finite::TruthValue::True)) => {
+            // The law's own property is true, but a contract falsified while
+            // establishing it still refutes the case. A law that ran a failed
+            // `check` never "held" — it must not print "no counterexample".
+            let failures = std::mem::take(&mut interp.contract_failures);
+            if failures.is_empty() {
+                return Ok(None);
+            }
+            failures.join("; ")
+        }
+        Ok(Value::Bool(false)) | Ok(Value::Truth(crate::finite::TruthValue::False)) => {
+            "property is false".to_string()
+        }
+        Ok(Value::Truth(crate::finite::TruthValue::Unknown(_))) => {
+            "property is `unknown` under three-valued logic, so it neither holds nor is refuted"
+                .to_string()
+        }
+        Ok(other) => format!(
+            "property evaluated to `{}`, which is not a boolean",
+            other.display()
+        ),
+        Err(flow) => flow_detail(&flow),
+    };
+    Ok(Some(witness(&bindings, &reason)))
+}
+
+fn witness(bindings: &[(&str, String)], reason: &str) -> (usize, String) {
+    if bindings.is_empty() {
+        return (0, reason.to_string());
+    }
+    let assignment = bindings
+        .iter()
+        .map(|(name, value)| format!("{name} = {value}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    (assignment.len(), format!("{reason} at {assignment}"))
+}
+
+fn flow_detail(flow: &crate::errors::Flow) -> String {
+    match flow {
+        crate::errors::Flow::Error(error) => format!("{}: {}", error.kind(), error.message()),
+        other => format!("unexpected control flow {other:?}"),
+    }
+}
+
+/// Method names a law of `trait_name` may reference: the trait's own methods
+/// plus every supertrait's, required signatures and defaults alike.
+fn trait_method_names(interp: &Interp, trait_name: &str) -> BTreeSet<String> {
+    let mut names = BTreeSet::new();
+    let mut seen = BTreeSet::new();
+    let mut queue = vec![trait_name.to_string()];
+    while let Some(name) = queue.pop() {
+        if !seen.insert(name.clone()) {
+            continue;
+        }
+        let Some(info) = interp.traits.get(&name) else {
+            continue;
+        };
+        names.extend(info.methods.iter().map(|method| method.name.clone()));
+        queue.extend(info.supertraits.iter().cloned());
+    }
+    names
+}
+
+/// The Sema lambda `(__law_self, p1, …) => __law_self.m(p1, …)` for method `m`.
+/// Evaluating it in the law context yields the callable that makes `m(a, x)`
+/// mean `a.m(x)`: dispatch, grafted defaults, decorators, and struct-field
+/// shorthand all behave exactly as at an ordinary call site, because the call
+/// *is* an ordinary call site. `None` when the method has no `self` receiver or
+/// takes `*args`/`**kwargs`, neither of which the wrapper can forward.
+fn receiver_first_wrapper(method: &FnDef) -> Option<Expr> {
+    let [receiver, rest @ ..] = method.params.as_slice() else {
+        return None;
+    };
+    if receiver.name != "self" || receiver.kind != ParamKind::Normal {
+        return None;
+    }
+    if rest.iter().any(|param| param.kind != ParamKind::Normal) {
+        return None;
+    }
+    let span = method.span;
+    let name = |text: &str| Expr {
+        span,
+        kind: ExprKind::Name(text.to_string()),
+    };
+    let mut params = vec![Param {
+        span,
+        name: LAW_RECEIVER.to_string(),
+        ty: None,
+        default: None,
+        kind: ParamKind::Normal,
+    }];
+    params.extend(rest.iter().cloned());
+    let call = Expr {
+        span,
+        kind: ExprKind::Call {
+            func: Box::new(Expr {
+                span,
+                kind: ExprKind::Attr {
+                    obj: Box::new(name(LAW_RECEIVER)),
+                    name: method.name.clone(),
+                },
+            }),
+            args: CallArgs {
+                args: rest.iter().map(|param| name(&param.name)).collect(),
+                kwargs: Vec::new(),
+            },
+        },
+    };
+    Some(Expr {
+        span,
+        kind: ExprKind::Lambda {
+            params,
+            body: Box::new(call),
+        },
+    })
 }
 
 fn type_display_name(ty: &Type) -> String {
@@ -1432,6 +2092,7 @@ fn fuzz_method(
                 }
             }
         }
+        interp.contract_failures.clear();
         budget.take()?;
         match interp.call_instance(
             receiver.clone(),
@@ -1441,6 +2102,9 @@ fn fuzz_method(
             Vec::new(),
         ) {
             Ok(_) => {
+                if let Some(counterexample) = drained_contract_counterexample(interp, &arg_show) {
+                    return Ok((cases + 1, Some(counterexample)));
+                }
                 cases += 1;
                 if cases == PROPERTY_CASES {
                     return Ok((cases, None));
@@ -1533,9 +2197,13 @@ fn fuzz_fn(
                 }
             }
         }
+        interp.contract_failures.clear();
         budget.take()?;
         match interp.call_value(&ctx, callee, args, Vec::new(), def.span) {
             Ok(_) => {
+                if let Some(counterexample) = drained_contract_counterexample(interp, &arg_show) {
+                    return Ok((cases + 1, Some(counterexample)));
+                }
                 cases += 1;
                 if cases == target_cases {
                     return Ok((cases, None));
@@ -1742,26 +2410,34 @@ struct GoldScope {
 }
 
 impl GoldScope {
+    /// Whole-project gold mutation targeting comes only from a whole-project
+    /// source: the `--grade` flag, or the manifest when no flag was given. A
+    /// module `assure gold` or a function `@assure(gold)` raises the run grade
+    /// but scopes mutation to itself, so neither may widen `all` — that is why
+    /// this takes the *requested* grade and not the resolved effective one.
     fn resolve(
         root: &Path,
         parsed: &[(String, String, Module)],
-        requested: &str,
+        requested: Option<Grade>,
     ) -> Result<Self, String> {
         let config = crate::config::Config::load(root)?;
-        let manifest_gold = config
-            .values
-            .get("assurance.default")
-            .is_some_and(|grade| grade == "gold");
-        let all = Grade::parse(requested, "CLI")? == Grade::Gold || manifest_gold;
-        let modules =
-            parsed
-                .iter()
-                .filter_map(|(module_name, _, module)| {
-                    module.decls.iter().any(|decl| {
-                    matches!(&decl.kind, DeclKind::Assure { grade } if grade == "gold")
-                }).then(|| module_name.clone())
-                })
-                .collect();
+        let all = match requested {
+            Some(grade) => grade == Grade::Gold,
+            None => config
+                .values
+                .get("assurance.default")
+                .is_some_and(|grade| grade == "gold"),
+        };
+        let modules = parsed
+            .iter()
+            .filter_map(|(module_name, _, module)| {
+                module
+                    .decls
+                    .iter()
+                    .any(|decl| matches!(&decl.kind, DeclKind::Assure { grade } if grade == "gold"))
+                    .then(|| module_name.clone())
+            })
+            .collect();
         Ok(Self { all, modules })
     }
 
@@ -1949,7 +2625,7 @@ fn run_target_mutation(
             match run_suite(root, pkg, &mutated, budget) {
                 Ok((tests, properties, incomplete)) if incomplete.is_empty() => {
                     evaluated += 1;
-                    if !tests.iter().all(|(_, passed, _)| *passed)
+                    if !tests.iter().all(|test| test.outcome.passed())
                         || !properties
                             .iter()
                             .all(|(_, _, counterexample)| counterexample.is_none())
@@ -2141,7 +2817,7 @@ fn run_mutation(
         match run_suite(root, pkg, &mutated, budget) {
             Ok((tests, props, incomplete)) if incomplete.is_empty() => {
                 evaluated += 1;
-                let all_pass = tests.iter().all(|(_, ok, _)| *ok)
+                let all_pass = tests.iter().all(|test| test.outcome.passed())
                     && props.iter().all(|(_, _, cx)| cx.is_none());
                 if !all_pass {
                     killed += 1;
@@ -2966,7 +3642,7 @@ fn resolve_type_decl<'a, T>(
         else {
             continue;
         };
-        if !membrane.is_empty() {
+        if membrane.is_foreign() {
             continue;
         }
         let source = module.join(".");
@@ -3791,4 +4467,122 @@ fn mutate_binop(op: BinOp) -> Option<BinOp> {
         Or => And,
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT_PROJECT: AtomicU64 = AtomicU64::new(0);
+
+    fn project(source: &str) -> PathBuf {
+        let id = NEXT_PROJECT.fetch_add(1, Ordering::Relaxed);
+        let root =
+            std::env::temp_dir().join(format!("sema-assure-parity-{}-{id}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("src/main.sema"), source).unwrap();
+        root
+    }
+
+    /// The two messages are built from the same `required_row_reason` text and
+    /// differ only in that the diagnostic backticks the name, the grade and the
+    /// row token while the gate does not. Dropping every backtick from both
+    /// makes them comparable as strings, so the assertion pins the *reason* as
+    /// well as the callable.
+    fn normalize(message: &str) -> String {
+        message.replace('`', "")
+    }
+
+    /// Every callable `sema check` says owes an explicit row.
+    fn check_demands(root: &Path) -> Vec<String> {
+        check_project(root)
+            .expect("check runs")
+            .into_iter()
+            .filter(|d| d.severity == Severity::Error && d.message.contains("has no effect row"))
+            .map(|d| normalize(&d.message))
+            .collect()
+    }
+
+    /// The callable the `sema assure --grade silver` gate rejects first, if any.
+    /// Called directly rather than through [`run_assure`], which refuses to
+    /// start on a project with static errors and so could never observe the
+    /// gate demanding a row `check` does not.
+    fn assure_demand(root: &Path) -> Option<String> {
+        let parsed = parse_project(root).expect("parse runs");
+        enforce_cli_grade(&parsed, "silver")
+            .err()
+            .map(|message| normalize(&message))
+    }
+
+    /// `sema check` and the `sema assure --grade` gate must name exactly the
+    /// same callables. They share the decision (`required_row_reason`) *and*
+    /// the inference feeding it (`typecheck::infer_effects`, which is
+    /// `check_and_infer`'s own front half).
+    ///
+    /// Regression: the gate used to run effect inference against an empty
+    /// return-type map while `check` resolved every omitted `-> T` first. The
+    /// first fixture below is that bug — `label`'s receiver is only typed once
+    /// `quarters`' return type is inferred, and without it the `.lower()` call
+    /// became an unresolvable callee, an `Unknown` row, and a demand `check`
+    /// never made.
+    #[test]
+    fn assure_matches_check() {
+        for source in [
+            // A module-private helper omitting `-> T`, whose caller's row can
+            // only be proven empty once that return type is inferred.
+            "assure silver\n\
+             \n\
+             def quarters():\n\
+                 \x20   return [\"Q4\", \"Q2\", \"Q1\"]\n\
+             \n\
+             def label(seed: int):\n\
+                 \x20   return quarters()[seed].lower()\n\
+             \n\
+             pub def main() -> str !{}:\n\
+                 \x20   return label(0)\n",
+            // Genuinely undetermined: the callee arrives as a value, so no
+            // amount of return-type inference resolves it. Both sides demand.
+            "assure silver\n\
+             \n\
+             def apply(f, seed: int):\n\
+                 \x20   return f(seed)\n\
+             \n\
+             pub def main() -> int !{}:\n\
+                 \x20   return 0\n",
+            // A real capability boundary on a private helper: both sides demand.
+            "assure silver\n\
+             \n\
+             def load(p: str):\n\
+                 \x20   return fs.read(p)\n\
+             \n\
+             pub def main() -> str !{fs.read}:\n\
+                 \x20   return load(\"x\")\n",
+            // Public surface with a provably empty row: both sides demand.
+            "assure silver\n\
+             \n\
+             pub def pure_public(x: int):\n\
+                 \x20   return x + 1\n",
+        ] {
+            let root = project(source);
+            let check = check_demands(&root);
+            let assure = assure_demand(&root);
+            let _ = std::fs::remove_dir_all(&root);
+
+            match assure {
+                // The gate stops at the first offender, so it must be one of
+                // the callables `check` reported — never an extra one.
+                Some(demand) => assert!(
+                    check.contains(&demand),
+                    "assure demanded a row check did not:\n  assure: {demand}\n  check:  {check:?}\nfor:\n{source}"
+                ),
+                None => assert!(
+                    check.is_empty(),
+                    "check demanded a row assure did not: {check:?}\nfor:\n{source}"
+                ),
+            }
+        }
+    }
 }

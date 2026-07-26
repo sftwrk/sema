@@ -1,0 +1,6 @@
+assets/sources/**/*.stl
+assets/work/
+
+# Vite build output: regenerable via `npm run build`, and its assets/ are
+# byte-duplicates of viewer/public/assets and viewer/assets/cad already tracked.
+dist/

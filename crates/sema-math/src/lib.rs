@@ -91,7 +91,7 @@ pub use distributions::{
     normal_cdf, normal_logcdf, normal_logpdf, normal_logppf, normal_logsf, normal_pdf, normal_ppf,
     normal_sf,
 };
-pub use eval::{EvalCtx, ItemOutcome};
+pub use eval::{func_val, EvalCtx, FuncTable, ItemOutcome};
 pub use geometry::{
     affine_hull, angle, convex_hull_2d, coordinate_transform, curl, distance, divergence, gradient,
     laplacian, simplex_volume, sphere_distance, sphere_exp, sphere_geodesic, sphere_log,
@@ -152,7 +152,7 @@ pub use smt::{
     verify_csp_certificate, verify_smt_solver_evidence, CspCertificate, CspVar, FiniteCsp,
     SmtCheckedProof, SmtLogic, SmtProofResult, SmtSolverEvidence, Z3ProcessExecutor,
     Z3ProcessLimits, Z3ProcessOutput, Z3Solver, MAX_NATIVE_PROOF_ATOMS, MAX_NATIVE_PROOF_NODES,
-    NATIVE_PROOF_KERNEL,
+    NATIVE_PROOF_KERNEL, Z3_UNAVAILABLE_REASON,
 };
 pub use sparse::{
     CsrMatrix, SparseEigen, SparseLuFactor, MAX_SPARSE_DIMENSION, MAX_SPARSE_FACTOR_NNZ,
@@ -188,6 +188,8 @@ pub use transforms::{
     MAX_TRANSFORM_POINTS, MAX_TRANSFORM_WORK,
 };
 pub use value::{FuncBody, FuncVal, MathError, MathTruth, MathValue};
+
+use std::rc::Rc;
 
 use sema_core::math_ast::EquationDef;
 
@@ -299,10 +301,15 @@ pub fn python_float_divmod(dividend: f64, divisor: f64) -> (f64, f64) {
 }
 
 /// Register `def` (plus any `others` it may call) and invoke it with `args`.
+///
+/// Convenience path for one-off calls: it registers `others` on every
+/// invocation, so cost is O(`others`). A host that calls equations repeatedly
+/// must instead build a [`FuncTable`] once and construct contexts with
+/// [`EvalCtx::with_funcs`], which is O(1) per call.
 pub fn run_equation(
-    def: &EquationDef,
+    def: &Rc<EquationDef>,
     args: Vec<MathValue>,
-    others: &[EquationDef],
+    others: &[Rc<EquationDef>],
 ) -> Result<MathValue, MathError> {
     let mut ctx = EvalCtx::new();
     for o in others {

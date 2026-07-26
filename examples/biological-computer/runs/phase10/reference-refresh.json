@@ -1,0 +1,13 @@
+{
+  "schema": "sema.phase10-reference-refresh/v1",
+  "refresh_id": "5c913bca-9f1c-4636-a40c-3cf74722051f",
+  "validator_run_id": "f6f8c2c0-560d-4f5c-b730-fffd8affd83f",
+  "source_url": "https://cdn.ncbi.nlm.nih.gov/pmc/blobs/8148/7235089/e8391cb31b2a/41467_2020_16287_Fig1_HTML.jpg",
+  "local_path": "viewer/public/data/idr0116-deboer-npod-preview.jpg",
+  "fetched_at": "2026-07-21T22:21:01.476Z",
+  "content_type": "image/jpeg",
+  "byte_length": 235404,
+  "preview_sha256": "70da438d568af067b7e1dd2842c8d7d6ef62320cddcca1397c0a0215b01a555f",
+  "evidence_sha256": "e0e8e19cc861e8af7a06d262d45c52b82fb44f9df5ad4ba38af4efe0fb93b43b",
+  "scientific_validated": false
+}

@@ -6,12 +6,12 @@ from pilot.estimation import maximum, mean, parameters_from_model
 from std.adaptive_dynamics import CandidateValidation
 
 
-def summarize(name: str, errors: list[f64], actions: int, invalid_actions: int, abstentions: int) -> BaselineMetrics !{}:
+def summarize(name: str, errors: list[f64], actions: int, invalid_actions: int, abstentions: int):
     require len(errors) > 0
     return BaselineMetrics(name=name, actions=actions, invalid_actions=invalid_actions, abstentions=abstentions, mean_error=mean(errors), max_error=maximum(errors))
 
 
-def static_baseline(stream: list[Observation], dt: f64, error_limit: f64) -> BaselineMetrics !{}:
+pub def static_baseline(stream: list[Observation], dt: f64, error_limit: f64) -> BaselineMetrics !{}:
     require len(stream) > 1 and dt > 0.0 and error_limit > 0.0
     mut errors = []
     mut invalid = 0
@@ -23,7 +23,7 @@ def static_baseline(stream: list[Observation], dt: f64, error_limit: f64) -> Bas
     return summarize("static-model", errors, len(errors), invalid, 0)
 
 
-def adaptation_only_baseline(stream: list[Observation], dt: f64, error_limit: f64, adaptation_step: int, parameter_fit: CandidateValidation) -> BaselineMetrics !{}:
+pub def adaptation_only_baseline(stream: list[Observation], dt: f64, error_limit: f64, adaptation_step: int, parameter_fit: CandidateValidation) -> BaselineMetrics !{}:
     require len(stream) > 1 and adaptation_step > 0 and adaptation_step < len(stream)
     fitted = parameters_from_model(parameter_fit.model)
     mut errors = []

@@ -5,15 +5,15 @@ from biological_computer.domain import EvidenceRecord, ModelScale
 assure silver
 
 
-enum EdgeKind:
+pub enum EdgeKind:
     compose | couple | refine | coarsen | restrict | prolong | observe | parameterize
 
 
-enum TransitionState:
+pub enum TransitionState:
     requested | prepared | validated | committed | blocked
 
 
-struct ApproximationContract:
+pub struct ApproximationContract:
     id: str
     source_model_id: str
     target_model_id: str
@@ -70,7 +70,7 @@ struct ResolutionNode:
     invariant len(target_observables) > 0 and len(target_observables) <= 64
 
 
-struct ResolutionEdge:
+pub struct ResolutionEdge:
     id: str
     kind: EdgeKind
     source_node_id: str
@@ -87,7 +87,7 @@ struct ResolutionEdge:
     invariant len(prolongation) > 0
 
 
-struct TransitionRecord:
+pub struct TransitionRecord:
     sequence: int
     edge_id: str
     from_state_version: int
@@ -107,15 +107,15 @@ struct TransitionRecord:
     invariant occurred_at_s >= 0.0
 
 
-def approximation_valid(contract: ApproximationContract) -> bool !{}:
+def approximation_valid(contract: ApproximationContract):
     return contract.valid and len(contract.evidence_ids) > 0 and contract.maximum_error <= contract.refine_threshold
 
 
-def negligibility_valid(certificate: NegligibilityCertificate) -> bool !{}:
+def negligibility_valid(certificate: NegligibilityCertificate):
     return certificate.valid and len(certificate.evidence_ids) > 0 and certificate.upper_bound_ratio <= certificate.error_floor_ratio
 
 
-def edge_valid(edge: ResolutionEdge) -> bool !{}:
+def edge_valid(edge: ResolutionEdge):
     if edge.kind == EdgeKind.coarsen or edge.kind == EdgeKind.restrict:
         return approximation_valid(edge.approximation) and len(edge.approximation.marginalized_degrees) > 0
     if edge.kind == EdgeKind.refine or edge.kind == EdgeKind.prolong:
@@ -123,14 +123,14 @@ def edge_valid(edge: ResolutionEdge) -> bool !{}:
     return approximation_valid(edge.approximation)
 
 
-def prepare_transition(sequence: int, edge: ResolutionEdge, state_version: int, occurred_at_s: f64) -> TransitionRecord !{}:
+pub def prepare_transition(sequence: int, edge: ResolutionEdge, state_version: int, occurred_at_s: f64) -> TransitionRecord !{}:
     require sequence >= 0 and state_version >= 0
     if not edge_valid(edge):
         return TransitionRecord(sequence=sequence, edge_id=edge.id, from_state_version=state_version, to_state_version=state_version, state=TransitionState.blocked, reason="edge lacks valid approximation evidence", evidence_ids=edge.approximation.evidence_ids, lost_information=edge.approximation.marginalized_degrees, occurred_at_s=occurred_at_s)
     return TransitionRecord(sequence=sequence, edge_id=edge.id, from_state_version=state_version, to_state_version=state_version + 1, state=TransitionState.prepared, reason="candidate state prepared without mutating active state", evidence_ids=edge.approximation.evidence_ids, lost_information=edge.approximation.marginalized_degrees, occurred_at_s=occurred_at_s)
 
 
-def validate_transition(record: TransitionRecord, evidence: list[EvidenceRecord], observable_error: f64, threshold: f64) -> TransitionRecord !{}:
+pub def validate_transition(record: TransitionRecord, evidence: list[EvidenceRecord], observable_error: f64, threshold: f64) -> TransitionRecord !{}:
     require observable_error >= 0.0 and threshold >= 0.0
     if record.state != TransitionState.prepared:
         return record
@@ -143,7 +143,7 @@ def validate_transition(record: TransitionRecord, evidence: list[EvidenceRecord]
     return TransitionRecord(sequence=record.sequence, edge_id=record.edge_id, from_state_version=record.from_state_version, to_state_version=record.to_state_version, state=TransitionState.validated, reason="held-out observable validation passed", evidence_ids=accepted_ids, lost_information=record.lost_information, occurred_at_s=record.occurred_at_s)
 
 
-def commit_transition(record: TransitionRecord) -> TransitionRecord !{}:
+pub def commit_transition(record: TransitionRecord) -> TransitionRecord !{}:
     if record.state != TransitionState.validated:
         return TransitionRecord(sequence=record.sequence, edge_id=record.edge_id, from_state_version=record.from_state_version, to_state_version=record.from_state_version, state=TransitionState.blocked, reason="only validated transitions may commit", evidence_ids=record.evidence_ids, lost_information=record.lost_information, occurred_at_s=record.occurred_at_s)
     return TransitionRecord(sequence=record.sequence, edge_id=record.edge_id, from_state_version=record.from_state_version, to_state_version=record.to_state_version, state=TransitionState.committed, reason="validated candidate committed atomically", evidence_ids=record.evidence_ids, lost_information=record.lost_information, occurred_at_s=record.occurred_at_s)

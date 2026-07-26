@@ -8,6 +8,7 @@ exclude = ["tests/fixtures/**/out/**"]
 
 [dependencies]
 sema-core.workspace = true
+sema-syntax.workspace = true
 sema-math = { path = "../sema-math" }
 # Real HTTP(S) client for `net.*` (§3.6): blocking, rustls-backed so https works
 # with no system TLS library to install.

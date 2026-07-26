@@ -3,22 +3,22 @@ from hybrid_interop.pipeline import review_document
 
 assure gold
 
-def main() -> None !{ffi.call, model.embed, model.invoke, observe.record}:
+def main() !{ffi.call, model.embed, model.invoke, observe.record}:
     sem "Entry point: review a small document batch through the hybrid membrane"
     reviews = run_batch([sample_document()])
     log.info("hybrid interop batch complete", reviews=len(reviews))
 
-def run_batch(raw_docs: list[DocumentInput]) -> list[DocumentReview] !{ffi.call, model.embed, model.invoke, observe.record}:
+def run_batch(raw_docs: list[DocumentInput]) !{ffi.call, model.embed, model.invoke, observe.record}:
     sem "Review a batch of documents through the hybrid interop membrane"
     require has_reviewable_batch(raw_docs)
     # parallel is fail_fast by default (LANGUAGE §5.17): one failed review cancels
     # the batch and propagates as a typed ParallelError.
     return parallel [review_document(doc) for doc in raw_docs]
 
-def has_reviewable_batch(raw_docs: list[DocumentInput]) -> bool !{}:
+def has_reviewable_batch(raw_docs: list[DocumentInput]):
     return len(raw_docs) >= 1
 
-def sample_document() -> DocumentInput !{}:
+def sample_document():
     locale = LocaleProfile(
         languages=[LanguageTag.en],
         region_hint="operator-provided",

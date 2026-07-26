@@ -3,7 +3,7 @@
 
 use std::rc::Rc;
 
-use sema_core::ast::{Effect, ExprKind, FnDef, StmtKind};
+use sema_core::ast::{Directive, Effect, EffectRow, ExprKind, FnDef, StmtKind};
 use sema_core::span::Span;
 
 use crate::errors::{ExecResult, Flow, RtError};
@@ -11,23 +11,28 @@ use crate::interp::{Ctx, Interp};
 use crate::value::{AgentVal, FnVal, Value};
 
 impl Interp {
+    /// An agent's derived authority as an effect row: `model.invoke` plus every
+    /// effect its selected tools declare. A tool declaring `!{*}` makes the whole
+    /// row a wildcard — the star subsumes every named entry, so nothing is left
+    /// to enumerate beside it.
     pub(crate) fn derived_agent_effects(
         &mut self,
         ctx: &Ctx,
         def: &FnDef,
         dynamic_tools: &[Value],
-    ) -> ExecResult<Vec<Effect>> {
+    ) -> ExecResult<EffectRow> {
         let mut effects = vec![Effect {
             span: def.span,
             path: vec!["model".to_string(), "invoke".to_string()],
             args: Vec::new(),
         }];
+        let mut wildcard: Option<Span> = None;
         let mut tools = dynamic_tools.to_vec();
         for stmt in &def.body {
             let StmtKind::Directive { name, args, .. } = &stmt.kind else {
                 continue;
             };
-            if name != "use"
+            if name != &Directive::Use
                 || !matches!(args.first().map(|expr| &expr.kind), Some(ExprKind::Name(name)) if name == "tools")
             {
                 continue;
@@ -53,15 +58,25 @@ impl Interp {
                     "agent tools must be ordinary SEMA functions",
                 );
             };
-            if let Some(row) = &tool.def.effects {
-                for effect in row {
-                    if !effects.iter().any(|known| known.path == effect.path) {
-                        effects.push(effect.clone());
+            // A tool with a wildcard row grants every capability, so the whole
+            // synthesized row collapses to a wildcard -- what the old star-path
+            // effect entry used to express implicitly.
+            match &tool.def.effects {
+                EffectRow::Inferred => {}
+                EffectRow::Wildcard(span) => wildcard = wildcard.or(Some(*span)),
+                EffectRow::Declared(row) => {
+                    for effect in row {
+                        if !effects.iter().any(|known| known.path == effect.path) {
+                            effects.push(effect.clone());
+                        }
                     }
                 }
             }
         }
-        Ok(effects)
+        Ok(match wildcard {
+            Some(span) => EffectRow::Wildcard(span),
+            None => EffectRow::Declared(effects),
+        })
     }
 
     pub(crate) fn call_agent_value(
@@ -101,8 +116,8 @@ impl Interp {
         let mut def = agent.decl.callable.clone();
         let agent_ctx = self.ctx(&agent.module);
         let (cap_calls, cap_tokens) = self.agent_budget_caps(&agent_ctx, &def)?;
-        let effects = self.derived_agent_effects(&agent_ctx, &def, &agent.dynamic_tools)?;
-        let mutating = effects.iter().any(|effect| {
+        let derived = self.derived_agent_effects(&agent_ctx, &def, &agent.dynamic_tools)?;
+        let mutating = derived.effects().iter().any(|effect| {
             matches!(
                 effect.path.join(".").as_str(),
                 "fs.write" | "db.write" | "db.exec" | "net.send" | "proc.run" | "code.exec"
@@ -157,11 +172,11 @@ impl Interp {
             _ => None,
         };
         def.simulate = true;
-        def.effects = Some(effects);
+        def.effects = derived;
         def.body.push(sema_core::ast::Stmt {
             span: Span::dummy(),
             kind: StmtKind::Directive {
-                name: "__agent_runtime".to_string(),
+                name: Directive::AgentRuntime,
                 args: Vec::new(),
                 kwargs: Vec::new(),
                 body: None,
@@ -244,7 +259,7 @@ impl Interp {
             let StmtKind::Directive { name, kwargs, .. } = &stmt.kind else {
                 continue;
             };
-            if name != "budget" {
+            if name != &Directive::Budget {
                 continue;
             }
             for (key, expr) in kwargs {

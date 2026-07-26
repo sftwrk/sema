@@ -2,13 +2,10 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+mod common;
 
 fn project() -> PathBuf {
-    let unique = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join("run-store")
-        .join(format!("parallel-{unique}"));
+    let root = common::fixture_root("run-store");
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(
@@ -154,10 +151,7 @@ fn parallel_children_get_distinct_parent_linked_run_stores() {
 
 #[test]
 fn run_store_creation_failure_aborts_load() {
-    let unique = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join("run-store")
-        .join(format!("blocked-{unique}"));
+    let root = common::fixture_root("run-store");
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(

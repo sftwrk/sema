@@ -13,7 +13,7 @@ use sema_core::math_ast::MathExpr;
 use sema_core::span::Span;
 use sema_math::{
     SmtCheckedProof, SmtLogic, SmtProofResult, Z3ProcessExecutor, Z3ProcessLimits, Z3ProcessOutput,
-    Z3Solver, MAX_NATIVE_PROOF_ATOMS,
+    Z3Solver, MAX_NATIVE_PROOF_ATOMS, Z3_UNAVAILABLE_REASON,
 };
 
 use crate::errors::ExecResult;
@@ -119,24 +119,38 @@ impl Interp {
         let claim = self.parse_smt_claim(ctx, &args[0], span)?;
         let logic = self.parse_smt_logic(ctx, &args[1], span)?;
 
-        // Select without I/O, authorize that exact executable spelling, then
-        // permit resolution/version probing and bounded solver execution.
-        let solver_path = Z3Solver::configured_path();
-        let solver_resource = solver_path.to_string_lossy();
-        self.check_effect_op_scoped_resource(
-            ctx,
-            span,
-            "proc.run",
-            &solver_resource,
-            &solver_resource,
-        )?;
-        let result = {
-            let mut executor = RuntimeZ3Executor { interp: self };
-            match Z3Solver::resolve_with_executor(Some(solver_path), &mut executor) {
-                Ok(solver) => {
-                    sema_math::prove_claim_with_executor(&solver, &claim, logic, &mut executor)
+        // Select without I/O, authorize, then permit resolution/version
+        // probing and bounded solver execution. `smt.solve`/`smt.check` are
+        // registered `!{proc.run}` members (LANGUAGE §5.29/D145), so authority
+        // is demanded for every valid call: whether a program may consult an
+        // external solver is a property of its declared effect row, never of
+        // the operator's `SEMA_Z3` setting. Only the resource the grant is
+        // scoped to depends on configuration.
+        let result = match Z3Solver::configured_path() {
+            // Authorized, but nothing is configured, so there is no executable
+            // spelling to scope the grant to: report typed unavailability.
+            None => {
+                self.check_effect_op(ctx, span, "proc.run")?;
+                SmtProofResult::Unknown {
+                    reason: Z3_UNAVAILABLE_REASON.to_string(),
                 }
-                Err(reason) => SmtProofResult::Unknown { reason },
+            }
+            Some(solver_path) => {
+                let solver_resource = solver_path.to_string_lossy();
+                self.check_effect_op_scoped_resource(
+                    ctx,
+                    span,
+                    "proc.run",
+                    &solver_resource,
+                    &solver_resource,
+                )?;
+                let mut executor = RuntimeZ3Executor { interp: self };
+                match Z3Solver::resolve_with_executor(Some(solver_path), &mut executor) {
+                    Ok(solver) => {
+                        sema_math::prove_claim_with_executor(&solver, &claim, logic, &mut executor)
+                    }
+                    Err(reason) => SmtProofResult::Unknown { reason },
+                }
             }
         };
         let result = smt_result_value(logic, result).map_err(|error| {

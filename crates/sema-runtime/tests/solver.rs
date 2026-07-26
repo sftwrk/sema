@@ -2,10 +2,11 @@
 //! domains via backtracking + forward checking.
 
 use std::fs;
-use std::path::PathBuf;
+
+mod common;
 
 fn run(src: &str) -> Result<String, String> {
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("solve{}", src.len()));
+    let root = common::fixture_root("solve");
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(root.join("src/main.sema"), src).unwrap();
@@ -64,7 +65,7 @@ fn solve_all_order_is_declaration_then_domain_ascending() {
 /// journal record (domain values + assignment + verified flag).
 #[test]
 fn accepted_solutions_journal_verified_certificates() {
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("solvecert");
+    let root = common::fixture_root("solvecert");
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(

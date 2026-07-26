@@ -1,0 +1,23 @@
+{
+  "schema": "sema.circuitframe-reference-source/v1",
+  "source_id": "tabby-evo-2015-open-cad",
+  "provider": "Open Motors, formerly OSVehicle",
+  "vehicle_model": "TABBY EVO 2-seat and 4-seat open EV platform",
+  "source_revision": "2-seat-v0.1-april-2015; 4-seat-v0.1-2015-06-09",
+  "retrieved_at": "2026-07-22",
+  "declared_license": "CC-BY-SA-4.0",
+  "license_evidence": "https://web.archive.org/web/20160505200742id_/https://www.osvehicle.com/download/",
+  "source_urls": {
+    "current_download_page": "https://www.openmotors.co/download/",
+    "archived_download_page": "https://web.archive.org/web/20160505200742id_/https://www.osvehicle.com/download/",
+    "two_seat_redirect": "http://bit.ly/OSV_TABBY_EVO_3D_download",
+    "four_seat_redirect": "http://bit.ly/tabbyevo4seatsdownload",
+    "four_seat_google_drive_file_id": "0B0x7J4rnUVrXeFhVRTdRXy1mLWs"
+  },
+  "access_status": "metadata qualified; CAD binaries not ingested because the current site returned HTTP 500 and the historical Google Drive targets required authentication or returned 404",
+  "role": "separate open-EV CAD and assembly-process comparator",
+  "applicability": "TABBY is a distinct open platform, not a Tesla Model Y donor and not a CircuitFrame implementation",
+  "authority": "reference candidate only; no canonical vehicle identity, geometry, validation, or physical-completeness authority",
+  "integration": "must remain in a separate comparison layer if the licensed binaries are reacquired and checksum-pinned",
+  "artifacts": []
+}

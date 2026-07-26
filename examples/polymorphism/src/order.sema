@@ -5,15 +5,31 @@ required method — `compare` — and inherits every other operation as a *defau
 method*: `less`, `eq`, `max2`, and `clamp` are written once here and grafted
 onto every type that conforms, with the type's own definition winning if it
 provides one. `maximum` is a *bounded generic*: it works for any `T` that is
-`Ord`, using only the trait's surface."""
+`Ord`, using only the trait's surface.
+
+Both traits carry `law` clauses. A law is a universally quantified property over
+the implementing type: every free identifier that is not a trait method and does
+not resolve in this module (`a`, `b`, `c` below) ranges over `Self`, and a trait
+method is callable receiver-first, so `compare(a, b)` means `a.compare(b)`.
+`sema assure` generates values and looks for a counterexample — a law that
+passes means none was found in the generated cases, not that the law is proved."""
 
 pub trait Eq:
     """Equality by value."""
     def eq(self, other: Self) -> bool !{}
 
+    law reflexive: eq(a, a)
+    law symmetric: eq(a, b) == eq(b, a)
+
 pub trait Ord (Eq):
     """A total order. Supply `compare`; the rest is provided for free."""
     def compare(self, other: Self) -> int !{}
+
+    # An `Ord` impl is held to `Eq`'s laws too, because `Eq` is a supertrait.
+    law compare_reflexive: compare(a, a) == 0
+    law antisymmetric: compare(a, b) == -compare(b, a)
+    law consistent_with_eq: eq(a, b) == (compare(a, b) == 0)
+    law transitive: (less(a, b) and less(b, c)) ⇒ less(a, c)
 
     # --- default (provided) methods: written once, reused by every conformer ---
     def less(self, other: Self) -> bool !{}:

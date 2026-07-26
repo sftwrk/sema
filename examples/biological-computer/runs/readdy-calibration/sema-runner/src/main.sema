@@ -9,10 +9,10 @@ bridge python.inline readdy_calibration_bridge from "foreign/python/readdy_calib
         def run_profile(config_path: str, direct_path: str, output_path: str) -> Any !{ffi.call}
 
 
-def main() -> None !{ffi.call, fs.read, fs.write}:
+def main() !{ffi.call, fs.read, fs.write}:
     result = readdy_calibration_bridge.run_profile(
-        "/Users/xpitfire/workspace/cortex/sema/examples/biological-computer/readdy_calibration.toml",
-        "/Users/xpitfire/workspace/cortex/sema/examples/biological-computer/runs/readdy-calibration/direct.json",
-        "/Users/xpitfire/workspace/cortex/sema/examples/biological-computer/runs/readdy-calibration/sema.json",
+        "readdy_calibration.toml",
+        "runs/readdy-calibration/direct.json",
+        "runs/readdy-calibration/sema.json",
     )
     print(result)

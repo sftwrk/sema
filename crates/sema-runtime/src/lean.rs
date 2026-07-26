@@ -24,6 +24,7 @@ use crate::interp::{Ctx, Interp};
 use crate::pybridge::process_limits::{ChildError, ChildErrorKind, CommandLimits, OutputStream};
 use crate::value::{StructVal, Value};
 
+pub(crate) mod elaborate;
 mod runner;
 
 const SCHEMA: &str = "sema.lean-check/v4";

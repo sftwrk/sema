@@ -16,7 +16,7 @@ from biological_computer.qmmm_multicode import run_profile as run_qmmm_multicode
 from biological_computer.mesoscopic import mesoscopic_backend
 from biological_computer.readdy_calibration import readdy_calibration_backend
 from biological_computer.physicell import physicell_backend
-from biological_computer.dynamics import ControlIntent, admit_association_model, run_multiscale_dynamics
+from biological_computer.dynamics import ControlIntent, Phase8AdmissionEvidence, admit_association_model, preview_unadmitted_multiscale_dynamics
 from biological_computer.live import serve_live
 from biological_computer.volume import run_volume_profile
 from biological_computer.portable import portable_backend
@@ -35,9 +35,9 @@ args BiologicalComputerCli:
 
 
 
-def phase10_summary(result: Phase10QualificationResult) -> str !{}:
+def phase10_summary(result: Phase10QualificationResult):
     return (
-        "phase=10 state=profile_validated profile=" + result.profile_id
+        "phase=10 state=confined_local_preview_untrusted profile=" + result.profile_id
         + " scales=" + str(result.scale_count)
         + " minimum_fps=" + str(result.minimum_average_fps)
         + " input_hz=" + str(result.interaction_hz)
@@ -47,12 +47,15 @@ def phase10_summary(result: Phase10QualificationResult) -> str !{}:
         + " scene_sha256=" + result.scene_sha256
         + " bundle_sha256=" + result.bundle_sha256
         + " external_reference_sha256=" + result.external_reference_sha256
+        + " pixel_equality_observed=" + str(result.pixel_equality_observed)
+        + " capture_provenance=" + result.capture_provenance_status
+        + " admission=false"
         + " visual_regression_replay=" + str(result.visual_regression_replay_pass)
-        + " scientific_validated=" + str(result.scientific_validated)
+        + " scientific_admission=" + str(result.scientific_validated)
     )
 
 
-def main() -> None !{ffi.call, fs.read, fs.write, net.listen}:
+def main() !{ffi.call, fs.read, fs.write, net.listen}:
     if BiologicalComputerCli.qualify_phase10_only:
         print(phase10_summary(qualify_phase10()))
         return
@@ -63,6 +66,8 @@ def main() -> None !{ffi.call, fs.read, fs.write, net.listen}:
     if BiologicalComputerCli.live:
         serve_live(BiologicalComputerCli.port)
         return
+    ensure file_sha256("src/live.sema") == "2a447254090468057239653441109e02940e94e084f73b494a003c452e2f25e0"
+    ensure file_sha256("viewer/public/data/scene.json") == "644bf09172c4d4ea4c221287af2f7f74350bd5ec29efd918dcbaa185fa345c1f"
     probe = openmm_adapter.backend_probe()
     if probe.available:
         result = openmm_backend.run_openmm_cpu()
@@ -188,7 +193,7 @@ def main() -> None !{ffi.call, fs.read, fs.write, net.listen}:
         ensure mesoscopic_result.readdy_spatial_evidence
         ensure mesoscopic_result.readdy_target_rate_evidence == false
         ensure mesoscopic_result.readdy_concentration_evidence == false
-        ensure mesoscopic_result.readdy_uncertainty_evidence == false
+        ensure mesoscopic_result.readdy_uncertainty_evidence
         ensure mesoscopic_result.readdy_validated == false
         ensure mesoscopic_result.physicell_status == "unavailable"
         ensure mesoscopic_result.physicell_executed == false
@@ -207,7 +212,10 @@ def main() -> None !{ffi.call, fs.read, fs.write, net.listen}:
         ensure readdy_calibration_result.profile_id == "insulin_dimer_readdy_2_0_14_preregistered_v1"
         ensure readdy_calibration_result.calibration_lock["heldout_inspected_before_lock"] == false
         ensure readdy_calibration_result.heldout_design["disjoint_from_training"] == true
-        ensure readdy_calibration_result.heldout_design["parameters_locked_before_execution"] == true
+        ensure readdy_calibration_result.heldout_design["parameters_locked_before_execution"] == false
+        ensure readdy_calibration_result.heldout_evidence_admission["chronology_proven"] == false
+        ensure readdy_calibration_result.heldout_evidence_admission["metrics_classification"] == "exploratory_unadmitted"
+        ensure readdy_calibration_result.calibration_evidence_status == "chronology_unproven"
         ensure readdy_calibration_result.gates["rate_pass"]
         ensure readdy_calibration_result.gates["kd_pass"]
         ensure readdy_calibration_result.gates["uncertainty_ci_pass"]
@@ -218,10 +226,11 @@ def main() -> None !{ffi.call, fs.read, fs.write, net.listen}:
         ensure readdy_calibration_result.statistics["maximum_spatial_axis_ks"] > 0.15
         ensure readdy_calibration_result.statistics["total_effective_samples"] < 100.0
         ensure readdy_calibration_result.qualification_pass == false
-        ensure readdy_calibration_result.failure_type == "ReaddyQualificationFailed"
-        ensure len(readdy_calibration_result.blockers) == 2
-        ensure readdy_calibration_result.blockers[0] == "spatial_pass"
+        ensure readdy_calibration_result.failure_type == "ReaddyCalibrationChronologyUnproven"
+        ensure len(readdy_calibration_result.blockers) == 3
+        ensure readdy_calibration_result.blockers[0] == "heldout_chronology_unproven"
         ensure readdy_calibration_result.blockers[1] == "convergence_pass"
+        ensure readdy_calibration_result.blockers[2] == "spatial_pass"
         ensure readdy_calibration_result.phase8_scientific_validation == false
         ensure readdy_calibration_result.scientific_validated == false
         physicell_result = physicell_backend.run_profile(
@@ -242,7 +251,11 @@ def main() -> None !{ffi.call, fs.read, fs.write, net.listen}:
         ensure physicell_result.arm64_dependencies[0] == "/usr/lib/libSystem.B.dylib"
         ensure physicell_result.fetch_manifest_schema == "sema.physicell-fetch/v1"
         ensure physicell_result.fetch_manifest_sha256 == file_sha256(physicell_result.fetch_manifest_path)
+        ensure physicell_result.fetch_manifest_path == ".physicell-cache/manifest.json"
         ensure physicell_result.fetch_remote_verified
+        ensure physicell_result.tag_commit == "dbd3499250141b27600e91e501c54c46f68f2763"
+        ensure physicell_result.tag_ref_sha == physicell_result.tag_commit
+        ensure physicell_result.tag_commit_verified
         ensure physicell_result.fetch_manifest_pass
         ensure physicell_result.executable_pass
         ensure physicell_result.platform_pass
@@ -264,6 +277,8 @@ def main() -> None !{ffi.call, fs.read, fs.write, net.listen}:
         ensure physicell_result.manifest_tampered_failure_typed
         ensure physicell_result.corrupt_asset_failure_typed
         ensure physicell_result.corrupt_binary_failure_typed
+        ensure physicell_result.timeout_descendants_reaped
+        ensure physicell_result.oversized_output_descendants_reaped
         ensure physicell_result.technical_qualified
         ensure physicell_result.direct_parity_pass
         ensure physicell_result.direct_residual == 0.0
@@ -273,6 +288,18 @@ def main() -> None !{ffi.call, fs.read, fs.write, net.listen}:
         ensure physicell_result.insulin_reaction_supported == false
         ensure physicell_result.scientific_uncertainty_evidence == false
         ensure physicell_result.scientific_validated == false
+        phase8_admission_evidence = Phase8AdmissionEvidence(
+            phase8_technical_pass=mesoscopic_result.phase8_technical_pass,
+            readdy_chronology_proven=readdy_calibration_result.heldout_evidence_admission["chronology_proven"],
+            readdy_qualification_pass=readdy_calibration_result.qualification_pass,
+            readdy_convergence_pass=readdy_calibration_result.gates["convergence_pass"],
+            readdy_spatial_pass=readdy_calibration_result.gates["spatial_pass"],
+            readdy_admission_pass=readdy_calibration_result.phase8_scientific_validation,
+            physicell_custom_insulin_pass=physicell_result.insulin_reaction_supported,
+            physicell_target_rate_pass=physicell_result.target_rate_evidence,
+            physicell_uncertainty_pass=physicell_result.scientific_uncertainty_evidence,
+            physicell_scientific_pass=physicell_result.scientific_validated,
+        )
         dynamics_adaptation = admit_association_model(
             mesoscopic_result.profile_id,
             mesoscopic_result.association_rate_per_micromolar_s,
@@ -281,17 +308,25 @@ def main() -> None !{ffi.call, fs.read, fs.write, net.listen}:
             mesoscopic_result.kd_relative_residual,
             mesoscopic_result.result_sha256,
             mesoscopic_result.simulated_time_s,
+            phase8_admission_evidence,
         )
-        ensure dynamics_adaptation.activated
-        dynamics_result = run_multiscale_dynamics(
+        ensure dynamics_adaptation.admission_status == "exploratory_unadmitted"
+        ensure dynamics_adaptation.candidate_model_id == mesoscopic_result.profile_id
+        ensure dynamics_adaptation.selected_model_id == dynamics_adaptation.active_model_id
+        ensure dynamics_adaptation.activated == false
+        ensure dynamics_adaptation.admitted == false
+        ensure dynamics_adaptation.exploratory
+        ensure dynamics_adaptation.evidence_reliability == 0.0
+        ensure dynamics_adaptation.parameter_apply_authorized == false
+        dynamics_result = preview_unadmitted_multiscale_dynamics(
             mesoscopic_result.profile_id,
             mesoscopic_result.observed_monomer_micromolar,
             mesoscopic_result.observed_dimer_micromolar,
             mesoscopic_result.association_rate_per_micromolar_s,
             mesoscopic_result.dissociation_rate_per_s,
             ControlIntent(
-                id="maintain-bounded-tissue-response-v1",
-                natural_language="Maintain a bounded tissue response while minimizing cellular intervention",
+                id="inspect-bounded-tissue-response-preview-v1",
+                natural_language="Inspect a bounded tissue-response preview without applying unadmitted Phase8 parameters",
                 target_tissue_response=0.08,
                 maximum_cellular_gain=1.0,
                 effort_penalty=0.0001,
@@ -300,7 +335,11 @@ def main() -> None !{ffi.call, fs.read, fs.write, net.listen}:
             ),
             dynamics_adaptation,
         )
-        ensure dynamics_result.technical_pass
+        ensure dynamics_result.admission_status == "exploratory_unadmitted"
+        ensure dynamics_result.admitted == false
+        ensure dynamics_result.exploratory
+        ensure dynamics_result.parameter_apply_authorized == false
+        ensure dynamics_result.technical_pass == false
         ensure dynamics_result.scientific_validated == false
         volume_result = run_volume_profile(
             "volume.toml",
@@ -319,21 +358,28 @@ def main() -> None !{ffi.call, fs.read, fs.write, net.listen}:
         ensure portable_result.source_result_sha256 == mesoscopic_result.result_sha256
         ensure portable_result.source_artifact_sha256 == file_sha256("runs/mesoscopic/phase8-sema.json")
         ensure portable_result.direct_oracle_artifact_sha256 == file_sha256("runs/portable/direct-phase9.json")
+        ensure portable_result.direct_oracle_path == "runs/portable/direct-phase9.json"
         ensure portable_result.direct_parity_pass
         ensure portable_result.bulk_abi_pass
         ensure portable_result.scientific_parity_pass
         ensure portable_result.single_node_portability_pass
         ensure portable_result.worker_loss_failure_validated
-        ensure portable_result.distributed_validated
+        ensure portable_result.same_node_distributed_process_pass
+        ensure portable_result.distributed_validated == false
         ensure portable_result.checkpoint_pass
         ensure portable_result.device_loss_failure_validated
+        ensure portable_result.device_loss_injection_observed
         ensure portable_result.device_loss_recovery_pass
-        ensure portable_result.portable_core_validated
-        ensure portable_result.phase9_validated
+        ensure portable_result.local_technical_pass
+        ensure portable_result.portable_core_validated == false
+        ensure portable_result.phase9_admitted == false
+        ensure portable_result.phase9_validated == false
         ensure portable_result.cross_node_distributed_validated == false
         ensure portable_result.physical_device_loss_validated == false
         ensure portable_result.sema_bridge_zero_copy_validated == false
+        ensure portable_result.evidence_class == "local_technical_evidence"
         ensure portable_result.scientific_validated == false
+        ensure portable_result.source_result_sha256 == "3164645981cd04fae5811856b166156769b39b35a85bf441748a468a24fa19f7"
         recording = rerun_projection.record_run(
             result.frames_path,
             coarse_result.result_path,
@@ -362,13 +408,18 @@ def main() -> None !{ffi.call, fs.read, fs.write, net.listen}:
         ensure viewer_scene.source_frames_sha256 == result.frames_sha256
         phase10_result = qualify_phase10()
         ensure phase10_result.scene_sha256 == viewer_scene.file_sha256
+        ensure phase10_result.evidence_sha256 == "82b00f0bf08250a6e40e7d1b437ee4e4a8527607b61765782ff1668323989110"
+        ensure phase10_result.scene_sha256 == "644bf09172c4d4ea4c221287af2f7f74350bd5ec29efd918dcbaa185fa345c1f"
+        ensure phase10_result.bundle_sha256 == "7336af8d81101b20705005f9eff8cb957552f57945542527d781c76b2e243b92"
         ensure phase10_result.scientific_result_sha256 == result.result_sha256
-        ensure phase10_result.profile_validated
+        ensure phase10_result.pixel_equality_observed
+        ensure phase10_result.capture_provenance_status == "technical_untrusted"
+        ensure phase10_result.visual_regression_replay_pass == false
         ensure phase10_result.scientific_validated == false
         print("backend=" + probe.engine + " version=" + probe.version)
         print("benchmark=" + result.benchmark_id + " platform=" + result.platform)
         print("frames=" + str(result.frames) + " result_sha256=" + result.result_sha256)
-        print("recording=" + recording.path + " sha256=" + recording.sha256)
+        print("recording_sha256=" + recording.sha256)
         print("viewer_scene=" + viewer_scene.path + " sha256=" + viewer_scene.file_sha256)
         print("equation_terms=" + str(recording.equation_terms))
         print(
@@ -410,7 +461,7 @@ def main() -> None !{ffi.call, fs.read, fs.write, net.listen}:
             + " checkpoint_sha256=" + mace_result.checkpoint_sha256
             + " direct_parity=" + str(mace_result.direct_parity_pass)
             + " technical_pass=" + str(mace_result.technical_pass)
-            + " molecular_validated=" + str(mace_result.molecular_validated)
+            + " molecular_admission=" + str(mace_result.molecular_validated)
         )
         print(
             "mace_off_profile=" + mace_off_result.profile_id
@@ -420,24 +471,24 @@ def main() -> None !{ffi.call, fs.read, fs.write, net.listen}:
             + str(mace_off_result.heldout_force_rmse_mev_per_angstrom)
             + " coverage=" + str(mace_off_result.conformal_coverage)
             + " ood_blocked=" + str(mace_off_result.ood_blocked)
-            + " molecular_validated=" + str(mace_off_result.molecular_validated)
+            + " holdout_evidence_pass=" + str(mace_off_result.molecular_validated)
         )
         print(
-            "phase=5 state=implemented_unvalidated reference_ensemble_converged="
+            "phase=5 state=technical_evidence_unadmitted reference_ensemble_converged="
             + str(reference_result.ensemble_converged)
             + " exact_condition=" + str(reference_result.condition_matched)
             + " reference_profile=" + reference_result.reference_id
             + " learned_profile=" + mace_off_result.profile_id
         )
         print(
-            "phase=6 state=implemented_unvalidated reference_model=validated thermodynamic_profile="
+            "phase=6 state=technical_evidence_unadmitted reference_model_evidence=published_related thermodynamic_profile="
             + insulin_result.profile_id
             + " atomistic_profile=" + insulin_structure_result.profile_id
             + " atoms=" + str(insulin_structure_result.atoms)
             + " binding_free_energy_kj_mol="
             + str(insulin_result.modeled_binding_free_energy_kj_mol)
             + " experiments=" + str(insulin_result.independent_experiments)
-            + " association_validated=" + str(insulin_structure_result.association_validated)
+            + " association_admission=" + str(insulin_structure_result.association_validated)
         )
         print(
             "insulin_pmf_profile=" + insulin_pmf_result.profile_id
@@ -445,27 +496,27 @@ def main() -> None !{ffi.call, fs.read, fs.write, net.listen}:
             + " failure_type=" + insulin_pmf_result.failure_type
             + " technical_pass=" + str(insulin_pmf_result.technical_pass)
             + " standard_state_delta_g_available=" + str(insulin_pmf_result.standard_state_delta_g_available)
-            + " scientific_validated=" + str(insulin_pmf_result.scientific_validated)
+            + " scientific_admission=" + str(insulin_pmf_result.scientific_validated)
         )
         print(
-            "phase=7 state=implemented_unvalidated zundel_technical="
+            "phase=7 state=technical_evidence_unadmitted zundel_technical="
             + str(qmmm_result.technical_pass)
-            + " insulin_partition_validated=" + str(qmmm_multicode_result.insulin_partition_validated)
+            + " insulin_partition_evidence=" + str(qmmm_multicode_result.insulin_partition_validated)
             + " primary_backend=" + qmmm_multicode_result.primary_backend
             + " primary_technical=" + str(qmmm_multicode_result.primary_technical_pass)
             + " secondary_backend=" + qmmm_multicode_result.secondary_backend
             + " secondary_status=" + qmmm_multicode_result.secondary_status
             + " multicode_technical=" + str(qmmm_multicode_result.multicode_technical_pass)
-            + " scientific_validated=" + str(qmmm_multicode_result.scientific_validated)
+            + " scientific_admission=" + str(qmmm_multicode_result.scientific_validated)
         )
         print(
-            "phase=8 state=implemented_unvalidated transfer_pass="
+            "phase=8 state=exploratory_unadmitted transfer_pass="
             + str(mesoscopic_result.transfer_pass)
             + " readdy_status=" + mesoscopic_result.readdy_status
             + " readdy_spatial_evidence=" + str(mesoscopic_result.readdy_spatial_evidence)
-            + " readdy_validated=" + str(mesoscopic_result.readdy_validated)
+            + " readdy_admission=" + str(mesoscopic_result.readdy_validated)
             + " active_mesoscopic_physicell_status=" + mesoscopic_result.physicell_status
-            + " scientific_validated=" + str(mesoscopic_result.scientific_validated)
+            + " scientific_admission=" + str(mesoscopic_result.scientific_validated)
             + " result_sha256=" + mesoscopic_result.result_sha256
             + " artifact_sha256=" + file_sha256("runs/mesoscopic/phase8-sema.json")
         )
@@ -476,7 +527,10 @@ def main() -> None !{ffi.call, fs.read, fs.write, net.listen}:
             + " direct_sema_byte_sha256=" + readdy_direct_file_sha256
             + " result_sha256=" + readdy_calibration_result.result_sha256
             + " qualification_pass=" + str(readdy_calibration_result.qualification_pass)
-            + " blockers=spatial_pass,convergence_pass"
+            + " calibration_evidence_status=" + readdy_calibration_result.calibration_evidence_status
+            + " parameters_locked_before_execution=" + str(readdy_calibration_result.heldout_design["parameters_locked_before_execution"])
+            + " metrics_classification=" + readdy_calibration_result.heldout_evidence_admission["metrics_classification"]
+            + " blockers=heldout_chronology_unproven,convergence_pass,spatial_pass"
             + " spatial_ks=" + str(readdy_calibration_result.statistics["maximum_spatial_axis_ks"])
             + " ess=" + str(readdy_calibration_result.statistics["total_effective_samples"])
         )
@@ -488,10 +542,14 @@ def main() -> None !{ffi.call, fs.read, fs.write, net.listen}:
             + " fetch_manifest_sha256=" + physicell_result.fetch_manifest_sha256
             + " fetch_evidence_sha256=" + physicell_result.fetch_evidence_sha256
             + " fetch_remote_verified=" + str(physicell_result.fetch_remote_verified)
+            + " tag_commit=" + physicell_result.tag_commit
+            + " tag_commit_verified=" + str(physicell_result.tag_commit_verified)
+            + " timeout_descendants_reaped=" + str(physicell_result.timeout_descendants_reaped)
+            + " oversized_output_descendants_reaped=" + str(physicell_result.oversized_output_descendants_reaped)
             + " fetch_manifest_pass=" + str(physicell_result.fetch_manifest_pass)
             + " canonical_result_sha256=" + physicell_result.result_sha256
             + " direct_parity=" + str(physicell_result.direct_parity_pass)
-            + " technical_qualified=" + str(physicell_result.technical_qualified)
+            + " technical_evidence_pass=" + str(physicell_result.technical_qualified)
             + " target_rate_evidence=" + str(physicell_result.target_rate_evidence)
             + " insulin_reaction_supported=" + str(physicell_result.insulin_reaction_supported)
             + " manifest_missing_typed=" + str(physicell_result.manifest_missing_failure_typed)
@@ -499,28 +557,43 @@ def main() -> None !{ffi.call, fs.read, fs.write, net.listen}:
             + " manifest_tampered_typed=" + str(physicell_result.manifest_tampered_failure_typed)
             + " corrupt_asset_typed=" + str(physicell_result.corrupt_asset_failure_typed)
             + " corrupt_binary_typed=" + str(physicell_result.corrupt_binary_failure_typed)
-            + " scientific_validated=" + str(physicell_result.scientific_validated)
+            + " scientific_admission=" + str(physicell_result.scientific_validated)
             + " blocker=custom_insulin_2M_to_D_reaction_and_uncertainty"
         )
         print(
             "dynamics_contract=" + dynamics_result.contract_id
             + " adaptation=" + dynamics_result.adaptation.selected_model_id
+            + " admission_status=" + dynamics_result.admission_status
+            + " activated=" + str(dynamics_result.adaptation.activated)
+            + " admitted=" + str(dynamics_result.admitted)
+            + " exploratory=" + str(dynamics_result.exploratory)
+            + " evidence_reliability=" + str(dynamics_result.adaptation.evidence_reliability)
+            + " parameter_apply_authorized=" + str(dynamics_result.parameter_apply_authorized)
             + " optimizer_scope=" + dynamics_result.optimizer_scope
             + " cellular_gain=" + str(dynamics_result.cellular_gain)
             + " tissue_response=" + str(dynamics_result.final_state[3])
             + " mass_residual=" + str(dynamics_result.molecular_mass_relative_residual)
-            + " technical_pass=" + str(dynamics_result.technical_pass)
-            + " scientific_validated=" + str(dynamics_result.scientific_validated)
+            + " technical_evidence_pass=" + str(dynamics_result.technical_pass)
+            + " scientific_admission=" + str(dynamics_result.scientific_validated)
         )
         print(
-            "phase=9 state=technical_profile_validated profile=" + portable_result.profile_id
+            "phase=9 state=local_technical_evidence_unadmitted profile=" + portable_result.profile_id
             + " bulk_abi=" + str(portable_result.bulk_abi_pass)
             + " single_node=" + str(portable_result.single_node_portability_pass)
-            + " distributed_process=" + str(portable_result.distributed_validated)
+            + " local_technical_pass=" + str(portable_result.local_technical_pass)
+            + " same_node_distributed_process=" + str(portable_result.same_node_distributed_process_pass)
+            + " distributed_admission=" + str(portable_result.distributed_validated)
             + " cross_node=" + str(portable_result.cross_node_distributed_validated)
-            + " device_loss_injected=" + str(portable_result.device_loss_failure_validated)
+            + " device_loss_injected=" + str(portable_result.device_loss_injection_observed)
             + " physical_device_loss=" + str(portable_result.physical_device_loss_validated)
-            + " scientific_validated=" + str(portable_result.scientific_validated)
+            + " sema_bridge_zero_copy=" + str(portable_result.sema_bridge_zero_copy_validated)
+            + " phase9_admission=" + str(portable_result.phase9_admitted)
+            + " external_gate_admission=" + str(portable_result.phase9_validated)
+            + " evidence_class=" + portable_result.evidence_class
+            + " scientific_admission=" + str(portable_result.scientific_validated)
+            + " phase8_result_sha256=" + portable_result.source_result_sha256
+            + " phase8_artifact_sha256=" + portable_result.source_artifact_sha256
+            + " direct_oracle_path=" + portable_result.direct_oracle_path
             + " result_sha256=" + portable_result.result_sha256
             + " artifact_sha256=" + file_sha256("runs/portable/sema-phase9.json")
         )

@@ -29,6 +29,13 @@ mod decimal;
 mod decorator;
 mod dict;
 mod domains;
+mod effect_demand;
+mod effect_infer;
+/// The built-in effect vocabulary moved into `sema-syntax` so it lives beside
+/// the `EffectRow` representation whose entries it names. Re-exported under the
+/// old path: every `crate::effects::…` and `sema_runtime::effects::…` use site
+/// keeps resolving, and there is still exactly one table.
+pub use sema_syntax::effect as effects;
 mod engine;
 mod env;
 mod errors;
@@ -56,6 +63,7 @@ mod pybridge;
 mod realmodel;
 mod repl;
 mod replay;
+mod return_inference;
 mod rex;
 mod run_lifecycle;
 mod sandbox;
@@ -74,9 +82,11 @@ mod tensor_transform;
 mod toml_codec;
 mod tools;
 mod trace;
+mod trait_law;
 mod typecheck;
 mod util;
 mod value;
+mod visibility;
 pub mod worktree;
 mod yaml;
 
@@ -101,7 +111,10 @@ pub use finite::{
 };
 pub use worktree::{WorkStatus, WorkTree, WorkUnit};
 
-pub use assure::{run_assure, AssureBudgetReport, AssureReport};
+pub use assure::{
+    run_assure, AssureBudgetReport, AssureReport, Grade, TestOutcome, TestReport,
+    DEFAULT_ASSURE_GRADE, GRADE_NAMES, LAW_PROPERTY_PREFIX,
+};
 pub use dap::run_dap;
 pub use debug_web::{debug_run_project, latest_debug_run, serve_debug_run};
 pub use dict::{

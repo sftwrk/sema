@@ -1,0 +1,218 @@
+"""Canonical automotive identities, completeness, evidence, and interface contracts."""
+
+assure silver
+
+
+pub enum Fidelity:
+    canonical | derived | reduced | illustrative | unknown | excluded
+
+
+pub enum PartGroup:
+    body | chassis | energy | drive | motion | thermal | electrical | control | cabin | safety | manufacturing
+
+
+pub enum PortKind:
+    mechanical | high_voltage | low_voltage | data | thermal | fluid | service
+
+
+pub enum AutomationClass:
+    robot_validated | assisted | manual | failed | unknown
+
+
+pub enum QualificationStatus:
+    executable_reduced | planned_external | reference_only | blocked_missing_evidence
+
+
+pub enum EvidenceClass:
+    computational | structural | direct_parity | reduced_model | manufacturing | negative | provenance
+
+
+pub enum SourceAuthority:
+    customer_oem | licensed_benchmark | open_research | engineered_assumption | unqualified_fixture
+
+
+pub struct SourceRecord:
+    id: str
+    authority: SourceAuthority
+    provider: str
+    vehicle_model: str
+    source_revision: str
+    artifact_kind: str
+    rights_scope: str
+    digest: str
+    fidelity: Fidelity
+    render_allowed: bool
+    simulation_allowed: bool
+    export_allowed: bool
+    invariant len(id) > 0
+    invariant len(provider) > 0
+    invariant len(vehicle_model) > 0
+    invariant len(source_revision) > 0
+    invariant len(artifact_kind) > 0
+    invariant len(rights_scope) > 0
+    invariant len(digest) > 0
+
+
+pub struct SourceBinding:
+    entity_id: str
+    source_record_id: str
+    source_entity_id: str
+    fidelity: Fidelity
+    invariant len(entity_id) > 0
+    invariant len(source_record_id) > 0
+    invariant len(source_entity_id) > 0
+
+
+struct ConfigurationDelta:
+    id: str
+    base_configuration: str
+    target_configuration: str
+    unchanged_part_ids: list[str]
+    removed_route_ids: list[str]
+    added_feature_ids: list[str]
+    changed_operation_ids: list[str]
+    invariant len(id) > 0
+    invariant len(base_configuration) > 0
+    invariant len(target_configuration) > 0
+    invariant base_configuration != target_configuration
+    invariant len(unchanged_part_ids) <= 100000
+    invariant len(removed_route_ids) <= 100000
+    invariant len(added_feature_ids) <= 100000
+    invariant len(changed_operation_ids) <= 100000
+
+
+pub struct VehicleIdentity:
+    id: str
+    revision: int
+    name: str
+    category: str
+    seats: int
+    fidelity: Fidelity
+    invariant len(id) > 0
+    invariant revision >= 1
+    invariant len(name) > 0
+    invariant len(category) > 0
+    invariant seats > 0 and seats <= 9
+
+
+pub struct PartDefinition:
+    id: str
+    name: str
+    group: PartGroup
+    count: int
+    material: str
+    mass_kg: f64
+    fidelity: Fidelity
+    opaque: bool
+    evidence_ids: list[str]
+    invariant len(id) > 0
+    invariant len(name) > 0
+    invariant count > 0 and count <= 10000
+    invariant len(material) > 0
+    invariant mass_kg >= 0.0
+    invariant len(evidence_ids) <= 64
+
+
+pub struct PortDefinition:
+    id: str
+    owner_part_id: str
+    kind: PortKind
+    mate_port_id: str
+    required: bool
+    terminated: bool
+    invariant len(id) > 0
+    invariant len(owner_part_id) > 0
+    invariant len(mate_port_id) > 0 or not required
+
+
+pub struct NetDefinition:
+    id: str
+    name: str
+    domain: str
+    source_part_id: str
+    target_part_ids: list[str]
+    nominal_voltage_v: f64
+    maximum_current_a: f64
+    route: str
+    fidelity: Fidelity
+    evidence_ids: list[str]
+    invariant len(id) > 0
+    invariant len(name) > 0
+    invariant len(domain) > 0
+    invariant len(source_part_id) > 0
+    invariant len(target_part_ids) > 0 and len(target_part_ids) <= 128
+    invariant nominal_voltage_v >= 0.0
+    invariant maximum_current_a >= 0.0
+    invariant len(route) > 0
+    invariant len(evidence_ids) <= 64
+
+
+pub struct OperationDefinition:
+    id: str
+    name: str
+    station: str
+    resource: str
+    consumed_part_ids: list[str]
+    created_features: list[str]
+    automation: AutomationClass
+    cycle_time_s: f64
+    evidence_ids: list[str]
+    invariant len(id) > 0
+    invariant len(name) > 0
+    invariant len(station) > 0
+    invariant len(resource) > 0
+    invariant len(consumed_part_ids) <= 128
+    invariant len(created_features) <= 128
+    invariant cycle_time_s >= 0.0
+    invariant len(evidence_ids) <= 64
+
+
+pub struct ValidationCaseDefinition:
+    id: str
+    name: str
+    domain: str
+    authority: str
+    method: str
+    status: QualificationStatus
+    fidelity: Fidelity
+    evidence_ids: list[str]
+    invariant len(id) > 0
+    invariant len(name) > 0
+    invariant len(domain) > 0
+    invariant len(authority) > 0
+    invariant len(method) > 0
+    invariant len(evidence_ids) <= 64
+
+
+pub struct EvidenceRecord:
+    id: str
+    kind: EvidenceClass
+    source: str
+    summary: str
+    fidelity: Fidelity
+    accepted: bool
+    invariant len(id) > 0
+    invariant len(source) > 0
+    invariant len(summary) > 0
+
+
+pub struct CompletenessReport:
+    profile: str
+    declared_parts: int
+    declared_instances: int
+    declared_nets: int
+    declared_operations: int
+    unterminated_required_ports: int
+    required_port_inventory_complete: bool
+    unknown_operations: int
+    major_assembly_complete: bool
+    production_complete: bool
+    exclusions: list[str]
+    invariant len(profile) > 0
+    invariant declared_parts > 0
+    invariant declared_instances >= declared_parts
+    invariant declared_nets > 0
+    invariant declared_operations > 0
+    invariant unterminated_required_ports >= 0
+    invariant unknown_operations >= 0
+    invariant len(exclusions) <= 128

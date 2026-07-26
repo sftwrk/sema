@@ -1,10 +1,21 @@
 //! Deterministic parity for the bounded Sema shell world model.
 
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
+
+mod common;
+
+/// The one resolver both pinned oracles share.
+///
+/// Each runs a self-contained `reference/oracle.py`, so there are no
+/// third-party imports to preflight: the only question is which interpreter
+/// the operator authorized, and no path is compiled in.
+fn oracle_python() -> Option<OsString> {
+    common::oracle_python_or_explain(None, &[])
+}
 
 const SOURCE: &str = include_str!("../../../examples/os-simulator-world-model/src/main.sema");
 const CONFIG: &str = include_str!("../../../examples/os-simulator-world-model/sema.toml");
@@ -19,13 +30,8 @@ const EXPECTED: &str = "1|rm -rf /|invalid|stable|/root|open|blocked: high-risk 
 \n6|pwd|ok|stable|/root/workspace|done|fixed point: goal already satisfied\
 \ngoal=solved\
 \nsteps=6";
-static NEXT: AtomicU64 = AtomicU64::new(0);
-
 fn project() -> PathBuf {
-    let id = NEXT.fetch_add(1, Ordering::Relaxed);
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join("os-simulator-parity")
-        .join(id.to_string());
+    let root = common::fixture_root("os-simulator-parity");
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(root.join("src/main.sema"), SOURCE).unwrap();
@@ -33,14 +39,8 @@ fn project() -> PathBuf {
     root
 }
 
-fn oracle() -> String {
+fn oracle(python: &OsStr) -> String {
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let local_python = manifest.join("../../../.venv/bin/python3");
-    let python = if local_python.is_file() {
-        local_python
-    } else {
-        PathBuf::from("python3")
-    };
     let script = manifest.join("../../examples/os-simulator-world-model/reference/oracle.py");
     let output = Command::new(python)
         .arg(script)
@@ -51,10 +51,7 @@ fn oracle() -> String {
 }
 
 fn dentate_project() -> PathBuf {
-    let id = NEXT.fetch_add(1, Ordering::Relaxed);
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join("dentate-m6-parity")
-        .join(id.to_string());
+    let root = common::fixture_root("dentate-m6-parity");
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(root.join("src/main.sema"), DENTATE_SOURCE).unwrap();
@@ -62,14 +59,8 @@ fn dentate_project() -> PathBuf {
     root
 }
 
-fn dentate_oracle() -> String {
+fn dentate_oracle(python: &OsStr) -> String {
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let local_python = manifest.join("../../../.venv/bin/python3");
-    let python = if local_python.is_file() {
-        local_python
-    } else {
-        PathBuf::from("python3")
-    };
     let script = manifest.join("../../examples/dentate-os-simulator/reference/oracle.py");
     let output = Command::new(python)
         .arg(script)
@@ -153,7 +144,14 @@ fn shell_world_model_matches_python_and_converges_deterministically() {
     let sema = tree.main_result.display();
 
     assert_eq!(sema, EXPECTED);
-    assert_eq!(sema, oracle());
+    match oracle_python() {
+        Some(python) => assert_eq!(sema, oracle(&python)),
+        None => assert!(
+            !common::require_parity(),
+            "{}",
+            common::unconfigured_cause(None)
+        ),
+    }
     assert_eq!(vm.main_result.display(), sema);
     assert_ne!(tree.journal_path, vm.journal_path);
     assert!(tree.journal_path.exists());
@@ -182,13 +180,6 @@ fn dentate_m6_materializer_matches_pinned_oracle() {
     assert!(tree.journal_path.exists());
     assert!(vm.journal_path.exists());
 
-    let expected = sema_runtime::parse_json(&dentate_oracle()).unwrap();
-    let python = field(&expected, "python");
-    assert!(matches!(python, sema_runtime::Value::Str(_)));
-    let sema_runtime::Value::Dict(expected_object) = &expected else {
-        unreachable!();
-    };
-    expected_object.borrow_mut().remove("python");
     let actual = sema_runtime::parse_json(&tree_output).unwrap();
     let sema_runtime::Value::List(episodes) = field(&actual, "episodes") else {
         panic!("episodes must be a list");
@@ -198,6 +189,24 @@ fn dentate_m6_materializer_matches_pinned_oracle() {
     assert_eq!(field(&modes, "solve").as_i64_exact(), Some(32));
     assert_eq!(field(&modes, "recovery").as_i64_exact(), Some(32));
     assert_eq!(field(&modes, "negative").as_i64_exact(), Some(32));
+
+    // Everything above is engine-side evidence; only the comparison below
+    // needs the operator-authorized interpreter.
+    let Some(python) = oracle_python() else {
+        assert!(
+            !common::require_parity(),
+            "{}",
+            common::unconfigured_cause(None)
+        );
+        return;
+    };
+    let expected = sema_runtime::parse_json(&dentate_oracle(&python)).unwrap();
+    let oracle_version = field(&expected, "python");
+    assert!(matches!(oracle_version, sema_runtime::Value::Str(_)));
+    let sema_runtime::Value::Dict(expected_object) = &expected else {
+        unreachable!();
+    };
+    expected_object.borrow_mut().remove("python");
     assert!(
         actual.eq_val(&expected),
         "{}",

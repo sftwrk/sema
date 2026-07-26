@@ -31,7 +31,7 @@ struct PatchArtifact:
     summary: str
     verified: bool
 
-def inspect(query: str) -> str !{}:
+def inspect(query: str):
     return "project evidence for " + query
 
 agent explorer(request: ChangeRequest) -> str by explorer_model:
@@ -56,7 +56,7 @@ circuit deliver(request: ChangeRequest) -> PatchArtifact !{agent.spawn, model.in
     patch = implementation.join()?
     return hardener(patch)
 
-def main() -> PatchArtifact !{agent.spawn, model.invoke}:
+def main() !{agent.spawn, model.invoke}:
     result = deliver(ChangeRequest(goal="add bounded retry handling"))
     print(result.summary)
     return result
@@ -88,7 +88,7 @@ Explorer→engineer→hardener delivery circuit with owned task handoff.
 # `def inspect`
 
 ```sema
-def inspect(query: str) -> str !{}
+def inspect(query: str)
 ```
 
 **Parameters**
@@ -96,10 +96,6 @@ def inspect(query: str) -> str !{}
 | name | type |
 |---|---|
 | `query` | `str` |
-
-**Returns** `str`
-
-**Effects** `!{}`
 
 # `agent explorer`
 
@@ -162,10 +158,8 @@ circuit deliver(request: ChangeRequest) -> PatchArtifact !{agent.spawn, model.in
 # `def main`
 
 ```sema
-def main() -> PatchArtifact !{agent.spawn, model.invoke}
+def main() !{agent.spawn, model.invoke}
 ```
-
-**Returns** `PatchArtifact`
 
 **Effects** `!{agent.spawn, model.invoke}`
 

@@ -30,8 +30,8 @@
 
       <nav class="scale-rail" aria-label="Semantic scale">
         <div class="rail-title">SCALE / 10<sup>x</sup></div>
-        <button class="scale-stop" data-scale="atomic" aria-pressed="false">
-          <span class="rail-node"></span><strong>Atomic</strong><small>0.1–10 nm</small>
+        <button class="scale-stop" data-scale="atomic" aria-pressed="false" title="Open the complete all-atom object, select an atom, then click again or scroll inward to inspect it">
+          <span class="rail-node"></span><strong>Atomic</strong><small>50 pm–10 nm · selected atom</small>
         </button>
         <button class="scale-stop" data-scale="molecular" aria-pressed="false">
           <span class="rail-node"></span><strong>Molecular</strong><small>1 nm–1 µm</small>
@@ -64,8 +64,8 @@
             <select id="scenario-control" aria-label="Biological complexity scenario"></select>
           </label>
           <label class="fov-control">
-            <span>1 nm</span>
-            <input id="fov-control" type="range" min="0" max="600" value="600" aria-label="Field of view from one nanometre to one millimetre" />
+            <span>50 pm</span>
+            <input id="fov-control" type="range" min="-130" max="600" value="600" aria-label="Field of view from fifty picometres to one millimetre" />
             <span>1 mm</span>
           </label>
         </section>
@@ -82,10 +82,13 @@
           <span><i class="legend-alpha"></i>α · glucagon / P</span>
           <span><i class="legend-delta"></i>δ · somatostatin</span>
           <span><i class="legend-vessel"></i>vascular lumen</span>
-          <span><i class="legend-carbon"></i>C atom</span>
-          <span><i class="legend-nitrogen"></i>N atom</span>
-          <span><i class="legend-oxygen"></i>O atom</span>
-          <span><i class="legend-sulfur"></i>S atom</span>
+          <span class="element-legend"><i class="legend-carbon"></i>C atom</span>
+          <span class="element-legend"><i class="legend-nitrogen"></i>N atom</span>
+          <span class="element-legend"><i class="legend-oxygen"></i>O atom</span>
+          <span class="element-legend"><i class="legend-sulfur"></i>S atom</span>
+          <span class="atomic-constituent"><i class="legend-proton"></i>proton</span>
+          <span class="atomic-constituent"><i class="legend-neutron"></i>representative neutron</span>
+          <span class="atomic-constituent"><i class="legend-electron"></i>electron</span>
           <button id="atoms-toggle" type="button" aria-pressed="true">ATOMS</button>
           <button id="bonds-toggle" type="button" aria-pressed="true">BONDS</button>
           <div id="representation-controls" class="representation-controls" role="group" aria-label="Molecular representation">
@@ -232,6 +235,44 @@
             <span><small>INJECTED</small><strong id="injected-count">0</strong></span>
           </div>
           <p id="intervention-status">Select an entity, then apply a bounded intervention. Effects are modeled, not clinical predictions.</p>
+        </section>
+        <section class="design-console" aria-label="Natural-language molecular design, docking, and introduction">
+          <div class="section-title"><span>MOLECULAR DESIGN</span><small id="design-capability">SEMA DESIGN · ENGINEERED UNVALIDATED</small></div>
+          <form id="design-form">
+            <textarea id="design-input" rows="2" maxlength="320" spellcheck="false"
+              placeholder="design peptide ACDEFG as probe-1 targeting insulin"></textarea>
+            <div class="edit-actions">
+              <button id="design-build" type="submit">BUILD STRUCTURE</button>
+              <button id="design-dock" class="text-button" type="button">DOCK</button>
+            </div>
+          </form>
+          <div class="edit-examples">
+            <button type="button" data-design-example="design peptide ACDEFG as probe-1 targeting insulin">peptide probe</button>
+            <button type="button" data-design-example="design helix EALKKLAEG as helix-1 targeting insulin">helix binder</button>
+            <button type="button" data-design-example="design molecule benzene+sulfonylurea as sulfa-1 targeting insulin">sulfonylurea</button>
+          </div>
+          <div class="intervention-grid">
+            <label><span>Mechanism</span><select id="design-mechanism">
+              <option value="secretion_agonist">Secretion agonist</option>
+              <option value="secretion_antagonist">Secretion antagonist</option>
+              <option value="cytokine_inhibitor">Cytokine inhibitor</option>
+              <option value="immune_shield">Immune shield</option>
+              <option value="insulin_analog">Insulin analog</option>
+              <option value="inert">Inert</option>
+            </select></label>
+            <label><span>Conc. µM</span><input id="design-concentration" type="number" min="0.001" max="1000" step="0.001" value="5.000" /></label>
+            <label><span>Dock poses</span><input id="design-budget" type="number" min="64" max="4096" step="64" value="128" /></label>
+            <button id="design-inspect" class="text-button" type="button">SHOW IN VIEWPORT</button>
+            <button id="design-introduce" type="button">INTRODUCE INTO TISSUE</button>
+          </div>
+          <div class="population-readout" aria-live="polite">
+            <span><small>ATOMS</small><strong id="design-atoms">—</strong></span>
+            <span><small>Kd µM</small><strong id="design-kd">—</strong></span>
+            <span><small>ΔG kJ/mol</small><strong id="design-dg">—</strong></span>
+            <span><small>OCCUPANCY</small><strong id="design-occupancy">—</strong></span>
+          </div>
+          <p id="design-status">Describe a substance in natural language, build it, dock it against the resident structure, then introduce it and watch the physiology respond.</p>
+          <ol id="design-species" aria-live="polite"></ol>
         </section>
 
         <section id="volume-controls" class="volume-controls">

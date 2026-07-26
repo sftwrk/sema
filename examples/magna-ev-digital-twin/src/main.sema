@@ -1,0 +1,54 @@
+"""CircuitFrame Lab automotive digital-twin entrypoint."""
+
+from magna_ev_digital_twin.aero import aero_solve
+from magna_ev_digital_twin.live import serve_live
+from magna_ev_digital_twin.physics import physics_context
+from magna_ev_digital_twin.vehicle import completeness_report, vehicle_identity
+
+assure silver
+
+
+args CircuitFrameCli:
+    live: bool = flag("--live")
+    port: int = option("--port", default=8794)
+
+
+def main() !{net.listen}:
+    identity = vehicle_identity()
+    report = completeness_report("circuitframe")
+    ensure not report.major_assembly_complete and not report.production_complete
+    if CircuitFrameCli.live:
+        serve_live(CircuitFrameCli.port)
+        return
+    context = physics_context()
+    head_on = aero_solve(context.basis, 27.8, 0.0)
+    yawed = aero_solve(context.basis, 27.8, 0.34906585039886593)
+    print(
+        "configuration=" + identity.id
+        + " revision=" + str(identity.revision)
+        + " profile=" + report.profile
+        + " parts=" + str(report.declared_parts)
+        + " instances=" + str(report.declared_instances)
+        + " nets=" + str(report.declared_nets)
+        + " operations=" + str(report.declared_operations)
+        + " major_assembly_complete=" + str(report.major_assembly_complete)
+        + " production_complete=" + str(report.production_complete)
+    )
+    print(
+        "aero panels=" + str(context.basis.panel_count)
+        + " cd0=" + str(head_on.cd)
+        + " cd20=" + str(yawed.cd)
+        + " cy20=" + str(yawed.cy)
+        + " drag_n=" + str(head_on.drag_n)
+        + " solver_residual=" + str(head_on.solver_residual)
+        + " closure_residual=" + str(head_on.force_closure_residual)
+    )
+    print(
+        "surrogate calm_rms=" + str(context.calm.fit_rms_cd)
+        + " crosswind_rms=" + str(context.crosswind.fit_rms_cd)
+        + " active_validation=" + str(context.holdout.active_validation_error)
+        + " candidate_validation=" + str(context.holdout.candidate_validation_error)
+        + " mass_kg=" + str(context.parameters.mass_kg)
+        + " izz=" + str(context.parameters.yaw_inertia_kg_m2)
+        + " cg_height_m=" + str(context.parameters.cg_height_m)
+    )

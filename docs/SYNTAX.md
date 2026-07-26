@@ -22,7 +22,7 @@ pub struct Item:
     sem "A semantic value"
     name: str sem "Human-readable item name"
 
-def main() -> None !{}:
+def main() -> None:
     ...
 ```
 
@@ -99,7 +99,7 @@ Boundary behavior:
 Contracts are part of public signatures and the verification cache key.
 
 ```sema
-def normalize(scores: list[f32]) -> list[f32] !{}:
+def normalize(scores: list[f32]) -> list[f32]:
     require len(scores) > 0
     ensure all(0.0 <= s <= 1.0 for s in result)
     check semantics("result preserves ranking order", scores, result, alpha=0.01)
@@ -136,14 +136,17 @@ function may perform, and what its callers inherit (§3.6). Reading rules:
   `silver`+, and the runtime denies a `!{*}` function under any restricting
   policy. It is not the useful star — effect-polymorphic higher-order code uses
   a reserved row variable `!e`, not grant-all.
-- *row omitted* — **inferred**, fail-closed (never a wildcard). Allowed at
-  `assure bronze`; at `assure silver`+ an explicit row is **required**
-  (`sema check` errors), because the row is the published type and verification
-  cache key. `simulate`/`by`, `ported def ... from`, and `provide` derive their
-  row elsewhere and are exempt.
+- *row omitted* — **inferred**, fail-closed (never a wildcard). `sema check`
+  derives the row from the call graph and checks the body against it, so at
+  `assure silver`+ the annotation is required only where the omission hides
+  something: the inferred row is **non-empty**, the callable is on the module's
+  **public surface**, or inference could **not determine** the row (dynamic
+  dispatch, a call through a function value, an `equation` or foreign callee).
+  A module-private callable proved pure needs no annotation. `simulate`/`by`,
+  `ported def ... from`, and `provide` derive their row elsewhere and are exempt.
 
 ```sema
-def is_serious(e: AdverseEvent) -> bool !{}:            # provably pure
+pub def is_serious(e: AdverseEvent) -> bool !{}:        # exported: the row is contract
     return e.seriousness == Seriousness.death
 
 def transcribe(p: str) -> str !{proc.run, fs.read}:    # exactly these caps
@@ -159,7 +162,7 @@ effects, contracts, policy, monitors, and honest graded postconditions.
 Deterministic overload:
 
 ```sema
-operator +(left: Money, right: Money) -> Money !{}:
+operator +(left: Money, right: Money) -> Money:
     require left.currency == right.currency
     return Money(currency=left.currency, minor_units=left.minor_units + right.minor_units)
 ```
@@ -819,7 +822,7 @@ simulate def extract(note: str) -> Patient by extractor:
     repair retries=3, patch=fields
     ensure semantics("name is written in Japanese script", result.name, alpha=0.02)
 
-def import_record(raw: str) -> Result[Patient, DecodeError] !{}:
+def import_record(raw: str) -> Result[Patient, DecodeError]:
     return parse[Patient](raw)              # pure boundary: no model, no repair
 ```
 
@@ -1055,7 +1058,7 @@ equation ridge_loss(w: Vec[f64], X: Matrix[f64], y: Vec[f64], lam: f64) -> f64:
 equation fit(X: Matrix[f64], y: Vec[f64]) -> Approx[Vec[f64]]:
     return argmin_{w ∈ Reals(cols(X))} ridge_loss(w, X, y, 0.01) s.t. ‖w‖_1 ≤ 10.0
 
-def step(w: Vec[f64], lr: f64) -> Vec[f64] !{}:
+def step(w: Vec[f64], lr: f64) -> Vec[f64] !{}:   # row explicit: an `equation` callee is opaque to inference
     equation:                                      # inline form; bindings flow out
         g := ∇ridge_loss(w, data.X, data.y, 0.01)
     return w - lr * g

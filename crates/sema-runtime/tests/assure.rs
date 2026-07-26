@@ -22,8 +22,12 @@ fn passes_valid_tests_and_properties() {
     let root = project(
         "def abs_val(x: int) -> int !{}:\n    ensure abs_val(x) >= 0\n    if x < 0:\n        return 0 - x\n    return x\n\ntest \"abs neg\":\n    check abs_val(0 - 5) == 5\n\ndef main() -> None !{}:\n    pass\n",
     );
-    let r = sema_runtime::run_assure(&root, "silver").unwrap();
-    assert!(r.tests.iter().all(|(_, ok, _)| *ok), "tests: {:?}", r.tests);
+    let r = sema_runtime::run_assure(&root, Some(sema_runtime::Grade::Silver)).unwrap();
+    assert!(
+        r.tests.iter().all(|t| t.outcome.passed()),
+        "tests: {:?}",
+        r.tests
+    );
     assert!(
         r.properties.iter().all(|(_, _, cx)| cx.is_none()),
         "props: {:?}",
@@ -37,7 +41,7 @@ fn falsifies_a_bad_property_with_counterexample() {
     let root = project(
         "def buggy(x: int) -> int !{}:\n    ensure buggy(x) >= x\n    return x - 1\n\ndef main() -> None !{}:\n    pass\n",
     );
-    let r = sema_runtime::run_assure(&root, "silver").unwrap();
+    let r = sema_runtime::run_assure(&root, Some(sema_runtime::Grade::Silver)).unwrap();
     let prop = r
         .properties
         .iter()
@@ -52,7 +56,7 @@ fn runtime_errors_cannot_silently_pass_a_property() {
     let root = project(
         "def broken(x: int) -> int !{}:\n    ensure true\n    return 1 // 0\n\ndef main() -> None !{}:\n    pass\n",
     );
-    let report = sema_runtime::run_assure(&root, "silver").unwrap();
+    let report = sema_runtime::run_assure(&root, Some(sema_runtime::Grade::Silver)).unwrap();
     let property = report
         .properties
         .iter()
@@ -71,7 +75,7 @@ fn generates_bounded_dictionary_inputs_and_membership_preconditions() {
     let root = project(
         "def size(values: dict[str, int]) -> int !{}:\n    ensure result == len(values)\n    return len(values)\n\ndef selected(values: dict[str, int], key: str) -> int !{}:\n    require key in values\n    ensure result == values[key]\n    return values[key]\n\ndef main() -> None !{}:\n    pass\n",
     );
-    let report = sema_runtime::run_assure(&root, "silver").unwrap();
+    let report = sema_runtime::run_assure(&root, Some(sema_runtime::Grade::Silver)).unwrap();
     assert!(report.pass, "inadequacies: {:?}", report.inadequacies);
     for name in ["size", "selected"] {
         let property = report
@@ -89,7 +93,7 @@ fn unsupported_dictionary_key_domains_remain_amber() {
     let root = project(
         "def identity(values: dict[list[int], int]) -> dict[list[int], int] !{}:\n    ensure true\n    return values\n\ndef main() -> None !{}:\n    pass\n",
     );
-    let report = sema_runtime::run_assure(&root, "silver").unwrap();
+    let report = sema_runtime::run_assure(&root, Some(sema_runtime::Grade::Silver)).unwrap();
     let inadequacy = report
         .inadequacies
         .iter()
@@ -108,7 +112,7 @@ fn generates_nested_invariant_checked_struct_inputs() {
     let root = project(
         "enum Kind:\n    alpha | beta\n\nstruct Point:\n    x: f64\n    y: f64\n    invariant -50.0 <= x <= 50.0\n    invariant -50.0 <= y <= 50.0\n\nstruct Incident:\n    id: str\n    kind: Kind\n    points: list[Point]\n    invariant len(id) > 0\n    invariant len(points) >= 1\n\ndef incident_id(incident: Incident) -> str !{}:\n    ensure result == incident.id\n    return incident.id\n\ndef main() -> None !{}:\n    pass\n",
     );
-    let report = sema_runtime::run_assure(&root, "silver").unwrap();
+    let report = sema_runtime::run_assure(&root, Some(sema_runtime::Grade::Silver)).unwrap();
     assert!(report.pass, "properties: {:?}", report.properties);
     assert_eq!(report.properties, vec![("incident_id".into(), 64, None)]);
 }
@@ -118,7 +122,7 @@ fn generated_struct_fields_satisfy_where_clauses() {
     let root = project(
         "struct Metric:\n    value: int where value >= 0\n\ndef inspect(metric: Metric) -> int !{}:\n    ensure result >= 0\n    return metric.value\n\ndef main() -> None !{}:\n    pass\n",
     );
-    let report = sema_runtime::run_assure(&root, "silver").unwrap();
+    let report = sema_runtime::run_assure(&root, Some(sema_runtime::Grade::Silver)).unwrap();
     assert!(report.pass, "properties: {:?}", report.properties);
     assert_eq!(report.properties, vec![("inspect".into(), 64, None)]);
 }
@@ -128,7 +132,7 @@ fn rejects_precondition_inputs_without_hiding_the_property() {
     let root = project(
         "def positive(x: int) -> int !{}:\n    require x > 0\n    ensure result > 0\n    return x\n\ndef main() -> None !{}:\n    pass\n",
     );
-    let report = sema_runtime::run_assure(&root, "silver").unwrap();
+    let report = sema_runtime::run_assure(&root, Some(sema_runtime::Grade::Silver)).unwrap();
     assert!(report.pass, "properties: {:?}", report.properties);
     assert_eq!(report.properties, vec![("positive".into(), 64, None)]);
 }
@@ -138,7 +142,7 @@ fn recursive_struct_input_domain_fails_closed() {
     let root = project(
         "struct Node:\n    value: int\n    next: Node\n\ndef inspect(node: Node) -> int !{}:\n    ensure true\n    return node.value\n\ndef main() -> None !{}:\n    pass\n",
     );
-    let report = sema_runtime::run_assure(&root, "silver").unwrap();
+    let report = sema_runtime::run_assure(&root, Some(sema_runtime::Grade::Silver)).unwrap();
     let inadequacy = &report.inadequacies[0];
     assert!(
         inadequacy.1.contains("recursive struct domain"),
@@ -155,7 +159,7 @@ fn whole_run_execution_budget_exhaustion_is_amber() {
     );
     fs::write(root.join("sema.toml"), "[assurance]\nmax_executions = 1\n").unwrap();
 
-    let report = sema_runtime::run_assure(&root, "bronze").unwrap();
+    let report = sema_runtime::run_assure(&root, Some(sema_runtime::Grade::Bronze)).unwrap();
 
     assert_eq!(report.status, "amber");
     assert_eq!(report.budget.executions_used, 1);
@@ -165,6 +169,21 @@ fn whole_run_execution_budget_exhaustion_is_amber() {
         .inadequacies
         .iter()
         .any(|(_, detail)| detail.contains("whole-assurance execution budget exhausted")));
+    // A test the budget never reached still occupies a row: it must not vanish
+    // from `tests: N/M` and leave an exhausted run reporting a clean sweep.
+    assert_eq!(report.tests.len(), 2, "{:?}", report.tests);
+    assert_eq!(
+        report
+            .tests
+            .iter()
+            .filter(|test| test.outcome.passed())
+            .count(),
+        1
+    );
+    assert!(report
+        .tests
+        .iter()
+        .any(|test| test.outcome == sema_runtime::TestOutcome::BudgetExhausted));
     assert!(!report.pass);
 }
 
@@ -172,10 +191,10 @@ fn whole_run_execution_budget_exhaustion_is_amber() {
 fn unexpected_test_control_flow_cannot_silently_pass() {
     let root =
         project("test \"returns early\":\n    return 1\n\ndef main() -> None !{}:\n    pass\n");
-    let report = sema_runtime::run_assure(&root, "bronze").unwrap();
+    let report = sema_runtime::run_assure(&root, Some(sema_runtime::Grade::Bronze)).unwrap();
     assert_eq!(report.tests.len(), 1);
-    assert!(!report.tests[0].1, "{:?}", report.tests);
-    assert!(report.tests[0].2.contains("unexpected control flow"));
+    assert!(!report.tests[0].outcome.passed(), "{:?}", report.tests);
+    assert!(report.tests[0].detail.contains("unexpected control flow"));
     assert!(!report.pass);
 }
 
@@ -186,7 +205,7 @@ fn self_referential_property_does_not_recurse() {
     let root = project(
         "def add(a: int, b: int) -> int !{}:\n    ensure add(a, b) == add(b, a)\n    return a + b\n\ntest \"add\":\n    check add(2, 3) == 5\n\ndef main() -> None !{}:\n    pass\n",
     );
-    let r = sema_runtime::run_assure(&root, "silver").unwrap();
+    let r = sema_runtime::run_assure(&root, Some(sema_runtime::Grade::Silver)).unwrap();
     assert!(r.pass, "tests {:?} props {:?}", r.tests, r.properties);
 }
 
@@ -195,7 +214,7 @@ fn mutation_testing_runs_at_gold() {
     let root = project(
         "def dbl(x: int) -> int !{}:\n    ensure dbl(x) == x + x\n    return x * 2\n\ntest \"dbl\":\n    check dbl(3) == 6\n\ndef main() -> None !{}:\n    pass\n",
     );
-    let r = sema_runtime::run_assure(&root, "gold").unwrap();
+    let r = sema_runtime::run_assure(&root, Some(sema_runtime::Grade::Gold)).unwrap();
     let (killed, total) = r.mutation.expect("mutation ran at gold");
     assert!(total > 0, "expected mutants");
     assert!(
@@ -209,5 +228,9 @@ fn silver_accepts_provide_without_an_effect_row() {
     let root = project(
         "provide answer() -> int lifetime singleton:\n    return 42\n\ntest \"provider result\":\n    ensure answer() == 42\n\ndef main() -> None !{}:\n    pass\n",
     );
-    assert!(sema_runtime::run_assure(&root, "silver").unwrap().pass);
+    assert!(
+        sema_runtime::run_assure(&root, Some(sema_runtime::Grade::Silver))
+            .unwrap()
+            .pass
+    );
 }

@@ -2,8 +2,9 @@
 
 use std::fs;
 use std::io::Write;
-use std::path::PathBuf;
 use std::process::{Command, Stdio};
+
+mod common;
 
 fn python() -> Option<&'static str> {
     ["python3", "python"].into_iter().find(|bin| {
@@ -140,7 +141,7 @@ fn floor_division_and_modulo_match_python() {
     assert!(output.status.success());
     let expected = String::from_utf8(output.stdout).unwrap();
 
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("python_floor_div_parity");
+    let root = common::fixture_root("python_floor_div_parity");
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(

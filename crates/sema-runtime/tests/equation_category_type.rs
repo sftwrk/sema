@@ -1,16 +1,13 @@
 //! Bounded finite-category and simply typed lambda-calculus parity across both engines.
 
 use std::fs;
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
 
-static NEXT: AtomicU64 = AtomicU64::new(0);
+mod common;
+
 const ARROW: &str = "[2, [0, 1, 0], [0, 1, 1], [0, 1], [[0, -1, -1], [-1, 1, 2], [2, -1, -1]]]";
 
 fn run(source: &str, vm: bool) -> Result<String, String> {
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join("equation-category-type")
-        .join(NEXT.fetch_add(1, Ordering::Relaxed).to_string());
+    let root = common::fixture_root("equation-category-type");
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(root.join("src/main.sema"), source).unwrap();
     sema_runtime::run_project_vm(&root, vm).map(|outcome| outcome.main_result.display())

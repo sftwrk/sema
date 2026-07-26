@@ -8,7 +8,7 @@ iterations run out, or at max_iters. The Sema port expresses the same thing as a
 reusable `loop_until` combinator composed with the belief type
 (../loop/src/main.sema), proven equivalent here.
 
-Run via the sanctioned venv:  .venv/bin/python3 loop_ref.py
+Run via the operator-named interpreter:  "$SEMA_PYTHON" loop_ref.py
 """
 from __future__ import annotations
 

@@ -2,7 +2,7 @@
 title: "proof-polynomial"
 description: "The proof-polynomial worked example."
 sidebar:
-  order: 27
+  order: 30
 ---
 
 > The proof-polynomial worked example.
@@ -48,7 +48,7 @@ test "checked polynomial proof outcomes remain distinct":
     check false_square().status == "disproved"
     check domain_sensitive().status == "unknown"
 
-def main() -> str !{observe.record}:
+def main() !{observe.record}:
     proved = binomial_cube()
     disproved = false_square()
     unknown = domain_sensitive()
@@ -79,10 +79,8 @@ carry a concrete checked counterexample.
 # `def main`
 
 ```sema
-def main() -> str !{observe.record}
+def main() !{observe.record}
 ```
-
-**Returns** `str`
 
 **Effects** `!{observe.record}`
 

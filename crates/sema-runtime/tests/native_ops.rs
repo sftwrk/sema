@@ -3,18 +3,15 @@
 //! fs/memory journaled + None).
 
 use std::fs;
-use std::hash::{Hash, Hasher};
-use std::path::PathBuf;
+
+mod common;
 
 fn run(src: &str) -> Result<String, String> {
     run_cfg(src, None)
 }
 
 fn run_cfg(src: &str, toml: Option<&str>) -> Result<String, String> {
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    src.hash(&mut h);
-    toml.hash(&mut h);
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("nops{:x}", h.finish()));
+    let root = common::fixture_root("nops");
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(root.join("src/main.sema"), src).unwrap();

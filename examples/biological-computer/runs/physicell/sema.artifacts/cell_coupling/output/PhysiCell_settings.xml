@@ -16,7 +16,7 @@
   </overall>
   <parallel><omp_num_threads>2</omp_num_threads></parallel>
   <save>
-    <folder>/Users/xpitfire/workspace/cortex/sema/examples/biological-computer/runs/physicell/.sema-kwe45as2/cell_coupling/output</folder>
+    <folder>output</folder>
     <full_data><interval units="min">0.2</interval><enable>true</enable></full_data>
     <SVG><interval units="min">0.2</interval><enable>false</enable><plot_substrate enabled="false" limits="true"><substrate>insulin_monomer</substrate><colormap>YlOrRd</colormap><min_conc>0</min_conc><max_conc>20</max_conc></plot_substrate></SVG>
     <legacy_data><enable>false</enable></legacy_data>

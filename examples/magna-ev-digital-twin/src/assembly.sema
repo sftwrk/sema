@@ -1,0 +1,1758 @@
+"""Physical assembly model: ports, mates, joints, mass properties, load paths, and the coupled thermal network."""
+
+import math
+
+from magna_ev_digital_twin.domain import PartGroup, PortDefinition, PortKind
+from magna_ev_digital_twin.vehicle import vehicle_parts
+
+assure silver
+
+
+enum JointKind:
+    fixed | revolute | prismatic | spherical | cylindrical | gear | rigid_bond
+
+
+enum PlacementPattern:
+    single | distributed | lateral_pair | longitudinal_pair | corner_quad
+
+
+enum LoadPathKind:
+    vertical | longitudinal | lateral | structural | crash | restraint
+
+
+struct MateDefinition:
+    id: str
+    port_a_id: str
+    port_b_id: str
+    kind: PortKind
+    preload_n: f64
+    sealed: bool
+    serviceable: bool
+    robot_accessible: bool
+    invariant len(id) > 0
+    invariant len(port_a_id) > 0
+    invariant len(port_b_id) > 0
+    invariant port_a_id != port_b_id
+    invariant preload_n >= 0.0
+
+
+struct JointDefinition:
+    id: str
+    name: str
+    kind: JointKind
+    parent_part_id: str
+    child_part_id: str
+    parent_link: str
+    child_link: str
+    axis_x: f64
+    axis_y: f64
+    axis_z: f64
+    origin_x: f64
+    origin_y: f64
+    origin_z: f64
+    limit_lower: f64
+    limit_upper: f64
+    ratio: f64
+    dof: int
+    idle_dof: int
+    corner: str
+    loop_closing: bool
+    invariant len(id) > 0
+    invariant len(name) > 0
+    invariant len(parent_part_id) > 0
+    invariant len(child_part_id) > 0
+    invariant len(parent_link) > 0
+    invariant len(child_link) > 0
+    invariant parent_link != child_link
+    invariant limit_upper >= limit_lower
+    invariant ratio != 0.0
+    invariant dof >= 0 and dof <= 6
+    invariant idle_dof >= 0 and idle_dof <= dof
+
+
+struct PartPlacement:
+    part_id: str
+    pattern: PlacementPattern
+    pattern_instances: int
+    mass_kg: f64
+    centre_x: f64
+    centre_y: f64
+    centre_z: f64
+    extent_x: f64
+    extent_y: f64
+    extent_z: f64
+    span_x: f64
+    span_y: f64
+    unsprung_fraction: f64
+    invariant len(part_id) > 0
+    invariant pattern_instances >= 1 and pattern_instances <= 4
+    invariant mass_kg >= 0.0
+    invariant extent_x > 0.0 and extent_y > 0.0 and extent_z > 0.0
+    invariant span_x >= 0.0 and span_y >= 0.0
+    invariant unsprung_fraction >= 0.0 and unsprung_fraction <= 1.0
+
+
+pub struct MassProperties:
+    total_mass_kg: f64
+    sprung_mass_kg: f64
+    unsprung_mass_kg: f64
+    cg_x_m: f64
+    cg_y_m: f64
+    cg_z_m: f64
+    ixx_kg_m2: f64
+    iyy_kg_m2: f64
+    izz_kg_m2: f64
+    front_axle_load_kg: f64
+    rear_axle_load_kg: f64
+    front_mass_fraction: f64
+    wheelbase_m: f64
+    cg_height_m: f64
+    part_count: int
+    instance_count: int
+    closure_residual_kg: f64
+    invariant total_mass_kg > 0.0
+    invariant sprung_mass_kg >= 0.0
+    invariant unsprung_mass_kg >= 0.0
+    invariant ixx_kg_m2 > 0.0 and iyy_kg_m2 > 0.0 and izz_kg_m2 > 0.0
+    invariant front_axle_load_kg >= 0.0 and rear_axle_load_kg >= 0.0
+    invariant front_mass_fraction > 0.0 and front_mass_fraction < 1.0
+    invariant wheelbase_m > 0.0
+    invariant cg_height_m > 0.0
+    invariant part_count > 0
+    invariant instance_count >= part_count
+
+
+struct LoadPath:
+    id: str
+    name: str
+    kind: LoadPathKind
+    part_ids: list[str]
+    rated_load_n: f64
+    utilisation: f64
+    invariant len(id) > 0
+    invariant len(name) > 0
+    invariant len(part_ids) >= 2 and len(part_ids) <= 32
+    invariant rated_load_n > 0.0
+    invariant utilisation >= 0.0
+
+
+struct LoadPathReaction:
+    path_id: str
+    element_index: int
+    part_id: str
+    role: str
+    force_n: f64
+    moment_nm: f64
+    invariant len(path_id) > 0
+    invariant element_index >= 0
+    invariant len(part_id) > 0
+    invariant len(role) > 0
+
+
+struct LoadPathResult:
+    path_id: str
+    name: str
+    kind: LoadPathKind
+    applied_n: f64
+    reaction_n: f64
+    residual_n: f64
+    peak_force_n: f64
+    rated_load_n: f64
+    utilisation: f64
+    reactions: list[LoadPathReaction]
+    invariant len(path_id) > 0
+    invariant rated_load_n > 0.0
+    invariant peak_force_n >= 0.0
+    invariant utilisation >= 0.0
+    invariant len(reactions) >= 2
+
+
+struct LoadCase:
+    vertical_n: f64
+    longitudinal_n: f64
+    lateral_n: f64
+    results: list[LoadPathResult]
+    equilibrium_residual_n: f64
+    moment_residual_nm: f64
+    worst_path_id: str
+    worst_utilisation: f64
+    invariant len(results) > 0
+    invariant equilibrium_residual_n >= 0.0
+    invariant moment_residual_nm >= 0.0
+    invariant worst_utilisation >= 0.0
+
+
+pub struct SuspensionState:
+    corner_id: str
+    vertical_load_n: f64
+    arm_rotation_rad: f64
+    wheel_travel_m: f64
+    spring_stroke_m: f64
+    damper_length_m: f64
+    spring_force_n: f64
+    wheel_rate_n_m: f64
+    motion_ratio: f64
+    camber_deg: f64
+    camber_change_deg: f64
+    toe_deg: f64
+    toe_change_deg: f64
+    kingpin_rotation_rad: f64
+    jounce_limit_m: f64
+    rebound_limit_m: f64
+    travel_utilisation: f64
+    at_limit: bool
+    invariant len(corner_id) > 0
+    invariant vertical_load_n >= 0.0
+    invariant damper_length_m > 0.0
+    invariant motion_ratio > 0.0
+    invariant jounce_limit_m > 0.0
+    invariant rebound_limit_m < 0.0
+    invariant travel_utilisation >= 0.0 and travel_utilisation <= 1.0
+
+
+struct ThermalNode:
+    id: str
+    part_id: str
+    capacity_kj_k: f64
+    ambient_coupling_w_k: f64
+    initial_temp_c: f64
+    invariant len(id) > 0
+    invariant len(part_id) > 0
+    invariant capacity_kj_k > 0.0
+    invariant ambient_coupling_w_k >= 0.0
+    invariant initial_temp_c >= -60.0 and initial_temp_c <= 200.0
+
+
+struct ThermalLink:
+    id: str
+    from_node_id: str
+    to_node_id: str
+    conductance_w_k: f64
+    medium: str
+    invariant len(id) > 0
+    invariant len(from_node_id) > 0
+    invariant len(to_node_id) > 0
+    invariant from_node_id != to_node_id
+    invariant conductance_w_k > 0.0
+    invariant len(medium) > 0
+
+
+struct ThermalNetwork:
+    id: str
+    nodes: list[ThermalNode]
+    links: list[ThermalLink]
+    invariant len(id) > 0
+    invariant len(nodes) >= 2
+    invariant len(links) >= 1
+
+
+struct MobilityReport:
+    corner_id: str
+    link_count: int
+    joint_count: int
+    joint_dof_sum: int
+    gross_mobility: int
+    idle_dof: int
+    effective_mobility: int
+    expected_mobility: int
+    independent_loops: int
+    loop_closing_joint_ids: list[str]
+    ok: bool
+    invariant len(corner_id) > 0
+    invariant link_count >= 2
+    invariant joint_count >= 1
+    invariant joint_dof_sum >= joint_count
+    invariant independent_loops >= 0
+
+
+CONFIGURATION_VARIANT_DEFAULT = "circuitframe"
+ASSEMBLY_SCHEMA = "sema.circuitframe-assembly/v1"
+ASSEMBLY_AUTHORITY = "bounded engineered reconstruction: hard points, mates, joints, and mass properties are declared assumptions derived from the published exterior envelope, not OEM CAD or measured inertia data"
+GRAVITY_MPS2 = 9.80665
+WHEELBASE_M = 2.890
+HALF_TRACK_M = 0.8175
+FRONT_AXLE_X_M = 1.445
+REAR_AXLE_X_M = -1.445
+WHEEL_RADIUS_M = 0.3695
+RIDE_HEIGHT_M = 0.167
+ASSEMBLY_MASS_KG = 2108.2
+
+HP_LCA_IN_Y = 0.320
+HP_LCA_IN_Z = 0.215
+HP_LCA_BUSH_DX = 0.140
+HP_UCA_IN_Y = 0.400
+HP_UCA_IN_Z = 0.470
+HP_LBJ_Y = 0.735
+HP_LBJ_Z = 0.185
+HP_UBJ_Y = 0.700
+HP_UBJ_Z = 0.545
+HP_WC_Y = 0.8175
+HP_WC_Z = 0.3695
+HP_TIE_DX = -0.125
+HP_TIE_IN_Y = 0.360
+HP_TIE_IN_Z = 0.2885
+HP_TIE_OUT_Y = 0.720
+HP_TIE_OUT_Z = 0.300
+HP_KINGPIN_DX = -0.047
+HP_DAMPER_LO_Y = 0.620
+HP_DAMPER_LO_Z = 0.19331
+HP_DAMPER_UP_Y = 0.560
+HP_DAMPER_UP_Z = 0.760
+HP_ARB_BAR_DX = -0.230
+HP_ARB_BAR_Y = 0.480
+HP_ARB_BAR_Z = 0.250
+HP_ARB_LINK_Y = 0.660
+HP_ARB_LINK_Z = 0.205
+
+AIR_SPRING_AREA_M2 = 0.01539
+AIR_SPRING_VOLUME_M3 = 0.00232
+AIR_SPRING_POLYTROPIC_N = 1.38
+ATMOSPHERIC_PRESSURE_PA = 101325.0
+JOUNCE_LIMIT_M = 0.090
+REBOUND_LIMIT_M = -0.080
+STATIC_CAMBER_DEG = -0.5
+STATIC_TOE_DEG = 0.08
+TRAVEL_SOLVE_ITERATIONS = 22
+STEER_SOLVE_ITERATIONS = 6
+
+REFERENCE_BRAKING_N = 9000.0
+REFERENCE_CORNERING_N = 6000.0
+GEAR_STAGE_ONE_RATIO = 3.25
+GEAR_STAGE_TWO_RATIO = 2.8
+
+
+equation linear_solve_3(matrix, rhs) -> any:
+    """Dense 3x3 static-equilibrium solve; returns the reaction vector."""
+    return solve(matrix, rhs)
+
+
+equation grubler_mobility(links, joints, joint_dof_sum) -> any:
+    """Grubler-Kutzbach spatial mobility of a closed kinematic loop."""
+    return 6 * (links - 1 - joints) + joint_dof_sum
+
+
+equation polytropic_pressure(reference_pressure, reference_volume, volume, exponent) -> any:
+    """Polytropic gas state of an air spring bellows."""
+    return reference_pressure * (reference_volume / volume)^exponent
+
+
+equation box_inertia_term(mass, edge_a, edge_b) -> any:
+    """Second moment of a uniform rectangular prism about a centroidal axis."""
+    return mass * (edge_a^2 + edge_b^2) / 12.0
+
+
+equation parallel_axis_term(mass, offset_a, offset_b) -> any:
+    """Parallel-axis transfer of a body inertia to the vehicle centre of mass."""
+    return mass * (offset_a^2 + offset_b^2)
+
+
+def interface_specs() -> list[dict[str, any]]:
+    """Declared part-to-part interfaces. Every row expands into two ports and one terminating mate."""
+    return [
+        {"mate": "mate-front-subframe-body-rail", "part_a": "front-subframe", "port_a": "front-subframe.mech.body-rail", "part_b": "body-shell", "port_b": "body-shell.mech.front-subframe-rail", "kind": PortKind.mechanical, "preload_n": 42000.0, "sealed": false, "serviceable": true, "robot_accessible": true},
+        {"mate": "mate-rear-subframe-body-rail", "part_a": "rear-subframe", "port_a": "rear-subframe.mech.body-rail", "part_b": "body-shell", "port_b": "body-shell.mech.rear-subframe-rail", "kind": PortKind.mechanical, "preload_n": 38000.0, "sealed": false, "serviceable": true, "robot_accessible": true},
+        {"mate": "mate-floor-pan-body-bond", "part_a": "floor-pan", "port_a": "floor-pan.mech.body-bond", "part_b": "body-shell", "port_b": "body-shell.mech.floor-flange", "kind": PortKind.mechanical, "preload_n": 0.0, "sealed": true, "serviceable": false, "robot_accessible": true},
+        {"mate": "mate-sill-panels-floor-flange", "part_a": "sill-panels", "port_a": "sill-panels.mech.floor-flange", "part_b": "floor-pan", "port_b": "floor-pan.mech.sill-flange", "kind": PortKind.mechanical, "preload_n": 26000.0, "sealed": true, "serviceable": false, "robot_accessible": true},
+        {"mate": "mate-sill-panels-body-flange", "part_a": "sill-panels", "port_a": "sill-panels.mech.body-flange", "part_b": "body-shell", "port_b": "body-shell.mech.sill-flange", "kind": PortKind.mechanical, "preload_n": 24000.0, "sealed": true, "serviceable": false, "robot_accessible": true},
+        {"mate": "mate-battery-enclosure-floor-mount", "part_a": "battery-enclosure", "port_a": "battery-enclosure.mech.floor-mount", "part_b": "floor-pan", "port_b": "floor-pan.mech.pack-mount", "kind": PortKind.mechanical, "preload_n": 96000.0, "sealed": true, "serviceable": true, "robot_accessible": true},
+        {"mate": "mate-battery-enclosure-sill-mount", "part_a": "battery-enclosure", "port_a": "battery-enclosure.mech.sill-mount", "part_b": "sill-panels", "port_b": "sill-panels.mech.pack-mount", "kind": PortKind.mechanical, "preload_n": 54000.0, "sealed": true, "serviceable": true, "robot_accessible": true},
+        {"mate": "mate-battery-modules-enclosure-rail", "part_a": "battery-modules", "port_a": "battery-modules.mech.enclosure-rail", "part_b": "battery-enclosure", "port_b": "battery-enclosure.mech.module-rail", "kind": PortKind.mechanical, "preload_n": 18000.0, "sealed": false, "serviceable": true, "robot_accessible": true},
+        {"mate": "mate-battery-management-enclosure-bracket", "part_a": "battery-management", "port_a": "battery-management.mech.enclosure-bracket", "part_b": "battery-enclosure", "port_b": "battery-enclosure.mech.bms-bracket", "kind": PortKind.mechanical, "preload_n": 900.0, "sealed": false, "serviceable": true, "robot_accessible": true},
+        {"mate": "mate-front-motor-subframe-mount", "part_a": "front-motor", "port_a": "front-motor.mech.subframe-mount", "part_b": "front-subframe", "port_b": "front-subframe.mech.motor-mount", "kind": PortKind.mechanical, "preload_n": 34000.0, "sealed": false, "serviceable": true, "robot_accessible": true},
+        {"mate": "mate-rear-motor-subframe-mount", "part_a": "rear-motor", "port_a": "rear-motor.mech.subframe-mount", "part_b": "rear-subframe", "port_b": "rear-subframe.mech.motor-mount", "kind": PortKind.mechanical, "preload_n": 37000.0, "sealed": false, "serviceable": true, "robot_accessible": true},
+        {"mate": "mate-reduction-gears-front-motor-flange", "part_a": "reduction-gears", "port_a": "reduction-gears.mech.front-motor-flange", "part_b": "front-motor", "port_b": "front-motor.mech.gearbox-flange", "kind": PortKind.mechanical, "preload_n": 21000.0, "sealed": true, "serviceable": true, "robot_accessible": true},
+        {"mate": "mate-reduction-gears-rear-motor-flange", "part_a": "reduction-gears", "port_a": "reduction-gears.mech.rear-motor-flange", "part_b": "rear-motor", "port_b": "rear-motor.mech.gearbox-flange", "kind": PortKind.mechanical, "preload_n": 23000.0, "sealed": true, "serviceable": true, "robot_accessible": true},
+        {"mate": "mate-front-inverter-motor-mount", "part_a": "front-inverter", "port_a": "front-inverter.mech.motor-mount", "part_b": "front-motor", "port_b": "front-motor.mech.inverter-pad", "kind": PortKind.mechanical, "preload_n": 5200.0, "sealed": true, "serviceable": true, "robot_accessible": true},
+        {"mate": "mate-rear-inverter-motor-mount", "part_a": "rear-inverter", "port_a": "rear-inverter.mech.motor-mount", "part_b": "rear-motor", "port_b": "rear-motor.mech.inverter-pad", "kind": PortKind.mechanical, "preload_n": 5600.0, "sealed": true, "serviceable": true, "robot_accessible": true},
+        {"mate": "mate-suspension-front-subframe-pivot", "part_a": "suspension", "port_a": "suspension.mech.front-subframe-pivot", "part_b": "front-subframe", "port_b": "front-subframe.mech.control-arm-pivot", "kind": PortKind.mechanical, "preload_n": 28000.0, "sealed": false, "serviceable": true, "robot_accessible": true},
+        {"mate": "mate-suspension-rear-subframe-pivot", "part_a": "suspension", "port_a": "suspension.mech.rear-subframe-pivot", "part_b": "rear-subframe", "port_b": "rear-subframe.mech.control-arm-pivot", "kind": PortKind.mechanical, "preload_n": 29000.0, "sealed": false, "serviceable": true, "robot_accessible": true},
+        {"mate": "mate-suspension-damper-top", "part_a": "suspension", "port_a": "suspension.mech.damper-top", "part_b": "body-shell", "port_b": "body-shell.mech.damper-tower", "kind": PortKind.mechanical, "preload_n": 16000.0, "sealed": false, "serviceable": true, "robot_accessible": true},
+        {"mate": "mate-brakes-knuckle-mount", "part_a": "brakes", "port_a": "brakes.mech.knuckle-mount", "part_b": "suspension", "port_b": "suspension.mech.caliper-pad", "kind": PortKind.mechanical, "preload_n": 12500.0, "sealed": false, "serviceable": true, "robot_accessible": true},
+        {"mate": "mate-wheels-hub-face", "part_a": "wheels", "port_a": "wheels.mech.hub-face", "part_b": "brakes", "port_b": "brakes.mech.hub-face", "kind": PortKind.mechanical, "preload_n": 11800.0, "sealed": false, "serviceable": true, "robot_accessible": true},
+        {"mate": "mate-tires-bead-seat", "part_a": "tires", "port_a": "tires.mech.bead-seat", "part_b": "wheels", "port_b": "wheels.mech.rim-flange", "kind": PortKind.mechanical, "preload_n": 0.0, "sealed": true, "serviceable": true, "robot_accessible": false},
+        {"mate": "mate-steering-subframe-mount", "part_a": "steering", "port_a": "steering.mech.subframe-mount", "part_b": "front-subframe", "port_b": "front-subframe.mech.rack-mount", "kind": PortKind.mechanical, "preload_n": 14000.0, "sealed": false, "serviceable": true, "robot_accessible": true},
+        {"mate": "mate-steering-tie-rod-end", "part_a": "steering", "port_a": "steering.mech.tie-rod-end", "part_b": "suspension", "port_b": "suspension.mech.steering-arm", "kind": PortKind.mechanical, "preload_n": 3800.0, "sealed": false, "serviceable": true, "robot_accessible": true},
+        {"mate": "mate-closures-hinge-pin", "part_a": "closures", "port_a": "closures.mech.hinge-pin", "part_b": "body-shell", "port_b": "body-shell.mech.hinge-boss", "kind": PortKind.mechanical, "preload_n": 7400.0, "sealed": false, "serviceable": true, "robot_accessible": true},
+        {"mate": "mate-glazing-urethane-bead", "part_a": "glazing", "port_a": "glazing.mech.urethane-bead", "part_b": "body-shell", "port_b": "body-shell.mech.glazing-flange", "kind": PortKind.mechanical, "preload_n": 0.0, "sealed": true, "serviceable": false, "robot_accessible": true},
+        {"mate": "mate-glazing-door-channel", "part_a": "glazing", "port_a": "glazing.mech.door-channel", "part_b": "closures", "port_b": "closures.mech.glazing-channel", "kind": PortKind.mechanical, "preload_n": 0.0, "sealed": true, "serviceable": false, "robot_accessible": false},
+        {"mate": "mate-seats-floor-rail", "part_a": "seats", "port_a": "seats.mech.floor-rail", "part_b": "floor-pan", "port_b": "floor-pan.mech.seat-rail", "kind": PortKind.mechanical, "preload_n": 9600.0, "sealed": false, "serviceable": true, "robot_accessible": true},
+        {"mate": "mate-interior-body-clip", "part_a": "interior", "port_a": "interior.mech.body-clip", "part_b": "body-shell", "port_b": "body-shell.mech.trim-boss", "kind": PortKind.mechanical, "preload_n": 1400.0, "sealed": false, "serviceable": true, "robot_accessible": false},
+        {"mate": "mate-restraints-pillar-anchor", "part_a": "restraints", "port_a": "restraints.mech.pillar-anchor", "part_b": "body-shell", "port_b": "body-shell.mech.belt-anchor", "kind": PortKind.mechanical, "preload_n": 13500.0, "sealed": false, "serviceable": true, "robot_accessible": false},
+        {"mate": "mate-restraints-seat-buckle", "part_a": "restraints", "port_a": "restraints.mech.seat-buckle", "part_b": "seats", "port_b": "seats.mech.buckle-anchor", "kind": PortKind.mechanical, "preload_n": 13500.0, "sealed": false, "serviceable": true, "robot_accessible": false},
+        {"mate": "mate-lamps-body-socket", "part_a": "lamps", "port_a": "lamps.mech.body-socket", "part_b": "body-shell", "port_b": "body-shell.mech.lamp-aperture", "kind": PortKind.mechanical, "preload_n": 900.0, "sealed": true, "serviceable": true, "robot_accessible": true},
+        {"mate": "mate-heat-pump-subframe-bracket", "part_a": "heat-pump", "port_a": "heat-pump.mech.subframe-bracket", "part_b": "front-subframe", "port_b": "front-subframe.mech.hvac-bracket", "kind": PortKind.mechanical, "preload_n": 3200.0, "sealed": false, "serviceable": true, "robot_accessible": true},
+        {"mate": "mate-thermal-loop-body-clip", "part_a": "thermal-loop", "port_a": "thermal-loop.mech.body-clip", "part_b": "body-shell", "port_b": "body-shell.mech.coolant-clip", "kind": PortKind.mechanical, "preload_n": 700.0, "sealed": false, "serviceable": true, "robot_accessible": true},
+        {"mate": "mate-charge-port-body-aperture", "part_a": "charge-port", "port_a": "charge-port.mech.body-aperture", "part_b": "body-shell", "port_b": "body-shell.mech.charge-aperture", "kind": PortKind.mechanical, "preload_n": 800.0, "sealed": true, "serviceable": true, "robot_accessible": true},
+        {"mate": "mate-onboard-charger-floor-bracket", "part_a": "onboard-charger", "port_a": "onboard-charger.mech.floor-bracket", "part_b": "floor-pan", "port_b": "floor-pan.mech.charger-bracket", "kind": PortKind.mechanical, "preload_n": 2600.0, "sealed": false, "serviceable": true, "robot_accessible": true},
+        {"mate": "mate-hv-junction-enclosure-mount", "part_a": "hv-junction", "port_a": "hv-junction.mech.enclosure-mount", "part_b": "battery-enclosure", "port_b": "battery-enclosure.mech.junction-pad", "kind": PortKind.mechanical, "preload_n": 4200.0, "sealed": true, "serviceable": true, "robot_accessible": true},
+        {"mate": "mate-dc-dc-body-bracket", "part_a": "dc-dc", "port_a": "dc-dc.mech.body-bracket", "part_b": "body-shell", "port_b": "body-shell.mech.converter-bracket", "kind": PortKind.mechanical, "preload_n": 2100.0, "sealed": false, "serviceable": true, "robot_accessible": true},
+        {"mate": "mate-central-compute-body-bracket", "part_a": "central-compute", "port_a": "central-compute.mech.body-bracket", "part_b": "body-shell", "port_b": "body-shell.mech.compute-bracket", "kind": PortKind.mechanical, "preload_n": 1500.0, "sealed": false, "serviceable": true, "robot_accessible": true},
+        {"mate": "mate-lv-battery-body-tray", "part_a": "lv-battery", "port_a": "lv-battery.mech.body-tray", "part_b": "body-shell", "port_b": "body-shell.mech.lv-tray", "kind": PortKind.mechanical, "preload_n": 2300.0, "sealed": false, "serviceable": true, "robot_accessible": true},
+        {"mate": "mate-front-zone-controller-body-bracket", "part_a": "front-zone-controller", "port_a": "front-zone-controller.mech.body-bracket", "part_b": "body-shell", "port_b": "body-shell.mech.front-zone-bracket", "kind": PortKind.mechanical, "preload_n": 800.0, "sealed": false, "serviceable": true, "robot_accessible": true},
+        {"mate": "mate-rear-zone-controller-body-bracket", "part_a": "rear-zone-controller", "port_a": "rear-zone-controller.mech.body-bracket", "part_b": "body-shell", "port_b": "body-shell.mech.rear-zone-bracket", "kind": PortKind.mechanical, "preload_n": 800.0, "sealed": false, "serviceable": true, "robot_accessible": true},
+        {"mate": "mate-cabin-zone-controller-interior-bracket", "part_a": "cabin-zone-controller", "port_a": "cabin-zone-controller.mech.interior-bracket", "part_b": "interior", "port_b": "interior.mech.zone-bracket", "kind": PortKind.mechanical, "preload_n": 600.0, "sealed": false, "serviceable": true, "robot_accessible": false},
+        {"mate": "mate-sensors-body-boss", "part_a": "sensors", "port_a": "sensors.mech.body-boss", "part_b": "body-shell", "port_b": "body-shell.mech.sensor-boss", "kind": PortKind.mechanical, "preload_n": 400.0, "sealed": true, "serviceable": true, "robot_accessible": true},
+        {"mate": "mate-fasteners-seals-closure-seal", "part_a": "fasteners-seals", "port_a": "fasteners-seals.mech.closure-seal", "part_b": "closures", "port_b": "closures.mech.seal-groove", "kind": PortKind.mechanical, "preload_n": 0.0, "sealed": true, "serviceable": false, "robot_accessible": false},
+        {"mate": "mate-battery-modules-hv-positive", "part_a": "battery-modules", "port_a": "battery-modules.hv.hv-positive", "part_b": "hv-junction", "port_b": "hv-junction.hv.pack-positive", "kind": PortKind.high_voltage, "preload_n": 320.0, "sealed": true, "serviceable": true, "robot_accessible": true},
+        {"mate": "mate-battery-modules-hv-negative", "part_a": "battery-modules", "port_a": "battery-modules.hv.hv-negative", "part_b": "hv-junction", "port_b": "hv-junction.hv.pack-negative", "kind": PortKind.high_voltage, "preload_n": 320.0, "sealed": true, "serviceable": true, "robot_accessible": true},
+        {"mate": "mate-hv-junction-front-drive", "part_a": "hv-junction", "port_a": "hv-junction.hv.front-drive", "part_b": "front-inverter", "port_b": "front-inverter.hv.hv-input", "kind": PortKind.high_voltage, "preload_n": 260.0, "sealed": true, "serviceable": true, "robot_accessible": true},
+        {"mate": "mate-hv-junction-rear-drive", "part_a": "hv-junction", "port_a": "hv-junction.hv.rear-drive", "part_b": "rear-inverter", "port_b": "rear-inverter.hv.hv-input", "kind": PortKind.high_voltage, "preload_n": 260.0, "sealed": true, "serviceable": true, "robot_accessible": true},
+        {"mate": "mate-hv-junction-dcdc-feed", "part_a": "hv-junction", "port_a": "hv-junction.hv.dcdc-feed", "part_b": "dc-dc", "port_b": "dc-dc.hv.hv-input", "kind": PortKind.high_voltage, "preload_n": 180.0, "sealed": true, "serviceable": true, "robot_accessible": true},
+        {"mate": "mate-hv-junction-charger-feed", "part_a": "hv-junction", "port_a": "hv-junction.hv.charger-feed", "part_b": "onboard-charger", "port_b": "onboard-charger.hv.hv-output", "kind": PortKind.high_voltage, "preload_n": 180.0, "sealed": true, "serviceable": true, "robot_accessible": true},
+        {"mate": "mate-charge-port-dc-inlet", "part_a": "charge-port", "port_a": "charge-port.hv.dc-inlet", "part_b": "hv-junction", "port_b": "hv-junction.hv.dc-fast-input", "kind": PortKind.high_voltage, "preload_n": 240.0, "sealed": true, "serviceable": true, "robot_accessible": false},
+        {"mate": "mate-hv-junction-thermal-feed", "part_a": "hv-junction", "port_a": "hv-junction.hv.thermal-feed", "part_b": "heat-pump", "port_b": "heat-pump.hv.hv-input", "kind": PortKind.high_voltage, "preload_n": 160.0, "sealed": true, "serviceable": true, "robot_accessible": true},
+        {"mate": "mate-front-inverter-phase-output", "part_a": "front-inverter", "port_a": "front-inverter.hv.phase-output", "part_b": "front-motor", "port_b": "front-motor.hv.phase-terminal", "kind": PortKind.high_voltage, "preload_n": 210.0, "sealed": true, "serviceable": true, "robot_accessible": true},
+        {"mate": "mate-rear-inverter-phase-output", "part_a": "rear-inverter", "port_a": "rear-inverter.hv.phase-output", "part_b": "rear-motor", "port_b": "rear-motor.hv.phase-terminal", "kind": PortKind.high_voltage, "preload_n": 210.0, "sealed": true, "serviceable": true, "robot_accessible": true},
+        {"mate": "mate-sill-panels-hv-busbar", "part_a": "sill-panels", "port_a": "sill-panels.hv.hv-busbar", "part_b": "hv-junction", "port_b": "hv-junction.hv.sill-busbar", "kind": PortKind.high_voltage, "preload_n": 140.0, "sealed": true, "serviceable": false, "robot_accessible": true},
+        {"mate": "mate-dc-dc-lv-output", "part_a": "dc-dc", "port_a": "dc-dc.lv.lv-output", "part_b": "lv-battery", "port_b": "lv-battery.lv.lv-terminal", "kind": PortKind.low_voltage, "preload_n": 60.0, "sealed": false, "serviceable": true, "robot_accessible": true},
+        {"mate": "mate-dc-dc-front-zone-feed", "part_a": "dc-dc", "port_a": "dc-dc.lv.front-zone-feed", "part_b": "front-zone-controller", "port_b": "front-zone-controller.lv.lv-input", "kind": PortKind.low_voltage, "preload_n": 40.0, "sealed": false, "serviceable": true, "robot_accessible": true},
+        {"mate": "mate-dc-dc-rear-zone-feed", "part_a": "dc-dc", "port_a": "dc-dc.lv.rear-zone-feed", "part_b": "rear-zone-controller", "port_b": "rear-zone-controller.lv.lv-input", "kind": PortKind.low_voltage, "preload_n": 40.0, "sealed": false, "serviceable": true, "robot_accessible": true},
+        {"mate": "mate-dc-dc-cabin-zone-feed", "part_a": "dc-dc", "port_a": "dc-dc.lv.cabin-zone-feed", "part_b": "cabin-zone-controller", "port_b": "cabin-zone-controller.lv.lv-input", "kind": PortKind.low_voltage, "preload_n": 40.0, "sealed": false, "serviceable": true, "robot_accessible": true},
+        {"mate": "mate-dc-dc-compute-feed", "part_a": "dc-dc", "port_a": "dc-dc.lv.compute-feed", "part_b": "central-compute", "port_b": "central-compute.lv.lv-input", "kind": PortKind.low_voltage, "preload_n": 40.0, "sealed": false, "serviceable": true, "robot_accessible": true},
+        {"mate": "mate-lv-battery-contactor-supply", "part_a": "lv-battery", "port_a": "lv-battery.lv.contactor-supply", "part_b": "hv-junction", "port_b": "hv-junction.lv.contactor-coil", "kind": PortKind.low_voltage, "preload_n": 25.0, "sealed": false, "serviceable": true, "robot_accessible": true},
+        {"mate": "mate-front-zone-controller-lamp-feed", "part_a": "front-zone-controller", "port_a": "front-zone-controller.lv.lamp-feed", "part_b": "lamps", "port_b": "lamps.lv.lv-input", "kind": PortKind.low_voltage, "preload_n": 20.0, "sealed": false, "serviceable": true, "robot_accessible": true},
+        {"mate": "mate-front-zone-controller-steering-feed", "part_a": "front-zone-controller", "port_a": "front-zone-controller.lv.steering-feed", "part_b": "steering", "port_b": "steering.lv.lv-input", "kind": PortKind.low_voltage, "preload_n": 55.0, "sealed": false, "serviceable": true, "robot_accessible": true},
+        {"mate": "mate-rear-zone-controller-brake-feed", "part_a": "rear-zone-controller", "port_a": "rear-zone-controller.lv.brake-feed", "part_b": "brakes", "port_b": "brakes.lv.lv-input", "kind": PortKind.low_voltage, "preload_n": 45.0, "sealed": false, "serviceable": true, "robot_accessible": true},
+        {"mate": "mate-cabin-zone-controller-seat-feed", "part_a": "cabin-zone-controller", "port_a": "cabin-zone-controller.lv.seat-feed", "part_b": "seats", "port_b": "seats.lv.lv-input", "kind": PortKind.low_voltage, "preload_n": 20.0, "sealed": false, "serviceable": true, "robot_accessible": false},
+        {"mate": "mate-cabin-zone-controller-squib-feed", "part_a": "cabin-zone-controller", "port_a": "cabin-zone-controller.lv.squib-feed", "part_b": "restraints", "port_b": "restraints.lv.lv-input", "kind": PortKind.low_voltage, "preload_n": 15.0, "sealed": false, "serviceable": false, "robot_accessible": false},
+        {"mate": "mate-central-compute-front-zone-link", "part_a": "central-compute", "port_a": "central-compute.data.front-zone-link", "part_b": "front-zone-controller", "port_b": "front-zone-controller.data.backbone-a", "kind": PortKind.data, "preload_n": 12.0, "sealed": false, "serviceable": true, "robot_accessible": true},
+        {"mate": "mate-central-compute-rear-zone-link", "part_a": "central-compute", "port_a": "central-compute.data.rear-zone-link", "part_b": "rear-zone-controller", "port_b": "rear-zone-controller.data.backbone-a", "kind": PortKind.data, "preload_n": 12.0, "sealed": false, "serviceable": true, "robot_accessible": true},
+        {"mate": "mate-central-compute-cabin-zone-link", "part_a": "central-compute", "port_a": "central-compute.data.cabin-zone-link", "part_b": "cabin-zone-controller", "port_b": "cabin-zone-controller.data.backbone-a", "kind": PortKind.data, "preload_n": 12.0, "sealed": false, "serviceable": true, "robot_accessible": true},
+        {"mate": "mate-front-zone-controller-inverter-link", "part_a": "front-zone-controller", "port_a": "front-zone-controller.data.inverter-link", "part_b": "front-inverter", "port_b": "front-inverter.data.control-port", "kind": PortKind.data, "preload_n": 10.0, "sealed": false, "serviceable": true, "robot_accessible": true},
+        {"mate": "mate-rear-zone-controller-inverter-link", "part_a": "rear-zone-controller", "port_a": "rear-zone-controller.data.inverter-link", "part_b": "rear-inverter", "port_b": "rear-inverter.data.control-port", "kind": PortKind.data, "preload_n": 10.0, "sealed": false, "serviceable": true, "robot_accessible": true},
+        {"mate": "mate-front-zone-controller-brake-link", "part_a": "front-zone-controller", "port_a": "front-zone-controller.data.brake-link", "part_b": "brakes", "port_b": "brakes.data.control-port", "kind": PortKind.data, "preload_n": 10.0, "sealed": false, "serviceable": true, "robot_accessible": true},
+        {"mate": "mate-front-zone-controller-steer-link", "part_a": "front-zone-controller", "port_a": "front-zone-controller.data.steer-link", "part_b": "steering", "port_b": "steering.data.control-port", "kind": PortKind.data, "preload_n": 10.0, "sealed": false, "serviceable": true, "robot_accessible": true},
+        {"mate": "mate-battery-management-cell-sense", "part_a": "battery-management", "port_a": "battery-management.data.cell-sense", "part_b": "battery-modules", "port_b": "battery-modules.data.sense-header", "kind": PortKind.data, "preload_n": 8.0, "sealed": true, "serviceable": true, "robot_accessible": true},
+        {"mate": "mate-battery-management-thermal-link", "part_a": "battery-management", "port_a": "battery-management.data.thermal-link", "part_b": "cabin-zone-controller", "port_b": "cabin-zone-controller.data.battery-port", "kind": PortKind.data, "preload_n": 8.0, "sealed": false, "serviceable": true, "robot_accessible": true},
+        {"mate": "mate-sensors-compute-link", "part_a": "sensors", "port_a": "sensors.data.compute-link", "part_b": "central-compute", "port_b": "central-compute.data.sensor-port", "kind": PortKind.data, "preload_n": 8.0, "sealed": false, "serviceable": true, "robot_accessible": true},
+        {"mate": "mate-cabin-zone-controller-loop-link", "part_a": "cabin-zone-controller", "port_a": "cabin-zone-controller.data.loop-link", "part_b": "thermal-loop", "port_b": "thermal-loop.data.sensor-port", "kind": PortKind.data, "preload_n": 8.0, "sealed": false, "serviceable": true, "robot_accessible": true},
+        {"mate": "mate-cabin-zone-controller-heatpump-link", "part_a": "cabin-zone-controller", "port_a": "cabin-zone-controller.data.heatpump-link", "part_b": "heat-pump", "port_b": "heat-pump.data.control-port", "kind": PortKind.data, "preload_n": 8.0, "sealed": false, "serviceable": true, "robot_accessible": true},
+        {"mate": "mate-thermal-loop-pack-supply", "part_a": "thermal-loop", "port_a": "thermal-loop.fluid.pack-supply", "part_b": "battery-enclosure", "port_b": "battery-enclosure.fluid.cold-plate-inlet", "kind": PortKind.fluid, "preload_n": 1200.0, "sealed": true, "serviceable": true, "robot_accessible": true},
+        {"mate": "mate-thermal-loop-front-drive-supply", "part_a": "thermal-loop", "port_a": "thermal-loop.fluid.front-drive-supply", "part_b": "front-motor", "port_b": "front-motor.fluid.jacket-inlet", "kind": PortKind.fluid, "preload_n": 900.0, "sealed": true, "serviceable": true, "robot_accessible": true},
+        {"mate": "mate-thermal-loop-rear-drive-supply", "part_a": "thermal-loop", "port_a": "thermal-loop.fluid.rear-drive-supply", "part_b": "rear-motor", "port_b": "rear-motor.fluid.jacket-inlet", "kind": PortKind.fluid, "preload_n": 900.0, "sealed": true, "serviceable": true, "robot_accessible": true},
+        {"mate": "mate-thermal-loop-front-inverter-supply", "part_a": "thermal-loop", "port_a": "thermal-loop.fluid.front-inverter-supply", "part_b": "front-inverter", "port_b": "front-inverter.fluid.cold-plate-inlet", "kind": PortKind.fluid, "preload_n": 700.0, "sealed": true, "serviceable": true, "robot_accessible": true},
+        {"mate": "mate-thermal-loop-rear-inverter-supply", "part_a": "thermal-loop", "port_a": "thermal-loop.fluid.rear-inverter-supply", "part_b": "rear-inverter", "port_b": "rear-inverter.fluid.cold-plate-inlet", "kind": PortKind.fluid, "preload_n": 700.0, "sealed": true, "serviceable": true, "robot_accessible": true},
+        {"mate": "mate-thermal-loop-chiller-port", "part_a": "thermal-loop", "port_a": "thermal-loop.fluid.chiller-port", "part_b": "heat-pump", "port_b": "heat-pump.fluid.chiller-inlet", "kind": PortKind.fluid, "preload_n": 1000.0, "sealed": true, "serviceable": true, "robot_accessible": true},
+        {"mate": "mate-thermal-loop-charger-supply", "part_a": "thermal-loop", "port_a": "thermal-loop.fluid.charger-supply", "part_b": "onboard-charger", "port_b": "onboard-charger.fluid.cold-plate-inlet", "kind": PortKind.fluid, "preload_n": 600.0, "sealed": true, "serviceable": true, "robot_accessible": true},
+        {"mate": "mate-heat-pump-cabin-duct", "part_a": "heat-pump", "port_a": "heat-pump.therm.cabin-duct", "part_b": "interior", "port_b": "interior.therm.hvac-duct", "kind": PortKind.thermal, "preload_n": 0.0, "sealed": false, "serviceable": false, "robot_accessible": false},
+        {"mate": "mate-battery-modules-pad-interface", "part_a": "battery-modules", "port_a": "battery-modules.therm.pad-interface", "part_b": "battery-enclosure", "port_b": "battery-enclosure.therm.thermal-pad", "kind": PortKind.thermal, "preload_n": 0.0, "sealed": false, "serviceable": false, "robot_accessible": true},
+        {"mate": "mate-front-inverter-housing-interface", "part_a": "front-inverter", "port_a": "front-inverter.therm.housing-interface", "part_b": "front-motor", "port_b": "front-motor.therm.housing-pad", "kind": PortKind.thermal, "preload_n": 0.0, "sealed": false, "serviceable": false, "robot_accessible": true},
+        {"mate": "mate-rear-inverter-housing-interface", "part_a": "rear-inverter", "port_a": "rear-inverter.therm.housing-interface", "part_b": "rear-motor", "port_b": "rear-motor.therm.housing-pad", "kind": PortKind.thermal, "preload_n": 0.0, "sealed": false, "serviceable": false, "robot_accessible": true},
+        {"mate": "mate-service-links-hv-disconnect", "part_a": "service-links", "port_a": "service-links.svc.hv-disconnect", "part_b": "hv-junction", "port_b": "hv-junction.svc.service-disconnect", "kind": PortKind.service, "preload_n": 300.0, "sealed": true, "serviceable": true, "robot_accessible": false},
+        {"mate": "mate-service-links-pack-service", "part_a": "service-links", "port_a": "service-links.svc.pack-service", "part_b": "battery-enclosure", "port_b": "battery-enclosure.svc.service-port", "kind": PortKind.service, "preload_n": 250.0, "sealed": true, "serviceable": true, "robot_accessible": false},
+        {"mate": "mate-service-links-front-zone-service", "part_a": "service-links", "port_a": "service-links.svc.front-zone-service", "part_b": "front-zone-controller", "port_b": "front-zone-controller.svc.service-port", "kind": PortKind.service, "preload_n": 60.0, "sealed": false, "serviceable": true, "robot_accessible": false},
+        {"mate": "mate-service-links-rear-zone-service", "part_a": "service-links", "port_a": "service-links.svc.rear-zone-service", "part_b": "rear-zone-controller", "port_b": "rear-zone-controller.svc.service-port", "kind": PortKind.service, "preload_n": 60.0, "sealed": false, "serviceable": true, "robot_accessible": false},
+        {"mate": "mate-service-links-charge-service", "part_a": "service-links", "port_a": "service-links.svc.charge-service", "part_b": "charge-port", "port_b": "charge-port.svc.service-port", "kind": PortKind.service, "preload_n": 80.0, "sealed": false, "serviceable": true, "robot_accessible": false},
+    ]
+
+
+def open_port_specs() -> list[dict[str, any]]:
+    """Declared but intentionally unmated interfaces. None of them is a required port."""
+    return [
+        {"part": "body-shell", "port": "body-shell.mech.tow-eye-front", "kind": PortKind.mechanical},
+        {"part": "body-shell", "port": "body-shell.mech.tow-eye-rear", "kind": PortKind.mechanical},
+        {"part": "body-shell", "port": "body-shell.mech.roof-rail-left", "kind": PortKind.mechanical},
+        {"part": "body-shell", "port": "body-shell.mech.roof-rail-right", "kind": PortKind.mechanical},
+        {"part": "central-compute", "port": "central-compute.svc.obd-diagnostic", "kind": PortKind.service},
+        {"part": "central-compute", "port": "central-compute.data.telemetry-expansion", "kind": PortKind.data},
+        {"part": "hv-junction", "port": "hv-junction.hv.v2l-outlet", "kind": PortKind.high_voltage},
+        {"part": "thermal-loop", "port": "thermal-loop.fluid.auxiliary-heater-port", "kind": PortKind.fluid},
+    ]
+
+
+def vehicle_ports():
+    """Full port inventory: two terminated ports per declared interface plus the open optional ports."""
+    mut ports = []
+    for spec in interface_specs():
+        ports.append(PortDefinition(id=spec["port_a"], owner_part_id=spec["part_a"], kind=spec["kind"], mate_port_id=spec["port_b"], required=true, terminated=true))
+        ports.append(PortDefinition(id=spec["port_b"], owner_part_id=spec["part_b"], kind=spec["kind"], mate_port_id=spec["port_a"], required=true, terminated=true))
+    for spec in open_port_specs():
+        ports.append(PortDefinition(id=spec["port"], owner_part_id=spec["part"], kind=spec["kind"], mate_port_id="", required=false, terminated=false))
+    return ports
+
+
+def vehicle_mates():
+    """One mate per declared interface, carrying its preload, sealing, and service classification."""
+    mut mates = []
+    for spec in interface_specs():
+        mates.append(MateDefinition(id=spec["mate"], port_a_id=spec["port_a"], port_b_id=spec["port_b"], kind=spec["kind"], preload_n=spec["preload_n"], sealed=spec["sealed"], serviceable=spec["serviceable"], robot_accessible=spec["robot_accessible"]))
+    return mates
+
+
+def port_termination_report():
+    """Counts required, terminated, open, and multiply-mated ports by scanning the inventory."""
+    ports = vehicle_ports()
+    mates = vehicle_mates()
+    mut required_open = 0
+    mut open_optional = 0
+    mut mismated = 0
+    for port in ports:
+        if port.required and not port.terminated:
+            required_open = required_open + 1
+        if not port.terminated:
+            open_optional = open_optional + 1
+        if port.terminated:
+            mut hits = 0
+            for mate in mates:
+                if mate.port_a_id == port.id or mate.port_b_id == port.id:
+                    hits = hits + 1
+            if hits != 1:
+                mismated = mismated + 1
+    return {
+        "ports": len(ports),
+        "mates": len(mates),
+        "unterminated_required_ports": required_open,
+        "open_optional_ports": open_optional,
+        "ports_mated_exactly_once": len(ports) - open_optional - mismated,
+        "mismated_ports": mismated,
+    }
+
+
+def part_placements():
+    """Placement of every declared part in vehicle coordinates, in the same order as vehicle_parts()."""
+    return [
+        PartPlacement(part_id="body-shell", pattern=PlacementPattern.distributed, pattern_instances=1, mass_kg=236.0, centre_x=0.0, centre_y=0.0, centre_z=0.98, extent_x=4.4, extent_y=1.86, extent_z=1.18, span_x=0.0, span_y=0.0, unsprung_fraction=0.0),
+        PartPlacement(part_id="floor-pan", pattern=PlacementPattern.distributed, pattern_instances=1, mass_kg=82.0, centre_x=-0.05, centre_y=0.0, centre_z=0.235, extent_x=3.15, extent_y=1.52, extent_z=0.13, span_x=0.0, span_y=0.0, unsprung_fraction=0.0),
+        PartPlacement(part_id="front-subframe", pattern=PlacementPattern.single, pattern_instances=1, mass_kg=31.0, centre_x=1.445, centre_y=0.0, centre_z=0.3, extent_x=0.64, extent_y=1.4, extent_z=0.23, span_x=0.0, span_y=0.0, unsprung_fraction=0.0),
+        PartPlacement(part_id="rear-subframe", pattern=PlacementPattern.single, pattern_instances=1, mass_kg=34.0, centre_x=-1.48, centre_y=0.0, centre_z=0.345, extent_x=0.7, extent_y=1.42, extent_z=0.26, span_x=0.0, span_y=0.0, unsprung_fraction=0.0),
+        PartPlacement(part_id="sill-panels", pattern=PlacementPattern.lateral_pair, pattern_instances=2, mass_kg=26.0, centre_x=0.0, centre_y=0.0, centre_z=0.29, extent_x=2.9, extent_y=0.135, extent_z=0.24, span_x=0.0, span_y=1.545, unsprung_fraction=0.0),
+        PartPlacement(part_id="battery-enclosure", pattern=PlacementPattern.distributed, pattern_instances=1, mass_kg=118.0, centre_x=-0.02, centre_y=0.0, centre_z=0.23, extent_x=2.96, extent_y=1.56, extent_z=0.17, span_x=0.0, span_y=0.0, unsprung_fraction=0.0),
+        PartPlacement(part_id="battery-modules", pattern=PlacementPattern.distributed, pattern_instances=1, mass_kg=438.0, centre_x=-0.02, centre_y=0.0, centre_z=0.25, extent_x=2.82, extent_y=1.44, extent_z=0.115, span_x=0.0, span_y=0.0, unsprung_fraction=0.0),
+        PartPlacement(part_id="battery-management", pattern=PlacementPattern.single, pattern_instances=1, mass_kg=6.0, centre_x=-0.62, centre_y=0.3, centre_z=0.31, extent_x=0.24, extent_y=0.18, extent_z=0.055, span_x=0.0, span_y=0.0, unsprung_fraction=0.0),
+        PartPlacement(part_id="hv-junction", pattern=PlacementPattern.single, pattern_instances=1, mass_kg=13.0, centre_x=-0.98, centre_y=0.42, centre_z=0.36, extent_x=0.32, extent_y=0.24, extent_z=0.15, span_x=0.0, span_y=0.0, unsprung_fraction=0.0),
+        PartPlacement(part_id="charge-port", pattern=PlacementPattern.single, pattern_instances=1, mass_kg=4.0, centre_x=-2.18, centre_y=0.76, centre_z=0.76, extent_x=0.19, extent_y=0.13, extent_z=0.17, span_x=0.0, span_y=0.0, unsprung_fraction=0.0),
+        PartPlacement(part_id="onboard-charger", pattern=PlacementPattern.single, pattern_instances=1, mass_kg=14.0, centre_x=-1.7, centre_y=-0.43, centre_z=0.42, extent_x=0.34, extent_y=0.26, extent_z=0.12, span_x=0.0, span_y=0.0, unsprung_fraction=0.0),
+        PartPlacement(part_id="dc-dc", pattern=PlacementPattern.single, pattern_instances=1, mass_kg=8.0, centre_x=1.32, centre_y=-0.4, centre_z=0.52, extent_x=0.26, extent_y=0.21, extent_z=0.11, span_x=0.0, span_y=0.0, unsprung_fraction=0.0),
+        PartPlacement(part_id="front-inverter", pattern=PlacementPattern.single, pattern_instances=1, mass_kg=11.0, centre_x=1.64, centre_y=0.18, centre_z=0.52, extent_x=0.28, extent_y=0.26, extent_z=0.18, span_x=0.0, span_y=0.0, unsprung_fraction=0.0),
+        PartPlacement(part_id="rear-inverter", pattern=PlacementPattern.single, pattern_instances=1, mass_kg=12.0, centre_x=-1.64, centre_y=-0.18, centre_z=0.54, extent_x=0.29, extent_y=0.27, extent_z=0.19, span_x=0.0, span_y=0.0, unsprung_fraction=0.0),
+        PartPlacement(part_id="front-motor", pattern=PlacementPattern.single, pattern_instances=1, mass_kg=58.0, centre_x=1.56, centre_y=0.0, centre_z=0.33, extent_x=0.4, extent_y=0.56, extent_z=0.34, span_x=0.0, span_y=0.0, unsprung_fraction=0.0),
+        PartPlacement(part_id="rear-motor", pattern=PlacementPattern.single, pattern_instances=1, mass_kg=71.0, centre_x=-1.56, centre_y=0.0, centre_z=0.345, extent_x=0.43, extent_y=0.6, extent_z=0.36, span_x=0.0, span_y=0.0, unsprung_fraction=0.0),
+        PartPlacement(part_id="reduction-gears", pattern=PlacementPattern.longitudinal_pair, pattern_instances=2, mass_kg=42.0, centre_x=0.0, centre_y=0.0, centre_z=0.335, extent_x=0.24, extent_y=0.42, extent_z=0.33, span_x=3.06, span_y=0.0, unsprung_fraction=0.0),
+        PartPlacement(part_id="wheels", pattern=PlacementPattern.corner_quad, pattern_instances=4, mass_kg=52.0, centre_x=0.0, centre_y=0.0, centre_z=0.3695, extent_x=0.235, extent_y=0.235, extent_z=0.739, span_x=2.89, span_y=1.635, unsprung_fraction=1.0),
+        PartPlacement(part_id="tires", pattern=PlacementPattern.corner_quad, pattern_instances=4, mass_kg=48.0, centre_x=0.0, centre_y=0.0, centre_z=0.3695, extent_x=0.285, extent_y=0.285, extent_z=0.739, span_x=2.89, span_y=1.635, unsprung_fraction=1.0),
+        PartPlacement(part_id="suspension", pattern=PlacementPattern.corner_quad, pattern_instances=4, mass_kg=104.0, centre_x=0.0, centre_y=0.0, centre_z=0.38, extent_x=0.48, extent_y=0.52, extent_z=0.56, span_x=2.89, span_y=1.3, unsprung_fraction=0.45),
+        PartPlacement(part_id="steering", pattern=PlacementPattern.single, pattern_instances=1, mass_kg=23.0, centre_x=1.3, centre_y=0.0, centre_z=0.33, extent_x=0.16, extent_y=1.18, extent_z=0.17, span_x=0.0, span_y=0.0, unsprung_fraction=0.1),
+        PartPlacement(part_id="brakes", pattern=PlacementPattern.corner_quad, pattern_instances=4, mass_kg=76.0, centre_x=0.0, centre_y=0.0, centre_z=0.3695, extent_x=0.19, extent_y=0.23, extent_z=0.4, span_x=2.89, span_y=1.5, unsprung_fraction=0.85),
+        PartPlacement(part_id="thermal-loop", pattern=PlacementPattern.distributed, pattern_instances=1, mass_kg=31.0, centre_x=0.15, centre_y=0.0, centre_z=0.43, extent_x=3.9, extent_y=1.32, extent_z=0.42, span_x=0.0, span_y=0.0, unsprung_fraction=0.0),
+        PartPlacement(part_id="heat-pump", pattern=PlacementPattern.single, pattern_instances=1, mass_kg=24.0, centre_x=1.82, centre_y=0.24, centre_z=0.56, extent_x=0.42, extent_y=0.38, extent_z=0.33, span_x=0.0, span_y=0.0, unsprung_fraction=0.0),
+        PartPlacement(part_id="front-zone-controller", pattern=PlacementPattern.single, pattern_instances=1, mass_kg=2.2, centre_x=1.4, centre_y=0.56, centre_z=0.64, extent_x=0.2, extent_y=0.16, extent_z=0.06, span_x=0.0, span_y=0.0, unsprung_fraction=0.0),
+        PartPlacement(part_id="rear-zone-controller", pattern=PlacementPattern.single, pattern_instances=1, mass_kg=2.2, centre_x=-1.52, centre_y=-0.52, centre_z=0.62, extent_x=0.2, extent_y=0.16, extent_z=0.06, span_x=0.0, span_y=0.0, unsprung_fraction=0.0),
+        PartPlacement(part_id="cabin-zone-controller", pattern=PlacementPattern.single, pattern_instances=1, mass_kg=1.8, centre_x=0.56, centre_y=0.38, centre_z=0.62, extent_x=0.18, extent_y=0.15, extent_z=0.055, span_x=0.0, span_y=0.0, unsprung_fraction=0.0),
+        PartPlacement(part_id="central-compute", pattern=PlacementPattern.single, pattern_instances=1, mass_kg=5.0, centre_x=0.88, centre_y=0.0, centre_z=0.64, extent_x=0.3, extent_y=0.24, extent_z=0.09, span_x=0.0, span_y=0.0, unsprung_fraction=0.0),
+        PartPlacement(part_id="lv-battery", pattern=PlacementPattern.single, pattern_instances=1, mass_kg=12.0, centre_x=1.68, centre_y=-0.56, centre_z=0.44, extent_x=0.26, extent_y=0.18, extent_z=0.19, span_x=0.0, span_y=0.0, unsprung_fraction=0.0),
+        PartPlacement(part_id="sensors", pattern=PlacementPattern.distributed, pattern_instances=1, mass_kg=18.0, centre_x=0.2, centre_y=0.0, centre_z=0.98, extent_x=4.5, extent_y=1.86, extent_z=1.24, span_x=0.0, span_y=0.0, unsprung_fraction=0.0),
+        PartPlacement(part_id="lamps", pattern=PlacementPattern.distributed, pattern_instances=1, mass_kg=16.0, centre_x=0.05, centre_y=0.0, centre_z=0.83, extent_x=4.56, extent_y=1.84, extent_z=0.56, span_x=0.0, span_y=0.0, unsprung_fraction=0.0),
+        PartPlacement(part_id="glazing", pattern=PlacementPattern.distributed, pattern_instances=1, mass_kg=47.0, centre_x=-0.15, centre_y=0.0, centre_z=1.19, extent_x=3.5, extent_y=1.7, extent_z=0.98, span_x=0.0, span_y=0.0, unsprung_fraction=0.0),
+        PartPlacement(part_id="closures", pattern=PlacementPattern.distributed, pattern_instances=1, mass_kg=112.0, centre_x=-0.06, centre_y=0.0, centre_z=0.93, extent_x=3.3, extent_y=1.88, extent_z=1.06, span_x=0.0, span_y=0.0, unsprung_fraction=0.0),
+        PartPlacement(part_id="seats", pattern=PlacementPattern.distributed, pattern_instances=1, mass_kg=96.0, centre_x=-0.23, centre_y=0.0, centre_z=0.76, extent_x=1.9, extent_y=1.44, extent_z=1.02, span_x=0.0, span_y=0.0, unsprung_fraction=0.0),
+        PartPlacement(part_id="interior", pattern=PlacementPattern.distributed, pattern_instances=1, mass_kg=118.0, centre_x=-0.12, centre_y=0.0, centre_z=0.79, extent_x=2.7, extent_y=1.68, extent_z=1.06, span_x=0.0, span_y=0.0, unsprung_fraction=0.0),
+        PartPlacement(part_id="restraints", pattern=PlacementPattern.distributed, pattern_instances=1, mass_kg=34.0, centre_x=0.15, centre_y=0.0, centre_z=1.02, extent_x=2.9, extent_y=1.76, extent_z=0.9, span_x=0.0, span_y=0.0, unsprung_fraction=0.0),
+        PartPlacement(part_id="fasteners-seals", pattern=PlacementPattern.distributed, pattern_instances=1, mass_kg=63.0, centre_x=0.0, centre_y=0.0, centre_z=0.82, extent_x=4.5, extent_y=1.88, extent_z=1.4, span_x=0.0, span_y=0.0, unsprung_fraction=0.0),
+        PartPlacement(part_id="service-links", pattern=PlacementPattern.distributed, pattern_instances=1, mass_kg=19.0, centre_x=0.05, centre_y=0.0, centre_z=0.56, extent_x=4.2, extent_y=1.74, extent_z=0.9, span_x=0.0, span_y=0.0, unsprung_fraction=0.0),
+    ]
+
+
+def placement_instances(placement: PartPlacement):
+    """Expands a placement pattern into its instance centres. Each row is [mass, x, y, z]."""
+    share = placement.mass_kg / float(placement.pattern_instances)
+    half_x = placement.span_x * 0.5
+    half_y = placement.span_y * 0.5
+    if placement.pattern == PlacementPattern.corner_quad:
+        return [
+            [share, placement.centre_x + half_x, placement.centre_y + half_y, placement.centre_z],
+            [share, placement.centre_x + half_x, placement.centre_y - half_y, placement.centre_z],
+            [share, placement.centre_x - half_x, placement.centre_y + half_y, placement.centre_z],
+            [share, placement.centre_x - half_x, placement.centre_y - half_y, placement.centre_z],
+        ]
+    if placement.pattern == PlacementPattern.lateral_pair:
+        return [
+            [share, placement.centre_x, placement.centre_y + half_y, placement.centre_z],
+            [share, placement.centre_x, placement.centre_y - half_y, placement.centre_z],
+        ]
+    if placement.pattern == PlacementPattern.longitudinal_pair:
+        return [
+            [share, placement.centre_x + half_x, placement.centre_y, placement.centre_z],
+            [share, placement.centre_x - half_x, placement.centre_y, placement.centre_z],
+        ]
+    return [[share, placement.centre_x, placement.centre_y, placement.centre_z]]
+
+
+pub def mass_properties() -> MassProperties !{}:
+    """Total mass, centre of gravity, and inertia tensor summed from the part placements.
+
+    Every part is treated as a uniform rectangular prism of its declared extent, transferred to the
+    vehicle centre of mass by the parallel-axis theorem. The closure residual compares the declared
+    part masses against the placement masses and must be exactly zero.
+    """
+    parts = vehicle_parts()
+    placements = part_placements()
+    mut aligned = len(parts) == len(placements)
+    mut declared_mass = 0.0
+    mut placed_mass = 0.0
+    mut instances = 0
+    mut unsprung = 0.0
+    mut moment_x = 0.0
+    mut moment_y = 0.0
+    mut moment_z = 0.0
+    for index in range(0, len(parts)):
+        part = parts[index]
+        placement = placements[index]
+        if part.id != placement.part_id:
+            aligned = false
+        declared_mass = declared_mass + part.mass_kg
+        placed_mass = placed_mass + placement.mass_kg
+        instances = instances + part.count
+        unsprung = unsprung + placement.mass_kg * placement.unsprung_fraction
+        for row in placement_instances(placement):
+            moment_x = moment_x + row[0] * row[1]
+            moment_y = moment_y + row[0] * row[2]
+            moment_z = moment_z + row[0] * row[3]
+    ensure aligned
+    cg_x = moment_x / placed_mass
+    cg_y = moment_y / placed_mass
+    cg_z = moment_z / placed_mass
+    mut ixx = 0.0
+    mut iyy = 0.0
+    mut izz = 0.0
+    for placement in placements:
+        for row in placement_instances(placement):
+            ixx = ixx + box_inertia_term(row[0], placement.extent_y, placement.extent_z) + parallel_axis_term(row[0], row[2] - cg_y, row[3] - cg_z)
+            iyy = iyy + box_inertia_term(row[0], placement.extent_x, placement.extent_z) + parallel_axis_term(row[0], row[1] - cg_x, row[3] - cg_z)
+            izz = izz + box_inertia_term(row[0], placement.extent_x, placement.extent_y) + parallel_axis_term(row[0], row[1] - cg_x, row[2] - cg_y)
+    front_fraction = (cg_x - REAR_AXLE_X_M) / WHEELBASE_M
+    return MassProperties(
+        total_mass_kg=placed_mass,
+        sprung_mass_kg=placed_mass - unsprung,
+        unsprung_mass_kg=unsprung,
+        cg_x_m=cg_x,
+        cg_y_m=cg_y,
+        cg_z_m=cg_z,
+        ixx_kg_m2=ixx,
+        iyy_kg_m2=iyy,
+        izz_kg_m2=izz,
+        front_axle_load_kg=placed_mass * front_fraction,
+        rear_axle_load_kg=placed_mass * (1.0 - front_fraction),
+        front_mass_fraction=front_fraction,
+        wheelbase_m=WHEELBASE_M,
+        cg_height_m=cg_z,
+        part_count=len(parts),
+        instance_count=instances,
+        closure_residual_kg=declared_mass - placed_mass,
+    )
+
+
+def corner_table():
+    """The four suspension corners: mirror signs, steering capability, and the subframe they hang from."""
+    return [
+        {"corner": "front-left", "prefix": "fl", "axle": "front", "sign_x": 1.0, "sign_y": 1.0, "steerable": true, "subframe": "front-subframe"},
+        {"corner": "front-right", "prefix": "fr", "axle": "front", "sign_x": 1.0, "sign_y": -1.0, "steerable": true, "subframe": "front-subframe"},
+        {"corner": "rear-left", "prefix": "rl", "axle": "rear", "sign_x": -1.0, "sign_y": 1.0, "steerable": false, "subframe": "rear-subframe"},
+        {"corner": "rear-right", "prefix": "rr", "axle": "rear", "sign_x": -1.0, "sign_y": -1.0, "steerable": false, "subframe": "rear-subframe"},
+    ]
+
+
+def joint(id: str, name: str, kind: JointKind, parent_part_id: str, child_part_id: str, parent_link: str, child_link: str, axis: list[f64], origin: list[f64], limits: list[f64], ratio: f64, dof: int, idle_dof: int, corner: str, loop_closing: bool):
+    """Constructs a joint from packed axis, origin, and limit triples."""
+    return JointDefinition(
+        id=id,
+        name=name,
+        kind=kind,
+        parent_part_id=parent_part_id,
+        child_part_id=child_part_id,
+        parent_link=parent_link,
+        child_link=child_link,
+        axis_x=axis[0],
+        axis_y=axis[1],
+        axis_z=axis[2],
+        origin_x=origin[0],
+        origin_y=origin[1],
+        origin_z=origin[2],
+        limit_lower=limits[0],
+        limit_upper=limits[1],
+        ratio=ratio,
+        dof=dof,
+        idle_dof=idle_dof,
+        corner=corner,
+        loop_closing=loop_closing,
+    )
+
+
+def corner_joints(entry: dict[str, any]):
+    """Every joint of one suspension corner, mirrored from the reference hard points."""
+    prefix = entry["prefix"]
+    corner = entry["corner"]
+    axle = entry["axle"]
+    subframe = entry["subframe"]
+    sign_x = entry["sign_x"]
+    sign_y = entry["sign_y"]
+    axle_x = sign_x * FRONT_AXLE_X_M
+    knuckle = prefix + "-knuckle"
+    lower_arm = prefix + "-lower-arm"
+    upper_arm = prefix + "-upper-arm"
+    hub = prefix + "-hub"
+    damper_dy = sign_y * (HP_DAMPER_UP_Y - HP_DAMPER_LO_Y)
+    damper_dz = HP_DAMPER_UP_Z - HP_DAMPER_LO_Z
+    damper_axis_length = math.sqrt(damper_dy * damper_dy + damper_dz * damper_dz)
+    steer_x = axle_x + sign_x * HP_TIE_DX
+    steer_link = prefix + "-tie-rod" if entry["steerable"] else prefix + "-toe-link"
+    steer_root = "steering-rack" if entry["steerable"] else "chassis"
+    steer_root_part = "steering" if entry["steerable"] else subframe
+    steer_name = "tie rod" if entry["steerable"] else "toe link"
+    steer_slug = "tie-rod" if entry["steerable"] else "toe-link"
+    return [
+        joint(prefix + "-lca-inboard", corner + " lower control arm inboard pivot", JointKind.revolute, subframe, "suspension", "chassis", lower_arm, [1.0, 0.0, 0.0], [axle_x, sign_y * HP_LCA_IN_Y, HP_LCA_IN_Z], [-0.35, 0.35], 1.0, 1, 0, corner, false),
+        joint(prefix + "-uca-inboard", corner + " upper control arm inboard pivot", JointKind.revolute, subframe, "suspension", "chassis", upper_arm, [1.0, 0.0, 0.0], [axle_x, sign_y * HP_UCA_IN_Y, HP_UCA_IN_Z], [-0.35, 0.35], 1.0, 1, 0, corner, false),
+        joint(prefix + "-lca-outboard", corner + " lower ball joint", JointKind.spherical, "suspension", "suspension", lower_arm, knuckle, [0.0, 0.0, 1.0], [axle_x, sign_y * HP_LBJ_Y, HP_LBJ_Z], [-0.45, 0.45], 1.0, 3, 0, corner, false),
+        joint(prefix + "-uca-outboard", corner + " upper ball joint", JointKind.spherical, "suspension", "suspension", upper_arm, knuckle, [0.0, 0.0, 1.0], [axle_x, sign_y * HP_UBJ_Y, HP_UBJ_Z], [-0.45, 0.45], 1.0, 3, 0, corner, true),
+        joint(prefix + "-damper-top", corner + " damper upper mount", JointKind.spherical, "body-shell", "suspension", "chassis", prefix + "-damper-body", [0.0, damper_dy / damper_axis_length, damper_dz / damper_axis_length], [axle_x, sign_y * HP_DAMPER_UP_Y, HP_DAMPER_UP_Z], [-0.20, 0.20], 1.0, 3, 0, corner, false),
+        joint(prefix + "-damper-slide", corner + " air spring and damper stroke", JointKind.prismatic, "suspension", "suspension", prefix + "-damper-body", prefix + "-damper-rod", [0.0, damper_dy / damper_axis_length, damper_dz / damper_axis_length], [axle_x, sign_y * (HP_DAMPER_LO_Y + HP_DAMPER_UP_Y) * 0.5, (HP_DAMPER_LO_Z + HP_DAMPER_UP_Z) * 0.5], [-0.05296641106708366, 0.0603908906802505], 1.0, 1, 1, corner, false),
+        joint(prefix + "-damper-lower", corner + " damper lower mount", JointKind.spherical, "suspension", "suspension", prefix + "-damper-rod", lower_arm, [0.0, 0.0, 1.0], [axle_x, sign_y * HP_DAMPER_LO_Y, HP_DAMPER_LO_Z], [-0.20, 0.20], 1.0, 3, 0, corner, true),
+        joint(prefix + "-" + steer_slug + "-inner", corner + " " + steer_name + " inner joint", JointKind.spherical, steer_root_part, "suspension", steer_root, steer_link, [0.0, 0.0, 1.0], [steer_x, sign_y * HP_TIE_IN_Y, HP_TIE_IN_Z], [-0.60, 0.60], 1.0, 3, 1, corner, false),
+        joint(prefix + "-" + steer_slug + "-outer", corner + " " + steer_name + " outer joint", JointKind.spherical, "suspension", "suspension", steer_link, knuckle, [0.0, 0.0, 1.0], [steer_x, sign_y * HP_TIE_OUT_Y, HP_TIE_OUT_Z], [-0.60, 0.60], 1.0, 3, 0, corner, true),
+        joint(prefix + "-arb-bearing", corner + " anti-roll bar bearing", JointKind.cylindrical, subframe, "suspension", "chassis", axle + "-anti-roll-bar", [0.0, 1.0, 0.0], [axle_x + sign_x * HP_ARB_BAR_DX, sign_y * HP_ARB_BAR_Y, HP_ARB_BAR_Z], [-0.30, 0.30], 1.0, 2, 0, corner, false),
+        joint(prefix + "-arb-link", corner + " anti-roll bar drop link", JointKind.revolute, "suspension", "suspension", axle + "-anti-roll-bar", lower_arm, [1.0, 0.0, 0.0], [axle_x + sign_x * HP_ARB_BAR_DX, sign_y * HP_ARB_LINK_Y, HP_ARB_LINK_Z], [-0.25, 0.25], 1.0, 1, 0, corner, true),
+        joint(prefix + "-halfshaft-inboard", corner + " inboard constant-velocity joint", JointKind.spherical, "reduction-gears", "suspension", axle + "-final-drive", prefix + "-halfshaft", [0.0, sign_y, 0.0], [axle_x, sign_y * 0.190, HP_WC_Z], [-0.40, 0.40], 1.0, 3, 1, corner, false),
+        joint(prefix + "-halfshaft-outboard", corner + " outboard constant-velocity joint", JointKind.spherical, "suspension", "suspension", prefix + "-halfshaft", hub, [0.0, sign_y, 0.0], [axle_x, sign_y * 0.700, HP_WC_Z], [-0.85, 0.85], 1.0, 3, 0, corner, false),
+        joint(prefix + "-hub", corner + " wheel bearing", JointKind.revolute, "suspension", "suspension", knuckle, hub, [0.0, sign_y, 0.0], [axle_x, sign_y * HP_WC_Y, HP_WC_Z], [-6.283185307179586, 6.283185307179586], 1.0, 1, 0, corner, false),
+        joint(prefix + "-brake-disc", corner + " brake disc mount", JointKind.fixed, "suspension", "brakes", hub, prefix + "-brake-disc", [0.0, sign_y, 0.0], [axle_x, sign_y * 0.760, HP_WC_Z], [0.0, 0.0], 1.0, 0, 0, corner, false),
+        joint(prefix + "-brake-caliper", corner + " brake caliper mount", JointKind.fixed, "suspension", "brakes", knuckle, prefix + "-brake-caliper", [0.0, sign_y, 0.0], [axle_x + sign_x * 0.075, sign_y * 0.735, HP_WC_Z + 0.055], [0.0, 0.0], 1.0, 0, 0, corner, false),
+        joint(prefix + "-wheel-mount", corner + " wheel bolt circle", JointKind.fixed, "suspension", "wheels", hub, prefix + "-wheel", [0.0, sign_y, 0.0], [axle_x, sign_y * 0.790, HP_WC_Z], [0.0, 0.0], 1.0, 0, 0, corner, false),
+        joint(prefix + "-tire-bead", corner + " tire bead seat", JointKind.fixed, "wheels", "tires", prefix + "-wheel", prefix + "-tire", [0.0, sign_y, 0.0], [axle_x, sign_y * HP_WC_Y, HP_WC_Z], [0.0, 0.0], 1.0, 0, 0, corner, false),
+    ]
+
+
+def variant_joint_kind(configuration_variant: str):
+    """Subframe and pack mounts are elastomeric bolted joints conventionally and bonded structural joints in the CircuitFrame variant."""
+    require configuration_variant == "conventional" or configuration_variant == "circuitframe"
+    return JointKind.fixed if configuration_variant == "conventional" else JointKind.rigid_bond
+
+
+def structural_joints(configuration_variant: str):
+    """Driveline, body, pack, and equipment joints outside the four suspension corners."""
+    mount_kind = variant_joint_kind(configuration_variant)
+    return [
+        joint("steering-rack-slide", "Steering rack translation", JointKind.prismatic, "steering", "steering", "chassis", "steering-rack", [0.0, 1.0, 0.0], [1.32, 0.0, 0.29], [-0.078, 0.078], 1.0, 1, 0, "vehicle", false),
+        joint("front-rotor", "Front motor rotor bearing", JointKind.revolute, "front-motor", "front-motor", "front-motor-housing", "front-motor-rotor", [0.0, 1.0, 0.0], [1.56, 0.0, 0.33], [-6.283185307179586, 6.283185307179586], 1.0, 1, 0, "vehicle", false),
+        joint("rear-rotor", "Rear motor rotor bearing", JointKind.revolute, "rear-motor", "rear-motor", "rear-motor-housing", "rear-motor-rotor", [0.0, 1.0, 0.0], [-1.56, 0.0, 0.345], [-6.283185307179586, 6.283185307179586], 1.0, 1, 0, "vehicle", false),
+        joint("front-gear-stage-1", "Front reduction first stage", JointKind.gear, "front-motor", "reduction-gears", "front-motor-rotor", "front-intermediate-shaft", [0.0, 1.0, 0.0], [1.5, 0.14, 0.33], [-6.283185307179586, 6.283185307179586], 3.25, 1, 0, "vehicle", false),
+        joint("front-gear-stage-2", "Front reduction second stage", JointKind.gear, "reduction-gears", "reduction-gears", "front-intermediate-shaft", "front-final-drive", [0.0, 1.0, 0.0], [1.47, 0.07, 0.335], [-6.283185307179586, 6.283185307179586], 2.8, 1, 0, "vehicle", false),
+        joint("rear-gear-stage-1", "Rear reduction first stage", JointKind.gear, "rear-motor", "reduction-gears", "rear-motor-rotor", "rear-intermediate-shaft", [0.0, 1.0, 0.0], [-1.5, 0.14, 0.345], [-6.283185307179586, 6.283185307179586], 3.25, 1, 0, "vehicle", false),
+        joint("rear-gear-stage-2", "Rear reduction second stage", JointKind.gear, "reduction-gears", "reduction-gears", "rear-intermediate-shaft", "rear-final-drive", [0.0, 1.0, 0.0], [-1.47, 0.07, 0.34], [-6.283185307179586, 6.283185307179586], 2.8, 1, 0, "vehicle", false),
+        joint("front-subframe-mount", "Front subframe to body rails", mount_kind, "body-shell", "front-subframe", "body-structure", "front-subframe", [0.0, 0.0, 1.0], [1.445, 0.0, 0.3], [0.0, 0.0], 1.0, 0, 0, "vehicle", false),
+        joint("rear-subframe-mount", "Rear subframe to body rails", mount_kind, "body-shell", "rear-subframe", "body-structure", "rear-subframe", [0.0, 0.0, 1.0], [-1.48, 0.0, 0.345], [0.0, 0.0], 1.0, 0, 0, "vehicle", false),
+        joint("floor-pan-bond", "Structural floor pan to body", JointKind.rigid_bond, "body-shell", "floor-pan", "body-structure", "floor-pan", [0.0, 0.0, 1.0], [-0.05, 0.0, 0.235], [0.0, 0.0], 1.0, 0, 0, "vehicle", false),
+        joint("sill-left-bond", "Left structural sill to floor and body", JointKind.rigid_bond, "floor-pan", "sill-panels", "floor-pan", "sill-left", [0.0, 0.0, 1.0], [0.0, 0.7725, 0.29], [0.0, 0.0], 1.0, 0, 0, "vehicle", false),
+        joint("sill-right-bond", "Right structural sill to floor and body", JointKind.rigid_bond, "floor-pan", "sill-panels", "floor-pan", "sill-right", [0.0, 0.0, 1.0], [0.0, -0.7725, 0.29], [0.0, 0.0], 1.0, 0, 0, "vehicle", false),
+        joint("pack-enclosure-mount", "Battery enclosure to floor and sills", mount_kind, "floor-pan", "battery-enclosure", "floor-pan", "battery-enclosure", [0.0, 0.0, 1.0], [-0.02, 0.0, 0.23], [0.0, 0.0], 1.0, 0, 0, "vehicle", false),
+        joint("pack-module-mount", "Battery modules to enclosure rails", JointKind.fixed, "battery-enclosure", "battery-modules", "battery-enclosure", "battery-modules", [0.0, 0.0, 1.0], [-0.02, 0.0, 0.25], [0.0, 0.0], 1.0, 0, 0, "vehicle", false),
+        joint("bms-mount", "Battery management to enclosure", JointKind.fixed, "battery-enclosure", "battery-management", "battery-enclosure", "battery-management", [0.0, 0.0, 1.0], [-0.62, 0.3, 0.31], [0.0, 0.0], 1.0, 0, 0, "vehicle", false),
+        joint("front-motor-mount", "Front drive unit to subframe", JointKind.fixed, "front-subframe", "front-motor", "front-subframe", "front-motor-housing", [0.0, 0.0, 1.0], [1.56, 0.0, 0.33], [0.0, 0.0], 1.0, 0, 0, "vehicle", false),
+        joint("rear-motor-mount", "Rear drive unit to subframe", JointKind.fixed, "rear-subframe", "rear-motor", "rear-subframe", "rear-motor-housing", [0.0, 0.0, 1.0], [-1.56, 0.0, 0.345], [0.0, 0.0], 1.0, 0, 0, "vehicle", false),
+        joint("front-gearbox-mount", "Front gearbox housing to motor", JointKind.fixed, "front-motor", "reduction-gears", "front-motor-housing", "front-gearbox-housing", [0.0, 0.0, 1.0], [1.48, 0.13, 0.33], [0.0, 0.0], 1.0, 0, 0, "vehicle", false),
+        joint("rear-gearbox-mount", "Rear gearbox housing to motor", JointKind.fixed, "rear-motor", "reduction-gears", "rear-motor-housing", "rear-gearbox-housing", [0.0, 0.0, 1.0], [-1.48, 0.13, 0.345], [0.0, 0.0], 1.0, 0, 0, "vehicle", false),
+        joint("steering-rack-mount", "Steering rack housing to subframe", JointKind.fixed, "front-subframe", "steering", "front-subframe", "steering-rack-housing", [0.0, 0.0, 1.0], [1.3, 0.0, 0.33], [0.0, 0.0], 1.0, 0, 0, "vehicle", false),
+        joint("front-inverter-mount", "Front inverter to drive unit", JointKind.fixed, "front-motor", "front-inverter", "front-motor-housing", "front-inverter", [0.0, 0.0, 1.0], [1.64, 0.18, 0.52], [0.0, 0.0], 1.0, 0, 0, "vehicle", false),
+        joint("rear-inverter-mount", "Rear inverter to drive unit", JointKind.fixed, "rear-motor", "rear-inverter", "rear-motor-housing", "rear-inverter", [0.0, 0.0, 1.0], [-1.64, -0.18, 0.54], [0.0, 0.0], 1.0, 0, 0, "vehicle", false),
+        joint("hood-hinge", "Hood hinge", JointKind.revolute, "body-shell", "closures", "body-structure", "hood", [0.0, 1.0, 0.0], [1.02, 0.0, 1.06], [0.0, 1.2], 1.0, 1, 0, "vehicle", false),
+        joint("liftgate-hinge", "Liftgate hinge", JointKind.revolute, "body-shell", "closures", "body-structure", "liftgate", [0.0, 1.0, 0.0], [-1.93, 0.0, 1.56], [0.0, 1.45], 1.0, 1, 0, "vehicle", false),
+        joint("door-hinge-front-left", "Front left door hinge", JointKind.revolute, "body-shell", "closures", "body-structure", "door-front-left", [0.0, 0.0, 1.0], [0.76, 0.86, 0.9], [0.0, 1.28], 1.0, 1, 0, "vehicle", false),
+        joint("door-hinge-front-right", "Front right door hinge", JointKind.revolute, "body-shell", "closures", "body-structure", "door-front-right", [0.0, 0.0, 1.0], [0.76, -0.86, 0.9], [0.0, 1.28], 1.0, 1, 0, "vehicle", false),
+        joint("door-hinge-rear-left", "Rear left door hinge", JointKind.revolute, "body-shell", "closures", "body-structure", "door-rear-left", [0.0, 0.0, 1.0], [-0.42, 0.86, 0.9], [0.0, 1.22], 1.0, 1, 0, "vehicle", false),
+        joint("door-hinge-rear-right", "Rear right door hinge", JointKind.revolute, "body-shell", "closures", "body-structure", "door-rear-right", [0.0, 0.0, 1.0], [-0.42, -0.86, 0.9], [0.0, 1.22], 1.0, 1, 0, "vehicle", false),
+        joint("seat-rail-slide", "Front seat longitudinal rail", JointKind.prismatic, "floor-pan", "seats", "floor-pan", "front-seat-frame", [1.0, 0.0, 0.0], [0.18, 0.38, 0.42], [-0.12, 0.12], 1.0, 1, 0, "vehicle", false),
+        joint("glazing-bond", "Laminated glazing urethane bond", JointKind.rigid_bond, "body-shell", "glazing", "body-structure", "glazing", [0.0, 0.0, 1.0], [-0.15, 0.0, 1.19], [0.0, 0.0], 1.0, 0, 0, "vehicle", false),
+        joint("interior-mount", "Interior and trim to body", JointKind.fixed, "body-shell", "interior", "body-structure", "interior", [0.0, 0.0, 1.0], [-0.12, 0.0, 0.79], [0.0, 0.0], 1.0, 0, 0, "vehicle", false),
+        joint("restraints-mount", "Restraint anchorages to body", JointKind.fixed, "body-shell", "restraints", "body-structure", "restraints", [0.0, 0.0, 1.0], [0.15, 0.0, 1.02], [0.0, 0.0], 1.0, 0, 0, "vehicle", false),
+        joint("lamps-mount", "Exterior lighting to body apertures", JointKind.fixed, "body-shell", "lamps", "body-structure", "lamps", [0.0, 0.0, 1.0], [0.05, 0.0, 0.83], [0.0, 0.0], 1.0, 0, 0, "vehicle", false),
+        joint("sensors-mount", "Sensing suite to body bosses", JointKind.fixed, "body-shell", "sensors", "body-structure", "sensors", [0.0, 0.0, 1.0], [0.2, 0.0, 0.98], [0.0, 0.0], 1.0, 0, 0, "vehicle", false),
+        joint("hv-junction-mount", "HV junction unit to pack", JointKind.fixed, "battery-enclosure", "hv-junction", "battery-enclosure", "hv-junction", [0.0, 0.0, 1.0], [-0.98, 0.42, 0.36], [0.0, 0.0], 1.0, 0, 0, "vehicle", false),
+        joint("charge-port-mount", "Charge port to body aperture", JointKind.fixed, "body-shell", "charge-port", "body-structure", "charge-port", [0.0, 0.0, 1.0], [-2.18, 0.76, 0.76], [0.0, 0.0], 1.0, 0, 0, "vehicle", false),
+        joint("onboard-charger-mount", "On-board charger to floor", JointKind.fixed, "floor-pan", "onboard-charger", "floor-pan", "onboard-charger", [0.0, 0.0, 1.0], [-1.7, -0.43, 0.42], [0.0, 0.0], 1.0, 0, 0, "vehicle", false),
+        joint("dc-dc-mount", "DC/DC converter to body bracket", JointKind.fixed, "body-shell", "dc-dc", "body-structure", "dc-dc", [0.0, 0.0, 1.0], [1.32, -0.4, 0.52], [0.0, 0.0], 1.0, 0, 0, "vehicle", false),
+        joint("lv-battery-mount", "Low-voltage battery tray", JointKind.fixed, "body-shell", "lv-battery", "body-structure", "lv-battery", [0.0, 0.0, 1.0], [1.68, -0.56, 0.44], [0.0, 0.0], 1.0, 0, 0, "vehicle", false),
+        joint("central-compute-mount", "Central compute to body bracket", JointKind.fixed, "body-shell", "central-compute", "body-structure", "central-compute", [0.0, 0.0, 1.0], [0.88, 0.0, 0.64], [0.0, 0.0], 1.0, 0, 0, "vehicle", false),
+        joint("front-zone-controller-mount", "Front zone controller bracket", JointKind.fixed, "body-shell", "front-zone-controller", "body-structure", "front-zone-controller", [0.0, 0.0, 1.0], [1.4, 0.56, 0.64], [0.0, 0.0], 1.0, 0, 0, "vehicle", false),
+        joint("rear-zone-controller-mount", "Rear zone controller bracket", JointKind.fixed, "body-shell", "rear-zone-controller", "body-structure", "rear-zone-controller", [0.0, 0.0, 1.0], [-1.52, -0.52, 0.62], [0.0, 0.0], 1.0, 0, 0, "vehicle", false),
+        joint("cabin-zone-controller-mount", "Cabin zone controller bracket", JointKind.fixed, "interior", "cabin-zone-controller", "interior", "cabin-zone-controller", [0.0, 0.0, 1.0], [0.56, 0.38, 0.62], [0.0, 0.0], 1.0, 0, 0, "vehicle", false),
+        joint("heat-pump-mount", "Heat pump to front subframe", JointKind.fixed, "front-subframe", "heat-pump", "front-subframe", "heat-pump", [0.0, 0.0, 1.0], [1.82, 0.24, 0.56], [0.0, 0.0], 1.0, 0, 0, "vehicle", false),
+        joint("thermal-loop-mount", "Coolant loop routing to body", JointKind.fixed, "body-shell", "thermal-loop", "body-structure", "thermal-loop", [0.0, 0.0, 1.0], [0.15, 0.0, 0.43], [0.0, 0.0], 1.0, 0, 0, "vehicle", false),
+        joint("service-links-mount", "Serviceable harness set to body", JointKind.fixed, "body-shell", "service-links", "body-structure", "service-links", [0.0, 0.0, 1.0], [0.05, 0.0, 0.56], [0.0, 0.0], 1.0, 0, 0, "vehicle", false),
+        joint("fasteners-seals-bond", "Closure seal and joining family", JointKind.rigid_bond, "closures", "fasteners-seals", "door-front-left", "closure-seal-set", [0.0, 0.0, 1.0], [0.76, 0.86, 0.9], [0.0, 0.0], 1.0, 0, 0, "vehicle", false),
+    ]
+
+
+def vehicle_joints_for(configuration_variant: str):
+    """Complete kinematic joint set for one configuration variant."""
+    require configuration_variant == "conventional" or configuration_variant == "circuitframe"
+    mut joints = []
+    for entry in corner_table():
+        for corner_joint in corner_joints(entry):
+            joints.append(corner_joint)
+    for structural in structural_joints(configuration_variant):
+        joints.append(structural)
+    return joints
+
+
+def vehicle_joints():
+    """Complete kinematic joint set for the default CircuitFrame configuration."""
+    return vehicle_joints_for(CONFIGURATION_VARIANT_DEFAULT)
+
+
+def corner_loop_joint_ids(entry: dict[str, any]):
+    """The joints that form the closed kinematic loop of one corner.
+
+    Wheel bearing, brake, wheel, tire, halfshaft, and anti-roll-bar joints are excluded: they extend
+    the corner as an open chain or couple the two corners of an axle, and are analysed separately.
+    """
+    prefix = entry["prefix"]
+    steer_slug = "tie-rod" if entry["steerable"] else "toe-link"
+    mut ids = [
+        prefix + "-lca-inboard",
+        prefix + "-uca-inboard",
+        prefix + "-lca-outboard",
+        prefix + "-uca-outboard",
+        prefix + "-damper-top",
+        prefix + "-damper-slide",
+        prefix + "-damper-lower",
+        prefix + "-" + steer_slug + "-inner",
+        prefix + "-" + steer_slug + "-outer",
+    ]
+    if entry["steerable"]:
+        ids = ids + ["steering-rack-slide"]
+    return ids
+
+
+def corner_mobility(entry: dict[str, any]) !{}:
+    """Grubler-Kutzbach mobility of one suspension corner loop.
+
+    Gross mobility counts every joint freedom; the idle freedoms are the spins of the
+    spherical-spherical steering link and of the spherical-prismatic-spherical damper unit, which
+    move no wheel state. A steered corner must retain one wheel-travel and one steer freedom; a
+    rear corner must retain wheel travel only.
+    """
+    loop_ids = corner_loop_joint_ids(entry)
+    joints = vehicle_joints()
+    mut links = []
+    mut dof_sum = 0
+    mut idle_sum = 0
+    mut loop_closing = []
+    mut found = 0
+    for candidate in joints:
+        mut selected = false
+        for loop_id in loop_ids:
+            if candidate.id == loop_id:
+                selected = true
+        if selected:
+            found = found + 1
+            dof_sum = dof_sum + candidate.dof
+            idle_sum = idle_sum + candidate.idle_dof
+            if candidate.loop_closing:
+                loop_closing = loop_closing + [candidate.id]
+            for link in [candidate.parent_link, candidate.child_link]:
+                mut seen = false
+                for known in links:
+                    if known == link:
+                        seen = true
+                if not seen:
+                    links = links + [link]
+    gross = grubler_mobility(len(links), found, dof_sum)
+    expected = 2 if entry["steerable"] else 1
+    effective = gross - idle_sum
+    return MobilityReport(
+        corner_id=entry["corner"],
+        link_count=len(links),
+        joint_count=found,
+        joint_dof_sum=dof_sum,
+        gross_mobility=gross,
+        idle_dof=idle_sum,
+        effective_mobility=effective,
+        expected_mobility=expected,
+        independent_loops=found - len(links) + 1,
+        loop_closing_joint_ids=loop_closing,
+        ok=effective == expected and found == len(loop_ids),
+    )
+
+
+def mobility_reports() !{}:
+    """Mobility of all four suspension corner loops."""
+    mut reports = []
+    for entry in corner_table():
+        reports.append(corner_mobility(entry))
+    return reports
+
+
+pub def arm_rotation_limits() -> list[f64] !{}:
+    """Lower control arm rotation at the rebound and jounce stops, from the declared wheel travel."""
+    return [-0.18232180232086856, 0.2017847836373893]
+
+
+pub def corner_pose(arm_rotation_rad: f64) -> list[f64] !{}:
+    """Closes the planar double-wishbone four-bar for a given lower-arm rotation.
+
+    Returns [lbj_y, lbj_z, ubj_y, ubj_z, knuckle_rotation_rad, wheel_y, wheel_z, wheel_travel_m].
+    The upper ball joint is the circle-circle intersection of the upper arm sweep and the rigid
+    knuckle, so wheel travel and camber are consequences of the joint set, not of a fitted curve.
+    """
+    lower_dy = HP_LBJ_Y - HP_LCA_IN_Y
+    lower_dz = HP_LBJ_Z - HP_LCA_IN_Z
+    upper_dy = HP_UBJ_Y - HP_UCA_IN_Y
+    upper_dz = HP_UBJ_Z - HP_UCA_IN_Z
+    knuckle_dy = HP_UBJ_Y - HP_LBJ_Y
+    knuckle_dz = HP_UBJ_Z - HP_LBJ_Z
+    lower_length = math.sqrt(lower_dy * lower_dy + lower_dz * lower_dz)
+    upper_length = math.sqrt(upper_dy * upper_dy + upper_dz * upper_dz)
+    knuckle_span = math.sqrt(knuckle_dy * knuckle_dy + knuckle_dz * knuckle_dz)
+    angle = math.atan2(lower_dz, lower_dy) + arm_rotation_rad
+    lbj_y = HP_LCA_IN_Y + lower_length * math.cos(angle)
+    lbj_z = HP_LCA_IN_Z + lower_length * math.sin(angle)
+    span_y = lbj_y - HP_UCA_IN_Y
+    span_z = lbj_z - HP_UCA_IN_Z
+    span = math.sqrt(span_y * span_y + span_z * span_z)
+    projection = (upper_length * upper_length - knuckle_span * knuckle_span + span * span) / (2.0 * span)
+    offset = math.sqrt(max(0.0, upper_length * upper_length - projection * projection))
+    mid_y = HP_UCA_IN_Y + projection * span_y / span
+    mid_z = HP_UCA_IN_Z + projection * span_z / span
+    first_y = mid_y - offset * span_z / span
+    first_z = mid_z + offset * span_y / span
+    second_y = mid_y + offset * span_z / span
+    second_z = mid_z - offset * span_y / span
+    first_error = (first_y - HP_UBJ_Y) * (first_y - HP_UBJ_Y) + (first_z - HP_UBJ_Z) * (first_z - HP_UBJ_Z)
+    second_error = (second_y - HP_UBJ_Y) * (second_y - HP_UBJ_Y) + (second_z - HP_UBJ_Z) * (second_z - HP_UBJ_Z)
+    ubj_y = first_y if first_error <= second_error else second_y
+    ubj_z = first_z if first_error <= second_error else second_z
+    knuckle_rotation = math.atan2(ubj_z - lbj_z, ubj_y - lbj_y) - math.atan2(knuckle_dz, knuckle_dy)
+    arm_y = HP_WC_Y - HP_LBJ_Y
+    arm_z = HP_WC_Z - HP_LBJ_Z
+    cosine = math.cos(knuckle_rotation)
+    sine = math.sin(knuckle_rotation)
+    wheel_y = lbj_y + cosine * arm_y - sine * arm_z
+    wheel_z = lbj_z + sine * arm_y + cosine * arm_z
+    return [lbj_y, lbj_z, ubj_y, ubj_z, knuckle_rotation, wheel_y, wheel_z, wheel_z - HP_WC_Z]
+
+
+def damper_length(arm_rotation_rad: f64):
+    """Installed length of the air spring and damper unit for a given lower-arm rotation."""
+    mount_dy = HP_DAMPER_LO_Y - HP_LCA_IN_Y
+    mount_dz = HP_DAMPER_LO_Z - HP_LCA_IN_Z
+    radius = math.sqrt(mount_dy * mount_dy + mount_dz * mount_dz)
+    angle = math.atan2(mount_dz, mount_dy) + arm_rotation_rad
+    mount_y = HP_LCA_IN_Y + radius * math.cos(angle)
+    mount_z = HP_LCA_IN_Z + radius * math.sin(angle)
+    return math.sqrt((HP_DAMPER_UP_Y - mount_y) * (HP_DAMPER_UP_Y - mount_y) + (HP_DAMPER_UP_Z - mount_z) * (HP_DAMPER_UP_Z - mount_z))
+
+
+def motion_ratio(arm_rotation_rad: f64):
+    """Spring shortening per unit wheel rise, differentiated through the linkage."""
+    step = 0.00001
+    length_change = damper_length(arm_rotation_rad + step) - damper_length(arm_rotation_rad - step)
+    travel_change = corner_pose(arm_rotation_rad + step)[7] - corner_pose(arm_rotation_rad - step)[7]
+    return -length_change / travel_change
+
+
+def static_corner_load_n():
+    """Static vertical load at one wheel with the vehicle at its declared kerb mass."""
+    return ASSEMBLY_MASS_KG * GRAVITY_MPS2 / 4.0
+
+
+pub def air_spring_reference_pressure() -> f64 !{}:
+    """Absolute bellows pressure that balances the static corner load at design height."""
+    return static_corner_load_n() / (motion_ratio(0.0) * AIR_SPRING_AREA_M2) + ATMOSPHERIC_PRESSURE_PA
+
+
+def air_spring_force(arm_rotation_rad: f64, reference_pressure: f64) !{}:
+    """Axial air spring force from the polytropic gas state of the bellows."""
+    stroke = damper_length(0.0) - damper_length(arm_rotation_rad)
+    volume = AIR_SPRING_VOLUME_M3 - AIR_SPRING_AREA_M2 * stroke
+    pressure = polytropic_pressure(reference_pressure, AIR_SPRING_VOLUME_M3, volume, AIR_SPRING_POLYTROPIC_N)
+    return AIR_SPRING_AREA_M2 * (pressure - ATMOSPHERIC_PRESSURE_PA)
+
+
+pub def wheel_force(arm_rotation_rad: f64, reference_pressure: f64) -> f64 !{}:
+    """Vertical wheel force supported by the corner, by virtual work through the motion ratio."""
+    return air_spring_force(arm_rotation_rad, reference_pressure) * motion_ratio(arm_rotation_rad)
+
+
+def vector_rotate(vector: list[f64], axis: list[f64], angle: f64):
+    """Rodrigues rotation of a vector about a unit axis."""
+    cosine = math.cos(angle)
+    sine = math.sin(angle)
+    projection = axis[0] * vector[0] + axis[1] * vector[1] + axis[2] * vector[2]
+    return [
+        vector[0] * cosine + (axis[1] * vector[2] - axis[2] * vector[1]) * sine + axis[0] * projection * (1.0 - cosine),
+        vector[1] * cosine + (axis[2] * vector[0] - axis[0] * vector[2]) * sine + axis[1] * projection * (1.0 - cosine),
+        vector[2] * cosine + (axis[0] * vector[1] - axis[1] * vector[0]) * sine + axis[2] * projection * (1.0 - cosine),
+    ]
+
+
+def tie_rod_residual(pose: list[f64], steer_rotation_rad: f64):
+    """Length error of the steering link when the knuckle is rotated about its kingpin axis."""
+    kingpin_y = pose[2] - pose[0]
+    kingpin_z = pose[3] - pose[1]
+    kingpin_length = math.sqrt(HP_KINGPIN_DX * HP_KINGPIN_DX + kingpin_y * kingpin_y + kingpin_z * kingpin_z)
+    axis = [HP_KINGPIN_DX / kingpin_length, kingpin_y / kingpin_length, kingpin_z / kingpin_length]
+    cosine = math.cos(pose[4])
+    sine = math.sin(pose[4])
+    offset_y = HP_TIE_OUT_Y - HP_LBJ_Y
+    offset_z = HP_TIE_OUT_Z - HP_LBJ_Z
+    carried = [HP_TIE_DX, cosine * offset_y - sine * offset_z, sine * offset_y + cosine * offset_z]
+    turned = vector_rotate(carried, axis, steer_rotation_rad)
+    delta_x = turned[0] - HP_TIE_DX
+    delta_y = pose[0] + turned[1] - HP_TIE_IN_Y
+    delta_z = pose[1] + turned[2] - HP_TIE_IN_Z
+    reference_y = HP_TIE_OUT_Y - HP_TIE_IN_Y
+    reference_z = HP_TIE_OUT_Z - HP_TIE_IN_Z
+    return math.sqrt(delta_x * delta_x + delta_y * delta_y + delta_z * delta_z) - math.sqrt(reference_y * reference_y + reference_z * reference_z)
+
+
+def bump_steer(pose: list[f64]):
+    """Kingpin rotation forced by the fixed-length steering link, and the toe change it produces.
+
+    Returns [kingpin_rotation_rad, toe_change_deg]. Solved with a damped Newton iteration seeded at
+    the design position, so it tracks the physically near root of the length constraint.
+    """
+    kingpin_y = pose[2] - pose[0]
+    kingpin_z = pose[3] - pose[1]
+    kingpin_length = math.sqrt(HP_KINGPIN_DX * HP_KINGPIN_DX + kingpin_y * kingpin_y + kingpin_z * kingpin_z)
+    vertical_component = kingpin_z / kingpin_length
+    mut rotation = 0.0
+    mut index = 0
+    while index < STEER_SOLVE_ITERATIONS:
+        step = 0.000001
+        slope = (tie_rod_residual(pose, rotation + step) - tie_rod_residual(pose, rotation - step)) / (2.0 * step)
+        if abs(slope) < 0.000000000001:
+            index = STEER_SOLVE_ITERATIONS
+        else:
+            correction = tie_rod_residual(pose, rotation) / slope
+            rotation = rotation - max(-0.05, min(0.05, correction))
+            index = index + 1
+    return [rotation, rotation * vertical_component * 180.0 / math.pi]
+
+
+pub def suspension_travel(vertical_load_n: f64) -> SuspensionState !{}:
+    """Solves the corner for a vertical wheel load and reports the resulting wheel motion.
+
+    The load is balanced against the polytropic air spring through the linkage motion ratio; the
+    lower-arm rotation that satisfies it is bisected between the rebound and jounce stops. Camber and
+    toe are then read out of the four-bar closure and the steering-link length constraint, so the
+    wheel pose is a consequence of the declared joints.
+    """
+    require vertical_load_n >= 0.0 and vertical_load_n <= 40000.0
+    limits = arm_rotation_limits()
+    reference_pressure = air_spring_reference_pressure()
+    mut low = limits[0]
+    mut high = limits[1]
+    if vertical_load_n <= wheel_force(low, reference_pressure):
+        high = low
+    elif vertical_load_n >= wheel_force(high, reference_pressure):
+        low = high
+    else:
+        mut index = 0
+        while index < TRAVEL_SOLVE_ITERATIONS:
+            middle = (low + high) * 0.5
+            if wheel_force(middle, reference_pressure) < vertical_load_n:
+                low = middle
+            else:
+                high = middle
+            index = index + 1
+    rotation = (low + high) * 0.5
+    pose = corner_pose(rotation)
+    steer = bump_steer(pose)
+    travel = pose[7]
+    step = 0.00001
+    rate = (wheel_force(rotation + step, reference_pressure) - wheel_force(rotation - step, reference_pressure)) / (corner_pose(rotation + step)[7] - corner_pose(rotation - step)[7])
+    camber_change = -pose[4] * 180.0 / math.pi
+    utilisation = travel / JOUNCE_LIMIT_M if travel >= 0.0 else travel / REBOUND_LIMIT_M
+    return SuspensionState(
+        corner_id="front-left",
+        vertical_load_n=vertical_load_n,
+        arm_rotation_rad=rotation,
+        wheel_travel_m=travel,
+        spring_stroke_m=damper_length(0.0) - damper_length(rotation),
+        damper_length_m=damper_length(rotation),
+        spring_force_n=air_spring_force(rotation, reference_pressure),
+        wheel_rate_n_m=rate,
+        motion_ratio=motion_ratio(rotation),
+        camber_deg=STATIC_CAMBER_DEG + camber_change,
+        camber_change_deg=camber_change,
+        toe_deg=STATIC_TOE_DEG + steer[1],
+        toe_change_deg=steer[1],
+        kingpin_rotation_rad=steer[0],
+        jounce_limit_m=JOUNCE_LIMIT_M,
+        rebound_limit_m=REBOUND_LIMIT_M,
+        travel_utilisation=min(1.0, max(0.0, utilisation)),
+        at_limit=travel >= JOUNCE_LIMIT_M or travel <= REBOUND_LIMIT_M,
+    )
+
+
+def load_path_declarations():
+    """Declared load paths from load introduction to structural reaction, in transmission order.
+
+    Utilisation is left at zero here; load_paths() fills it from the reference static load case.
+    """
+    return [
+        LoadPath(id="lp-vertical-corner", name="Vertical wheel load to body and pack rails", kind=LoadPathKind.vertical, part_ids=["tires", "wheels", "brakes", "suspension", "front-subframe", "body-shell", "battery-enclosure"], rated_load_n=16000.0, utilisation=0.0),
+        LoadPath(id="lp-braking-longitudinal", name="Braking reaction to subframe and floor", kind=LoadPathKind.longitudinal, part_ids=["tires", "wheels", "brakes", "suspension", "front-subframe", "floor-pan", "body-shell"], rated_load_n=26000.0, utilisation=0.0),
+        LoadPath(id="lp-cornering-lateral", name="Cornering side force to sills and pack", kind=LoadPathKind.lateral, part_ids=["tires", "wheels", "suspension", "front-subframe", "sill-panels", "battery-enclosure", "body-shell"], rated_load_n=16000.0, utilisation=0.0),
+        LoadPath(id="lp-pack-stressed-member", name="Battery pack as a stressed structural member", kind=LoadPathKind.structural, part_ids=["sill-panels", "battery-enclosure", "battery-modules", "floor-pan", "body-shell"], rated_load_n=90000.0, utilisation=0.0),
+        LoadPath(id="lp-front-crash-rail", name="Front crash rail crush path", kind=LoadPathKind.crash, part_ids=["body-shell", "front-subframe", "sill-panels", "floor-pan", "battery-enclosure"], rated_load_n=420000.0, utilisation=0.0),
+        LoadPath(id="lp-rear-crash-rail", name="Rear crash rail crush path", kind=LoadPathKind.crash, part_ids=["body-shell", "rear-subframe", "sill-panels", "floor-pan"], rated_load_n=300000.0, utilisation=0.0),
+        LoadPath(id="lp-belt-anchorage", name="Seat belt anchorage reaction", kind=LoadPathKind.restraint, part_ids=["restraints", "seats", "floor-pan", "sill-panels", "body-shell"], rated_load_n=13500.0, utilisation=0.0),
+    ]
+
+
+def corner_statics(lateral_n: f64, vertical_n: f64) !{}:
+    """Static equilibrium of one corner at the design position.
+
+    Two 3x3 solves: the knuckle against the lower ball joint reaction and the axial upper-arm force,
+    then the lower arm against the damper force and its inboard pivot reaction. Returns
+    [lower_ball_y, lower_ball_z, upper_arm_axial, damper_axial, pivot_y, pivot_z,
+     chassis_y, chassis_z, force_residual, moment_residual].
+    """
+    upper_dy = HP_UBJ_Y - HP_UCA_IN_Y
+    upper_dz = HP_UBJ_Z - HP_UCA_IN_Z
+    upper_length = math.sqrt(upper_dy * upper_dy + upper_dz * upper_dz)
+    upper_unit_y = upper_dy / upper_length
+    upper_unit_z = upper_dz / upper_length
+    damper_dy = HP_DAMPER_UP_Y - HP_DAMPER_LO_Y
+    damper_dz = HP_DAMPER_UP_Z - HP_DAMPER_LO_Z
+    damper_length_static = math.sqrt(damper_dy * damper_dy + damper_dz * damper_dz)
+    damper_unit_y = damper_dy / damper_length_static
+    damper_unit_z = damper_dz / damper_length_static
+    knuckle_matrix = [
+        [1.0, 0.0, upper_unit_y],
+        [0.0, 1.0, upper_unit_z],
+        [0.0, 0.0, (HP_UBJ_Y - HP_LBJ_Y) * upper_unit_z - (HP_UBJ_Z - HP_LBJ_Z) * upper_unit_y],
+    ]
+    knuckle_rhs = [
+        -lateral_n,
+        -vertical_n,
+        -((HP_WC_Y - HP_LBJ_Y) * vertical_n - (0.0 - HP_LBJ_Z) * lateral_n),
+    ]
+    knuckle = linear_solve_3(knuckle_matrix, knuckle_rhs)
+    lower_ball_y = knuckle[0]
+    lower_ball_z = knuckle[1]
+    upper_axial = knuckle[2]
+    arm_matrix = [
+        [damper_unit_y, 1.0, 0.0],
+        [damper_unit_z, 0.0, 1.0],
+        [(HP_DAMPER_LO_Y - HP_LCA_IN_Y) * damper_unit_z - (HP_DAMPER_LO_Z - HP_LCA_IN_Z) * damper_unit_y, 0.0, 0.0],
+    ]
+    arm_rhs = [
+        lower_ball_y,
+        lower_ball_z,
+        (HP_LBJ_Y - HP_LCA_IN_Y) * lower_ball_z - (HP_LBJ_Z - HP_LCA_IN_Z) * lower_ball_y,
+    ]
+    arm = linear_solve_3(arm_matrix, arm_rhs)
+    damper_axial = arm[0]
+    pivot_y = arm[1]
+    pivot_z = arm[2]
+    chassis_y = -pivot_y - upper_axial * upper_unit_y - damper_axial * damper_unit_y
+    chassis_z = -pivot_z - upper_axial * upper_unit_z - damper_axial * damper_unit_z
+    applied_moment = (HP_WC_Y - HP_LCA_IN_Y) * vertical_n - (0.0 - HP_LCA_IN_Z) * lateral_n
+    reaction_moment = (HP_UCA_IN_Y - HP_LCA_IN_Y) * (-upper_axial * upper_unit_z) - (HP_UCA_IN_Z - HP_LCA_IN_Z) * (-upper_axial * upper_unit_y) + (HP_DAMPER_UP_Y - HP_LCA_IN_Y) * (-damper_axial * damper_unit_z) - (HP_DAMPER_UP_Z - HP_LCA_IN_Z) * (-damper_axial * damper_unit_y)
+    return [
+        lower_ball_y,
+        lower_ball_z,
+        upper_axial,
+        damper_axial,
+        pivot_y,
+        pivot_z,
+        chassis_y,
+        chassis_z,
+        math.sqrt((chassis_y - lateral_n) * (chassis_y - lateral_n) + (chassis_z - vertical_n) * (chassis_z - vertical_n)),
+        abs(applied_moment - reaction_moment),
+    ]
+
+
+def load_paths() !{}:
+    """Declared load paths with the utilisation each reaches under the reference static load case."""
+    evaluated = load_path_reactions(static_corner_load_n(), REFERENCE_BRAKING_N, REFERENCE_CORNERING_N)
+    declarations = load_path_declarations()
+    mut paths = []
+    for index in range(0, len(declarations)):
+        declaration = declarations[index]
+        paths.append(LoadPath(id=declaration.id, name=declaration.name, kind=declaration.kind, part_ids=declaration.part_ids, rated_load_n=declaration.rated_load_n, utilisation=evaluated.results[index].utilisation))
+    return paths
+
+
+def reaction(path_id: str, index: int, part_id: str, role: str, force_n: f64, moment_nm: f64):
+    """One element of a load path chain."""
+    return LoadPathReaction(path_id=path_id, element_index=index, part_id=part_id, role=role, force_n=force_n, moment_nm=moment_nm)
+
+
+def shared_path_result(path: LoadPath, applied_n: f64, shares: list[f64], roles: list[str]):
+    """Distributes an applied load over a branching path whose shares sum to one."""
+    require len(shares) == len(path.part_ids)
+    require len(roles) == len(path.part_ids)
+    mut reactions = []
+    mut total = 0.0
+    mut peak = 0.0
+    for index in range(0, len(shares)):
+        element = applied_n * shares[index]
+        total = total + element
+        peak = max(peak, abs(element))
+        reactions.append(reaction(path.id, index, path.part_ids[index], roles[index], element, 0.0))
+    return LoadPathResult(
+        path_id=path.id,
+        name=path.name,
+        kind=path.kind,
+        applied_n=applied_n,
+        reaction_n=total,
+        residual_n=abs(applied_n - total),
+        peak_force_n=peak,
+        rated_load_n=path.rated_load_n,
+        utilisation=peak / path.rated_load_n,
+        reactions=reactions,
+    )
+
+
+def load_path_reactions(vertical_n: f64, longitudinal_n: f64, lateral_n: f64) !{}:
+    """Reactions along every declared load path for one static load case.
+
+    The vertical and lateral corner paths are closed by the two 3x3 equilibrium solves in
+    corner_statics; the remaining paths distribute their input over branch shares that sum to one.
+    Every path reports the residual between the applied load and the summed reaction.
+    """
+    require vertical_n >= 0.0 and vertical_n <= 40000.0
+    require longitudinal_n >= -60000.0 and longitudinal_n <= 60000.0
+    require lateral_n >= -60000.0 and lateral_n <= 60000.0
+    paths = load_path_declarations()
+    braking = abs(longitudinal_n)
+    cornering = abs(lateral_n)
+    vertical_solve = corner_statics(0.0, vertical_n)
+    lateral_solve = corner_statics(lateral_n, vertical_n)
+    lower_ball = math.sqrt(vertical_solve[0] * vertical_solve[0] + vertical_solve[1] * vertical_solve[1])
+    pivot = math.sqrt(vertical_solve[4] * vertical_solve[4] + vertical_solve[5] * vertical_solve[5])
+    chassis = math.sqrt(vertical_solve[6] * vertical_solve[6] + vertical_solve[7] * vertical_solve[7])
+    lateral_ball = math.sqrt(lateral_solve[0] * lateral_solve[0] + lateral_solve[1] * lateral_solve[1])
+    lateral_pivot = math.sqrt(lateral_solve[4] * lateral_solve[4] + lateral_solve[5] * lateral_solve[5])
+    vertical_path = paths[0]
+    vertical_reactions = [
+        reaction(vertical_path.id, 0, "tires", "contact patch", vertical_n, 0.0),
+        reaction(vertical_path.id, 1, "wheels", "rim to hub face", vertical_n, 0.0),
+        reaction(vertical_path.id, 2, "brakes", "hub bearing", vertical_n, 0.0),
+        reaction(vertical_path.id, 3, "suspension", "lower ball joint and upper arm", max(lower_ball, abs(vertical_solve[2])), 0.0),
+        reaction(vertical_path.id, 4, "front-subframe", "control arm pivot", pivot, 0.0),
+        reaction(vertical_path.id, 5, "body-shell", "damper tower", abs(vertical_solve[3]), 0.0),
+        reaction(vertical_path.id, 6, "battery-enclosure", "pack rail reaction", chassis, 0.0),
+    ]
+    mut vertical_peak = 0.0
+    for entry in vertical_reactions:
+        vertical_peak = max(vertical_peak, abs(entry.force_n))
+    vertical_result = LoadPathResult(path_id=vertical_path.id, name=vertical_path.name, kind=vertical_path.kind, applied_n=vertical_n, reaction_n=chassis, residual_n=vertical_solve[8], peak_force_n=vertical_peak, rated_load_n=vertical_path.rated_load_n, utilisation=vertical_peak / vertical_path.rated_load_n, reactions=vertical_reactions)
+    braking_path = paths[1]
+    anti_dive_couple = braking * WHEEL_RADIUS_M / (HP_UBJ_Z - HP_LBJ_Z)
+    braking_reactions = [
+        reaction(braking_path.id, 0, "tires", "contact patch", braking, 0.0),
+        reaction(braking_path.id, 1, "wheels", "rim to hub face", braking, 0.0),
+        reaction(braking_path.id, 2, "brakes", "caliper torque reaction", braking * WHEEL_RADIUS_M / 0.150, braking * WHEEL_RADIUS_M),
+        reaction(braking_path.id, 3, "suspension", "arm couple against wheel torque", anti_dive_couple, braking * WHEEL_RADIUS_M),
+        reaction(braking_path.id, 4, "front-subframe", "fore-aft bush reaction", braking, 0.0),
+        reaction(braking_path.id, 5, "floor-pan", "front rail shear", braking * 0.5, 0.0),
+        reaction(braking_path.id, 6, "body-shell", "front rail shear", braking * 0.5, 0.0),
+    ]
+    mut braking_peak = 0.0
+    for entry in braking_reactions:
+        braking_peak = max(braking_peak, abs(entry.force_n))
+    braking_result = LoadPathResult(path_id=braking_path.id, name=braking_path.name, kind=braking_path.kind, applied_n=braking, reaction_n=braking * 0.5 + braking * 0.5, residual_n=abs(braking - (braking * 0.5 + braking * 0.5)), peak_force_n=braking_peak, rated_load_n=braking_path.rated_load_n, utilisation=braking_peak / braking_path.rated_load_n, reactions=braking_reactions)
+    lateral_path = paths[2]
+    lateral_reactions = [
+        reaction(lateral_path.id, 0, "tires", "contact patch side force", cornering, 0.0),
+        reaction(lateral_path.id, 1, "wheels", "bead seat shear", cornering, 0.0),
+        reaction(lateral_path.id, 2, "suspension", "ball joint resultant", lateral_ball, 0.0),
+        reaction(lateral_path.id, 3, "front-subframe", "control arm pivot", lateral_pivot, 0.0),
+        reaction(lateral_path.id, 4, "sill-panels", "sill shear panel", cornering * 0.5, 0.0),
+        reaction(lateral_path.id, 5, "battery-enclosure", "pack cross member", cornering * 0.25, 0.0),
+        reaction(lateral_path.id, 6, "body-shell", "floor cross member", cornering * 0.25, 0.0),
+    ]
+    mut lateral_peak = 0.0
+    for entry in lateral_reactions:
+        lateral_peak = max(lateral_peak, abs(entry.force_n))
+    lateral_total = cornering * 0.5 + cornering * 0.25 + cornering * 0.25
+    lateral_result = LoadPathResult(path_id=lateral_path.id, name=lateral_path.name, kind=lateral_path.kind, applied_n=cornering, reaction_n=lateral_total, residual_n=abs(cornering - lateral_total), peak_force_n=lateral_peak, rated_load_n=lateral_path.rated_load_n, utilisation=lateral_peak / lateral_path.rated_load_n, reactions=lateral_reactions)
+    pack_result = shared_path_result(paths[3], vertical_n * 4.0 * 0.5, [0.5, 0.25, 0.125, 0.0625, 0.0625], ["sill shear panel", "enclosure top and bottom skin", "module stack shear", "floor tunnel", "body ring"])
+    front_crash_result = shared_path_result(paths[4], braking, [0.375, 0.1875, 0.25, 0.125, 0.0625], ["upper rail", "subframe crush can", "sill front horn", "floor front rail", "pack front bumper beam"])
+    rear_crash_result = shared_path_result(paths[5], braking, [0.4375, 0.1875, 0.25, 0.125], ["upper rail", "subframe crush can", "sill rear horn", "floor rear rail"])
+    belt_result = shared_path_result(paths[6], paths[6].rated_load_n, [0.5, 0.25, 0.125, 0.0625, 0.0625], ["upper anchorage", "buckle anchorage", "floor anchor plate", "sill reinforcement", "pillar ring"])
+    results = [vertical_result, braking_result, lateral_result, pack_result, front_crash_result, rear_crash_result, belt_result]
+    mut residual = 0.0
+    mut worst_id = results[0].path_id
+    mut worst = 0.0
+    for path_result in results:
+        residual = max(residual, path_result.residual_n)
+        if path_result.utilisation > worst:
+            worst = path_result.utilisation
+            worst_id = path_result.path_id
+    return LoadCase(
+        vertical_n=vertical_n,
+        longitudinal_n=longitudinal_n,
+        lateral_n=lateral_n,
+        results=results,
+        equilibrium_residual_n=residual,
+        moment_residual_nm=max(vertical_solve[9], lateral_solve[9]),
+        worst_path_id=worst_id,
+        worst_utilisation=worst,
+    )
+
+
+def thermal_network():
+    """Coupled lumped thermal network: the coolant loop is a shared node, not a fixed sink.
+
+    Heat leaves a component into the glycol loop, travels to the chiller and the cabin through the
+    heat pump, and only then reaches ambient through the radiator and the body skin.
+    """
+    return ThermalNetwork(
+        id="circuitframe-thermal-v1",
+        nodes=[
+            ThermalNode(id="tn-battery", part_id="battery-modules", capacity_kj_k=540.0, ambient_coupling_w_k=6.0, initial_temp_c=24.0),
+            ThermalNode(id="tn-front-motor", part_id="front-motor", capacity_kj_k=27.0, ambient_coupling_w_k=3.5, initial_temp_c=26.0),
+            ThermalNode(id="tn-rear-motor", part_id="rear-motor", capacity_kj_k=33.0, ambient_coupling_w_k=3.8, initial_temp_c=26.0),
+            ThermalNode(id="tn-front-inverter", part_id="front-inverter", capacity_kj_k=7.7, ambient_coupling_w_k=1.6, initial_temp_c=25.0),
+            ThermalNode(id="tn-rear-inverter", part_id="rear-inverter", capacity_kj_k=8.4, ambient_coupling_w_k=1.7, initial_temp_c=25.0),
+            ThermalNode(id="tn-cabin", part_id="interior", capacity_kj_k=160.0, ambient_coupling_w_k=42.0, initial_temp_c=22.0),
+            ThermalNode(id="tn-coolant", part_id="thermal-loop", capacity_kj_k=60.0, ambient_coupling_w_k=260.0, initial_temp_c=24.0),
+            ThermalNode(id="tn-heat-pump", part_id="heat-pump", capacity_kj_k=22.0, ambient_coupling_w_k=4.0, initial_temp_c=24.0),
+        ],
+        links=[
+            ThermalLink(id="tl-battery-coolant", from_node_id="tn-battery", to_node_id="tn-coolant", conductance_w_k=900.0, medium="glycol cold plate"),
+            ThermalLink(id="tl-front-motor-coolant", from_node_id="tn-front-motor", to_node_id="tn-coolant", conductance_w_k=420.0, medium="stator jacket"),
+            ThermalLink(id="tl-rear-motor-coolant", from_node_id="tn-rear-motor", to_node_id="tn-coolant", conductance_w_k=480.0, medium="stator jacket"),
+            ThermalLink(id="tl-front-inverter-coolant", from_node_id="tn-front-inverter", to_node_id="tn-coolant", conductance_w_k=260.0, medium="power module cold plate"),
+            ThermalLink(id="tl-rear-inverter-coolant", from_node_id="tn-rear-inverter", to_node_id="tn-coolant", conductance_w_k=280.0, medium="power module cold plate"),
+            ThermalLink(id="tl-coolant-heat-pump", from_node_id="tn-coolant", to_node_id="tn-heat-pump", conductance_w_k=700.0, medium="chiller plate heat exchanger"),
+            ThermalLink(id="tl-heat-pump-cabin", from_node_id="tn-heat-pump", to_node_id="tn-cabin", conductance_w_k=520.0, medium="cabin condenser and evaporator"),
+            ThermalLink(id="tl-cabin-battery", from_node_id="tn-cabin", to_node_id="tn-battery", conductance_w_k=55.0, medium="floor conduction"),
+            ThermalLink(id="tl-front-inverter-motor", from_node_id="tn-front-inverter", to_node_id="tn-front-motor", conductance_w_k=34.0, medium="shared drive unit housing"),
+            ThermalLink(id="tl-rear-inverter-motor", from_node_id="tn-rear-inverter", to_node_id="tn-rear-motor", conductance_w_k=36.0, medium="shared drive unit housing"),
+        ],
+    )
+
+
+def isolated_thermal_network():
+    """The same graph with every ambient coupling removed, for closed-system energy checks."""
+    source = thermal_network()
+    mut nodes = []
+    for node in source.nodes:
+        nodes.append(ThermalNode(id=node.id, part_id=node.part_id, capacity_kj_k=node.capacity_kj_k, ambient_coupling_w_k=0.0, initial_temp_c=node.initial_temp_c))
+    return ThermalNetwork(id=source.id + "-isolated", nodes=nodes, links=source.links)
+
+
+def node_index(network: ThermalNetwork, node_id: str):
+    """Position of a node in the network ordering, or -1 when it is absent."""
+    for index in range(0, len(network.nodes)):
+        if network.nodes[index].id == node_id:
+            return index
+    return -1
+
+
+def thermal_step_network(network: ThermalNetwork, temps: list[f64], heat_w: list[f64], ambient_c: f64, dt_s: f64):
+    """Advances an explicit lumped-capacitance network one step.
+
+    C_i dT_i/dt = Q_i + sum_j k_ij (T_j - T_i) - h_i (T_i - T_amb). The link term is antisymmetric, so
+    with the ambient couplings removed the total stored energy changes by exactly the injected heat.
+    """
+    require len(temps) == len(network.nodes)
+    require len(heat_w) == len(network.nodes)
+    require dt_s > 0.0 and dt_s <= 5.0
+    mut flux = []
+    for index in range(0, len(temps)):
+        flux = flux + [heat_w[index] - network.nodes[index].ambient_coupling_w_k * (temps[index] - ambient_c)]
+    for link in network.links:
+        source = node_index(network, link.from_node_id)
+        target = node_index(network, link.to_node_id)
+        transfer = link.conductance_w_k * (temps[source] - temps[target])
+        flux[source] = flux[source] - transfer
+        flux[target] = flux[target] + transfer
+    mut next_temps = []
+    for index in range(0, len(temps)):
+        next_temps = next_temps + [temps[index] + flux[index] * dt_s / (network.nodes[index].capacity_kj_k * 1000.0)]
+    return next_temps
+
+
+pub def thermal_step(temps: list[f64], heat_w: list[f64], ambient_c: f64, dt_s: f64) -> list[f64] !{}:
+    """Advances the vehicle thermal network one step."""
+    return thermal_step_network(thermal_network(), temps, heat_w, ambient_c, dt_s)
+
+
+pub def thermal_initial_temps() -> list[f64] !{}:
+    """Declared soak temperatures of the network, in node order."""
+    mut temps = []
+    for node in thermal_network().nodes:
+        temps = temps + [node.initial_temp_c]
+    return temps
+
+
+def thermal_stability_limit_s():
+    """Largest explicit step the network tolerates: min over nodes of 2 C / (sum k + h)."""
+    network = thermal_network()
+    mut limit = 1000000.0
+    for index in range(0, len(network.nodes)):
+        mut conductance = network.nodes[index].ambient_coupling_w_k
+        for link in network.links:
+            if link.from_node_id == network.nodes[index].id or link.to_node_id == network.nodes[index].id:
+                conductance = conductance + link.conductance_w_k
+        limit = min(limit, 2.0 * network.nodes[index].capacity_kj_k * 1000.0 / conductance)
+    return limit
+
+
+pub def assembly_export() -> dict[str, any] !{}:
+    """Full assembly payload: placements, interfaces, kinematics, load paths, and the thermal graph."""
+    properties = mass_properties()
+    parts = vehicle_parts()
+    placements = part_placements()
+    termination = port_termination_report()
+    reports = mobility_reports()
+    load_case = load_path_reactions(static_corner_load_n(), REFERENCE_BRAKING_N, REFERENCE_CORNERING_N)
+    mut placement_rows = []
+    for index in range(0, len(placements)):
+        placement = placements[index]
+        mut centres = []
+        for row in placement_instances(placement):
+            centres = centres + [[row[1], row[2], row[3]]]
+        placement_rows = placement_rows + [{
+            "part_id": placement.part_id,
+            "name": parts[index].name,
+            "group": parts[index].group,
+            "pattern": placement.pattern,
+            "pattern_instances": placement.pattern_instances,
+            "declared_count": parts[index].count,
+            "mass_kg": placement.mass_kg,
+            "centre": [placement.centre_x, placement.centre_y, placement.centre_z],
+            "extent": [placement.extent_x, placement.extent_y, placement.extent_z],
+            "span": [placement.span_x, placement.span_y, 0.0],
+            "instance_centres": centres,
+            "unsprung_fraction": placement.unsprung_fraction,
+        }]
+    mut port_rows = []
+    for port in vehicle_ports():
+        port_rows = port_rows + [{"id": port.id, "part": port.owner_part_id, "kind": port.kind, "mate_port": port.mate_port_id, "required": port.required, "terminated": port.terminated}]
+    mut mate_rows = []
+    for mate in vehicle_mates():
+        mate_rows = mate_rows + [{"id": mate.id, "port_a": mate.port_a_id, "port_b": mate.port_b_id, "kind": mate.kind, "preload_n": mate.preload_n, "sealed": mate.sealed, "serviceable": mate.serviceable, "robot_accessible": mate.robot_accessible}]
+    mut joint_rows = []
+    for item in vehicle_joints():
+        joint_rows = joint_rows + [{
+            "id": item.id,
+            "name": item.name,
+            "kind": item.kind,
+            "parent_part": item.parent_part_id,
+            "child_part": item.child_part_id,
+            "parent_link": item.parent_link,
+            "child_link": item.child_link,
+            "axis": [item.axis_x, item.axis_y, item.axis_z],
+            "origin": [item.origin_x, item.origin_y, item.origin_z],
+            "limit_lower": item.limit_lower,
+            "limit_upper": item.limit_upper,
+            "ratio": item.ratio,
+            "dof": item.dof,
+            "idle_dof": item.idle_dof,
+            "corner": item.corner,
+            "loop_closing": item.loop_closing,
+        }]
+    mut load_path_rows = []
+    for path_result in load_case.results:
+        mut entries = []
+        for entry in path_result.reactions:
+            entries = entries + [{"index": entry.element_index, "part_id": entry.part_id, "role": entry.role, "force_n": entry.force_n, "moment_nm": entry.moment_nm}]
+        load_path_rows = load_path_rows + [{
+            "id": path_result.path_id,
+            "name": path_result.name,
+            "kind": path_result.kind,
+            "part_ids": [entry.part_id for entry in path_result.reactions],
+            "applied_n": path_result.applied_n,
+            "reaction_n": path_result.reaction_n,
+            "residual_n": path_result.residual_n,
+            "peak_force_n": path_result.peak_force_n,
+            "rated_load_n": path_result.rated_load_n,
+            "utilisation": path_result.utilisation,
+            "reactions": entries,
+        }]
+    network = thermal_network()
+    mut node_rows = []
+    for node in network.nodes:
+        node_rows = node_rows + [{"id": node.id, "part_id": node.part_id, "capacity_kj_k": node.capacity_kj_k, "ambient_coupling_w_k": node.ambient_coupling_w_k, "initial_temp_c": node.initial_temp_c}]
+    mut link_rows = []
+    for link in network.links:
+        link_rows = link_rows + [{"id": link.id, "from": link.from_node_id, "to": link.to_node_id, "conductance_w_k": link.conductance_w_k, "medium": link.medium}]
+    mut mobility_rows = []
+    mut mobility_ok = true
+    for report in reports:
+        mobility_rows = mobility_rows + [{
+            "corner": report.corner_id,
+            "links": report.link_count,
+            "joints": report.joint_count,
+            "joint_dof_sum": report.joint_dof_sum,
+            "gross_mobility": report.gross_mobility,
+            "idle_dof": report.idle_dof,
+            "effective_mobility": report.effective_mobility,
+            "expected_mobility": report.expected_mobility,
+            "independent_loops": report.independent_loops,
+            "loop_closing_joints": report.loop_closing_joint_ids,
+            "ok": report.ok,
+        }]
+        if not report.ok:
+            mobility_ok = false
+    mut suspension_rows = []
+    for load in [3800.0, static_corner_load_n(), 6500.0, 8500.0]:
+        state = suspension_travel(load)
+        suspension_rows = suspension_rows + [{
+            "load_n": state.vertical_load_n,
+            "travel_m": state.wheel_travel_m,
+            "spring_stroke_m": state.spring_stroke_m,
+            "wheel_rate_n_m": state.wheel_rate_n_m,
+            "motion_ratio": state.motion_ratio,
+            "camber_deg": state.camber_deg,
+            "toe_deg": state.toe_deg,
+            "travel_utilisation": state.travel_utilisation,
+        }]
+    return {
+        "schema": ASSEMBLY_SCHEMA,
+        "configuration_variant": CONFIGURATION_VARIANT_DEFAULT,
+        "authority": ASSEMBLY_AUTHORITY,
+        "frame": {
+            "origin": "ground plane at mid-wheelbase",
+            "x": "forward",
+            "y": "left",
+            "z": "up",
+            "front_axle_x_m": FRONT_AXLE_X_M,
+            "rear_axle_x_m": REAR_AXLE_X_M,
+            "half_track_m": HALF_TRACK_M,
+            "wheel_radius_m": WHEEL_RADIUS_M,
+            "ride_height_m": RIDE_HEIGHT_M,
+            "wheelbase_m": WHEELBASE_M,
+        },
+        "mass_properties": {
+            "total_mass_kg": properties.total_mass_kg,
+            "sprung_mass_kg": properties.sprung_mass_kg,
+            "unsprung_mass_kg": properties.unsprung_mass_kg,
+            "cg_x_m": properties.cg_x_m,
+            "cg_y_m": properties.cg_y_m,
+            "cg_z_m": properties.cg_z_m,
+            "ixx_kg_m2": properties.ixx_kg_m2,
+            "iyy_kg_m2": properties.iyy_kg_m2,
+            "izz_kg_m2": properties.izz_kg_m2,
+            "front_axle_load_kg": properties.front_axle_load_kg,
+            "rear_axle_load_kg": properties.rear_axle_load_kg,
+            "front_mass_fraction": properties.front_mass_fraction,
+            "wheelbase_m": properties.wheelbase_m,
+            "cg_height_m": properties.cg_height_m,
+            "part_count": properties.part_count,
+            "instance_count": properties.instance_count,
+            "closure_residual_kg": properties.closure_residual_kg,
+        },
+        "ports": port_rows,
+        "mates": mate_rows,
+        "joints": joint_rows,
+        "placements": placement_rows,
+        "load_paths": load_path_rows,
+        "thermal": {"nodes": node_rows, "links": link_rows, "stability_limit_s": thermal_stability_limit_s()},
+        "mobility": mobility_rows,
+        "suspension": {
+            "static_corner_load_n": static_corner_load_n(),
+            "travel_jounce_m": JOUNCE_LIMIT_M,
+            "travel_rebound_m": REBOUND_LIMIT_M,
+            "motion_ratio": motion_ratio(0.0),
+            "static_camber_deg": STATIC_CAMBER_DEG,
+            "static_toe_deg": STATIC_TOE_DEG,
+            "samples": suspension_rows,
+        },
+        "checks": {
+            "mobility_ok": mobility_ok,
+            "ports_terminated": termination["unterminated_required_ports"] == 0 and termination["mismated_ports"] == 0,
+            "equilibrium_residual_n": load_case.equilibrium_residual_n,
+            "moment_residual_nm": load_case.moment_residual_nm,
+            "mass_closure_residual_kg": properties.closure_residual_kg,
+            "unterminated_required_ports": termination["unterminated_required_ports"],
+            "open_optional_ports": termination["open_optional_ports"],
+            "mismated_ports": termination["mismated_ports"],
+            "port_count": termination["ports"],
+            "mate_count": termination["mates"],
+            "joint_count": len(joint_rows),
+            "placement_count": len(placement_rows),
+            "load_path_count": len(load_path_rows),
+            "thermal_node_count": len(node_rows),
+            "thermal_link_count": len(link_rows),
+        },
+    }
+
+
+pub def assembly_equations() -> list[dict[str, str]] !{}:
+    """Manifest rows for the assembly model, in the same shape as physics.sema:dynamics_equations()."""
+    return [
+        {"id": "centre-of-mass", "source": "mass_properties", "expression": "r_cg = sum(m_i r_i) / sum(m_i)", "unit": "m", "owner": "Sema assembly mass model"},
+        {"id": "parallel-axis", "source": "parallel_axis_term", "expression": "I_zz = sum(m_i (a_i^2 + b_i^2)/12 + m_i ((x_i - x_cg)^2 + (y_i - y_cg)^2))", "unit": "kg m^2", "owner": "Sema assembly mass model"},
+        {"id": "axle-load-split", "source": "mass_properties", "expression": "f_front = (x_cg - x_rear) / L", "unit": "fraction", "owner": "Sema assembly mass model"},
+        {"id": "grubler-mobility", "source": "grubler_mobility", "expression": "M = 6 (n - 1 - j) + sum f_i - f_idle", "unit": "1", "owner": "Sema kinematic assembly"},
+        {"id": "four-bar-closure", "source": "corner_pose", "expression": "|p_ubj - p_uca| = L_upper and |p_ubj - p_lbj| = L_knuckle", "unit": "m", "owner": "Sema suspension kinematics"},
+        {"id": "motion-ratio", "source": "motion_ratio", "expression": "MR = -d(l_damper)/d(z_wheel)", "unit": "1", "owner": "Sema suspension kinematics"},
+        {"id": "air-spring", "source": "polytropic_pressure", "expression": "p = p_0 (V_0 / (V_0 - A s))^n; F_wheel = MR A (p - p_atm)", "unit": "N", "owner": "Sema suspension compliance"},
+        {"id": "bump-steer", "source": "bump_steer", "expression": "|R(u, delta) (p_tie - p_lbj) + p_lbj - p_rack| = L_tie", "unit": "rad", "owner": "Sema suspension kinematics"},
+        {"id": "static-equilibrium", "source": "corner_statics", "expression": "sum F = 0 and sum M = 0 solved per free body", "unit": "N", "owner": "Sema load-path statics"},
+        {"id": "load-path-closure", "source": "load_path_reactions", "expression": "R_total - F_applied = 0", "unit": "N", "owner": "Sema load-path statics"},
+        {"id": "thermal-network", "source": "thermal_step_network", "expression": "C_i dT_i/dt = Q_i + sum_j k_ij (T_j - T_i) - h_i (T_i - T_amb)", "unit": "degC", "owner": "Sema coupled thermal network"},
+        {"id": "thermal-stability", "source": "thermal_stability_limit_s", "expression": "dt_max = min_i 2 C_i / (sum_j k_ij + h_i)", "unit": "s", "owner": "Sema coupled thermal network"},
+    ]
+
+
+test "part placements close the declared mass exactly":
+    properties = mass_properties()
+    ensure properties.closure_residual_kg == 0.0
+    ensure properties.total_mass_kg == ASSEMBLY_MASS_KG
+    ensure properties.part_count == 38
+    ensure properties.instance_count > properties.part_count
+    ensure abs(properties.sprung_mass_kg + properties.unsprung_mass_kg - properties.total_mass_kg) < 0.000000001
+    ensure properties.unsprung_mass_kg > 150.0 and properties.unsprung_mass_kg < 280.0
+
+
+test "centre of gravity and inertia stay inside the crossover envelope":
+    properties = mass_properties()
+    ensure properties.cg_height_m >= 0.45 and properties.cg_height_m <= 0.60
+    ensure properties.front_mass_fraction >= 0.47 and properties.front_mass_fraction <= 0.53
+    ensure properties.izz_kg_m2 >= 2800.0 and properties.izz_kg_m2 <= 4500.0
+    ensure properties.ixx_kg_m2 >= 500.0 and properties.ixx_kg_m2 <= 1400.0
+    ensure properties.iyy_kg_m2 >= 2400.0 and properties.iyy_kg_m2 <= 4200.0
+    ensure abs(properties.cg_y_m) < 0.02
+    ensure abs(properties.front_axle_load_kg + properties.rear_axle_load_kg - properties.total_mass_kg) < 0.000000001
+
+
+test "every required port is terminated by exactly one mate":
+    report = port_termination_report()
+    ensure report["unterminated_required_ports"] == 0
+    ensure report["mismated_ports"] == 0
+    ensure report["ports"] >= 90
+    ensure report["mates"] >= 45
+    ensure report["open_optional_ports"] > 0
+    ensure report["ports_mated_exactly_once"] == report["mates"] * 2
+
+
+test "suspension corner loops have the mobility their joints imply":
+    reports = mobility_reports()
+    ensure len(reports) == 4
+    mut steered = 0
+    for report in reports:
+        ensure report.ok
+        ensure report.effective_mobility == report.expected_mobility
+        ensure report.independent_loops == 3
+        ensure len(report.loop_closing_joint_ids) == 3
+        if report.expected_mobility == 2:
+            steered = steered + 1
+    ensure steered == 2
+
+
+test "the declared joint set covers the real chains":
+    joints = vehicle_joints()
+    ensure len(joints) >= 100
+    mut gears = 0
+    mut spherical = 0
+    mut prismatic = 0
+    mut ratio_product = 1.0
+    for item in joints:
+        if item.kind == JointKind.gear:
+            gears = gears + 1
+            if item.parent_link == "front-motor-rotor" or item.parent_link == "front-intermediate-shaft":
+                ratio_product = ratio_product * item.ratio
+        if item.kind == JointKind.spherical:
+            spherical = spherical + 1
+        if item.kind == JointKind.prismatic:
+            prismatic = prismatic + 1
+    ensure gears == 4
+    ensure abs(ratio_product - 9.1) < 0.000000001
+    ensure spherical >= 24
+    ensure prismatic >= 5
+
+
+test "load path reactions close against the applied load":
+    load_case = load_path_reactions(5200.0, 9000.0, 6000.0)
+    ensure len(load_case.results) == 7
+    ensure load_case.equilibrium_residual_n < 0.000000001
+    ensure load_case.moment_residual_nm < 0.000000001
+    for path_result in load_case.results:
+        ensure path_result.residual_n < 0.000000001
+        ensure path_result.peak_force_n > 0.0
+    ensure load_case.worst_utilisation > 0.0
+
+
+test "an isolated thermal network conserves energy exactly":
+    network = isolated_thermal_network()
+    temps = [31.0, 58.0, 64.0, 47.0, 52.0, 21.0, 35.0, 27.0]
+    heat = [1800.0, 2400.0, 3100.0, 900.0, 1100.0, 0.0, 0.0, 600.0]
+    dt = 0.05
+    next_temps = thermal_step_network(network, temps, heat, 20.0, dt)
+    mut stored = 0.0
+    mut injected = 0.0
+    for index in range(0, len(temps)):
+        stored = stored + network.nodes[index].capacity_kj_k * 1000.0 * (next_temps[index] - temps[index])
+        injected = injected + heat[index] * dt
+    ensure abs(stored - injected) < 0.000000001 * abs(injected)
+
+
+test "the coupled network moves heat between components":
+    temps = thermal_initial_temps()
+    heat = [0.0, 9000.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    next_temps = thermal_step(temps, heat, 24.0, 0.05)
+    ensure next_temps[1] > temps[1]
+    ensure next_temps[6] > temps[6]
+    ensure thermal_stability_limit_s() > 1.0
+    ensure len(thermal_network().nodes) == 8
+    ensure len(thermal_network().links) == 10
+
+
+test "suspension travel rises with load and keeps camber bounded":
+    light = suspension_travel(3800.0)
+    static = suspension_travel(static_corner_load_n())
+    heavy = suspension_travel(7200.0)
+    limit = suspension_travel(20000.0)
+    ensure light.wheel_travel_m < static.wheel_travel_m
+    ensure static.wheel_travel_m < heavy.wheel_travel_m
+    ensure heavy.wheel_travel_m <= limit.wheel_travel_m
+    ensure abs(static.wheel_travel_m) < 0.001
+    ensure abs(static.camber_change_deg) < 0.05
+    ensure abs(light.camber_change_deg) < 6.0 and abs(limit.camber_change_deg) < 6.0
+    ensure abs(limit.toe_change_deg) < 1.0
+    ensure limit.at_limit and not static.at_limit
+    ensure static.wheel_rate_n_m > 20000.0 and static.wheel_rate_n_m < 60000.0
+    ensure light.spring_stroke_m < 0.0 and heavy.spring_stroke_m > 0.0
+
+
+test "declared damper stroke limits match the solved linkage":
+    limits = arm_rotation_limits()
+    joints = vehicle_joints()
+    mut checked = 0
+    for item in joints:
+        if item.id == "fl-damper-slide":
+            ensure abs(item.limit_lower - (damper_length(0.0) - damper_length(limits[0]))) < 0.001
+            ensure abs(item.limit_upper - (damper_length(0.0) - damper_length(limits[1]))) < 0.001
+            checked = checked + 1
+    ensure checked == 1
+    ensure abs(corner_pose(limits[0])[7] - REBOUND_LIMIT_M) < 0.0001
+    ensure abs(corner_pose(limits[1])[7] - JOUNCE_LIMIT_M) < 0.0001
+
+
+test "the assembly export publishes a complete and self-consistent payload":
+    payload = assembly_export()
+    checks = payload["checks"]
+    ensure payload["schema"] == "sema.circuitframe-assembly/v1"
+    ensure checks["mass_closure_residual_kg"] == 0.0
+    ensure checks["unterminated_required_ports"] == 0
+    ensure checks["mobility_ok"]
+    ensure checks["ports_terminated"]
+    ensure checks["equilibrium_residual_n"] < 0.000000001
+    ensure checks["port_count"] >= 90
+    ensure checks["mate_count"] >= 45
+    ensure checks["joint_count"] >= 100
+    ensure checks["placement_count"] == 38
+    ensure checks["load_path_count"] == 7
+    ensure len(assembly_equations()) >= 10
+
+
+test "declared load paths report a real utilisation under the reference load case":
+    paths = load_paths()
+    ensure len(paths) == 7
+    mut covered = 0
+    for declared in paths:
+        ensure declared.utilisation > 0.0 and declared.utilisation < 1.0
+        ensure len(declared.part_ids) >= 4
+        covered = covered + 1
+    ensure covered == len(load_path_declarations())
+    ensure paths[0].id == "lp-vertical-corner"
+    ensure paths[6].id == "lp-belt-anchorage"

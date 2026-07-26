@@ -8,7 +8,7 @@ from std.json import read as read_json
 assure silver
 
 
-def molecular_manifest() -> dict[str, any] !{fs.read}:
+def molecular_manifest() !{fs.read}:
     manifest = read_json("viewer/public/data/structures/manifest.json")
     ensure manifest["schema"] == "sema.molecular-structure-library/v1"
     ensure len(manifest["entries"]) > 0 and len(manifest["entries"]) <= 32
@@ -24,7 +24,7 @@ pub def structure_key_supported(key: str) -> bool !{fs.read}:
     return false
 
 
-def structure_entry(key: str) -> dict[str, any] !{fs.read}:
+def structure_entry(key: str) !{fs.read}:
     for entry in molecular_manifest()["entries"]:
         if entry["key"] == key:
             return entry
@@ -32,7 +32,7 @@ def structure_entry(key: str) -> dict[str, any] !{fs.read}:
     return {}
 
 
-def validate_record(record: dict[str, any], encoding: str, components: int, maximum_items: int) -> None !{}:
+def validate_record(record: dict[str, any], encoding: str, components: int, maximum_items: int):
     ensure record["encoding"] == encoding
     ensure record["components"] == components
     ensure record["items"] > 0 and record["items"] <= maximum_items
@@ -40,7 +40,7 @@ def validate_record(record: dict[str, any], encoding: str, components: int, maxi
     ensure len(record["base64"]) > 0 and len(record["base64"]) <= 8388608
 
 
-def atomic_radius(atomic_number: int, radius_kind: str) -> f64 !{}:
+def atomic_radius(atomic_number: int, radius_kind: str):
     if atomic_number == 1:
         return 1.20 if radius_kind == "vdw" else 0.31
     if atomic_number == 6:
@@ -55,7 +55,7 @@ def atomic_radius(atomic_number: int, radius_kind: str) -> f64 !{}:
         return 1.80 if radius_kind == "vdw" else 1.05
     return 1.80 if radius_kind == "vdw" else 0.80
 
-def atomic_name(atomic_number: int) -> str !{}:
+def atomic_name(atomic_number: int):
     if atomic_number == 1:
         return "Hydrogen"
     if atomic_number == 6:
@@ -85,7 +85,7 @@ def atomic_name(atomic_number: int) -> str !{}:
     return "Unmapped element"
 
 
-def decoded_traces(source: list[dict[str, any]]) -> list[dict[str, any]] !{}:
+def decoded_traces(source: list[dict[str, any]]) !{}:
     ensure len(source) > 0 and len(source) <= 64
     mut traces: list[dict[str, any]] = []
     for trace in source:
@@ -100,7 +100,7 @@ def decoded_traces(source: list[dict[str, any]]) -> list[dict[str, any]] !{}:
     return traces
 
 
-def active_bond_pairs(session: dict[str, any]) -> list[int] !{}:
+def active_bond_pairs(session: dict[str, any]):
     mut pairs: list[int] = []
     for bond_index in range(len(session["active_bonds"])):
         if session["active_bonds"][bond_index]:
@@ -109,7 +109,7 @@ def active_bond_pairs(session: dict[str, any]) -> list[int] !{}:
     return pairs
 
 
-def topology_digest(session: dict[str, any]) -> str !{}:
+def topology_digest(session: dict[str, any]) !{}:
     return sha256_json({
         "source_sha256": session["source_sha256"],
         "bonds": active_bond_pairs(session),
@@ -134,7 +134,7 @@ pub def molecular_session_integrity(session: dict[str, any]) -> f64 !{}:
     return max(0.0, 1.0 - topology_impact * 0.55 - displacement_impact * 0.25)
 
 
-def molecular_public_state(session: dict[str, any]) -> dict[str, any] !{}:
+pub def molecular_public_state(session: dict[str, any]) -> dict[str, any] !{}:
     return {
         "schema": "sema.molecular-session/v1",
         "backend": "Sema",
@@ -260,7 +260,7 @@ pub def load_molecular_session(key: str) -> dict[str, any] !{fs.read}:
     return session
 
 
-def clone_molecular_session(session: dict[str, any]) -> dict[str, any] !{}:
+def clone_molecular_session(session: dict[str, any]):
     return {
         "key": session["key"],
         "label": session["label"],
@@ -299,7 +299,7 @@ def clone_molecular_session(session: dict[str, any]) -> dict[str, any] !{}:
     }
 
 
-def find_bond_index(session: dict[str, any], left: int, right: int) -> int !{}:
+def find_bond_index(session: dict[str, any], left: int, right: int):
     for index in range(len(session["active_bonds"])):
         first = session["bond_pairs"][index * 2]
         second = session["bond_pairs"][index * 2 + 1]
@@ -308,7 +308,7 @@ def find_bond_index(session: dict[str, any], left: int, right: int) -> int !{}:
     return -1
 
 
-def operation_valid(session: dict[str, any], operation: dict[str, any]) -> bool !{}:
+def operation_valid(session: dict[str, any], operation: dict[str, any]):
     if not operation.has("kind"):
         return false
     kind = operation["kind"]
@@ -332,7 +332,7 @@ def operation_valid(session: dict[str, any], operation: dict[str, any]) -> bool 
     return false
 
 
-def apply_operation(session: dict[str, any], operation: dict[str, any]) -> str !{}:
+def apply_operation(session: dict[str, any], operation: dict[str, any]) !{}:
     kind = operation["kind"]
     if kind == "set_thermal_scale":
         session["thermal_scale"] = operation["value"]

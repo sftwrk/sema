@@ -2,7 +2,7 @@
 title: "scientific-domains"
 description: "The scientific-domains worked example."
 sidebar:
-  order: 31
+  order: 34
 ---
 
 > The scientific-domains worked example.
@@ -45,12 +45,27 @@ equation bounded_category_type() -> any:
     category := [2, [0, 1, 0], [0, 1, 1], [0, 1], [[0, -1, -1], [-1, 1, 2], [2, -1, -1]]]
     return (category_validate(category), category_compose(category, 1, 2), category_hom(category, 0, 1), category_isomorphisms(category), functor_validate(category, category, [0, 1], [0, 1, 2]), natural_transformation_validate(category, category, [0, 1], [0, 1, 2], [0, 1], [0, 1, 2], [0, 1]), stlc_type(["lam", "Nat", ["var", 0]], []), stlc_normalize(["app", ["lam", "Nat", ["var", 0]], ["nat", 7]], 1), stlc_definitional_equal(["app", ["lam", "Nat", ["var", 0]], ["nat", 7]], ["nat", 7], 1), category_validate([1, [0], [0], [0], [[-1]]]))
 
+equation bounded_morphism_composition() -> any:
+    # `∘` composes functions right-to-left: (f ∘ g)(x) = f(g(x)), so the right
+    # operand runs first. It builds a value rather than applying anything, so a
+    # composite can be named and reused like any other function.
+    double(x) := 2 * x
+    shift(x) := x + 3
+    forward := double ∘ shift
+    backward := shift ∘ double
+    # `∘` is left-associative and composition is associative, so both groupings
+    # of one chain agree. Either operand may be a native unary kernel: `sqrt`
+    # composes exactly like a user-defined equation.
+    left_grouped := (sqrt ∘ double) ∘ shift
+    right_grouped := sqrt ∘ (double ∘ shift)
+    return (forward(5), backward(5), left_grouped(5), right_grouped(5))
+
 equation bounded_constraints() -> any:
     domains := [[0, 1, 2], [0, 1, 2]]
     relations := [[[0, 1], [[0, 2], [1, 1], [2, 0]]]]
     return (csp(domains, relations, 8), solve_constraints(domains, relations, 8), sat(domains, relations), sat([[0, 1]], [[[0], []]]))
 
-def bounded_units() -> any !{}:
+def bounded_units():
     energy = quantity(2.0, "N") * quantity(3.0, "m")
     bounds = quantity_uncertainty(quantity(10.0, "m"), quantity(0.1, "m"))
     return (dimension(energy), dimension_check(energy, "J"), equivalent_unit("J", "N*m"), simplify_unit(physical_constant("c")), unit_prefix("k"), convert_unit(physical_constant("c"), "m*s^-1"), convert_unit(bounds[0], "m"), convert_unit(bounds[1], "m"), len(base_units()), len(derived_units()))
@@ -85,7 +100,7 @@ equation bounded_rounding(values: any, matrix: any) -> any:
 equation bounded_svd() -> any:
     return (svd([[3.0, 0.0], [0.0, 2.0], [0.0, 0.0]]), rank([[1e-200, 0.0], [0.0, 5e-201]]))
 
-def bounded_sparse() -> any !{}:
+def bounded_sparse():
     equation:
         s := sparse(2, 2, [1, 0], [1, 0], [4.0, 2.0])
         applied := sparse.matmul(s, [1.0, 1.0])
@@ -97,7 +112,7 @@ def bounded_sparse() -> any !{}:
         eigen := sparse.eigs(s)
     return (s, applied, solved, transposed, product, factors, fitted, eigen)
 
-def bounded_complex_linalg() -> any !{}:
+def bounded_complex_linalg():
     a = tensor([[complex(2.0, 1.0), complex(0.0, 0.0)], [complex(0.0, 0.0), complex(1.0, -1.0)]])
     x = tensor([complex(1.0, 0.0), complex(0.0, 1.0)])
     b = tensor([complex(2.0, 2.0), complex(4.0, -4.0)])
@@ -166,6 +181,16 @@ test "bounded categories and STLC preserve exact laws and normal forms":
     check evidence[6] == ["->", "Nat", "Nat"]
     check evidence[7] == ["nat", 7]
     check evidence[8] and not evidence[9]
+
+test "function composition applies right to left and associates":
+    evidence = bounded_morphism_composition()
+    # shift(5) = 8 runs first, then double(8) = 16.
+    check evidence[0] == 16
+    # The flipped order is a different function: double(5) = 10, shift(10) = 13.
+    check evidence[1] == 13
+    # sqrt(double(shift(5))) = sqrt(16), under either grouping of the chain.
+    check evidence[2] == 4.0
+    check evidence[2] == evidence[3]
 
 test "bounded pure table constraints enumerate exact models":
     evidence = bounded_constraints()
@@ -292,7 +317,7 @@ test "latex renders formulas and serializes exact and symbolic values":
     check len(pretty) > 0
     check pretty == " 1    \n───mv²\n 2    \n"
 
-def main() -> dict !{observe.record}:
+def main() !{observe.record}:
     z = math.sqrt(complex(-4.0, 0.0))
     bounds = math.exp(interval(0.0, 1.0))
     orientation = quaternion(1.0, 0.0, 0.0, 0.0)
@@ -338,40 +363,26 @@ tree-walker/VM behavior as the rest of the language.
 # `def bounded_units`
 
 ```sema
-def bounded_units() -> any !{}
+def bounded_units()
 ```
-
-**Returns** `any`
-
-**Effects** `!{}`
 
 # `def bounded_sparse`
 
 ```sema
-def bounded_sparse() -> any !{}
+def bounded_sparse()
 ```
-
-**Returns** `any`
-
-**Effects** `!{}`
 
 # `def bounded_complex_linalg`
 
 ```sema
-def bounded_complex_linalg() -> any !{}
+def bounded_complex_linalg()
 ```
-
-**Returns** `any`
-
-**Effects** `!{}`
 
 # `def main`
 
 ```sema
-def main() -> dict !{observe.record}
+def main() !{observe.record}
 ```
-
-**Returns** `dict`
 
 **Effects** `!{observe.record}`
 

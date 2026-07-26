@@ -2,15 +2,18 @@ schema = "sema.phase10-qualification-profile/v1"
 profile_id = "apple_m3_max_chrome_webgl2_v1"
 evidence_path = "runs/phase10/render-evidence.json"
 visual_regression_replay_path = "runs/phase10/visual-regression-replay.json"
+reference_refresh_path = "runs/phase10/reference-refresh.json"
 scene_path = "viewer/public/data/scene.json"
-bundle_root = "viewer/dist/assets"
+bundle_root = "viewer/dist"
 screenshot_root = "runs/phase10/screenshots"
 scales = ["atomic", "molecular", "cellular", "tissue"]
+capture_provenance_trust = "technical_untrusted"
 
 [reference]
 id = "idr0116-deboer-npod"
-metadata_sha256 = "eff659d17fd8dd6338d4bc47ceb0a13f8ea818bb250f8a95e5b0a3e4440c1e16"
+metadata_sha256 = "ef343d7e60853bf1ba183214716873624aee19b3538620b4b33a9bd575a5699c"
 preview_sha256 = "70da438d568af067b7e1dd2842c8d7d6ef62320cddcca1397c0a0215b01a555f"
+local_preview_path = "viewer/public/data/idr0116-deboer-npod-preview.jpg"
 role = "external_reference_only"
 geometry_input = false
 
@@ -37,13 +40,20 @@ maximum_pick_roundtrips = 16384
 maximum_semantic_stability_records = 4
 maximum_unsupported_layers = 32
 maximum_evidence_bytes = 16777216
+build_timeout_ms = 120000
+service_start_timeout_ms = 30000
+readiness_timeout_ms = 60000
+cdp_connect_timeout_ms = 10000
+cdp_request_timeout_ms = 15000
+group_shutdown_timeout_ms = 5000
+remote_refresh_timeout_ms = 60000
 
 [artifacts]
-scene_sha256 = "ccceee832f287bb28809176efd405f0dd69f5fd34d31b78229e627b5bde9b26f"
-bundle_sha256 = "ea96513f72704dd215804fe956c055641ce04bb55d6d681353174564c23e6c3e"
+scene_sha256 = "644bf09172c4d4ea4c221287af2f7f74350bd5ec29efd918dcbaa185fa345c1f"
+bundle_sha256 = "180826fc9fd9e3cd7557170c153d9a892db233228dfbb25030c35f6adcfe093d"
 
 [screenshots]
-atomic = "382cd172a703d87ed162ae09c80a0b9e278337181b45e4b7dcd7e0679c3004ee"
-molecular = "f0eef21eb7b2d4f9b7776bd1e12c818bcc00a8c5c07acd6a3e177a79885e6aeb"
-cellular = "bfdab9a6023784e6d54b9b77f79171283465a9e2cfe7cd0f036858481365bbed"
-tissue = "60142de57672d780a003993b76b72529472b7b6331ac031ebfbbc9746c6895ef"
+atomic = "ac9250dd4ea60e581ce04057dc102ff65c9f11323abaa46c997727d363a05a60"
+molecular = "d1c4220f0461f777317f874492b6178c4c0930e0bd232871c6bbbf9c7d0dadff"
+cellular = "5d8ff2a90d8cd166d93b4f23febe32b5c8ceb3b694b05d068b52187b175aefdc"
+tissue = "145fa80652b33ebb57c9eaf315e9fe7718c8436ce0d26636448e5271391078b5"

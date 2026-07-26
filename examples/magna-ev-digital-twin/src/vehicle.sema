@@ -1,0 +1,450 @@
+"""Automotive-native major-assembly vehicle, E/E, and manufacturing definition."""
+
+from magna_ev_digital_twin.candidate import conductor_mass, conductor_resistance
+from magna_ev_digital_twin.domain import AutomationClass, CompletenessReport, EvidenceClass, EvidenceRecord, Fidelity, NetDefinition, OperationDefinition, PartDefinition, PartGroup, QualificationStatus, SourceAuthority, SourceBinding, SourceRecord, ValidationCaseDefinition, VehicleIdentity
+
+assure silver
+
+
+CONFIGURATION_ID = "circuitframe_gt_01"
+CONFIGURATION_REVISION = 1
+EVIDENCE_EXTERIOR = "model-y-community-reference-exterior-v1"
+EVIDENCE_CONCEPT = "engineered-gap-reconstruction-v1"
+EVIDENCE_ELECTRICAL = "circuitframe-electrical-v1"
+EVIDENCE_PROCESS = "robot-process-kinematic-v1"
+EXTERIOR_SOURCE_ID = "printables-model-1111101-stl-4641564"
+ASSUMPTION_SOURCE_ID = "source-circuitframe-engineered-gap-v1"
+TESLA_SERVICE_SOURCE_ID = "tesla-model-y-sop3-berlin-public-docs"
+OPEN_BMS_SOURCE_ID = "ennoid-bms-daf72c9"
+TABBY_CAD_SOURCE_ID = "tabby-evo-2015-open-cad"
+EVIDENCE_TESLA_SERVICE = "model-y-official-service-reference-v1"
+EVIDENCE_OPEN_BMS = "ennoid-open-bms-reference-v1"
+EVIDENCE_TABBY_CAD = "tabby-open-cad-candidate-v1"
+COPPER_RESISTIVITY_OHM_M = 0.0000000168
+COPPER_DENSITY_KG_M3 = 8960.0
+CONNECTOR_MASS_KG = 0.045
+SPLICE_MASS_KG = 0.012
+HARNESS_JACKET_FACTOR = 1.85
+STRUCTURAL_OVERPRINT_FACTOR = 1.25
+STRUCTURAL_CURRENT_DENSITY_A_MM2 = 7.0
+MINIMUM_CONDUCTOR_AREA_MM2 = 0.35
+
+
+def variant_value(configuration_variant: str, conventional: str, circuitframe: str):
+    require configuration_variant == "conventional" or configuration_variant == "circuitframe"
+    return conventional if configuration_variant == "conventional" else circuitframe
+
+
+pub def vehicle_identity() -> VehicleIdentity !{}:
+    return VehicleIdentity(
+        id=CONFIGURATION_ID,
+        revision=CONFIGURATION_REVISION,
+        name="CircuitFrame Model Y reference reconstruction",
+        category="Evidence-aware electric crossover reconstruction",
+        seats=5,
+        fidelity=Fidelity.derived,
+    )
+
+
+pub def vehicle_parts() -> list[PartDefinition] !{}:
+    return [
+        PartDefinition(id="body-shell", name="Painted body shell", group=PartGroup.body, count=1, material="aluminium/composite", mass_kg=236.0, fidelity=Fidelity.derived, opaque=false, evidence_ids=[EVIDENCE_EXTERIOR]),
+        PartDefinition(id="floor-pan", name="Structural floor pan", group=PartGroup.chassis, count=1, material="aluminium extrusion and sheet", mass_kg=82.0, fidelity=Fidelity.derived, opaque=false, evidence_ids=[EVIDENCE_CONCEPT]),
+        PartDefinition(id="front-subframe", name="Front subframe", group=PartGroup.chassis, count=1, material="aluminium", mass_kg=31.0, fidelity=Fidelity.derived, opaque=false, evidence_ids=[EVIDENCE_CONCEPT]),
+        PartDefinition(id="rear-subframe", name="Rear subframe", group=PartGroup.chassis, count=1, material="aluminium", mass_kg=34.0, fidelity=Fidelity.derived, opaque=false, evidence_ids=[EVIDENCE_CONCEPT]),
+        PartDefinition(id="sill-panels", name="Variant-specific structural sill panels", group=PartGroup.electrical, count=2, material="configuration-specific aluminium/dielectric/conductor stack", mass_kg=26.0, fidelity=Fidelity.derived, opaque=false, evidence_ids=[EVIDENCE_CONCEPT, EVIDENCE_ELECTRICAL]),
+        PartDefinition(id="battery-enclosure", name="Structural battery enclosure", group=PartGroup.energy, count=1, material="aluminium", mass_kg=118.0, fidelity=Fidelity.derived, opaque=false, evidence_ids=[EVIDENCE_CONCEPT]),
+        PartDefinition(id="battery-modules", name="Battery modules", group=PartGroup.energy, count=24, material="cell/module supplier assembly", mass_kg=438.0, fidelity=Fidelity.derived, opaque=true, evidence_ids=[EVIDENCE_ELECTRICAL]),
+        PartDefinition(id="battery-management", name="Battery management system", group=PartGroup.control, count=1, material="PCB/electronics", mass_kg=6.0, fidelity=Fidelity.derived, opaque=true, evidence_ids=[EVIDENCE_ELECTRICAL]),
+        PartDefinition(id="hv-junction", name="HV junction and protection unit", group=PartGroup.electrical, count=1, material="copper/polymer/electronics", mass_kg=13.0, fidelity=Fidelity.derived, opaque=false, evidence_ids=[EVIDENCE_ELECTRICAL]),
+        PartDefinition(id="charge-port", name="CCS charge port", group=PartGroup.energy, count=1, material="supplier assembly", mass_kg=4.0, fidelity=Fidelity.derived, opaque=true, evidence_ids=[EVIDENCE_ELECTRICAL]),
+        PartDefinition(id="onboard-charger", name="On-board charger", group=PartGroup.energy, count=1, material="power electronics", mass_kg=14.0, fidelity=Fidelity.derived, opaque=true, evidence_ids=[EVIDENCE_ELECTRICAL]),
+        PartDefinition(id="dc-dc", name="High-to-low voltage converter", group=PartGroup.energy, count=1, material="power electronics", mass_kg=8.0, fidelity=Fidelity.derived, opaque=true, evidence_ids=[EVIDENCE_ELECTRICAL]),
+        PartDefinition(id="front-inverter", name="Front inverter", group=PartGroup.drive, count=1, material="power electronics", mass_kg=11.0, fidelity=Fidelity.derived, opaque=true, evidence_ids=[EVIDENCE_ELECTRICAL]),
+        PartDefinition(id="rear-inverter", name="Rear inverter", group=PartGroup.drive, count=1, material="power electronics", mass_kg=12.0, fidelity=Fidelity.derived, opaque=true, evidence_ids=[EVIDENCE_ELECTRICAL]),
+        PartDefinition(id="front-motor", name="Front electric drive motor", group=PartGroup.drive, count=1, material="steel/copper/magnets", mass_kg=58.0, fidelity=Fidelity.derived, opaque=true, evidence_ids=[EVIDENCE_CONCEPT]),
+        PartDefinition(id="rear-motor", name="Rear electric drive motor", group=PartGroup.drive, count=1, material="steel/copper/magnets", mass_kg=71.0, fidelity=Fidelity.derived, opaque=true, evidence_ids=[EVIDENCE_CONCEPT]),
+        PartDefinition(id="reduction-gears", name="Single-speed reduction gears", group=PartGroup.drive, count=2, material="steel/aluminium", mass_kg=42.0, fidelity=Fidelity.derived, opaque=true, evidence_ids=[EVIDENCE_CONCEPT]),
+        PartDefinition(id="wheels", name="Aerodynamic alloy wheels", group=PartGroup.motion, count=4, material="forged aluminium", mass_kg=52.0, fidelity=Fidelity.derived, opaque=false, evidence_ids=[EVIDENCE_EXTERIOR, EVIDENCE_CONCEPT]),
+        PartDefinition(id="tires", name="Road tires", group=PartGroup.motion, count=4, material="supplier tire assembly", mass_kg=48.0, fidelity=Fidelity.derived, opaque=true, evidence_ids=[EVIDENCE_EXTERIOR, EVIDENCE_CONCEPT]),
+        PartDefinition(id="suspension", name="Air spring and multi-link suspension", group=PartGroup.motion, count=4, material="steel/aluminium/elastomer", mass_kg=104.0, fidelity=Fidelity.derived, opaque=false, evidence_ids=[EVIDENCE_CONCEPT]),
+        PartDefinition(id="steering", name="Electric steering system", group=PartGroup.motion, count=1, material="supplier mechatronics", mass_kg=23.0, fidelity=Fidelity.derived, opaque=true, evidence_ids=[EVIDENCE_CONCEPT]),
+        PartDefinition(id="brakes", name="Brake-by-wire corner modules", group=PartGroup.motion, count=4, material="steel/aluminium/electronics", mass_kg=76.0, fidelity=Fidelity.derived, opaque=true, evidence_ids=[EVIDENCE_CONCEPT]),
+        PartDefinition(id="thermal-loop", name="Battery and powertrain thermal loop", group=PartGroup.thermal, count=1, material="coolant/aluminium/polymer", mass_kg=31.0, fidelity=Fidelity.derived, opaque=false, evidence_ids=[EVIDENCE_CONCEPT]),
+        PartDefinition(id="heat-pump", name="Cabin and battery heat pump", group=PartGroup.thermal, count=1, material="supplier thermal assembly", mass_kg=24.0, fidelity=Fidelity.derived, opaque=true, evidence_ids=[EVIDENCE_CONCEPT]),
+        PartDefinition(id="front-zone-controller", name="Front zone controller", group=PartGroup.control, count=1, material="PCB/electronics", mass_kg=2.2, fidelity=Fidelity.derived, opaque=false, evidence_ids=[EVIDENCE_ELECTRICAL]),
+        PartDefinition(id="rear-zone-controller", name="Rear zone controller", group=PartGroup.control, count=1, material="PCB/electronics", mass_kg=2.2, fidelity=Fidelity.derived, opaque=false, evidence_ids=[EVIDENCE_ELECTRICAL]),
+        PartDefinition(id="cabin-zone-controller", name="Cabin zone controller", group=PartGroup.control, count=1, material="PCB/electronics", mass_kg=1.8, fidelity=Fidelity.derived, opaque=false, evidence_ids=[EVIDENCE_ELECTRICAL]),
+        PartDefinition(id="central-compute", name="Central vehicle compute", group=PartGroup.control, count=1, material="supplier compute assembly", mass_kg=5.0, fidelity=Fidelity.derived, opaque=true, evidence_ids=[EVIDENCE_ELECTRICAL]),
+        PartDefinition(id="lv-battery", name="Low-voltage battery", group=PartGroup.energy, count=1, material="lithium-ion assembly", mass_kg=12.0, fidelity=Fidelity.derived, opaque=true, evidence_ids=[EVIDENCE_ELECTRICAL]),
+        PartDefinition(id="sensors", name="Vehicle sensing suite", group=PartGroup.control, count=28, material="supplier sensors", mass_kg=18.0, fidelity=Fidelity.derived, opaque=true, evidence_ids=[EVIDENCE_ELECTRICAL]),
+        PartDefinition(id="lamps", name="Exterior lighting", group=PartGroup.electrical, count=6, material="polymer/LED/electronics", mass_kg=16.0, fidelity=Fidelity.derived, opaque=true, evidence_ids=[EVIDENCE_EXTERIOR, EVIDENCE_CONCEPT]),
+        PartDefinition(id="glazing", name="Laminated glazing", group=PartGroup.body, count=6, material="laminated glass", mass_kg=47.0, fidelity=Fidelity.derived, opaque=false, evidence_ids=[EVIDENCE_EXTERIOR, EVIDENCE_CONCEPT]),
+        PartDefinition(id="closures", name="Doors and closures", group=PartGroup.body, count=6, material="aluminium/composite", mass_kg=112.0, fidelity=Fidelity.derived, opaque=false, evidence_ids=[EVIDENCE_EXTERIOR, EVIDENCE_CONCEPT]),
+        PartDefinition(id="seats", name="Seats and occupant structures", group=PartGroup.cabin, count=5, material="steel/foam/textile", mass_kg=96.0, fidelity=Fidelity.derived, opaque=true, evidence_ids=[EVIDENCE_CONCEPT]),
+        PartDefinition(id="interior", name="Interior, HMI and trim", group=PartGroup.cabin, count=1, material="mixed interior system", mass_kg=118.0, fidelity=Fidelity.derived, opaque=true, evidence_ids=[EVIDENCE_CONCEPT]),
+        PartDefinition(id="restraints", name="Restraints and airbags", group=PartGroup.safety, count=1, material="supplier safety system", mass_kg=34.0, fidelity=Fidelity.derived, opaque=true, evidence_ids=[EVIDENCE_CONCEPT]),
+        PartDefinition(id="fasteners-seals", name="Fasteners, adhesives and seals", group=PartGroup.manufacturing, count=620, material="mixed joining system", mass_kg=63.0, fidelity=Fidelity.reduced, opaque=false, evidence_ids=[EVIDENCE_PROCESS]),
+        PartDefinition(id="service-links", name="Variant-specific harness and serviceable connector set", group=PartGroup.electrical, count=18, material="copper/polymer/connectors", mass_kg=19.0, fidelity=Fidelity.derived, opaque=false, evidence_ids=[EVIDENCE_ELECTRICAL]),
+    ]
+
+
+pub def vehicle_nets(configuration_variant: str) -> list[NetDefinition] !{}:
+    require configuration_variant == "conventional" or configuration_variant == "circuitframe"
+    return [
+        NetDefinition(id="hv-pack-front", name="Pack to front inverter", domain="HV", source_part_id="hv-junction", target_part_ids=["front-inverter"], nominal_voltage_v=800.0, maximum_current_a=420.0, route=variant_value(configuration_variant, "serviceable shielded HV cable", "left CircuitFrame sill protected busbar"), fidelity=Fidelity.derived, evidence_ids=[EVIDENCE_ELECTRICAL]),
+        NetDefinition(id="hv-pack-rear", name="Pack to rear inverter", domain="HV", source_part_id="hv-junction", target_part_ids=["rear-inverter"], nominal_voltage_v=800.0, maximum_current_a=520.0, route=variant_value(configuration_variant, "serviceable shielded HV cable", "battery enclosure rear protected busbar"), fidelity=Fidelity.derived, evidence_ids=[EVIDENCE_ELECTRICAL]),
+        NetDefinition(id="hv-charge", name="Charge path", domain="HV", source_part_id="charge-port", target_part_ids=["onboard-charger", "hv-junction"], nominal_voltage_v=800.0, maximum_current_a=500.0, route="serviceable shielded cable", fidelity=Fidelity.derived, evidence_ids=[EVIDENCE_ELECTRICAL]),
+        NetDefinition(id="hv-dcdc", name="DC/DC supply", domain="HV", source_part_id="hv-junction", target_part_ids=["dc-dc"], nominal_voltage_v=800.0, maximum_current_a=25.0, route=variant_value(configuration_variant, "shielded HV cable", "protected panel trace"), fidelity=Fidelity.derived, evidence_ids=[EVIDENCE_ELECTRICAL]),
+        NetDefinition(id="lv-zones", name="48 V zonal supply", domain="LV", source_part_id="dc-dc", target_part_ids=["front-zone-controller", "rear-zone-controller", "cabin-zone-controller", "central-compute"], nominal_voltage_v=48.0, maximum_current_a=180.0, route=variant_value(configuration_variant, "branched copper wiring harness", "dual protected structural conductors"), fidelity=Fidelity.derived, evidence_ids=[EVIDENCE_ELECTRICAL]),
+        NetDefinition(id="data-backbone", name="Redundant Ethernet backbone", domain="DATA", source_part_id="central-compute", target_part_ids=["front-zone-controller", "rear-zone-controller", "cabin-zone-controller"], nominal_voltage_v=1.0, maximum_current_a=0.2, route=variant_value(configuration_variant, "shielded twisted-pair harness", "shielded differential structural links"), fidelity=Fidelity.derived, evidence_ids=[EVIDENCE_ELECTRICAL]),
+        NetDefinition(id="front-drive-control", name="Front drive control", domain="DATA", source_part_id="front-zone-controller", target_part_ids=["front-inverter", "brakes", "steering"], nominal_voltage_v=1.0, maximum_current_a=0.2, route=variant_value(configuration_variant, "conventional branch harness", "short local links"), fidelity=Fidelity.derived, evidence_ids=[EVIDENCE_ELECTRICAL]),
+        NetDefinition(id="rear-drive-control", name="Rear drive control", domain="DATA", source_part_id="rear-zone-controller", target_part_ids=["rear-inverter", "brakes"], nominal_voltage_v=1.0, maximum_current_a=0.2, route=variant_value(configuration_variant, "conventional branch harness", "short local links"), fidelity=Fidelity.derived, evidence_ids=[EVIDENCE_ELECTRICAL]),
+        NetDefinition(id="thermal-sensors", name="Thermal sensor network", domain="SENSOR", source_part_id="cabin-zone-controller", target_part_ids=["battery-management", "thermal-loop", "heat-pump"], nominal_voltage_v=5.0, maximum_current_a=2.0, route=variant_value(configuration_variant, "conventional sensor harness", "local printed links and service harness"), fidelity=Fidelity.derived, evidence_ids=[EVIDENCE_ELECTRICAL]),
+    ]
+
+
+def net_routing() -> list[dict[str, any]]:
+    """Per-net conductor routing for both configurations.
+
+    Lengths, terminations and splice counts are bounded engineered assumptions derived from the
+    packaging of the reconstructed vehicle; they are not measured production harness data. The
+    CircuitFrame column routes through the structure, so it is shorter and needs fewer separable
+    interfaces, which is the claim this comparison exists to quantify.
+    """
+    return [
+        {"id": "hv-pack-front", "density": 5.0, "conventional": [3.10, 4.0, 1.0], "circuitframe": [2.35, 2.0, 0.0]},
+        {"id": "hv-pack-rear", "density": 5.0, "conventional": [1.90, 4.0, 1.0], "circuitframe": [1.35, 2.0, 0.0]},
+        {"id": "hv-charge", "density": 5.0, "conventional": [4.40, 6.0, 2.0], "circuitframe": [4.00, 4.0, 1.0]},
+        {"id": "hv-dcdc", "density": 5.0, "conventional": [1.20, 4.0, 0.0], "circuitframe": [0.90, 2.0, 0.0]},
+        {"id": "lv-zones", "density": 6.0, "conventional": [11.60, 14.0, 6.0], "circuitframe": [7.20, 6.0, 1.0]},
+        {"id": "data-backbone", "density": 6.0, "conventional": [9.80, 12.0, 4.0], "circuitframe": [6.40, 6.0, 0.0]},
+        {"id": "front-drive-control", "density": 6.0, "conventional": [5.30, 9.0, 3.0], "circuitframe": [2.90, 4.0, 0.0]},
+        {"id": "rear-drive-control", "density": 6.0, "conventional": [4.70, 8.0, 3.0], "circuitframe": [2.60, 4.0, 0.0]},
+        {"id": "thermal-sensors", "density": 6.0, "conventional": [7.90, 16.0, 5.0], "circuitframe": [4.80, 8.0, 1.0]},
+    ]
+
+
+def conductor_variant(net: NetDefinition, route: list[f64], density_a_mm2: f64, jacket_factor: f64, conductor: str, route_text: str) !{}:
+    """Size one conductor run from its declared current and report the resulting electrical loads."""
+    length_m = route[0]
+    connectors = route[1]
+    splices = route[2]
+    area_mm2 = max(MINIMUM_CONDUCTOR_AREA_MM2, net.maximum_current_a / density_a_mm2)
+    resistance_ohm = conductor_resistance(COPPER_RESISTIVITY_OHM_M, length_m, area_mm2, 1.0)
+    copper_kg = conductor_mass(COPPER_DENSITY_KG_M3, length_m, area_mm2, 1.0)
+    return {
+        "conductor": conductor,
+        "section_mm2": area_mm2,
+        "length_m": length_m,
+        "mass_kg": copper_kg * jacket_factor + connectors * CONNECTOR_MASS_KG + splices * SPLICE_MASS_KG,
+        "resistance_mohm": resistance_ohm * 1000.0,
+        "drop_v": net.maximum_current_a * resistance_ohm,
+        "loss_w": net.maximum_current_a * net.maximum_current_a * resistance_ohm,
+        "connectors": int(connectors),
+        "splices": int(splices),
+        "route": route_text,
+    }
+
+
+pub def vehicle_net_comparison() -> list[dict[str, any]] !{}:
+    """Conventional harness versus CircuitFrame structural conductors over the same nine nets."""
+    conventional_nets = vehicle_nets("conventional")
+    circuitframe_nets = vehicle_nets("circuitframe")
+    routing = net_routing()
+    mut rows = []
+    for index in range(0, len(routing)):
+        entry = routing[index]
+        harness_net = conventional_nets[index]
+        structural_net = circuitframe_nets[index]
+        ensure entry["id"] == harness_net.id and entry["id"] == structural_net.id
+        harness = conductor_variant(harness_net, entry["conventional"], entry["density"], HARNESS_JACKET_FACTOR, "stranded copper cable with jacket and shield", harness_net.route)
+        structural = conductor_variant(structural_net, entry["circuitframe"], STRUCTURAL_CURRENT_DENSITY_A_MM2, STRUCTURAL_OVERPRINT_FACTOR, "printed structural conductor with dielectric barrier and overprinted shield", structural_net.route)
+        rows = rows + [{
+            "id": harness_net.id,
+            "name": harness_net.name,
+            "domain": harness_net.domain,
+            "voltage_v": harness_net.nominal_voltage_v,
+            "current_a": harness_net.maximum_current_a,
+            "source_part_id": harness_net.source_part_id,
+            "target_part_ids": harness_net.target_part_ids,
+            "variants": {"conventional": harness, "circuitframe": structural},
+            "delta": {
+                "mass_kg": structural["mass_kg"] - harness["mass_kg"],
+                "connectors": structural["connectors"] - harness["connectors"],
+                "drop_v": structural["drop_v"] - harness["drop_v"],
+                "length_m": structural["length_m"] - harness["length_m"],
+            },
+        }]
+    return rows
+
+
+def manufacturing_operations(configuration_variant: str):
+    require configuration_variant == "conventional" or configuration_variant == "circuitframe"
+    return [
+        OperationDefinition(id="op-010", name="Locate structural floor and subframes", station="body-01", resource="fixture-cell", consumed_part_ids=["floor-pan", "front-subframe", "rear-subframe"], created_features=["vehicle datum frame"], automation=AutomationClass.unknown, cycle_time_s=68.0, evidence_ids=[EVIDENCE_PROCESS]),
+        OperationDefinition(id="op-020", name=variant_value(configuration_variant, "Install and inspect conventional harnesses", "Print and inspect protected sill conductors"), station="circuit-01", resource=variant_value(configuration_variant, "harness routing and connector cell", "multi-material deposition cell"), consumed_part_ids=["sill-panels", "service-links"], created_features=[variant_value(configuration_variant, "routed HV/LV/data harnesses", "HV/LV/data conductors with dielectric and coating")], automation=AutomationClass.unknown, cycle_time_s=142.0, evidence_ids=[EVIDENCE_PROCESS]),
+        OperationDefinition(id="op-030", name="Place zone controllers and power terminals", station="circuit-02", resource="six-axis robot and vision tool", consumed_part_ids=["front-zone-controller", "rear-zone-controller", "cabin-zone-controller", "hv-junction"], created_features=["robotic placements", "bonded terminals"], automation=AutomationClass.unknown, cycle_time_s=94.0, evidence_ids=[EVIDENCE_PROCESS]),
+        OperationDefinition(id="op-040", name="Continuity and isolation test", station="test-01", resource="automated electrical tester", consumed_part_ids=["sill-panels", "hv-junction"], created_features=["signed continuity record", "signed isolation record"], automation=AutomationClass.unknown, cycle_time_s=52.0, evidence_ids=[EVIDENCE_PROCESS]),
+        OperationDefinition(id="op-050", name="Install and seal battery pack", station="battery-01", resource="AGV lift and fastening robots", consumed_part_ids=["battery-enclosure", "battery-modules", "battery-management"], created_features=["sealed structural pack joint"], automation=AutomationClass.unknown, cycle_time_s=126.0, evidence_ids=[EVIDENCE_PROCESS]),
+        OperationDefinition(id="op-060", name="Install drive units and thermal loop", station="drive-01", resource="dual robot cell", consumed_part_ids=["front-motor", "rear-motor", "front-inverter", "rear-inverter", "thermal-loop"], created_features=["drive mounts", "thermal connections"], automation=AutomationClass.assisted, cycle_time_s=155.0, evidence_ids=[EVIDENCE_PROCESS]),
+        OperationDefinition(id="op-070", name="Install suspension, steering, brakes, wheels and tires", station="chassis-01", resource="four-corner robot cell", consumed_part_ids=["suspension", "steering", "brakes", "wheels", "tires"], created_features=["aligned corner modules"], automation=AutomationClass.assisted, cycle_time_s=188.0, evidence_ids=[EVIDENCE_PROCESS]),
+        OperationDefinition(id="op-080", name="Install cabin, glazing and restraints", station="trim-01", resource="robots plus manual safety work", consumed_part_ids=["seats", "interior", "glazing", "restraints"], created_features=["trimmed cabin"], automation=AutomationClass.manual, cycle_time_s=420.0, evidence_ids=[EVIDENCE_PROCESS]),
+        OperationDefinition(id="op-090", name="Join and seal body shell", station="body-02", resource="joining and metrology cell", consumed_part_ids=["body-shell", "closures", "fasteners-seals"], created_features=["closed body", "measured gaps"], automation=AutomationClass.unknown, cycle_time_s=176.0, evidence_ids=[EVIDENCE_PROCESS]),
+        OperationDefinition(id="op-100", name="Connect serviceable exceptions", station="electrical-01", resource="robot-assisted operator", consumed_part_ids=["service-links", "lamps", "sensors"], created_features=["service disconnects", "sensor connections"], automation=AutomationClass.manual, cycle_time_s=255.0, evidence_ids=[EVIDENCE_PROCESS]),
+        OperationDefinition(id="op-110", name="Coat and paint exterior", station="paint-01", resource="robot paint line", consumed_part_ids=["body-shell"], created_features=["corrosion protection", "pearl exterior finish"], automation=AutomationClass.unknown, cycle_time_s=310.0, evidence_ids=[EVIDENCE_PROCESS]),
+        OperationDefinition(id="op-120", name="Software, calibration and end-of-line test", station="eol-01", resource="automated dynamometer and diagnostics", consumed_part_ids=["central-compute", "battery-management"], created_features=["configuration record", "EOL evidence bundle"], automation=AutomationClass.assisted, cycle_time_s=360.0, evidence_ids=[EVIDENCE_PROCESS]),
+    ]
+
+
+def validation_cases():
+    return [
+        ValidationCaseDefinition(id="dvp-drive-energy", name="Longitudinal drive, brake, regeneration, and energy balance", domain="vehicle-dynamics", authority="Sema internal verification; not homologation evidence", method="20 Hz coupled reduced-model step and exact terminal-power residual", status=QualificationStatus.executable_reduced, fidelity=Fidelity.reduced, evidence_ids=[EVIDENCE_CONCEPT, EVIDENCE_ELECTRICAL]),
+        ValidationCaseDefinition(id="dvp-lateral-yaw", name="Steering and crosswind lateral/yaw response", domain="vehicle-dynamics", authority="Sema internal verification; external maneuver correlation required", method="reduced bicycle model with axle load transfer and friction-circle limits", status=QualificationStatus.executable_reduced, fidelity=Fidelity.reduced, evidence_ids=[EVIDENCE_CONCEPT]),
+        ValidationCaseDefinition(id="dvp-aero-crosswind", name="Apparent-wind aerodynamic loads", domain="aerodynamics", authority="Sema internal verification; governing CFD absent", method="analytic drag, lift, side force, pressure, and held-out coefficient residual", status=QualificationStatus.executable_reduced, fidelity=Fidelity.reduced, evidence_ids=[EVIDENCE_CONCEPT]),
+        ValidationCaseDefinition(id="dvp-pack-electrothermal", name="Pack equivalent-circuit and component thermal duty", domain="battery", authority="Sema internal verification; cell and pack correlation required", method="open-circuit voltage, internal resistance, loss, SoC, and lumped thermal integration", status=QualificationStatus.executable_reduced, fidelity=Fidelity.reduced, evidence_ids=[EVIDENCE_ELECTRICAL, EVIDENCE_OPEN_BMS]),
+        ValidationCaseDefinition(id="dvp-body-torsion", name="Body-in-white static torsional stiffness", domain="structure", authority="OEM target and solver practice must be supplied", method="implicit structural FEA with suspension hard-point reactions and mesh convergence", status=QualificationStatus.blocked_missing_evidence, fidelity=Fidelity.unknown, evidence_ids=[EVIDENCE_CONCEPT]),
+        ValidationCaseDefinition(id="dvp-modal-nvh", name="Body and full-vehicle modal/NVH response", domain="structure", authority="OEM target and correlation measurements must be supplied", method="normal modes, frequency response, road-input transfer paths, and test correlation", status=QualificationStatus.blocked_missing_evidence, fidelity=Fidelity.unknown, evidence_ids=[EVIDENCE_CONCEPT]),
+        ValidationCaseDefinition(id="dvp-frontal-crash", name="Frontal crash and restraint response", domain="crash", authority="Candidate baseline: UNECE frontal-impact requirements and Euro NCAP 2026 Crash Protection", method="explicit nonlinear FE vehicle, dummy, restraint, intrusion, and post-crash HV analysis", status=QualificationStatus.planned_external, fidelity=Fidelity.unknown, evidence_ids=[EVIDENCE_TESLA_SERVICE]),
+        ValidationCaseDefinition(id="dvp-side-pole-crash", name="Side and pole impact", domain="crash", authority="Candidate baseline: UNECE R95/R135 and Euro NCAP 2026 Crash Protection", method="explicit nonlinear FE side structure, occupant, battery intrusion, and HV isolation analysis", status=QualificationStatus.planned_external, fidelity=Fidelity.unknown, evidence_ids=[EVIDENCE_TESLA_SERVICE]),
+        ValidationCaseDefinition(id="dvp-roof-rollover", name="Roof strength and rollover protection", domain="crash", authority="Applicable market and vehicle-category requirements must be frozen", method="quasi-static roof load plus explicit rollover and restraint analysis", status=QualificationStatus.planned_external, fidelity=Fidelity.unknown, evidence_ids=[EVIDENCE_CONCEPT]),
+        ValidationCaseDefinition(id="dvp-post-crash-hv", name="Post-crash electrical safety and rescue", domain="electrical-safety", authority="Candidate baseline: FMVSS 305a/GTR 20 and Euro NCAP 2026 Post-Crash Safety", method="HV isolation, electrical shock, electrolyte, thermal-event warning, door access, and emergency-response evidence", status=QualificationStatus.planned_external, fidelity=Fidelity.unknown, evidence_ids=[EVIDENCE_ELECTRICAL]),
+        ValidationCaseDefinition(id="dvp-reess-safety", name="Rechargeable energy storage system safety", domain="battery", authority="Candidate baseline: UNECE R100; applicable revision and approval scope must be frozen", method="mechanical integrity, vibration, thermal shock, fire, external short, overcharge, over-discharge, over-temperature, and propagation evidence", status=QualificationStatus.planned_external, fidelity=Fidelity.unknown, evidence_ids=[EVIDENCE_OPEN_BMS]),
+        ValidationCaseDefinition(id="dvp-emc", name="Vehicle and component EMC", domain="electrical-safety", authority="Candidate baseline: UNECE R10/CISPR 25 plus customer limits", method="emissions, immunity, transient, grounding, shielding, and communication robustness tests", status=QualificationStatus.planned_external, fidelity=Fidelity.unknown, evidence_ids=[EVIDENCE_ELECTRICAL]),
+        ValidationCaseDefinition(id="dvp-durability", name="Road-load and environmental durability", domain="durability", authority="Customer duty cycle, proving-ground spectrum, and life targets must be supplied", method="multiaxial road-load acquisition, fatigue, thermal cycling, corrosion, ingress, and accelerated-life correlation", status=QualificationStatus.blocked_missing_evidence, fidelity=Fidelity.unknown, evidence_ids=[EVIDENCE_CONCEPT]),
+        ValidationCaseDefinition(id="dvp-manufacturing-cell", name="Robot reach, collision, joining, and process capability", domain="manufacturing", authority="Supplier cell, tooling, tolerance, and process-capability evidence must be supplied", method="offline robot programming, reach/collision, line balance, joining coupons, metrology, and capability study", status=QualificationStatus.blocked_missing_evidence, fidelity=Fidelity.unknown, evidence_ids=[EVIDENCE_PROCESS]),
+        ValidationCaseDefinition(id="dvp-functional-safety", name="Functional-safety lifecycle and safety validation", domain="governance", authority="Candidate baseline: ISO 26262; item definition and HARA remain owner work", method="requirements traceability, HARA, ASIL decomposition, dependent-failure analysis, verification, and safety case", status=QualificationStatus.reference_only, fidelity=Fidelity.excluded, evidence_ids=[EVIDENCE_ELECTRICAL]),
+    ]
+
+
+def evidence_records():
+    return [
+        EvidenceRecord(id=EVIDENCE_EXTERIOR, kind=EvidenceClass.provenance, source="Printables model 1111101 / STL 4641564", summary="CC BY 4.0 community-reference exterior normalized into bounded presentation LODs; not OEM CAD", fidelity=Fidelity.derived, accepted=true),
+        EvidenceRecord(id=EVIDENCE_CONCEPT, kind=EvidenceClass.provenance, source="CircuitFrame explicit engineered assumptions", summary="Visible subsystem reconstruction with non-authoritative geometry, materials, mass, interfaces, and placement", fidelity=Fidelity.reduced, accepted=true),
+        EvidenceRecord(id=EVIDENCE_ELECTRICAL, kind=EvidenceClass.computational, source="Sema electrical equations", summary="Bounded concept topology without source-validated physical routing", fidelity=Fidelity.reduced, accepted=true),
+        EvidenceRecord(id=EVIDENCE_PROCESS, kind=EvidenceClass.manufacturing, source="CircuitFrame deterministic process demonstrator", summary="Scripted operation graph without sourced production process or robot feasibility", fidelity=Fidelity.reduced, accepted=false),
+        EvidenceRecord(id=EVIDENCE_TESLA_SERVICE, kind=EvidenceClass.provenance, source="Tesla Service Model Y SOP3 Berlin public documentation", summary="Official electrical, connector, collision-repair, and dimensional discovery source; remote reference only and not OEM CAD authority", fidelity=Fidelity.derived, accepted=false),
+        EvidenceRecord(id=EVIDENCE_OPEN_BMS, kind=EvidenceClass.computational, source="ENNOID-BMS commit daf72c927d4134cad95bb57da6d85807adf948b0", summary="Ingested GPL-3.0 repository snapshot with modular up-to-400-V BMS datasheet and KiCad schematics; separate comparator, not an 800 V vehicle design", fidelity=Fidelity.derived, accepted=false),
+        EvidenceRecord(id=EVIDENCE_TABBY_CAD, kind=EvidenceClass.provenance, source="Open Motors TABBY EVO 2015 open CAD release metadata", summary="CC-BY-SA-4.0 open-EV CAD candidate kept separate; historical binaries were unavailable and therefore were not ingested", fidelity=Fidelity.illustrative, accepted=false),
+    ]
+
+
+def source_records():
+    return [
+        SourceRecord(
+            id=EXTERIOR_SOURCE_ID,
+            authority=SourceAuthority.licensed_benchmark,
+            provider="Spark Models and SueRoger via Printables",
+            vehicle_model="Tesla Model Y community-reference exterior",
+            source_revision="printables-model-1111101-stl-4641564",
+            artifact_kind="attributed CC BY 4.0 binary STL and deterministic web GLB LODs",
+            rights_scope="rendering, adaptation, and attributed visualization export under CC BY 4.0; no Tesla endorsement, OEM CAD, manufacturing, or safety authority",
+            digest="aaf8a0da316b913b4559bcaa84f5a8cb9ae3e306b1297ee5d6e53b0c9ce0561b",
+            fidelity=Fidelity.derived,
+            render_allowed=true,
+            simulation_allowed=false,
+            export_allowed=true,
+        ),
+        SourceRecord(
+            id=ASSUMPTION_SOURCE_ID,
+            authority=SourceAuthority.engineered_assumption,
+            provider="CircuitFrame Sema reconstruction",
+            vehicle_model="CircuitFrame Model Y reference reconstruction",
+            source_revision="configuration-revision-1",
+            artifact_kind="explicit subsystem geometry, property, E/E, and process assumptions",
+            rights_scope="evidence-labelled demo rendering, reduced simulation, and manifest export only; no production, homologation, or safety claim",
+            digest="circuitframe-gt-01-revision-1",
+            fidelity=Fidelity.reduced,
+            render_allowed=true,
+            simulation_allowed=true,
+            export_allowed=true,
+        ),
+        SourceRecord(
+            id=TESLA_SERVICE_SOURCE_ID,
+            authority=SourceAuthority.open_research,
+            provider="Tesla Service",
+            vehicle_model="Model Y SOP3 Berlin public service reference",
+            source_revision="non-structural-pack-2022-01-06--2024-05-06",
+            artifact_kind="remote electrical, connector, collision-repair, and dimensional indexes",
+            rights_scope="reference discovery only; documents are not redistributed and confer no OEM CAD, production, or homologation authority",
+            digest="86c98870e71b10d06f481d24eab75201796d623b973a8395c7b3ccfded3ecb40",
+            fidelity=Fidelity.derived,
+            render_allowed=false,
+            simulation_allowed=false,
+            export_allowed=false,
+        ),
+        SourceRecord(
+            id=OPEN_BMS_SOURCE_ID,
+            authority=SourceAuthority.open_research,
+            provider="ENNOID-BMS open-source project",
+            vehicle_model="Modular BMS reference for packs up to 400 V",
+            source_revision="daf72c927d4134cad95bb57da6d85807adf948b0",
+            artifact_kind="metadata and digest manifest for an optional external KiCad source checkout",
+            rights_scope="repository declares GPL-3.0; source artifacts are not redistributed here; explicit external source root plus legal and engineering review required",
+            digest="b393ebda17485f3b123c64f6a081241a070665726e24864e152d8a8aef7e8cac",
+            fidelity=Fidelity.derived,
+            render_allowed=false,
+            simulation_allowed=false,
+            export_allowed=false,
+        ),
+        SourceRecord(
+            id=TABBY_CAD_SOURCE_ID,
+            authority=SourceAuthority.open_research,
+            provider="Open Motors, formerly OSVehicle",
+            vehicle_model="TABBY EVO open EV platform",
+            source_revision="2-seat-v0.1-and-4-seat-v0.1-2015",
+            artifact_kind="CC-BY-SA-4.0 STEP/2D CAD release metadata; binaries unavailable",
+            rights_scope="separate CAD/process comparator only; no Model Y or CircuitFrame identity, geometry, or validation authority",
+            digest="678563eec503b99ddfadd78253e82a24dd5d67c69031494601230dd113f7c9ae",
+            fidelity=Fidelity.illustrative,
+            render_allowed=false,
+            simulation_allowed=false,
+            export_allowed=false,
+        ),
+    ]
+
+
+def source_bindings():
+    mut bindings = []
+    for part in vehicle_parts():
+        if part.id == "body-shell" or part.id == "wheels" or part.id == "tires" or part.id == "lamps" or part.id == "glazing" or part.id == "closures":
+            bindings.append(SourceBinding(entity_id=part.id, source_record_id=EXTERIOR_SOURCE_ID, source_entity_id="monolithic-exterior-envelope", fidelity=Fidelity.derived))
+        else:
+            bindings.append(SourceBinding(entity_id=part.id, source_record_id=ASSUMPTION_SOURCE_ID, source_entity_id=part.id, fidelity=Fidelity.reduced))
+    return bindings
+
+
+pub def source_gate() -> dict[str, any] !{}:
+    bindings = source_bindings()
+    ensure len(bindings) == len(vehicle_parts())
+    mut accepted_source_records = 0
+    mut assumption_records = 0
+    mut reference_only_records = 0
+    for source in source_records():
+        if source.authority == SourceAuthority.licensed_benchmark:
+            accepted_source_records = accepted_source_records + 1
+        elif source.authority == SourceAuthority.engineered_assumption:
+            assumption_records = assumption_records + 1
+        else:
+            reference_only_records = reference_only_records + 1
+    return {
+        "status": "partial",
+        "presentation_qualified": true,
+        "physical_completeness": false,
+        "reason": "attributed CC BY exterior and FreeCAD/OCCT mechanical assembly loaded; product authority, certified materials and mass, process capability, and validation remain assumption-tagged or incomplete",
+        "current_asset_role": "community-reference exterior plus source-gated parametric mechanical reconstruction",
+        "accepted_source_records": accepted_source_records,
+        "assumption_records": assumption_records,
+        "reference_only_records": reference_only_records,
+        "bound_fixture_groups": 0,
+        "bound_reconstruction_groups": len(bindings),
+        "planned_configurations": ["conventional", "circuitframe"],
+        "shared_reference_identity_required": true,
+        "exterior_asset_manifest": "/assets/vehicle/manifest.json",
+        "source_mesh_sha256": "aaf8a0da316b913b4559bcaa84f5a8cb9ae3e306b1297ee5d6e53b0c9ce0561b",
+        "exterior_lods": [
+            {"id": "hero", "path": "/assets/vehicle/model-y-hero.glb", "sha256": "4d6657c313118c7978398ba2e8d6f5888208e03f626848ec5c6c3db90facd088"},
+            {"id": "medium", "path": "/assets/vehicle/model-y-medium.glb", "sha256": "c41f343f29a838f9bc11b494bfeb830b29d64794fe929349574a6f7b4ba9af3e"},
+            {"id": "compact", "path": "/assets/vehicle/model-y-compact.glb", "sha256": "c6070775ae904dd238457583e70f84b3514092cf6661fd3d2103419e625257c1"},
+        ],
+        "mechanical_asset_manifest": "/assets/mechanical/manifest.json",
+        "mechanical_authority": "FreeCAD/OCCT parametric engineering reconstruction from declared dimensional assumptions; not OEM manufacturing CAD",
+        "mechanical_features": 1005,
+        "mechanical_lods": [
+            {"id": "hero", "path": "/assets/mechanical/circuitframe-mechanical-hero.glb", "sha256": "47533dcfe24eaa7191e84b5064fc82163ac49fcf3c18eae6f768ca4d3d9e440f"},
+            {"id": "medium", "path": "/assets/mechanical/circuitframe-mechanical-medium.glb", "sha256": "121910ada7a5c05ab46b89be9ca597258b5342bd968d8464428e51f3203af189"},
+            {"id": "compact", "path": "/assets/mechanical/circuitframe-mechanical-compact.glb", "sha256": "b92d4bd80740c7cee2bf4b485dbb1398f850e03cd09019e2d99d1e182722b156"},
+        ],
+        "attribution": "Tesla Model Y (high detail) by Spark Models, remixed from SueRoger, CC BY 4.0",
+        "branding_review_status": "front and rear badge triangles removed and replaced by neutral surfaces; final legal review open",
+    }
+
+
+pub def completeness_report(configuration_variant: str) -> CompletenessReport !{}:
+    parts = vehicle_parts()
+    operations = manufacturing_operations(configuration_variant)
+    mut instances = 0
+    mut unknown = 0
+    for part in parts:
+        instances = instances + part.count
+    for operation in operations:
+        if operation.automation == AutomationClass.unknown:
+            unknown = unknown + 1
+    return CompletenessReport(
+        profile="major_assembly_incomplete",
+        declared_parts=len(parts),
+        declared_instances=instances,
+        declared_nets=len(vehicle_nets(configuration_variant)),
+        declared_operations=len(operations),
+        unterminated_required_ports=0,
+        required_port_inventory_complete=false,
+        unknown_operations=unknown,
+        major_assembly_complete=false,
+        production_complete=false,
+        exclusions=["required mechanical, electrical, thermal, fluid, control, and service ports are not yet inventoried; zero unterminated ports is therefore not claimed", "CC BY community exterior is dimensionally normalized presentation geometry, not OEM CAD", "all non-exterior geometry, mass properties, interfaces, and placements remain bounded engineered assumptions", "physical circuit routing and manufacturing feasibility are not validated", "fasteners represented as counted families", "airbag inflator internals opaque", "semiconductor die internals opaque", "tire compound formulation opaque", "manufacturing CAD authority not claimed"],
+    )
+
+
+pub def vehicle_manifest(configuration_variant: str) -> dict[str, any] !{}:
+    identity = vehicle_identity()
+    report = completeness_report(configuration_variant)
+    ensure identity.id == CONFIGURATION_ID
+    ensure not report.major_assembly_complete and not report.production_complete
+    return {
+        "schema": "sema.circuitframe-vehicle-manifest/v3",
+        "configuration_variant": configuration_variant,
+        "configuration_delta": {
+            "shared_identity": CONFIGURATION_ID,
+            "changed_part_ids": ["sill-panels", "service-links"],
+            "changed_net_ids": ["hv-pack-front", "hv-pack-rear", "hv-dcdc", "lv-zones", "data-backbone", "front-drive-control", "rear-drive-control", "thermal-sensors"],
+            "removed_features": ["structural conductors", "printed short links"] if configuration_variant == "conventional" else ["branched copper harness routes"],
+            "added_features": ["branched copper harness routes"] if configuration_variant == "conventional" else ["protected structural conductors", "printed short links"],
+            "authority": "configuration delta is a bounded engineered comparison, not production routing",
+        },
+        "identity": identity,
+        "parts": vehicle_parts(),
+        "nets": vehicle_nets(configuration_variant),
+        "operations": manufacturing_operations(configuration_variant),
+        "validation_cases": validation_cases(),
+        "evidence": evidence_records(),
+        "sources": source_records(),
+        "source_bindings": source_bindings(),
+        "source_gate": source_gate(),
+        "completeness": report,
+    }
+
+
+test "major assembly profile remains incomplete without required port inventory":
+    report = completeness_report("circuitframe")
+    ensure not report.major_assembly_complete
+    ensure not report.required_port_inventory_complete
+    ensure not report.production_complete
+    ensure report.declared_parts >= 35
+    ensure report.declared_instances > report.declared_parts
+    ensure report.declared_nets >= 8
+    ensure report.declared_operations >= 10
+    ensure report.unknown_operations > 0
+
+
+test "sourced exterior qualifies presentation without physical authority":
+    gate = source_gate()
+    ensure gate["status"] == "partial"
+    ensure gate["presentation_qualified"] == true
+    ensure gate["physical_completeness"] == false
+    ensure gate["accepted_source_records"] == 1
+    ensure gate["bound_fixture_groups"] == 0
+    ensure len(source_bindings()) == len(vehicle_parts())
+
+
+test "qualification matrix separates executable reduced checks from external evidence":
+    cases = validation_cases()
+    mut executable = 0
+    mut external = 0
+    for validation_case in cases:
+        if validation_case.status == QualificationStatus.executable_reduced:
+            executable = executable + 1
+        if validation_case.status == QualificationStatus.planned_external or validation_case.status == QualificationStatus.blocked_missing_evidence:
+            external = external + 1
+    ensure len(cases) >= 15
+    ensure executable == 4
+    ensure external >= 10

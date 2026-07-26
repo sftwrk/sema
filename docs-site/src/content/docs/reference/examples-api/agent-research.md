@@ -24,7 +24,7 @@ sema assure examples/agent-research --grade silver
 
 assure silver
 
-def search(query: str) -> str !{}:
+def search(query: str):
     return "source:" + query
 
 agent researcher(question: str) -> str by research_model:
@@ -43,7 +43,7 @@ circuit synthesize(questions: list[str]) -> str !{model.invoke}:
     evidence = parallel [researcher(question) for question in questions]
     return writer(evidence)
 
-def main() -> str !{model.invoke}:
+def main() !{model.invoke}:
     result = synthesize(["energy storage", "grid reliability", "source quality"])
     print(result)
     return result
@@ -58,7 +58,7 @@ Durable research fan-out/fan-in with typed native agents.
 # `def search`
 
 ```sema
-def search(query: str) -> str !{}
+def search(query: str)
 ```
 
 **Parameters**
@@ -66,10 +66,6 @@ def search(query: str) -> str !{}
 | name | type |
 |---|---|
 | `query` | `str` |
-
-**Returns** `str`
-
-**Effects** `!{}`
 
 # `agent researcher`
 
@@ -118,10 +114,8 @@ circuit synthesize(questions: list[str]) -> str !{model.invoke}
 # `def main`
 
 ```sema
-def main() -> str !{model.invoke}
+def main() !{model.invoke}
 ```
-
-**Returns** `str`
 
 **Effects** `!{model.invoke}`
 

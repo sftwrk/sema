@@ -3,24 +3,24 @@
 assure silver
 
 
-enum FidelityClass:
+pub enum FidelityClass:
     canonical | derived | interpolated | illustrative | unknown
 
 
-enum VisualScale:
+pub enum VisualScale:
     field_quantum | atomic | molecular | cellular | tissue
 
 
-enum GeometryOrigin:
+pub enum GeometryOrigin:
     measured | simulated | reconstructed | illustrative | unknown
 
 
-enum EquationUpdateKind:
+pub enum EquationUpdateKind:
     state_step | parameter_transition | structural_transition
 
 
 
-struct EntityFocusPath:
+pub struct EntityFocusPath:
     path_id: str
     entity_ids: list[str]
     selected_depth: int
@@ -29,7 +29,7 @@ struct EntityFocusPath:
     invariant selected_depth >= 0 and selected_depth < len(entity_ids)
 
 
-struct ComplexityScenario:
+pub struct ComplexityScenario:
     id: str
     glucose_millimolar: f64
     oxygen_fraction: f64
@@ -103,7 +103,7 @@ struct BiologicalEditDecision:
     invariant len(reason) > 0
 
 
-def biological_edit_operation_valid(operation: BiologicalEditOperation, atom_count: int) -> bool !{}:
+def biological_edit_operation_valid(operation: BiologicalEditOperation, atom_count: int):
     require atom_count > 0
     if operation.kind == BiologicalEditKind.bond_form or operation.kind == BiologicalEditKind.bond_break:
         return operation.atom_index_a >= 0 and operation.atom_index_a < atom_count and operation.atom_index_b >= 0 and operation.atom_index_b < atom_count and operation.atom_index_a != operation.atom_index_b
@@ -112,7 +112,7 @@ def biological_edit_operation_valid(operation: BiologicalEditOperation, atom_cou
     return operation.scalar > 0.0
 
 
-def admit_biological_edit(plan: BiologicalEditPlan, budget: BiologicalEditBudget) -> BiologicalEditDecision !{}:
+def admit_biological_edit(plan: BiologicalEditPlan, budget: BiologicalEditBudget):
     if len(plan.operations) > budget.max_operations:
         return BiologicalEditDecision(request_id=plan.request_id, admissible=false, live_computed=false, scientific_fidelity=FidelityClass.illustrative, accepted_operations=0, reason="compiled edit exceeds the operation budget")
     if budget.candidate_visible_instances > budget.max_visible_instances:
@@ -128,7 +128,7 @@ def admit_biological_edit(plan: BiologicalEditPlan, budget: BiologicalEditBudget
     return BiologicalEditDecision(request_id=plan.request_id, admissible=true, live_computed=true, scientific_fidelity=FidelityClass.illustrative, accepted_operations=len(plan.operations), reason="bounded edit admitted to the live computed visual simulation")
 
 
-struct FieldOfViewBudget:
+pub struct FieldOfViewBudget:
     field_of_view_m: f64
     candidate_instances: int
     required_upload_bytes: int
@@ -145,7 +145,7 @@ struct FieldOfViewBudget:
     invariant max_update_hz > 0
 
 
-struct MultiscaleComputeDecision:
+pub struct MultiscaleComputeDecision:
     scale: VisualScale
     field_of_view_m: f64
     visible_instances: int
@@ -158,7 +158,7 @@ struct MultiscaleComputeDecision:
     invariant len(reason) > 0
 
 
-def visual_scale_for_field(field_of_view_m: f64) -> VisualScale !{}:
+def visual_scale_for_field(field_of_view_m: f64):
     require field_of_view_m >= 0.000000001 and field_of_view_m <= 0.001
     if field_of_view_m <= 0.00000001:
         return VisualScale.atomic
@@ -169,7 +169,7 @@ def visual_scale_for_field(field_of_view_m: f64) -> VisualScale !{}:
     return VisualScale.tissue
 
 
-def decide_multiscale_compute(budget: FieldOfViewBudget) -> MultiscaleComputeDecision !{}:
+pub def decide_multiscale_compute(budget: FieldOfViewBudget) -> MultiscaleComputeDecision !{}:
     scale = visual_scale_for_field(budget.field_of_view_m)
     visible_instances = min(budget.candidate_instances, budget.max_visible_instances)
     update_hz = min(budget.desired_update_hz, budget.max_update_hz)
@@ -180,13 +180,13 @@ def decide_multiscale_compute(budget: FieldOfViewBudget) -> MultiscaleComputeDec
     return MultiscaleComputeDecision(scale=scale, field_of_view_m=budget.field_of_view_m, visible_instances=visible_instances, update_hz=update_hz, admissible=true, reason="field-of-view population admitted")
 
 
-def focus_path_valid(path: EntityFocusPath) -> bool !{}:
+pub def focus_path_valid(path: EntityFocusPath) -> bool !{}:
     for entity_id in path.entity_ids:
         if len(entity_id) == 0:
             return false
     return true
 
-struct EquationTermSample:
+pub struct EquationTermSample:
     term_id: str
     symbol: str
     value: f64
@@ -198,7 +198,7 @@ struct EquationTermSample:
     invariant len(owner_model_id) > 0
 
 
-struct EquationStateSample:
+pub struct EquationStateSample:
     entity_id: str
     model_id: str
     model_version: int
@@ -220,7 +220,7 @@ struct EquationStateSample:
     invariant len(cause) > 0
 
 
-struct VisualPrimitiveBinding:
+pub struct VisualPrimitiveBinding:
     primitive_id: str
     entity_id: str
     observation_id: str
@@ -237,7 +237,7 @@ struct VisualPrimitiveBinding:
     invariant len(source_algorithm) > 0
 
 
-struct VisualObservationEnvelope:
+pub struct VisualObservationEnvelope:
     schema: str
     scenario_id: str
     run_id: str
@@ -270,7 +270,7 @@ struct VisualObservationEnvelope:
     invariant interpolation_ratio >= 0.0 and interpolation_ratio <= 1.0
 
 
-def distinct_binding_ids(bindings: list[VisualPrimitiveBinding]) -> bool !{}:
+def distinct_binding_ids(bindings: list[VisualPrimitiveBinding]):
     mut seen: list[str] = []
     for binding in bindings:
         for primitive_id in seen:
@@ -283,7 +283,7 @@ def distinct_binding_ids(bindings: list[VisualPrimitiveBinding]) -> bool !{}:
 def equations_cover_canonical_bindings(
     bindings: list[VisualPrimitiveBinding],
     equations: list[EquationStateSample],
-) -> bool !{}:
+):
     for binding in bindings:
         if binding.fidelity == FidelityClass.canonical:
             mut found = false
@@ -295,7 +295,7 @@ def equations_cover_canonical_bindings(
     return true
 
 
-def validate_visual_observation(frame: VisualObservationEnvelope) -> bool !{}:
+pub def validate_visual_observation(frame: VisualObservationEnvelope) -> bool !{}:
     if not distinct_binding_ids(frame.bindings):
         return false
     for binding in frame.bindings:
@@ -322,7 +322,7 @@ def unknown_binding(
     state_version: int,
     scale: VisualScale,
     reason: str,
-) -> VisualPrimitiveBinding !{}:
+):
     require len(reason) > 0
     return VisualPrimitiveBinding(
         primitive_id=primitive_id,
@@ -337,11 +337,11 @@ def unknown_binding(
     )
 
 
-enum VisualRepresentation:
+pub enum VisualRepresentation:
     particles | topology_bonds | occupancy_envelope | scalar_volume | segmented_volume | instanced_cells | instanced_organelles | instanced_vessels | instanced_proteins
 
 
-struct SemanticScaleSource:
+pub struct SemanticScaleSource:
     source_id: str
     scale: VisualScale
     minimum_length_m: f64
@@ -399,15 +399,15 @@ struct MultiscaleCouplingEdge:
     invariant len(evidence_ids) <= 128
 
 
-def detail_refinement_admissible(binding: ScaleDetailBinding, parent_entity_id: str) -> bool !{}:
+def detail_refinement_admissible(binding: ScaleDetailBinding, parent_entity_id: str):
     return binding.parent_selector == parent_entity_id and binding.parent_scale != binding.child_scale and len(binding.evidence_ids) > 0
 
 
-def coupling_claim_admissible(edge: MultiscaleCouplingEdge) -> bool !{}:
+def coupling_claim_admissible(edge: MultiscaleCouplingEdge):
     return edge.validated and len(edge.evidence_ids) > 0
 
 
-struct ViewportQuery:
+pub struct ViewportQuery:
     query_id: str
     requested_scale: VisualScale
     field_of_view_m: f64
@@ -421,7 +421,7 @@ struct ViewportQuery:
     invariant resolution_version >= 0
 
 
-struct SemanticZoomDecision:
+pub struct SemanticZoomDecision:
     query_id: str
     requested_scale: VisualScale
     rendered_scale: VisualScale
@@ -437,7 +437,7 @@ struct SemanticZoomDecision:
     invariant len(reason) > 0
 
 
-def decide_semantic_zoom(query: ViewportQuery, sources: list[SemanticScaleSource]) -> SemanticZoomDecision !{}:
+pub def decide_semantic_zoom(query: ViewportQuery, sources: list[SemanticScaleSource]) -> SemanticZoomDecision !{}:
     for source in sources:
         if source.scale != query.requested_scale:
             continue

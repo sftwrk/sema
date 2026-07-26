@@ -19,7 +19,7 @@ from graphrag.api import handle, json_ints, json_floats, json_answer
 
 _CACHE = dict([])
 
-def load_corpus() -> list[str] !{fs.read}:
+def load_corpus() !{fs.read}:
     raw = io.lines("corpus.txt")
     lines = []
     for l in raw:
@@ -27,18 +27,18 @@ def load_corpus() -> list[str] !{fs.read}:
             lines.append(l)
     return lines
 
-def get_index() -> GraphRAG !{fs.read}:
+def get_index() !{fs.read}:
     if not _CACHE.has("g"):
         _CACHE.set("g", build_index(load_corpus(), 96, 32, 3))
     return _CACHE.get("g")
 
-def api_query(q: str) -> str !{fs.read}:
+def api_query(q: str) !{fs.read}:
     return json_answer(get_index().query(q, 3))
 
-def api_search(q: str) -> str !{fs.read}:
+def api_search(q: str) !{fs.read}:
     return "{\"ids\": " + json_ints(get_index().full_text_search(q)) + "}"
 
-def main() -> None !{fs.read, net.connect, net.listen, observe.record, clock.read, env.read, ui.render}:
+def main() !{fs.read, net.connect, net.listen, observe.record, clock.read, env.read, ui.render}:
     dim = 96
     kdim = 32
     kn = 3

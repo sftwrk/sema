@@ -7,7 +7,7 @@ lambdas over an immutable state (Sema forbids a lambda mutating captured state,
 which keeps the loop parallel-safe).
 """
 
-def loop_until(init: any, max_iters: int, step: fn, done: fn) -> any !{}:
+pub def loop_until(init: any, max_iters: int, step: fn, done: fn) -> any !{}:
     mut s = init
     mut n = 0
     while n < max_iters:

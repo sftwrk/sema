@@ -12,14 +12,27 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 RUN_ROOT = PROJECT_ROOT / "runs"
 GAS_CONSTANT_KJ_MOL_K = 0.00831446261815324
 
+def confined_project_path(raw_path: str, root: Path, error: str) -> Path:
+    path = Path(raw_path)
+    if path.is_absolute():
+        raise ValueError(f"{error}: absolute paths are not allowed")
+    resolved = (PROJECT_ROOT / path).resolve()
+    if not resolved.is_relative_to(root.resolve()):
+        raise ValueError(f"{error}: logical path is outside {root.relative_to(PROJECT_ROOT)}")
+    return resolved
+
+
+def logical_project_path(path: Path) -> str:
+    resolved = path.resolve()
+    if not resolved.is_relative_to(PROJECT_ROOT):
+        raise ValueError("InsulinInputInvalid: logical path is outside project root")
+    return resolved.relative_to(PROJECT_ROOT).as_posix()
+
+
+
 
 def confined_file(raw_path: str, root: Path, max_bytes: int) -> tuple[Path, bytes]:
-    path = Path(raw_path)
-    if not path.is_absolute():
-        path = PROJECT_ROOT / path
-    path = path.resolve()
-    if not path.is_relative_to(root.resolve()):
-        raise ValueError(f"InsulinInputInvalid: {path} is outside {root}")
+    path = confined_project_path(raw_path, root, "InsulinInputInvalid")
     payload = path.read_bytes()
     if len(payload) > max_bytes:
         raise ValueError("ResourceLimit: insulin input exceeds artifact contract")
@@ -117,13 +130,7 @@ def evaluate_profile(config_path: str) -> tuple[dict[str, Any], dict[str, Any]]:
 
 
 def confined_output(raw_path: str) -> Path:
-    path = Path(raw_path)
-    if not path.is_absolute():
-        path = PROJECT_ROOT / path
-    path = path.resolve()
-    if not path.is_relative_to(RUN_ROOT.resolve()):
-        raise ValueError("InsulinOutputInvalid: output is outside runs")
-    return path
+    return confined_project_path(raw_path, RUN_ROOT, "InsulinOutputInvalid")
 
 
 def write_result(result: dict[str, Any], validation: dict[str, Any], output_path: str) -> dict[str, Any]:
@@ -134,7 +141,7 @@ def write_result(result: dict[str, Any], validation: dict[str, Any], output_path
         raise ValueError("ResourceLimit: insulin result exceeds output contract")
     output.write_bytes(payload)
     bridge_result = dict(result)
-    bridge_result["result_path"] = str(output)
+    bridge_result["result_path"] = logical_project_path(output)
     return bridge_result
 
 
@@ -167,7 +174,7 @@ def run_profile(config_path: str, oracle_path: str, output_path: str) -> dict[st
     )
     direct_parity_pass = all(result[field] == oracle.get(field) for field in parity_fields)
     result["direct_oracle_result_sha256"] = expected
-    result["direct_oracle_path"] = str(oracle_file)
+    result["direct_oracle_path"] = logical_project_path(oracle_file)
     result["direct_parity_pass"] = direct_parity_pass
     result["validated"] = result["validated"] and direct_parity_pass
     result["evidence_class"] = (

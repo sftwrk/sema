@@ -15,12 +15,12 @@ tokens through the same path.
 """
 
 # Over-spend a call budget so the third call trips the cap.
-def over_budget() -> None !{model.invoke}:
+def over_budget() !{model.invoke}:
     with budget(calls=1) as b:
         generate("a b", 8)
         generate("c d", 8)     # 2 > 1 -> BudgetExceeded
 
-def main() -> str !{model.invoke}:
+def main() !{model.invoke}:
     mut calls = 0
     mut prompt = 0
     with meter as u:

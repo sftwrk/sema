@@ -11,6 +11,8 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
 
+mod common;
+
 const STYLE_VARS: [&str; 4] = ["NO_COLOR", "SEMA_NO_COLOR", "SEMA_FORCE_STYLE", "COLUMNS"];
 
 /// Run the CLI with piped stdio and a scrubbed styling environment.
@@ -40,15 +42,18 @@ fn sema(args: &[&str], env: &[(&str, &str)], stdin: Option<&str>) -> Output {
 }
 
 fn project(name: &str, main_sema: &str) -> PathBuf {
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let root = common::fixture_root("human-output-bytes").join(name);
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(root.join("src/main.sema"), main_sema).unwrap();
     root.canonicalize().unwrap()
 }
 
+// `ensure`, not `assert`: `assert` is not a Sema construct, and the
+// unrecognized-statement lint now (correctly) warns on it, which would make
+// this "clean project" fixture emit a diagnostic.
 const OK_PROJECT: &str =
-    "def main() -> int !{}:\n    return 42\n\ntest \"answer\":\n    assert main() == 42\n";
+    "def main() -> int !{}:\n    return 42\n\ntest \"answer\":\n    ensure main() == 42\n";
 const WARN_PROJECT: &str = "def main() -> int !{*}:\n    return 7\n";
 
 const USAGE: &str = "usage: sema <tokens|parse|check|run|vm|circuit|debug|lean|infer|doc|assure|repl|dap|add|remove|list|lsp> <args>\n";
@@ -231,4 +236,149 @@ fn forced_style_repl_prepends_the_splash_only() {
     assert!(splash.contains('█'), "splash mascot expected");
     assert!(splash.contains("· S E M A ·  neurosymbolic language"));
     assert!(splash.contains(concat!("v", env!("CARGO_PKG_VERSION"))));
+}
+
+// ---------------------------------------------------------------------------
+// `sema assure` gate surface: a failing test must be visible AND non-zero, and
+// `--grade` must be a real flag rather than a substituted default. Regression
+// for the run that printed `tests: 1/1 passed` / PASS / exit 0 for a project
+// whose only test was `check false`.
+// ---------------------------------------------------------------------------
+
+const FAILING_CHECK_PROJECT: &str =
+    "def main() -> int !{}:\n    return 1\n\ntest \"this test must fail\":\n    check false\n";
+
+/// Write `sema.toml` into a project built by [`project`].
+fn with_manifest(root: &PathBuf, body: &str) -> PathBuf {
+    fs::write(root.join("sema.toml"), body).unwrap();
+    root.clone()
+}
+
+#[test]
+fn assure_fails_loudly_when_a_check_fails() {
+    let proj = project("assure-failing-check", FAILING_CHECK_PROJECT);
+    let out = sema(&["assure", proj.to_str().unwrap()], &[], None);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "a failed gate must exit non-zero"
+    );
+    assert!(stdout.contains("tests: 0/1 passed"), "{stdout}");
+    assert!(stdout.contains("[sema assure] FAIL"), "{stdout}");
+    // A bare 0/1 is not enough for a CI log: name the test and the reason.
+    assert!(stdout.contains("this test must fail"), "{stdout}");
+    assert!(stdout.contains("ok=false"), "{stdout}");
+    assert_no_sgr("stdout", &out.stdout);
+}
+
+#[test]
+fn assure_honours_the_manifest_grade_when_no_flag_is_given() {
+    let proj = with_manifest(
+        &project("assure-manifest-bronze", OK_PROJECT),
+        "[package]\nname = \"assure-manifest-bronze\"\n\n[assurance]\ndefault = \"bronze\"\n",
+    );
+    let out = sema(&["assure", proj.to_str().unwrap()], &[], None);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    assert!(stdout.contains("[sema assure] grade: bronze"), "{stdout}");
+    assert!(stdout.contains("PASS (bronze)"), "{stdout}");
+}
+
+#[test]
+fn explicit_grade_flag_beats_the_manifest() {
+    let proj = with_manifest(
+        &project("assure-flag-over-manifest", OK_PROJECT),
+        "[package]\nname = \"assure-flag-over-manifest\"\n\n[assurance]\ndefault = \"bronze\"\n",
+    );
+    let out = sema(
+        &["assure", proj.to_str().unwrap(), "--grade", "gold"],
+        &[],
+        None,
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+
+    assert!(stdout.contains("[sema assure] grade: gold"), "{stdout}");
+}
+
+/// `--grade` must consume its value: the flag may precede the project dir
+/// without the grade being mistaken for the directory.
+#[test]
+fn grade_flag_may_precede_the_project_directory() {
+    let proj = project("assure-flag-first", OK_PROJECT);
+    let out = sema(
+        &["assure", "--grade", "bronze", proj.to_str().unwrap()],
+        &[],
+        None,
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    assert!(stdout.contains("[sema assure] grade: bronze"), "{stdout}");
+}
+
+#[test]
+fn unknown_grade_is_a_usage_error() {
+    let proj = project("assure-bad-grade", OK_PROJECT);
+    let out = sema(
+        &["assure", proj.to_str().unwrap(), "--grade", "wibble"],
+        &[],
+        None,
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+
+    assert_eq!(out.status.code(), Some(2), "usage errors exit 2: {stderr}");
+    assert!(stderr.contains("wibble"), "{stderr}");
+    for grade in ["bronze", "silver", "gold"] {
+        assert!(stderr.contains(grade), "{stderr} must name {grade}");
+    }
+}
+
+#[test]
+fn grade_flag_without_a_value_is_a_usage_error() {
+    let proj = project("assure-dangling-grade", OK_PROJECT);
+    let out = sema(&["assure", proj.to_str().unwrap(), "--grade"], &[], None);
+
+    assert_eq!(out.status.code(), Some(2));
+}
+
+/// Every way a test can fail must reach CI the same way: a named failing test,
+/// a `0/1` count, a FAIL verdict and a non-zero exit. Exercised through the
+/// real binary because the exit code is the only part CI actually reads.
+#[test]
+fn every_test_failure_mode_exits_non_zero() {
+    let cases = [
+        (
+            "assure-exit-check",
+            "def main() -> int !{}:\n    return 1\n\ntest \"boom\":\n    check false\n",
+        ),
+        (
+            "assure-exit-require",
+            "def guarded(value: int) -> int !{}:\n    require value > 0\n    return value\n\ntest \"boom\":\n    ensure guarded(-1) == -1\n\ndef main() -> None !{}:\n    pass\n",
+        ),
+        (
+            "assure-exit-ensure",
+            "test \"boom\":\n    ensure 1 == 2\n\ndef main() -> None !{}:\n    pass\n",
+        ),
+        (
+            "assure-exit-runtime-error",
+            "def divide(numerator: int, denominator: int) -> int !{}:\n    return numerator / denominator\n\ntest \"boom\":\n    ensure divide(1, 0) == 0\n\ndef main() -> None !{}:\n    pass\n",
+        ),
+    ];
+
+    for (name, source) in cases {
+        let proj = project(name, source);
+        let out = sema(&["assure", proj.to_str().unwrap()], &[], None);
+        let stdout = String::from_utf8_lossy(&out.stdout);
+
+        assert_eq!(out.status.code(), Some(1), "{name}: {stdout}");
+        assert!(stdout.contains("tests: 0/1 passed"), "{name}: {stdout}");
+        assert!(stdout.contains("[sema assure] FAIL"), "{name}: {stdout}");
+        assert!(
+            stdout.contains("boom"),
+            "{name} must name the test: {stdout}"
+        );
+    }
 }

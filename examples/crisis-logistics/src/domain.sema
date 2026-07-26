@@ -2,22 +2,22 @@ from crisis_logistics.models import dedupe_embedder
 
 assure silver
 
-enum IncidentKind:
+pub enum IncidentKind:
     flood | wildfire | medical | shelter | road_block | power | water | unknown
 
-enum Severity:
+pub enum Severity:
     watch | urgent | critical | life_safety
 
-enum SourceKind:
+pub enum SourceKind:
     agency | responder | sensor | public_tip | media
 
-enum ResourceKind:
+pub enum ResourceKind:
     ambulance | rescue_boat | water_truck | generator | shelter_bed | drone | debris_team
 
-enum DispatchStatus:
+pub enum DispatchStatus:
     proposed | approved | en_route | delivered | blocked | cancelled
 
-struct GeoPoint:
+pub struct GeoPoint:
     sem "A WGS84 coordinate with approximate civic context"
     lat: f64
     lon: f64
@@ -31,7 +31,7 @@ struct TimeWindow:
     end_epoch_s: i64
     invariant start_epoch_s <= end_epoch_s
 
-struct Report:
+pub struct Report:
     sem "An incoming disaster report from an agency, responder, sensor, or public source"
     id: str
     source: SourceKind
@@ -42,7 +42,7 @@ struct Report:
     invariant len(id) > 0
     invariant len(body) > 0
 
-struct Incident:
+pub struct Incident:
     sem "A normalized operational incident used for dispatch decisions"
     id: str
     kind: IncidentKind
@@ -55,7 +55,7 @@ struct Incident:
     invariant len(evidence_report_ids) >= 1
     invariant opened_epoch_s <= updated_epoch_s
 
-struct Resource:
+pub struct Resource:
     sem "A scarce deployable response resource"
     id: str
     kind: ResourceKind
@@ -65,7 +65,7 @@ struct Resource:
     owning_agency: str
     invariant capacity >= 0
 
-struct RouteRisk:
+pub struct RouteRisk:
     sem "Route feasibility and operational hazards"
     blocked_segments: list[str]
     flood_risk: f32
@@ -75,7 +75,7 @@ struct RouteRisk:
     invariant 0.0 <= fire_risk <= 1.0
     invariant eta_seconds >= 0
 
-struct DispatchAssignment:
+pub struct DispatchAssignment:
     sem "A proposed or approved movement of a resource to an incident"
     incident_id: str
     resource_id: str
@@ -84,14 +84,14 @@ struct DispatchAssignment:
     reason: str
     invariant len(reason) > 0
 
-struct DispatchPlan:
+pub struct DispatchPlan:
     sem "A batch of assignments with explanation and unresolved needs"
     generated_epoch_s: i64
     assignments: list[DispatchAssignment]
     unfilled_incident_ids: list[str]
     operator_notes: list[str]
 
-struct PublicBriefing:
+pub struct PublicBriefing:
     sem "Public-facing safety update suitable for publication after review"
     headline: str
     safe_actions: list[str]
@@ -104,15 +104,15 @@ sem Incident.summary = "Concise operational description of what happened and wha
 sem DispatchAssignment.reason = "Auditable explanation that does not include private personal data"
 sem PublicBriefing.safe_actions = "Specific actions the public can take without creating new danger"
 
-def incident_similarity(a: Incident, b: Incident) -> Sim !{model.embed}:
+def incident_similarity(a: Incident, b: Incident) !{model.embed}:
     # The explicit judge keeps dedupe semantics stable across deployments.
     return a.summary ~= b.summary with judge=dedupe_embedder
 
-def is_life_safety(incident: Incident) -> bool !{}:
+def is_life_safety(incident: Incident):
     # Exact enum checks stay deterministic; no model is needed for routing.
     return incident.severity == Severity.life_safety or incident.kind == IncidentKind.medical
 
-def response_deadline(incident: Incident) -> int !{}:
+pub def response_deadline(incident: Incident) -> int !{}:
     require incident.updated_epoch_s >= incident.opened_epoch_s
     if incident.severity == Severity.life_safety:
         return 900

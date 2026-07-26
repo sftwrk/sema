@@ -18,7 +18,7 @@ Vector math for the physics engine.
 Headings and paragraphs are just Markdown.
 """
 
-def norm(x: f64, y: f64) -> f64 !{}:
+def norm(x: f64, y: f64) -> f64:
     """
     The Euclidean norm: $\|v\|_2 = \sqrt{x^2 + y^2}$.
 

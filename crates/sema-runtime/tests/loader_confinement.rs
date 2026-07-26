@@ -78,11 +78,11 @@ fn valid_nested_project_and_installed_package_sources_run() {
     let package = project.package_name();
     project.write(
         "src/deep/project_value.sema",
-        "def project_value() -> int !{}:\n    return 40\n",
+        "pub def project_value() -> int !{}:\n    return 40\n",
     );
     project.write(
         ".sema/packages/arithmetic-core/src/deeper/add.sema",
-        "def add(a: int, b: int) -> int !{}:\n    return a + b\n",
+        "pub def add(a: int, b: int) -> int !{}:\n    return a + b\n",
     );
     project.write(
         "src/main.sema",
@@ -133,11 +133,11 @@ fn direct_and_transitive_package_imports_execute_each_module_once() {
     let project = Project::new("transitive-package");
     project.write(
         ".sema/packages/chain/src/leaf.sema",
-        "leaf_runs = 0\nleaf_runs = leaf_runs + 1\ndef leaf_count() -> int !{}:\n    return leaf_runs\n",
+        "leaf_runs = 0\nleaf_runs = leaf_runs + 1\npub def leaf_count() -> int !{}:\n    return leaf_runs\n",
     );
     project.write(
         ".sema/packages/chain/src/mid.sema",
-        "from chain.leaf import leaf_count\nmid_runs = 0\nmid_runs = mid_runs + 1\ndef score() -> int !{}:\n    return mid_runs * 10 + leaf_count()\n",
+        "from chain.leaf import leaf_count\nmid_runs = 0\nmid_runs = mid_runs + 1\npub def score() -> int !{}:\n    return mid_runs * 10 + leaf_count()\n",
     );
     project.write(
         "src/main.sema",
@@ -148,26 +148,35 @@ fn direct_and_transitive_package_imports_execute_each_module_once() {
     assert_eq!(outcome.main_result.display(), "111");
 }
 
+/// §5.18 makes a cyclic import a compile error ("unresolvable/cyclic import →
+/// compile error with the package graph path"), which is also the only sound
+/// reading of its dynamic semantics: module top levels run "once, in dependency
+/// order", and a cycle has no such order. What stays testable is that the
+/// rejection is *bounded* — the loader returns instead of chasing the cycle —
+/// and *deterministic*: the same closed path, byte for byte, on every load.
 #[test]
-fn cyclic_package_imports_are_bounded_and_deterministic() {
+fn cyclic_package_imports_are_rejected_with_a_bounded_deterministic_path() {
     let project = Project::new("package-cycle");
     project.write(
         ".sema/packages/cycle/src/a.sema",
-        "from cycle.b import b_count\na_runs = 0\na_runs = a_runs + 1\ndef a_count() -> int !{}:\n    return a_runs\ndef a_score() -> int !{}:\n    return a_runs * 10 + b_count()\n",
+        "from cycle.b import b_count\na_runs = 0\na_runs = a_runs + 1\npub def a_count() -> int !{}:\n    return a_runs\npub def a_score() -> int !{}:\n    return a_runs * 10 + b_count()\n",
     );
     project.write(
         ".sema/packages/cycle/src/b.sema",
-        "from cycle.a import a_count\nb_runs = 0\nb_runs = b_runs + 1\ndef b_count() -> int !{}:\n    return b_runs\ndef b_score() -> int !{}:\n    return b_runs * 10 + a_count()\n",
+        "from cycle.a import a_count\nb_runs = 0\nb_runs = b_runs + 1\npub def b_count() -> int !{}:\n    return b_runs\npub def b_score() -> int !{}:\n    return b_runs * 10 + a_count()\n",
     );
     project.write(
         "src/main.sema",
         "from cycle.a import a_score\nfrom cycle.b import b_score\ndef main() -> int !{}:\n    return a_score() * 100 + b_score()\n",
     );
 
-    for _ in 0..2 {
-        let outcome = sema_runtime::run_project(&project.root).unwrap();
-        assert_eq!(outcome.main_result.display(), "1111");
-    }
+    let error = project.run_error();
+    assert!(error.contains("cyclic import"), "{error}");
+    assert!(
+        error.contains("cycle.a -> cycle.b -> cycle.a"),
+        "the diagnostic must name the closed path: {error}"
+    );
+    assert_eq!(error, project.run_error(), "cycle report must be stable");
 }
 
 #[cfg(unix)]
@@ -361,11 +370,11 @@ fn nested_project_paths_are_distinct_module_identities() {
     let package = project.package_name();
     project.write(
         "src/a/shared.sema",
-        "def value() -> int !{}:\n    return 1\n",
+        "pub def value() -> int !{}:\n    return 1\n",
     );
     project.write(
         "src/z/shared.sema",
-        "def value() -> int !{}:\n    return 2\n",
+        "pub def value() -> int !{}:\n    return 2\n",
     );
     project.write(
         "src/main.sema",
@@ -384,11 +393,11 @@ fn project_and_dependency_namespaces_keep_equal_stems_distinct() {
     let package = project.package_name();
     project.write(
         ".sema/packages/dependency/src/value.sema",
-        "def value() -> int !{}:\n    return 1\n",
+        "pub def value() -> int !{}:\n    return 1\n",
     );
     project.write(
         "src/nested/value.sema",
-        "def value() -> int !{}:\n    return 2\n",
+        "pub def value() -> int !{}:\n    return 2\n",
     );
     project.write(
         "src/main.sema",
@@ -430,11 +439,11 @@ fn physical_package_paths_disambiguate_equal_stems() {
     let project = Project::new("package-qualified");
     project.write(
         ".sema/packages/alpha/src/left/value.sema",
-        "def value() -> int !{}:\n    return 1\n",
+        "pub def value() -> int !{}:\n    return 1\n",
     );
     project.write(
         ".sema/packages/alpha/src/right/value.sema",
-        "def value() -> int !{}:\n    return 2\n",
+        "pub def value() -> int !{}:\n    return 2\n",
     );
     project.write(
         "src/main.sema",
@@ -450,7 +459,7 @@ fn plain_package_import_exposes_a_module_namespace() {
     let project = Project::new("plain-package-import");
     project.write(
         ".sema/packages/alpha/src/nested/value.sema",
-        "def answer() -> int !{}:\n    return 9\n",
+        "pub def answer() -> int !{}:\n    return 9\n",
     );
     project.write(
         "src/main.sema",

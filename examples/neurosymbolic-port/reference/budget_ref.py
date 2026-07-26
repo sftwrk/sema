@@ -9,7 +9,7 @@ Transcribed from a `_run_deep` deep loop:
 In Sema this becomes a queryable `budget` scope (see the design note); this port
 matches the raw arithmetic that drives the stop condition.
 
-Run via the sanctioned venv:  .venv/bin/python3 budget_ref.py
+Run via the operator-named interpreter:  "$SEMA_PYTHON" budget_ref.py
 """
 from __future__ import annotations
 

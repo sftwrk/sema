@@ -1,0 +1,157 @@
+"""Bounded natural-language circuit authoring compiled into typed Sema net definitions."""
+
+from magna_ev_digital_twin.domain import Fidelity, NetDefinition
+
+assure silver
+
+
+pub enum AuthoringIntent:
+    connect | constrain | unknown
+
+
+pub struct CircuitAuthoringResult:
+    intent: AuthoringIntent
+    accepted: bool
+    natural_description: str
+    formal_sema: str
+    net: NetDefinition
+    requirements: list[str]
+    assumptions: list[str]
+    diagnostics: list[str]
+    invariant len(natural_description) > 0 and len(natural_description) <= 2048
+    invariant len(requirements) <= 16 and len(assumptions) <= 16 and len(diagnostics) <= 16
+
+
+def formal_hv_drive_net():
+    sem "A typed formal Sema definition of the protected 800 V source-to-inverter relation"
+    return NetDefinition(
+        id="authoring-hv-drive",
+        name="Authored pack-to-inverter protected power relation",
+        domain="HV",
+        source_part_id="hv-junction",
+        target_part_ids=["front-inverter", "rear-inverter"],
+        nominal_voltage_v=800.0,
+        maximum_current_a=520.0,
+        route="protected CircuitFrame sill conductors",
+        fidelity=Fidelity.derived,
+        evidence_ids=["circuitframe-electrical-v1"],
+    )
+
+
+def formal_zonal_supply_net():
+    sem "A typed formal Sema definition of the protected 48 V zonal supply relation"
+    return NetDefinition(
+        id="authoring-lv-zonal",
+        name="Authored 48 V zonal supply relation",
+        domain="LV",
+        source_part_id="dc-dc",
+        target_part_ids=["front-zone-controller", "rear-zone-controller", "cabin-zone-controller"],
+        nominal_voltage_v=48.0,
+        maximum_current_a=180.0,
+        route="dual protected structural conductors",
+        fidelity=Fidelity.derived,
+        evidence_ids=["circuitframe-electrical-v1"],
+    )
+
+
+def formal_data_backbone_net():
+    sem "A typed formal Sema definition of the redundant vehicle data relation"
+    return NetDefinition(
+        id="authoring-data-backbone",
+        name="Authored redundant Ethernet backbone",
+        domain="DATA",
+        source_part_id="central-compute",
+        target_part_ids=["front-zone-controller", "rear-zone-controller", "cabin-zone-controller"],
+        nominal_voltage_v=1.0,
+        maximum_current_a=0.2,
+        route="shielded differential structural links",
+        fidelity=Fidelity.derived,
+        evidence_ids=["circuitframe-electrical-v1"],
+    )
+
+
+def unsupported_net():
+    return NetDefinition(
+        id="unsupported",
+        name="Unsupported authoring request",
+        domain="UNKNOWN",
+        source_part_id="unknown",
+        target_part_ids=["unknown"],
+        nominal_voltage_v=0.0,
+        maximum_current_a=0.0,
+        route="none",
+        fidelity=Fidelity.unknown,
+        evidence_ids=[],
+    )
+
+
+pub def compile_circuit_description(description: str) -> CircuitAuthoringResult !{}:
+    sem "Interpret bounded plain automotive circuit language and emit a typed formal Sema relation or fail visibly"
+    require len(description) > 0 and len(description) <= 2048
+    text = description.lower()
+    if text.contains("800") and (text.contains("battery") or text.contains("pack")) and text.contains("inverter"):
+        net = formal_hv_drive_net()
+        return CircuitAuthoringResult(
+            intent=AuthoringIntent.connect,
+            accepted=true,
+            natural_description=description,
+            formal_sema="NetDefinition(id=\"authoring-hv-drive\", domain=\"HV\", source_part_id=\"hv-junction\", target_part_ids=[\"front-inverter\", \"rear-inverter\"], nominal_voltage_v=800.0, maximum_current_a=520.0, route=\"protected CircuitFrame sill conductors\", fidelity=Fidelity.derived, evidence_ids=[\"circuitframe-electrical-v1\"])",
+            net=net,
+            requirements=["800 V nominal class", "protected source-to-load path", "front and rear inverter targets", "current limit not above 520 A"],
+            assumptions=["battery source terminates at the canonical HV junction", "protected panel conductors use the active section profile"],
+            diagnostics=[],
+        )
+    if text.contains("48") and (text.contains("zone") or text.contains("controller")):
+        net = formal_zonal_supply_net()
+        return CircuitAuthoringResult(
+            intent=AuthoringIntent.connect,
+            accepted=true,
+            natural_description=description,
+            formal_sema="NetDefinition(id=\"authoring-lv-zonal\", domain=\"LV\", source_part_id=\"dc-dc\", target_part_ids=[\"front-zone-controller\", \"rear-zone-controller\", \"cabin-zone-controller\"], nominal_voltage_v=48.0, maximum_current_a=180.0, route=\"dual protected structural conductors\", fidelity=Fidelity.derived, evidence_ids=[\"circuitframe-electrical-v1\"])",
+            net=net,
+            requirements=["48 V nominal class", "front, rear, and cabin zone targets", "dual protected paths"],
+            assumptions=["the canonical DC/DC is the low-voltage source"],
+            diagnostics=[],
+        )
+    if text.contains("ethernet") or (text.contains("data") and text.contains("zone")):
+        net = formal_data_backbone_net()
+        return CircuitAuthoringResult(
+            intent=AuthoringIntent.connect,
+            accepted=true,
+            natural_description=description,
+            formal_sema="NetDefinition(id=\"authoring-data-backbone\", domain=\"DATA\", source_part_id=\"central-compute\", target_part_ids=[\"front-zone-controller\", \"rear-zone-controller\", \"cabin-zone-controller\"], nominal_voltage_v=1.0, maximum_current_a=0.2, route=\"shielded differential structural links\", fidelity=Fidelity.derived, evidence_ids=[\"circuitframe-electrical-v1\"])",
+            net=net,
+            requirements=["redundant Ethernet relation", "shielded differential route", "all zone controllers addressed"],
+            assumptions=["central compute is the logical source"],
+            diagnostics=[],
+        )
+    return CircuitAuthoringResult(
+        intent=AuthoringIntent.unknown,
+        accepted=false,
+        natural_description=description,
+        formal_sema="",
+        net=unsupported_net(),
+        requirements=[],
+        assumptions=[],
+        diagnostics=["Unsupported bounded intent. Name voltage/domain plus known source and target roles.", "Supported profiles: 800 V battery-to-inverters, 48 V zonal supply, redundant Ethernet data backbone."],
+    )
+
+
+test "natural 800 V request compiles to a typed protected drive relation":
+    result = compile_circuit_description("Connect the 800 V battery to both inverters through protected CircuitFrame conductors")
+    ensure result.accepted and result.intent == AuthoringIntent.connect
+    ensure result.net.domain == "HV" and result.net.nominal_voltage_v == 800.0
+    ensure result.net.source_part_id == "hv-junction" and len(result.net.target_part_ids) == 2
+    ensure result.formal_sema.contains("NetDefinition")
+
+
+test "natural 48 V request compiles to the three zonal controllers":
+    result = compile_circuit_description("Supply every zone controller over dual protected 48 V conductors")
+    ensure result.accepted and result.net.domain == "LV"
+    ensure len(result.net.target_part_ids) == 3 and result.net.maximum_current_a == 180.0
+
+
+test "unknown natural request fails visibly rather than inventing topology":
+    result = compile_circuit_description("Make the circuit magical and perfect")
+    ensure not result.accepted and result.intent == AuthoringIntent.unknown
+    ensure len(result.formal_sema) == 0 and len(result.diagnostics) == 2

@@ -82,7 +82,7 @@ impl Interp {
                 }
                 StmtKind::Directive {
                     name, args, kwargs, ..
-                } if name == "export" => {
+                } if name == &Directive::Export => {
                     export_dest = args.first().and_then(|a| match &a.kind {
                         ExprKind::Name(n) => Some(n.clone()),
                         _ => None,
@@ -115,7 +115,7 @@ impl Interp {
                 name, args, kwargs, ..
             } = &stmt.kind
             {
-                if name != "transition" {
+                if name != &Directive::Transition {
                     continue;
                 }
                 let from = args.first().and_then(name_of);
@@ -299,7 +299,7 @@ impl Interp {
                 name, args, kwargs, ..
             } = &stmt.kind
             {
-                if name == "test" {
+                if name == &Directive::Test {
                     // `test conformal_martingale(alpha=0.01)` → the call's kwarg.
                     if let Some(ExprKind::Call { args: ca, .. }) = args.first().map(|a| &a.kind) {
                         if let Some((_, e)) = ca.kwargs.iter().find(|(k, _)| k == "alpha") {
@@ -331,7 +331,9 @@ impl Interp {
                 ..
             } = &stmt.kind
             {
-                if name == "on" && args.first().and_then(name_of).as_deref() == Some(which) {
+                if name == &Directive::On
+                    && args.first().and_then(name_of).as_deref() == Some(which)
+                {
                     self.exec_block(&ctx, body)?;
                 }
             }

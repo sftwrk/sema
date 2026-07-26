@@ -1,0 +1,9 @@
+[project]
+name = "sema-magna-ev-digital-twin"
+version = "0.1.0"
+description = "Local launcher environment for the Sema CircuitFrame EV digital-twin demo"
+requires-python = ">=3.12"
+dependencies = []
+
+[tool.uv]
+package = false

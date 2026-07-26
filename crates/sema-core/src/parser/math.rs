@@ -10,8 +10,8 @@ use crate::span::Span;
 use crate::token::{Kw, Tok};
 
 impl Parser {
-    /// `equation name(params) [-> type]: eq_block` (cursor past "equation").
-    pub(crate) fn equation_decl(&mut self) -> Result<EquationDef, ParseError> {
+    /// `[pub] equation name(params) [-> type]: eq_block` (cursor past "equation").
+    pub(crate) fn equation_decl(&mut self, pub_: bool) -> Result<EquationDef, ParseError> {
         let start = self.span();
         let name = self.ident("equation name")?;
         self.expect_tok(&Tok::LParen, "'(' after equation name")?;
@@ -24,10 +24,29 @@ impl Parser {
         self.expect_tok(&Tok::Colon, "':' opening the equation block")?;
         let body = self.eq_block()?;
         Ok(EquationDef {
+            pub_,
             span: start.merge(self.prev_span()),
             name,
             params,
             ret,
+            body,
+        })
+    }
+
+    /// `theorem name(params): eq_block` (cursor past "theorem"). No `-> type`
+    /// arm: a theorem states a proposition rather than computing a value, so a
+    /// return type would have nothing to describe.
+    pub(crate) fn theorem_decl(&mut self) -> Result<TheoremDef, ParseError> {
+        let start = self.span();
+        let name = self.ident("theorem name")?;
+        self.expect_tok(&Tok::LParen, "'(' after theorem name")?;
+        let params = self.params()?;
+        self.expect_tok(&Tok::Colon, "':' opening the theorem block")?;
+        let body = self.eq_block()?;
+        Ok(TheoremDef {
+            span: start.merge(self.prev_span()),
+            name,
+            params,
             body,
         })
     }

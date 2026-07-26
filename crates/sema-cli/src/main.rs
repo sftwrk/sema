@@ -972,19 +972,59 @@ fn cmd_run(args: &[String]) -> ExitCode {
     }
 }
 
+const ASSURE_USAGE: &str = "usage: sema assure <project-dir> [--grade bronze|silver|gold]";
+
 /// `sema assure <project> [--grade bronze|silver|gold]` — the verification engine:
 /// runs `test` blocks, fuzzes `ensure` properties, and (at gold) mutation-tests.
+///
+/// `--grade` is optional and stays optional all the way into the engine: its
+/// absence means "the project decides" (manifest `[assurance] default` < module
+/// `assure` < per-function `@assure`), and only an explicitly supplied flag
+/// overrides those. Substituting a default here would make every run look like
+/// an explicit request and silently outrank the manifest.
 fn cmd_assure(args: &[String]) -> ExitCode {
-    let Some(dir) = args.iter().find(|a| !a.starts_with("--")) else {
-        eprintln!("usage: sema assure <project-dir> [--grade bronze|silver|gold]");
+    let mut grade = None;
+    let mut dir = None;
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        match arg.as_str() {
+            // Consume the flag's value here; otherwise `--grade gold <dir>`
+            // reads `gold` as the project directory.
+            "--grade" => {
+                let Some(value) = rest.next() else {
+                    eprintln!(
+                        "[sema assure] --grade requires a grade; expected one of {}",
+                        sema_runtime::GRADE_NAMES.join(", ")
+                    );
+                    eprintln!("{ASSURE_USAGE}");
+                    return ExitCode::from(2);
+                };
+                match sema_runtime::Grade::parse_flag(value) {
+                    Ok(parsed) => grade = Some(parsed),
+                    Err(error) => {
+                        eprintln!("[sema assure] {error}");
+                        eprintln!("{ASSURE_USAGE}");
+                        return ExitCode::from(2);
+                    }
+                }
+            }
+            other if other.starts_with("--") => {
+                eprintln!("[sema assure] unknown option {other:?}");
+                eprintln!("{ASSURE_USAGE}");
+                return ExitCode::from(2);
+            }
+            other if dir.is_none() => dir = Some(other),
+            other => {
+                eprintln!("[sema assure] unexpected argument {other:?}");
+                eprintln!("{ASSURE_USAGE}");
+                return ExitCode::from(2);
+            }
+        }
+    }
+    let Some(dir) = dir else {
+        eprintln!("{ASSURE_USAGE}");
         return ExitCode::from(2);
     };
-    let grade = args
-        .iter()
-        .position(|a| a == "--grade")
-        .and_then(|i| args.get(i + 1))
-        .map(String::as_str)
-        .unwrap_or("silver");
     match sema_runtime::run_assure(Path::new(dir), grade) {
         Ok(report) => {
             let styled = style::styled(style::Stream::Stdout);
@@ -1008,12 +1048,41 @@ fn cmd_assure(args: &[String]) -> ExitCode {
 /// byte layout (fixture-tested); on a TTY the same content gains colour,
 /// glyph accents, and a box drawn in the verdict colour.
 fn assure_lines(report: &sema_runtime::AssureReport, styled: bool) -> Vec<String> {
-    let tp = report.tests.iter().filter(|(_, ok, _)| *ok).count();
+    let tp = report
+        .tests
+        .iter()
+        .filter(|test| test.outcome.passed())
+        .count();
     let pp = report
         .properties
         .iter()
         .filter(|(_, _, cx)| cx.is_none())
         .count();
+    // Trait laws ride the `properties` channel so they grade like `ensure`
+    // postconditions; surface their own tally so a run says at a glance whether
+    // any law ran. "No counterexample" is the whole claim — a property test
+    // falsifies, it never proves.
+    let laws: Vec<_> = report
+        .properties
+        .iter()
+        .filter(|(name, _, _)| name.starts_with(sema_runtime::LAW_PROPERTY_PREFIX))
+        .collect();
+    let laws_held = laws.iter().filter(|(_, _, cx)| cx.is_none()).count();
+    let law_summary = (!laws.is_empty()).then(|| {
+        format!(
+            "  trait laws: {laws_held}/{} with no counterexample found",
+            laws.len()
+        )
+    });
+    // A passing law row must never read as a proof: property testing looks for
+    // a counterexample and reports not having found one.
+    let held_detail = |name: &str, cases: usize| {
+        if name.starts_with(sema_runtime::LAW_PROPERTY_PREFIX) {
+            format!("{name}: no counterexample found in {cases} cases")
+        } else {
+            format!("{name}: {cases} cases")
+        }
+    };
     let mutation = report.mutation.map(|(killed, total)| {
         let pct = if total == 0 {
             0.0
@@ -1037,9 +1106,9 @@ fn assure_lines(report: &sema_runtime::AssureReport, styled: bool) -> Vec<String
             format!("[sema assure] grade: {}", report.grade),
             format!("  tests: {}/{} passed", tp, report.tests.len()),
         ];
-        for (name, ok, detail) in &report.tests {
-            if !ok {
-                lines.push(format!("    ✗ {name}: {detail}"));
+        for test in &report.tests {
+            if !test.outcome.passed() {
+                lines.push(format!("    ✗ {}: {}", test.name, test.detail));
             }
         }
         lines.push(format!(
@@ -1050,8 +1119,11 @@ fn assure_lines(report: &sema_runtime::AssureReport, styled: bool) -> Vec<String
         for (f, cases, cx) in &report.properties {
             match cx {
                 Some(c) => lines.push(format!("    ✗ {f}: falsified — {c}")),
-                None => lines.push(format!("    ✓ {f}: {cases} cases")),
+                None => lines.push(format!("    ✓ {}", held_detail(f, *cases))),
             }
+        }
+        if let Some(summary) = &law_summary {
+            lines.push(summary.clone());
         }
         if !report.inadequacies.is_empty() {
             lines.push(format!(
@@ -1111,11 +1183,16 @@ fn assure_lines(report: &sema_runtime::AssureReport, styled: bool) -> Vec<String
             true,
         ),
     ];
-    for (name, ok, detail) in &report.tests {
-        if !ok {
+    for test in &report.tests {
+        if !test.outcome.passed() {
             inner.push(format!(
                 "    {bad_glyph} {}",
-                style::paint(&format!("{name}: {detail}"), style::ERROR, false, true)
+                style::paint(
+                    &format!("{}: {}", test.name, test.detail),
+                    style::ERROR,
+                    false,
+                    true
+                )
             ));
         }
     }
@@ -1133,9 +1210,12 @@ fn assure_lines(report: &sema_runtime::AssureReport, styled: bool) -> Vec<String
             )),
             None => inner.push(format!(
                 "    {ok_glyph} {}",
-                style::paint(&format!("{f}: {cases} cases"), style::TEXT, false, true)
+                style::paint(&held_detail(f, *cases), style::TEXT, false, true)
             )),
         }
+    }
+    if let Some(summary) = &law_summary {
+        inner.push(style::paint(summary, style::TEXT, false, true));
     }
     if !report.inadequacies.is_empty() {
         inner.push(style::paint(
@@ -1356,8 +1436,20 @@ mod tests {
     fn report(pass: bool) -> sema_runtime::AssureReport {
         sema_runtime::AssureReport {
             tests: vec![
-                ("answer".into(), true, "ok".into()),
-                ("broken".into(), pass, "assert failed".into()),
+                sema_runtime::TestReport {
+                    name: "answer".into(),
+                    outcome: sema_runtime::TestOutcome::Passed,
+                    detail: "ok".into(),
+                },
+                sema_runtime::TestReport {
+                    name: "broken".into(),
+                    outcome: if pass {
+                        sema_runtime::TestOutcome::Passed
+                    } else {
+                        sema_runtime::TestOutcome::Errored
+                    },
+                    detail: "assert failed".into(),
+                },
             ],
             properties: vec![
                 ("prop_total".into(), 64, None),

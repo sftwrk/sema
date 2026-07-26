@@ -368,22 +368,39 @@ export function buildStructure(structure: RenderStructure): RenderModel {
     const effectiveMode = root.userData.sourceGeometryEdited && ["composite", "ribbon", "surface"].includes(mode) ? "ball_stick" : mode;
     const overview = effectiveMode === "composite";
     if (overview) {
-      const surfaceOpacity = 0.42 * (1 - smoothstep(0.12, 0.58, detail));
-      const backboneOpacity = ribbonOpacity * (1 - smoothstep(0.42, 0.78, detail));
-      const spacefillOpacity = 0.24 * smoothstep(0.08, 0.28, detail) * (1 - smoothstep(0.34, 0.58, detail));
-      const atomOpacity = smoothstep(0.22, 0.68, detail);
-      const bondOpacity = smoothstep(0.34, 0.72, detail);
+      const surfaceToRibbon = smoothstep(0.08, 0.3, detail);
+      const ribbonToAtoms = smoothstep(0.38, 0.66, detail);
+      const surfaceOpacity = 0.44 * (1 - smoothstep(0.22, 0.56, detail));
+      const backboneOpacity = ribbonOpacity * (0.55 + 0.45 * surfaceToRibbon) * (1 - ribbonToAtoms);
+      const atomOpacity = ribbonToAtoms;
+      const bondOpacity = smoothstep(0.46, 0.7, detail);
       ballRoot.visible = atomsVisible && atomOpacity > 0.002;
       for (const mesh of ball.meshes) mesh.visible = ballRoot.visible;
       bonds.visible = ballRoot.visible && bondsVisible && bondOpacity > 0.002;
-      spacefillRoot.visible = atomsVisible && spacefillOpacity > 0.002;
+      spacefillRoot.visible = false;
       ribbonRoot.visible = backboneOpacity > 0.002;
       surface.visible = surfaceOpacity > 0.002;
       setOpacity(ball.meshes, atomOpacity);
       setOpacity(bonds, bondOpacity);
-      setOpacity(spacefill.meshes, spacefillOpacity);
+      setOpacity(spacefill.meshes, 0);
       setOpacity(ribbonMeshes, backboneOpacity);
       setOpacity(surface, surfaceOpacity, false);
+      return;
+    }
+    const inspectionOpacity = smoothstep(0.18, 0.72, detail);
+    if (effectiveMode !== "ball_stick" && inspectionOpacity > 0.002) {
+      const representationOpacity = 1 - inspectionOpacity;
+      ballRoot.visible = atomsVisible && inspectionOpacity > 0.002;
+      for (const mesh of ball.meshes) mesh.visible = ballRoot.visible;
+      bonds.visible = ballRoot.visible && bondsVisible;
+      spacefillRoot.visible = atomsVisible && effectiveMode === "spacefill" && representationOpacity > 0.002;
+      ribbonRoot.visible = effectiveMode === "ribbon" && representationOpacity > 0.002;
+      surface.visible = effectiveMode === "surface" && representationOpacity > 0.002;
+      setOpacity(ball.meshes, inspectionOpacity);
+      setOpacity(bonds, inspectionOpacity);
+      setOpacity(spacefill.meshes, representationOpacity);
+      setOpacity(ribbonMeshes, representationOpacity);
+      setOpacity(surface, effectiveMode === "surface" ? 0.72 * representationOpacity : 0, false);
       return;
     }
     ballRoot.visible = atomsVisible && (effectiveMode === "ball_stick" || (effectiveMode === "ribbon" && nucleic));

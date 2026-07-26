@@ -3,7 +3,7 @@
 assure silver
 
 
-struct PhysiCellFieldMetrics:
+pub struct PhysiCellFieldMetrics:
     mean_micromolar: f64
     minimum_micromolar: f64
     maximum_micromolar: f64
@@ -11,13 +11,13 @@ struct PhysiCellFieldMetrics:
     field_mass_micromolar_micrometer3: f64
 
 
-struct PhysiCellSubstrateCellMetrics:
+pub struct PhysiCellSubstrateCellMetrics:
     uptake_rates_per_min: list[list[f64]]
     net_export_rates_micromolar_micrometer3_per_min: list[list[f64]]
     internalized_total_micromolar_micrometer3: list[f64]
 
 
-struct PhysiCellSnapshot:
+pub struct PhysiCellSnapshot:
     voxels: int
     cells: int
     total_volume_micrometer3: f64
@@ -26,7 +26,7 @@ struct PhysiCellSnapshot:
     cell_substrates: PhysiCellSubstrateCellMetrics
 
 
-struct PhysiCellScenario:
+pub struct PhysiCellScenario:
     name: str
     coupled: bool
     configured_monomer_micromolar: f64
@@ -35,7 +35,7 @@ struct PhysiCellScenario:
     final: PhysiCellSnapshot
 
 
-struct PhysiCellScenarioExecution:
+pub struct PhysiCellScenarioExecution:
     name: str
     wall_runtime_s: f64
     captured_output_bytes: int
@@ -49,14 +49,14 @@ struct PhysiCellScenarioExecution:
     final_cell_mat_sha256: str
 
 
-struct PhysiCellExecution:
+pub struct PhysiCellExecution:
     scenario_executions: list[PhysiCellScenarioExecution]
     total_wall_runtime_s: f64
     total_output_bytes: int
     total_output_files: int
 
 
-struct PhysiCellResult:
+pub struct PhysiCellResult:
     schema: str
     profile_id: str
     config_sha256: str
@@ -68,6 +68,8 @@ struct PhysiCellResult:
     release_asset_bytes: int
     release_asset_id: int
     tag_commit: str
+    tag_ref_sha: str
+    tag_commit_verified: bool
     license: str
     workflow_sha256: str
     fetch_manifest_schema: str
@@ -112,6 +114,8 @@ struct PhysiCellResult:
     manifest_tampered_failure_typed: bool
     corrupt_asset_failure_typed: bool
     corrupt_binary_failure_typed: bool
+    timeout_descendants_reaped: bool
+    oversized_output_descendants_reaped: bool
     typed_failure_classes: list[str]
     target_rate_evidence: bool
     insulin_reaction_supported: bool
@@ -139,6 +143,7 @@ struct PhysiCellResult:
     invariant release_asset_bytes == 2371922 and release_asset_id == 233689828
     invariant len(release_asset_sha256) == 64 and len(workflow_sha256) == 64
     invariant len(tag_commit) == 40 and license == "BSD-3-Clause"
+    invariant len(tag_ref_sha) == 40 and tag_commit_verified
     invariant fetch_manifest_schema == "sema.physicell-fetch/v1"
     invariant len(fetch_manifest_path) > 0
     invariant len(fetch_manifest_sha256) == 64 and len(fetch_evidence_sha256) == 64
@@ -166,6 +171,7 @@ struct PhysiCellResult:
     invariant manifest_missing_failure_typed and manifest_unverified_failure_typed
     invariant manifest_tampered_failure_typed
     invariant corrupt_asset_failure_typed and corrupt_binary_failure_typed
+    invariant timeout_descendants_reaped and oversized_output_descendants_reaped
     invariant len(typed_failure_classes) == 6
     invariant not target_rate_evidence and not insulin_reaction_supported
     invariant not scientific_uncertainty_evidence and not scientific_validated
@@ -184,7 +190,7 @@ struct PhysiCellResult:
     invariant len(artifact_directory) > 0 and len(result_path) > 0
 
 
-bridge python.inline physicell_backend from "foreign/python/physicell_backend.py":
+pub bridge python.inline physicell_backend from "foreign/python/physicell_backend.py":
     deps "python>=3.12,<3.13"
     expose:
         def run_profile(config_path: str, mode: str, direct_path: str, output_path: str) -> PhysiCellResult !{ffi.call}:

@@ -111,7 +111,7 @@ equation integrate_metabolic_immune_state(state, horizon_days, rates) -> any:
     return ode(metabolic_immune_rhs, 0.0, state, horizon_days, 0.00000001, 0.0000000001, 20000, rates, "rk45")
 
 
-def physiology_rates(parameters: dict[str, f64], signals: dict[str, f64]) -> list[f64] !{}:
+def physiology_rates(parameters: dict[str, f64], signals: dict[str, f64]):
     return [
         parameters["glucose_inflow_mg_dl_day"],
         parameters["insulin_sensitivity_ml_micro_u_day"],
@@ -141,7 +141,7 @@ def physiology_rates(parameters: dict[str, f64], signals: dict[str, f64]) -> lis
     ]
 
 
-def bounded_physiology_values(values: list[f64]) -> list[f64] !{}:
+def bounded_physiology_values(values: list[f64]):
     return [
         max(20.0, min(600.0, values[0])),
         max(0.0, min(1000.0, values[1])),

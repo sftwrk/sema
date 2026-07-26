@@ -64,7 +64,7 @@ fn write_pkg(dir: &Path, name: &str, version: &str, marker: &str) {
     );
     write(
         &dir.join("src/greet.sema"),
-        format!("def hello(name: str) -> str !{{}}:\n    return \"{marker}: Hi, \" + name\n"),
+        format!("pub def hello(name: str) -> str !{{}}:\n    return \"{marker}: Hi, \" + name\n"),
     );
 }
 
@@ -324,7 +324,7 @@ fn oversized_install_is_bounded_and_preserves_previous_version() {
 }
 
 #[test]
-fn cyclic_package_imports_added_via_cli_stay_bounded_and_deterministic() {
+fn cyclic_package_imports_added_via_cli_fail_deterministically_with_the_graph_path() {
     let root = temp_root("cycle");
     let proj = root.join("proj");
     fs::create_dir_all(&proj).unwrap();
@@ -333,13 +333,13 @@ fn cyclic_package_imports_added_via_cli_stay_bounded_and_deterministic() {
     write(&a.join("sema-pkg.toml"), "[package]\nname = \"cyca\"\n");
     write(
         &a.join("src/a.sema"),
-        "from cycb.b import b_count\na_runs = 0\na_runs = a_runs + 1\ndef a_score() -> int !{}:\n    return a_runs * 10 + b_count()\n",
+        "from cycb.b import b_count\npub def a_score() -> int !{}:\n    return 10 + b_count()\n",
     );
     let b = root.join("cycb");
     write(&b.join("sema-pkg.toml"), "[package]\nname = \"cycb\"\n");
     write(
         &b.join("src/b.sema"),
-        "from cyca.a import a_score\nb_runs = 0\nb_runs = b_runs + 1\ndef b_count() -> int !{}:\n    return b_runs\n",
+        "from cyca.a import a_score\npub def b_count() -> int !{}:\n    return 1\n",
     );
     write(
         &proj.join("src/main.sema"),
@@ -362,18 +362,20 @@ fn cyclic_package_imports_added_via_cli_stay_bounded_and_deterministic() {
         assert_eq!(add.code, 0, "{}", add.all);
     }
 
-    // The cyclic import graph loads bounded (each module executes once) and
-    // deterministically: two runs, identical output, no hang.
+    // §5.18: "cyclic imports are compile errors" reported "with the package
+    // graph path". The bounded/deterministic guarantee still holds — the cycle
+    // is rejected at load, so two runs fail identically instead of hanging.
     let first = sema_in(&proj, &["run", "."], &[]);
-    assert_eq!(
-        first.code, 0,
-        "cyclic packages failed to run: {}",
+    assert_eq!(first.code, 1, "a cyclic graph must not run: {}", first.all);
+    assert!(first.all.contains("cyclic import"), "{}", first.all);
+    assert!(
+        first.all.contains("cyca.a") && first.all.contains("cycb.b"),
+        "the cycle diagnostic must name the graph path: {}",
         first.all
     );
-    assert_eq!(first.stdout.trim(), "11", "{}", first.all);
     let second = sema_in(&proj, &["run", "."], &[]);
-    assert_eq!(second.code, 0, "{}", second.all);
-    assert_eq!(second.stdout, first.stdout, "nondeterministic cycle output");
+    assert_eq!(second.code, 1, "{}", second.all);
+    assert_eq!(second.all, first.all, "nondeterministic cycle diagnostic");
 }
 
 #[test]

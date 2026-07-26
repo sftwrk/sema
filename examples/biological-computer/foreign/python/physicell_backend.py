@@ -6,7 +6,7 @@ import os
 import platform
 import shutil
 import struct
-import subprocess
+import sys
 import tempfile
 import time
 import tomllib
@@ -18,6 +18,9 @@ from xml.sax.saxutils import escape
 
 from physicell_fetch import (
     PROJECT_ROOT,
+    OwnedProcessFailure,
+    OwnedProcessOutputOverflow,
+    OwnedProcessTimeout,
     PhysiCellAssetCorrupt,
     PhysiCellAssetMissing,
     PhysiCellProvenanceMismatch,
@@ -25,7 +28,10 @@ from physicell_fetch import (
     atomic_write,
     canonical_json,
     confined_cache,
+    confined_relative,
     digest_file,
+    project_relative,
+    run_owned_process,
     verify_binary,
 )
 
@@ -175,16 +181,27 @@ def validate_fetch_manifest(
         raise PhysiCellProvenanceMismatch(
             "PhysiCellProvenanceMismatch: fetch manifest evidence digest differs"
         )
+    if config["fetch_manifest"]["remote_verification_required"] is not True:
+        raise PhysiCellConfigInvalid(
+            "PhysiCellConfigInvalid: remote fetch verification must be required"
+        )
     release = config["release"]
     provenance = config["provenance"]
     binary = config["binary"]
-    model_binary = cache / config["cache"]["model_directory"] / binary["path"]
+    archive = confined_relative(cache, config["cache"]["archive"], "archive path")
+    model_directory = confined_relative(
+        cache, config["cache"]["model_directory"], "model directory"
+    )
+    model_binary = confined_relative(
+        model_directory, binary["path"], "binary path"
+    )
     expected = {
         "schema": config["fetch_manifest"]["schema"],
         "version": release["version"],
         "asset_url": release["url"],
         "asset_sha256": archive_sha256,
         "asset_bytes": archive_bytes,
+        "archive_path": project_relative(archive),
         "release_id": release["release_id"],
         "tag_name": release["version"],
         "release_name": release["release_name"],
@@ -195,14 +212,21 @@ def validate_fetch_manifest(
         "asset_name": release["asset_name"],
         "asset_uploader": release["asset_uploader"],
         "asset_created_at": release["asset_created_at"],
+        "tag_ref_api_url": provenance["tag_ref_api_url"],
+        "tag_ref_sha": provenance["tag_ref_sha"],
+        "tag_ref_type": provenance["tag_ref_type"],
+        "tag_dereference_depth": provenance["tag_dereference_depth"],
+        "tag_commit": provenance["tag_commit"],
+        "tag_commit_verified": True,
         "workflow_url": provenance["workflow_url"],
         "workflow_sha256": provenance["workflow_sha256"],
-        "tag_commit": provenance["tag_commit"],
+        "workflow_commit": provenance["tag_commit"],
         "universal_build_recipe_verified": True,
         "asset_ci_attestation_available": False,
+        "remote_verified": True,
         "license": provenance["license"],
         "license_verified": True,
-        "binary_path": str(model_binary),
+        "binary_path": project_relative(model_binary),
         "binary_sha256": binary_evidence["binary_sha256"],
         "binary_bytes": binary_evidence["binary_bytes"],
         "architectures": binary_evidence["architectures"],
@@ -229,10 +253,6 @@ def validate_fetch_manifest(
         raise PhysiCellProvenanceMismatch(
             "PhysiCellProvenanceMismatch: fetch manifest identities differ: "
             + ", ".join(sorted(mismatches))
-        )
-    if config["fetch_manifest"]["remote_verification_required"] is not True:
-        raise PhysiCellConfigInvalid(
-            "PhysiCellConfigInvalid: remote fetch verification must be required"
         )
     return evidence_sha256
 
@@ -333,6 +353,41 @@ def xml_profile(
     return text.encode()
 
 
+def run_command_bounded(
+    arguments: list[str],
+    cwd: Path,
+    timeout_s: float,
+    maximum_capture_bytes: int,
+    env: dict[str, str] | None = None,
+) -> tuple[bytes, float]:
+    try:
+        stdout, stderr, returncode, elapsed = run_owned_process(
+            arguments,
+            timeout_s,
+            maximum_capture_bytes,
+            cwd=cwd,
+            env=env,
+        )
+    except OwnedProcessTimeout as error:
+        raise PhysiCellTimeout(
+            f"PhysiCellTimeout: exceeded {timeout_s} seconds"
+        ) from error
+    except OwnedProcessOutputOverflow as error:
+        raise PhysiCellOutputOversized(
+            f"PhysiCellOutputOversized: limit {maximum_capture_bytes}"
+        ) from error
+    except OwnedProcessFailure as error:
+        raise PhysiCellExecutionFailed(
+            f"PhysiCellExecutionFailed: spawn failed: {error}"
+        ) from error
+    captured = stdout + stderr
+    if returncode != 0:
+        raise PhysiCellExecutionFailed(
+            f"PhysiCellExecutionFailed: exit {returncode}: {captured.decode(errors='replace')}"
+        )
+    return captured, elapsed
+
+
 def run_bounded(
     binary: Path,
     xml_path: Path,
@@ -340,29 +395,13 @@ def run_bounded(
     timeout_s: float,
     maximum_capture_bytes: int,
 ) -> tuple[bytes, float]:
-    started = time.perf_counter()
-    try:
-        completed = subprocess.run(
-            [str(binary), str(xml_path)],
-            cwd=cwd,
-            capture_output=True,
-            timeout=timeout_s,
-            check=False,
-            env={**os.environ, "OMP_NUM_THREADS": "2"},
-        )
-    except subprocess.TimeoutExpired as error:
-        raise PhysiCellTimeout(f"PhysiCellTimeout: exceeded {timeout_s} seconds") from error
-    elapsed = time.perf_counter() - started
-    captured = completed.stdout + completed.stderr
-    if len(captured) > maximum_capture_bytes:
-        raise PhysiCellOutputOversized(
-            f"PhysiCellOutputOversized: captured {len(captured)} bytes, limit {maximum_capture_bytes}"
-        )
-    if completed.returncode != 0:
-        raise PhysiCellExecutionFailed(
-            f"PhysiCellExecutionFailed: exit {completed.returncode}: {captured.decode(errors='replace')}"
-        )
-    return captured, elapsed
+    return run_command_bounded(
+        [str(binary), str(xml_path)],
+        cwd,
+        timeout_s,
+        maximum_capture_bytes,
+        {**os.environ, "OMP_NUM_THREADS": "2"},
+    )
 
 
 def matlab_v4_matrix(path: Path, maximum_bytes: int) -> tuple[str, list[list[float]]]:
@@ -498,7 +537,6 @@ def directory_metrics(path: Path, maximum_bytes: int) -> tuple[int, int]:
 def run_scenario(
     config: dict[str, Any],
     binary: Path,
-    model_dir: Path,
     work: Path,
     name: str,
     monomer: float,
@@ -509,11 +547,11 @@ def run_scenario(
     output = scenario / "output"
     output.mkdir(parents=True)
     xml_path = scenario / "PhysiCell_settings.xml"
-    atomic_write(xml_path, xml_profile(config, output, monomer, dimer, coupled))
+    atomic_write(xml_path, xml_profile(config, Path("output"), monomer, dimer, coupled))
     captured, elapsed = run_bounded(
         binary,
         xml_path,
-        model_dir,
+        scenario,
         float(config["limits"]["run_timeout_s"]),
         int(config["limits"]["captured_output_bytes"]),
     )
@@ -574,7 +612,6 @@ def exercise_failures(
     archive_bytes: int,
     binary_evidence: dict[str, Any],
     binary: Path,
-    model_dir: Path,
     work: Path,
 ) -> dict[str, bool]:
     failures = work / "failure-fixtures"
@@ -590,6 +627,8 @@ def exercise_failures(
         "manifest_tampered_failure_typed": False,
         "corrupt_asset_failure_typed": False,
         "corrupt_binary_failure_typed": False,
+        "timeout_descendants_reaped": False,
+        "oversized_output_descendants_reaped": False,
     }
     try:
         read_fetch_manifest(
@@ -617,6 +656,13 @@ def exercise_failures(
         "tag_commit",
         "universal_build_recipe_verified",
         "asset_ci_attestation_available",
+        "remote_verified",
+        "tag_ref_api_url",
+        "tag_ref_sha",
+        "tag_ref_type",
+        "tag_dereference_depth",
+        "tag_commit_verified",
+        "workflow_commit",
     ):
         unverified.pop(key, None)
     unverified["evidence_sha256"] = sha256(
@@ -687,71 +733,84 @@ def exercise_failures(
     except PhysiCellWrongArchitecture:
         flags["wrong_arch_failure_typed"] = True
     wrong.unlink()
-    timeout_dir = failures / "timeout"
-    timeout_output = timeout_dir / "output"
-    timeout_output.mkdir(parents=True)
-    timeout_xml = timeout_dir / "PhysiCell_settings.xml"
-    source = config["source"]
-    atomic_write(
-        timeout_xml,
-        xml_profile(
-            config,
-            timeout_output,
-            float(source["phase8_target_monomer_micromolar"]),
-            float(source["phase8_target_dimer_micromolar"]),
-            False,
-        ),
-    )
+    fixture = """
+import os
+import pathlib
+import signal
+import sys
+import time
+
+pid_file = pathlib.Path(sys.argv[1])
+mode = sys.argv[2]
+child = os.fork()
+if child == 0:
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    pid_file.write_text(str(os.getpid()))
+    if mode == "overflow":
+        chunk = b"x" * 4096
+        while True:
+            os.write(1, chunk)
+    while True:
+        time.sleep(1)
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+while not pid_file.exists():
+    time.sleep(0.001)
+while True:
+    time.sleep(1)
+"""
+
+    def descendant_gone(pid_file: Path) -> bool:
+        try:
+            pid = int(pid_file.read_text())
+        except (FileNotFoundError, ValueError):
+            return False
+        deadline = time.monotonic() + 1.0
+        while time.monotonic() < deadline:
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                return True
+            time.sleep(0.01)
+        return False
+
+    timeout_pid = failures / "timeout-descendant.pid"
     try:
-        run_bounded(
-            binary,
-            timeout_xml,
-            model_dir,
-            0.000001,
+        run_command_bounded(
+            [sys.executable, "-c", fixture, str(timeout_pid), "timeout"],
+            failures,
+            0.2,
             int(config["limits"]["captured_output_bytes"]),
         )
     except PhysiCellTimeout:
         flags["timeout_failure_typed"] = True
-    oversized_dir = failures / "oversized"
-    oversized_output = oversized_dir / "output"
-    oversized_output.mkdir(parents=True)
-    oversized_xml = oversized_dir / "PhysiCell_settings.xml"
-    atomic_write(
-        oversized_xml,
-        xml_profile(
-            config,
-            oversized_output,
-            float(source["phase8_target_monomer_micromolar"]),
-            float(source["phase8_target_dimer_micromolar"]),
-            False,
-        ),
-    )
+        flags["timeout_descendants_reaped"] = descendant_gone(timeout_pid)
+    oversized_pid = failures / "oversized-descendant.pid"
     try:
-        run_bounded(
-            binary,
-            oversized_xml,
-            model_dir,
-            float(config["limits"]["run_timeout_s"]),
+        run_command_bounded(
+            [sys.executable, "-c", fixture, str(oversized_pid), "overflow"],
+            failures,
+            2.0,
             64,
         )
     except PhysiCellOutputOversized:
         flags["oversized_output_failure_typed"] = True
+        flags["oversized_output_descendants_reaped"] = descendant_gone(oversized_pid)
     return flags
 
 
 def evaluate_profile(config_path: str, work: Path) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
     config, config_file, config_payload = load_profile(config_path)
     cache = confined_cache(config)
-    archive = cache / config["cache"]["archive"]
+    archive = confined_relative(cache, config["cache"]["archive"], "archive path")
     archive_sha, archive_bytes = verify_archive(config, archive)
-    model_dir = cache / config["cache"]["model_directory"]
-    binary = model_dir / config["binary"]["path"]
+    model_dir = confined_relative(
+        cache, config["cache"]["model_directory"], "model directory"
+    )
+    binary = confined_relative(model_dir, config["binary"]["path"], "binary path")
     binary_evidence = verify_binary(config, binary)
-    manifest_path = (cache / config["cache"]["manifest"]).resolve()
-    if not manifest_path.is_relative_to(cache):
-        raise PhysiCellConfigInvalid(
-            "PhysiCellConfigInvalid: fetch manifest must stay inside cache"
-        )
+    manifest_path = confined_relative(
+        cache, config["cache"]["manifest"], "manifest path"
+    )
     manifest, manifest_sha256 = read_fetch_manifest(
         manifest_path, int(config["fetch_manifest"]["maximum_bytes"])
     )
@@ -775,7 +834,7 @@ def evaluate_profile(config_path: str, work: Path) -> tuple[dict[str, Any], dict
     execution: list[dict[str, Any]] = []
     for name, monomer, dimer, coupled in scenarios_spec:
         stable, measured = run_scenario(
-            config, binary, model_dir, work, name, float(monomer), float(dimer), coupled
+            config, binary, work, name, float(monomer), float(dimer), coupled
         )
         scenarios.append(stable)
         execution.append(measured)
@@ -787,7 +846,6 @@ def evaluate_profile(config_path: str, work: Path) -> tuple[dict[str, Any], dict
         archive_bytes,
         binary_evidence,
         binary,
-        model_dir,
         work,
     )
     by_name = {scenario["name"]: scenario for scenario in scenarios}
@@ -927,20 +985,21 @@ def evaluate_profile(config_path: str, work: Path) -> tuple[dict[str, Any], dict
         "release_asset_bytes": archive_bytes,
         "release_asset_id": config["release"]["asset_id"],
         "tag_commit": config["provenance"]["tag_commit"],
+        "tag_ref_sha": manifest["tag_ref_sha"],
+        "tag_commit_verified": manifest["tag_commit_verified"],
         "license": config["provenance"]["license"],
         "workflow_sha256": config["provenance"]["workflow_sha256"],
         "fetch_manifest_schema": manifest["schema"],
-        "fetch_manifest_path": str(manifest_path.relative_to(PROJECT_ROOT)),
+        "fetch_manifest_path": project_relative(manifest_path),
         "fetch_manifest_sha256": manifest_sha256,
         "fetch_evidence_sha256": fetch_evidence_sha256,
-        "fetch_remote_verified": True,
+        "fetch_remote_verified": manifest["remote_verified"],
         "fetch_manifest_pass": fetch_manifest_pass,
         "binary_sha256": binary_evidence["binary_sha256"],
         "binary_bytes": binary_evidence["binary_bytes"],
         "binary_architectures": binary_evidence["architectures"],
         "host_architecture": platform.machine(),
         "arm64_dependencies": binary_evidence["arm64_dependencies"],
-        "scenarios": scenarios,
         "initial_concentration_residual_micromolar": concentration_residual,
         "uniform_spatial_cv": uniform_spatial_cv,
         "mass_relative_residual": mass_relative_residual,
@@ -980,6 +1039,7 @@ def evaluate_profile(config_path: str, work: Path) -> tuple[dict[str, Any], dict
         "unsupported_semantics": blockers,
         "integration_guidance": guidance,
     }
+    stable["scenarios"] = scenarios
     stable["result_sha256"] = sha256(canonical_json(stable))
     runtime = {
         "scenario_executions": execution,
@@ -1045,8 +1105,8 @@ def write_profile(config_path: str, mode: str, direct_path: str, output_path: st
         **stable,
         "execution": runtime,
         **parity,
-        "artifact_directory": str(work),
-        "result_path": str(output),
+        "artifact_directory": project_relative(work),
+        "result_path": project_relative(output),
     }
     payload = json.dumps(result, sort_keys=True, indent=2).encode() + b"\n"
     if len(payload) > int(profile["limits"]["result_output_bytes"]):

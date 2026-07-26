@@ -5,7 +5,7 @@ import math
 
 # ---- feature-hashing embedding (dim D) -----------------------------------
 
-def embed(text: str, dim: int) -> list[f64] !{}:
+pub def embed(text: str, dim: int) -> list[f64] !{}:
     v = [0.0] * dim                    # native fill, not an append loop
     for w in words(text):
         b = hash_int(w) % dim
@@ -14,7 +14,7 @@ def embed(text: str, dim: int) -> list[f64] !{}:
 
 # Normalize via native tensor ops: one dot for the norm, one scalar division
 # for the whole vector (no interpreted per-element loop).
-def l2norm(v: list[f64]) -> list[f64] !{}:
+def l2norm(v: list[f64]) -> list[f64]:
     t = tensor(v)
     n = math.sqrt(dot(t, t))
     if n == 0.0:
@@ -23,12 +23,12 @@ def l2norm(v: list[f64]) -> list[f64] !{}:
 
 # ---- deterministic Johnson-Lindenstrauss projection (D -> K) --------------
 
-def proj_entry(i: int, j: int, kdim: int) -> f64 !{}:
+def proj_entry(i: int, j: int, kdim: int):
     h = hash_int("proj:" + str(i) + ":" + str(j))
     u = (h % 1000003) / 1000003.0
     return (u * 2.0 - 1.0) / math.sqrt(float(kdim))
 
-def build_proj(kdim: int, dim: int) -> list[list[f64]] !{}:
+pub def build_proj(kdim: int, dim: int) -> list[list[f64]] !{}:
     p = []
     for i in range(kdim):
         row = []
@@ -38,7 +38,7 @@ def build_proj(kdim: int, dim: int) -> list[list[f64]] !{}:
     return p
 
 # Interpreted reference projection (kept for benchmarking vs the native path).
-def project_loop(v: list[f64], proj: list[list[f64]], kdim: int, dim: int) -> list[f64] !{}:
+def project_loop(v: list[f64], proj: list[list[f64]], kdim: int, dim: int):
     out = []
     for i in range(kdim):
         s = 0.0
@@ -51,10 +51,10 @@ def project_loop(v: list[f64], proj: list[list[f64]], kdim: int, dim: int) -> li
 # Native path: the whole K x D projection runs as one Rust-speed matmul on
 # tensors. Same arithmetic (i-outer/j-inner) as project_loop, so bit-identical.
 # `v` may be a list or a tensor; matmul coerces either.
-def project(v, proj_t, kdim: int, dim: int) !{}:
+pub def project(v, proj_t, kdim: int, dim: int) -> Tensor !{}:
     return matmul(proj_t, v)
 
-def round6(x: f64) -> f64 !{}:
+pub def round6(x: f64) -> f64 !{}:
     return round(x * 1000000.0) / 1000000.0
 
 test "embedding normalization and projection agree across native and reference paths":

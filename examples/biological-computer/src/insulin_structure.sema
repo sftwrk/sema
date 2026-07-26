@@ -3,7 +3,7 @@
 assure silver
 
 
-struct InsulinAtomisticResult:
+pub struct InsulinAtomisticResult:
     schema: str
     profile_id: str
     config_sha256: str
@@ -72,7 +72,7 @@ struct InsulinAtomisticResult:
     invariant len(direct_oracle_path) > 0
 
 
-bridge python.inline insulin_structure_backend from "foreign/python/insulin_structure_backend.py":
+pub bridge python.inline insulin_structure_backend from "foreign/python/insulin_structure_backend.py":
     deps "python>=3.12,<3.13", "numpy==2.4.1", "openmm==8.5.0"
     expose:
         def run_profile(config_path: str, oracle_path: str, output_path: str) -> InsulinAtomisticResult !{ffi.call}:

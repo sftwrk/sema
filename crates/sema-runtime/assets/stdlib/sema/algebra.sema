@@ -1,0 +1,101 @@
+"""std.algebra — the small algebraic hierarchy, with its laws attached (§3.9).
+
+Part of the Sema standard library, written in Sema and shipped with the compiler
+(embedded via crates/sema-runtime/src/stdlib.rs). Import with
+`from std.algebra import Semigroup, Monoid, Functor, Monad, identity`.
+
+Every trait here carries `law` clauses. A law is a universally quantified
+property over the implementing type: `sema assure` generates values for each
+free identifier and looks for a counterexample. Passing means **no
+counterexample was found in the generated cases** — falsification evidence, not
+a proof. Nothing here is verified in the mathematical sense.
+
+## What the type system can and cannot express
+
+Sema's generics are erased and carry only declared trait bounds (§5.29): there
+are no higher-kinded types, so `Functor` cannot be `F[A] -> F[B]`. `map` and
+`bind` are therefore *endomorphic* — `Self -> Self` — which is the honest
+projection of the real signature onto a type system without HKTs. A conforming
+type fixes its own element type.
+
+Sema also has no associated (receiver-less) trait functions: every trait method
+takes `self`. `Monoid.empty` and `Monad.pure` would be associated functions in a
+language that has them, so here they take a **witness receiver** — any value of
+the type, used only to select the implementation, never read. `Monoid` states
+that explicitly as the `empty_is_canonical` law.
+
+## Laws that are stated, and laws that could not be
+
+Expressible and enforced (see each trait):
+  Semigroup  associativity
+  Monoid     left_identity, right_identity, empty_is_canonical
+  Functor    preserves_identity
+  Monad      right_identity
+
+Not expressible as a `law`, and deliberately NOT faked:
+  Functor  composition — `map(map(x, f), g) == map(x, g ∘ f)` quantifies over
+           two arbitrary *functions*. A law quantifies free identifiers over
+           `Self` only, and assurance generates no function values, so writing
+           this as a `law` would produce a clause that reads right and tests
+           nothing. Witnessed instances belong in a `test`.
+  Monad    left_identity — `pure(v).bind(f) == f(v)` quantifies over an
+           arbitrary function `f` *and* over an arbitrary element `v`, which is
+           not a `Self` value.
+  Monad    associativity — `bind(bind(m, f), g) == bind(m, v => bind(f(v), g))`
+           quantifies over two arbitrary functions.
+
+`Monad.right_identity` survives because the only function it needs is
+`v => pure(a, v)`, which the law can write itself.
+"""
+
+# The identity function. Named at module level so `Functor.preserves_identity`
+# can refer to it: a law's free identifiers are quantified over `Self`, but a
+# name that resolves in the trait's declaring module keeps its own meaning.
+pub def identity(value) !{}:
+    return value
+
+pub trait Semigroup:
+    """An associative binary operation on a type."""
+    def combine(self, other: Self) -> Self !{}
+
+    law associativity: combine(combine(a, b), c) == combine(a, combine(b, c))
+
+pub trait Monoid (Semigroup):
+    """A semigroup with a two-sided identity element.
+
+    `empty` takes a witness receiver because Sema has no associated functions;
+    the receiver selects the implementation and its value is never read, which
+    is exactly what `empty_is_canonical` asserts."""
+    def empty(self) -> Self !{}
+
+    law left_identity: combine(empty(a), a) == a
+    law right_identity: combine(a, empty(a)) == a
+    law empty_is_canonical: empty(a) == empty(b)
+
+pub trait Functor:
+    """A type that can map a function over its contents, structure preserved.
+
+    Endomorphic (`Self -> Self`) because the language has no higher-kinded
+    types — see the module docstring."""
+    def map(self, f) -> Self !{}
+
+    law preserves_identity: map(a, identity) == a
+
+pub trait Monad (Functor):
+    """A functor with `pure` and `bind`.
+
+    `pure` takes a witness receiver for the same reason `Monoid.empty` does."""
+    def pure(self, value) -> Self !{}
+    def bind(self, f) -> Self !{}
+
+    law right_identity: bind(a, (v => pure(a, v))) == a
+
+# Bounded generic (§3.9): `[T: Semigroup]` is erased at runtime, but the bound
+# is the declared obligation that `T` provides `combine`. Needs a non-empty list
+# because a semigroup, unlike a monoid, has no identity to start from.
+pub def combine_all[T: Semigroup](xs: list[T]) -> T !{}:
+    require len(xs) > 0
+    mut total = xs[0]
+    for x in xs[1:]:
+        total = total.combine(x)
+    return total

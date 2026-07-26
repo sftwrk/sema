@@ -18,6 +18,10 @@ sha256 = "8cd4248774cf3fcb92c766df730132e5066566bd63d0a858f8d1ecb7734d4e0f"
 [provenance]
 tag_commit = "dbd3499250141b27600e91e501c54c46f68f2763"
 source_url = "https://github.com/MathCancer/PhysiCell/tree/1.14.2"
+tag_ref_api_url = "https://api.github.com/repos/MathCancer/PhysiCell/git/ref/tags/1.14.2"
+tag_ref_sha = "dbd3499250141b27600e91e501c54c46f68f2763"
+tag_ref_type = "commit"
+tag_dereference_depth = 0
 workflow_url = "https://raw.githubusercontent.com/MathCancer/PhysiCell/dbd3499250141b27600e91e501c54c46f68f2763/.github/workflows/build_binaries.yml"
 workflow_sha256 = "0828e1d77e6e4a756e0726364d371135860610208a284767c2b6badf83a09f10"
 license = "BSD-3-Clause"
@@ -43,8 +47,8 @@ arm64_dependencies = ["/usr/lib/libSystem.B.dylib"]
 
 [source]
 phase8_path = "runs/mesoscopic/phase8-sema.json"
-phase8_artifact_sha256 = "0c48b4fc046b8efc693ba5eef4c63f143b5c6d6364e2548e590d184128db0d74"
-phase8_result_sha256 = "7e67dda1b141043d19d762f97fb0c777141651eab78db216c644f790b22ab832"
+phase8_artifact_sha256 = "9a38dc0a0057fcd667fa88e85d88d99a2d65755eefdf0813aa1337933ec419cc"
+phase8_result_sha256 = "3164645981cd04fae5811856b166156769b39b35a85bf441748a468a24fa19f7"
 phase8_profile_id = "insulin_dimer_reaction_diffusion_v1"
 phase8_initial_mass_micromolar = 20.0
 phase8_target_monomer_micromolar = 7.438610189122118
@@ -88,6 +92,7 @@ download_bytes = 4194304
 expanded_bytes = 16777216
 archive_entries = 32
 metadata_bytes = 262144
+tag_dereference_depth = 4
 workflow_bytes = 65536
 captured_output_bytes = 262144
 run_output_bytes = 8388608

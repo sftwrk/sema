@@ -2,7 +2,7 @@
 title: "finops-ledger"
 description: "A governed financial reconciliation ledger — contracts, policy, supervision, and provenance."
 sidebar:
-  order: 20
+  order: 21
 ---
 
 > A governed financial reconciliation ledger — contracts, policy, supervision, and provenance.
@@ -195,7 +195,7 @@ assure gold
 
 args LedgerCli:
     config: str = option("--config", default="config/ledger.yaml")
-    tenant: str = option("--tenant")
+    tenant: str = option("--tenant", default="demo-tenant")
     dry_run: bool = flag("--dry-run")
     overrides: list[ConfigPatch] = option("--set")
 
@@ -203,7 +203,7 @@ config LedgerConfig:
     source yaml LedgerCli.config optional
     source env prefix "FINOPS_"
     source cli LedgerCli.overrides
-    tenant: str sem "Tenant id used for ledger reads and regulatory routing"
+    tenant: str = LedgerCli.tenant sem "Tenant id used for ledger reads and regulatory routing"
     dry_run: bool = LedgerCli.dry_run
     paths:
         inbound_dir: str = "inbound/statements"
@@ -216,7 +216,7 @@ config LedgerConfig:
             max_tokens: int = 2048 where value > 0
     require tenant == LedgerCli.tenant
 
-component LedgerRuntime:
+pub component LedgerRuntime:
     sem "Scoped dependency object for one reconciliation invocation"
     lifetime scoped(run)
     inject:
@@ -229,7 +229,7 @@ provide configured_anomaly_writer(cfg: LedgerConfig) -> ModelClient lifetime sin
     sem "Attach validated sampling config to the pinned anomaly writer model"
     return anomaly_writer.with(cfg.models.anomaly_writer)
 
-container LedgerApp:
+pub container LedgerApp:
     args LedgerCli
     config LedgerConfig
     bind ModelClient named "anomaly_writer" = configured_anomaly_writer(LedgerConfig)
@@ -242,24 +242,24 @@ container LedgerApp:
 ```sema
 assure gold
 
-enum Currency:
+pub enum Currency:
     usd | eur | gbp | chf | jpy | other
 
-enum EntryKind:
+pub enum EntryKind:
     invoice | payment | refund | fee | chargeback | adjustment
 
-enum MatchState:
+pub enum MatchState:
     unmatched | candidate | reconciled | disputed | escalated
 
-enum RiskTier:
+pub enum RiskTier:
     low | medium | high | severe
 
-struct Money:
+pub struct Money:
     sem "A signed monetary amount in minor units"
     currency: Currency sem "ISO-like settlement currency bucket"
     minor_units: i64 sem "Signed amount in the smallest currency unit"
 
-struct Counterparty:
+pub struct Counterparty:
     sem "A party to a financial transaction"
     id: str sem "Stable internal counterparty identifier"
     legal_name: str sem "Counterparty legal name as known to the ledger"
@@ -267,7 +267,7 @@ struct Counterparty:
     risk_tier: RiskTier sem "Compliance risk classification"
     invariant len(id) > 0
 
-struct LedgerEntry:
+pub struct LedgerEntry:
     sem "An internal accounting ledger row"
     id: str
     kind: EntryKind
@@ -277,7 +277,7 @@ struct LedgerEntry:
     memo: str
     invariant len(id) > 0
 
-struct BankLine:
+pub struct BankLine:
     sem "A bank-statement line from an external financial institution"
     id: str
     account_id: str
@@ -287,14 +287,14 @@ struct BankLine:
     source_file: str
     invariant len(id) > 0
 
-struct EvidenceRef:
+pub struct EvidenceRef:
     sem "Pointer to immutable evidence, never raw secret content"
     uri: str
     sha256: str
     classification: str
     invariant len(sha256) == 64
 
-struct MatchCandidate:
+pub struct MatchCandidate:
     sem "A possible mapping between a bank line and an internal ledger entry"
     bank_line_id: str
     ledger_entry_id: str
@@ -303,7 +303,7 @@ struct MatchCandidate:
     evidence: list[EvidenceRef]
     invariant 0.0 <= score <= 1.0
 
-struct ReconciliationDecision:
+pub struct ReconciliationDecision:
     sem "Auditable reconciliation decision with explicit uncertainty"
     bank_line_id: str
     ledger_entry_id: Option[str]
@@ -312,7 +312,7 @@ struct ReconciliationDecision:
     explanation: str
     evidence: list[EvidenceRef]
 
-struct SuspiciousActivityDraft:
+pub struct SuspiciousActivityDraft:
     sem "Human-review draft; not a regulatory filing until approved"
     subject_counterparty_id: str
     summary: str
@@ -325,25 +325,25 @@ sem LedgerEntry.memo = "Human-entered business context, often noisy or abbreviat
 sem BankLine.raw_description = "External bank text, adversarial and untrusted"
 sem SuspiciousActivityDraft.summary = "Grounded, cautious explanation for compliance reviewers"
 
-def same_currency(a: Money, b: Money) -> bool !{}:
+pub def same_currency(a: Money, b: Money) -> bool !{}:
     return a.currency == b.currency
 
-operator +(left: Money, right: Money) -> Money !{}:
+operator +(left: Money, right: Money) -> Money:
     require same_currency(left, right)
     return Money(currency=left.currency, minor_units=left.minor_units + right.minor_units)
 
-operator -(left: Money, right: Money) -> Money !{}:
+operator -(left: Money, right: Money) -> Money:
     require same_currency(left, right)
     return Money(currency=left.currency, minor_units=left.minor_units - right.minor_units)
 
-def amount_delta_abs(a: Money, b: Money) -> i64 !{}:
+pub def amount_delta_abs(a: Money, b: Money) -> i64 !{}:
     require same_currency(a, b)
     delta = a - b
     if delta.minor_units >= 0:
         return delta.minor_units
     return -delta.minor_units
 
-def high_risk(counterparty: Counterparty) -> bool !{}:
+pub def high_risk(counterparty: Counterparty) -> bool !{}:
     return counterparty.risk_tier == RiskTier.high or counterparty.risk_tier == RiskTier.severe
 ```
 
@@ -358,7 +358,7 @@ native import python.isolated.csv as csv
 
 assure gold
 
-struct ParsedStatement:
+pub struct ParsedStatement:
     sem "A normalized bank-statement batch parsed from an external file"
     account_id: str
     lines: list[BankLine]
@@ -386,7 +386,7 @@ simulate def classify_statement_row(raw: str, source_file: str) -> BankLine by s
         alpha=0.01,
     )
 
-def parse_statement_memo(raw: str) -> ParsedMemo !{model.invoke}:
+def parse_statement_memo(raw: str) !{model.invoke}:
     sem "Use ordered regex cases to carve deterministic information out of noisy bank memos"
     match raw:
         case re"^ACH CREDIT (?P<counterparty>[A-Z0-9 .-]+) REF (?P<ref>[A-Z0-9-]+)$":
@@ -419,7 +419,7 @@ def parse_statement_memo(raw: str) -> ParsedMemo !{model.invoke}:
             )
 
 @LedgerOps
-def parse_statement_file(path: str) -> ParsedStatement !{fs.read, ffi.call, model.invoke, observe.record}:
+pub def parse_statement_file(path: str) -> ParsedStatement !{fs.read, ffi.call, model.invoke, observe.record}:
     # The CSV parser is isolated because bank files are adversarial inputs and
     # Python cannot preserve Sema confinement in-process.
     rows = csv.read_rows(path)
@@ -443,7 +443,7 @@ struct SnapshotRow:
     booked_epoch_s: i64 sem "Posting time in epoch seconds" where value >= 0
     memo: str sem "Human-entered ledger memo"
 
-def import_ledger_snapshot(path: str) -> Result[list[LedgerEntry], ContractViolation] !{fs.read}:
+pub def import_ledger_snapshot(path: str) -> Result[list[LedgerEntry], ContractViolation] !{fs.read}:
     # json.read yields the prelude JsonValue sum; rows leave it only through the
     # SnapshotRow typed boundary (LANGUAGE §3.1) — never via stringly
     # subscripting. `?` propagates the first row that fails its field contracts.
@@ -476,7 +476,7 @@ from finops_ledger.domain import MatchCandidate, ReconciliationDecision
 
 assure gold
 
-collector ReconciliationMetrics:
+pub collector ReconciliationMetrics:
     candidate_score: f32 mode series retention ring(100_000)
     candidate: MatchCandidate mode bag retention ring(25_000)
     decision: ReconciliationDecision mode bag retention ring(50_000)
@@ -490,35 +490,35 @@ collector ReconciliationMetrics:
 # explanation, and report grounding. This prevents a convenient generator from
 # silently becoming a verifier.
 
-model statement_reader = model(
+pub model statement_reader = model(
     "qwen3-8b-instruct",
     rev="sha256:aa10c0ffee00112233445566778899aabbccddeeff0011223344556677889901",
     quant="q4_k_m",
     role=generator,
 )
 
-model anomaly_writer = model(
+pub model anomaly_writer = model(
     "qwen3-4b-instruct",
     rev="sha256:bb10c0ffee00112233445566778899aabbccddeeff0011223344556677889902",
     quant="q4_k_m",
     role=generator,
 )
 
-model report_grounder = model(
+pub model report_grounder = model(
     "minicheck-770m",
     rev="sha256:cc10c0ffee00112233445566778899aabbccddeeff0011223344556677889903",
     role=verifier,
     calibration="calsets/finops-grounding@v5",
 )
 
-model counterparty_embedder = model(
+pub model counterparty_embedder = model(
     "static-embed-ledger-384",
     rev="sha256:dd10c0ffee00112233445566778899aabbccddeeff0011223344556677889904",
     role=embedder,
     calibration="calsets/counterparty-match@v2",
 )
 
-model policy_judge = model(
+pub model policy_judge = model(
     "minicheck-770m",
     rev="sha256:ee10c0ffee00112233445566778899aabbccddeeff0011223344556677889905",
     role=verifier,
@@ -531,7 +531,7 @@ model policy_judge = model(
 ```sema
 from finops_ledger.domain import BankLine, SuspiciousActivityDraft
 
-policy LedgerOps:
+pub policy LedgerOps:
     allow:
         fs.read("inbound/**"), fs.read("state/**"), fs.write("state/**"), fs.write("out/metrics/**")
         env.read                       # FINOPS_-prefixed config overrides (config `source env`)
@@ -555,7 +555,7 @@ policy LedgerOps:
             policy.change("LedgerOps")
     justification "Bank files and payment memos are untrusted; reconciliation must be deterministic and auditable."
 
-policy RegulatedExport:
+pub policy RegulatedExport:
     allow:
         fs.write("out/regulatory/**")
         net.connect("regulator-gateway.internal:443")
@@ -584,7 +584,7 @@ policy AnalystWorkbench:
             fetch("https://paste.example/case")
     justification "Analyst review can inspect cases but cannot exfiltrate or execute generated material."
 
-def replace_digits_after_prefix(text: str, prefix: str, replacement: str) -> str !{}:
+pub def replace_digits_after_prefix(text: str, prefix: str, replacement: str) -> str !{}:
     require prefix != "" and replacement != ""
     mut out = ""
     mut redact = false
@@ -605,7 +605,7 @@ def replace_digits_after_prefix(text: str, prefix: str, replacement: str) -> str
         i = i + 1
     return out
 
-def redact_account_number(text: str) -> str !{}:
+pub def redact_account_number(text: str) -> str !{}:
     ensure len(result) == len(text)
     return replace_digits_after_prefix(text, "acct", "*")
 
@@ -634,25 +634,25 @@ worker ReconcileWorkers:
     merge ordered
     on_error fail_fast
 
-def exact_amount_match(bank: BankLine, entry: LedgerEntry) -> bool !{}:
+pub def exact_amount_match(bank: BankLine, entry: LedgerEntry) -> bool !{}:
     return same_currency(bank.amount, entry.amount) and amount_delta_abs(bank.amount, entry.amount) == 0
 
-def first_exact_match(bank: BankLine, ledger: list[LedgerEntry]) -> Option[LedgerEntry] !{}:
+def first_exact_match(bank: BankLine, ledger: list[LedgerEntry]):
     return parallel ledger find entry => exact_amount_match(bank, entry) by ReconcileWorkers ordered
 
-def memo_similarity(bank: BankLine, entry: LedgerEntry) -> Sim !{model.embed}:
+def memo_similarity(bank: BankLine, entry: LedgerEntry) !{model.embed}:
     # Calibrated similarity is useful for noisy bank descriptors but it remains
     # statistical and monitor-coupled.
     return bank.raw_description ~= entry.memo with judge=counterparty_embedder
 
-def candidate_score(bank: BankLine, entry: LedgerEntry) -> f32 !{model.embed}:
+pub def candidate_score(bank: BankLine, entry: LedgerEntry) -> f32 !{model.embed}:
     require same_currency(bank.amount, entry.amount)
     amount_penalty = f32(amount_delta_abs(bank.amount, entry.amount)) / max_abs(1.0, f32(abs(entry.amount.minor_units)))
     semantic_score = memo_similarity(bank, entry).score
     timing_penalty = min(0.3, abs(bank.posted_epoch_s - entry.booked_epoch_s) / 604800.0)
     return clamp(semantic_score - amount_penalty - timing_penalty, 0.0, 1.0)
 
-def propose_candidates(bank: BankLine, ledger: list[LedgerEntry]) -> list[MatchCandidate] !{fs.read, model.embed, observe.record}:
+pub def propose_candidates(bank: BankLine, ledger: list[LedgerEntry]) -> list[MatchCandidate] !{fs.read, model.embed, observe.record}:
     mut candidates: list[MatchCandidate] = []
     for entry in ledger:
         if not same_currency(bank.amount, entry.amount):
@@ -674,7 +674,7 @@ def propose_candidates(bank: BankLine, ledger: list[LedgerEntry]) -> list[MatchC
             candidates.append(candidate)
     return sort_by_score_desc(candidates)
 
-def decide_match(bank: BankLine, ledger: list[LedgerEntry]) -> ReconciliationDecision !{fs.read, model.embed, observe.record}:
+pub def decide_match(bank: BankLine, ledger: list[LedgerEntry]) -> ReconciliationDecision !{fs.read, model.embed, observe.record}:
     candidates = propose_candidates(bank, ledger)
     if len(candidates) == 0:
         decision = ReconciliationDecision(
@@ -708,7 +708,7 @@ def decide_match(bank: BankLine, ledger: list[LedgerEntry]) -> ReconciliationDec
     return decision |> ReconciliationMetrics.decision(bank_line_id=bank.id)
 
 @LedgerOps
-def reconcile_statement(lines: list[BankLine], ledger: list[LedgerEntry]) -> list[ReconciliationDecision] !{fs.read, model.embed, observe.record}:
+pub def reconcile_statement(lines: list[BankLine], ledger: list[LedgerEntry]) -> list[ReconciliationDecision] !{fs.read, model.embed, observe.record}:
     return parallel lines map line => decide_match(line, ledger) by ReconcileWorkers
 
 monitor reconciliation_drift on decide_match:
@@ -750,10 +750,10 @@ simulate def draft_suspicious_activity(decision: ReconciliationDecision, bank: B
         alpha=0.01,
     )
 
-def needs_activity_review(decision: ReconciliationDecision) -> bool !{}:
+pub def needs_activity_review(decision: ReconciliationDecision) -> bool !{}:
     return decision.risk_tier == RiskTier.high or decision.risk_tier == RiskTier.severe
 
-def sanitize_draft(draft: SuspiciousActivityDraft) -> SuspiciousActivityDraft !{}:
+pub def sanitize_draft(draft: SuspiciousActivityDraft) -> SuspiciousActivityDraft !{}:
     return SuspiciousActivityDraft(
         subject_counterparty_id=draft.subject_counterparty_id,
         summary=redact_account_number(draft.summary),
@@ -763,7 +763,7 @@ def sanitize_draft(draft: SuspiciousActivityDraft) -> SuspiciousActivityDraft !{
     )
 
 @RegulatedExport
-def export_after_approval(draft: SuspiciousActivityDraft, approval: AnalystApproval) -> None !{fs.write, net.connect, model.invoke}:
+def export_after_approval(draft: SuspiciousActivityDraft, approval: AnalystApproval) -> None !{fs.write, net.connect, model.invoke, observe.record}:
     # Human approval is the only path from generated draft to export. The
     # semantic guard verifies scope and tone but does not replace the approval.
     safe = sanitize_draft(draft)
@@ -783,7 +783,7 @@ def export_after_approval(draft: SuspiciousActivityDraft, approval: AnalystAppro
         quarantine(safe, evidence=violation)
 
 @RegulatedExport
-def prepare_case_drafts(decisions: list[ReconciliationDecision], lines: list[BankLine], ledger: list[LedgerEntry]) -> list[SuspiciousActivityDraft] !{model.invoke, model.embed}:
+pub def prepare_case_drafts(decisions: list[ReconciliationDecision], lines: list[BankLine], ledger: list[LedgerEntry]) -> list[SuspiciousActivityDraft] !{model.invoke, model.embed}:
     mut drafts: list[SuspiciousActivityDraft] = []
     for decision in decisions:
         if not needs_activity_review(decision):
@@ -842,7 +842,7 @@ from finops_ledger.reporting import prepare_case_drafts
 
 assure gold
 
-struct LedgerRunSummary:
+pub struct LedgerRunSummary:
     sem "Replayable summary of one reconciliation batch"
     statement_lines: int
     decisions: int
@@ -852,7 +852,7 @@ struct LedgerRunSummary:
     invariant decisions >= 0
     invariant drafts >= 0
 
-def degraded_summary(statement_lines: int) -> LedgerRunSummary !{}:
+def degraded_summary(statement_lines: int):
     require statement_lines >= 0
     return LedgerRunSummary(
         statement_lines=statement_lines,
@@ -861,19 +861,19 @@ def degraded_summary(statement_lines: int) -> LedgerRunSummary !{}:
         degraded=true,
     )
 
-def degraded_summary_is_safe() -> bool !{}:
+pub def degraded_summary_is_safe() -> bool !{}:
     # Real pre-acceptance obligation: the degraded fallback must never claim
     # decisions or drafts before any patch is trusted.
     probe = degraded_summary(0)
     return probe.degraded and probe.decisions == 0 and probe.drafts == 0
 
-def failed_batch_replays_fixed() -> bool !{}:
+pub def failed_batch_replays_fixed() -> bool !{}:
     # Gate closed until a real replay harness exists — the patch stays
     # rejected and the batch recovers via the degraded fallback.
     return false
 
 @LedgerOps
-def run_reconciliation_batch(statement_path: str, ledger_path: str) -> LedgerRunSummary !{fs.read, fs.write, ffi.call, model.invoke, model.embed, net.connect, code.patch, observe.record}:
+pub def run_reconciliation_batch(statement_path: str, ledger_path: str) -> LedgerRunSummary !{fs.read, fs.write, ffi.call, model.invoke, model.embed, net.connect, code.patch, observe.record}:
     supervise ledger_batch:
         restart limit=2
         fallback degraded_summary(0)
@@ -918,27 +918,27 @@ assure gold
 equation basis_point_exposure(amount, bps):
     return amount * bps
 
-def net_position(amounts: list[int]) -> int !{}:
+pub def net_position(amounts: list[int]) -> int !{}:
     ensure total
     mut balance = 0
     for amount in amounts:
         balance = balance + amount
     return balance
 
-def mean_amount_floor(amounts: list[int]) -> int !{}:
+pub def mean_amount_floor(amounts: list[int]) -> int !{}:
     # `require len(amounts) > 0` is the domain refinement that discharges
     # the `// len(amounts)` divisor obligation.
     require len(amounts) > 0
     ensure total
     return sum(amounts) // len(amounts)
 
-def escalation_threshold(thresholds: dict[str, int], tier: str) -> int !{}:
+pub def escalation_threshold(thresholds: dict[str, int], tier: str) -> int !{}:
     # The membership fact discharges the dict subscript read.
     require tier in thresholds
     ensure total
     return thresholds[tier]
 
-def fee_estimate(amount: int, bps: int) -> int !{}:
+pub def fee_estimate(amount: int, bps: int) -> int !{}:
     # Nonzero-literal divisor discharges directly; the equation stays a
     # pure polynomial in the exact fragment.
     ensure total
@@ -1184,7 +1184,7 @@ simulate def classify_statement_row(raw: str, source_file: str) -> BankLine
 # `def parse_statement_memo`
 
 ```sema
-def parse_statement_memo(raw: str) -> ParsedMemo !{model.invoke}
+def parse_statement_memo(raw: str) !{model.invoke}
 ```
 
 **Parameters**
@@ -1192,8 +1192,6 @@ def parse_statement_memo(raw: str) -> ParsedMemo !{model.invoke}
 | name | type |
 |---|---|
 | `raw` | `str` |
-
-**Returns** `ParsedMemo`
 
 **Effects** `!{model.invoke}`
 
@@ -1327,7 +1325,7 @@ def exact_amount_match(bank: BankLine, entry: LedgerEntry) -> bool !{}
 # `def first_exact_match`
 
 ```sema
-def first_exact_match(bank: BankLine, ledger: list[LedgerEntry]) -> Option[LedgerEntry] !{}
+def first_exact_match(bank: BankLine, ledger: list[LedgerEntry])
 ```
 
 **Parameters**
@@ -1337,14 +1335,10 @@ def first_exact_match(bank: BankLine, ledger: list[LedgerEntry]) -> Option[Ledge
 | `bank` | `BankLine` |
 | `ledger` | `list[LedgerEntry]` |
 
-**Returns** `Option[LedgerEntry]`
-
-**Effects** `!{}`
-
 # `def memo_similarity`
 
 ```sema
-def memo_similarity(bank: BankLine, entry: LedgerEntry) -> Sim !{model.embed}
+def memo_similarity(bank: BankLine, entry: LedgerEntry) !{model.embed}
 ```
 
 **Parameters**
@@ -1353,8 +1347,6 @@ def memo_similarity(bank: BankLine, entry: LedgerEntry) -> Sim !{model.embed}
 |---|---|
 | `bank` | `BankLine` |
 | `entry` | `LedgerEntry` |
-
-**Returns** `Sim`
 
 **Effects** `!{model.embed}`
 
@@ -1492,7 +1484,7 @@ def sanitize_draft(draft: SuspiciousActivityDraft) -> SuspiciousActivityDraft !{
 # `def export_after_approval`
 
 ```sema
-def export_after_approval(draft: SuspiciousActivityDraft, approval: AnalystApproval) -> None !{fs.write, net.connect, model.invoke}
+def export_after_approval(draft: SuspiciousActivityDraft, approval: AnalystApproval) -> None !{fs.write, net.connect, model.invoke, observe.record}
 ```
 
 **Parameters**
@@ -1504,7 +1496,7 @@ def export_after_approval(draft: SuspiciousActivityDraft, approval: AnalystAppro
 
 **Returns** `None`
 
-**Effects** `!{fs.write, net.connect, model.invoke}`
+**Effects** `!{fs.write, net.connect, model.invoke, observe.record}`
 
 # `def prepare_case_drafts`
 
@@ -1565,7 +1557,7 @@ def load_counterparty_entries(db: Db, tenant_id: str, counterparty_id: str, star
 # `def degraded_summary`
 
 ```sema
-def degraded_summary(statement_lines: int) -> LedgerRunSummary !{}
+def degraded_summary(statement_lines: int)
 ```
 
 **Parameters**
@@ -1573,10 +1565,6 @@ def degraded_summary(statement_lines: int) -> LedgerRunSummary !{}
 | name | type |
 |---|---|
 | `statement_lines` | `int` |
-
-**Returns** `LedgerRunSummary`
-
-**Effects** `!{}`
 
 # `def degraded_summary_is_safe`
 

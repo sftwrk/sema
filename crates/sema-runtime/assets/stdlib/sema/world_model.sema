@@ -8,12 +8,12 @@ pure functions: `step(State, Action) -> Transition` and `invariant(State) -> boo
 Model calls remain explicit effects inside that supplied step function.
 """
 
-struct HiddenState:
+pub struct HiddenState:
     identity: str
     value: any
     invariant len(identity) >= 8
 
-struct State:
+pub struct State:
     visible: any
     hidden: HiddenState
     clock_id: str
@@ -23,12 +23,12 @@ struct State:
     invariant len(rng_id) > 0
     invariant tick >= 0
 
-struct Action:
+pub struct Action:
     kind: str
     payload: any
     invariant len(kind) > 0
 
-struct Observation:
+pub struct Observation:
     value: any
     tick: int
     clock_id: str
@@ -37,16 +37,16 @@ struct Observation:
     invariant len(clock_id) > 0
     invariant len(rng_id) > 0
 
-struct Reward:
+pub struct Reward:
     value: f64
     reason: str
 
-struct Terminal:
+pub struct Terminal:
     done: bool
     reason: str
     invariant not done or len(reason) > 0
 
-struct Transition:
+pub struct Transition:
     before_tick: int
     action: Action
     state: State
@@ -60,7 +60,7 @@ struct Transition:
     invariant observation.clock_id == state.clock_id
     invariant observation.rng_id == state.rng_id
 
-struct Bounds:
+pub struct Bounds:
     max_steps: int
     max_branches: int
     max_retained_steps: int
@@ -70,7 +70,7 @@ struct Bounds:
     invariant max_retained_steps >= max_steps and max_retained_steps <= 1000000
     invariant max_shrink_attempts > 0 and max_shrink_attempts <= 100000
 
-struct Trajectory:
+pub struct Trajectory:
     initial: State
     state: State
     transitions: list[Transition]
@@ -79,7 +79,7 @@ struct Trajectory:
     invariant len(transitions) <= bounds.max_steps
     invariant len(transitions) <= bounds.max_retained_steps
 
-struct Branch:
+pub struct Branch:
     id: str
     parent_id: str
     fork_step: int
@@ -88,14 +88,14 @@ struct Branch:
     invariant len(parent_id) > 0
     invariant fork_step >= 0
 
-struct World:
+pub struct World:
     root: Trajectory
     branches: list[Branch]
     bounds: Bounds
     exhausted: bool
     invariant len(branches) <= bounds.max_branches
 
-struct ShrinkResult:
+pub struct ShrinkResult:
     trajectory: Trajectory
     attempts: int
     minimal: bool
@@ -103,7 +103,7 @@ struct ShrinkResult:
     invariant attempts >= 0
 
 
-def bounds(max_steps: int, max_branches: int, max_retained_steps: int, max_shrink_attempts: int) -> Bounds !{}:
+pub def bounds(max_steps: int, max_branches: int, max_retained_steps: int, max_shrink_attempts: int) -> Bounds !{}:
     return Bounds(
         max_steps=max_steps,
         max_branches=max_branches,
@@ -112,7 +112,7 @@ def bounds(max_steps: int, max_branches: int, max_retained_steps: int, max_shrin
     )
 
 
-def state(visible: any, hidden: any, hidden_id: str, clock_id: str, rng_id: str) -> State !{}:
+pub def state(visible: any, hidden: any, hidden_id: str, clock_id: str, rng_id: str) -> State !{}:
     return State(
         visible=visible,
         hidden=HiddenState(identity=hidden_id, value=hidden),
@@ -122,23 +122,23 @@ def state(visible: any, hidden: any, hidden_id: str, clock_id: str, rng_id: str)
     )
 
 
-def action(kind: str, payload: any) -> Action !{}:
+pub def action(kind: str, payload: any) -> Action !{}:
     return Action(kind=kind, payload=payload)
 
 
-def reward(value: f64, reason: str) -> Reward !{}:
+pub def reward(value: f64, reason: str) -> Reward !{}:
     return Reward(value=value, reason=reason)
 
 
-def terminal(done: bool, reason: str) -> Terminal !{}:
+pub def terminal(done: bool, reason: str) -> Terminal !{}:
     return Terminal(done=done, reason=reason)
 
 
-def public_state(item: State) -> any !{}:
+def public_state(item: State):
     return item.visible
 
 
-def next_state(before: State, visible: any, hidden: any) -> State !{}:
+def next_state(before: State, visible: any, hidden: any):
     return State(
         visible=visible,
         hidden=HiddenState(identity=before.hidden.identity, value=hidden),
@@ -148,11 +148,11 @@ def next_state(before: State, visible: any, hidden: any) -> State !{}:
     )
 
 
-def observation(item: State, value: any) -> Observation !{}:
+def observation(item: State, value: any):
     return Observation(value=value, tick=item.tick, clock_id=item.clock_id, rng_id=item.rng_id)
 
 
-def leaks_hidden(item: State, observed: Observation) -> bool !{}:
+def leaks_hidden(item: State, observed: Observation):
     encoded = json.dumps(observed.value)
     if item.hidden.identity in encoded:
         return true
@@ -162,7 +162,7 @@ def leaks_hidden(item: State, observed: Observation) -> bool !{}:
     return hidden_value in encoded
 
 
-def transition(
+pub def transition(
     before: State,
     selected: Action,
     visible: any,
@@ -193,7 +193,7 @@ def stable_transition(
     scored: Reward,
     stopped: Terminal,
     accepted: bool,
-) -> Transition !{}:
+):
     return transition(
         before,
         selected,
@@ -206,11 +206,11 @@ def stable_transition(
     )
 
 
-def same_value(left: any, right: any) -> bool !{}:
+def same_value(left: any, right: any):
     return json.dumps(left) == json.dumps(right)
 
 
-def validate_transition(before: State, selected: Action, outcome: Transition, invariant: fn) -> bool !{}:
+def validate_transition(before: State, selected: Action, outcome: Transition, invariant: fn) !{}:
     ensure invariant(before)
     ensure outcome.before_tick == before.tick
     ensure same_value(outcome.action, selected)
@@ -226,12 +226,12 @@ def validate_transition(before: State, selected: Action, outcome: Transition, in
     return true
 
 
-def start(initial: State, limits: Bounds, invariant: fn) -> Trajectory !{}:
+pub def start(initial: State, limits: Bounds, invariant: fn) -> Trajectory !{}:
     ensure invariant(initial)
     return Trajectory(initial=initial, state=initial, transitions=[], bounds=limits, exhausted=false)
 
 
-def is_terminal(trace: Trajectory) -> bool !{}:
+def is_terminal(trace: Trajectory):
     if trace.exhausted:
         return true
     if len(trace.transitions) == 0:
@@ -239,14 +239,14 @@ def is_terminal(trace: Trajectory) -> bool !{}:
     return trace.transitions[len(trace.transitions) - 1].terminal.done
 
 
-def copy_transitions(values: list[Transition]) -> list[Transition] !{}:
+def copy_transitions(values: list[Transition]):
     mut result = []
     for value in values:
         result.append(value)
     return result
 
 
-def exhausted(trace: Trajectory) -> Trajectory !{}:
+def exhausted(trace: Trajectory):
     return Trajectory(
         initial=trace.initial,
         state=trace.state,
@@ -256,7 +256,7 @@ def exhausted(trace: Trajectory) -> Trajectory !{}:
     )
 
 
-def advance(trace: Trajectory, selected: Action, step: fn, invariant: fn) -> Trajectory !{}:
+pub def advance(trace: Trajectory, selected: Action, step: fn, invariant: fn) -> Trajectory !{}:
     if is_terminal(trace):
         return trace
     if len(trace.transitions) >= trace.bounds.max_steps:
@@ -275,7 +275,7 @@ def advance(trace: Trajectory, selected: Action, step: fn, invariant: fn) -> Tra
     )
 
 
-def continue_actions(trace: Trajectory, actions: list[Action], step: fn, invariant: fn) -> Trajectory !{}:
+def continue_actions(trace: Trajectory, actions: list[Action], step: fn, invariant: fn):
     mut result = trace
     for selected in actions:
         if not is_terminal(result):
@@ -283,15 +283,15 @@ def continue_actions(trace: Trajectory, actions: list[Action], step: fn, invaria
     return result
 
 
-def run(initial: State, actions: list[Action], limits: Bounds, step: fn, invariant: fn) -> Trajectory !{}:
+def run(initial: State, actions: list[Action], limits: Bounds, step: fn, invariant: fn):
     return continue_actions(start(initial, limits, invariant), actions, step, invariant)
 
 
-def same_transition(left: Transition, right: Transition) -> bool !{}:
+def same_transition(left: Transition, right: Transition):
     return same_value(left, right)
 
 
-def replay(trace: Trajectory, step: fn, invariant: fn) -> Trajectory !{}:
+pub def replay(trace: Trajectory, step: fn, invariant: fn) -> Trajectory !{}:
     mut result = start(trace.initial, trace.bounds, invariant)
     mut index = 0
     for expected in trace.transitions:
@@ -306,7 +306,7 @@ def replay(trace: Trajectory, step: fn, invariant: fn) -> Trajectory !{}:
     return result
 
 
-def replay_prefix(trace: Trajectory, steps: int, step: fn, invariant: fn) -> Trajectory !{}:
+def replay_prefix(trace: Trajectory, steps: int, step: fn, invariant: fn):
     require steps >= 0 and steps <= len(trace.transitions)
     mut result = start(trace.initial, trace.bounds, invariant)
     for index in range(steps):
@@ -316,14 +316,14 @@ def replay_prefix(trace: Trajectory, steps: int, step: fn, invariant: fn) -> Tra
     return result
 
 
-def actions(trace: Trajectory) -> list[Action] !{}:
+def actions(trace: Trajectory):
     mut result = []
     for item in trace.transitions:
         result.append(item.action)
     return result
 
 
-def without_action(values: list[Action], removed: int) -> list[Action] !{}:
+def without_action(values: list[Action], removed: int):
     mut result = []
     mut index = 0
     for value in values:
@@ -333,7 +333,7 @@ def without_action(values: list[Action], removed: int) -> list[Action] !{}:
     return result
 
 
-def shrink(trace: Trajectory, step: fn, invariant: fn, fails: fn) -> ShrinkResult !{}:
+pub def shrink(trace: Trajectory, step: fn, invariant: fn, fails: fn) -> ShrinkResult !{}:
     require fails(trace)
     mut retained = actions(trace)
     mut index = 0
@@ -357,29 +357,29 @@ def shrink(trace: Trajectory, step: fn, invariant: fn, fails: fn) -> ShrinkResul
     )
 
 
-def world(root: Trajectory) -> World !{}:
+def world(root: Trajectory):
     return World(root=root, branches=[], bounds=root.bounds, exhausted=false)
 
 
-def world_tree(root: Trajectory) -> World !{}:
+pub def world_tree(root: Trajectory) -> World !{}:
     return World(root=root, branches=[], bounds=root.bounds, exhausted=false)
 
 
-def copy_branches(values: list[Branch]) -> list[Branch] !{}:
+def copy_branches(values: list[Branch]):
     mut result = []
     for value in values:
         result.append(value)
     return result
 
 
-def retained_steps(item: World) -> int !{}:
+def retained_steps(item: World):
     mut total = len(item.root.transitions)
     for branch in item.branches:
         total = total + len(branch.trajectory.transitions)
     return total
 
 
-def has_branch(item: World, branch_id: str) -> bool !{}:
+def has_branch(item: World, branch_id: str):
     if branch_id == "root":
         return true
     for branch in item.branches:
@@ -388,7 +388,7 @@ def has_branch(item: World, branch_id: str) -> bool !{}:
     return false
 
 
-def branch_trajectory(item: World, branch_id: str) -> Trajectory !{}:
+def branch_trajectory(item: World, branch_id: str):
     if branch_id == "root":
         return item.root
     for branch in item.branches:
@@ -398,7 +398,7 @@ def branch_trajectory(item: World, branch_id: str) -> Trajectory !{}:
     return item.root
 
 
-def fork(
+pub def fork(
     item: World,
     parent_id: str,
     branch_id: str,
@@ -421,7 +421,7 @@ def fork(
     return World(root=item.root, branches=branches, bounds=item.bounds, exhausted=false)
 
 
-def transition_view(item: Transition) -> dict[str, any] !{}:
+def transition_view(item: Transition):
     return {
         "tick": item.state.tick,
         "clock_id": item.state.clock_id,
@@ -435,14 +435,14 @@ def transition_view(item: Transition) -> dict[str, any] !{}:
     }
 
 
-def trajectory_view(trace: Trajectory) -> list[any] !{}:
+def trajectory_view(trace: Trajectory):
     mut result = []
     for item in trace.transitions:
         result.append(transition_view(item))
     return result
 
 
-def project_transition(item: Transition) -> None !{observe.record}:
+def project_transition(item: Transition) !{observe.record}:
     simulation.transition(
         transition_view(item),
         tick=item.state.tick,
@@ -454,12 +454,12 @@ def project_transition(item: Transition) -> None !{observe.record}:
     )
 
 
-def project_trajectory(trace: Trajectory) -> None !{observe.record}:
+pub def project_trajectory(trace: Trajectory) -> None !{observe.record}:
     for item in trace.transitions:
         project_transition(item)
 
 
-def project_replay(original: Trajectory, replayed: Trajectory) -> None !{observe.record}:
+pub def project_replay(original: Trajectory, replayed: Trajectory) -> None !{observe.record}:
     simulation.replay(
         source_steps=len(original.transitions),
         replayed_steps=len(replayed.transitions),
@@ -468,7 +468,7 @@ def project_replay(original: Trajectory, replayed: Trajectory) -> None !{observe
     )
 
 
-def project_world(item: World) -> None !{observe.record}:
+pub def project_world(item: World) -> None !{observe.record}:
     for branch in item.branches:
         simulation.branch(
             branch_id=branch.id,
@@ -479,7 +479,7 @@ def project_world(item: World) -> None !{observe.record}:
         )
 
 
-def project_shrink(item: ShrinkResult) -> None !{observe.record}:
+pub def project_shrink(item: ShrinkResult) -> None !{observe.record}:
     simulation.shrink(
         steps=len(item.trajectory.transitions),
         attempts=item.attempts,

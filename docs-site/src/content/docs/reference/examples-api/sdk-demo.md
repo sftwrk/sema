@@ -2,7 +2,7 @@
 title: "sdk-demo"
 description: "Embedding Sema via the SDK — driving the runtime from a host program."
 sidebar:
-  order: 32
+  order: 35
 ---
 
 > Embedding Sema via the SDK — driving the runtime from a host program.
@@ -26,7 +26,7 @@ sema assure examples/sdk-demo --grade silver
 
 from sdk_demo.ai import ask, chat, embed_text, similarity
 
-def weather(city: str) -> str !{}:
+def weather(city: str):
     sem "Get the weather for a city"
     return "sunny in " + city
 
@@ -43,7 +43,7 @@ test "SDK text, embedding, similarity, and tool surfaces are deterministic":
     ensure len(reply) > 0
     ensure len(answer) > 0
 
-def main() -> None !{model.invoke, model.embed, ffi.call, observe.record}:
+def main() !{model.invoke, model.embed, ffi.call, observe.record}:
     # Text generation via the configured model (mock by default, real GGUF when
     # sema.toml points [models] generate at a real model — §5.43).
     log.info("chat", reply=chat("Say hello in one word."))
@@ -70,47 +70,47 @@ import tools
 
 # ---- text ----------------------------------------------------------------
 
-def chat(prompt: str) -> str !{model.invoke, ffi.call}:
+pub def chat(prompt: str) -> str !{model.invoke, ffi.call}:
     sem "Generate a natural-language response with the configured text model"
     return tools.run(prompt, []).get("answer")
 
-def ask(question: str, toolset: list) -> str !{model.invoke, ffi.call}:
+pub def ask(question: str, toolset: list) -> str !{model.invoke, ffi.call}:
     sem "Answer a question, letting the model call the given Sema functions as tools"
     return tools.run(question, toolset).get("answer")
 
 # ---- embeddings ----------------------------------------------------------
 
-def embed_text(text: str) -> list[f64] !{model.embed}:
+pub def embed_text(text: str) -> list[f64] !{model.embed}:
     sem "Embed text into a vector with the configured embedding model"
     return embed(text)
 
-def similarity(a: str, b: str) -> f64 !{model.embed}:
+pub def similarity(a: str, b: str) -> f64 !{model.embed}:
     sem "Cosine similarity of two texts' embeddings"
     return (a ~= b).score
 
 # ---- vision (reuses a small HF caption/vision model) ---------------------
 
-def caption(image_path: str) -> str !{proc.run, fs.read, ffi.call}:
+def caption(image_path: str) !{proc.run, fs.read, ffi.call}:
     sem "Describe an image in natural language"
     return python.call("sema_lang_sdk.vision", "caption", [image_path])
 
-def vqa(image_path: str, question: str) -> str !{proc.run, fs.read, ffi.call}:
+def vqa(image_path: str, question: str) !{proc.run, fs.read, ffi.call}:
     sem "Answer a question about an image"
     return python.call("sema_lang_sdk.vision", "vqa", [image_path, question])
 
 # ---- OCR -----------------------------------------------------------------
 
-def ocr(image_path: str) -> str !{proc.run, fs.read, ffi.call}:
+def ocr(image_path: str) !{proc.run, fs.read, ffi.call}:
     sem "Extract text from an image (OCR)"
     return python.call("sema_lang_sdk.ocr", "read", [image_path])
 
 # ---- speech --------------------------------------------------------------
 
-def transcribe(audio_path: str) -> str !{proc.run, fs.read, ffi.call}:
+def transcribe(audio_path: str) !{proc.run, fs.read, ffi.call}:
     sem "Transcribe speech from an audio file to text (STT)"
     return python.call("sema_lang_sdk.stt", "transcribe", [audio_path])
 
-def speak(text: str, out_path: str) -> str !{proc.run, fs.write, ffi.call}:
+def speak(text: str, out_path: str) !{proc.run, fs.write, ffi.call}:
     sem "Synthesize speech audio from text (TTS); returns the output path"
     return python.call("sema_lang_sdk.tts", "speak", [text, out_path])
 ```
@@ -188,7 +188,7 @@ def similarity(a: str, b: str) -> f64 !{model.embed}
 # `def caption`
 
 ```sema
-def caption(image_path: str) -> str !{proc.run, fs.read, ffi.call}
+def caption(image_path: str) !{proc.run, fs.read, ffi.call}
 ```
 
 **Parameters**
@@ -197,14 +197,12 @@ def caption(image_path: str) -> str !{proc.run, fs.read, ffi.call}
 |---|---|
 | `image_path` | `str` |
 
-**Returns** `str`
-
 **Effects** `!{proc.run, fs.read, ffi.call}`
 
 # `def vqa`
 
 ```sema
-def vqa(image_path: str, question: str) -> str !{proc.run, fs.read, ffi.call}
+def vqa(image_path: str, question: str) !{proc.run, fs.read, ffi.call}
 ```
 
 **Parameters**
@@ -214,14 +212,12 @@ def vqa(image_path: str, question: str) -> str !{proc.run, fs.read, ffi.call}
 | `image_path` | `str` |
 | `question` | `str` |
 
-**Returns** `str`
-
 **Effects** `!{proc.run, fs.read, ffi.call}`
 
 # `def ocr`
 
 ```sema
-def ocr(image_path: str) -> str !{proc.run, fs.read, ffi.call}
+def ocr(image_path: str) !{proc.run, fs.read, ffi.call}
 ```
 
 **Parameters**
@@ -230,14 +226,12 @@ def ocr(image_path: str) -> str !{proc.run, fs.read, ffi.call}
 |---|---|
 | `image_path` | `str` |
 
-**Returns** `str`
-
 **Effects** `!{proc.run, fs.read, ffi.call}`
 
 # `def transcribe`
 
 ```sema
-def transcribe(audio_path: str) -> str !{proc.run, fs.read, ffi.call}
+def transcribe(audio_path: str) !{proc.run, fs.read, ffi.call}
 ```
 
 **Parameters**
@@ -246,14 +240,12 @@ def transcribe(audio_path: str) -> str !{proc.run, fs.read, ffi.call}
 |---|---|
 | `audio_path` | `str` |
 
-**Returns** `str`
-
 **Effects** `!{proc.run, fs.read, ffi.call}`
 
 # `def speak`
 
 ```sema
-def speak(text: str, out_path: str) -> str !{proc.run, fs.write, ffi.call}
+def speak(text: str, out_path: str) !{proc.run, fs.write, ffi.call}
 ```
 
 **Parameters**
@@ -262,8 +254,6 @@ def speak(text: str, out_path: str) -> str !{proc.run, fs.write, ffi.call}
 |---|---|
 | `text` | `str` |
 | `out_path` | `str` |
-
-**Returns** `str`
 
 **Effects** `!{proc.run, fs.write, ffi.call}`
 
@@ -274,7 +264,7 @@ def speak(text: str, out_path: str) -> str !{proc.run, fs.write, ffi.call}
 # `def weather`
 
 ```sema
-def weather(city: str) -> str !{}
+def weather(city: str)
 ```
 
 **Parameters**
@@ -283,17 +273,11 @@ def weather(city: str) -> str !{}
 |---|---|
 | `city` | `str` |
 
-**Returns** `str`
-
-**Effects** `!{}`
-
 # `def main`
 
 ```sema
-def main() -> None !{model.invoke, model.embed, ffi.call, observe.record}
+def main() !{model.invoke, model.embed, ffi.call, observe.record}
 ```
-
-**Returns** `None`
 
 **Effects** `!{model.invoke, model.embed, ffi.call, observe.record}`
 

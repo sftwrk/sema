@@ -1,4 +1,9 @@
 //! Real pinned AutoGen arithmetic-team parity.
+//!
+//! The oracle runs under the interpreter an operator names; there is no
+//! compiled-in interpreter path. Unconfigured SKIPS with a printed cause, a
+//! configured-but-unusable interpreter FAILS loudly, and
+//! `SEMA_REQUIRE_PYTHON_PARITY=1` refuses the skip. See `tests/common/mod.rs`.
 
 use std::fmt;
 use std::fs::{self, File};
@@ -9,6 +14,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use sema_runtime::{parse_json, Value};
+
+#[macro_use]
+mod common;
 
 const SOURCE: &str = include_str!("../../../examples/autogen-arithmetic-agent/src/main.sema");
 const CONFIG: &str = include_str!("../../../examples/autogen-arithmetic-agent/sema.toml");
@@ -57,10 +65,7 @@ impl fmt::Display for OracleFailure {
 }
 
 fn project() -> PathBuf {
-    let id = NEXT.fetch_add(1, Ordering::Relaxed);
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join("autogen-arithmetic-parity")
-        .join(id.to_string());
+    let root = common::fixture_root("autogen-arithmetic-parity");
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(root.join("src/main.sema"), SOURCE).unwrap();
@@ -195,52 +200,39 @@ fn run_oracle_process(
     run_oracle_process_with_limits(python, script, ORACLE_LIMITS, &base)
 }
 
-fn oracle() -> Value {
+/// Area override naming this gate's interpreter; falls back to `SEMA_PYTHON`.
+const AUTOGEN_PYTHON_VAR: &str = "SEMA_AUTOGEN_PYTHON";
+
+/// The variable that selected the bound interpreter, asked of the same
+/// resolver that chose it so a failure cites the operator's actual decision
+/// rather than re-deriving the precedence rule here.
+fn selecting_var() -> &'static str {
+    match common::oracle_python(Some(AUTOGEN_PYTHON_VAR)) {
+        common::OracleChoice::Configured { variable, .. } => variable,
+        // Callers only run after `oracle_or_skip!` bound an interpreter.
+        common::OracleChoice::Unconfigured { .. } => unreachable!("interpreter already bound"),
+    }
+}
+
+fn oracle(python: &Path) -> Value {
     let script = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../examples/autogen-arithmetic-agent/reference/oracle.py");
-    let mut candidates = Vec::new();
-    if let Ok(explicit) = std::env::var("SEMA_AUTOGEN_PYTHON") {
-        candidates.push(PathBuf::from(explicit));
+    let origin = common::oracle_origin(python.as_os_str(), selecting_var());
+    let (success, stdout, stderr) = run_oracle_process(python, &script)
+        .unwrap_or_else(|error| panic!("AutoGen oracle failed: {origin}: {error}"));
+    if success {
+        return parse_json(stdout.trim()).expect("oracle emits JSON");
     }
-    let home = std::env::var("HOME").unwrap_or_default();
-    candidates.push(PathBuf::from(home).join(".cache/sema-autogen-oracle/venv/bin/python3"));
-    candidates.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../.venv/bin/python3"));
-    candidates.push(PathBuf::from("python3"));
-
-    let mut causes = Vec::new();
-    for python in candidates {
-        let (success, stdout, stderr) = match run_oracle_process(&python, &script) {
-            Ok(output) => output,
-            Err(error) if error.kind == OracleFailureKind::Spawn => {
-                causes.push(format!("{}: {error}", python.display()));
-                continue;
-            }
-            Err(error) => panic!("AutoGen oracle failed under {}: {error}", python.display()),
-        };
-        if success {
-            return parse_json(stdout.trim()).expect("oracle emits JSON");
-        }
-        if stderr.contains("pinned AutoGen packages unavailable")
-            || stderr.contains("pinned oracle mismatch")
-            || stderr.contains("No module named")
-        {
-            causes.push(format!(
-                "{}: {}",
-                python.display(),
-                stderr.lines().last().unwrap_or_default()
-            ));
-            continue;
-        }
-        panic!(
-            "AutoGen oracle failed under {}:\n{stderr}",
-            python.display()
-        );
+    // Exactly one interpreter is authorized, so a missing or mismatched pin
+    // means *that* interpreter is unusable, never a reason to try another.
+    if stderr.contains("pinned AutoGen packages unavailable")
+        || stderr.contains("pinned oracle mismatch")
+        || stderr.contains("No module named")
+        || stderr.contains("ModuleNotFoundError")
+    {
+        panic!("oracle interpreter lacks the pinned AutoGen packages ({PIN}): {origin}\n{stderr}");
     }
-    panic!(
-        "no interpreter executes the pinned AutoGen oracle ({PIN}); set \
-         SEMA_AUTOGEN_PYTHON or install the exact pins. Causes:\n{}",
-        causes.join("\n")
-    )
+    panic!("AutoGen oracle failed: {origin}\n{stderr}");
 }
 
 fn field(value: &Value, name: &str) -> Value {
@@ -261,31 +253,19 @@ fn text(value: &Value) -> String {
     value.as_ref().clone()
 }
 
-fn adversarial_python() -> PathBuf {
-    if let Ok(explicit) = std::env::var("SEMA_AUTOGEN_PYTHON") {
-        return PathBuf::from(explicit);
-    }
-    let home = std::env::var("HOME").unwrap_or_default();
-    let cached = PathBuf::from(home).join(".cache/sema-autogen-oracle/venv/bin/python3");
-    if cached.is_file() {
-        return cached;
-    }
-    let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../.venv/bin/python3");
-    if repo.is_file() {
-        return repo;
-    }
-    PathBuf::from("python3")
-}
-
-fn adversarial_failure(label: &str, script: &str, limits: OracleLimits) -> OracleFailure {
+fn adversarial_failure(
+    python: &Path,
+    label: &str,
+    script: &str,
+    limits: OracleLimits,
+) -> OracleFailure {
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
     let base =
         std::env::temp_dir().join(format!("sema-autogen-{label}-{}-{id}", std::process::id()));
     let script_path = base.with_extension("py");
     fs::write(&script_path, script).unwrap();
-    let failure =
-        run_oracle_process_with_limits(&adversarial_python(), &script_path, limits, &base)
-            .expect_err("adversarial oracle must fail");
+    let failure = run_oracle_process_with_limits(python, &script_path, limits, &base)
+        .expect_err("adversarial oracle must fail");
     fs::remove_file(&script_path).unwrap();
     assert!(!base.with_extension("stdout").exists());
     assert!(!base.with_extension("stderr").exists());
@@ -302,7 +282,8 @@ fn assert_killed_and_reaped(failure: &OracleFailure) {
 
 #[test]
 fn arithmetic_team_matches_real_pinned_autogen_with_state_recovery() {
-    let expected = oracle();
+    let python = PathBuf::from(oracle_or_skip!(Some(AUTOGEN_PYTHON_VAR), &[]));
+    let expected = oracle(&python);
     assert!(matches!(
         field(&expected, "executes_autogen"),
         Value::Bool(true)
@@ -341,7 +322,9 @@ fn arithmetic_team_matches_real_pinned_autogen_with_state_recovery() {
 
 #[test]
 fn sleeping_oracle_is_killed_reaped_and_cleaned_on_deadline() {
+    let python = PathBuf::from(oracle_or_skip!(Some(AUTOGEN_PYTHON_VAR), &[]));
     let failure = adversarial_failure(
+        &python,
         "timeout",
         "import time\ntime.sleep(2)\n",
         OracleLimits {
@@ -357,7 +340,9 @@ fn sleeping_oracle_is_killed_reaped_and_cleaned_on_deadline() {
 
 #[test]
 fn live_stdout_overflow_is_killed_reaped_and_cleaned() {
+    let python = PathBuf::from(oracle_or_skip!(Some(AUTOGEN_PYTHON_VAR), &[]));
     let failure = adversarial_failure(
+        &python,
         "live-overflow",
         "import os,time\nos.write(1, b'x' * 4096)\ntime.sleep(2)\n",
         OracleLimits {
@@ -373,7 +358,9 @@ fn live_stdout_overflow_is_killed_reaped_and_cleaned() {
 
 #[test]
 fn exited_stdout_and_stderr_overflow_is_rejected_and_cleaned() {
+    let python = PathBuf::from(oracle_or_skip!(Some(AUTOGEN_PYTHON_VAR), &[]));
     let failure = adversarial_failure(
+        &python,
         "post-exit-overflow",
         "import os,time\ntime.sleep(0.02)\nos.write(1, b'x' * 256)\nos.write(2, b'e' * 256)\nos._exit(0)\n",
         OracleLimits {

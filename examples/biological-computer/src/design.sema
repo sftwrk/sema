@@ -1,0 +1,909 @@
+"""Bounded de-novo molecular design: natural-language specs turned into computed geometry.
+
+Everything here is exploratory engineering, never a measurement. Structures are built from
+published internal coordinates by natural-extension-reference-frame placement and a bounded
+steepest-descent relaxation, so every coordinate is computed rather than copied from a table of
+positions. Designed structures therefore carry `fidelity: "engineered_unvalidated"`,
+`biological_match: "designed_de_novo"` and `scientific_validated: false` downstream: no claim is
+made that any of these molecules exists, folds, or binds.
+"""
+
+import math
+from std.crypto import sha256_json
+
+assure silver
+
+
+SPEC_SCHEMA = "sema.molecular-design-spec/v1"
+MAX_COMMAND_CHARS = 320
+MAX_DESIGNS = 16
+MAX_DESIGN_ATOMS = 512
+MAX_DESIGN_BONDS = 1024
+MAX_RESIDUES = 24
+MAX_FRAGMENTS = 6
+RESIDUE_ALPHABET = "ACDEFGHIKLMNPQRSTVWY"
+SIDECHAIN_MODEL = "backbone_plus_truncated_sidechain"
+SIDECHAIN_HEAVY_ATOM_LIMIT = 4
+
+BOND_N_CA_ANGSTROM = 1.458
+BOND_CA_C_ANGSTROM = 1.525
+BOND_C_N_ANGSTROM = 1.329
+BOND_C_O_ANGSTROM = 1.231
+BOND_CA_CB_ANGSTROM = 1.530
+BOND_C_OXT_ANGSTROM = 1.249
+ANGLE_N_CA_C_DEGREE = 111.2
+ANGLE_CA_C_N_DEGREE = 116.2
+ANGLE_C_N_CA_DEGREE = 121.7
+ANGLE_CA_C_O_DEGREE = 120.8
+ANGLE_C_CA_CB_DEGREE = 110.5
+ANGLE_CA_C_OXT_DEGREE = 118.0
+DIHEDRAL_N_C_CA_CB_DEGREE = 122.6
+OMEGA_DEGREE = 180.0
+EXTENDED_PHI_DEGREE = -135.0
+EXTENDED_PSI_DEGREE = 135.0
+HELIX_PHI_DEGREE = -57.0
+HELIX_PSI_DEGREE = -47.0
+
+FRAGMENT_LINK_ANGSTROM = 1.50
+SEED_DIHEDRAL_POINT = [0.0, 1.0, 0.0]
+SEED_AXIS_POINT = [-1.5, 0.0, 0.0]
+GROWTH_LATERAL = 0.55
+GROWTH_VERTICAL = 0.35
+
+BOND_STIFFNESS_KJ_PER_MOL_ANGSTROM2 = 4000.0
+ANGLE_STIFFNESS_KJ_PER_MOL_ANGSTROM2 = 1200.0
+CLASH_CORE_ANGSTROM = 2.70
+CLASH_FLOOR_ANGSTROM = 2.60
+CORE_EPSILON_KJ_PER_MOL = 8.0
+CORE_EPSILON_ESCALATED_KJ_PER_MOL = 48.0
+MIN_SEPARATION_ANGSTROM = 0.5
+NEIGHBOUR_SKIN_ANGSTROM = 2.0
+NEIGHBOUR_REBUILD_STEPS = 24
+PEPTIDE_RELAXATION_STEPS = 200
+MOLECULE_RELAXATION_STEPS = 320
+INITIAL_STEP = 0.0005
+STEP_GROWTH = 1.3
+STEP_SHRINK = 0.4
+MAX_DISPLACEMENT_ANGSTROM = 0.05
+FORCE_TOLERANCE_KJ_PER_MOL_ANGSTROM = 1.0
+UNIT_SCALE = 0.1
+
+
+def design_target_keys():
+    return [
+        "insulin",
+        "glucagon",
+        "somatostatin",
+        "pancreatic_polypeptide",
+        "amylase",
+        "adiponectin",
+        "interleukin_1_beta",
+        "von_willebrand_a1",
+        "b_dna",
+        "hemoglobin",
+    ]
+
+
+def design_mechanisms():
+    return [
+        "secretion_agonist",
+        "secretion_antagonist",
+        "cytokine_inhibitor",
+        "immune_shield",
+        "insulin_analog",
+        "inert",
+    ]
+
+
+def design_fragment_names():
+    return [
+        "benzene",
+        "cyclohexane",
+        "phenol",
+        "carboxyl",
+        "amine",
+        "amide",
+        "sulfonyl",
+        "sulfonylurea",
+        "hydroxyl",
+        "methyl",
+        "ethyl",
+        "guanidine",
+        "imidazole",
+        "glucosyl",
+    ]
+
+
+def listed(values: list[str], value: str):
+    return any(candidate == value for candidate in values)
+
+
+def element_name(atomic_number: int):
+    if atomic_number == 6:
+        return "Carbon"
+    if atomic_number == 7:
+        return "Nitrogen"
+    if atomic_number == 8:
+        return "Oxygen"
+    if atomic_number == 16:
+        return "Sulfur"
+    return "Unmapped element"
+
+
+def atomic_radius(atomic_number: int, radius_kind: str):
+    if atomic_number == 6:
+        return 1.70 if radius_kind == "vdw" else 0.76
+    if atomic_number == 7:
+        return 1.55 if radius_kind == "vdw" else 0.71
+    if atomic_number == 8:
+        return 1.52 if radius_kind == "vdw" else 0.66
+    if atomic_number == 16:
+        return 1.80 if radius_kind == "vdw" else 1.05
+    return 1.80 if radius_kind == "vdw" else 0.80
+
+
+def unit_vector(vector: list[f64]):
+    length = max(0.000001, math.sqrt(vector[0] * vector[0] + vector[1] * vector[1] + vector[2] * vector[2]))
+    return [vector[0] / length, vector[1] / length, vector[2] / length]
+
+
+def cross(left: list[f64], right: list[f64]):
+    return [
+        left[1] * right[2] - left[2] * right[1],
+        left[2] * right[0] - left[0] * right[2],
+        left[0] * right[1] - left[1] * right[0],
+    ]
+
+
+def difference(from_point: list[f64], to_point: list[f64]):
+    return [to_point[0] - from_point[0], to_point[1] - from_point[1], to_point[2] - from_point[2]]
+
+
+def point_at(positions: list[f64], atom_index: int):
+    offset = atom_index * 3
+    return [positions[offset], positions[offset + 1], positions[offset + 2]]
+
+
+def place_atom(first: list[f64], second: list[f64], third: list[f64], bond_angstrom: f64, angle_degree: f64, dihedral_degree: f64):
+    sem "Natural extension reference frame: place one atom bonded to `third` from a bond length, the valence angle second-third-new, and the IUPAC torsion first-second-third-new"
+    require bond_angstrom > 0.0
+    theta = angle_degree * math.pi / 180.0
+    phi = dihedral_degree * math.pi / 180.0
+    axis = unit_vector(difference(second, third))
+    normal = unit_vector(cross(difference(first, second), axis))
+    side = cross(normal, axis)
+    along = -bond_angstrom * math.cos(theta)
+    lateral = bond_angstrom * math.sin(theta) * math.cos(phi)
+    outward = bond_angstrom * math.sin(theta) * math.sin(phi)
+    return [third[a] + along * axis[a] + lateral * side[a] + outward * normal[a] for a in range(3)]
+
+
+def rotation_between(source: list[f64], target: list[f64]):
+    """Rodrigues rotation matrix (row-major, flat 9) carrying unit `source` onto unit `target`."""
+    u = unit_vector(source)
+    v = unit_vector(target)
+    axis = cross(u, v)
+    sine = math.sqrt(axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2])
+    cosine = u[0] * v[0] + u[1] * v[1] + u[2] * v[2]
+    if sine < 0.000001 and cosine >= 0.0:
+        return [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]
+    if sine < 0.000001:
+        p = unit_vector(cross(u, [0.0, 1.0, 0.0] if abs(u[0]) > 0.9 else [1.0, 0.0, 0.0]))
+        return [
+            2.0 * p[0] * p[0] - 1.0, 2.0 * p[0] * p[1], 2.0 * p[0] * p[2],
+            2.0 * p[1] * p[0], 2.0 * p[1] * p[1] - 1.0, 2.0 * p[1] * p[2],
+            2.0 * p[2] * p[0], 2.0 * p[2] * p[1], 2.0 * p[2] * p[2] - 1.0,
+        ]
+    k = [axis[0] / sine, axis[1] / sine, axis[2] / sine]
+    rest = 1.0 - cosine
+    return [
+        cosine + rest * k[0] * k[0], rest * k[0] * k[1] - sine * k[2], rest * k[0] * k[2] + sine * k[1],
+        rest * k[1] * k[0] + sine * k[2], cosine + rest * k[1] * k[1], rest * k[1] * k[2] - sine * k[0],
+        rest * k[2] * k[0] - sine * k[1], rest * k[2] * k[1] + sine * k[0], cosine + rest * k[2] * k[2],
+    ]
+
+
+def rotated(matrix: list[f64], vector: list[f64]):
+    return [
+        matrix[0] * vector[0] + matrix[1] * vector[1] + matrix[2] * vector[2],
+        matrix[3] * vector[0] + matrix[4] * vector[1] + matrix[5] * vector[2],
+        matrix[6] * vector[0] + matrix[7] * vector[1] + matrix[8] * vector[2],
+    ]
+
+
+def residue_three_letter(code: str):
+    names = {
+        "A": "ALA", "C": "CYS", "D": "ASP", "E": "GLU", "F": "PHE",
+        "G": "GLY", "H": "HIS", "I": "ILE", "K": "LYS", "L": "LEU",
+        "M": "MET", "N": "ASN", "P": "PRO", "Q": "GLN", "R": "ARG",
+        "S": "SER", "T": "THR", "V": "VAL", "W": "TRP", "Y": "TYR",
+    }
+    return names[code]
+
+
+def residue_charge(code: str):
+    """Side-chain formal charge at pH 7.4; the free N- and C-termini cancel and are omitted."""
+    if code == "D" or code == "E":
+        return -1.0
+    if code == "K" or code == "R":
+        return 1.0
+    return 0.0
+
+
+def residue_sidechains():
+    """Truncated side chains beyond C-beta as internal coordinates.
+
+    Every row is `[atom name, atomic number, torsion reference, angle reference, bonded parent,
+    bond length in angstrom, valence angle in degrees, torsion in degrees]`; references -3, -2 and
+    -1 are backbone N, CA and CB and a non-negative reference is an earlier row of the same
+    residue. At most four heavy atoms are emitted per side chain, so anything past the delta shell
+    is truncated - the structure declares this through `sidechain_model`.
+    """
+    return {
+        "G": [],
+        "A": [],
+        "S": [["OG", 8, -3, -2, -1, 1.417, 110.8, -60.0]],
+        "C": [["SG", 16, -3, -2, -1, 1.808, 114.0, -60.0]],
+        "T": [["OG1", 8, -3, -2, -1, 1.433, 109.6, -60.0], ["CG2", 6, -3, -2, -1, 1.521, 110.5, 60.0]],
+        "V": [["CG1", 6, -3, -2, -1, 1.521, 110.5, -60.0], ["CG2", 6, -3, -2, -1, 1.521, 110.5, 60.0]],
+        "P": [["CG", 6, -3, -2, -1, 1.492, 106.1, 16.5], ["CD", 6, -2, -1, 0, 1.503, 104.5, -8.0]],
+        "L": [["CG", 6, -3, -2, -1, 1.530, 116.3, -60.0], ["CD1", 6, -2, -1, 0, 1.521, 110.7, 175.0], ["CD2", 6, -2, -1, 0, 1.521, 110.7, -60.0]],
+        "I": [["CG1", 6, -3, -2, -1, 1.530, 110.4, -60.0], ["CG2", 6, -3, -2, -1, 1.521, 110.5, 60.0], ["CD1", 6, -2, -1, 0, 1.521, 113.8, 170.0]],
+        "M": [["CG", 6, -3, -2, -1, 1.520, 114.1, -60.0], ["SD", 16, -2, -1, 0, 1.803, 112.7, 180.0], ["CE", 6, -1, 0, 1, 1.791, 100.9, 75.0]],
+        "F": [["CG", 6, -3, -2, -1, 1.502, 113.8, -60.0], ["CD1", 6, -2, -1, 0, 1.384, 120.8, 90.0], ["CD2", 6, -2, -1, 0, 1.384, 120.8, -90.0], ["CE1", 6, -1, 0, 1, 1.382, 120.8, 180.0]],
+        "Y": [["CG", 6, -3, -2, -1, 1.512, 113.8, -60.0], ["CD1", 6, -2, -1, 0, 1.389, 120.8, 90.0], ["CD2", 6, -2, -1, 0, 1.389, 120.8, -90.0], ["CE1", 6, -1, 0, 1, 1.382, 121.1, 180.0]],
+        "W": [["CG", 6, -3, -2, -1, 1.498, 113.6, -60.0], ["CD1", 6, -2, -1, 0, 1.365, 127.0, 90.0], ["CD2", 6, -2, -1, 0, 1.433, 126.6, -90.0], ["NE1", 7, -1, 0, 1, 1.375, 110.2, 180.0]],
+        "H": [["CG", 6, -3, -2, -1, 1.497, 113.8, -60.0], ["ND1", 7, -2, -1, 0, 1.378, 122.7, 90.0], ["CD2", 6, -2, -1, 0, 1.354, 131.0, -90.0], ["CE1", 6, -1, 0, 1, 1.321, 109.3, 180.0]],
+        "N": [["CG", 6, -3, -2, -1, 1.516, 112.6, -60.0], ["OD1", 8, -2, -1, 0, 1.231, 120.8, -30.0], ["ND2", 7, -2, -1, 0, 1.328, 116.4, 150.0]],
+        "D": [["CG", 6, -3, -2, -1, 1.516, 112.6, -60.0], ["OD1", 8, -2, -1, 0, 1.249, 118.4, -30.0], ["OD2", 8, -2, -1, 0, 1.249, 118.4, 150.0]],
+        "Q": [["CG", 6, -3, -2, -1, 1.520, 114.1, -60.0], ["CD", 6, -2, -1, 0, 1.516, 112.6, 180.0], ["OE1", 8, -1, 0, 1, 1.231, 120.8, -30.0], ["NE2", 7, -1, 0, 1, 1.328, 116.4, 150.0]],
+        "E": [["CG", 6, -3, -2, -1, 1.520, 114.1, -60.0], ["CD", 6, -2, -1, 0, 1.516, 112.6, 180.0], ["OE1", 8, -1, 0, 1, 1.249, 118.4, -30.0], ["OE2", 8, -1, 0, 1, 1.249, 118.4, 150.0]],
+        "K": [["CG", 6, -3, -2, -1, 1.520, 114.1, -60.0], ["CD", 6, -2, -1, 0, 1.520, 111.3, 180.0], ["CE", 6, -1, 0, 1, 1.520, 111.3, 180.0], ["NZ", 7, 0, 1, 2, 1.489, 111.9, 180.0]],
+        "R": [["CG", 6, -3, -2, -1, 1.520, 114.1, -60.0], ["CD", 6, -2, -1, 0, 1.520, 111.3, 180.0], ["NE", 7, -1, 0, 1, 1.461, 111.8, 180.0], ["CZ", 6, 0, 1, 2, 1.329, 124.2, 180.0]],
+    }
+
+
+def fragment_template(name: str) -> dict[str, any]:
+    """Literature internal coordinates for one attachable fragment.
+
+    Rings are generated from their bond length and ring size; every other atom is an
+    `[name, atomic number, torsion reference, angle reference, bonded parent, bond, angle,
+    torsion]` row placed by the same reference-frame routine as the peptide backbone. References
+    -2 and -1 are the two virtual seed points that define the incoming bond direction, a
+    non-negative reference indexes an atom already placed in this fragment, and a zero bond length
+    means the atom is the fragment head sitting at the local origin. `head` bonds to the previous
+    fragment and `tail` carries the growing chain onward.
+    """
+    if name == "benzene":
+        return {"tag": "BEN", "charge_e": 0.0, "ring": 6, "ring_bond": 1.390, "ring_pucker": 0.0, "ring_elements": [6, 6, 6, 6, 6, 6], "extras": [], "extra_bonds": [], "head": 0, "tail": 3}
+    if name == "cyclohexane":
+        return {"tag": "CHX", "charge_e": 0.0, "ring": 6, "ring_bond": 1.530, "ring_pucker": 0.25, "ring_elements": [6, 6, 6, 6, 6, 6], "extras": [], "extra_bonds": [], "head": 0, "tail": 3}
+    if name == "phenol":
+        return {"tag": "PHO", "charge_e": 0.0, "ring": 6, "ring_bond": 1.390, "ring_pucker": 0.0, "ring_elements": [6, 6, 6, 6, 6, 6], "extras": [["O1", 8, 0, 1, 2, 1.362, 120.0, 180.0]], "extra_bonds": [[2, 6]], "head": 0, "tail": 3}
+    if name == "imidazole":
+        return {"tag": "IMD", "charge_e": 0.0, "ring": 5, "ring_bond": 1.360, "ring_pucker": 0.0, "ring_elements": [7, 6, 7, 6, 6], "extras": [], "extra_bonds": [], "head": 0, "tail": 3}
+    if name == "glucosyl":
+        return {"tag": "GLC", "charge_e": 0.0, "ring": 6, "ring_bond": 1.492, "ring_pucker": 0.25, "ring_elements": [6, 6, 6, 6, 6, 8], "extras": [["O2", 8, 5, 0, 1, 1.430, 109.5, 180.0], ["O3", 8, 0, 1, 2, 1.430, 109.5, 180.0], ["C6", 6, 2, 3, 4, 1.520, 111.0, 180.0], ["O6", 8, 3, 4, 8, 1.430, 111.0, 180.0]], "extra_bonds": [[1, 6], [2, 7], [4, 8], [8, 9]], "head": 0, "tail": 3}
+    if name == "methyl":
+        return {"tag": "MET", "charge_e": 0.0, "ring": 0, "ring_bond": 0.0, "ring_pucker": 0.0, "ring_elements": [], "extras": [["C1", 6, 0, 0, 0, 0.0, 0.0, 0.0]], "extra_bonds": [], "head": 0, "tail": 0}
+    if name == "hydroxyl":
+        return {"tag": "OHX", "charge_e": 0.0, "ring": 0, "ring_bond": 0.0, "ring_pucker": 0.0, "ring_elements": [], "extras": [["O1", 8, 0, 0, 0, 0.0, 0.0, 0.0]], "extra_bonds": [], "head": 0, "tail": 0}
+    if name == "amine":
+        return {"tag": "NH2", "charge_e": 1.0, "ring": 0, "ring_bond": 0.0, "ring_pucker": 0.0, "ring_elements": [], "extras": [["N1", 7, 0, 0, 0, 0.0, 0.0, 0.0]], "extra_bonds": [], "head": 0, "tail": 0}
+    if name == "ethyl":
+        return {"tag": "ETY", "charge_e": 0.0, "ring": 0, "ring_bond": 0.0, "ring_pucker": 0.0, "ring_elements": [], "extras": [["C1", 6, 0, 0, 0, 0.0, 0.0, 0.0], ["C2", 6, -2, -1, 0, 1.530, 111.0, 180.0]], "extra_bonds": [[0, 1]], "head": 0, "tail": 1}
+    if name == "carboxyl":
+        return {"tag": "COO", "charge_e": -1.0, "ring": 0, "ring_bond": 0.0, "ring_pucker": 0.0, "ring_elements": [], "extras": [["C1", 6, 0, 0, 0, 0.0, 0.0, 0.0], ["O1", 8, -2, -1, 0, 1.230, 120.0, 0.0], ["O2", 8, -2, -1, 0, 1.312, 117.0, 180.0]], "extra_bonds": [[0, 1], [0, 2]], "head": 0, "tail": 2}
+    if name == "amide":
+        return {"tag": "AMD", "charge_e": 0.0, "ring": 0, "ring_bond": 0.0, "ring_pucker": 0.0, "ring_elements": [], "extras": [["C1", 6, 0, 0, 0, 0.0, 0.0, 0.0], ["O1", 8, -2, -1, 0, 1.230, 120.5, 0.0], ["N1", 7, -2, -1, 0, 1.335, 116.5, 180.0]], "extra_bonds": [[0, 1], [0, 2]], "head": 0, "tail": 2}
+    if name == "sulfonyl":
+        return {"tag": "SO2", "charge_e": 0.0, "ring": 0, "ring_bond": 0.0, "ring_pucker": 0.0, "ring_elements": [], "extras": [["S1", 16, 0, 0, 0, 0.0, 0.0, 0.0], ["O1", 8, -2, -1, 0, 1.440, 108.0, 60.0], ["O2", 8, -2, -1, 0, 1.440, 108.0, -60.0]], "extra_bonds": [[0, 1], [0, 2]], "head": 0, "tail": 0}
+    if name == "sulfonylurea":
+        return {"tag": "SUR", "charge_e": 0.0, "ring": 0, "ring_bond": 0.0, "ring_pucker": 0.0, "ring_elements": [], "extras": [["S1", 16, 0, 0, 0, 0.0, 0.0, 0.0], ["O1", 8, -2, -1, 0, 1.440, 108.0, 60.0], ["O2", 8, -2, -1, 0, 1.440, 108.0, -60.0], ["N1", 7, -2, -1, 0, 1.633, 106.0, 180.0], ["C1", 6, -1, 0, 3, 1.380, 122.0, 180.0], ["O3", 8, 0, 3, 4, 1.226, 121.5, 0.0], ["N2", 7, 0, 3, 4, 1.340, 115.0, 180.0]], "extra_bonds": [[0, 1], [0, 2], [0, 3], [3, 4], [4, 5], [4, 6]], "head": 0, "tail": 6}
+    return {"tag": "GUA", "charge_e": 1.0, "ring": 0, "ring_bond": 0.0, "ring_pucker": 0.0, "ring_elements": [], "extras": [["N1", 7, 0, 0, 0, 0.0, 0.0, 0.0], ["C1", 6, -2, -1, 0, 1.329, 124.0, 180.0], ["N2", 7, -1, 0, 1, 1.329, 120.0, 0.0], ["N3", 7, -1, 0, 1, 1.329, 120.0, 180.0]], "extra_bonds": [[0, 1], [1, 2], [1, 3]], "head": 0, "tail": 3}
+
+
+def build_fragment(name: str):
+    """Instantiate one fragment in a local frame with its head at the origin and its head-to-tail
+    axis on +x, so the chain builder can drop it onto a growth direction with one rotation."""
+    template = fragment_template(name)
+    ring_size = template["ring"]
+    pucker = template["ring_pucker"]
+    mut points: list[list[f64]] = []
+    mut atomic_numbers: list[int] = []
+    mut atom_names: list[str] = []
+    mut bonds: list[int] = []
+    if ring_size > 0:
+        # A regular ring: the in-plane radius follows from the bond length once the alternating
+        # chair displacement is removed, so the emitted bonds are exactly `ring_bond` long.
+        radius = math.sqrt(max(0.000001, template["ring_bond"] * template["ring_bond"] - 4.0 * pucker * pucker)) / (2.0 * math.sin(math.pi / ring_size))
+        for vertex in range(ring_size):
+            angle = math.pi - 2.0 * math.pi * vertex / ring_size
+            element = template["ring_elements"][vertex]
+            points.append([radius * math.cos(angle), radius * math.sin(angle), pucker if vertex % 2 == 0 else -pucker])
+            atomic_numbers.append(element)
+            atom_names.append(("C" if element == 6 else ("N" if element == 7 else "O")) + str(vertex + 1))
+            bonds.append(vertex)
+            bonds.append((vertex + 1) % ring_size)
+    for row in template["extras"]:
+        if row[5] == 0.0:
+            points.append([0.0, 0.0, 0.0])
+        else:
+            first = SEED_DIHEDRAL_POINT if row[2] == -2 else (SEED_AXIS_POINT if row[2] == -1 else points[row[2]])
+            second = SEED_DIHEDRAL_POINT if row[3] == -2 else (SEED_AXIS_POINT if row[3] == -1 else points[row[3]])
+            third = SEED_DIHEDRAL_POINT if row[4] == -2 else (SEED_AXIS_POINT if row[4] == -1 else points[row[4]])
+            points.append(place_atom(first, second, third, row[5], row[6], row[7]))
+        atomic_numbers.append(row[1])
+        atom_names.append(row[0])
+    for pair in template["extra_bonds"]:
+        bonds.append(pair[0])
+        bonds.append(pair[1])
+    head = points[template["head"]]
+    mut local = [[point[a] - head[a] for a in range(3)] for point in points]
+    if template["tail"] != template["head"]:
+        alignment = rotation_between(local[template["tail"]], [1.0, 0.0, 0.0])
+        local = [rotated(alignment, point) for point in local]
+    return {
+        "points": local,
+        "atomic_numbers": atomic_numbers,
+        "atom_names": atom_names,
+        "bonds": bonds,
+        "head": template["head"],
+        "tail": template["tail"],
+        "tag": template["tag"],
+    }
+
+
+def new_build():
+    return {
+        "positions": [],
+        "atomic_numbers": [],
+        "labels": [],
+        "mobile": [],
+        "bonds": [],
+        "fragment_of": [],
+        "trace": [],
+    }
+
+
+def add_atom(built: dict[str, any], position: list[f64], atomic_number: int, label: str, mobile: bool, group: int) !{}:
+    for axis in range(3):
+        built["positions"].append(position[axis])
+    built["atomic_numbers"].append(atomic_number)
+    built["labels"].append(label)
+    built["mobile"].append(mobile)
+    built["fragment_of"].append(group)
+    return len(built["atomic_numbers"]) - 1
+
+
+def add_bond(built: dict[str, any], left: int, right: int) !{}:
+    built["bonds"].append(left)
+    built["bonds"].append(right)
+
+
+def build_peptide(spec: dict[str, any]) !{}:
+    """Grow the backbone and truncated side chains residue by residue from standard internal
+    coordinates; only the side-chain atoms are later relaxed so the backbone torsions stay exact."""
+    sequence = spec["sequence"]
+    helix = spec["conformation"] == "helix"
+    phi = HELIX_PHI_DEGREE if helix else EXTENDED_PHI_DEGREE
+    psi = HELIX_PSI_DEGREE if helix else EXTENDED_PSI_DEGREE
+    table = residue_sidechains()
+    mut built = new_build()
+    mut previous = [-1, -1, -1]
+    for residue_index in range(len(sequence)):
+        code = sequence.slice(residue_index, residue_index + 1)
+        prefix = "A:" + str(residue_index + 1) + ":" + residue_three_letter(code) + ":"
+        if previous[0] < 0:
+            nitrogen = [0.0, 0.0, 0.0]
+            alpha = [BOND_N_CA_ANGSTROM, 0.0, 0.0]
+            carbon = place_atom(SEED_DIHEDRAL_POINT, nitrogen, alpha, BOND_CA_C_ANGSTROM, ANGLE_N_CA_C_DEGREE, phi)
+        else:
+            nitrogen = place_atom(point_at(built["positions"], previous[0]), point_at(built["positions"], previous[1]), point_at(built["positions"], previous[2]), BOND_C_N_ANGSTROM, ANGLE_CA_C_N_DEGREE, psi)
+            alpha = place_atom(point_at(built["positions"], previous[1]), point_at(built["positions"], previous[2]), nitrogen, BOND_N_CA_ANGSTROM, ANGLE_C_N_CA_DEGREE, OMEGA_DEGREE)
+            carbon = place_atom(point_at(built["positions"], previous[2]), nitrogen, alpha, BOND_CA_C_ANGSTROM, ANGLE_N_CA_C_DEGREE, phi)
+        oxygen = place_atom(nitrogen, alpha, carbon, BOND_C_O_ANGSTROM, ANGLE_CA_C_O_DEGREE, psi + 180.0)
+        nitrogen_index = add_atom(built, nitrogen, 7, prefix + "N", false, residue_index)
+        alpha_index = add_atom(built, alpha, 6, prefix + "CA", false, residue_index)
+        carbon_index = add_atom(built, carbon, 6, prefix + "C", false, residue_index)
+        oxygen_index = add_atom(built, oxygen, 8, prefix + "O", false, residue_index)
+        add_bond(built, nitrogen_index, alpha_index)
+        add_bond(built, alpha_index, carbon_index)
+        add_bond(built, carbon_index, oxygen_index)
+        if previous[0] >= 0:
+            add_bond(built, previous[2], nitrogen_index)
+        for axis in range(3):
+            built["trace"].append(alpha[axis])
+        previous = [nitrogen_index, alpha_index, carbon_index]
+        if code == "G":
+            continue
+        beta = place_atom(nitrogen, carbon, alpha, BOND_CA_CB_ANGSTROM, ANGLE_C_CA_CB_DEGREE, DIHEDRAL_N_C_CA_CB_DEGREE)
+        mut slots = [nitrogen_index, alpha_index, add_atom(built, beta, 6, prefix + "CB", true, residue_index)]
+        add_bond(built, alpha_index, slots[2])
+        for row in table[code]:
+            placed = place_atom(point_at(built["positions"], slots[row[2] + 3]), point_at(built["positions"], slots[row[3] + 3]), point_at(built["positions"], slots[row[4] + 3]), row[5], row[6], row[7])
+            index = add_atom(built, placed, row[1], prefix + row[0], true, residue_index)
+            add_bond(built, slots[row[4] + 3], index)
+            slots.append(index)
+        if code == "P":
+            # Proline's pyrrolidine ring closes back onto the backbone nitrogen through CD.
+            add_bond(built, slots[4], nitrogen_index)
+    last = len(sequence) - 1
+    terminal = place_atom(point_at(built["positions"], previous[0]), point_at(built["positions"], previous[1]), point_at(built["positions"], previous[2]), BOND_C_OXT_ANGSTROM, ANGLE_CA_C_OXT_DEGREE, psi)
+    add_bond(built, previous[2], add_atom(built, terminal, 8, "A:" + str(last + 1) + ":" + residue_three_letter(sequence.slice(last, last + 1)) + ":OXT", false, last))
+    built["max_steps"] = PEPTIDE_RELAXATION_STEPS
+    return built
+
+
+def build_molecule(spec: dict[str, any]) !{}:
+    """Attach fragment templates head to tail along a zig-zagging growth axis so the initial guess
+    is an extended chain rather than a stack; the relaxation then resolves the linkage geometry."""
+    mut built = new_build()
+    mut cursor = [0.0, 0.0, 0.0]
+    mut previous_tail = -1
+    for fragment_index in range(len(spec["fragments"])):
+        fragment = build_fragment(spec["fragments"][fragment_index])
+        direction = unit_vector([
+            1.0,
+            GROWTH_LATERAL if fragment_index % 2 == 0 else -GROWTH_LATERAL,
+            GROWTH_VERTICAL if (fragment_index // 2) % 2 == 0 else -GROWTH_VERTICAL,
+        ])
+        placement = rotation_between([1.0, 0.0, 0.0], direction)
+        base = len(built["atomic_numbers"])
+        prefix = "L:" + str(fragment_index + 1) + ":" + fragment["tag"] + ":"
+        for atom in range(len(fragment["atomic_numbers"])):
+            turned = rotated(placement, fragment["points"][atom])
+            add_atom(built, [turned[a] + cursor[a] for a in range(3)], fragment["atomic_numbers"][atom], prefix + fragment["atom_names"][atom], true, fragment_index)
+        for entry in range(len(fragment["bonds"]) // 2):
+            add_bond(built, base + fragment["bonds"][entry * 2], base + fragment["bonds"][entry * 2 + 1])
+        if previous_tail >= 0:
+            add_bond(built, previous_tail, base + fragment["head"])
+        previous_tail = base + fragment["tail"]
+        advance = fragment["points"][fragment["tail"]][0] + FRAGMENT_LINK_ANGSTROM
+        cursor = [cursor[a] + direction[a] * advance for a in range(3)]
+    built["max_steps"] = MOLECULE_RELAXATION_STEPS
+    return built
+
+
+def restraint_field(built: dict[str, any]):
+    """Harmonic 1-2 bonds at their as-built length plus 1-3 Urey-Bradley terms.
+
+    Inside a fragment or a residue the 1-3 rest length is the template distance, so the published
+    fragment geometry is preserved exactly. Across a head-to-tail link there is no template angle,
+    so the rest length comes from the law of cosines on the two bond lengths and the ideal valence
+    angle for the central atom's coordination number.
+    """
+    positions = built["positions"]
+    count = len(built["atomic_numbers"])
+    bonds = built["bonds"]
+    mut excluded = [false for slot in range(count * count)]
+    mut left: list[int] = []
+    mut right: list[int] = []
+    mut length: list[f64] = []
+    mut stiffness: list[f64] = []
+    mut neighbours = [[] for atom in range(count)]
+    mut neighbour_length = [[] for atom in range(count)]
+    for entry in range(len(bonds) // 2):
+        a = bonds[entry * 2]
+        b = bonds[entry * 2 + 1]
+        separation = math.sqrt(sum((positions[b * 3 + axis] - positions[a * 3 + axis]) ** 2 for axis in range(3)))
+        left.append(a)
+        right.append(b)
+        length.append(separation)
+        stiffness.append(BOND_STIFFNESS_KJ_PER_MOL_ANGSTROM2)
+        excluded[a * count + b] = true
+        excluded[b * count + a] = true
+        neighbours[a].append(b)
+        neighbours[b].append(a)
+        neighbour_length[a].append(separation)
+        neighbour_length[b].append(separation)
+    for centre in range(count):
+        ideal = math.cos(109.5 * math.pi / 180.0) if len(neighbours[centre]) >= 4 else math.cos(120.0 * math.pi / 180.0)
+        for first in range(len(neighbours[centre])):
+            for second in range(first + 1, len(neighbours[centre])):
+                a = neighbours[centre][first]
+                b = neighbours[centre][second]
+                if excluded[a * count + b]:
+                    continue
+                same_group = built["fragment_of"][a] == built["fragment_of"][centre] and built["fragment_of"][b] == built["fragment_of"][centre]
+                first_bond = neighbour_length[centre][first]
+                second_bond = neighbour_length[centre][second]
+                template = math.sqrt(sum((positions[b * 3 + axis] - positions[a * 3 + axis]) ** 2 for axis in range(3)))
+                left.append(a)
+                right.append(b)
+                length.append(template if same_group else math.sqrt(first_bond * first_bond + second_bond * second_bond - 2.0 * first_bond * second_bond * ideal))
+                stiffness.append(ANGLE_STIFFNESS_KJ_PER_MOL_ANGSTROM2)
+                excluded[a * count + b] = true
+                excluded[b * count + a] = true
+    return {
+        "count": count,
+        "mobile": built["mobile"],
+        "excluded": excluded,
+        "restraint_left": left,
+        "restraint_right": right,
+        "restraint_length": length,
+        "restraint_stiffness": stiffness,
+        "neighbour_left": [],
+        "neighbour_right": [],
+    }
+
+
+def rebuild_neighbours(field: dict[str, any], positions: list[f64]):
+    """Verlet candidate list: only pairs inside the repulsive core plus a skin can ever clash, and
+    a pair of frozen atoms contributes a constant energy so it never changes the line search."""
+    count = field["count"]
+    limit = (CLASH_CORE_ANGSTROM + NEIGHBOUR_SKIN_ANGSTROM) ** 2
+    mut left: list[int] = []
+    mut right: list[int] = []
+    for a in range(count):
+        for b in range(a + 1, count):
+            if field["excluded"][a * count + b] or (not field["mobile"][a] and not field["mobile"][b]):
+                continue
+            if sum((positions[b * 3 + axis] - positions[a * 3 + axis]) ** 2 for axis in range(3)) < limit:
+                left.append(a)
+                right.append(b)
+    field["neighbour_left"] = left
+    field["neighbour_right"] = right
+
+
+def relaxation_energy(field: dict[str, any], positions: list[f64], forces: list[f64]):
+    """Harmonic restraints plus a purely repulsive r^-12 core truncated and shifted to zero at
+    `CLASH_CORE_ANGSTROM`. Fills `forces` with -dE/dx and returns the energy in kJ/mol."""
+    for slot in range(len(forces)):
+        forces[slot] = 0.0
+    mut energy = 0.0
+    for entry in range(len(field["restraint_length"])):
+        a = field["restraint_left"][entry] * 3
+        b = field["restraint_right"][entry] * 3
+        dx = positions[b] - positions[a]
+        dy = positions[b + 1] - positions[a + 1]
+        dz = positions[b + 2] - positions[a + 2]
+        separation = max(MIN_SEPARATION_ANGSTROM, math.sqrt(dx * dx + dy * dy + dz * dz))
+        stretch = separation - field["restraint_length"][entry]
+        gradient = 2.0 * field["restraint_stiffness"][entry] * stretch / separation
+        energy = energy + field["restraint_stiffness"][entry] * stretch * stretch
+        forces[a] = forces[a] + gradient * dx
+        forces[a + 1] = forces[a + 1] + gradient * dy
+        forces[a + 2] = forces[a + 2] + gradient * dz
+        forces[b] = forces[b] - gradient * dx
+        forces[b + 1] = forces[b + 1] - gradient * dy
+        forces[b + 2] = forces[b + 2] - gradient * dz
+    for pair in range(len(field["neighbour_left"])):
+        a = field["neighbour_left"][pair] * 3
+        b = field["neighbour_right"][pair] * 3
+        dx = positions[b] - positions[a]
+        dy = positions[b + 1] - positions[a + 1]
+        dz = positions[b + 2] - positions[a + 2]
+        separation = max(MIN_SEPARATION_ANGSTROM, math.sqrt(dx * dx + dy * dy + dz * dz))
+        if separation >= CLASH_CORE_ANGSTROM:
+            continue
+        cube = (CLASH_CORE_ANGSTROM / separation) ** 3
+        power = cube * cube * cube * cube
+        gradient = 12.0 * field["epsilon"] * power / (separation * separation)
+        energy = energy + field["epsilon"] * (power - 1.0)
+        forces[a] = forces[a] - gradient * dx
+        forces[a + 1] = forces[a + 1] - gradient * dy
+        forces[a + 2] = forces[a + 2] - gradient * dz
+        forces[b] = forces[b] + gradient * dx
+        forces[b + 1] = forces[b + 1] + gradient * dy
+        forces[b + 2] = forces[b + 2] + gradient * dz
+    for atom in range(field["count"]):
+        if not field["mobile"][atom]:
+            for axis in range(3):
+                forces[atom * 3 + axis] = 0.0
+    return energy
+
+
+def minimise(field: dict[str, any], positions: list[f64], max_steps: int, epsilon: f64):
+    """Bounded steepest descent with a backtracking step: accept a trial move only when it lowers
+    the energy, otherwise shrink the step. Deterministic and capped at `max_steps` evaluations."""
+    field["epsilon"] = epsilon
+    mut current = [coordinate for coordinate in positions]
+    mut trial = [coordinate for coordinate in positions]
+    mut forces = [0.0 for coordinate in positions]
+    mut trial_forces = [0.0 for coordinate in positions]
+    rebuild_neighbours(field, current)
+    mut energy = relaxation_energy(field, current, forces)
+    mut step = INITIAL_STEP
+    mut used = 0
+    mut max_force = 0.0
+    for iteration in range(max_steps):
+        if iteration > 0 and iteration % NEIGHBOUR_REBUILD_STEPS == 0:
+            rebuild_neighbours(field, current)
+            energy = relaxation_energy(field, current, forces)
+        max_force = 0.0
+        for atom in range(field["count"]):
+            offset = atom * 3
+            max_force = max(max_force, math.sqrt(forces[offset] ** 2 + forces[offset + 1] ** 2 + forces[offset + 2] ** 2))
+        used = iteration + 1
+        if max_force < FORCE_TOLERANCE_KJ_PER_MOL_ANGSTROM:
+            break
+        scale = min(step, MAX_DISPLACEMENT_ANGSTROM / max_force)
+        for slot in range(len(current)):
+            trial[slot] = current[slot] + scale * forces[slot]
+        candidate = relaxation_energy(field, trial, trial_forces)
+        if candidate < energy:
+            for slot in range(len(current)):
+                current[slot] = trial[slot]
+                forces[slot] = trial_forces[slot]
+            energy = candidate
+            step = step * STEP_GROWTH
+        else:
+            step = step * STEP_SHRINK
+    return {"positions": current, "steps": used, "max_force": max_force}
+
+
+def minimum_free_separation(field: dict[str, any], positions: list[f64]):
+    """Closest approach over heavy-atom pairs that are more than two bonds apart; 1-2 and 1-3 pairs
+    are covalent geometry (a ring's meta carbons sit at 2.4 angstrom by construction) and excluded."""
+    count = field["count"]
+    mut closest = 1000.0
+    for a in range(count):
+        for b in range(a + 1, count):
+            if field["excluded"][a * count + b]:
+                continue
+            closest = min(closest, math.sqrt(sum((positions[b * 3 + axis] - positions[a * 3 + axis]) ** 2 for axis in range(3))))
+    return closest
+
+
+def relax_build(built: dict[str, any]):
+    field = restraint_field(built)
+    relaxed = minimise(field, built["positions"], built["max_steps"], CORE_EPSILON_KJ_PER_MOL)
+    if minimum_free_separation(field, relaxed["positions"]) >= CLASH_FLOOR_ANGSTROM:
+        return relaxed
+    escalated = minimise(field, relaxed["positions"], built["max_steps"], CORE_EPSILON_ESCALATED_KJ_PER_MOL)
+    return {"positions": escalated["positions"], "steps": relaxed["steps"] + escalated["steps"], "max_force": escalated["max_force"]}
+
+
+def design_compile_error(detail: str):
+    return {"ok": false, "error": "DesignCompileError", "detail": detail}
+
+
+def spec_core(name: str, label: str, design_class: str, conformation: str, sequence: str, fragments: list[str], target_key: str, mechanism: str, charge_e: f64):
+    return {
+        "schema": SPEC_SCHEMA,
+        "name": name,
+        "label": label,
+        "class": design_class,
+        "conformation": conformation,
+        "sequence": sequence,
+        "fragments": fragments,
+        "target_key": target_key,
+        "mechanism": mechanism,
+        "charge_e": charge_e,
+    }
+
+
+def sealed_spec(core: dict[str, any]) !{}:
+    mut sealed = {key: value for key, value in core.items()}
+    sealed["spec_sha256"] = sha256_json(core)
+    return sealed
+
+
+def targeting_suffix(target_key: str):
+    return "" if len(target_key) == 0 else " targeting " + target_key
+
+
+def peptide_spec(form: str, raw_sequence: str, name: str, target_key: str) !{}:
+    if len(target_key) > 0 and not listed(design_target_keys(), target_key):
+        return design_compile_error("targeting key is not a bounded molecular library key")
+    sequence = raw_sequence.upper()
+    conformation = "helix" if form == "helix" else "extended"
+    charge = sum(residue_charge(sequence.slice(index, index + 1)) for index in range(len(sequence)))
+    label = name + " - designed " + conformation + " peptide " + sequence + ", backbone N/CA/C/O plus CB with side chains truncated to at most " + str(SIDECHAIN_HEAVY_ATOM_LIMIT) + " heavy atoms beyond CB" + targeting_suffix(target_key)
+    return {"ok": true, "kind": "design", "name": name, "spec": sealed_spec(spec_core(name, label, "peptide", conformation, sequence, [], target_key, "inert", charge))}
+
+
+def molecule_spec(raw_fragments: str, name: str, target_key: str) !{}:
+    if len(target_key) > 0 and not listed(design_target_keys(), target_key):
+        return design_compile_error("targeting key is not a bounded molecular library key")
+    fragments = raw_fragments.split("+")
+    if len(fragments) > MAX_FRAGMENTS:
+        return design_compile_error("a designed molecule may chain at most " + str(MAX_FRAGMENTS) + " fragments")
+    known = design_fragment_names()
+    for fragment in fragments:
+        if not listed(known, fragment):
+            return design_compile_error("unknown fragment '" + fragment + "'; the library is " + ", ".join(known))
+    charge = sum(fragment_template(fragment)["charge_e"] for fragment in fragments)
+    label = name + " - designed small molecule " + "+".join(fragments) + ", fragment templates linked head to tail and relaxed" + targeting_suffix(target_key)
+    return {"ok": true, "kind": "design", "name": name, "spec": sealed_spec(spec_core(name, label, "small_molecule", "extended", "", fragments, target_key, "inert", charge))}
+
+
+pub def compile_design_command(command: str) -> dict[str, any] !{}:
+    sem "Compile one bounded natural-language molecular design instruction into a sealed design spec"
+    if len(command) == 0 or len(command) > MAX_COMMAND_CHARS:
+        return design_compile_error("command must contain 1..320 characters")
+    text = command.lower().strip()
+    match text:
+        # Match "design peptide <one-letter sequence> as <handle>" with no targeting clause.
+        case re"^design peptide (?P<sequence>[acdefghiklmnpqrstvwy]{1,24}) as (?P<name>[a-z][a-z0-9-]{0,23})$":
+            return peptide_spec("peptide", sequence, name, "")
+        # Match the same extended-peptide command followed by a "targeting <library key>" clause.
+        case re"^design peptide (?P<sequence>[acdefghiklmnpqrstvwy]{1,24}) as (?P<name>[a-z][a-z0-9-]{0,23}) targeting (?P<target>[a-z0-9_]{1,32})$":
+            return peptide_spec("peptide", sequence, name, target)
+        # Match "design helix <one-letter sequence> as <handle>" with no targeting clause.
+        case re"^design helix (?P<sequence>[acdefghiklmnpqrstvwy]{1,24}) as (?P<name>[a-z][a-z0-9-]{0,23})$":
+            return peptide_spec("helix", sequence, name, "")
+        # Match the same alpha-helix command followed by a "targeting <library key>" clause.
+        case re"^design helix (?P<sequence>[acdefghiklmnpqrstvwy]{1,24}) as (?P<name>[a-z][a-z0-9-]{0,23}) targeting (?P<target>[a-z0-9_]{1,32})$":
+            return peptide_spec("helix", sequence, name, target)
+        # Match "design molecule <fragment>[+<fragment>]... as <handle>" with no targeting clause.
+        case re"^design molecule (?P<fragments>[a-z]+(\+[a-z]+)*) as (?P<name>[a-z][a-z0-9-]{0,23})$":
+            return molecule_spec(fragments, name, "")
+        # Match the same molecule command followed by a "targeting <library key>" clause.
+        case re"^design molecule (?P<fragments>[a-z]+(\+[a-z]+)*) as (?P<name>[a-z][a-z0-9-]{0,23}) targeting (?P<target>[a-z0-9_]{1,32})$":
+            return molecule_spec(fragments, name, target)
+        # Match "set mechanism of <handle> to <mechanism>" for an already designed species.
+        case re"^set mechanism of (?P<name>[a-z][a-z0-9-]{0,23}) to (?P<mechanism>[a-z_]{1,32})$":
+            if not listed(design_mechanisms(), mechanism):
+                return design_compile_error("unknown mechanism '" + mechanism + "'; supported mechanisms are " + ", ".join(design_mechanisms()))
+            return {"ok": true, "kind": "set_mechanism", "name": name, "mechanism": mechanism}
+        case _:
+            return design_compile_error("command does not match the bounded molecular design grammar")
+
+
+def design_name_valid(name: str):
+    match name:
+        # Match a design handle: one lowercase letter then up to 23 letters, digits or hyphens.
+        case re"^[a-z][a-z0-9-]{0,23}$":
+            return true
+        case _:
+            return false
+
+
+pub def design_spec_valid(spec: dict[str, any]) -> bool !{}:
+    sem "Accept only a sealed design spec whose fields are inside every declared bound and whose digest still matches"
+    fields = ["schema", "name", "label", "class", "conformation", "sequence", "fragments", "target_key", "mechanism", "charge_e", "spec_sha256"]
+    if not all(spec.has(field) for field in fields):
+        return false
+    if spec["schema"] != SPEC_SCHEMA or not design_name_valid(spec["name"]) or len(spec["label"]) == 0:
+        return false
+    if not listed(["extended", "helix"], spec["conformation"]) or not listed(design_mechanisms(), spec["mechanism"]):
+        return false
+    if len(spec["target_key"]) > 0 and not listed(design_target_keys(), spec["target_key"]):
+        return false
+    if spec["class"] == "peptide":
+        sequence = spec["sequence"]
+        if len(sequence) == 0 or len(sequence) > MAX_RESIDUES or len(spec["fragments"]) > 0:
+            return false
+        if not all(RESIDUE_ALPHABET.contains(sequence.slice(index, index + 1)) for index in range(len(sequence))):
+            return false
+    elif spec["class"] == "small_molecule":
+        fragments = spec["fragments"]
+        if len(fragments) == 0 or len(fragments) > MAX_FRAGMENTS or len(spec["sequence"]) > 0:
+            return false
+        if not all(listed(design_fragment_names(), fragment) for fragment in fragments):
+            return false
+    else:
+        return false
+    return spec["spec_sha256"] == sha256_json(spec_core(spec["name"], spec["label"], spec["class"], spec["conformation"], spec["sequence"], spec["fragments"], spec["target_key"], spec["mechanism"], spec["charge_e"]))
+
+
+pub def design_capabilities() -> dict[str, any] !{}:
+    return {
+        "max_designs": MAX_DESIGNS,
+        "max_atoms": MAX_DESIGN_ATOMS,
+        "max_bonds": MAX_DESIGN_BONDS,
+        "classes": ["peptide", "small_molecule"],
+        "mechanisms": design_mechanisms(),
+        "fragments": design_fragment_names(),
+        "residues": RESIDUE_ALPHABET,
+        "examples": [
+            "design peptide ACDEFG as probe-1 targeting insulin",
+            "design helix eaalkkleaalkk as shield-1 targeting interleukin_1_beta",
+            "design molecule benzene+sulfonylurea as sulfa-1",
+            "design molecule phenol+carboxyl+glucosyl as sugar-acid-1 targeting amylase",
+            "set mechanism of sulfa-1 to secretion_agonist",
+        ],
+        "commands": [
+            "design peptide <sequence 1..24 of ACDEFGHIKLMNPQRSTVWY> as <name>",
+            "design peptide <sequence> as <name> targeting <target-key>",
+            "design helix <sequence> as <name>[ targeting <target-key>]",
+            "design molecule <fragment>[+<fragment>]... (1..6 fragments) as <name>[ targeting <target-key>]",
+            "set mechanism of <name> to <mechanism>",
+        ],
+    }
+
+
+pub def build_designed_structure(spec: dict[str, any]) -> dict[str, any] !{}:
+    sem "Build computed engineered geometry for a sealed design spec in the shape the molecular viewer already renders"
+    require design_spec_valid(spec)
+    built = build_peptide(spec) if spec["class"] == "peptide" else build_molecule(spec)
+    count = len(built["atomic_numbers"])
+    ensure count > 0 and count <= MAX_DESIGN_ATOMS
+    ensure len(built["bonds"]) // 2 <= MAX_DESIGN_BONDS
+    relaxed = relax_build(built)
+    coordinates = relaxed["positions"]
+    mut centre = [0.0, 0.0, 0.0]
+    for atom in range(count):
+        for axis in range(3):
+            centre[axis] = centre[axis] + coordinates[atom * 3 + axis] / count
+    positions = [coordinates[slot] - centre[slot % 3] for slot in range(len(coordinates))]
+    mut minimum = [positions[0], positions[1], positions[2]]
+    mut maximum = [positions[0], positions[1], positions[2]]
+    mut radius_angstrom = 0.0
+    for atom in range(count):
+        offset = atom * 3
+        # The framing radius is the van der Waals envelope, so a one-atom design is still non-zero.
+        radius_angstrom = max(radius_angstrom, math.sqrt(positions[offset] ** 2 + positions[offset + 1] ** 2 + positions[offset + 2] ** 2) + atomic_radius(built["atomic_numbers"][atom], "vdw"))
+        for axis in range(3):
+            minimum[axis] = min(minimum[axis], positions[offset + axis])
+            maximum[axis] = max(maximum[axis], positions[offset + axis])
+    ensure radius_angstrom > 0.0
+    traces = [] if spec["class"] == "small_molecule" else [{
+        "chain_id": "A",
+        "polymer_type": "protein",
+        "secondary": "helix" if spec["conformation"] == "helix" else "coil",
+        "positions": [built["trace"][slot] - centre[slot % 3] for slot in range(len(built["trace"]))],
+    }]
+    structure = {
+        "key": spec["name"],
+        "label": spec["label"],
+        "pdb_id": "",
+        "source_sha256": spec["spec_sha256"],
+        "topology_sha256": sha256_json({"source_sha256": spec["spec_sha256"], "bonds": built["bonds"]}),
+        "fidelity": "engineered_unvalidated",
+        "biological_match": "designed_de_novo",
+        "source_page": "sema://design/" + spec["name"],
+        "atomic_numbers": built["atomic_numbers"],
+        "element_names": [element_name(atomic_number) for atomic_number in built["atomic_numbers"]],
+        "positions": positions,
+        "labels": built["labels"],
+        "bonds": built["bonds"],
+        "traces": traces,
+        "covalent_radii_angstrom": [atomic_radius(atomic_number, "covalent") for atomic_number in built["atomic_numbers"]],
+        "vdw_radii_angstrom": [atomic_radius(atomic_number, "vdw") for atomic_number in built["atomic_numbers"]],
+        "radius_angstrom": radius_angstrom,
+        "unit_scale": UNIT_SCALE,
+        "radius_nm": radius_angstrom * UNIT_SCALE,
+        "extent_nm": [(maximum[axis] - minimum[axis]) * UNIT_SCALE for axis in range(3)],
+        "center_offset_angstrom": [0.0, 0.0, 0.0],
+        "base_bond_count": len(built["bonds"]) // 2,
+        "bond_capacity": len(built["bonds"]) // 2 + 16,
+        "structural_edits": 0,
+        "coordinate_edits": 0,
+        "sidechain_model": SIDECHAIN_MODEL if spec["class"] == "peptide" else "fragment_template_chain",
+        "relaxation_steps": relaxed["steps"],
+        "max_force_kj_mol_angstrom": relaxed["max_force"],
+    }
+    mut sealed = {key: value for key, value in structure.items()}
+    sealed["asset_sha256"] = sha256_json(structure)
+    return sealed
+
+
+test "the design grammar seals specs, rejects everything outside its bounds, and builds computed geometry":
+    peptide = compile_design_command("design peptide ACDEFG as probe-1 targeting insulin")
+    ensure peptide["ok"] and peptide["kind"] == "design" and peptide["name"] == "probe-1"
+    spec = peptide["spec"]
+    ensure spec["class"] == "peptide" and spec["conformation"] == "extended" and spec["sequence"] == "ACDEFG"
+    ensure spec["target_key"] == "insulin" and spec["mechanism"] == "inert" and spec["charge_e"] == -2.0
+    ensure len(spec["spec_sha256"]) == 64 and design_spec_valid(spec)
+    structure = build_designed_structure(spec)
+    atoms = len(structure["atomic_numbers"])
+    ensure atoms >= 40 and atoms <= 512
+    ensure len(structure["positions"]) == atoms * 3 and len(structure["labels"]) == atoms
+    ensure len(structure["element_names"]) == atoms and len(structure["covalent_radii_angstrom"]) == atoms
+    ensure len(structure["vdw_radii_angstrom"]) == atoms and len(structure["bonds"]) % 2 == 0
+    ensure structure["radius_angstrom"] > 0.0 and len(structure["extent_nm"]) == 3
+    ensure len(structure["source_sha256"]) == 64 and len(structure["asset_sha256"]) == 64
+    ensure structure["fidelity"] == "engineered_unvalidated" and structure["biological_match"] == "designed_de_novo"
+    ensure structure["sidechain_model"] == "backbone_plus_truncated_sidechain"
+    ensure len(structure["traces"]) == 1 and len(structure["traces"][0]["positions"]) == 18
+    ensure build_designed_structure(spec)["asset_sha256"] == structure["asset_sha256"]
+    other = compile_design_command("design peptide ACDEFH as probe-1 targeting insulin")["spec"]
+    ensure build_designed_structure(other)["asset_sha256"] != structure["asset_sha256"]
+    molecule = compile_design_command("design molecule benzene+sulfonylurea as sulfa-1")
+    ensure molecule["ok"] and molecule["spec"]["class"] == "small_molecule"
+    ensure molecule["spec"]["fragments"] == ["benzene", "sulfonylurea"]
+    built = build_designed_structure(molecule["spec"])
+    ensure len(built["atomic_numbers"]) == 13 and built["traces"] == []
+    ensure built["relaxation_steps"] > 0 and built["max_force_kj_mol_angstrom"] >= 0.0
+    mechanism = compile_design_command("set mechanism of sulfa-1 to secretion_agonist")
+    ensure mechanism["ok"] and mechanism["kind"] == "set_mechanism" and mechanism["mechanism"] == "secretion_agonist"
+    ensure not compile_design_command("set mechanism of sulfa-1 to teleport")["ok"]
+    ensure not compile_design_command("design peptide ACBX as bad-1")["ok"]
+    ensure not compile_design_command("design molecule unobtainium as bad-2")["ok"]
+    ensure not compile_design_command("design molecule benzene+benzene+benzene+benzene+benzene+benzene+benzene as bad-3")["ok"]
+    ensure not compile_design_command("design peptide ACDEFG as probe-1 targeting unicorn")["ok"]
+    ensure compile_design_command("")["error"] == "DesignCompileError"
+    ensure not design_spec_valid({"schema": SPEC_SCHEMA, "name": "x"})

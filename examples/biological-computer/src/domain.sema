@@ -3,7 +3,7 @@
 assure silver
 
 
-enum PhaseState:
+pub enum PhaseState:
     not_started | implemented_unvalidated | validated | blocked
 
 
@@ -11,7 +11,7 @@ enum EntityKind:
     particle | atom | residue | molecule | ensemble | coarse_state | field | membrane | organelle | cell | tissue
 
 
-enum ModelScale:
+pub enum ModelScale:
     quantum | atomistic | coarse | mesoscopic | network | cellular | tissue
 
 
@@ -23,7 +23,7 @@ enum ReplayClass:
     exact | deterministic_tolerance | statistical | unavailable
 
 
-enum EvidenceKind:
+pub enum EvidenceKind:
     computational | structural | ensemble | experimental | performance | negative
 
 enum InteractionMethod:
@@ -37,13 +37,13 @@ enum ReactionState:
     proposed | parameterized | computed | validated | blocked
 
 
-struct Vector3:
+pub struct Vector3:
     x: f64
     y: f64
     z: f64
 
 
-struct Atom:
+pub struct Atom:
     id: str
     index: int
     element: str
@@ -58,7 +58,7 @@ struct Atom:
     invariant mass_da > 0.0
 
 
-struct Bond:
+pub struct Bond:
     left_index: int
     right_index: int
     order: int
@@ -67,7 +67,7 @@ struct Bond:
     invariant order >= 1 and order <= 3
 
 
-struct PeriodicBox:
+pub struct PeriodicBox:
     x_nm: f64
     y_nm: f64
     z_nm: f64
@@ -76,7 +76,7 @@ struct PeriodicBox:
     invariant z_nm > 0.0
 
 
-struct MolecularTopology:
+pub struct MolecularTopology:
     id: str
     atoms: list[Atom]
     bonds: list[Bond]
@@ -106,7 +106,7 @@ struct BackendProfile:
     invariant len(artifact_sha256) == 64
 
 
-struct EvidenceRecord:
+pub struct EvidenceRecord:
     id: str
     kind: EvidenceKind
     source: str
@@ -121,7 +121,7 @@ struct EvidenceRecord:
     invariant observed_at_s >= 0.0
 
 
-struct InteractionTerm:
+pub struct InteractionTerm:
     id: str
     family: str
     owner_model_id: str
@@ -252,7 +252,7 @@ struct ObservationFrame:
     invariant len(evidence_ids) <= 128
 
 
-struct PhaseEvidence:
+pub struct PhaseEvidence:
     phase: int
     state: PhaseState
     profile_id: str
@@ -266,7 +266,7 @@ struct PhaseEvidence:
     invariant len(blockers) <= 128
 
 
-def distinct_atom_ids(atoms: list[Atom]) -> bool !{}:
+def distinct_atom_ids(atoms: list[Atom]):
     mut expected_index = 0
     mut seen_ids: list[str] = []
     for atom in atoms:
@@ -277,7 +277,7 @@ def distinct_atom_ids(atoms: list[Atom]) -> bool !{}:
     return true
 
 
-def bonds_reference_atoms(topology: MolecularTopology) -> bool !{}:
+def bonds_reference_atoms(topology: MolecularTopology):
     for bond in topology.bonds:
         if bond.left_index >= len(topology.atoms) or bond.right_index >= len(topology.atoms):
             return false
@@ -286,11 +286,11 @@ def bonds_reference_atoms(topology: MolecularTopology) -> bool !{}:
     return true
 
 
-def topology_valid(topology: MolecularTopology) -> bool !{}:
+pub def topology_valid(topology: MolecularTopology) -> bool !{}:
     return distinct_atom_ids(topology.atoms) and bonds_reference_atoms(topology)
 
 
-def interaction_ownership_valid(terms: list[InteractionTerm]) -> bool !{}:
+pub def interaction_ownership_valid(terms: list[InteractionTerm]) -> bool !{}:
     mut left = 0
     for term in terms:
         mut right = 0
@@ -302,14 +302,14 @@ def interaction_ownership_valid(terms: list[InteractionTerm]) -> bool !{}:
     return true
 
 
-def profile_supports_elements(profile: InteractionProfile, elements: list[str]) -> bool !{}:
+def profile_supports_elements(profile: InteractionProfile, elements: list[str]):
     for element in elements:
         if element not in profile.supported_elements:
             return false
     return true
 
 
-def reaction_atom_map_valid(proposal: ReactionProposal) -> bool !{}:
+def reaction_atom_map_valid(proposal: ReactionProposal):
     mut seen: list[int] = []
     for atom_index in proposal.atom_map:
         if atom_index < 0 or atom_index >= len(proposal.atom_map) or atom_index in seen:
@@ -318,11 +318,11 @@ def reaction_atom_map_valid(proposal: ReactionProposal) -> bool !{}:
     return true
 
 
-def molecular_property_admissible(property: MolecularProperty, profile: InteractionProfile) -> bool !{}:
+def molecular_property_admissible(property: MolecularProperty, profile: InteractionProfile):
     return property.valid and property.method_profile_id == profile.id and property.scope_id == profile.scope_id and property.conditions == profile.conditions and property.property_name in profile.properties and len(property.evidence_ids) > 0
 
 
-def admit_reaction(proposal: ReactionProposal, profile: InteractionProfile) -> ReactionDecision !{}:
+def admit_reaction(proposal: ReactionProposal, profile: InteractionProfile):
     if proposal.profile_id != profile.id:
         return ReactionDecision(proposal_id=proposal.id, state=ReactionState.blocked, admissible=false, profile_id=profile.id, reason="proposal and interaction profile identities differ")
     if proposal.scope_id != profile.scope_id or proposal.conditions != profile.conditions:
@@ -342,10 +342,10 @@ def admit_reaction(proposal: ReactionProposal, profile: InteractionProfile) -> R
     return ReactionDecision(proposal_id=proposal.id, state=ReactionState.parameterized, admissible=true, profile_id=profile.id, reason="proposal lies inside the qualified interaction profile")
 
 
-def phase_validated(phase: PhaseEvidence) -> bool !{}:
+pub def phase_validated(phase: PhaseEvidence) -> bool !{}:
     return phase.state == PhaseState.validated and len(phase.positive_evidence) > 0 and len(phase.negative_evidence) > 0 and len(phase.blockers) == 0
 
 
-def blocked_phase(phase: int, profile_id: str, reason: str) -> PhaseEvidence !{}:
+def blocked_phase(phase: int, profile_id: str, reason: str):
     require len(reason) > 0
     return PhaseEvidence(phase=phase, state=PhaseState.blocked, profile_id=profile_id, positive_evidence=[], negative_evidence=[], blockers=[reason])

@@ -3,7 +3,7 @@
 assure silver
 
 
-struct MaceOffResult:
+pub struct MaceOffResult:
     schema: str
     profile_id: str
     config_sha256: str
@@ -74,7 +74,7 @@ struct MaceOffResult:
     invariant evidence_class == "validated_molecular_holdout" or evidence_class == "failed_molecular_holdout"
 
 
-bridge python.inline mace_off_backend from "foreign/python/mace_off_backend.py":
+pub bridge python.inline mace_off_backend from "foreign/python/mace_off_backend.py":
     deps "python>=3.12,<3.13"
     expose:
         def run_profile(config_path: str, oracle_path: str, output_path: str) -> MaceOffResult !{ffi.call}:

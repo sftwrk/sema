@@ -8,8 +8,8 @@ def main() -> str !{observe.record}:
     for index in range(2048):
         left = left + modint(10000000000000000000000000000000000000001 + index, 9223372036854775808)
         right = right + Modular(-10000000000000000000000000000000000000001 - index, 97)
-    require left.modulus == 9223372036854775808
-    require right.modulus == 97
+    ensure left.modulus == 9223372036854775808
+    ensure right.modulus == 97
     encoded = json.stringify([left, right, modint(-1, 2), Modular(-1, 9223372036854775808)])
     print(encoded)
     return encoded

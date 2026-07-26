@@ -1,0 +1,12 @@
+[package]
+name = "sema-syntax"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+# Deliberately empty. This crate is the closed vocabulary of the surface
+# language; anything it depended on could not itself name a clause word, and the
+# whole point is that every consumer names them from one place.
+[dependencies]

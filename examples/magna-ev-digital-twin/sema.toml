@@ -1,0 +1,13 @@
+[package]
+name = "magna-ev-digital-twin"
+edition = "2026"
+version = "0.1.0-research"
+
+[assurance]
+default = "silver"
+
+[interop]
+default_python = "inline"
+
+[notes]
+status = "CircuitFrame Lab open-tool research demo; evidence and fidelity remain explicit"

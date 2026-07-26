@@ -1,17 +1,12 @@
 //! Primitives (§3.1): reduced-precision width casts (f16/bf16/f8, i8/u8/…),
 //! string methods, and user operator overloads across numeric types.
 
-use std::collections::hash_map::DefaultHasher;
 use std::fs;
-use std::hash::{Hash, Hasher};
-use std::path::PathBuf;
+
+mod common;
 
 fn eval(ret: &str, body: &str) -> Result<String, String> {
-    let mut h = DefaultHasher::new();
-    body.hash(&mut h);
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join("prim")
-        .join(format!("c{:x}", h.finish()));
+    let root = common::fixture_root("prim");
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(
@@ -23,11 +18,7 @@ fn eval(ret: &str, body: &str) -> Result<String, String> {
 }
 
 fn run(src: &str) -> Result<String, String> {
-    let mut h = DefaultHasher::new();
-    src.hash(&mut h);
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join("prim")
-        .join(format!("p{:x}", h.finish()));
+    let root = common::fixture_root("prim");
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(root.join("src/main.sema"), src).unwrap();

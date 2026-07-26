@@ -1,14 +1,18 @@
-//! §3.6 static discipline via `sema check`: an omitted row is inferred (never a
-//! wildcard) but must be explicit at `assure silver`+; the `!{*}` all-effects
-//! wildcard warns at `bronze` and is an error above it.
+//! §3.6 static discipline via `sema check`: an omitted row is *inferred*
+//! (`sema_runtime::effect_infer`), so `assure silver`+ demands a written one
+//! only where the omission hides something — a non-empty inferred row, a public
+//! name, or a row inference could not prove. The `!{*}` all-effects wildcard
+//! warns at `bronze` and is an error above it.
 
 use std::fs;
 use std::path::PathBuf;
 
 use sema_runtime::check::{check_file, check_project, Severity};
 
+mod common;
+
 fn project_root(name: &str, module_src: &str, manifest: Option<&str>) -> PathBuf {
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let root = common::fixture_root("effect-rows-check").join(name);
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(root.join("src/main.sema"), module_src).unwrap();
@@ -40,15 +44,15 @@ fn warnings(diags: &[sema_runtime::check::Diagnostic]) -> Vec<&str> {
 }
 
 #[test]
-fn silver_requires_explicit_row() {
+fn silver_requires_a_row_for_an_inferred_capability() {
     let diags = project(
         "erow_silver_omitted",
-        "assure silver\n\ndef f(x: int) -> int:\n    return x\n",
+        "assure silver\n\ndef f(p: str) -> str:\n    return fs.read(p)\n",
     );
     let errs = errors(&diags);
     assert_eq!(errs.len(), 1, "one error, got {errs:?}");
     assert!(errs[0].contains("no effect row"));
-    assert!(errs[0].contains("never a wildcard"));
+    assert!(errs[0].contains("fs.read"));
 }
 
 #[test]
@@ -132,7 +136,7 @@ fn simulate_def_is_exempt_at_gold() {
 fn manifest_grade_is_a_floor_not_a_downgrade() {
     let root = project_root(
         "erow_manifest_floor",
-        "assure bronze\n\ndef f(x: int) -> int:\n    return x\n",
+        "assure bronze\n\npub def f(x: int) -> int:\n    return x\n",
         Some("[assurance]\ndefault = \"gold\"\n"),
     );
     let diags = check_project(&root).expect("check runs");
@@ -148,7 +152,7 @@ fn per_function_grade_applies_to_methods() {
         "erow_method_floor",
         concat!(
             "assure bronze\n\n",
-            "struct Box:\n",
+            "pub struct Box:\n",
             "    value: int\n",
             "    @assure(gold)\n",
             "    def get(self) -> int:\n",
@@ -206,6 +210,10 @@ fn invalid_manifest_and_module_grades_fail_loudly() {
         .any(|error| error.contains("invalid assurance grade")));
 }
 
+/// The mandate must reach `def`s nested in an `operator` body and in a
+/// module-level statement body. Their inferred rows are non-empty on purpose:
+/// a private helper inference proves pure needs no annotation, so a pure one
+/// would prove nothing about reach.
 #[test]
 fn gold_checker_enters_operator_and_module_statement_bodies() {
     let diags = project(
@@ -214,11 +222,11 @@ fn gold_checker_enters_operator_and_module_statement_bodies() {
             "assure gold\n\n",
             "operator +(left: int, right: int) -> int !{}:\n",
             "    def operator_hidden(value: int) -> int:\n",
-            "        return value\n",
+            "        return value + len(fs.read(\"a.txt\"))\n",
             "    return operator_hidden(left + right)\n\n",
             "if true:\n",
             "    def statement_hidden(value: int) -> int:\n",
-            "        return value\n\n",
+            "        return value + len(fs.read(\"b.txt\"))\n\n",
             "def main() -> None !{}:\n",
             "    pass\n",
         ),
@@ -227,9 +235,9 @@ fn gold_checker_enters_operator_and_module_statement_bodies() {
 
     for name in ["operator_hidden", "statement_hidden"] {
         assert!(
-            errs.iter().any(
-                |error| error.contains(&format!("{name}()")) && error.contains("no effect row")
-            ),
+            errs.iter().any(|error| error.contains(&format!("{name}()"))
+                && error.contains("no effect row")
+                && error.contains("fs.read")),
             "standalone check must inspect {name}: {errs:?}"
         );
     }
@@ -279,6 +287,54 @@ fn file_and_project_checks_enforce_identical_contract_positions() {
 
     assert_eq!(errors(&file_diags), errors(&project_diags));
     assert_eq!(errors(&file_diags).len(), 1);
+}
+
+/// `sema check` and `sema assure --grade silver` must reach the same verdict on
+/// the same project.
+///
+/// The shape that used to split them: `quarters` is module-private and omits
+/// `-> T`, and `label`'s row is only provably empty once that return type is
+/// inferred — without it the `.lower()` receiver is untyped, the method call is
+/// an unresolvable callee, and the row degrades to `Unknown`. `check` ran
+/// return-type inference before effect inference and passed; `assure`'s grade
+/// gate ran effect inference against an empty return-type map and rejected
+/// `label()` for having no effect row. Both now go through the same pipeline.
+///
+/// Only this direction is observable end to end — `run_assure` refuses to start
+/// on a project with static errors, so a gate that demanded *more* than `check`
+/// is the only disagreement that can reach a user. The other direction is
+/// pinned by `assure::tests::assure_matches_check`, which calls the gate
+/// directly.
+#[test]
+fn check_and_assure_agree_when_a_row_depends_on_an_inferred_return_type() {
+    let source = concat!(
+        "assure silver\n\n",
+        "def quarters():\n",
+        "    return [\"Q4\", \"Q2\", \"Q1\"]\n\n",
+        "def label(seed: int):\n",
+        "    return quarters()[seed].lower()\n\n",
+        "pub def main() -> str !{}:\n",
+        "    return label(0)\n\n",
+        "test \"label lowercases\":\n",
+        "    ensure label(0) == \"q4\"\n",
+    );
+    let root = project_root("erow_check_assure_parity", source, None);
+
+    let check_errors: Vec<String> = check_project(&root)
+        .expect("check runs")
+        .into_iter()
+        .filter(|d| d.severity == Severity::Error)
+        .map(|d| d.message)
+        .collect();
+    assert!(check_errors.is_empty(), "check: {check_errors:?}");
+
+    let report = sema_runtime::run_assure(&root, Some(sema_runtime::Grade::Silver))
+        .expect("assure must not reject a project check accepted");
+    assert!(
+        report.pass,
+        "assure: status {} inadequacies {:?} tests {:?}",
+        report.status, report.inadequacies, report.tests
+    );
 }
 
 #[test]

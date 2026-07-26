@@ -21,6 +21,9 @@ pub(crate) const DEFAULT_WORKER_LIMITS: WorkerLimits = WorkerLimits {
     timeout: Duration::from_secs(120),
     memory_bytes: None,
 };
+/// Largest explicitly declared timeout for one foreign bridge request. The
+/// ordinary bridge ceiling remains 120 seconds.
+pub(crate) const MAX_WORKER_REQUEST_TIMEOUT: Duration = Duration::from_secs(300);
 
 pub(crate) const DEFAULT_COMMAND_LIMITS: CommandLimits = CommandLimits {
     stdout_bytes: 8 * 1024 * 1024,
@@ -466,6 +469,21 @@ impl FramedChild {
     }
 
     pub(crate) fn request(&mut self, request: &str) -> Result<String, ChildError> {
+        self.request_with_timeout(request, self.limits.timeout)
+    }
+
+    pub(crate) fn request_with_timeout(
+        &mut self,
+        request: &str,
+        timeout: Duration,
+    ) -> Result<String, ChildError> {
+        if timeout.is_zero() || timeout > MAX_WORKER_REQUEST_TIMEOUT {
+            return Err(ChildError::protocol(format!(
+                "{} request timeout must be within 1..={} ms",
+                self.label,
+                MAX_WORKER_REQUEST_TIMEOUT.as_millis()
+            )));
+        }
         if request.len() > self.limits.request_bytes {
             return Err(ChildError::new(
                 ChildErrorKind::RequestTooLarge,
@@ -497,7 +515,7 @@ impl FramedChild {
             return Err(self.abort(error));
         }
         let deadline = Instant::now()
-            .checked_add(self.limits.timeout)
+            .checked_add(timeout)
             .unwrap_or_else(Instant::now);
         if self
             .write_requests
@@ -511,7 +529,8 @@ impl FramedChild {
                 format!("{} request writer is unavailable", self.label),
             )));
         }
-        let write_result = self.recv_until(&self.write_results, deadline, "request writer");
+        let write_result =
+            self.recv_until(&self.write_results, deadline, timeout, "request writer");
         match write_result {
             Ok(Ok(())) => {}
             Ok(Err(error)) => return Err(self.abort(error)),
@@ -529,7 +548,7 @@ impl FramedChild {
                 format!("{} response reader closed", self.label),
             )));
         }
-        let response = self.recv_until(&self.responses, deadline, "response reader");
+        let response = self.recv_until(&self.responses, deadline, timeout, "response reader");
         match response {
             Ok(Ok(response)) => Ok(response),
             Ok(Err(error)) | Err(error) => Err(self.abort(error)),
@@ -542,6 +561,7 @@ impl FramedChild {
         &self,
         receiver: &Receiver<T>,
         deadline: Instant,
+        timeout: Duration,
         channel: &str,
     ) -> Result<T, ChildError> {
         const POLL: Duration = Duration::from_millis(5);
@@ -569,7 +589,7 @@ impl FramedChild {
             }
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
-                return Err(self.request_timeout());
+                return Err(self.request_timeout(timeout));
             }
             match receiver.recv_timeout(remaining.min(POLL)) {
                 Ok(value) => return Ok(value),
@@ -589,14 +609,10 @@ impl FramedChild {
         error.with_stderr(&stderr)
     }
 
-    fn request_timeout(&self) -> ChildError {
+    fn request_timeout(&self, timeout: Duration) -> ChildError {
         ChildError::new(
             ChildErrorKind::Timeout,
-            format!(
-                "{} request exceeded {} ms",
-                self.label,
-                self.limits.timeout.as_millis()
-            ),
+            format!("{} request exceeded {} ms", self.label, timeout.as_millis()),
         )
     }
 

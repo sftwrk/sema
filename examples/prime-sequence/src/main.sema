@@ -12,5 +12,5 @@ test "prime aliases are exact and one based":
     check values[2] == 25
     check values[3] == 100
 
-def main() -> any !{}:
+def main() !{}:
     return prime_landmarks()

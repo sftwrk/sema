@@ -1,11 +1,12 @@
 //! Resource-scoped FFI authority regressions.
 
 use std::fs;
-use std::path::PathBuf;
 use std::process::Command;
 
+mod common;
+
 fn run(tag: &str, source: &str, files: &[(&str, &str)]) -> Result<String, String> {
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("ffi-scope-{tag}"));
+    let root = common::named_fixture_root("ffi-scope", tag);
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(root.join("src/main.sema"), source).unwrap();
@@ -18,9 +19,7 @@ fn run(tag: &str, source: &str, files: &[(&str, &str)]) -> Result<String, String
 }
 
 fn journal(tag: &str) -> String {
-    let runs = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("ffi-scope-{tag}"))
-        .join(".sema/runs");
+    let runs = common::named_fixture_root("ffi-scope", tag).join(".sema/runs");
     fs::read_dir(runs)
         .unwrap()
         .filter_map(Result::ok)

@@ -17,6 +17,8 @@ use sema_core::math_ast::{EqItemKind, EquationDef};
 use sema_core::parser;
 use sema_math::{EvalCtx, MathError, MathValue, Sym};
 
+mod common;
+
 const PINNED_TORCH: &str = "2.12.1";
 const SEED: u64 = 0x5345_4D41_4144_3530;
 const CANDIDATES: usize = 900;
@@ -396,18 +398,11 @@ fn close(actual: f64, expected: f64, case: usize, quantity: &str) {
 }
 
 fn oracle_python() -> Option<OsString> {
-    for variable in ["SEMA_AD_PYTHON", "SEMA_PYTHON"] {
-        if let Some(path) = std::env::var_os(variable) {
-            return Some(path);
-        }
-    }
-    let candidate =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.venv/bin/python3");
-    candidate.is_file().then(|| candidate.into_os_string())
+    common::oracle_python_or_explain(Some("SEMA_AD_PYTHON"), &["torch"])
 }
 
 fn require_oracle() -> bool {
-    std::env::var_os("SEMA_REQUIRE_PYTHON_PARITY").is_some_and(|value| value == "1")
+    common::require_parity()
 }
 
 struct Candidate {

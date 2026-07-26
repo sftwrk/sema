@@ -7,7 +7,9 @@ use std::io::{Read, Write};
 
 use serde_json::{json, Value};
 
-use sema_core::ast::{Decl, DeclKind, ExprKind, Lit, Module, StmtKind, TypeKind};
+use sema_core::ast::{
+    Decl, DeclKind, Directive, ExprKind, Lit, Module, StmtKind, SuiteKind, TypeKind,
+};
 use sema_core::lexer;
 use sema_core::parser;
 use sema_core::span::{SourceMap, Span};
@@ -234,6 +236,7 @@ impl Server {
             "context",
             "model",
             "equation",
+            "theorem",
             "assure",
             "test",
             "service",
@@ -256,7 +259,6 @@ impl Server {
             "scope",
             "validate",
             "when",
-            "semantics",
             "solve",
             "differential",
             "symbol",
@@ -268,7 +270,6 @@ impl Server {
             "loop",
             "until",
             "max_iters",
-            "meter",
         ];
         let mut items: Vec<Value> = KEYWORDS
             .iter()
@@ -530,7 +531,7 @@ fn scan_config_sources(
                 };
                 for decl in &module.decls {
                     if let DeclKind::Suite(s) = &decl.kind {
-                        if s.kw == "config" {
+                        if s.kw == SuiteKind::Config {
                             if let Some(rel) = config_source_path(&s.body) {
                                 out.insert(s.name.clone(), root.join(rel));
                             }
@@ -547,7 +548,7 @@ fn scan_config_sources(
 fn config_source_path(body: &[sema_core::ast::Stmt]) -> Option<String> {
     for stmt in body {
         if let StmtKind::Directive { name, args, .. } = &stmt.kind {
-            if name == "source" {
+            if name == &Directive::Source {
                 let kind = match args.first().map(|e| &e.kind) {
                     Some(ExprKind::Name(n)) => n.as_str(),
                     _ => "",
@@ -745,6 +746,8 @@ fn symbol_of(decl: &Decl) -> Option<(String, u32)> {
         DeclKind::Bridge(b) => (b.name.clone(), 9), // Module
         DeclKind::Test { name, .. } => (format!("test {name}"), 3),
         DeclKind::Equation(eq) => (eq.name.clone(), 3), // Function
+        // Constant-ish (14): a theorem names a fixed proposition, not a callable.
+        DeclKind::Theorem(theorem) => (theorem.name.clone(), 14),
         _ => return None,
     })
 }

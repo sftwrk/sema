@@ -92,7 +92,7 @@ pub fn simulate_call(interp: &mut Interp, ctx: &Ctx, def: &Rc<FnDef>) -> ExecRes
         [Stmt {
             kind: StmtKind::Directive { name, args, kwargs, body: None },
             ..
-        }] if name == "__agent_runtime" && args.is_empty() && kwargs.is_empty()
+        }] if name == &Directive::AgentRuntime && args.is_empty() && kwargs.is_empty()
     );
     if !tail.is_empty() && !internal_agent_marker && !is_lone_pass_callable_placeholder(&def.body) {
         return interp.err_at(
@@ -147,7 +147,7 @@ pub fn simulate_call(interp: &mut Interp, ctx: &Ctx, def: &Rc<FnDef>) -> ExecRes
             name, args, kwargs, ..
         } = &stmt.kind
         {
-            if name == "use" {
+            if name == &Directive::Use {
                 // `use context Ctx.transition(args)` — drive the state machine.
                 let kind = args.first().and_then(|a| match &a.kind {
                     ExprKind::Name(n) => Some(n.as_str()),
@@ -175,7 +175,7 @@ pub fn simulate_call(interp: &mut Interp, ctx: &Ctx, def: &Rc<FnDef>) -> ExecRes
                         ],
                     );
                 }
-            } else if name == "budget" {
+            } else if name == &Directive::Budget {
                 let dimensions = kwargs
                     .iter()
                     .map(|(key, expr)| {
@@ -346,7 +346,7 @@ fn agent_executor_generate(
 
 fn is_runtime_agent(def: &FnDef) -> bool {
     def.body.iter().any(
-        |stmt| matches!(&stmt.kind, StmtKind::Directive { name, .. } if name == "__agent_runtime"),
+        |stmt| matches!(&stmt.kind, StmtKind::Directive { name, .. } if name == &Directive::AgentRuntime),
     )
 }
 
@@ -664,7 +664,7 @@ fn agent_tools_generate(
         else {
             continue;
         };
-        if name == "use"
+        if name == &Directive::Use
             && matches!(args.first().map(|expr| &expr.kind), Some(ExprKind::Name(kind)) if kind == "tools")
         {
             if let Some(expr) = args.get(1) {
@@ -674,7 +674,7 @@ fn agent_tools_generate(
                 }
             }
         }
-        if name == "budget" {
+        if name == &Directive::Budget {
             if let Some((_, expr)) = kwargs.iter().find(|(key, _)| key == "model_calls") {
                 max_steps = interp
                     .eval(ctx, expr)?

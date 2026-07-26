@@ -3,7 +3,7 @@
 assure silver
 
 
-struct MaceProfileResult:
+pub struct MaceProfileResult:
     schema: str
     profile_id: str
     platform: str
@@ -74,7 +74,7 @@ struct MaceProfileResult:
     invariant evidence_class == "validated_technical" or evidence_class == "exploratory"
 
 
-bridge python.inline mace_backend from "foreign/python/mace_backend.py":
+pub bridge python.inline mace_backend from "foreign/python/mace_backend.py":
     deps "python>=3.12,<3.13"
     expose:
         def run_profile(config_path: str, oracle_path: str, output_path: str) -> MaceProfileResult !{ffi.call}:
