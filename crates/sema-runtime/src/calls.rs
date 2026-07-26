@@ -1481,6 +1481,14 @@ impl Interp {
         // Postconditions observe the declared return domain for annotations the
         // runtime can enforce structurally.
         if let Some(ty) = def.ret.as_ref() {
+            // `?` propagates by RETURNING the `Err` itself (interp.rs, `ExprKind::Try`). When the
+            // declared return type cannot hold it, the coercion below sees only a shape mismatch
+            // and reports "expected T, got Result" — discarding the fs/io/contract error that
+            // actually stopped the function, which is the one thing the caller needs. Surface that
+            // cause instead. A function that genuinely declares `Result` keeps the `Err` value.
+            if let Some(error) = propagated_err_out_of_band(&flow_result, ty, &def.name) {
+                return Err(Flow::Error(error));
+            }
             flow_result = match self.coerce_runtime_annotation(flow_result, ty) {
                 Ok(value) => value,
                 Err(reason) => {
@@ -4874,6 +4882,40 @@ fn annotation_return_error(callee: &str, ty: &Type, reason: String) -> String {
         "{callee} declared return type {}: {reason}",
         annotation_type_name(ty)
     )
+}
+
+/// The error to raise when `?` propagated a `Result::Err` out of a function whose declared return
+/// type cannot hold it; `None` for any ordinary return.
+///
+/// Without this the declared-return check turns a real failure into a bare shape complaint and the
+/// cause never reaches the caller: a missing input file surfaced as "expected ViewerSceneArtifact,
+/// got Result" instead of the IoError naming the path. Propagated `Option::None` is left alone —
+/// it carries no cause to lose, and the existing mismatch message already names the declared type.
+fn propagated_err_out_of_band(value: &Value, ty: &Type, callee: &str) -> Option<RtError> {
+    let Value::Enum(en) = value else {
+        return None;
+    };
+    // A declared `Result` return legitimately carries `Err`; only an inexpressible one is a problem.
+    if en.enum_name != "Result" || en.variant != "Err" || type_last_name(ty) == "Result" {
+        return None;
+    }
+    Some(match en.payload.first() {
+        // A typed error value travels verbatim: kind, message, evidence and origin are already right.
+        Some(payload @ Value::Error(_)) => RtError {
+            value: payload.clone(),
+            trace: Vec::new(),
+        },
+        // Any other payload is still a genuine failure; name it and keep the payload as evidence.
+        other => {
+            let payload = other.cloned().unwrap_or(Value::None);
+            let reason = format!("propagated Err({})", payload.display());
+            RtError::with_evidence(
+                "TypeError",
+                annotation_return_error(&format!("{callee}()"), ty, reason),
+                vec![payload],
+            )
+        }
+    })
 }
 
 pub(crate) fn coerce_exact_rational(value: Value) -> Result<Value, String> {

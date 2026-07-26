@@ -1,5 +1,47 @@
 # TODO
 
+## Post-split repair (2026-07-26)
+
+The two showcases became their own repositories (`Xpitfire/sema-biological-computer`,
+`Xpitfire/sema-magna-ev-digital-twin`, wired back as submodules under `examples/`).
+Running each viewer from a fresh checkout surfaced four defects, all now fixed.
+
+### Completed
+
+- [x] **`?` hid the real failure.** A `?` that propagated `Result::Err` out of a function
+  whose declared return type could not hold it was reported as a shape mismatch
+  (`expected ViewerSceneArtifact, got Result`), discarding the cause. `calls.rs` now
+  raises the propagated error itself, so the same run reports
+  `IoError: fs.read .sema/cache/inputs/<sha>.pdb: No such file or directory`.
+  A declared `Result` return still carries its `Err`; propagated `Option::None` is
+  unchanged, having no cause to lose.
+- [x] **A source pin that was never valid.** `biological-computer/src/main.sema` pinned
+  `src/live.sema` at a digest the file never had — introduced by the redesign commit
+  next to further edits of that same file — so the default `sema run .` failed its own
+  integrity gate. Repinned to the real digest and reverified end to end: the run now
+  reproduces `scene.json` byte for byte against the untouched pin beside it.
+- [x] **Ignore rules lost in the split.** `.sema/` and `node_modules/` were ignored by the
+  parent repository only, so a check or a dependency install dirtied both new trees.
+- [x] **A lockfile `npm ci` rejected.** The biological-computer viewer lockfile was missing
+  two optional transitive vite dependencies, so the documented setup could not run.
+  Regenerated additively; no declared dependency changed version.
+
+### Pending
+
+- None. Both viewers start after the documented setup below — `npm ci` in each
+  `viewer/`, plus the fixture download for `biological-computer` — and the corpus
+  checks 44/44 (plus the 2 intentional rejection fixtures under
+  `benchmarks/scientific-modular/rejections/`, which must fail).
+
+### Notes
+
+- Hydrate viewer dependencies with `npm ci`, never `npm install`: on this platform the
+  latter *prunes* optional cross-platform entries from the lockfile (observed dropping 25
+  lines from the magna lockfile), which would break other architectures.
+- `biological-computer` needs its input fixture before the first run:
+  `uv run python foreign/python/prepare_fixture.py`. It is downloaded into the ignored
+  `.sema/cache/`, never committed.
+
 ## Sema language redesign (2026-07-25)
 
 Source of complaint: the syntax is bloated (`!{}` on 918 of 1,138 defs), the Rust
