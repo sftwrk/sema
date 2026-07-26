@@ -7,6 +7,11 @@ use std::rc::Rc;
 #[derive(Debug)]
 pub enum Flow {
     Return(Value),
+    /// A `?` handed an `Err`/`None` back to the caller. Identical to `Return` everywhere except
+    /// the declared-return check: a deliberate `return some_err_value` is a value the function
+    /// meant to produce, while this is a failure it could not handle, and only the latter should
+    /// be re-raised when the declared type cannot hold it.
+    Propagate(Value),
     Break,
     Continue,
     /// Runtime failure carrying a typed error value.

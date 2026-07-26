@@ -105,6 +105,32 @@ fn malformed_read_json_returns_typed_error_value() {
     assert!(result.contains("bad.json"), "{result}");
 }
 
+/// A `?` whose `Err` cannot fit the declared return type must surface the CAUSE, not the shape.
+///
+/// `?` hands the `Err` back as the function result, so the declared-return check used to see only
+/// a mismatch and report "expected Artifact object, got Result" — naming neither the failure nor
+/// the file. The distinction from the test above is deliberate and is the whole point: a returned
+/// error value is data the function meant to produce, a propagated one is a failure it could not
+/// handle, and only the second may be re-raised.
+#[test]
+fn propagated_err_surfaces_the_cause_not_the_return_shape() {
+    let main = "struct Artifact:\n\
+\x20   path: str\n\
+\n\
+def build() -> Artifact !{fs.read}:\n\
+\x20   text = fs.read_text(\"missing.txt\")?\n\
+\x20   return Artifact(path=text)\n\
+\n\
+def main() -> any !{fs.read}:\n\
+\x20   return build()\n";
+    let error = run(&project("propagated-err", main, &[])).unwrap_err();
+    assert!(error.contains("missing.txt"), "must name the file: {error}");
+    assert!(
+        !error.contains("got Result"),
+        "must not report the shape instead of the cause: {error}"
+    );
+}
+
 #[test]
 fn json_namespace_never_turns_parse_or_io_failures_into_none() {
     let decode = "def main() -> any !{}:\n    return json.decode(\"{bad\")\n";

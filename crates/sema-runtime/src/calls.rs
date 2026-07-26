@@ -1454,6 +1454,7 @@ impl Interp {
         }
         let mut flow_result = Value::None;
         let mut returned = false;
+        let mut propagated = false;
         for (index, stmt) in def.body.iter().enumerate() {
             if index < signature.len()
                 && matches!(
@@ -1470,6 +1471,12 @@ impl Interp {
                     returned = true;
                     break;
                 }
+                Err(Flow::Propagate(v)) => {
+                    flow_result = v;
+                    returned = true;
+                    propagated = true;
+                    break;
+                }
                 Err(other) => return Err(other),
             }
         }
@@ -1481,13 +1488,16 @@ impl Interp {
         // Postconditions observe the declared return domain for annotations the
         // runtime can enforce structurally.
         if let Some(ty) = def.ret.as_ref() {
-            // `?` propagates by RETURNING the `Err` itself (interp.rs, `ExprKind::Try`). When the
-            // declared return type cannot hold it, the coercion below sees only a shape mismatch
-            // and reports "expected T, got Result" — discarding the fs/io/contract error that
-            // actually stopped the function, which is the one thing the caller needs. Surface that
-            // cause instead. A function that genuinely declares `Result` keeps the `Err` value.
-            if let Some(error) = propagated_err_out_of_band(&flow_result, ty, &def.name) {
-                return Err(Flow::Error(error));
+            // A `?` propagates by handing the `Err` back as the function result. When the declared
+            // return type cannot hold it, the coercion below would see only a shape mismatch and
+            // report "expected T, got Result" — discarding the fs/io/contract error that actually
+            // stopped the function, which is the one thing the caller needs. Surface that cause.
+            // Only propagation qualifies: `return some_err_value` is a value the function meant to
+            // produce (`-> any` returning a typed error is a supported idiom), not a failure.
+            if propagated {
+                if let Some(error) = propagated_err_out_of_band(&flow_result, ty, &def.name) {
+                    return Err(Flow::Error(error));
+                }
             }
             flow_result = match self.coerce_runtime_annotation(flow_result, ty) {
                 Ok(value) => value,
@@ -3515,6 +3525,18 @@ impl Interp {
                         self.journal.record(
                             "subscriber.error",
                             &[("subscriber", decl.name.clone()), ("error", err.message())],
+                        );
+                    }
+                    Err(Flow::Propagate(value)) => {
+                        // A `?` that failed inside the handler ends it early. That is a subscriber
+                        // failure like any other and must be isolated the same way — before this
+                        // arm existed it fell through to the catch-all and poisoned the emitter.
+                        self.journal.record(
+                            "subscriber.error",
+                            &[
+                                ("subscriber", decl.name.clone()),
+                                ("error", value.display()),
+                            ],
                         );
                     }
                     Err(other) => return Err(other),

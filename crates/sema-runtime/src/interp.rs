@@ -685,12 +685,12 @@ impl Interp {
                         Ok(en.payload.first().cloned().unwrap_or(Value::None))
                     }
                     Value::Enum(en) if en.enum_name == "Result" && en.variant == "Err" => {
-                        Err(Flow::Return(v.clone()))
+                        Err(Flow::Propagate(v.clone()))
                     }
                     Value::Enum(en) if en.enum_name == "Option" && en.variant == "Some" => {
                         Ok(en.payload.first().cloned().unwrap_or(Value::None))
                     }
-                    Value::None => Err(Flow::Return(Value::None)),
+                    Value::None => Err(Flow::Propagate(Value::None)),
                     _ => Ok(v),
                 }
             }

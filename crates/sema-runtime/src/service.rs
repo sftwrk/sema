@@ -1197,6 +1197,7 @@ fn flow_kind(flow: &Flow) -> String {
     match flow {
         Flow::Error(error) => error.kind(),
         Flow::Return(_) => "Return".into(),
+        Flow::Propagate(_) => "Propagate".into(),
         Flow::Break => "Break".into(),
         Flow::Continue => "Continue".into(),
     }
