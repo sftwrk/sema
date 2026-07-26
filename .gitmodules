@@ -1,0 +1,6 @@
+[submodule "examples/biological-computer"]
+	path = examples/biological-computer
+	url = https://github.com/Xpitfire/sema-biological-computer.git
+[submodule "examples/magna-ev-digital-twin"]
+	path = examples/magna-ev-digital-twin
+	url = https://github.com/Xpitfire/sema-magna-ev-digital-twin.git
