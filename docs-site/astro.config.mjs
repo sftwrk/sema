@@ -13,7 +13,7 @@ const semaGrammar = JSON.parse(
 const semaLang = { ...semaGrammar, name: 'sema', scopeName: 'source.sema' };
 
 // The public host is overridable so the same build deploys to staging/prod.
-const SITE = process.env.SEMA_DOCS_SITE ?? 'https://sema.49.12.246.95.sslip.io';
+const SITE = process.env.SEMA_DOCS_SITE ?? 'https://sema.cortex.a2olabs.com';
 
 export default defineConfig({
   site: SITE,
