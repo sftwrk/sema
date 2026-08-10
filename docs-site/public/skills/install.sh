@@ -5,12 +5,12 @@
 # LLM that was never trained on Sema can still read and write it correctly.
 #
 # Usage:
-#   curl -fsSL https://sema.49.12.246.95.sslip.io/skills/install.sh | sh
-#   curl -fsSL https://sema.49.12.246.95.sslip.io/skills/install.sh | sh -s -- claude
+#   curl -fsSL https://sema.cortex.a2olabs.com/skills/install.sh | sh
+#   curl -fsSL https://sema.cortex.a2olabs.com/skills/install.sh | sh -s -- claude
 #   ... | sh -s -- <auto|claude|global|cortex|codex>
 set -eu
 
-SITE="https://sema.49.12.246.95.sslip.io"
+SITE="https://sema.cortex.a2olabs.com"
 URL="$SITE/skills/sema-language/SKILL.md"
 NAME="sema-language"
 TARGET="${1:-auto}"

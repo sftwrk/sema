@@ -16,7 +16,7 @@ export const GET: APIRoute = ({ props, site }) => {
   const title: string = entry.data.title ?? entry.id;
   const desc: string = entry.data.description ? `> ${entry.data.description}\n\n` : '';
   const body: string = (entry.body ?? '').trim();
-  const origin = (site ?? new URL('https://sema.49.12.246.95.sslip.io')).origin;
+  const origin = (site ?? new URL('https://sema.cortex.a2olabs.com')).origin;
   const header =
     `<!-- Sema documentation — ${title}\n` +
     `     Sema is a new AI-native, neurosymbolic programming language most models\n` +

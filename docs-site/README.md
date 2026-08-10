@@ -55,4 +55,4 @@ cortex deploy --manifest .cortex/sema-docs.app.yml
 ```
 
 The site host is overridable via the `SEMA_DOCS_SITE` env var at build time
-(default `https://sema.49.12.246.95.sslip.io`).
+(default `https://sema.cortex.a2olabs.com`).

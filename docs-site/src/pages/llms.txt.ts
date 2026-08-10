@@ -15,7 +15,7 @@ const SECTIONS: Array<[string, string]> = [
 ];
 
 export const GET: APIRoute = async ({ site }) => {
-  const origin = (site ?? new URL('https://sema.49.12.246.95.sslip.io')).origin;
+  const origin = (site ?? new URL('https://sema.cortex.a2olabs.com')).origin;
   const docs = (await getCollection('docs')).filter(
     (e) => e.data?.title && e.id !== 'index' && !(e.filePath ?? '').endsWith('.mdx'),
   );
