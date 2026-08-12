@@ -71,7 +71,7 @@ pub def patch(app: Router, path: str, handler: any):
 
 # ---- response builders -----------------------------------------------------
 
-def response(status: int, content_type: str, body: str):
+pub def response(status: int, content_type: str, body: str):
     return Response(status=status, content_type=content_type, headers={}, body=body)
 
 # A JSON 200 response encoding `obj`.
