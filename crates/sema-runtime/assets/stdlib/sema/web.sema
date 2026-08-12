@@ -36,6 +36,10 @@ pub struct Response:
     content_type: str
     headers: dict
     body: str
+    # Bytes, base64-encoded, for a payload that is not text: a PDF, an image, a
+    # zip. When it is non-empty the server sends these bytes and ignores `body`.
+    # Every constructor sets it explicitly; the two below are the only ones.
+    body_b64: str
 
 pub struct Route:
     method: str
@@ -72,7 +76,7 @@ pub def patch(app: Router, path: str, handler: any):
 # ---- response builders -----------------------------------------------------
 
 pub def response(status: int, content_type: str, body: str):
-    return Response(status=status, content_type=content_type, headers={}, body=body)
+    return Response(status=status, content_type=content_type, headers={}, body=body, body_b64="")
 
 # A JSON 200 response encoding `obj`.
 pub def ok(obj: any) -> Response !{}:
@@ -85,6 +89,12 @@ pub def json_status(status: int, obj: any) -> Response !{}:
 # A plain-text 200 response.
 pub def text(body: str) -> Response !{}:
     return response(200, "text/plain; charset=utf-8", body)
+
+# A response carrying bytes rather than text, supplied base64-encoded: a PDF
+# download, an image, an export. The server decodes it and frames the real byte
+# length, so the payload arrives intact instead of being mangled into UTF-8.
+pub def binary(status: int, content_type: str, body_b64: str) -> Response !{}:
+    return Response(status=status, content_type=content_type, headers={}, body="", body_b64=body_b64)
 
 # A JSON error `{"error": message}` with the given status code.
 pub def error(status: int, message: str) -> Response !{}:
@@ -124,7 +134,7 @@ def match_path(pattern: str, actual: str) -> any !{}:
     return params
 
 def resp_dict(r: Response):
-    return {"status": r.status, "content_type": r.content_type, "headers": r.headers, "body": r.body}
+    return {"status": r.status, "content_type": r.content_type, "headers": r.headers, "body": r.body, "body_b64": r.body_b64}
 
 # Match the request against the routes and return the native response dict. A
 # method+path miss is a 404; a path match under a different method is a 405.

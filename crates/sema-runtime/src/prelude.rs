@@ -2803,7 +2803,7 @@ pub(crate) fn call_namespaced(
                         Ok(request) => request,
                         Err(_) => {
                             let response = trusted_http_error(400, "{\"error\":\"bad request\"}");
-                            let _ = stream.write_all(response.as_bytes());
+                            let _ = stream.write_all(&response);
                             continue;
                         }
                     };
@@ -2828,7 +2828,29 @@ pub(crate) fn call_namespaced(
                                     .get("content_type")
                                     .map(Value::text)
                                     .unwrap_or_else(|| "application/json".to_string());
-                                let rb = d.get("body").map(Value::text).unwrap_or_default();
+                                // A handler returns text in `body`, or bytes as
+                                // base64 in `body_b64` for a PDF or an image,
+                                // which cannot survive a UTF-8 string.
+                                let rb = match d.get("body_b64").map(Value::text) {
+                                    Some(b64) if !b64.is_empty() => {
+                                        match base64::engine::general_purpose::STANDARD
+                                            .decode(b64.trim())
+                                        {
+                                            Ok(bytes) => bytes,
+                                            Err(_) => {
+                                                eprintln!(
+                                                    "[sema] handler returned an invalid base64 body"
+                                                );
+                                                Vec::new()
+                                            }
+                                        }
+                                    }
+                                    _ => d
+                                        .get("body")
+                                        .map(Value::text)
+                                        .unwrap_or_default()
+                                        .into_bytes(),
+                                };
                                 let mut hs: Vec<(String, String)> = Vec::new();
                                 if let Some(Value::Dict(h)) = d.get("headers") {
                                     let header_map = h.borrow();
@@ -2847,12 +2869,17 @@ pub(crate) fn call_namespaced(
                                 }
                                 (status, content_type, hs, rb)
                             }
-                            Ok(v) => (200u16, "application/json".to_string(), Vec::new(), v.text()),
+                            Ok(v) => (
+                                200u16,
+                                "application/json".to_string(),
+                                Vec::new(),
+                                v.text().into_bytes(),
+                            ),
                             Err(_) => (
                                 500u16,
                                 "application/json".to_string(),
                                 Vec::new(),
-                                "{\"error\":\"handler failed\"}".to_string(),
+                                b"{\"error\":\"handler failed\"}".to_vec(),
                             ),
                         };
                     let resp = match build_http_response(
@@ -2867,7 +2894,7 @@ pub(crate) fn call_namespaced(
                             trusted_http_error(500, "{\"error\":\"invalid handler response\"}")
                         }
                     };
-                    let _ = stream.write_all(resp.as_bytes());
+                    let _ = stream.write_all(&resp);
                 }
                 Ok(Value::None)
             }
@@ -3948,12 +3975,14 @@ fn valid_http_header_value(value: &str) -> bool {
         })
 }
 
+// The body is bytes, not text: a handler may return a PDF or an image, which is
+// not valid UTF-8. Header fields stay `&str` because they must be ASCII anyway.
 fn build_http_response(
     status: u16,
     content_type: &str,
     extra_headers: &[(String, String)],
-    body: &str,
-) -> Result<String, String> {
+    body: &[u8],
+) -> Result<Vec<u8>, String> {
     if !(200..=599).contains(&status) {
         return Err("HTTP response status must be between 200 and 599".into());
     }
@@ -3987,12 +4016,13 @@ fn build_http_response(
         response.push_str("\r\n");
     }
     response.push_str("\r\n");
-    response.push_str(body);
-    Ok(response)
+    let mut out = response.into_bytes();
+    out.extend_from_slice(body);
+    Ok(out)
 }
 
-fn trusted_http_error(status: u16, body: &str) -> String {
-    build_http_response(status, "application/json", &[], body)
+fn trusted_http_error(status: u16, body: &str) -> Vec<u8> {
+    build_http_response(status, "application/json", &[], body.as_bytes())
         .expect("trusted bounded HTTP error response must be valid")
 }
 
@@ -6600,20 +6630,31 @@ mod http_security_tests {
 
     #[test]
     fn response_headers_cannot_split_or_override_framing() {
-        assert!(build_http_response(200, "text/plain\r\nX-Injected: yes", &[], "").is_err());
+        assert!(build_http_response(200, "text/plain\r\nX-Injected: yes", &[], b"").is_err());
         assert!(build_http_response(
             200,
             "text/plain",
             &[("X-Test".into(), "ok\r\nX-Injected: yes".into())],
-            ""
+            b""
         )
         .is_err());
         assert!(build_http_response(
             200,
             "text/plain",
             &[("Content-Length".into(), "0".into())],
-            "body"
+            b"body"
         )
         .is_err());
+    }
+
+    #[test]
+    fn binary_bodies_survive_framing_intact() {
+        // A PDF header is not valid UTF-8, so it can only round-trip if the body
+        // is carried as bytes all the way to the socket.
+        let body: Vec<u8> = vec![0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37, 0x0a, 0x80, 0xff];
+        let out = build_http_response(200, "application/pdf", &[], &body).expect("valid response");
+        assert!(out.ends_with(&body));
+        let head = String::from_utf8_lossy(&out);
+        assert!(head.contains("Content-Length: 11"));
     }
 }
