@@ -2875,12 +2875,18 @@ pub(crate) fn call_namespaced(
                                 Vec::new(),
                                 v.text().into_bytes(),
                             ),
-                            Err(_) => (
-                                500u16,
-                                "application/json".to_string(),
-                                Vec::new(),
-                                b"{\"error\":\"handler failed\"}".to_vec(),
-                            ),
+                            // A handler that raises used to produce a bare 500
+                            // with nothing written anywhere, which makes a live
+                            // service undebuggable. Name it on the way out.
+                            Err(err) => {
+                                eprintln!("[sema] http handler failed: {err:?}");
+                                (
+                                    500u16,
+                                    "application/json".to_string(),
+                                    Vec::new(),
+                                    b"{\"error\":\"handler failed\"}".to_vec(),
+                                )
+                            }
                         };
                     let resp = match build_http_response(
                         status,
