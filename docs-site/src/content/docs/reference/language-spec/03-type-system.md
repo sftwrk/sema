@@ -103,7 +103,7 @@ else c`. It is the concise form default trait methods lean on (§3.9); the state
 §5.13.
 
 **Collections.** `list[T]`, `dict[K, V]`, and `set[T]` are built in, homogeneous, and
-value-semantic (§3.8). Literals and comprehensions are Pythonic: `[x for x in xs if p(x)]`,
+reference-semantic (§3.8). Literals and comprehensions are Pythonic: `[x for x in xs if p(x)]`,
 `{k: v for ...}`, `{x for ...}`; a comprehension is the sequential base case of the
 `parallel [...]` form (§5.17) with identical scoping and typing rules. Slices on `list`/`str`/`bytes` use
 Python syntax and return copies. Dict keys and set elements require types that are hashable
@@ -696,17 +696,38 @@ The rule applies **per calibrated decision site** — every calibrated `~=` bran
 covers a site's input stream, the compiler derives one (§5.9, Decision record D15); a site the
 compiler cannot cover decays to `best_effort` with a diagnostic naming the missing monitor.
 
-## 3.8 Bindings, mutability, and value semantics
+## 3.8 Bindings, mutability, and reference semantics
 
 Bindings are **immutable by default**; `mut x = ...` declares a rebindable binding whose
-aggregate contents may be mutated in place. Assignment to a plain binding is a compile
-error; every binding is monomorphic (one type for its lifetime — rebinding cannot change
-type). Structs and collections are **value-semantic**: assignment and argument passing
-denote the value, not a shared alias, and the compiler is free to copy-on-write. There is
-no observable aliasing of mutable data outside the explicit shared-state types
-(`Atomic[T]`, `Mutex[T]`), which is what makes the §5.17 capture rule and the no-GIL
-runtime sound; the same capture rule applies verbatim to `scope`/`spawn` closures (§5.12),
-not only to `parallel` lambdas.
+aggregate contents may be mutated in place. Rebinding a plain binding raises
+`ImmutableBindingError` at the assignment; every binding is monomorphic (one type for its
+lifetime — rebinding cannot change type). Re-executing the statement that *declared* a
+binding is not a rebind: `row = []` inside a loop body declares a fresh binding each
+iteration, exactly as `let` does in a Rust loop. Accumulating across iterations reads a
+binding some earlier statement declared, so `total = total + x` requires `mut total`.
+Loop and match pattern variables belong to their construct rather than to an assignment,
+so the rule does not apply to them: a later loop may reuse a name freely. They bind into
+the frame that runs the body and never reach out to overwrite a binding of the same name
+in an enclosing frame.
+
+Structs and collections are **reference-semantic**: assignment and argument passing bind
+another name to the same aggregate, and a mutation through any name is visible through
+all of them. This is what the runtime implements — aggregates are shared handles, not
+copied values — and it is stated here as the rule because the difference is observable in
+ordinary code:
+
+```sema
+mut a = [1, 2]
+b = a
+a.append(3)
+# b is [1, 2, 3] — one aggregate, two names
+```
+
+Because aliasing *is* observable, the §5.17 capture rule cannot rest on copying. A
+closure that crosses a thread boundary must capture any aggregate it mutates through the
+explicit shared-state types (`Atomic[T]`, `Mutex[T]`); capturing a bare aggregate shares
+it, and the no-GIL runtime is sound only under that discipline. The same capture rule
+applies verbatim to `scope`/`spawn` closures (§5.12), not only to `parallel` lambdas.
 
 Mutation interacts with the rest of the semantics in three fixed ways:
 
@@ -859,7 +880,7 @@ remain `enum` + `match` (§5.13); trait objects are the open-world dual.
 value's runtime type *is* that concrete type, or *conforms to* that trait (transitively
 through supertraits). It is the narrowing/dispatch escape hatch for open-world code —
 `n = n + (1 if it is Rule else 0)` — and works on concrete types, traits, and built-in
-types (`x is int`). Identity comparison is meaningless under value semantics (§3.8), so `is`
+types (`x is int`). `is` is a type test, not an aggregate-identity test (§3.8), so `is`
 is repurposed as the type/conformance test.
 
 Conformance is declared in the type header (`struct X (TraitA, TraitB):`) or out of line

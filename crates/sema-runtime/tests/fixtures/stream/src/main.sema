@@ -5,7 +5,7 @@ import stream
 
 def main() -> int !{}:
     para = "Transformer models use self attention. Vector databases index dense embeddings. Retrieval augmented generation grounds a model. Cosine similarity measures angle. Apple silicon runs tensors on the GPU via Metal. Rust gives memory safety without a garbage collector."
-    book = ""
+    mut book = ""
     for i in range(300):
         book = book + " " + para
     # Fold the whole (repeated) book under a tiny budget → bounded digest.
@@ -15,7 +15,7 @@ def main() -> int !{}:
     # Map applies a function per window.
     lens = stream.map(book, lambda w: len(w), window=400)
     # Return a checkable summary: digest bounded by budget, k hits, some windows.
-    ok = 0
+    mut ok = 0
     if (len(digest) / 4) <= 120:
         ok = ok + 1
     if len(hits) == 3:

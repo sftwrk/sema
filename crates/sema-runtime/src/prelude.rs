@@ -2819,11 +2819,28 @@ pub(crate) fn call_namespaced(
                         match interp.call_value(ctx, &handler, vec![req], Vec::new(), span) {
                             Ok(Value::Dict(d)) => {
                                 let d = d.borrow();
-                                let status = d
-                                    .get("status")
-                                    .and_then(|v| v.as_f64())
-                                    .map(|x| x as u16)
-                                    .unwrap_or(200);
+                                // A `status` that is not a number is a handler
+                                // bug. Defaulting it to 200 shipped an error body
+                                // under a success code, so a monitored service
+                                // looked healthy while every response was wrong.
+                                let status = match d.get("status") {
+                                    None => 200,
+                                    Some(v) => match v.as_f64() {
+                                        // Integral and in range, or it is a bug:
+                                        // 200.9 truncating to 200 would let a
+                                        // computed status quietly land on success.
+                                        Some(x) if (100.0..=599.0).contains(&x) && x.fract() == 0.0 => {
+                                            x as u16
+                                        }
+                                        _ => {
+                                            eprintln!(
+                                                "[sema] http handler returned a non-status `status`: {}",
+                                                v.text()
+                                            );
+                                            500
+                                        }
+                                    },
+                                };
                                 let content_type = d
                                     .get("content_type")
                                     .map(Value::text)
@@ -2831,6 +2848,7 @@ pub(crate) fn call_namespaced(
                                 // A handler returns text in `body`, or bytes as
                                 // base64 in `body_b64` for a PDF or an image,
                                 // which cannot survive a UTF-8 string.
+                                let mut status = status;
                                 let rb = match d.get("body_b64").map(Value::text) {
                                     Some(b64) if !b64.is_empty() => {
                                         match base64::engine::general_purpose::STANDARD
@@ -2838,10 +2856,16 @@ pub(crate) fn call_namespaced(
                                         {
                                             Ok(bytes) => bytes,
                                             Err(_) => {
+                                                // An undecodable body used to ship
+                                                // as a zero-byte 200 under the
+                                                // handler's content type: a client
+                                                // downloading a PDF got an empty
+                                                // file and a success code.
                                                 eprintln!(
                                                     "[sema] handler returned an invalid base64 body"
                                                 );
-                                                Vec::new()
+                                                status = 500;
+                                                b"{\"error\":\"invalid response body\"}".to_vec()
                                             }
                                         }
                                     }
@@ -2869,12 +2893,22 @@ pub(crate) fn call_namespaced(
                                 }
                                 (status, content_type, hs, rb)
                             }
-                            Ok(v) => (
-                                200u16,
-                                "application/json".to_string(),
-                                Vec::new(),
-                                v.text().into_bytes(),
-                            ),
+                            // A handler must return a response dict. Anything
+                            // else was stringified and shipped as a 200, so a
+                            // handler that fell off the end returned "None" with
+                            // a success code and a JSON content type.
+                            Ok(v) => {
+                                eprintln!(
+                                    "[sema] http handler returned {} instead of a response dict",
+                                    v.type_name()
+                                );
+                                (
+                                    500u16,
+                                    "application/json".to_string(),
+                                    Vec::new(),
+                                    b"{\"error\":\"handler returned a non-response value\"}".to_vec(),
+                                )
+                            }
                             // A handler that raises used to produce a bare 500
                             // with nothing written anywhere, which makes a live
                             // service undebuggable. Name it on the way out.
@@ -2945,9 +2979,19 @@ pub(crate) fn call_namespaced(
                             ))),
                         }
                     }
+                    // A missing or unreadable file is an error, not an empty
+                    // file. Returning [] made "no such path" and "zero lines"
+                    // indistinguishable, so a loop over a typo'd path did
+                    // nothing and reported success. `read_file` on this same
+                    // namespace has always raised.
                     "lines" => match std::fs::read_to_string(&full) {
                         Ok(s) => Ok(Value::list(s.lines().map(Value::str).collect())),
-                        Err(_) => Ok(Value::list(Vec::new())),
+                        Err(e) => interp.err_at(
+                            ctx,
+                            span,
+                            "IOError",
+                            &format!("io.lines cannot read '{}': {e}", full.display()),
+                        ),
                     },
                     "exists" => Ok(Value::Bool(full.exists())),
                     "print" => {
@@ -2996,7 +3040,7 @@ pub(crate) fn call_namespaced(
                     Err(error) => return interp.err_at(ctx, span, "Denied", &error),
                 };
                 interp.check_project_path_scope(ctx, span, "fs.read", &path)?;
-                read_csv(&path)
+                read_csv(interp, ctx, span, &path)
             }
             ("json", "parse") | ("json", "read") | ("json", "items") => {
                 let p = args.first().map(Value::text).unwrap_or_default();
@@ -3171,24 +3215,23 @@ pub(crate) fn call_namespaced(
                 Ok(Value::None)
             }
             _ => {
-                // A call to an unrecognized operation on a known *library* namespace
-                // (json/csv/http/sql/monitors) is a typo — its real ops are matched
-                // above, so reaching here means the op does not exist. Error like any
-                // unknown builtin rather than silently returning None (§3.6). Dynamic
-                // namespaces (log/path/tools/…) have their own catch-alls and never
-                // reach here; a genuinely-unknown namespace keeps the effect default.
-                if NAMESPACES.contains(&ns) || is_stdlib_module(ns) {
-                    return interp.err_at(
-                        ctx,
-                        span,
-                        "NameError",
-                        &format!("unknown operation '{ns}.{op}' — not a recognized {ns} operation"),
-                    );
-                }
-                interp
-                    .journal
-                    .record("effect", &[("op", format!("{ns}.{op}"))]);
-                Ok(Value::None)
+                // A call to an unrecognized operation is a typo: the real ops are
+                // matched above, so reaching here means it does not exist (§3.6).
+                // Dynamic namespaces (log/path/tools/…) have their own catch-alls
+                // and never reach here. An unknown namespace used to journal a
+                // fake effect and return None, so `frobnicate.doit()` "succeeded"
+                // and the journal claimed an effect nothing performed.
+                let known = NAMESPACES.contains(&ns) || is_stdlib_module(ns);
+                interp.err_at(
+                    ctx,
+                    span,
+                    "NameError",
+                    &if known {
+                        format!("unknown operation '{ns}.{op}' — not a recognized {ns} operation")
+                    } else {
+                        format!("unknown namespace '{ns}' in call '{ns}.{op}'")
+                    },
+                )
             }
         }
     })();
@@ -3777,10 +3820,24 @@ fn effect_op_known(ns: &str, op: &str) -> bool {
     ops.contains(&op)
 }
 
-fn read_csv(path: &std::path::Path) -> ExecResult<Value> {
+fn read_csv(
+    interp: &mut Interp,
+    ctx: &Ctx,
+    span: Span,
+    path: &std::path::Path,
+) -> ExecResult<Value> {
+    // Same rule as `io.lines`: an unreadable path is an error, not an empty
+    // table. A typo'd CSV used to yield zero rows and a clean run.
     let text = match std::fs::read_to_string(path) {
         Ok(t) => t,
-        Err(_) => return Ok(Value::list(Vec::new())),
+        Err(e) => {
+            return interp.err_at(
+                ctx,
+                span,
+                "IOError",
+                &format!("csv.read_rows cannot read '{}': {e}", path.display()),
+            );
+        }
     };
     let mut lines = text.lines().filter(|l| !l.trim().is_empty());
     let header: Vec<String> = match lines.next() {

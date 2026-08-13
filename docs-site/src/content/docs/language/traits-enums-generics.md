@@ -242,7 +242,7 @@ return) is a `sema check` error before the program runs.
 
 `value is Type` and `value is not Type` return `bool`: true iff the value's
 runtime type *is* that concrete type, or *conforms to* that trait (transitively
-through supertraits). Because value semantics make identity comparison meaningless,
+through supertraits). Because `is` is a type test rather than an identity test,
 `is` is repurposed as the type/conformance test — the narrowing escape hatch when
 open-world code needs to recover a concrete type:
 

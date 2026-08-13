@@ -12,10 +12,10 @@ def add(a: int, b: int) -> int !{}:
     return a + b
 
 def main() -> int !{ffi.call}:
-    ok = 0
+    mut ok = 0
     schema = tools.schema([get_weather, add])
     if len(schema) == 2:
-        ok = ok + 1
+        mut ok = ok + 1
     r = tools.run("what is the weather in Berlin?", [get_weather, add], max_steps=4)
     if r.get("status") == "final":
         ok = ok + 1

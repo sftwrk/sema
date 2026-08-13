@@ -166,7 +166,7 @@ dynamic features that break static compilation are gone.
 - **No `try`/`raise`/`finally` unwinding** — typed failures + `expect`/`except` + `with`.
 - **No `assert`** — it is a reserved, rejected token with a fix-it to `ensure`/`check`.
 - **No heterogeneous collections** — `list[T]`, `dict[K, V]`, `set[T]` are homogeneous.
-- **Immutable bindings by default** — `mut` opts into rebinding; values are value-semantic.
+- **Immutable bindings by default** — `mut` opts into rebinding; aggregates are reference-semantic.
 - **Checked arithmetic** — overflow and division-by-zero raise, no silent wrap or `NaN`.
 
 Everything that parses must have an effect or fail loudly — Sema's **no silent

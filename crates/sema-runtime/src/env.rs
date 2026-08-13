@@ -12,6 +12,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{BuildHasherDefault, Hasher};
 use std::rc::Rc;
 
+use sema_core::span::Span;
+
 use crate::value::Value;
 
 /// A minimal FxHash-style hasher: rotate-xor-multiply, byte-wise. Fast for the
@@ -49,7 +51,27 @@ type Frame = HashMap<String, Value, FxBuildHasher>;
 #[derive(Clone)]
 pub struct Env {
     frame: Rc<RefCell<Frame>>,
+    /// Names in this frame bound by a plain `x = ...`, mapped to the source
+    /// span that declared them. Bindings are immutable by default (§3.8 D28);
+    /// `mut x = ...` opts out and is simply absent here. Parameters, loop
+    /// variables and destructured names go through `declare` and are never
+    /// listed, so only what the spec calls a binding is frozen.
+    ///
+    /// The span is what makes the rule mean "you may not rebind this binding
+    /// from somewhere else" rather than "this statement may run once". A loop
+    /// body shares its enclosing frame, so `row = []` inside `for` re-executes
+    /// the same declaration each iteration - a fresh binding, exactly as `let`
+    /// in a Rust loop needs no `mut`. Accumulating across iterations still
+    /// requires `mut`: `total = total + x` reads a `total` declared by some
+    /// other statement, so the spans differ and the rule fires.
+    immutable: Rc<RefCell<HashMap<String, Span>>>,
     parent: Option<Rc<Env>>,
+}
+
+/// Why a binding assignment was refused.
+pub enum BindError {
+    /// The name resolves to an immutable binding in some enclosing frame.
+    Immutable,
 }
 
 fn frame() -> Rc<RefCell<Frame>> {
@@ -60,6 +82,7 @@ impl Env {
     pub fn new() -> Env {
         Env {
             frame: frame(),
+            immutable: Rc::new(RefCell::new(HashMap::new())),
             parent: None,
         }
     }
@@ -67,6 +90,7 @@ impl Env {
     pub fn child(&self) -> Env {
         Env {
             frame: frame(),
+            immutable: Rc::new(RefCell::new(HashMap::new())),
             parent: Some(Rc::new(self.clone())),
         }
     }
@@ -91,7 +115,12 @@ impl Env {
         if self.update(name, &value) {
             return;
         }
+        // Creating a fresh local through a non-binding path (loop variable,
+        // match arm, destructured name). Those are never frozen, so drop any
+        // marker left behind by an earlier binding of the same name whose
+        // value a supervise rollback has since removed.
         self.frame.borrow_mut().insert(name.to_string(), value);
+        self.immutable.borrow_mut().remove(name);
     }
 
     fn update(&self, name: &str, value: &Value) -> bool {
@@ -109,14 +138,72 @@ impl Env {
         }
     }
 
-    /// Always create/overwrite in the local frame (parameter binding).
-    pub fn declare(&self, name: &str, value: Value) {
+    /// Assignment with the immutability rule applied in one walk: update the
+    /// nearest frame that already holds the name, or create it locally.
+    ///
+    /// Returns `Err(BindError::Immutable)` when the target is an existing
+    /// binding that was not declared `mut`. Doing this as one operation is what
+    /// keeps "new local binding" distinct from "update an outer binding": a
+    /// `get`-then-`set` pair cannot tell those apart and would either demand
+    /// `mut` on first assignment or silently rebind an outer immutable.
+    pub fn bind(
+        &self,
+        name: &str,
+        value: Value,
+        mutable: bool,
+        site: Span,
+    ) -> Result<(), BindError> {
+        let mut cur = self;
+        loop {
+            if cur.frame.borrow().contains_key(name) {
+                // Frozen by a *different* statement is the rebind the spec
+                // forbids. Re-running the declaration that created the name is
+                // a fresh binding, which is what a loop body does.
+                if let Some(declared) = cur.immutable.borrow().get(name) {
+                    if *declared != site {
+                        return Err(BindError::Immutable);
+                    }
+                }
+                cur.frame.borrow_mut().insert(name.to_string(), value);
+                return Ok(());
+            }
+            match &cur.parent {
+                Some(p) => cur = p,
+                None => break,
+            }
+        }
         self.frame.borrow_mut().insert(name.to_string(), value);
+        if mutable {
+            // A fresh `mut` binding clears any stale marker for the name. A
+            // rolled-back supervise attempt restores frame values but not this
+            // map, so without this a name first created by a plain assignment
+            // and re-created as `mut` after the rollback would stay frozen.
+            self.immutable.borrow_mut().remove(name);
+        } else {
+            self.immutable.borrow_mut().insert(name.to_string(), site);
+        }
+        Ok(())
+    }
+
+    /// Always create/overwrite in the local frame (parameter binding).
+    ///
+    /// Parameters are never frozen, so creating a *fresh* local drops any
+    /// marker left for that name — a frame reused after a rollback must not
+    /// inherit a stale one. Overwriting a name the frame already holds leaves
+    /// its marker intact, so a rollback that restores an immutable value keeps
+    /// it immutable.
+    pub fn declare(&self, name: &str, value: Value) {
+        let fresh = !self.frame.borrow().contains_key(name);
+        self.frame.borrow_mut().insert(name.to_string(), value);
+        if fresh {
+            self.immutable.borrow_mut().remove(name);
+        }
     }
 
     pub fn contains_local(&self, name: &str) -> bool {
         self.frame.borrow().contains_key(name)
     }
+
 
     /// The bindings in this frame only (not the parent chain) — the debugger's
     /// "Locals" scope for a call frame (§5.48).
@@ -134,6 +221,10 @@ impl Env {
 
 pub(crate) struct EnvSnapshot {
     frames: Vec<(Rc<RefCell<Frame>>, Frame)>,
+    /// Captured alongside each frame: a rollback that restores values must
+    /// restore which of them were frozen, or an attempt that rebound a name
+    /// could leave it mutable afterwards.
+    immutables: Vec<(Rc<RefCell<HashMap<String, Span>>>, HashMap<String, Span>)>,
     lists: Vec<(Rc<RefCell<Vec<Value>>>, Vec<Value>)>,
     dicts: Vec<(Rc<RefCell<crate::dict::DictVal>>, crate::dict::DictVal)>,
     structs: Vec<(Rc<crate::value::StructVal>, BTreeMap<String, Value>)>,
@@ -151,6 +242,7 @@ impl EnvSnapshot {
         }
         Ok(Self {
             frames: collector.frames,
+            immutables: collector.immutables,
             lists: collector.lists,
             dicts: collector.dicts,
             structs: collector.structs,
@@ -160,6 +252,9 @@ impl EnvSnapshot {
     }
 
     pub(crate) fn rollback(&self) {
+        for (cell, frozen) in &self.immutables {
+            *cell.borrow_mut() = frozen.clone();
+        }
         for (list, values) in &self.lists {
             *list.borrow_mut() = values.clone();
         }
@@ -202,6 +297,7 @@ struct SnapshotCollector {
     seen_models: HashSet<usize>,
     seen_tasks: HashSet<usize>,
     frames: Vec<(Rc<RefCell<Frame>>, Frame)>,
+    immutables: Vec<(Rc<RefCell<HashMap<String, Span>>>, HashMap<String, Span>)>,
     lists: Vec<(Rc<RefCell<Vec<Value>>>, Vec<Value>)>,
     dicts: Vec<(Rc<RefCell<crate::dict::DictVal>>, crate::dict::DictVal)>,
     structs: Vec<(Rc<crate::value::StructVal>, BTreeMap<String, Value>)>,
@@ -221,6 +317,8 @@ impl SnapshotCollector {
             self.capture_value(value)?;
         }
         self.frames.push((env.frame.clone(), values));
+        let frozen = env.immutable.borrow().clone();
+        self.immutables.push((env.immutable.clone(), frozen));
         if let Some(parent) = &env.parent {
             self.capture_env(parent)?;
         }

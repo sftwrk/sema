@@ -199,7 +199,7 @@ else c`. It is the concise form default trait methods lean on (§3.9); the state
 §5.13.
 
 **Collections.** `list[T]`, `dict[K, V]`, and `set[T]` are built in, homogeneous, and
-value-semantic (§3.8). Literals and comprehensions are Pythonic: `[x for x in xs if p(x)]`,
+reference-semantic (§3.8). Literals and comprehensions are Pythonic: `[x for x in xs if p(x)]`,
 `{k: v for ...}`, `{x for ...}`; a comprehension is the sequential base case of the
 `parallel [...]` form (§5.17) with identical scoping and typing rules. Slices on `list`/`str`/`bytes` use
 Python syntax and return copies. Dict keys and set elements require types that are hashable
@@ -792,17 +792,38 @@ The rule applies **per calibrated decision site** — every calibrated `~=` bran
 covers a site's input stream, the compiler derives one (§5.9, Decision record D15); a site the
 compiler cannot cover decays to `best_effort` with a diagnostic naming the missing monitor.
 
-### 3.8 Bindings, mutability, and value semantics
+### 3.8 Bindings, mutability, and reference semantics
 
 Bindings are **immutable by default**; `mut x = ...` declares a rebindable binding whose
-aggregate contents may be mutated in place. Assignment to a plain binding is a compile
-error; every binding is monomorphic (one type for its lifetime — rebinding cannot change
-type). Structs and collections are **value-semantic**: assignment and argument passing
-denote the value, not a shared alias, and the compiler is free to copy-on-write. There is
-no observable aliasing of mutable data outside the explicit shared-state types
-(`Atomic[T]`, `Mutex[T]`), which is what makes the §5.17 capture rule and the no-GIL
-runtime sound; the same capture rule applies verbatim to `scope`/`spawn` closures (§5.12),
-not only to `parallel` lambdas.
+aggregate contents may be mutated in place. Rebinding a plain binding raises
+`ImmutableBindingError` at the assignment; every binding is monomorphic (one type for its
+lifetime — rebinding cannot change type). Re-executing the statement that *declared* a
+binding is not a rebind: `row = []` inside a loop body declares a fresh binding each
+iteration, exactly as `let` does in a Rust loop. Accumulating across iterations reads a
+binding some earlier statement declared, so `total = total + x` requires `mut total`.
+Loop and match pattern variables belong to their construct rather than to an assignment,
+so the rule does not apply to them: a later loop may reuse a name freely. They bind into
+the frame that runs the body and never reach out to overwrite a binding of the same name
+in an enclosing frame.
+
+Structs and collections are **reference-semantic**: assignment and argument passing bind
+another name to the same aggregate, and a mutation through any name is visible through
+all of them. This is what the runtime implements — aggregates are shared handles, not
+copied values — and it is stated here as the rule because the difference is observable in
+ordinary code:
+
+```sema
+mut a = [1, 2]
+b = a
+a.append(3)
+# b is [1, 2, 3] — one aggregate, two names
+```
+
+Because aliasing *is* observable, the §5.17 capture rule cannot rest on copying. A
+closure that crosses a thread boundary must capture any aggregate it mutates through the
+explicit shared-state types (`Atomic[T]`, `Mutex[T]`); capturing a bare aggregate shares
+it, and the no-GIL runtime is sound only under that discipline. The same capture rule
+applies verbatim to `scope`/`spawn` closures (§5.12), not only to `parallel` lambdas.
 
 Mutation interacts with the rest of the semantics in three fixed ways:
 
@@ -955,7 +976,7 @@ remain `enum` + `match` (§5.13); trait objects are the open-world dual.
 value's runtime type *is* that concrete type, or *conforms to* that trait (transitively
 through supertraits). It is the narrowing/dispatch escape hatch for open-world code —
 `n = n + (1 if it is Rule else 0)` — and works on concrete types, traits, and built-in
-types (`x is int`). Identity comparison is meaningless under value semantics (§3.8), so `is`
+types (`x is int`). `is` is a type test, not an aggregate-identity test (§3.8), so `is`
 is repurposed as the type/conformance test.
 
 Conformance is declared in the type header (`struct X (TraitA, TraitB):`) or out of line
@@ -5913,7 +5934,7 @@ structurally valid `Summary` (constrained decoding — deterministic) with a gro
 | D25 | Modules and visibility are native: Pythonic `import`/`from...import` against manifest package roots, `pub` per declaration, module-private default; module = attachment unit for assure/policy/monitor budgets (§5.18) | "Public signature", module-level `assure`, GOVERNANCE's policy layering, and verification cache keys all load-bear on a module concept the spec previously left undefined; Sema-to-Sema imports cannot be outsourced to bridges | Python runtime import semantics (`sys.path`, `importlib`); wildcard imports; file-scope visibility; implicit re-export |
 | D26 | `dict[K,V]`/`set[T]`/comprehensions/slicing native and homogeneous; one `Iterable`/`Iterator` protocol for `for`/`parallel`/`Stream`; dict/set canonical flattening in sorted order (§3.1) | The Pythonic-surface bet guarantees LLMs emit dict literals and comprehensions on day one; collections cannot live across an FFI bridge without losing trust labels, policy meet, and flattening; order-independent flattening is a Sema-specific replay/embedding obligation | Heterogeneous collections (Codon divergence list); library-only collections via bridges; JSON via stringly subscripting instead of typed `JsonValue` boundaries |
 | D27 | Methods in `struct`/`enum` bodies; traits with laws-as-contracts, header or `impl` conformance, coherence rules; `Semantic` is a trait, "protocol" exclusively means session types (§3.9) | Trait laws make obligations like reducer associativity `assure`-checkable instead of asserted; FFI adapters and prelude conformance need out-of-line `impl`; the Semantic-vs-`protocol` naming collision was unflagged in-doc | `class` retention; structural duck typing; blanket impls/specialization in v0.1; separate ad hoc mechanisms for iteration/hashing/associativity |
-| D28 | Bindings immutable by default with `mut` opt-in; value semantics for structs/collections; invariant re-check on guarded-field writes; mutation re-labels trust by meet (§3.8) | The trust lattice and contracts sit on the binding model; without stated mutation semantics, label laundering through aliasing and stale-invariant aggregates are unfalsifiable; value semantics is what makes the no-GIL capture rule sound | Pervasive shared mutability (Python semantics); Rust-grade borrow checking (cost unjustified for the target audience); immutable-only purism (hostile to the ML authoring base) |
+| D28 | Bindings immutable by default with `mut` opt-in; reference semantics for structs/collections; invariant re-check on guarded-field writes; mutation re-labels trust by meet (§3.8) | The trust lattice and contracts sit on the binding model; without stated mutation semantics, label laundering through aliasing and stale-invariant aggregates are unfalsifiable. Aggregates are shared handles, so the no-GIL capture rule rests on the explicit shared-state types rather than on copying | Value semantics (clone-on-assign costs are unjustified and the runtime never implemented it); Rust-grade borrow checking (cost unjustified for the target audience); immutable-only purism (hostile to the ML authoring base) |
 | D29 | Events are native: `event` payload declarations, `emit` under an `event.emit` effect, static `subscriber` declarations with bounded queues, journal-integrated exactly-once-per-run delivery; prelude lifecycle events (`Alert`, `HealEvent`, …) use the same construct (§5.19) | The corpus improvised eventing three ways (ambient `alert`/`quarantine` sinks, watcher tasks with manual `cancel`, approval polling); harness programs are event-driven, and pushing eventing through bridges forfeits trust labels, policy meet, replay, and structured cancellation — the four properties Sema exists for; `monitor` must stay statistics-only or its anytime-validity story dies | Callback/listener registration APIs; unbounded or fire-and-forget queues; `monitor` doubling as pub-sub; dynamic runtime `subscribe()` in v0.1 (reserved, Q12); in-core cross-process brokers |
 | D30 | No unwinding exceptions: failures are `Error`-trait values in `Result`/sums, handled by generalized `expect`/`except`, propagated by blame- and trust-preserving `?`; `unwrap` is a checked abort, rejected under `assure gold` (§5.20) | Principle 2's "cannot flow into non-handling code" requires a defined handling construct; unwinding is invisible to effect rows and hostile to replay and Findler–Felleisen blame; 14 typed error values existed with no general catch | Python `try/raise/finally`; Go tuple returns; error codes; exceptions-as-control-flow |
 | D31 | No colored functions: `async`/`await` do not exist; concurrency is structural (`scope`/`spawn`/`parallel` over non-blocking effect handlers); async surfaces appear only in foreign SDK shells at the membrane | The runtime is already non-blocking under structured concurrency (RUNTIME §4); a vestigial `async` grammar token invited LLM emission of an unspecified construct, violating the constrained-decoding story | Vestigial `[ "async" ]` in the def production; asyncio-style user plumbing; function coloring |

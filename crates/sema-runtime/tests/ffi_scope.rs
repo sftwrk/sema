@@ -187,7 +187,7 @@ fn python_member_scope_requires_each_object_graph_step() {
         "def use_str(module: any) -> str !{ffi.call(\"python:v1:module=builtins:attr=str\"), ffi.call(\"python:v1:module=builtins:attr=str:attr=upper\")}:\n",
         "    return module.str.upper(\"hello\")\n\n",
         "def main() -> str !{ffi.call(\"python:v1:module=builtins\"), ffi.call(\"python:v1:module=builtins:attr=str\"), ffi.call(\"python:v1:module=builtins:attr=str:attr=upper\")}:\n",
-        "    builtins = python.import(\"builtins\")\n",
+        "    mut builtins = python.import(\"builtins\")\n",
         "    return use_str(builtins)\n",
     );
     assert_eq!(run("hierarchical-scope", source, &[]).unwrap(), "HELLO");

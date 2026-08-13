@@ -74,7 +74,7 @@ const SPLASH_EQUATION: [&str; 6] = [
     " ╲      xⁱ      ",
     " ╱     ──── = eˣ",
     "━━━┛    i!      ",
-    "i = 0           ",
+    "mut i = 0           ",
 ];
 
 /// Single-line flourish for the compact usage header (same provenance).

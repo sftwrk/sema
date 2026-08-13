@@ -824,7 +824,7 @@ fn leading_postcondition_is_enforced_after_early_return() {
 fn statement_assertions_keep_control_flow_and_contract_depth_semantics() {
     let root = project(&[(
         "main.sema",
-        "def after_return() -> int !{}:\n    return 1\n    ensure false\n\ndef staged(value: int) -> int !{}:\n    copied = value\n    ensure copied == value\n    copied = copied + 1\n    return copied\n\ndef assertion_failure(value: int) -> int !{}:\n    copied = value\n    ensure false\n    return copied\n\ndef outer(value: int) -> int !{}:\n    ensure assertion_failure(value) == value\n    return value\n\ntest \"statement positions\":\n    ensure after_return() == 1\n    ensure staged(4) == 5\n\ndef main() -> None !{}:\n    pass\n",
+        "def after_return() -> int !{}:\n    return 1\n    ensure false\n\ndef staged(value: int) -> int !{}:\n    mut copied = value\n    ensure copied == value\n    copied = copied + 1\n    return copied\n\ndef assertion_failure(value: int) -> int !{}:\n    copied = value\n    ensure false\n    return copied\n\ndef outer(value: int) -> int !{}:\n    ensure assertion_failure(value) == value\n    return value\n\ntest \"statement positions\":\n    ensure after_return() == 1\n    ensure staged(4) == 5\n\ndef main() -> None !{}:\n    pass\n",
     )]);
 
     let report = run_assure(&root, Some(sema_runtime::Grade::Silver)).unwrap();

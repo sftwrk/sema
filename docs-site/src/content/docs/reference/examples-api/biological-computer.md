@@ -88,7 +88,7 @@ def main() !{ffi.call, fs.read, fs.write, net.listen}:
     if BiologicalComputerCli.live:
         serve_live(BiologicalComputerCli.port)
         return
-    ensure file_sha256("src/live.sema") == "2a447254090468057239653441109e02940e94e084f73b494a003c452e2f25e0"
+    ensure file_sha256("src/live.sema") == "5c86635cf3eb0c5f2d7ee4a2c603740b062a17c146b01c612787ac9b5be72bfa"
     ensure file_sha256("viewer/public/data/scene.json") == "644bf09172c4d4ea4c221287af2f7f74350bd5ec29efd918dcbaa185fa345c1f"
     probe = openmm_adapter.backend_probe()
     if probe.available:
@@ -2656,9 +2656,9 @@ def build_peptide(spec: dict[str, any]) !{}:
         code = sequence.slice(residue_index, residue_index + 1)
         prefix = "A:" + str(residue_index + 1) + ":" + residue_three_letter(code) + ":"
         if previous[0] < 0:
-            nitrogen = [0.0, 0.0, 0.0]
-            alpha = [BOND_N_CA_ANGSTROM, 0.0, 0.0]
-            carbon = place_atom(SEED_DIHEDRAL_POINT, nitrogen, alpha, BOND_CA_C_ANGSTROM, ANGLE_N_CA_C_DEGREE, phi)
+            mut nitrogen = [0.0, 0.0, 0.0]
+            mut alpha = [BOND_N_CA_ANGSTROM, 0.0, 0.0]
+            mut carbon = place_atom(SEED_DIHEDRAL_POINT, nitrogen, alpha, BOND_CA_C_ANGSTROM, ANGLE_N_CA_C_DEGREE, phi)
         else:
             nitrogen = place_atom(point_at(built["positions"], previous[0]), point_at(built["positions"], previous[1]), point_at(built["positions"], previous[2]), BOND_C_N_ANGSTROM, ANGLE_CA_C_N_DEGREE, psi)
             alpha = place_atom(point_at(built["positions"], previous[1]), point_at(built["positions"], previous[2]), nitrogen, BOND_N_CA_ANGSTROM, ANGLE_C_N_CA_DEGREE, OMEGA_DEGREE)
@@ -2745,8 +2745,8 @@ def restraint_field(built: dict[str, any]):
     mut neighbours = [[] for atom in range(count)]
     mut neighbour_length = [[] for atom in range(count)]
     for entry in range(len(bonds) // 2):
-        a = bonds[entry * 2]
-        b = bonds[entry * 2 + 1]
+        mut a = bonds[entry * 2]
+        mut b = bonds[entry * 2 + 1]
         separation = math.sqrt(sum((positions[b * 3 + axis] - positions[a * 3 + axis]) ** 2 for axis in range(3)))
         left.append(a)
         right.append(b)
@@ -2814,14 +2814,14 @@ def relaxation_energy(field: dict[str, any], positions: list[f64], forces: list[
         forces[slot] = 0.0
     mut energy = 0.0
     for entry in range(len(field["restraint_length"])):
-        a = field["restraint_left"][entry] * 3
-        b = field["restraint_right"][entry] * 3
-        dx = positions[b] - positions[a]
-        dy = positions[b + 1] - positions[a + 1]
-        dz = positions[b + 2] - positions[a + 2]
-        separation = max(MIN_SEPARATION_ANGSTROM, math.sqrt(dx * dx + dy * dy + dz * dz))
+        mut a = field["restraint_left"][entry] * 3
+        mut b = field["restraint_right"][entry] * 3
+        mut dx = positions[b] - positions[a]
+        mut dy = positions[b + 1] - positions[a + 1]
+        mut dz = positions[b + 2] - positions[a + 2]
+        mut separation = max(MIN_SEPARATION_ANGSTROM, math.sqrt(dx * dx + dy * dy + dz * dz))
         stretch = separation - field["restraint_length"][entry]
-        gradient = 2.0 * field["restraint_stiffness"][entry] * stretch / separation
+        mut gradient = 2.0 * field["restraint_stiffness"][entry] * stretch / separation
         energy = energy + field["restraint_stiffness"][entry] * stretch * stretch
         forces[a] = forces[a] + gradient * dx
         forces[a + 1] = forces[a + 1] + gradient * dy

@@ -10,6 +10,7 @@ use num_bigint::BigInt;
 use num_traits::ToPrimitive;
 use sema_core::ast::*;
 use sema_core::span::Span;
+use sema_syntax::DirectiveHandling;
 
 use crate::dict::DictVal;
 use crate::engine;
@@ -2469,7 +2470,36 @@ impl Interp {
                 if let Some(v) = s.fields.borrow().get(name) {
                     return Ok(v.clone());
                 }
-                // Component method or generic bound method.
+                // A name that is neither a field nor a method is a mistake, and
+                // it used to become a bound method anyway: truthy, unequal to
+                // everything, and silently steering control flow. `r.statuscode`
+                // for `status_code` answered every `if` it appeared in. The enum
+                // arm below has always raised for the same mistake.
+                let has_impl_method = self
+                    .methods
+                    .get(&s.ty)
+                    .is_some_and(|table| table.contains_key(name));
+                // A component's methods live in its suite body, not the impl
+                // table, so mirror what `call_bound` accepts as a receiver.
+                let has_component_method = || {
+                    self.suites.get(&s.ty).is_some_and(|info| {
+                        info.decl.kw == SuiteKind::Component
+                            && info.decl.body.iter().any(|stmt| {
+                                matches!(&stmt.kind, StmtKind::Def(d) if d.name == name)
+                            })
+                    })
+                };
+                // `Signal.wait` is dispatched by a native arm in `call_bound`
+                // ahead of any method table, so it has no entry to find.
+                let is_native_method = s.ty == "Signal" && name == "wait";
+                if !has_impl_method && !is_native_method && !has_component_method() {
+                    return self.err_at(
+                        ctx,
+                        span,
+                        "AttributeError",
+                        &format!("struct {} has no field or method '{}'", s.ty, name),
+                    );
+                }
                 Ok(Value::Bound(Rc::new(BoundVal {
                     recv: base.clone(),
                     method: name.to_string(),
@@ -4019,9 +4049,16 @@ impl Interp {
                     .any(|a| matches!(&a.kind, ExprKind::Name(n) if n == "all"));
                 self.exec_solve(ctx, body.unwrap(), all, _span)
             }
-            // All remaining soft-keyword directives are declarative config in
-            // tier-0: journal their presence, never evaluate their arguments.
+            // Everything else is a clause its parent construct reads, or
+            // declarative config: journal its presence, never evaluate its
+            // arguments. `Directive::handling` is the authority for which is
+            // which, and `check` warns using that same table, so the gate the
+            // lint enforces and the behaviour here cannot drift apart.
             other => {
+                debug_assert!(
+                    other.handling() != DirectiveHandling::Executed,
+                    "directive `{other}` is classified Executed but exec_directive does not implement it"
+                );
                 self.journal
                     .record("directive", &[("name", other.to_string())]);
                 Ok(())

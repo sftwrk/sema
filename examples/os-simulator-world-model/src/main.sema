@@ -221,7 +221,7 @@ def main() !{observe.record}:
         shell_invariant,
     )
     ensure len(branches.branches) == 1
-    counterexample = start(initial_state(), model_bounds(), shell_invariant)
+    mut counterexample = start(initial_state(), model_bounds(), shell_invariant)
     for selected in [shell_action("pwd"), shell_action("rm -rf /"), shell_action("ls")]:
         counterexample = advance(counterexample, selected, apply_action, shell_invariant)
     reduced = shrink(counterexample, apply_action, shell_invariant, has_invalid_action)

@@ -64,8 +64,8 @@ def main() !{}:
     check sample_indices == [1, 2]
     check abs(controllability_determinant(system.a, system.b)) > 0.000001
 
-    state = tensor([1.0, 0.0])
-    control = tensor([-2.0])
+    mut state = tensor([1.0, 0.0])
+    mut control = tensor([-2.0])
     next_state = state_step(system, state, control)
     output = observe(system, state, control)
     check abs(next_state[0] - 0.99) < 0.000000001

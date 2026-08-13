@@ -31,6 +31,7 @@ Contract-first bounded completion policies and weighted belief evidence.
 | `threshold` | `float` |  |
 | `max_reviews` | `int` |  |
 | `no_progress_limit` | `int` |  |
+| `require_hard_contracts` | `bool` |  |
 
 # `def weighted_evidence`
 

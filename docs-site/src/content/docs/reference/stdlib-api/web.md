@@ -43,6 +43,7 @@ explicit registration is the reliable, framework-free equivalent.
 | `content_type` | `str` |  |
 | `headers` | `dict` |  |
 | `body` | `str` |  |
+| `body_b64` | `str` |  |
 
 # `struct Route`
 
@@ -211,6 +212,24 @@ def text(body: str) -> Response !{}
 | name | type |
 |---|---|
 | `body` | `str` |
+
+**Returns** `Response`
+
+**Effects** `!{}`
+
+# `def binary`
+
+```sema
+def binary(status: int, content_type: str, body_b64: str) -> Response !{}
+```
+
+**Parameters**
+
+| name | type |
+|---|---|
+| `status` | `int` |
+| `content_type` | `str` |
+| `body_b64` | `str` |
 
 **Returns** `Response`
 

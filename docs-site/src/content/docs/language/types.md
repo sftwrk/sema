@@ -1,12 +1,12 @@
 ---
-title: Types, Bindings & Value Semantics
-description: Scalars, sized numerics, no-null Option/Result, homogeneous collections, and Sema's immutable-by-default value semantics.
+title: Types, Bindings & Reference Semantics
+description: Scalars, sized numerics, no-null Option/Result, homogeneous collections, and Sema's immutable-by-default bindings over reference-semantic aggregates.
 ---
 
 Sema is statically typed with local inference. This page covers the base types,
 the numeric model (which is stricter than Python's on purpose), the prelude's
 `Option`/`Result` (there is no `null`), the built-in collections, and how
-bindings, mutability, and value semantics work.
+bindings, mutability, and reference semantics work.
 
 ## Scalars
 
@@ -97,10 +97,10 @@ match find_user(42):
 Full error handling — `?`, `unwrap`, `expect`/`except`, and the `Result`/`Option`
 combinators — is on the [Error Handling](/language/error-handling/) page.
 
-## Collections — homogeneous and value-semantic
+## Collections — homogeneous and reference-semantic
 
 `list[T]`, `dict[K, V]`, and `set[T]` are built in, **homogeneous** (one element
-type), and value-semantic (see below). Literals and comprehensions are Pythonic:
+type), and reference-semantic (see below). Literals and comprehensions are Pythonic:
 
 ```sema
 xs   = [1, 2, 3]
@@ -175,20 +175,23 @@ affine and scoped to the block, released at scope exit, and cannot be referenced
 afterwards.
 :::
 
-## Value semantics
+## Reference semantics
 
-Structs and collections are **value-semantic**: assignment and argument passing
-denote the *value*, not a shared alias. The compiler is free to copy-on-write.
-There is no observable aliasing of mutable data outside the explicit shared-state
-types `Atomic[T]` and `Mutex[T]`. This is what makes Sema's parallelism sound
-without a GIL.
+Structs and collections are **reference-semantic**: assignment and argument
+passing bind another name to the *same* aggregate, and a mutation through any of
+those names is visible through all of them.
 
 ```sema
 mut a = [1, 2, 3]
-b = a                  # b is the value, not an alias
-a.append(4)            # mutating a does NOT change b
-# a == [1,2,3,4],  b == [1,2,3]
+b = a                  # b names the same list
+a.append(4)            # mutating a is visible through b
+# a == [1,2,3,4],  b == [1,2,3,4]
 ```
+
+Because aliasing is observable, parallelism is sound only under the capture
+discipline: a closure that crosses a thread boundary must reach any aggregate it
+mutates through the explicit shared-state types `Atomic[T]` and `Mutex[T]`.
+Capturing a bare aggregate shares it.
 
 Mutation interacts with the rest of the language in three fixed ways:
 

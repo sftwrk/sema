@@ -536,11 +536,20 @@ impl Interp {
                 .run_item(it)
                 .map_err(|error| math_error_flow(error, None))?;
             if let ItemOutcome::Bound(name, val) = outcome {
-                // `name := expr` flows outward into the runtime scope.
+                // `name := expr` flows outward into the runtime scope, so it
+                // obeys the same immutability rule as an assignment (§3.8 D28)
+                // rather than silently overwriting a caller's binding.
                 if !matches!(val, MathValue::Bool(_)) || name_is_value_binding(it) {
                     let value = from_math(val)
                         .map_err(|error| Flow::Error(RtError::new("ResourceLimit", error)))?;
-                    ctx.env.set(&name, value);
+                    if ctx.env.bind(&name, value, false, it.span).is_err() {
+                        return Err(Flow::Error(RtError::new(
+                            "ImmutableBindingError",
+                            format!(
+                                "`equation` cannot rebind `{name}`: bindings are immutable by default — declare it as `mut {name} = ...`"
+                            ),
+                        )));
+                    }
                 }
             }
         }

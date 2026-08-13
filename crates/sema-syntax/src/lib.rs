@@ -24,7 +24,7 @@ pub mod membrane;
 pub mod span;
 pub mod suite;
 
-pub use directive::Directive;
+pub use directive::{Directive, DirectiveHandling};
 pub use effect::EffectRow;
 pub use membrane::Membrane;
 pub use span::Span;

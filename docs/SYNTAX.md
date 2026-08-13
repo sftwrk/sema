@@ -745,7 +745,7 @@ Summary of LANGUAGE.md §3.1/§3.8/§3.9 for example authoring:
   slicing; homogeneous only; `JsonValue` for dynamic data, exited at a typed
   struct boundary.
 - Bindings are immutable by default; `mut x = ...` opts into rebinding/mutation.
-  Structs and collections are value-semantic.
+  Structs and collections are reference-semantic: assignment aliases the aggregate.
 - `for x in xs:` iterates anything `Iterable` (including `Stream[T]`).
 - Methods are `def` inside `struct`/`enum` bodies; traits declare required
   signatures (bodyless `def`), **default methods** (`def` with a body, grafted

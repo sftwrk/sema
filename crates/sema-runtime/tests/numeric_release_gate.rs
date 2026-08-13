@@ -596,9 +596,9 @@ def case_of(i: any) -> any !{}:
 "#;
 
 const MAIN_DIGEST: &str = r#"def main() -> any !{}:
-    out = []
-    dg = 0
-    i = @START@
+    mut out = []
+    mut dg = 0
+    mut i = @START@
     while i < @END@:
         cf = case_of(i)
         dg = ((dg * 61) + cf + 1) % 2305843009213693951
@@ -610,8 +610,8 @@ const MAIN_DIGEST: &str = r#"def main() -> any !{}:
 "#;
 
 const MAIN_DRILL: &str = r#"def main() -> any !{}:
-    out = []
-    i = @START@
+    mut out = []
+    mut i = @START@
     while i < @END@:
         out.append(case_of(i))
         i = i + 1
@@ -998,8 +998,8 @@ fn w2_smoke_shared_primitives() {
     );
     // Replace main with a probe-forwarding main.
     let source = source.replace(
-        "def main() -> any !{}:\n    out = []\n    dg = 0\n    i = 0\n    while i < 0:",
-        "def unused_main_stub() -> any !{}:\n    out = []\n    dg = 0\n    i = 0\n    while i < 0:",
+        "def main() -> any !{}:\n    mut out = []\n    mut dg = 0\n    mut i = 0\n    while i < 0:",
+        "def unused_main_stub() -> any !{}:\n    mut out = []\n    mut dg = 0\n    mut i = 0\n    while i < 0:",
     ) + "\ndef main() -> any !{}:\n    return probe()\n";
     let expected = vec![
         draw(0) as u128,
@@ -1216,7 +1216,7 @@ def enc_pair(x: any, y: any) -> any !{}:
     return ((x * 37) + (y * 41) + 43) % 2305843009213693951
 
 def build_big(d0: any) -> any !{}:
-    i = 0
+    mut i = 0
     while i < 40000:
         f = i % 3
         if f == 0:
@@ -1232,7 +1232,7 @@ def build_big(d0: any) -> any !{}:
             d0[i] = i + 1
             d0[1.0 * i] = 1000000 + i
         i = i + 1
-    i = 0
+    mut i = 0
     while i < 30000:
         k = 18446744073709551616 + i
         if (i % 2) == 0:
@@ -1244,7 +1244,7 @@ def build_big(d0: any) -> any !{}:
             d0[(k << 5) >> 5] = i + 1
             d0[k] = 2000000 + i
         i = i + 1
-    i = 0
+    mut i = 0
     while i < 30000:
         n = (2 * i) + 1
         if (i % 2) == 0:
@@ -1269,7 +1269,7 @@ def repr_expected(v: any) -> any !{}:
         if (t % 2) == 0:
             return str(k)
         return str(QQ(k, 1))
-    i = v - 1000000
+    mut i = v - 1000000
     f = i % 3
     if f == 0:
         return str(i)
@@ -1306,11 +1306,11 @@ def edge_checks() -> any !{}:
     z = {}
     z[0.0] = 1
     z[-0.0] = 2
-    zs = 0
+    mut zs = 0
     for k in z:
         if str(k) == str(0.0):
             zs = zs + 1
-    zok = 0
+    mut zok = 0
     if len(z) == 1 and z[0.0] == 2 and z[-0.0] == 2 and zs == 1:
         zok = 1
     b = {}
@@ -1318,7 +1318,7 @@ def edge_checks() -> any !{}:
     b[true] = 20
     b[0] = 30
     b[false] = 40
-    bok = 0
+    mut bok = 0
     if len(b) == 4 and b[1] == 10 and b[true] == 20 and b[0] == 30 and b[false] == 40 and (true in b) and (1 in b) and hash(true) != hash(1):
         bok = 1
     return zok + (2 * bok)
@@ -1327,7 +1327,7 @@ def main() -> any !{}:
     d0 = {}
     build_big(d0)
     n1 = len(d0)
-    sok = 0
+    mut sok = 0
     if d0[7] == 1000007 and d0[QQ(7, 1)] == 1000007 and d0[7.0] == 1000007:
         sok = sok + 1
     if d0[18446744073709551623] == 2000007 and d0[QQ(18446744073709551623, 1)] == 2000007:
@@ -1336,10 +1336,10 @@ def main() -> any !{}:
         sok = sok + 1
     if (7 in d0) and (7.0 in d0) and (QQ(15, 2) in d0) and (7.5 in d0):
         sok = sok + 1
-    okr = 0
-    dgs = 0
-    dgo = 0
-    j = 0
+    mut okr = 0
+    mut dgs = 0
+    mut dgo = 0
+    mut j = 0
     for k in d0:
         if str(k) == repr_expected(d0[k]):
             okr = okr + 1
@@ -1350,7 +1350,7 @@ def main() -> any !{}:
     over = over_probe(d0)
     n2 = len(d0)
     d0[5] = 555
-    rok = 0
+    mut rok = 0
     if len(d0) == n2 and d0[5] == 555 and d0[QQ(5, 1)] == 555:
         rok = 1
     return [n1, sok, okr, dgs, over, n2, rok, nan_probe(), edge_checks(), j, dgo]

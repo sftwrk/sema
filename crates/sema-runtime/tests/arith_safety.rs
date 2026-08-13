@@ -204,7 +204,7 @@ fn floor_division_and_modulo_obey_python_identity() {
         assert_eq!(
             run(&expr).unwrap(),
             a.to_string(),
-            "a = (a // b) * b + a % b"
+            "mut a = (a // b) * b + a % b"
         );
     }
 }

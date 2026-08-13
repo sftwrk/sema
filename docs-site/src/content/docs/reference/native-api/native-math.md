@@ -563,13 +563,13 @@ n×n identity matrix.
 
 # reduction
 
-## `math.mean(values) -> int | rational | float | Tensor`
+## `math.mean(values) -> rational | float | Tensor`
 
 Mean; exact rational for exact inputs, float once any float enters, or deterministic complex tensor reduction.
 
 - domain: non-empty iterable, or finite f64/complex tensor with optional integer axis/keepdims
 - shape: reduction
-- returns: `int | rational | float | Tensor`
+- returns: `rational | float | Tensor`
 - keywords: `axis`, `keepdims`
 - example: `math.mean([1.0, 2.0, 4.0])`
 

@@ -81,7 +81,7 @@ fn first_representative_and_dict_methods_are_stable() {
 #[test]
 fn constructor_membership_and_iteration_use_canonical_keys() {
     let body = r#"    d = dict([(1, "first"), (1.0, "second"), (true, "bool")])
-    out = []
+    mut out = []
     for key in d:
         out.append(key)
     return (len(d), d[QQ(1, 1)], 1.0 in d, true in d, out)"#;
@@ -235,7 +235,7 @@ def dims(v: Tensor) -> list[int] !{}:
     return shape(v)
 
 def main() -> any !{}:
-    out = normalize([3.0, 4.0])
+    mut out = normalize([3.0, 4.0])
     return (
         first(["ok"]),
         round(out[0] * 10.0),
@@ -278,8 +278,8 @@ def rank(items: list[Scored]) -> list[Scored] !{}:
     return sort_by_score_desc(items)
 
 def take(items: list[Scored], n: int) -> list[Scored] !{}:
-    out = []
-    i = 0
+    mut out = []
+    mut i = 0
     for item in items:
         if i < n:
             out.append(item)

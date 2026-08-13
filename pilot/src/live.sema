@@ -259,7 +259,7 @@ def decision_for(state: LiveState, detection: DetectionSnapshot, candidates: Can
         return ControlDecision(action=ControlAction.observe, reason="calibrating bounded residual evidence", horizon_steps=0, residual=residuals.adaptive_runtime)
     if candidates.structural_active and step == candidates.adaptation_step:
         return ControlDecision(action=ControlAction.abstain, reason="activated structural model awaits its first post-activation residual", horizon_steps=0, residual=residuals.adaptive_runtime)
-    regime = RegimeStatus.stable
+    mut regime = RegimeStatus.stable
     if detection.detected_step > 0 and recovery_step == 0:
         regime = RegimeStatus.shifted
     previous = state.observations[max(0, len(state.observations) - 2)]

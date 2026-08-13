@@ -66,7 +66,7 @@ def descriptor(id: str, parameters: LorenzParameters, lifecycle: ModelLifecycle,
 
 pub def parameters_from_model(model: ModelDescriptor) -> LorenzParameters !{}:
     require len(model.parameters) == 4
-    family = ModelFamily.nominal
+    mut family = ModelFamily.nominal
     if model.family == "forced":
         family = ModelFamily.forced
     return LorenzParameters(sigma=model.parameters[0], rho=model.parameters[1], beta=model.parameters[2], forcing=model.parameters[3], family=family)
@@ -101,7 +101,7 @@ def best_structural_candidate(stream: list[Observation], training_start: int, tr
     mut best_forcing = forcings[0]
     mut best_training = window_error(stream, training_start, training_count, dt, forced_parameters(best_forcing))
     for forcing in forcings:
-        parameters = forced_parameters(forcing)
+        mut parameters = forced_parameters(forcing)
         error = window_error(stream, training_start, training_count, dt, parameters)
         if error < best_training:
             best_training = error

@@ -26,7 +26,7 @@ structural equality, always.
 
 ### `is` is a type test, not identity
 
-Under value semantics, identity comparison is meaningless, so `is` is repurposed:
+`is` is a type test rather than an aggregate-identity test:
 `value is Type` and `value is not Type` return `bool` — true iff the value's runtime
 type *is* that concrete type, or *conforms to* that trait (transitively through
 supertraits). It works on concrete types, traits, and built-ins:

@@ -133,11 +133,11 @@ fn direct_and_transitive_package_imports_execute_each_module_once() {
     let project = Project::new("transitive-package");
     project.write(
         ".sema/packages/chain/src/leaf.sema",
-        "leaf_runs = 0\nleaf_runs = leaf_runs + 1\npub def leaf_count() -> int !{}:\n    return leaf_runs\n",
+        "mut leaf_runs = 0\nleaf_runs = leaf_runs + 1\npub def leaf_count() -> int !{}:\n    return leaf_runs\n",
     );
     project.write(
         ".sema/packages/chain/src/mid.sema",
-        "from chain.leaf import leaf_count\nmid_runs = 0\nmid_runs = mid_runs + 1\npub def score() -> int !{}:\n    return mid_runs * 10 + leaf_count()\n",
+        "from chain.leaf import leaf_count\nmut mid_runs = 0\nmid_runs = mid_runs + 1\npub def score() -> int !{}:\n    return mid_runs * 10 + leaf_count()\n",
     );
     project.write(
         "src/main.sema",

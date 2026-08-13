@@ -69,6 +69,9 @@ pub(crate) struct Parser {
     toks: Vec<Token>,
     pos: usize,
     depth: Rc<Cell<usize>>,
+    /// True while parsing a struct/component body, where an annotated name is a
+    /// field declaration rather than a local binding.
+    in_struct_body: bool,
 }
 
 const MAX_PARSE_DEPTH: usize = 256;
@@ -89,6 +92,7 @@ impl Parser {
             toks,
             pos: 0,
             depth: Rc::new(Cell::new(0)),
+            in_struct_body: false,
         }
     }
 
@@ -97,6 +101,7 @@ impl Parser {
             toks,
             pos: 0,
             depth,
+            in_struct_body: false,
         }
     }
 
@@ -845,7 +850,16 @@ impl Parser {
         let type_params = self.type_params()?;
         let traits = self.trait_list()?;
         self.expect_tok(&Tok::Colon, "':'")?;
-        let items = self.block()?;
+        // Inside a struct body an annotated name is always a field, whether or
+        // not it carries a default or a `sem`/`where`/`coerce by` tail. Deciding
+        // that from the tails instead dropped `name: T = value` on the floor:
+        // it became a local assignment, `struct_decl` never saw a Field, and the
+        // declared default could not be honoured because the field did not exist.
+        let outer = self.in_struct_body;
+        self.in_struct_body = true;
+        let items = self.block();
+        self.in_struct_body = outer;
+        let items = items?;
         let fields = items
             .iter()
             .filter_map(|s| match &s.kind {
@@ -1944,7 +1958,12 @@ impl Parser {
         }
         self.expect_newline()?;
         let span = start.merge(self.prev_span());
-        if sem.is_some() || where_.is_some() || coerce_by.is_some() || default.is_none() {
+        if self.in_struct_body
+            || sem.is_some()
+            || where_.is_some()
+            || coerce_by.is_some()
+            || default.is_none()
+        {
             Ok(StmtKind::Field(FieldDecl {
                 span,
                 name,

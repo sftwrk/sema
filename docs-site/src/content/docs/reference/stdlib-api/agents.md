@@ -28,6 +28,10 @@ Models and tools are injected by the caller. Presets create validated data;
 | `completion` | `str` |  |
 | `model_calls` | `int` |  |
 | `tokens` | `int` |  |
+| `context` | `list[str]` |  |
+| `review_required` | `bool` |  |
+| `lifespan` | `str` |  |
+| `child_pool` | `str` |  |
 
 # `struct AgentEnvelope`
 

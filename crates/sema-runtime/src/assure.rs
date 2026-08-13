@@ -667,7 +667,17 @@ fn run_suite(
                     });
                     continue;
                 }
-                let ctx = interp.ctx(name);
+                // Each `test:` block gets its own scope. Sharing the module
+                // frame made two blocks that both bind a local name look like
+                // one rebinding the other, and let one test's leftovers leak
+                // into the next.
+                let ctx = {
+                    let module_ctx = interp.ctx(name);
+                    crate::interp::Ctx {
+                        module: module_ctx.module.clone(),
+                        env: module_ctx.env.child(),
+                    }
+                };
                 let body = body.clone();
                 // A failed `check` is *recorded*, not raised (see
                 // `Interp::run_check`), so the block's `Result` alone cannot

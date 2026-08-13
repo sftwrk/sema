@@ -13,7 +13,7 @@ fn project() -> PathBuf {
         concat!(
             "@provides(\"agent.execute\")\n",
             "def execute(packet: dict[str, any]) -> str !{memory.read, memory.write}:\n",
-            "    count = memory.get(\"count\")\n",
+            "    mut count = memory.get(\"count\")\n",
             "    if count == None:\n",
             "        count = 0\n",
             "    memory.set(\"count\", count + 1)\n",

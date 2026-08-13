@@ -62,7 +62,7 @@ def machine_ids():
         "4bad8cc1" + "03586238" + "3b3589d5" + "aea704ec",
     ]
 
-def office_quarters() -> list[str]:
+def office_quarters():
     return ["Q4", "Q2", "Q1", "Q2", "Q2", "Q3", "Q1", "Q3"]
 
 def office_revenue():
@@ -364,7 +364,7 @@ def episode_step(before: State, selected: Action) !{}:
     )
 
 def execute_plan(data: dict[str, any], scenario: str, seed: int, mode: str, plan: list[any]) !{}:
-    trace = start(initial_episode(data, scenario, seed, mode, len(plan)), dentate_bounds(len(plan)), dentate_invariant)
+    mut trace = start(initial_episode(data, scenario, seed, mode, len(plan)), dentate_bounds(len(plan)), dentate_invariant)
     for item in plan:
         trace = advance(trace, episode_action(item), episode_step, dentate_invariant)
     ensure len(trace.transitions) == len(plan)
@@ -515,7 +515,7 @@ def inspect_contract() !{observe.record}:
     )
     ensure len(branches.branches) == 1
     counter_plan = [plan[0], recovery_step(data["base_files"]), plan[1]]
-    counterexample = start(initial_episode(data, "office", 0, "solve", len(counter_plan)), dentate_bounds(len(counter_plan)), dentate_invariant)
+    mut counterexample = start(initial_episode(data, "office", 0, "solve", len(counter_plan)), dentate_bounds(len(counter_plan)), dentate_invariant)
     for item in counter_plan:
         counterexample = advance(counterexample, episode_action(item), episode_step, dentate_invariant)
     reduced = shrink(counterexample, episode_step, dentate_invariant, has_failed_command)
@@ -570,10 +570,8 @@ def machine_ids()
 # `def office_quarters`
 
 ```sema
-def office_quarters() -> list[str]
+def office_quarters()
 ```
-
-**Returns** `list[str]`
 
 # `def office_revenue`
 

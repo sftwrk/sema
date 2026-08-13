@@ -1716,6 +1716,7 @@ impl Interp {
             .get(module_name)
             .cloned()
             .unwrap_or_default();
+        let mut module_attaches: Vec<String> = Vec::new();
         for decl in &module.decls {
             match &decl.kind {
                 DeclKind::Def(def) => {
@@ -1956,12 +1957,33 @@ impl Interp {
                 // A `theorem` is a static proof obligation, not a runtime
                 // binding: it has no value, so unlike `equation` it declares no
                 // callable. `sema check` elaborates it to Lean instead.
+                // `policy attach Name` is one of the four documented attachment
+                // points. It used to sit in this do-nothing arm, so the policy
+                // was declared, attached, and enforced nothing - a forbidden
+                // effect ran and wrote its file. Collected here and resolved
+                // after the loop, because the attach may precede the `policy`
+                // declaration it names.
+                DeclKind::PolicyAttach { name } => module_attaches.push(name.clone()),
                 DeclKind::Theorem(_)
                 | DeclKind::Import { .. }
                 | DeclKind::Assure { .. }
-                | DeclKind::PolicyAttach { .. }
                 | DeclKind::Test { .. }
                 | DeclKind::Stmt(_) => {}
+            }
+        }
+        for name in module_attaches {
+            match env.get(&name) {
+                Some(Value::Policy(policy)) => self.policies.push(policy),
+                Some(_) => {
+                    return Err(format!(
+                        "`policy attach {name}` in module '{module_name}' names something that is not a policy"
+                    ));
+                }
+                None => {
+                    return Err(format!(
+                        "`policy attach {name}` in module '{module_name}' names no known policy"
+                    ));
+                }
             }
         }
         self.module_envs.insert(module_name.to_string(), env);
@@ -2151,7 +2173,14 @@ impl Interp {
                             fields: RefCell::new(fields),
                         })),
                     );
-                } else if path.len() == 1 {
+                } else if path.len() == 1
+                    && (crate::prelude::NAMESPACES.contains(&leaf.as_str())
+                        || crate::prelude::is_stdlib_module(&leaf))
+                {
+                    // A single-segment import of a real ambient namespace (`io`,
+                    // `csv`, …) binds a namespace handle. Anything else fell into
+                    // this arm too, so `import nonexistent_module` bound a phantom
+                    // module that only failed - if ever - at the call site.
                     env.declare(&bind, Value::Module(Rc::from(leaf.as_str())));
                 } else {
                     return Err(format!(
@@ -2255,10 +2284,13 @@ impl Interp {
         self.frame_taint.push(false);
         for decl in &module.decls {
             if let DeclKind::Stmt(stmt) = &decl.kind {
-                if let StmtKind::Assign { .. } | StmtKind::Expr(_) = &stmt.kind {
-                    if let Err(Flow::Error(e)) = self.exec_stmt(&ctx, stmt) {
-                        return Err(format!("{}: {} [{}]", e.kind(), e.message(), module_name));
-                    }
+                // Every module-level statement runs. Filtering to Assign|Expr
+                // meant a module-level `if` or `for` parsed, checked clean and
+                // never executed - and because a neighbouring plain assignment
+                // did run, module-level code appeared to work right up until it
+                // grew a conditional.
+                if let Err(Flow::Error(e)) = self.exec_stmt(&ctx, stmt) {
+                    return Err(format!("{}: {} [{}]", e.kind(), e.message(), module_name));
                 }
             }
         }

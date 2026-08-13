@@ -6,7 +6,7 @@ import skills
 def main() -> int !{fs.read}:
     ss = skills.dir("skills")
     ctx = skills.context(ss)
-    ok = 0
+    mut ok = 0
     if len(ss) == 2:
         ok = ok + 1
     if ctx.contains("summarize") and ctx.contains("cite"):

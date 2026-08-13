@@ -15,13 +15,13 @@ pub struct GraphRAG:
     # Coarse-to-fine vector search: rank all by projected cosine (cheap), then
     # re-rank the shortlist by full-dimensional cosine (accurate).
     def search(self, qv: list[f64], qp: list[f64], top_k: int) -> list[Scored] !{}:
-        coarse = []
+        mut coarse = []
         for c in self.chunks:
             coarse.append(Scored(id=c.id, score=cosine(qp, c.pvec)))
         coarse = rank(coarse)
         m = top_k * 3
-        fine = []
-        i = 0
+        mut fine = []
+        mut i = 0
         for s in coarse:
             if i < m:
                 fine.append(Scored(id=s.id, score=cosine(qv, self.chunks[s.id].vec)))
@@ -73,7 +73,7 @@ def add_unique(seen: dict, out: list[int], id: int):
 pub def build_index(lines: list[str], dim: int, kdim: int, kn: int) -> GraphRAG !{}:
     proj = tensor(build_proj(kdim, dim))   # K x D projection matrix as a tensor
     chunks = []
-    cid = 0
+    mut cid = 0
     for line in lines:
         vec = embed(line, dim)
         pvec = project(vec, proj, kdim, dim)
@@ -87,7 +87,7 @@ pub def build_index(lines: list[str], dim: int, kdim: int, kn: int) -> GraphRAG 
                 scored.append(Scored(id=other.id, score=cosine(c.vec, other.vec)))
         ranked = rank(scored)
         neigh = []
-        i = 0
+        mut i = 0
         for s in ranked:
             if i < kn:
                 neigh.append(s.id)

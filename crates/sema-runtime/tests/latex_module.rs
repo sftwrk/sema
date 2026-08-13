@@ -39,7 +39,7 @@ fn render_pins_the_exact_multi_line_block_in_tree_and_vm() {
 fn render_and_of_cover_the_supported_kinds_in_tree_and_vm() {
     // Joined with a marker so the raw (unquoted) string contents are asserted,
     // not their container repr.
-    let program = "import latex\n\ndef main() -> any !{}:\n    parts = [\n        latex.render(\"\\\\frac{1}{2}\"),\n        latex.render(\"E = mc^2\"),\n        latex.render(\"\\\\sum_{i=0}^{n} i\"),\n        latex.of(42),\n        latex.of(QQ(1, 2)),\n        latex.of(QQ(-22, 7)),\n        latex.of(2.5),\n        latex.of(complex(1.0, -2.0)),\n        latex.of([1, 2, 3]),\n        latex.of([[1, 2], [3, 4]]),\n        latex.of((QQ(1, 2), 3)),\n        latex.of(tensor([1.0, 2.0])),\n        latex.of(tensor([complex(1.0, 2.0)])),\n    ]\n    out = \"\"\n    for part in parts:\n        out = out + part + \"@@\"\n    return out\n";
+    let program = "import latex\n\ndef main() -> any !{}:\n    parts = [\n        latex.render(\"\\\\frac{1}{2}\"),\n        latex.render(\"E = mc^2\"),\n        latex.render(\"\\\\sum_{i=0}^{n} i\"),\n        latex.of(42),\n        latex.of(QQ(1, 2)),\n        latex.of(QQ(-22, 7)),\n        latex.of(2.5),\n        latex.of(complex(1.0, -2.0)),\n        latex.of([1, 2, 3]),\n        latex.of([[1, 2], [3, 4]]),\n        latex.of((QQ(1, 2), 3)),\n        latex.of(tensor([1.0, 2.0])),\n        latex.of(tensor([complex(1.0, 2.0)])),\n    ]\n    mut out = \"\"\n    for part in parts:\n        out = out + part + \"@@\"\n    return out\n";
     let tree = run(program, false).unwrap();
     let vm = run(program, true).unwrap();
     assert_eq!(tree, vm);

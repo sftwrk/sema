@@ -84,7 +84,7 @@ def run_control(stream: list[Observation], dt: f64, error_limit: f64, detection_
 
         if index == detection_step:
             horizon_at_detection = horizon.steps
-            evidence = benchmark_evidence("regime-" + str(index), "three consecutive standardized residual excursions", stream[index].t, 0.99)
+            mut evidence = benchmark_evidence("regime-" + str(index), "three consecutive standardized residual excursions", stream[index].t, 0.99)
             audits = append_audit(audits, TransitionKind.regime_shifted, active_model.id, active_model.id, RegimeStatus.shifted, AdaptationMode.safe_unknown, "residual detector confirmed a regime shift", [evidence], stream[index].t)
             audits = append_audit(audits, TransitionKind.horizon_contracted, active_model.id, active_model.id, RegimeStatus.shifted, AdaptationMode.safe_unknown, "combined reliable horizon fell below the decision requirement", [evidence], stream[index].t)
 
@@ -118,12 +118,12 @@ def run_control(stream: list[Observation], dt: f64, error_limit: f64, detection_
         previous_execute = decision.action == ControlAction.execute
         if not previous_execute:
             abstentions = abstentions + 1
-            evidence = benchmark_evidence("abstain-" + str(index), decision.reason, stream[index].t, 0.99)
+            mut evidence = benchmark_evidence("abstain-" + str(index), decision.reason, stream[index].t, 0.99)
             audits = append_audit(audits, TransitionKind.action_abstained, active_model.id, active_model.id, detector.status, AdaptationMode.safe_unknown, decision.reason, [evidence], stream[index].t)
         elif index > adaptation_step and recovery_step == 0:
             recovery_step = index
             horizon_after_recovery = horizon.steps
-            evidence = benchmark_evidence("recovery-" + str(index), "validated model restored the required reliable horizon", stream[index].t, 0.99)
+            mut evidence = benchmark_evidence("recovery-" + str(index), "validated model restored the required reliable horizon", stream[index].t, 0.99)
             audits = append_audit(audits, TransitionKind.horizon_restored, active_model.id, active_model.id, RegimeStatus.stable, AdaptationMode.retain, "conditional forecast guarantee restored", [evidence], stream[index].t)
 
     if recovery_step == 0:

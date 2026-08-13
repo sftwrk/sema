@@ -41,7 +41,8 @@
 use sema_core::ast::*;
 use sema_core::span::Span;
 
-use crate::errors::ExecResult;
+use crate::env::BindError;
+use crate::errors::{ExecResult, Flow, RtError};
 use crate::interp::{mentions_name, Ctx, Interp};
 use crate::value::Value;
 
@@ -137,7 +138,7 @@ impl Interp {
         )?;
 
         if all {
-            ctx.env.set("solutions", Value::list(solutions));
+            bind_solved(ctx, "solutions", Value::list(solutions), span)?;
             Ok(())
         } else if let Some(Value::Dict(d)) = solutions.into_iter().next() {
             // Bind each solved variable into the enclosing scope.
@@ -146,7 +147,7 @@ impl Interp {
                 .string_entries()
                 .expect("solver assignments use string variable names")
             {
-                ctx.env.set(k, v.clone());
+                bind_solved(ctx, k, v.clone(), span)?;
             }
             Ok(())
         } else {
@@ -301,4 +302,21 @@ impl Interp {
 /// Bounded single-value rendering for certificate journal fields.
 fn clamp_display(value: &Value) -> String {
     value.display().chars().take(48).collect()
+}
+
+/// Bind a solver result into the enclosing scope under the same immutability
+/// rule as an ordinary assignment (§3.8 D28). `solve:` writes into the caller's
+/// scope, so without this it could overwrite a binding the user never declared
+/// `mut` — a hole in the rule rather than an exemption from it. Re-running the
+/// same `solve:` rebinds its own names, because the site span is unchanged.
+fn bind_solved(ctx: &Ctx, name: &str, value: Value, span: Span) -> ExecResult<()> {
+    match ctx.env.bind(name, value, false, span) {
+        Ok(()) => Ok(()),
+        Err(BindError::Immutable) => Err(Flow::Error(RtError::new(
+            "ImmutableBindingError",
+            format!(
+                "`solve:` cannot rebind `{name}`: bindings are immutable by default — declare it as `mut {name} = ...`"
+            ),
+        ))),
+    }
 }

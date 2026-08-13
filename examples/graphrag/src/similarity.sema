@@ -18,7 +18,7 @@ pub def rank(items: list[Scored]) -> list[Scored] !{}:
 
 pub def take(items: list[Scored], n: int) -> list[Scored] !{}:
     out = []
-    i = 0
+    mut i = 0
     for it in items:
         if i < n:
             out.append(it)

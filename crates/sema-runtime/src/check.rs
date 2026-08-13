@@ -1078,16 +1078,54 @@ fn unrecognized_directives(file: &str, src: &str, module: &Module, diags: &mut V
     for decl in &module.decls {
         match &decl.kind {
             DeclKind::Def(def) | DeclKind::Provide(def) => {
-                check_dir_block(&def.body, file, src, false, diags)
+                check_dir_block(&def.body, file, src, DirCtx::Plain, diags)
             }
             DeclKind::Agent(agent) => {
-                check_dir_block(&agent.callable.body, file, src, false, diags)
+                check_dir_block(&agent.callable.body, file, src, DirCtx::Plain, diags)
             }
             DeclKind::Circuit(circuit) => {
-                check_dir_block(&circuit.callable.body, file, src, false, diags)
+                check_dir_block(&circuit.callable.body, file, src, DirCtx::Plain, diags)
             }
-            DeclKind::Test { body, .. } => check_dir_block(body, file, src, false, diags),
+            DeclKind::Test { body, .. } => check_dir_block(body, file, src, DirCtx::Plain, diags),
             _ => {}
+        }
+    }
+}
+
+/// The enclosing directive while walking a body. A parent-consumed clause is
+/// only effective under the construct that reads it: `var`/`constraint` under
+/// `solve:`, the recovery clauses under `supervise:`/`heal:`. Standing alone in
+/// a def body they parse, check clean, and do nothing.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DirCtx {
+    Plain,
+    Solve,
+    Supervise,
+    Heal,
+}
+
+impl DirCtx {
+    fn in_heal(self) -> bool {
+        self == DirCtx::Heal
+    }
+
+    /// The context a parent-consumed clause requires, when it has exactly one.
+    /// Clauses read by several constructs (`budget`, `use`, `repair`,
+    /// `differential`, `on`, `handle`) are deliberately absent.
+    fn required_for(name: &Directive) -> Option<&'static str> {
+        match name {
+            Directive::Var | Directive::Constraint => Some("solve:"),
+            Directive::Restart | Directive::Fallback => Some("supervise:"),
+            Directive::Heal => Some("supervise:"),
+            _ => None,
+        }
+    }
+
+    fn satisfies(self, requirement: &str) -> bool {
+        match requirement {
+            "solve:" => self == DirCtx::Solve,
+            "supervise:" => matches!(self, DirCtx::Supervise | DirCtx::Heal),
+            _ => true,
         }
     }
 }
@@ -1096,15 +1134,15 @@ fn check_dir_block(
     block: &[Stmt],
     file: &str,
     src: &str,
-    in_heal: bool,
+    ctx: DirCtx,
     diags: &mut Vec<Diagnostic>,
 ) {
     for stmt in block {
-        check_dir_stmt(stmt, file, src, in_heal, diags);
+        check_dir_stmt(stmt, file, src, ctx, diags);
     }
 }
 
-fn check_dir_stmt(stmt: &Stmt, file: &str, src: &str, in_heal: bool, diags: &mut Vec<Diagnostic>) {
+fn check_dir_stmt(stmt: &Stmt, file: &str, src: &str, ctx: DirCtx, diags: &mut Vec<Diagnostic>) {
     match &stmt.kind {
         StmtKind::Directive {
             name, kwargs, body, ..
@@ -1119,13 +1157,24 @@ fn check_dir_stmt(stmt: &Stmt, file: &str, src: &str, in_heal: bool, diags: &mut
                     stmt.span,
                     format!("unrecognized statement `{name}` — parsed but ignored at runtime (no effect); likely a typo or a misplaced clause"),
                 ));
+            } else if let Some(requirement) = DirCtx::required_for(name) {
+                // Classified `Clause`: effective only under the construct that
+                // reads it. Alone in a def body the runtime just journals it.
+                if !ctx.satisfies(requirement) {
+                    diags.push(Diagnostic::warn(
+                        file,
+                        src,
+                        stmt.span,
+                        format!("`{name}` is a `{requirement}` clause — outside that block it is parsed but ignored at runtime (no effect)"),
+                    ));
+                }
             }
             // Honesty warnings for accepted-but-partial clauses (§5.11):
             // `rollout` has semantics (journaled stages) only inside `heal:`;
             // `restart window=` and `heal window=`/`scope=` are recorded in
             // the journal but not enforced yet. `heal budget=` IS enforced.
             match name {
-                Directive::Rollout if !in_heal => diags.push(Diagnostic::warn(
+                Directive::Rollout if !ctx.in_heal() => diags.push(Diagnostic::warn(
                     file,
                     src,
                     stmt.span,
@@ -1154,33 +1203,41 @@ fn check_dir_stmt(stmt: &Stmt, file: &str, src: &str, in_heal: bool, diags: &mut
                 _ => {}
             }
             if let Some(b) = body {
-                check_dir_block(b, file, src, in_heal || name == &Directive::Heal, diags);
+                let inner = match name {
+                    Directive::Heal => DirCtx::Heal,
+                    Directive::Supervise => DirCtx::Supervise,
+                    Directive::Solve => DirCtx::Solve,
+                    _ => ctx,
+                };
+                check_dir_block(b, file, src, inner, diags);
             }
         }
         StmtKind::If { arms, else_ } => {
             for (_, b) in arms {
-                check_dir_block(b, file, src, in_heal, diags);
+                check_dir_block(b, file, src, ctx, diags);
             }
             if let Some(b) = else_ {
-                check_dir_block(b, file, src, in_heal, diags);
+                check_dir_block(b, file, src, ctx, diags);
             }
         }
         StmtKind::While { body, .. }
         | StmtKind::LoopUntil { body, .. }
         | StmtKind::For { body, .. }
-        | StmtKind::With { body, .. } => check_dir_block(body, file, src, in_heal, diags),
+        | StmtKind::With { body, .. } => check_dir_block(body, file, src, ctx, diags),
         StmtKind::Match { arms, .. } => {
             for arm in arms {
-                check_dir_block(&arm.body, file, src, in_heal, diags);
+                check_dir_block(&arm.body, file, src, ctx, diags);
             }
         }
         StmtKind::Expect { body, excepts, .. } => {
-            check_dir_block(body, file, src, in_heal, diags);
+            check_dir_block(body, file, src, ctx, diags);
             for ex in excepts {
-                check_dir_block(&ex.body, file, src, in_heal, diags);
+                check_dir_block(&ex.body, file, src, ctx, diags);
             }
         }
-        StmtKind::Def(f) => check_dir_block(&f.body, file, src, in_heal, diags),
+        // A nested callable runs on its own, so it does not inherit the
+        // enclosing `solve:`/`supervise:` — a `var` in here is unowned.
+        StmtKind::Def(f) => check_dir_block(&f.body, file, src, DirCtx::Plain, diags),
         _ => {}
     }
 }

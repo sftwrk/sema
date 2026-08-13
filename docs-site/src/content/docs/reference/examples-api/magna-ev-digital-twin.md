@@ -416,15 +416,15 @@ def station_ring(u: f64, x_m: f64):
         height_shape = math.pow(abs(upward), 2.0 / SECTION_EXPONENT)
         width_shape = math.pow(abs(across), 2.0 / SECTION_EXPONENT)
         if upward >= 0.0:
-            edge = max(0.0, (height_shape - 0.35) / 0.65)
-            narrow = 1.0 - TUMBLEHOME * edge * edge
+            mut edge = max(0.0, (height_shape - 0.35) / 0.65)
+            mut narrow = 1.0 - TUMBLEHOME * edge * edge
         else:
             edge = max(0.0, (height_shape - 0.30) / 0.70)
             narrow = 1.0 - SILL_TUCK * edge * edge
-        y = width * narrow * width_shape
+        mut y = width * narrow * width_shape
         if across < 0.0:
             y = 0.0 - y
-        z = middle + reach * height_shape
+        mut z = middle + reach * height_shape
         if upward < 0.0:
             z = middle - reach * height_shape
         points = points + [x_m, y, z]
@@ -629,7 +629,7 @@ def ring_walk(panels: list[AeroPanel], cp: list[f64]):
             if cp[s * AROUND + k] > cp[s * AROUND + start]:
                 start = k
         for direction in range(0, 2):
-            step_sign = 1
+            mut step_sign = 1
             if direction == 1:
                 step_sign = -1
             mut lowest = cp[s * AROUND + start]
@@ -709,7 +709,7 @@ pub def aero_basis() -> AeroBasis !{}:
     mut aarea = []
     mut aeps = []
     for i in range(0, PANEL_COUNT):
-        p = panels[i]
+        mut p = panels[i]
         radius = REGULARISATION_FACTOR * math.sqrt(p.area_m2)
         ax = ax + [p.center_x]
         ay = ay + [p.center_y]
@@ -910,7 +910,7 @@ pub def aero_solve(basis: AeroBasis, air_speed_mps: f64, yaw_rad: f64) -> AeroFo
     weight_forward = max(0.0, cb)
     weight_reverse = max(0.0, 0.0 - cb)
     weight_cross = abs(sb)
-    lee = 0.0
+    mut lee = 0.0
     if sb > 0.0:
         lee = 1.0
     if sb < 0.0:
@@ -1030,7 +1030,7 @@ pub def aero_solve(basis: AeroBasis, air_speed_mps: f64, yaw_rad: f64) -> AeroFo
     recomposed = pressure_drag_n + (cd_friction + cd_wheels) * q * FRONTAL_AREA_M2
     closure_residual = abs(drag_n - recomposed) / max(1.0, abs(drag_n))
 
-    separation_x = basis.separation_x_m
+    mut separation_x = basis.separation_x_m
     if wake_area > 0.0:
         separation_x = wake_moment / wake_area
     width = max(0.0, wake_high - wake_low)
@@ -5252,8 +5252,8 @@ def step_response(payload: any, session: dict[str, any]) !{}:
     context = session["context"]
     frame = step_vehicle(expected_state, controls, dt_s, sequence, expected_model_id, context)
     detector = update_aero_detector(expected_detector, frame.aero_residual_fraction, frame.state.time_s)
-    adaptation = retained_adaptation(detector, expected_model_id)
-    next_model_id = expected_model_id
+    mut adaptation = retained_adaptation(detector, expected_model_id)
+    mut next_model_id = expected_model_id
     if detector.status == RegimeStatus.shifted and expected_model_id == "aero-rom-calm-v1":
         adaptation = evaluate_yaw_candidate(detector, sequence, frame.state.time_s, frame.state.speed_mps, frame.sideslip_rad * 180.0 / 3.141592653589793, aero_holdout_metrics(context))
         if adaptation.activated:
@@ -6209,7 +6209,7 @@ def polyline_length_mm(points: list[list[f64]]):
     return total
 
 
-def pin_index_map(pins: list[PcbPin]) -> dict[str, int]:
+def pin_index_map(pins: list[PcbPin]):
     mut mapping = {}
     for index in range(0, len(pins)):
         mapping[pins[index].id] = index
@@ -6392,8 +6392,8 @@ def solve_network(pins: list[PcbPin], nets: list[PcbNet], segments: list[PcbSegm
         conductance.append(cells)
         rhs.append(0.0)
     for index in range(0, len(segments)):
-        left = index_of.get(segments[index].from_pin_id, 0)
-        right = index_of.get(segments[index].to_pin_id, 0)
+        mut left = index_of.get(segments[index].from_pin_id, 0)
+        mut right = index_of.get(segments[index].to_pin_id, 0)
         gain = 1.0 / resistances_ohm[index]
         left_unknown = unknown_of[left]
         right_unknown = unknown_of[right]
@@ -7344,7 +7344,7 @@ def isolation_required_mm(same_domain: bool, potential_difference_v: f64):
     return max(iec60664_creepage_mm(potential_difference_v), HV_CLEARANCE_MM)
 
 
-def net_lookup(nets: list[PcbNet]) -> dict[str, int]:
+def net_lookup(nets: list[PcbNet]):
     mut net_index = {}
     for index in range(0, len(nets)):
         net_index[nets[index].id] = index
@@ -13598,7 +13598,7 @@ def polyline_length_mm(points: list[list[f64]])
 # `def pin_index_map`
 
 ```sema
-def pin_index_map(pins: list[PcbPin]) -> dict[str, int]
+def pin_index_map(pins: list[PcbPin])
 ```
 
 **Parameters**
@@ -13606,8 +13606,6 @@ def pin_index_map(pins: list[PcbPin]) -> dict[str, int]
 | name | type |
 |---|---|
 | `pins` | `list[PcbPin]` |
-
-**Returns** `dict[str, int]`
 
 # `def layer_depth_mm`
 
@@ -14189,7 +14187,7 @@ def isolation_required_mm(same_domain: bool, potential_difference_v: f64)
 # `def net_lookup`
 
 ```sema
-def net_lookup(nets: list[PcbNet]) -> dict[str, int]
+def net_lookup(nets: list[PcbNet])
 ```
 
 **Parameters**
@@ -14197,8 +14195,6 @@ def net_lookup(nets: list[PcbNet]) -> dict[str, int]
 | name | type |
 |---|---|
 | `nets` | `list[PcbNet]` |
-
-**Returns** `dict[str, int]`
 
 # `def pcb_isolation_checks`
 

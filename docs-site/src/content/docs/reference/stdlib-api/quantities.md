@@ -328,7 +328,7 @@ def display_value(value: Quantity) -> f64 !{}
 # `def canonical_unit`
 
 ```sema
-def canonical_unit(symbol: str, dimension: Dimension) -> Unit !{}
+def canonical_unit(symbol: str, dimension: Dimension)
 ```
 
 **Parameters**
@@ -337,10 +337,6 @@ def canonical_unit(symbol: str, dimension: Dimension) -> Unit !{}
 |---|---|
 | `symbol` | `str` |
 | `dimension` | `Dimension` |
-
-**Returns** `Unit`
-
-**Effects** `!{}`
 
 # `def scale`
 
@@ -379,7 +375,7 @@ def powi(value: Quantity, exponent: int) -> Quantity !{}
 # `def derivative_dimension`
 
 ```sema
-def derivative_dimension(state: Dimension, independent: Dimension) -> Dimension !{}
+def derivative_dimension(state: Dimension, independent: Dimension)
 ```
 
 **Parameters**
@@ -388,10 +384,6 @@ def derivative_dimension(state: Dimension, independent: Dimension) -> Dimension 
 |---|---|
 | `state` | `Dimension` |
 | `independent` | `Dimension` |
-
-**Returns** `Dimension`
-
-**Effects** `!{}`
 
 # `def derivative_compatible`
 

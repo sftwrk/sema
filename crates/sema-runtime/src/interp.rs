@@ -2976,7 +2976,10 @@ impl Interp {
                 Ok(())
             }
             StmtKind::Assign {
-                target, ty, value, ..
+                target,
+                ty,
+                value,
+                mut_,
             } => {
                 let mut assigned = self.eval(ctx, value)?;
                 if let Some(annotation) = ty {
@@ -2992,7 +2995,7 @@ impl Interp {
                             ))
                         })?;
                 }
-                self.assign(ctx, target, assigned, stmt.span)
+                self.assign_binding(ctx, target, assigned, stmt.span, *mut_)
             }
             StmtKind::Return(e) => {
                 let v = match e {
@@ -3153,7 +3156,7 @@ impl Interp {
                 };
                 let mut admitted = 0u64;
                 for it in items {
-                    match self.bind_pattern_atomic(ctx, pattern, &it) {
+                    match self.bind_pattern_atomic(ctx, pattern, &it, None) {
                         Ok(true) => {}
                         Ok(false) => {
                             self.record_circuit_loop_decision(
@@ -3344,14 +3347,33 @@ impl Interp {
         }
     }
 
-    fn assign(&mut self, ctx: &Ctx, target: &AssignTarget, v: Value, span: Span) -> ExecResult<()> {
+    fn assign_binding(
+        &mut self,
+        ctx: &Ctx,
+        target: &AssignTarget,
+        v: Value,
+        span: Span,
+        mutable: bool,
+    ) -> ExecResult<()> {
         match target {
             AssignTarget::Name(n) => {
-                ctx.env.set(n, v);
-                Ok(())
+                match ctx.env.bind(n, v, mutable, span) {
+                    Ok(()) => Ok(()),
+                    // §3.8 D28: bindings are immutable by default. `mut_` was
+                    // parsed and read by nobody, so the documented modifier
+                    // meant nothing and a rebind silently shadowed the value.
+                    Err(crate::env::BindError::Immutable) => self.err_at(
+                        ctx,
+                        span,
+                        "ImmutableBindingError",
+                        &format!(
+                            "cannot rebind `{n}`: bindings are immutable by default — declare it as `mut {n} = ...`"
+                        ),
+                    ),
+                }
             }
             AssignTarget::Pattern(pattern) => {
-                if self.bind_pattern_atomic(ctx, pattern, &v)? {
+                if self.bind_pattern_atomic(ctx, pattern, &v, Some(mutable))? {
                     Ok(())
                 } else {
                     self.err_at(ctx, span, "TypeError", "irrefutable destructure failed")
@@ -3471,11 +3493,15 @@ impl Interp {
         }
     }
 
+    /// `binding` carries the immutability rule for a destructuring *assignment*
+    /// (`(a, b) = ...`). Loop variables and match arms pass `None`: they rebind
+    /// on every iteration by design and are never frozen.
     fn bind_pattern_atomic(
         &mut self,
         ctx: &Ctx,
         pattern: &Pattern,
         value: &Value,
+        binding: Option<bool>,
     ) -> ExecResult<bool> {
         let scope = Ctx {
             module: ctx.module.clone(),
@@ -3485,7 +3511,24 @@ impl Interp {
             return Ok(false);
         }
         for (name, value) in scope.env.locals() {
-            ctx.env.set(&name, value);
+            match binding {
+                Some(mutable) => {
+                    if ctx.env.bind(&name, value, mutable, pattern.span).is_err() {
+                        return Err(Flow::Error(RtError::new(
+                            "ImmutableBindingError",
+                            format!(
+                                "cannot rebind `{name}` by destructuring: bindings are immutable by default — declare it as `mut`"
+                            ),
+                        )));
+                    }
+                }
+                // A pattern binding belongs to its construct, not to an
+                // assignment, so the `mut` rule does not apply to it: reusing a
+                // name as a loop variable in a later loop is ordinary code, not
+                // a rebind. `declare` keeps it local, so it cannot reach out and
+                // clobber a binding of the same name in an enclosing frame.
+                None => ctx.env.declare(&name, value),
+            }
         }
         Ok(true)
     }
@@ -3554,7 +3597,7 @@ impl Interp {
             }
             PatternKind::Or(patterns) => {
                 for pattern in patterns {
-                    if self.bind_pattern_atomic(ctx, pattern, v)? {
+                    if self.bind_pattern_atomic(ctx, pattern, v, None)? {
                         return Ok(true);
                     }
                 }

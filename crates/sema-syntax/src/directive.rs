@@ -126,6 +126,20 @@ const AGENT_RUNTIME: &str = "__agent_runtime";
 /// Source spelling of the synthesized policy effect-row entry carrier.
 const EFFECT_ITEM: &str = "effect_item";
 
+/// How the runtime treats a directive inside an executable body.
+///
+/// One table, two consumers: the `check` lint and `exec_directive`. Adding a
+/// [`Directive`] variant fails to compile until it is classified.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DirectiveHandling {
+    /// `exec_directive` runs it.
+    Executed,
+    /// A parent construct reads it (`solve:`, `supervise:`, `heal:`, events).
+    Clause,
+    /// Nothing reads it in an executable body.
+    Inert,
+}
+
 impl Directive {
     /// Classify a statement-leading word. Total: an unrecognized word becomes
     /// [`Directive::Custom`] rather than an error, preserving the tier-0 escape.
@@ -259,43 +273,81 @@ impl Directive {
         )
     }
 
+    /// How the runtime handles a directive that appears in an executable body.
+    ///
+    /// This is the single authority behind both gates that must agree: the
+    /// `check` lint (via [`Directive::in_def_body`]) and `exec_directive`. The
+    /// two used to be hand-maintained in different crates and had drifted, so
+    /// `check` accepted directives the runtime silently journalled and ignored.
+    /// The match below is deliberately exhaustive: a new variant fails to
+    /// compile until it is classified here.
+    pub fn handling(&self) -> DirectiveHandling {
+        use DirectiveHandling::{Clause, Executed, Inert};
+        match self {
+            // `exec_directive` implements these directly.
+            Self::Supervise | Self::Scope | Self::Solve | Self::Role | Self::Text => Executed,
+            // Consumed by the construct that owns them: `solve:` reads var and
+            // constraint, `supervise:`/`heal:` read the recovery clauses, and
+            // event/template bodies read `on`/`handle`.
+            Self::Var
+            | Self::Constraint
+            | Self::Budget
+            | Self::Use
+            | Self::Repair
+            | Self::Differential
+            | Self::Heal
+            | Self::Restart
+            | Self::Fallback
+            | Self::Rollout
+            | Self::On
+            | Self::Handle => Clause,
+            // Declarative elsewhere (suite, policy, config, protocol bodies).
+            // In an executable body nothing reads them, so the lint reports
+            // them rather than letting them look effective.
+            Self::Allow
+            | Self::Args
+            | Self::Bind
+            | Self::Config
+            | Self::Deny
+            | Self::EffectItem
+            | Self::Examples
+            | Self::Export
+            | Self::Expose
+            | Self::Forbid
+            | Self::Inject
+            | Self::Law
+            | Self::Lifetime
+            | Self::Link
+            | Self::OnError
+            | Self::Open
+            | Self::Queue
+            | Self::Replace
+            | Self::Slot
+            | Self::Source
+            | Self::Symbol
+            | Self::Test
+            | Self::TimeoutMs
+            | Self::Transition
+            | Self::AgentRuntime
+            | Self::Custom(_) => Inert,
+        }
+    }
+
     /// Whether this directive is legitimately reachable inside an executable
     /// `def`/`simulate def`/`agent`/`circuit`/`test` body — directly or nested
     /// under `supervise:`/`scope:`/`solve:`.
     ///
-    /// Was `KNOWN_DEF_DIRECTIVES` in `sema-runtime::check`. Anything else in
-    /// that position parses into an inert directive with no runtime effect,
-    /// which is the §5.9 silent-no-op footgun the lint exists to surface.
+    /// Derived from [`Directive::handling`] so it cannot drift from what the
+    /// runtime implements. Anything inert in that position parses into a
+    /// directive with no runtime effect, which is the §5.9 silent-no-op
+    /// footgun the lint exists to surface.
     ///
-    /// `lane` and `enter` are deliberately absent (LANGUAGE D128): the runtime
+    /// `lane` and `enter` are deliberately inert (LANGUAGE D128): the runtime
     /// only journals them in a def body, so accepting them silently *was* the
     /// footgun. `lane` remains a real clause in `worker` profiles, and suite
     /// bodies are never walked by that lint.
     pub fn in_def_body(&self) -> bool {
-        matches!(
-            self,
-            // Executed / handled in def, simulate, and ported-def bodies.
-            Self::Supervise
-                | Self::Scope
-                | Self::Solve
-                // `solve:` clauses — the backtracking solver executes both.
-                | Self::Var
-                | Self::Constraint
-                | Self::Budget
-                | Self::Use
-                | Self::Repair
-                | Self::Differential
-                // supervise / heal block clauses.
-                | Self::Heal
-                | Self::Restart
-                | Self::Fallback
-                | Self::Rollout
-                // template / event body clauses (harmless in def position too).
-                | Self::Role
-                | Self::Text
-                | Self::On
-                | Self::Handle
-        )
+        !matches!(self.handling(), DirectiveHandling::Inert)
     }
 
     /// Whether a directive carrying a `: block` inside a `config` suite declares

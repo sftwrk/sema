@@ -1192,13 +1192,13 @@ Whether every element is true; bool tensors support axis reduction.
 - keywords: `axis`, `keepdims`
 - example: `all(tensor([true, false]))`
 
-## `mean(values) -> int | rational | float | Tensor`
+## `mean(values) -> rational | float | Tensor`
 
 Mean; exact rational for exact inputs, float once any float enters, or deterministic complex tensor reduction.
 
 - domain: non-empty iterable, or finite f64/complex tensor with optional integer axis/keepdims
 - shape: reduction
-- returns: `int | rational | float | Tensor`
+- returns: `rational | float | Tensor`
 - keywords: `axis`, `keepdims`
 - example: `mean([1.0, 2.0, 4.0])`
 

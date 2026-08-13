@@ -17,10 +17,10 @@ fn run(src: &str) -> Result<String, String> {
 fn admitted_function_runs_under_code_exec() {
     let output = run(concat!(
         "def main() -> int !{code.exec(\"math-sandbox\")}:\n",
-        "    source = \"\"\"def increment(value: int) -> int !{}:\n",
+        "    mut source = \"\"\"def increment(value: int) -> int !{}:\n",
         "    return value + 1\n",
         "\"\"\"\n",
-        "    staged = compile(source, sandbox=\"math-sandbox\")?\n",
+        "    mut staged = compile(source, sandbox=\"math-sandbox\")?\n",
         "    return staged.run(41)\n",
     ))
     .unwrap();
@@ -74,7 +74,7 @@ fn staged_agent_runs_only_inside_its_envelope() {
         "from std.agents import AgentEnvelope\n",
         "def main() -> str !{code.exec(\"agent-sandbox\"), agent.spawn, model.invoke}:\n",
         "    source = \"agent specialist(input: str) -> str by bounded:\\n    sem \\\"Return bounded work\\\"\\n    budget model_calls=1, tokens=64\\n\"\n",
-        "    envelope = AgentEnvelope(input_type=\"str\", output_type=\"str\", allowed_models=[\"bounded\"], tools=[], max_model_calls=1, max_tokens=64, max_children=0, max_spawn_depth=0)\n",
+        "    mut envelope = AgentEnvelope(input_type=\"str\", output_type=\"str\", allowed_models=[\"bounded\"], tools=[], max_model_calls=1, max_tokens=64, max_children=0, max_spawn_depth=0)\n",
         "    staged = compile(source, under=envelope)?\n",
         "    return staged.run(\"proof\")\n",
     ))
