@@ -1537,6 +1537,17 @@ impl Parser {
                     return Ok(StmtKind::Emit { event, args });
                 }
             }
+            // `try:` is Python's spelling and Sema's is `expect`. Without this it
+            // parsed as a bare expression statement and its whole block was
+            // silently discarded - the body never ran, the handler never ran, and
+            // nothing was reported at check time. A construct that cannot be
+            // implemented must say so rather than quietly do nothing.
+            "try" if matches!(self.peek_at(1), Tok::Colon) => {
+                return Err(ParseError {
+                    message: "`try:` is not a Sema construct; use `expect <expr>:` with `except <Error>:` arms".to_string(),
+                    span: self.span(),
+                });
+            }
             "expect" => {
                 if self.starts_expr_at(1) {
                     self.bump();
