@@ -11,10 +11,9 @@ sidebar:
 std.belief — Beta-Bernoulli confidence tracking (design ⑤).
 
 A first-class calibrated-confidence type: each observation is a soft Bernoulli
-update (alpha += conf, beta += 1 - conf). Replaces a hand-rolled
-~120-line BeliefTracker. The prior is parametrizable — `prior()` is the uniform
-Beta(1,1); `prior_with(a, b)` sets any prior — nothing about the distribution is
-hardcoded in the runtime.
+update (alpha += conf, beta += 1 - conf). The prior is parametrizable —
+`prior()` is the uniform Beta(1,1); `prior_with(a, b)` sets any prior — nothing
+about the distribution is hardcoded in the runtime.
 
 # `struct Belief`
 

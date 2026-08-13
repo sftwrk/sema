@@ -1,46 +1,49 @@
 #!/usr/bin/env python3
-"""Faithful, stdlib-only reference for step caching.
+"""Reference implementation of memoized step execution, stdlib-only.
 
-Mirrors `SearchUtils.cache_or_load(path, fn, *args)`: if a key is present return
-the cached value, else compute once, store, and return. The whole deep/shallow
-search wraps every step in this. In Sema it is a `memoize` decorator over the
-`memory` store (see ../cache/src/main.sema) — caching becomes a library concern,
-not hand-built pickle paths.
+Pipelines whose steps are expensive model calls wrap each step in a keyed lookup:
+if this key was computed before, hand back the stored value; otherwise run the
+body once, keep the result, and return it. Two things about that are worth
+pinning down — the value sequence a repeated-key workload produces, and how many
+times the body actually ran.
 
-The golden reports the computed results for a repeated-key sequence plus the miss
-count (how many times the body actually ran).
+Equivalence oracle for `std.cache`, where the same behaviour is a `memoize`
+decorator over the `memory` store (`../cache/src/main.sema`), making caching a
+library concern rather than a set of hand-managed files.
 
 Run via the operator-named interpreter:  "$SEMA_PYTHON" cache_ref.py
 """
 from __future__ import annotations
 
 
-class Cache:
-    def __init__(self):
-        self.store = {}
-        self.misses = 0
+class Memo:
+    """Keyed value store that runs the supplied body only when a key is missing."""
 
-    def cache_or_load(self, key, fn, *args):
-        if key in self.store:
-            return self.store[key]
-        self.misses += 1
-        value = fn(*args)
-        self.store[key] = value
-        return value
+    def __init__(self) -> None:
+        self.entries = {}
+        self.evaluations = 0
 
-
-def double(x: int) -> int:
-    return x * 2
+    def fetch(self, key, body, *args):
+        try:
+            return self.entries[key]
+        except KeyError:
+            self.evaluations += 1
+            self.entries[key] = value = body(*args)
+            return value
 
 
-INPUTS = [1, 1, 2, 1, 2, 3]
+def twice(n: int) -> int:
+    return n * 2
+
+
+QUERIES = [1, 1, 2, 1, 2, 3]
 
 
 def main() -> None:
-    c = Cache()
-    results = [c.cache_or_load(x, double, x) for x in INPUTS]
-    print("results=" + ",".join(str(r) for r in results))
-    print("misses=" + str(c.misses))
+    memo = Memo()
+    values = [memo.fetch(n, twice, n) for n in QUERIES]
+    print("results=" + ",".join(map(str, values)))
+    print(f"misses={memo.evaluations}")
 
 
 if __name__ == "__main__":

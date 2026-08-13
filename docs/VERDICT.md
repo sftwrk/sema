@@ -84,7 +84,7 @@ either recovered through an explicit path or surfaced (journal + stderr), and
 `SEMA_STRICT=1` turns every recovery into a hard error for tests/CI. Nothing
 in this paragraph proves that arbitrary programs cannot panic, exhaust resources,
 or encounter dependency failures. Benchmarked against OpenCode/Codex/Claude Code
-recovery strategies (research/PRIOR-ART.md).
+recovery strategies.
 → [LANGUAGE §5.40](./LANGUAGE.md)
 
 ## 2. Memory-safe & scalable — measured, not asserted

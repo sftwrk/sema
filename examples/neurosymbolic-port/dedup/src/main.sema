@@ -1,11 +1,12 @@
 """Neurosymbolic port ⑧ (verbs) — native `semantic.cluster` / `semantic.dedup`.
 
-The clustering half of `_purify_facts` — embed + group near-duplicates — collapses
-to one native verb. `semantic.cluster(items, threshold)` groups by `~=` similarity
-(single-linkage); `semantic.dedup(items, threshold)` keeps one representative per
-group. This is a Sema behavioral test (the similarity backend is deterministic in
-the mock; a real embedder plugs in through the same `~=` path). Emits stable counts
-so `dedup_verb_behaves` can assert grouping without depending on exact scores.
+The clustering half of a hand-rolled embed-cluster-merge dedup routine — embed +
+group near-duplicates — collapses to one native verb. `semantic.cluster(items,
+threshold)` groups by `~=` similarity (single-linkage); `semantic.dedup(items,
+threshold)` keeps one representative per group. This is a Sema behavioral test
+(the similarity backend is deterministic in the mock; a real embedder plugs in
+through the same `~=` path). Emits stable counts so `dedup_verb_behaves` can
+assert grouping without depending on exact scores.
 """
 
 def main() !{model.embed}:

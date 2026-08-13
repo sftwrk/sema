@@ -153,7 +153,7 @@ Key rules:
 
 Because `with` is what replaces `finally`, cleanup never lives in a handler — it is
 owned by the scope. See the [error-flow ergonomics
-table](/language/error-handling/#error-flow-ergonomics--no-cascade-tax).
+table](/language/error-handling/#no-cascade-tax--the-mainstream-vocabulary-flat).
 
 ## `match` — a first look
 

@@ -4,7 +4,7 @@ description: "Sema language specification — §4 Execution model overview."
 sidebar:
   order: 40
 ---
-> Generated from `docs/LANGUAGE.md` §4. This is the normative specification; for a guided tour see the Language and Neurosymbolic sections.
+> Generated from `docs/LANGUAGE.md` §4. This is the normative specification; for a guided tour see the Language and Neurosymbolic sections. Citation keys like `05 §4.4` resolve on [Citations & Sources](/reference/citations/).
 
 (Details in RUNTIME.md; stated here because construct semantics depend on it.)
 
@@ -13,13 +13,13 @@ sidebar:
    is recorded in a hash-chained append-only event log. Replay against the log is the
    *definition* of deterministic reproduction; the same substrate powers the semantic debugger,
    `monitor` windows, self-healing context, and training-data export
-   ([02](./research/02-aion-os.md); [12 §4.4](./research/12-syntax-dx.md); Gen traces,
+   ([02](/reference/citations/#digest-02); [12 §4.4](/reference/citations/#digest-12); Gen traces,
    [PLDI 2019](https://dl.acm.org/doi/10.1145/3314221.3314642)).
 2. **Parallel by default.** Independent dataflow branches execute concurrently under
    structured-concurrency scopes (§5.12); there is no GIL. Model calls are non-blocking
    effects; the scheduler batches them (continuous batching default,
-   [06](./research/06-runtime-substrate.md)) — SGLang's co-design lesson: program structure is
-   a cache/batch opportunity ([04 §2.1](./research/04-ai-native-languages.md)).
+   [06](/reference/citations/#digest-06)) — SGLang's co-design lesson: program structure is
+   a cache/batch opportunity ([04 §2.1](/reference/citations/#digest-04)).
 3. **Two-phase generation.** Constructs with distributional semantics use free reasoning →
    constrained emission, never whole-output token masking, which distorts distributions and
    reasoning ([CRANE](https://arxiv.org/abs/2502.09061);
@@ -30,7 +30,7 @@ sidebar:
    in signatures and are enforced by the scheduler with typed budget-exceeded errors.
 5. **One incremental query engine.** Compiler, LSP, verification memos, and the semantic
    knowledge graph are one Salsa-style red-green database
-   ([12 §4.1](./research/12-syntax-dx.md); [11](./research/11-semantic-memory.md)); contracts
-   in signatures act as cache firewalls ([09 §3.2](./research/09-verification-testing.md)).
+   ([12 §4.1](/reference/citations/#digest-12); [11](/reference/citations/#digest-11)); contracts
+   in signatures act as cache firewalls ([09 §3.2](/reference/citations/#digest-09)).
 
 ---

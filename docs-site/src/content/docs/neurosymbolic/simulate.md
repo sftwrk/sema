@@ -48,8 +48,8 @@ writing a specification the model must satisfy and a set of checks the runtime
 enforces.
 
 :::note[Why "simulate"]
-The name comes from the founder lineage (the model *simulates* the described
-behavior). It is admittedly a loaded word for robotics users, where "simulate" means
+The name says what happens: the model *simulates* the described behavior. It is
+admittedly a loaded word for robotics users, where "simulate" means
 physics — the spec keeps it deliberately and documents it up front. Read it as
 "a model implements this."
 :::

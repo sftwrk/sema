@@ -1,8 +1,8 @@
 """Neurosymbolic port ③ — caching via the stdlib `memoize` decorator.
 
 Imports `memoize` from `std.cache` and applies it as a decorator to `double`; the
-equivalence test proves the stdlib decorator matches SearchUtils.cache_or_load
-(same results, one body execution per distinct key).
+equivalence test proves the stdlib decorator matches a hand-rolled pickle
+memoization helper (same results, one body execution per distinct key).
 """
 
 from std.cache import memoize

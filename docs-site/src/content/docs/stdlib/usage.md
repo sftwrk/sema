@@ -16,10 +16,9 @@ from std.usage import Usage, Pricing, zero, estimate_cost
 ## Why it exists
 
 Tracking tokens and cost across a pipeline is otherwise done by threading a
-`(result, usage)` tuple through every function, or by a heavyweight metadata
-tracker (SymbolicAI's `MetadataTracker` was ~470 lines). `std.usage` gives you a
-small, addable value instead — and because `Pricing` is a parameter, the same
-accounting works for any provider's rate card.
+`(result, usage)` tuple through every function, or by a heavyweight framework
+usage tracker. `std.usage` gives you a small, addable value instead — and because
+`Pricing` is a parameter, the same accounting works for any provider's rate card.
 
 ## `Usage` — an accumulating tally
 

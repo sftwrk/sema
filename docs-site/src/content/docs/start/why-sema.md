@@ -38,7 +38,7 @@ And crucially, the language underneath sees none of it. To Python, a model call
 is just a function that returns a string. There is no type that says "this value
 came from a model and has not been checked." There is no type that says "this
 function is allowed to read files but not open sockets." A validator that a
-caller forgets to run is simply not run — silently. A contract in SymbolicAI
+caller forgets to run is simply not run — silently. A decorator-style contract
 *records* a failure but never *blocks* execution; a natural-language rule in an
 agent harness is "context, not enforced configuration." A library can advise. It
 cannot make a check non-bypassable. Only a compiler can.

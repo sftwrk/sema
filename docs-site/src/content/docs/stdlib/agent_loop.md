@@ -18,7 +18,7 @@ from std.agent_loop import loop_until
 
 The agentic loop — "keep taking a step until you are confident enough or you run
 out of budget" — is the backbone of every agent, and it is usually a long,
-hand-rolled `while` (a `_run_deep` loop can run ~300 lines). `loop_until`
+hand-rolled `while` at the heart of the search routine. `loop_until`
 distills it to one combinator whose `step` and `done` are ordinary lambdas, so the
 loop's *structure* is fixed and correct while its *policy* is a parameter.
 

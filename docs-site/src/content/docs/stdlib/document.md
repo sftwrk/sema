@@ -18,8 +18,8 @@ from std.document import Report, render
 
 The classic failure mode of "ask a model for a markdown report" is that the model
 controls the *structure* as well as the content, so you end up parsing and
-repairing its output. Codebases grow an `assemble_basic_answer` /
-`_assemble_report` layer for exactly this. `std.document` inverts the control: the
+repairing its output. Codebases grow a hand-rolled markdown report-assembly layer
+with regex repair for exactly this. `std.document` inverts the control: the
 model supplies typed fields, and rendering is a deterministic Sema function you
 own. This is the standard-library face of documentation-as-artifact (spec §5.47) —
 structure lives in the language, prose comes from the model.

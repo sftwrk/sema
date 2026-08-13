@@ -4,7 +4,7 @@ description: "Sema language specification — §7 Worked example — the article
 sidebar:
   order: 70
 ---
-> Generated from `docs/LANGUAGE.md` §7. This is the normative specification; for a guided tour see the Language and Neurosymbolic sections.
+> Generated from `docs/LANGUAGE.md` §7. This is the normative specification; for a guided tour see the Language and Neurosymbolic sections. Citation keys like `05 §4.4` resolve on [Citations & Sources](/reference/citations/).
 
 End-to-end program exercising the core construct set: ingest articles, deduplicate
 semantically, extract structured summaries generatively, guard content, emit and subscribe
@@ -125,7 +125,7 @@ def track(feed_url: str) -> None !{net.connect, fs.read, fs.write, model.invoke,
             state.store("summaries", summaries)      # Summary passed ensure ⇒ validated
 ```
 
-What the compiler guarantees here, per the map ([05 §5](./research/05-pl-theory-guarantees.md)):
+What the compiler guarantees here, per the map ([05 §5](/reference/citations/#digest-05)):
 `is_duplicate` performs no model *invocations* — its row admits embeddings only
 (`!{model.embed}` — proved); its dedup branch types
 `statistical(0.1)` (two calibrated guards at α=0.05 each, composed by union bound — §3.3),

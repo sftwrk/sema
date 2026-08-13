@@ -14,7 +14,7 @@ and distributes them without you wiring threads or queues.
 
 Conventional LLM code threads usage everywhere: each call returns its token counts,
 each wrapper adds them up, and the accounting logic tangles with the business logic —
-SymbolicAI's tracker was ~470 lines for exactly this. Sema removes the plumbing. A
+a heavyweight usage tracker is grown for exactly this. Sema removes the plumbing. A
 model call returns *the value only*; the surrounding meter observes usage as a side
 effect of the effect-handler stack ([effects](/governance/effects/) are handlers, and
 metering is one of them). Meters nest, and each call attributes to *all* enclosing

@@ -1426,7 +1426,7 @@ pub fn call_builtin(
         "sort_by_score_desc" => {
             // Descending by `.score`, stable tie-break on ascending `.id` — a
             // deterministic total order (matches the GraphRAG spec's tie rule),
-            // so this native sort can replace hand-rolled comparators.
+            // so the ordering is reproducible across runs.
             let mut items = as_list(args.first());
             items.sort_by(|a, b| {
                 score_of(b)
@@ -2497,7 +2497,7 @@ pub(crate) fn call_namespaced(
             // Session-type protocol runtime (§5.12): open/step/state/can.
             ("protocol", op) => interp.protocol_op(ctx, op, args, span),
             ("semantic", op) => {
-                // The SymbolicAI primitive surface, first-party (§5.30). Each verb
+                // The neurosymbolic verb surface (§5.30). Each verb
                 // lowers to the semantic pipeline; the query/instruction comes from
                 // the second positional arg or a well-known kwarg.
                 let subject = args.first().cloned().unwrap_or(Value::None);

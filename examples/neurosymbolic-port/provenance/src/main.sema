@@ -1,7 +1,8 @@
 """Neurosymbolic port ⑥ — citation provenance, driving the stdlib.
 
 Imports the `Cit`/`Doc` types + `build_url_to_id`/`rewrite` from `std.provenance`;
-the equivalence test proves the stdlib matches the reference citation helpers.
+the equivalence test proves the stdlib matches hand-rolled citation-id allocation
+and marker rewriting.
 """
 
 from std.provenance import Cit, Doc, build_url_to_id, rewrite

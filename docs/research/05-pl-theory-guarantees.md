@@ -339,7 +339,7 @@ stochastic but message *structure* is not**. Typing each `simulate` conversation
 agent/tool interaction against a session type makes protocol fidelity, progress, and
 deadlock-freedom *deterministic compile-time guarantees* even though every payload is sampled.
 This is the correct typing discipline for Sema's long-horizon "computational circuits"
-(SymbolicAI lineage) and subsumes MCP-style tool schemas as degenerate two-party sessions.
+and subsumes MCP-style tool schemas as degenerate two-party sessions.
 
 ---
 

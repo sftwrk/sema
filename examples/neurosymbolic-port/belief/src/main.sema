@@ -2,8 +2,8 @@
 
 This program *imports* the belief type from the shipped Sema stdlib (`std.belief`)
 rather than defining it — so the equivalence test (`equiv_belief`) proves the
-stdlib module itself matches the reference BeliefTracker. `main()` emits the same
-key=value vector as `../reference/belief_ref.py`.
+stdlib module itself matches the reference confidence tracker. `main()` emits
+the same key=value vector as `../reference/belief_ref.py`.
 """
 
 from std.belief import Belief, prior

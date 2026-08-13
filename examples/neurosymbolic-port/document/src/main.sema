@@ -1,9 +1,9 @@
 """Neurosymbolic port ⑦ — document render, driving the stdlib (`std.document`).
 
 Imports the typed `Report` + `render` from the stdlib; the equivalence test proves
-the renderer matches the reference `_assemble_report`. Newlines are the two-char
-`\\n` so the output stays a single line for the key=value harness (`render` takes
-the separator as a parameter).
+the renderer matches hand-rolled markdown report assembly with regex repair.
+Newlines are the two-char `\\n` so the output stays a single line for the
+key=value harness (`render` takes the separator as a parameter).
 """
 
 from std.document import Report, render

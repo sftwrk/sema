@@ -8,7 +8,7 @@
 >
 > **Try it:** build from source with `scripts/install.sh`, then run `sema run examples/graphrag` (add `SEMA_VM=1` for the bytecode VM) and `sema add numpy==2.4.6` to resolve an exact PyPI version into a hash-locked project environment. The `sema-lang` CLI wheel, `sema-lang-sdk`, and `sema-lang-native` are local no-ship candidates; none is reserved or published. Highlights: [`docs/VERDICT.md`](docs/VERDICT.md), [`docs/NEUROSYMBOLIC.md`](docs/NEUROSYMBOLIC.md), [`docs/INSTALL.md`](docs/INSTALL.md), [`sdk/`](sdk/) (the multimodal SDK), [`experiments/graphrag/`](experiments/graphrag/) (Python-vs-Sema bit-exact parity).
 > **Name:** The product name is **Cortex SEMA**, expanded as **Semantic Execution & Model Assurance**. `Sema` remains the deliberately short technical alias used by the `sema` CLI, `.sema` files, packages, imports, and code examples.
-> **Lineage:** [SymbolicAI](https://github.com/ExtensityAI/symbolicai) ([arXiv:2402.00854](https://arxiv.org/abs/2402.00854)) → Cortex/Synapse (governed harness) → [AION](https://github.com/Xpitfire/aion) (AI-native OS) → **Sema**.
+> **Lineage:** Sema is the language layer of a first-party stack: Cortex/Synapse (governed harness) → [AION](https://github.com/Xpitfire/aion) (AI-native OS) → **Sema**.
 
 ## Why
 
@@ -33,11 +33,10 @@ Coding agents work because of their harness, not despite it: constrained decodin
 
 ## Research corpus (`docs/research/`)
 
-Twelve cited research documents ground every design decision:
+Eleven cited research documents ground every design decision:
 
 | Doc | Topic |
 |---|---|
-| [01-symbolicai](docs/research/01-symbolicai.md) | SymbolicAI deep-dive — the direct ancestor: primitives, contracts, engines, Python-hosting limits |
 | [02-aion-os](docs/research/02-aion-os.md) | AION AI-native OS — paper + Rust POC as substrate vision |
 | [03-harness-archaeology](docs/research/03-harness-archaeology.md) | Evidence that reliability lives in the harness; mechanism → native-construct map |
 | [04-ai-native-languages](docs/research/04-ai-native-languages.md) | SOTA: LMQL, DSPy, BAML, SGLang, Jac/MTP, AICI, LOTUS … and the gap matrix |
@@ -65,7 +64,7 @@ Twelve cited research documents ground every design decision:
 - **Instrumentation can be non-interfering**: `collector` declarations plus the reserved `|>` tap pipe record typed values for plots, tracing, and experiment trackers while returning the original value unchanged (LANGUAGE/SYNTAX/GOVERNANCE).
 - **Concurrency is structured syntax, not thread-pool glue**: contextual `parallel`, typed `=>` lambdas, deterministic merge modes, and `worker` profiles cover comprehensions, transforms, searches, reductions, streams, model batching, cancellation, and race diagnostics (LANGUAGE/SYNTAX/RUNTIME).
 - **Interop keeps host-language tooling without inventing results**: normal Python/TypeScript/C files are wrapped by typed Sema `bridge` membranes, with inline foreign blocks reserved for small adapter glue. Real adapters execute; unsupported/unavailable adapters and plain ports without an admitted translation fail typed. The C slice uses private verified/unlinked artifacts and is denied under governance or DAP pending an isolated worker (INTEROP/SYNTAX).
-- **Generative outputs are typed candidates**: a value failing its contract is typed as failed and cannot flow onward — inverting SymbolicAI's advise-only contracts (VISION V5).
+- **Generative outputs are typed candidates**: a value failing its contract is typed as failed and cannot flow onward — inverting advise-only library contracts (VISION V5).
 - **`testable` retired as a keyword**: verification is default-on with `assure` bronze/silver/gold grades and mutation-adequacy-gated verdicts (LANGUAGE, evidence-driven brief amendment).
 - **`native` split into `native` (C-ABI bind) and `ported` (toolchain-deterministic LLM translation gated by differential testing + type-constrained decoding)**; only an admitted port executes, and failed/missing admission never silently switches to a binding (INTEROP).
 - **Self-healing is supervision-scoped (`supervise`/`heal` blocks), restart-first, never a global mode**, behind a deterministic acceptance gauntlet (RUNTIME, per OTP + self-repair evidence).

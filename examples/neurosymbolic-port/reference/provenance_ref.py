@@ -1,64 +1,71 @@
 #!/usr/bin/env python3
-"""Faithful, stdlib-only reference for citation provenance.
+"""Reference implementation of citation-id allocation and marker rewriting, stdlib-only.
 
-Transcribed from `_build_url_to_id_mapping` and `_rewrite_text_with_global_ids`
-helpers: assign each unique source
-URL a stable global id (first-seen order), then rewrite each search result's
-local `[n]` citation markers to the global ids by exact-position splice.
+Passages retrieved by separate searches each arrive numbered from their own local
+`[1]`, so merging them means giving every distinct URL one stable global id —
+first appearance wins — and splicing those global ids over the local markers.
+Splicing from the rightmost span leftwards keeps the recorded spans valid while
+the text underneath them is being edited.
+
+Equivalence oracle for `std.provenance` (`../provenance/src/main.sema`). The
+fixture makes the rewrite observable: the second passage cites one URL already
+seen and one that is new, so its local 1 and 2 come out as 2 and 3.
 
 Run via the operator-named interpreter:  "$SEMA_PYTHON" provenance_ref.py
 """
 from __future__ import annotations
 
-
-class Cit:
-    """Mirrors a Citation: a URL and the [start, end) span of its
-    `[n]` marker in the text."""
-
-    def __init__(self, url: str, start: int, end: int):
-        self.url = url
-        self.start = start
-        self.end = end
+from itertools import count
+from operator import attrgetter
+from typing import NamedTuple
 
 
-def build_url_to_id(results, existing=None):
-    url_to_id = dict(existing) if existing else {}
-    next_id = max(url_to_id.values(), default=0) + 1
-    for _text, cits in results:
-        for c in cits:
-            if c.url not in url_to_id:
-                url_to_id[c.url] = next_id
-                next_id += 1
-    return url_to_id
+class Marker(NamedTuple):
+    """One citation: the URL it points at and the half-open span of its `[n]` marker."""
+
+    url: str
+    begin: int
+    end: int
 
 
-def rewrite(text, cits, url_to_id):
-    if not text or not cits:
+def cited_urls(passages):
+    """Every cited URL, in the order the passages mention them."""
+    return (marker.url for _text, markers in passages for marker in markers)
+
+
+def allocate_ids(passages, known=None):
+    """Give each distinct URL a global id, continuing past any already assigned."""
+    ids = dict(known) if known else {}
+    fresh = count(max(ids.values(), default=0) + 1)
+    for url in cited_urls(passages):
+        if url not in ids:
+            ids[url] = next(fresh)
+    return ids
+
+
+def relabel(text, markers, ids):
+    """Overwrite each local marker with its global id, rightmost span first."""
+    if not (text and markers):
         return text
-    for c in sorted(cits, key=lambda c: c.start, reverse=True):
-        gid = url_to_id.get(c.url)
-        if gid is not None:
-            text = text[: c.start] + f"[{gid}]" + text[c.end :]
+    for marker in sorted(markers, key=attrgetter("begin"), reverse=True):
+        global_id = ids.get(marker.url)
+        if global_id is not None:
+            text = f"{text[:marker.begin]}[{global_id}]{text[marker.end:]}"
     return text
 
 
-# The fixed corpus both implementations consume. Text1 remaps y.com 1->2 and
-# z.com 2->3, so the rewrite is observable.
-RESULTS = [
-    ("P [1] Q [2]", [Cit("x.com", 2, 5), Cit("y.com", 8, 11)]),
-    ("R [1] S [2]", [Cit("y.com", 2, 5), Cit("z.com", 8, 11)]),
+PASSAGES = [
+    ("P [1] Q [2]", [Marker("x.com", 2, 5), Marker("y.com", 8, 11)]),
+    ("R [1] S [2]", [Marker("y.com", 2, 5), Marker("z.com", 8, 11)]),
 ]
 
 
 def main() -> None:
-    url_to_id = build_url_to_id(RESULTS)
-    by_id = sorted(url_to_id.items(), key=lambda kv: kv[1])
-    ids = [str(i) for _, i in by_id]
-    urls = [u for u, _ in by_id]
-    rewritten = [rewrite(text, cits, url_to_id) for text, cits in RESULTS]
-    print("ids=" + ",".join(ids))
-    print("urls=" + ",".join(urls))
-    print("rewritten=" + "|".join(rewritten))
+    ids = allocate_ids(PASSAGES)
+    by_id = sorted(ids, key=ids.get)
+    print("ids=" + ",".join(str(ids[url]) for url in by_id))
+    print("urls=" + ",".join(by_id))
+    print("rewritten=" + "|".join(relabel(text, markers, ids) for text, markers in PASSAGES))
 
 
 if __name__ == "__main__":

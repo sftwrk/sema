@@ -180,6 +180,7 @@ export default defineConfig({
             { label: 'Grammar (EBNF)', link: '/reference/grammar/' },
             { label: 'Effects Catalog', link: '/reference/effects-catalog/' },
             { label: 'Decision Log', link: '/reference/decision-log/' },
+            { label: 'Citations & Sources', link: '/reference/citations/' },
             {
               label: 'Language Spec (generated)',
               items: [{ autogenerate: { directory: 'reference/language-spec' } }],

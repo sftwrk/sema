@@ -19,8 +19,8 @@ from std.belief import Belief, prior, prior_with
 ## Why it exists
 
 AI pipelines constantly need to answer "how sure are we, given the evidence so
-far?" — and typically grow a hand-rolled tracker (often a ~120-line
-`BeliefTracker`). `std.belief` replaces that with a small, verified type. Crucially
+far?" — and typically grow a hand-rolled Beta-Bernoulli confidence tracker.
+`std.belief` replaces that with a small, verified type. Crucially
 **nothing about the distribution is hardcoded in the runtime**: the prior is a
 parameter you choose, and the update rule is plain Sema you can read.
 

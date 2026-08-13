@@ -97,7 +97,7 @@ Scope adopted from [INTEROP §10](./INTEROP.md), as rescoped by its §10.1/D14 h
 npm libraries exposing **runtime-bound value only** — semantic equality on the tiered embedder (`~=` with runtime
 batching), the resident-model scheduler, journaled replay, and structured diagnostics. Contracts and `policy` are
 **explicitly excluded from the wedge**: shipped at library level they would be advisory by construction — the
-SymbolicAI failure mode the language exists to kill ([VISION §1.3, V1](./VISION.md)) — and enforcement arrives
+library-level failure mode the language exists to kill ([VISION §1.3, V1](./VISION.md)) — and enforcement arrives
 only with the language, at M1.0 (§4.1). The phase also ships the single static `sema` binary and validates the
 `libsema` C ABI and Arrow/DLPack data plane — **zero language surface, zero language risk, zero
 advisory-guarantee risk**. Phase 0 also hosts the design-phase prototype spikes that later freezes depend on (§9).
@@ -162,7 +162,8 @@ The first milestone of the language contains, in this order of proof obligation:
 1. **`policy`** — capability confinement with typed effects, deny-algebra composition, compile-verified
    allow/deny examples ([GOVERNANCE §3–4](./GOVERNANCE.md));
 2. **gating contracts** — failed values typed-failed and unable to flow onward (LANGUAGE D4, the inversion of
-   SymbolicAI's advisory contracts, [research/01 §15.3](./research/01-symbolicai.md));
+   advisory library contracts, [04 §5](./research/04-ai-native-languages.md); contracts as originally
+   specified do block, [Meyer 1992](https://doi.org/10.1109/2.161279));
 3. **the execution journal** — hash-chained, seed-carrying, append-only, the AION eventlog schema v0 (RT-13).
 
 Only after M1.0 exits do `simulate`, the verify engine, and any agent-facing surface land (M1.1+). The static

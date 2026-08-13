@@ -4,7 +4,7 @@ description: "Sema language specification — §5 Construct catalog."
 sidebar:
   order: 50
 ---
-> Generated from `docs/LANGUAGE.md` §5. This is the normative specification; for a guided tour see the Language and Neurosymbolic sections.
+> Generated from `docs/LANGUAGE.md` §5. This is the normative specification; for a guided tour see the Language and Neurosymbolic sections. Citation keys like `05 §4.4` resolve on [Citations & Sources](/reference/citations/).
 
 Format per construct: syntax → static semantics → dynamic semantics → failure modes → example.
 All examples are canonical Sema (this document *is* LANGUAGE.md).
@@ -25,12 +25,12 @@ All examples are canonical Sema (this document *is* LANGUAGE.md).
 
 **Static semantics.** `~=` requires both operands `Semantic`; the judge (embedding model tier +
 metric + calibration) resolves at compile time from context or the `with` clause, so every
-semantic site has compile-time-known engine obligations — SymbolicAI's dual dispatch made
-static ([01 §15.1](./research/01-symbolicai.md)). `~=` adds `model.embed` to the effect row.
+semantic site has compile-time-known engine obligations — the prior art's runtime dual dispatch
+in library implementations, made static. `~=` adds `model.embed` to the effect row.
 Syntactic-first dispatch is preserved: `==` never touches a model.
 
 **Dynamic semantics.** Evaluation funnel: content-hash intern lookup → binary-prefix Hamming →
-int8 rescore → full-precision score ([11](./research/11-semantic-memory.md)); any tier may
+int8 rescore → full-precision score ([11](/reference/citations/#digest-11)); any tier may
 answer within the judge's stated tolerance. Scores are recorded to the event log.
 
 **Failure modes.** Uncalibrated branch → compile warning + `best_effort` region typing;
@@ -61,8 +61,8 @@ except SemanticsViolation as v:
 ```
 
 **Static semantics.** The predicate's type carries `(judge hash, calibration-set id, α)`
-([05 §6.2](./research/05-pl-theory-guarantees.md)). `semantics` is a soft keyword (plausible
-identifier in NLP code — [12 §2.3](./research/12-syntax-dx.md)). Adds `model.invoke` (and
+([05 §6.2](/reference/citations/#digest-05)). `semantics` is a soft keyword (plausible
+identifier in NLP code — [12 §2.3](/reference/citations/#digest-12)). Adds `model.invoke` (and
 `model.embed` where the verification protocol embeds) to the effect row. The
 `expect ...: / except E as v:` block is surface syntax over a **sum-typed result** —
 the guarded expression types `T | SemanticsViolation` and the `except` arm is the handling
@@ -71,16 +71,16 @@ arbitrary typed failures is §5.20. Over *deterministic* code, a `semantics("con
 declaration compiles ACH-style into
 targeted mutants + killing tests — a permanent deterministic artifact, not a runtime judge
 call ([Meta ACH, FSE 2025](https://arxiv.org/html/2501.12862v1);
-[09 §2.5](./research/09-verification-testing.md)).
+[09 §2.5](/reference/citations/#digest-09)).
 
 **Dynamic semantics.** Evaluation is a *protocol*, never one raw judge call (judges are
 reliable-but-not-valid; verdicts flip on order swap —
 [arXiv:2606.19544](https://arxiv.org/html/2606.19544)): calibrated small on-device verifier
 (MiniCheck-class, [arXiv:2404.10774](https://arxiv.org/abs/2404.10774)) → uncertainty-probe
 gate → k-vote self-consistency → ensemble, escalation chosen by policy and uncertainty
-([09 §5](./research/09-verification-testing.md)). Verdict = `Sim` + threshold decision;
+([09 §5](/reference/citations/#digest-09)). Verdict = `Sim` + threshold decision;
 violation raises typed, catchable `SemanticsViolation` carrying full evidence — diagnostics
-are structured JSON with score/model/version fields ([12 §3.3](./research/12-syntax-dx.md)).
+are structured JSON with score/model/version fields ([12 §3.3](/reference/citations/#digest-12)).
 
 **Failure modes.** Cold (uncalibrated) predicate → compiles, types `best_effort`, cannot guard
 checked regions; off-distribution inputs → guarded by the mandatory monitor coupling (§3.7);
@@ -88,15 +88,15 @@ judge disagreement with intent → a measured number on the calibration set, rep
 `sema doctor`, never hidden.
 
 *Rejected alternative:* verb-form `holds("...")` for expression position
-([12 §2.3](./research/12-syntax-dx.md)) — rejected to keep one name for one mechanism across
-expression, block, and contract positions; the founder-lineage term is load-bearing.
+([12 §2.3](/reference/citations/#digest-12)) — rejected to keep one name for one mechanism across
+expression, block, and contract positions; the established term is load-bearing.
 
 ## 5.3 User-defined operators — semantic algebra
 
-SymbolicAI's most productive surface was operator overloading over symbolic values: `+` for
-semantic composition, `-` for removal, `&`/`|` for logical composition, while ordinary Python
-types kept their ordinary behavior. Sema keeps that idea but makes it typed, effect-checked,
-policy-confined, and contract-gated.
+The most productive surface in prior neuro-symbolic work, hosted in Python ([04 §5](/reference/citations/#digest-04)), was operator
+overloading over symbolic values: `+` for semantic composition, `-` for removal, `&`/`|` for
+logical composition, while the host language's ordinary types kept their ordinary behavior.
+Sema keeps that idea but makes it typed, effect-checked, policy-confined, and contract-gated.
 
 ```sema
 operator +(left: Money, right: Money) -> Money:
@@ -130,7 +130,7 @@ drift while keeping room for domain-specific operator notation after user testin
 ## 5.4 Contracts — `require` / `ensure` / `check` / `invariant`
 
 **Syntax.** Contract clauses are part of the **public signature** (they are the cache key of
-the incremental-verification economy — [09 §7.3](./research/09-verification-testing.md)):
+the incremental-verification economy — [09 §7.3](/reference/citations/#digest-09)):
 
 ```sema
 def normalize(scores: list[f32]) -> list[f32]:
@@ -145,13 +145,14 @@ struct Account:
 ```
 
 **Static semantics.** `require`/`ensure`/`invariant` over SMT-decidable refinements are
-discharged statically where possible (Liquid-types lineage,
-[ICFP 2014](https://dl.acm.org/doi/10.1145/2628136.2628161)); the residue becomes runtime
-checks with blame. `check` clauses are graded: their `Sim` results travel with the value and
-never block — the BAML `@check`/`@assert` split, verified in source
-([04 §2.2](./research/04-ai-native-languages.md)). Semantic traits (`check semantics(...)`)
-put NL properties in contracts; on deterministic code they compile to mutant/test artifacts
-(§5.2).
+discharged statically where possible (refinement types, [Freeman & Pfenning
+1991](https://doi.org/10.1145/113445.113468); Liquid types, [Rondon et al.
+2008](https://doi.org/10.1145/1375581.1375602); [ICFP
+2014](https://dl.acm.org/doi/10.1145/2628136.2628161)); the residue becomes runtime checks with
+blame. `check` clauses are graded: their `Sim` results travel with the value and never block —
+the BAML `@check`/`@assert` split, verified in source ([04
+§2.2](/reference/citations/#digest-04)). Semantic traits (`check semantics(...)`) put NL
+properties in contracts; on deterministic code they compile to mutant/test artifacts (§5.2).
 
 Contract clauses may also appear at **statement position** inside a body: a mid-body
 `ensure <expr>` is a sound checked assertion over locals — it participates in verification
@@ -188,12 +189,15 @@ ambiguous and is a loud error.
 
 **Dynamic semantics.** Every boundary (call, `simulate` output, FFI edge) is a
 Findler–Felleisen monitored contract boundary with party labels; blame provably lands on the
-violator ([ICFP 2002](https://www2.ccs.neu.edu/racket/pubs/icfp2002-ff.pdf);
-[Dimoulas POPL 2011](https://www2.ccs.neu.edu/racket/pubs/popl11-dfff.pdf)). Blame routes the
-error message, the self-healing target, and cache invalidation
-([09 §4.2](./research/09-verification-testing.md)). A failed `ensure` produces a typed
-`ContractViolation` value; the raw result **cannot** flow onward (Principle 2, inverting
-SymbolicAI's forward-runs-anyway — [01 §6](./research/01-symbolicai.md)).
+violator ([ICFP 2002](https://www2.ccs.neu.edu/racket/pubs/icfp2002-ff.pdf); [Dimoulas POPL
+2011](https://www2.ccs.neu.edu/racket/pubs/popl11-dfff.pdf)). Blame routes the error message,
+the self-healing target, and cache invalidation ([09
+§4.2](/reference/citations/#digest-09)). A failed `ensure` produces a typed
+`ContractViolation` value; the raw result **cannot** flow onward (Principle 2, inverting the
+advisory-contract default in which the wrapped call runs anyway, [04
+§5](/reference/citations/#digest-04); the enforced original is [Meyer
+1992](https://doi.org/10.1109/2.161279), blame per [Findler & Felleisen
+2002](https://doi.org/10.1145/583852.581484)).
 
 Field descriptors participate in the same boundary contract. A parameter of type
 `CustomerInput` is not merely a shape check: each field's descriptor, refinement, and
@@ -211,7 +215,7 @@ user code (AWS Dafny brittleness evidence,
 **Syntax.** Adopted nearly wholesale from MTP's published, user-studied design (`by`-operator +
 `sem` declarations bound by a compiler pass; 3.2× task speed, 45% fewer LOC —
 [arXiv:2405.08965](https://arxiv.org/abs/2405.08965);
-[04 §6.1](./research/04-ai-native-languages.md)), with contracts and confinement added:
+[04 §6.1](/reference/citations/#digest-04)), with contracts and confinement added:
 
 ```sema
 sem Summary.headline = "One-line headline, plain language, no clickbait"
@@ -245,26 +249,26 @@ simulate def classify_row(raw: str) -> BankLine by statement_reader:
 contracts, protocol) — the implementation is the model. The compiler extracts a **meaning IR**
 (names, types, `sem` descriptors, examples, template/context references) as a *public, cached,
 diffable artifact* — MTP's MT-IR upgraded to a deterministic build product
-([04 §6.1](./research/04-ai-native-languages.md)). Return type must be constructible by
+([04 §6.1](/reference/citations/#digest-04)). Return type must be constructible by
 constrained decoding or schema-aligned parsing. Effect row gains `model.invoke`; result is labeled
 `untrusted` (§3.5) and carries an **uncertainty field** (hidden-state semantic-entropy probe,
 near-zero cost since Sema owns the inference runtime —
 [arXiv:2406.15927](https://arxiv.org/abs/2406.15927);
-[09 §5.3](./research/09-verification-testing.md)).
+[09 §5.3](/reference/citations/#digest-09)).
 
-**Dynamic semantics.** Two-layer output enforcement chosen by the compiler
-([04 §6.2](./research/04-ai-native-languages.md)): hard constrained decoding when Sema's
+**Dynamic semantics.** Two-layer output enforcement chosen by the compiler ([04
+§6.2](/reference/citations/#digest-04); grammar-constrained decoding per [Geng et al.
+2023](https://doi.org/10.18653/v1/2023.emnlp-main.674)): hard constrained decoding when Sema's
 on-device engine serves the call (the default path — Apple `@Generable` is the OS-scale
-existence proof,
-[Foundation Models](https://developer.apple.com/documentation/FoundationModels/generating-swift-data-structures-with-guided-generation));
+existence proof, [Foundation
+Models](https://developer.apple.com/documentation/FoundationModels/generating-swift-data-structures-with-guided-generation));
 BAML-style schema-aligned parsing with scored coercion flags surfaced as `check` metadata for
-unowned models. Both layers are the entry stage of the decode-and-repair protocol, whose
-staged ladder, patch semantics, and termination rules are normative in §5.22.
-`ensure`-failure triggers a governed, budgeted remedy loop (bounded retries);
-typed budgets guarantee termination, while the `4/delta` result is only a monitored cost model
-when the verifier's success probability is known
-([arXiv:2512.02080](https://arxiv.org/abs/2512.02080)). Exhaustion yields a typed
-`SimulationFailed`, never a silent fallback. Contract conditioning
+unowned models. Both layers are the entry stage of the decode-and-repair protocol, whose staged
+ladder, patch semantics, and termination rules are normative in §5.22. `ensure`-failure
+triggers a governed, budgeted remedy loop (bounded retries); typed budgets guarantee
+termination, while the `4/delta` result is only a monitored cost model when the verifier's
+success probability is known ([arXiv:2512.02080](https://arxiv.org/abs/2512.02080)). Exhaustion
+yields a typed `SimulationFailed`, never a silent fallback. Contract conditioning
 (`where`-style posterior constraints) is implemented by SMC steering, the sound sampler for
 conditioned distributions ([arXiv:2306.03081](https://arxiv.org/abs/2306.03081)).
 
@@ -283,11 +287,11 @@ dimension names above are resource budgets.
 **Failure modes.** Prompt injection → output is `untrusted` text; no sink accepts it (§3.5);
 descriptor drift vs behavior → caught by `monitor` on the output distribution; retry storms →
 budget-typed, visible in the scheduler; runtime assertion-retry without language support is a
-known dead end (DSPy deprecated `Assert` — [04 §2.3](./research/04-ai-native-languages.md)),
+known dead end (DSPy deprecated `Assert` — [04 §2.3](/reference/citations/#digest-04)),
 which is why remedy is a first-class observable runtime transition here.
 
 *Naming risk, accepted:* "simulate" means physics to robotics users
-([12 §2.3](./research/12-syntax-dx.md)); kept for founder lineage with hard early docs; final
+([12 §2.3](/reference/citations/#digest-12)); kept for continuity with hard early docs; final
 call gated on user testing (Open question Q1).
 
 ## 5.6 Model bindings — models as first-class values
@@ -304,16 +308,16 @@ model sqlcheck = model("minicheck-770m", rev="sha256:9f3e...",
 **Static semantics.** A `model` declaration is a typed, pinned value:
 `{artifact hash, revision, quantization, runtime config, role, calibration}` — models as
 lockfile-pinned signed artifacts, never floating "latest"
-([02](./research/02-aion-os.md) AION artifact discipline). `role` is part of the type:
+([02](/reference/citations/#digest-02) AION artifact discipline). `role` is part of the type:
 `generator | embedder | verifier | judge | reranker`; a `verifier`-role model cannot be bound
 where construct semantics require a sound check (Principle 5). Models are values: passable,
 swappable per scope (`with models.writer = local_small:`), mockable — substitutability is
-what the oracle framing buys ([05 §1.2](./research/05-pl-theory-guarantees.md)).
+what the oracle framing buys ([05 §1.2](/reference/citations/#digest-05)).
 
 **Dynamic semantics.** The runtime resolves bindings against its residency manager (mmap-tiered
-weights, LoRA-adapter sharing, paged KV — [06](./research/06-runtime-substrate.md)); a model
+weights, LoRA-adapter sharing, paged KV — [06](/reference/citations/#digest-06)); a model
 swap under an active calibration invalidates exactly the memos keyed on it
-([09 §7.3](./research/09-verification-testing.md)).
+([09 §7.3](/reference/citations/#digest-09)).
 
 **Failure modes.** Unpinned revision → compile error; VRAM oversubscription → queued with typed
 budget errors, never a crash (BRIEF §4); calibration/model mismatch → the dependent predicates
@@ -325,7 +329,7 @@ degrade to `best_effort` with a diagnostic.
 evidence says verification must be the *default*: weak/absent suites systematically launder
 wrong LLM code as correct (EvalPlus: 80× stronger tests drop measured pass@1 up to ~23% —
 [arXiv:2305.01210](https://arxiv.org/abs/2305.01210)), and an opt-in flag recreates exactly
-the harness failure mode Sema exists to kill ([12 §2.3](./research/12-syntax-dx.md)).
+the harness failure mode Sema exists to kill ([12 §2.3](/reference/citations/#digest-12)).
 **Decision: every function is verified by default; the keyword is retired.** Depth is a dial:
 
 ```sema
@@ -339,7 +343,7 @@ def sketch(): ...
 ```
 
 **Static/compile-time semantics.** The engine is the layered architecture of
-[09 §7](./research/09-verification-testing.md): L0 deterministic (types, policies, holes,
+[09 §7](/reference/citations/#digest-09): L0 deterministic (types, policies, holes,
 degenerate-body lints) → L1 deterministic-adversarial (ghostwritten + LLM-proposed properties
 and generators, all execution-filtered; concolic contract falsification with `simulate` as
 contract-summarized uninterpreted functions; budgeted fuzzing; **sampled mutation-adequacy
@@ -358,16 +362,16 @@ score). Green is impossible on a weak suite by construction.
 **Incrementality.** `verify(fn_semhash, contract_env, verifier_version, budget)` is a
 red-green query memo with early cutoff; a body edit preserving the contract never invalidates
 callers' memos ([Salsa](https://salsa-rs.github.io/salsa/reference/algorithm.html);
-[09 §3](./research/09-verification-testing.md)). This is what makes default-on affordable —
+[09 §3](/reference/citations/#digest-09)). This is what makes default-on affordable —
 and the sub-100ms incremental check budget is existential, not polish
-([12 §5.2](./research/12-syntax-dx.md) uv evidence).
+([12 §5.2](/reference/citations/#digest-12) uv evidence).
 
-**Completeness checking** (BRIEF §3.10) is folded in: typed holes (`todo`) are first-class and
-tracked (GHC/Idris/Rust lineage); release builds reject reachable holes; degenerate bodies
-(constant-return, parameter-ignoring, catch-and-swallow) are decidable lints; semantic
-completeness = mutation adequacy — a stub can't kill spec-relevant mutants
-([09 §6](./research/09-verification-testing.md)). Honesty is cheaper than faking, by
-construction.
+**Completeness checking** (BRIEF §3.10) is folded in: typed holes (`todo` — [Omar et al.
+2017](https://doi.org/10.1145/3009837.3009900)) are first-class and tracked (GHC/Idris/Rust
+lineage); release builds reject reachable holes; degenerate bodies (constant-return,
+parameter-ignoring, catch-and-swallow) are decidable lints; semantic completeness = mutation
+adequacy — a stub can't kill spec-relevant mutants ([09
+§6](/reference/citations/#digest-09)). Honesty is cheaper than faking, by construction.
 
 **Authored tests — the `test` declaration.** Retiring `testable` (the opt-in *gate*) does
 not remove the author's voice: `test` declares a named, deterministic verification entry
@@ -467,13 +471,13 @@ with policy(NoExecFromGen):
 system — code under `NoExecFromGen` cannot reach `code.exec` *by reachability*, including through
 closures (capture checking, §3.5) — and (b) a Cedar-shaped total, non-Turing-complete,
 analyzable decision layer for runtime grants (forbid-overrides-permit;
-[Cedar](https://www.cedarpolicy.com/) lineage via [08](./research/08-policy-governance.md)).
+[Cedar](https://www.cedarpolicy.com/) lineage via [08](/reference/citations/#digest-08)).
 Composition is lattice meet: nested scopes only shrink authority. Policies **require embedded
 allow/deny examples validated at compile time plus a justification surfaced in every denial**
 — Codex execpolicy's load-tested-rules pattern
-([03](./research/03-harness-archaeology.md)). Policies key on **typed effects, never command
+([03](/reference/citations/#digest-03)). Policies key on **typed effects, never command
 strings** — every surveyed string-matching gate is respellable
-([03](./research/03-harness-archaeology.md)).
+([03](/reference/citations/#digest-03)).
 
 Compact policy groups are pure syntax sugar. `allow:` followed by effect-list rows expands to
 one `allow` rule per row; `forbid cap:` expands to `forbid cap ...` rules; `examples:` groups
@@ -507,10 +511,10 @@ the operational spec for precedence, widening doors, and the danger floor.
 
 **Dynamic semantics.** Denials are typed values with the policy name, rule, and justification
 (prompt injection becomes "a denied request with an audit trail" —
-[02](./research/02-aion-os.md)). `proc.spawn` propagates the policy envelope into children (closing
-the Deno `--allow-run` hole, [08](./research/08-policy-governance.md)). Meta-rule: code running
+[02](/reference/citations/#digest-02)). `proc.spawn` propagates the policy envelope into children (closing
+the Deno `--allow-run` hole, [08](/reference/citations/#digest-08)). Meta-rule: code running
 under a policy cannot modify that policy; policy change is a distinguished human-approved
-transaction ([03](./research/03-harness-archaeology.md)).
+transaction ([03](/reference/citations/#digest-03)).
 
 **Failure modes.** Over-broad prelude → approval fatigue (CaMeL critique,
 [arXiv:2503.18813](https://arxiv.org/abs/2503.18813)) — mitigated by a standard policy prelude
@@ -543,9 +547,9 @@ monitor summary_drift on summarize:
 Channels must be `Semantic` or numeric. The compile/test-time artifact is a **prior**, not the
 armed runtime null: the verification harness samples the generative component and stores versioned mergeable
 sketch profiles (t-digest/count-min/centroids — never raw samples,
-[11](./research/11-semantic-memory.md); TFDV schema-artifact precedent,
-[10](./research/10-self-healing-drift.md)). Monitors must be O(1) time/memory per observation
-(NASA Copilot hard-real-time precedent, [10](./research/10-self-healing-drift.md)) — enforced
+[11](/reference/citations/#digest-11); TFDV schema-artifact precedent,
+[10](/reference/citations/#digest-10)). Monitors must be O(1) time/memory per observation
+(NASA Copilot hard-real-time precedent, [10](/reference/citations/#digest-10)) — enforced
 by restricting `test` to the streaming-statistic library.
 Production burn-in promotes the compiled prior into the runtime null. Before burn-in, a mismatch
 can warn about deployment drift but cannot honestly trigger `degrade` or `heal`.
@@ -561,8 +565,8 @@ the same `(judge hash, calibration set)` pair feed one aggregated monitor, becau
 exchangeability assumption they guard is the same assumption — so the monitor population grows
 with distinct judge+calibration pairs, not with syntactic sites. Each derived monitor is the
 same O(1)-per-observation mergeable sketch as a declared one (t-digest/centroid profiles,
-[11](./research/11-semantic-memory.md); Copilot hard-real-time discipline,
-[10](./research/10-self-healing-drift.md)) and is charged to the enclosing module's SMG
+[11](/reference/citations/#digest-11); Copilot hard-real-time discipline,
+[10](/reference/citations/#digest-10)) and is charged to the enclosing module's SMG
 sketch-memory budget in the runtime's accounting (RUNTIME §5); `sema doctor` reports the
 per-monitor memory/CPU footprint so the cost of a calibrated site is visible, never ambient.
 An explicit `monitor` declaration on the same stream overrides and absorbs the derived one.
@@ -574,8 +578,8 @@ not a default.
 test martingale / e-process**: fixed-sample tests repeated on a stream eventually false-alarm;
 anytime-valid tests bound false-alarm probability ≤ α over an *unbounded* horizon
 ([Ramdas et al.](https://arxiv.org/abs/2210.01948);
-[05 §4.3](./research/05-pl-theory-guarantees.md)). Verdicts are three-valued
-`{conforming, drifted, undecided}` (LTL3 honesty, [10](./research/10-self-healing-drift.md)).
+[05 §4.3](/reference/citations/#digest-05)). Verdicts are three-valued
+`{conforming, drifted, undecided}` (LTL3 honesty, [10](/reference/citations/#digest-10)).
 Default action is warn/degrade; `heal` is opt-in and reserved for `simulate` sites whose
 descriptors are the patchable surface.
 
@@ -598,12 +602,13 @@ for it. `degrade` targets only model-backed sites; deterministic reactions to dr
 **Failure modes.** Reference profile too small → `undecided` verdicts, surfaced amber at
 compile time; embedding-model drift (monitor-on-the-monitor) → judge identity pinning makes it
 a build event, not silent decay; no prior art exists in any surveyed language or harness
-([03](./research/03-harness-archaeology.md), [04 §4](./research/04-ai-native-languages.md)) —
+([03](/reference/citations/#digest-03), [04 §4](/reference/citations/#digest-04)) —
 this is simultaneously Sema's originality claim and its largest design risk.
 
-*Naming:* kept `monitor` **against** [12 §2.3](./research/12-syntax-dx.md)'s rename advice —
+*Naming:* kept `monitor` **against** [12 §2.3](/reference/citations/#digest-12)'s rename advice —
 see Decision record D8 for the reasoning; the collision is with textbook concurrency
-vocabulary, not with any construct Sema has (Sema has no Hoare monitors). `monitor` is
+vocabulary, not with any construct Sema has (Sema has no Hoare monitors — [Hoare
+1974](https://doi.org/10.1145/355620.361161)). `monitor` is
 **not** the event system: it computes anytime-valid statistics over streams and yields
 three-valued verdicts; typed domain signals with per-delivery handlers are `event` /
 `subscriber` (§5.19), and a monitor may attach to an event stream (`monitor X on
@@ -614,8 +619,8 @@ three-valued verdicts; typed domain signals with per-delivery handlers are `even
 **Evidence-driven change to the brief.** BRIEF §3.7 uses one keyword for two operations with
 opposite risk profiles. Java's 30-year `native` precedent means "implemented outside the
 language"; extending it to LLM translation stretches it past recognition
-([12 §2.3](./research/12-syntax-dx.md)); and the interop evidence says *bind ecosystems,
-translate only self-contained algorithmic code* ([07](./research/07-interop.md)).
+([12 §2.3](/reference/citations/#digest-12)); and the interop evidence says *bind ecosystems,
+translate only self-contained algorithmic code* ([07](/reference/citations/#digest-07)).
 **Decision: split.**
 
 ```sema
@@ -645,7 +650,7 @@ bridge python.isolated quick_glue:
 ```
 
 **Static semantics.** `native` binds via the C-ABI narrow waist (types generated from one
-internal IR, [07](./research/07-interop.md)); foreign calls carry a declared effect row and
+internal IR, [07](/reference/citations/#digest-07)); foreign calls carry a declared effect row and
 `untrusted` returns. `ported` invokes the toolchain's deterministic translation pipeline: LLM
 translation under **type-constrained decoding** (generated code well-typed by construction,
 halving compile errors — [PLDI 2025](https://arxiv.org/abs/2504.09246)), gated by differential
@@ -653,7 +658,7 @@ testing against the source, synthesized properties, and contracts; the result is
 content-addressed in the lockfile. Only an admitted translation may execute: a missing or
 unverified artifact fails with a typed `PortedError` and points to the deterministic port and
 differential-verification gate. It never changes execution regime by silently binding or
-fabricating a result ([07](./research/07-interop.md)).
+fabricating a result ([07](/reference/citations/#digest-07)).
 
 **Import surface forms.** `native import <path> [as name]` takes an ecosystem path whose
 first segments select host and isolation tier — `native import numpy as np` (embedded
@@ -685,7 +690,7 @@ mapping with `symbol "<foreign_name>"` (C ABI naming, Python dunder avoidance).
 **Dynamic semantics.** `ported` code, once admitted, is ordinary Sema — full verification,
 policies, and monitors apply. Re-translation occurs only on source-hash change; builds are
 reproducible from the cached trace (record/replay handlers,
-[05 §3.3](./research/05-pl-theory-guarantees.md)).
+[05 §3.3](/reference/citations/#digest-05)).
 Bridge calls emit foreign-call events with source hash, bridge mode, data crossing regime
 (handle/copy/Arrow/DLPack), policy decision, and foreign stack trace. `python.inline` and trusted
 JS-host modes are fast but only best-effort confined inside the process; `python.isolated`,
@@ -712,8 +717,8 @@ contracts, or return type.
 
 **Evidence-driven change to the brief.** BRIEF §3.8 sketches a program-wide opt-in mode.
 Erlang's lesson is that recovery policy is *structural* — supervision trees with blast-radius
-scoping and restart-intensity budgets, not a flag ([10](./research/10-self-healing-drift.md);
-[12 §2.3](./research/12-syntax-dx.md)). And intrinsic LLM self-repair without external grounded
+scoping and restart-intensity budgets, not a flag ([10](/reference/citations/#digest-10);
+[12 §2.3](/reference/citations/#digest-12)). And intrinsic LLM self-repair without external grounded
 feedback often costs more than resampling and can degrade results
 ([Olausson ICLR'24](https://arxiv.org/abs/2306.09896);
 [Huang ICLR'24](https://arxiv.org/abs/2310.01798)). **Decision: healing is a supervision-scope
@@ -721,7 +726,7 @@ property with a fixed triage ladder and a deterministic acceptance gauntlet.**
 
 The same decision deliberately narrows the *other* half of BRIEF §3.8 — "repair, **extend**,
 and re-run … the language extends its own codebase — software that grows." Across the v0.x
-series (sequencing per [ROADMAP](./ROADMAP.md): deterministic triage in Phase 1, synthesis
+series (sequencing per [ROADMAP](/reference/citations/#design-documents): deterministic triage in Phase 1, synthesis
 behind the gauntlet in Phase 2), `heal`
 repairs the blamed region and nothing else: its `code.patch` capability is patch-scoped, and
 autonomous addition of new functionality is out of scope (Decision record D14). The rationale
@@ -729,7 +734,7 @@ is the same evidence base: intrinsic self-modification without external grounded
 degrades results ([Olausson ICLR'24](https://arxiv.org/abs/2306.09896);
 [Huang ICLR'24](https://arxiv.org/abs/2310.01798)), and a healer holding a general write
 capability would break the escalation-proof-dead-end property that makes healing safe under
-prompt injection ([08](./research/08-policy-governance.md)). The brief's "growing software" is
+prompt injection ([08](/reference/citations/#digest-08)). The brief's "growing software" is
 served through two sanctioned, governed paths instead: **descriptor-space regeneration at
 `simulate` sites** — because the implementation *is* the model, revising descriptors, budgets,
 and protocols grows behavior without any code-write authority (the VISION §6.1 terrain-model
@@ -773,10 +778,10 @@ def main() -> None !{model.invoke, code.patch, observe.record, ui.render}:
 **Static semantics.** `heal` is only legal inside `supervise`; the healer runs under the
 site's policy envelope with a patch-scoped `code.patch` capability and **zero endorsement power**
 — a prompt-injection-driven heal is an escalation-proof dead end
-([08](./research/08-policy-governance.md)). Repair candidates are generated with
+([08](/reference/citations/#digest-08)). Repair candidates are generated with
 type-constrained decoding (§5.10) and enter the *same* gate as human commits: parse + type +
 contract + regenerated verification + replayed failing trace — atomic, or they never existed
-(SWE-agent lint-gate generalized, [03](./research/03-harness-archaeology.md)). The pre-patch
+(SWE-agent lint-gate generalized, [03](/reference/citations/#digest-03)). The pre-patch
 obligation set is **frozen before synthesis begins**: the gauntlet's pass condition is always
 evaluated against the frozen oracle, and post-heal baseline recapture is never part of it
 (RUNTIME.md heal ledger). **Gates are ordinary user expressions.** Each `require`
@@ -792,20 +797,19 @@ self-rejects. `rollout <stage> -> <stage> -> <stage>` is a heal-clause
 production (§6); its stages are journaled (`decision:heal.rollout`) when a patch
 is accepted — recorded observations, not an enforced deployment pipeline.
 
-**Dynamic semantics.** Triage ladder is language semantics: clean-state restart →
-governed synthesis (the heal gauntlet) → contract-declared fallback
-([10](./research/10-self-healing-drift.md)). The fallback expression's value is
-journaled and **discarded**: the scope recovers and execution continues after the
-`supervise` block — a fallback is a recovery path, not a return value. Context
-assembly is a deterministic, LLM-free, budgeted query over the semantic knowledge graph (stack
-trace + AST + descriptors + blame labels + recent trace —
-[11](./research/11-semantic-memory.md)); the healer holds real semantic context, not
-copy-pasted strings — fixing SymbolicAI's `ftry` (string-mediated, ephemeral,
-[01 §8](./research/01-symbolicai.md)). Patches are versioned overlays in the code graph, never
-in-place file mutation; every step lands in the append-only healing ledger with PROV-grade
-provenance; outcomes are typed:
+**Dynamic semantics.** Triage ladder is language semantics: clean-state restart → governed
+synthesis (the heal gauntlet) → contract-declared fallback
+([10](/reference/citations/#digest-10)). The fallback expression's value is journaled and
+**discarded**: the scope recovers and execution continues after the `supervise` block — a
+fallback is a recovery path, not a return value. Context assembly is a deterministic, LLM-free,
+budgeted query over the semantic knowledge graph (stack trace + AST + descriptors + blame
+labels + recent trace — [11](/reference/citations/#digest-11)); the healer holds real semantic
+context, not copy-pasted strings — fixing the string-mediated, ephemeral
+retry-with-the-error-text pattern ([Chen et al. 2024](https://arxiv.org/abs/2304.05128)).
+Patches are versioned overlays in the code graph, never in-place file mutation; every step
+lands in the append-only healing ledger with PROV-grade provenance; outcomes are typed:
 `HEALED | MITIGATED | REJECTED | ROLLED_BACK | ESCALATED | ABORTED`
-([10](./research/10-self-healing-drift.md)). Never silent (BRIEF §3.8).
+([10](/reference/citations/#digest-10)). Never silent (BRIEF §3.8).
 
 **Failure modes.** Budget exhaustion → `ESCALATED` to humans, mandatory; healer/workload
 compute contention → healer yields (resource governor); repair shifting the distribution its
@@ -909,12 +913,12 @@ protocol Review:                        # session type for a multi-turn generati
 **Static semantics.** All concurrency is structured (no orphan tasks); `scope`/`parallel` bodies
 compile to independent dataflow branches — parallel by default (BRIEF §4), and the compiler
 maps shared meaning-IR prefixes and forks onto KV-cache reuse and batching (SGLang co-design
-evidence, 5–6× — [04 §6.7](./research/04-ai-native-languages.md)). Multi-turn `simulate`
+evidence, 5–6× — [04 §6.7](/reference/citations/#digest-04)). Multi-turn `simulate`
 conversations and tool interactions are typed against `protocol` declarations: **message
 content is stochastic, message structure is not** — fidelity, progress, and deadlock-freedom
 become compile-time facts (multiparty session types,
 [JACM 2016](https://dl.acm.org/doi/10.1145/2827695);
-[05 §3.4](./research/05-pl-theory-guarantees.md)), subsuming MCP-style tool schemas as
+[05 §3.4](/reference/citations/#digest-05)), subsuming MCP-style tool schemas as
 degenerate two-party sessions. A `simulate` site or `context` declaration binds to a
 session type with `use protocol <Name>`; a protocol state with no outgoing transition is
 terminal (`end` is the optional explicit terminal). `spawn` returns a `Task[T]` handle with
@@ -1773,7 +1777,7 @@ repair feeds *only the defects* back to the model:
 - **R0 — syntax.** Malformed wire text. When Sema's own engine serves the call this stage
   is impossible by construction (grammar-constrained decoding, §5.5); for unowned models,
   schema-aligned parsing repairs most damage locally (BAML lineage,
-  [04 §2.2](./research/04-ai-native-languages.md)); the residue becomes a parser diagnostic
+  [04 §2.2](/reference/citations/#digest-04)); the residue becomes a parser diagnostic
   (position, expected tokens) in the repair context.
 - **R1 — shape.** Missing required fields, unknown fields, wrong collection arity. The
   repair context is a field-path diff; the model is asked to produce only what is missing.
@@ -2417,7 +2421,7 @@ attributes, annotations, and tagged JSON. Assumptions, symbolic integration,
 complex equation/interval domains, wider factorization, CSP/SMT
 certificates, and the release-scale differential corpora are not implemented.
 Production completeness is governed by
-[SCIENTIFIC-COMPUTING.md](./SCIENTIFIC-COMPUTING.md), the release-blocking matrix
+[SCIENTIFIC-COMPUTING.md](/reference/citations/#design-documents), the release-blocking matrix
 for number domains, functions/symbolics, shape/dtype/device dispatch, linalg/
 solvers/numerics/statistics, oracle/performance gates, and sound external formal
 adapters. The kernels below are partial implementation evidence, not that
@@ -2455,7 +2459,7 @@ equation from a paper should enter a Sema program shape-intact —
 quantifiers, big operators, gradients, `s.t.` constraints and all — with the
 efficient implementation (autodiff, numeric kernels, dense linear algebra in
 the Rust runtime) chosen under the hood. The operator inventory is normed by
-[FUNDAMENTAL_MATHEMATICAL_OPERATORS.md](./FUNDAMENTAL_MATHEMATICAL_OPERATORS.md).
+[FUNDAMENTAL_MATHEMATICAL_OPERATORS.md](/reference/citations/#design-documents).
 
 **Syntax.**
 
@@ -2629,16 +2633,17 @@ argument-unpacking surface).
 
 ## 5.30 Semantic operations and processing pipelines
 
-Sema's lineage is SymbolicAI (arXiv:2402.00854), whose central innovation was
-*semantic* operator overloading — `people["the oldest"]`, `names.filter("that
-sound Chinese")` — dispatched to a model, wrapped in a preprocess → infer →
-postprocess → validate pipeline. SymbolicAI paid for this in Python boilerplate
-(a Symbol wrapper, `.sem`/`.syn` mode toggles, ~60 pre-processors, operator
-mangling) and never closed the validation loop. Sema makes it **first-party**:
-the `~` sigil marks a semantic operation, a `semantic` namespace holds the
-primitive verbs, and the pipeline — including grammar/contract **self-repair**,
-the piece SymbolicAI's code left unfinished — is the same runtime engine that
-already powers `simulate`/`decode` (§5.22, RUNTIME §6.2).
+Semantic operator overloading — `people["the oldest"]`, `names.filter("that
+sound Chinese")` — dispatches an ordinary-looking operator to a model, wrapped in
+a preprocess → infer → postprocess → validate pipeline. Attempted as a Python
+library, the idea is paid for in boilerplate: a wrapper value type, a mode flag
+toggling the strict and semantic views, a long chain of pre-processor classes,
+operator mangling — and the validation loop is left open. Sema makes it
+**first-party**: the `~` sigil marks a
+semantic operation, a `semantic` namespace holds the primitive verbs, and the
+pipeline — including grammar/contract **self-repair**, the piece such pipelines
+routinely leave unfinished — is the same runtime engine that already powers
+`simulate`/`decode` (§5.22, RUNTIME §6.2).
 
 **The `~` semantic sigil.** `~` is the universal "semantic version" marker,
 already established by `~=`. It extends to a systematic family — the strict
@@ -2659,9 +2664,10 @@ operator on the left, its `~`-prefixed semantic twin on the right:
 Every `~` operation carries `model.invoke` in its effect row — remoteness to a
 model is visible to policy, budgets, and monitors, never hidden. A `~` operator
 never silently replaces its strict counterpart: `xs[i]` stays exact integer
-indexing; `xs ~[q]` is the semantic one. That is the honest resolution of
-SymbolicAI's `.sem`/`.syn` duality — the *strict view is the default* and the
-semantic view is explicitly marked, so a program's model calls are legible.
+indexing; `xs ~[q]` is the semantic one. That is the honest resolution of the
+strict-versus-semantic view duality that a mode flag leaves ambiguous — the
+*strict view is the default* and the semantic view is explicitly marked, so a
+program's model calls are legible.
 
 **Sigil hygiene — bitwise NOT and the logical family.** Because `~` is now the
 semantic sigil, the bitwise-NOT it would occupy in C/Python is respelled
@@ -2696,8 +2702,8 @@ merged  = doc_a ~+ doc_b        # stringifies each Doc via sem_text, then combin
   ordering) embeds both operands and cosine-compares — so `image_a ~= image_b`
   is a genuine vector comparison, with the embedding produced by whatever model
   the type names (a vision tower for images, a text embedder for prose). This is
-  the auto-casting SymbolicAI could only fake: the implementer decides the
-  representation, and the operator adapts.
+  the auto-casting a stringly-typed wrapper could only fake: the implementer
+  decides the representation, and the operator adapts.
 - **`sem_text(self) -> str`** governs text-shaped ops (`~+`, `~-`, filter, map,
   …): the value is rendered through it before inference. Absent both methods,
   the runtime falls back to canonical flattening (§3.2) for text and the default
@@ -2708,9 +2714,8 @@ Because coercion can itself invoke a model (an `embed` that calls a vision
 model), a single `~=` may chain models — image → vector → compare — entirely
 under the operator, with every step journaled and effect-typed.
 
-**The `semantic` namespace** holds the primitive verbs (SymbolicAI's
-`primitives.py`, curated and de-duplicated) — each takes a subject plus a
-natural-language instruction:
+**The `semantic` namespace** holds the primitive verbs — a curated, de-duplicated
+set, each taking a subject plus a natural-language instruction:
 
 ```sema
 kept   = semantic.filter(names, "names that sound Chinese")
@@ -2730,7 +2735,7 @@ Full verb set: `filter`, `rank`, `map`, `extract`, `summarize`, `translate`,
 `select`/`~` uses. `cluster`/`dedup` group by `~=` similarity (single-linkage over
 the calibrated cosine, first-seen order preserved); `unique` is exact-match,
 `dedup` is near-match. They collapse the common embed→cluster→merge pipeline
-(e.g. a ~120-line hand-rolled `_purify_facts`) to one verb; the clustering backend
+(typically a hand-rolled embed-cluster-merge dedup routine) to one verb; the clustering backend
 is pluggable behind the same call.
 
 **The processing pipeline.** Every semantic operation runs through:
@@ -2787,22 +2792,23 @@ semantic op journals `semantic.op` (verb, query digest, repair round, status),
 so the semantic debugger (§5.26) shows exactly what was asked, how it was
 pre/post-processed, and how many repair rounds it took.
 
-*Rejected alternatives:* a magic `Symbol` wrapper with a `.sem`/`.syn` mode flag
+*Rejected alternatives:* a magic wrapper value with a strict/semantic mode flag
 (implicit, easy to leave in the wrong mode — Sema marks the *operation*, not the
 *value*, so strictness is the default and semantics is visible); overloading the
 strict operators to silently become semantic (hides model calls from policy and
-review); ~60 named pre/post-processor classes (Sema folds the per-verb
+review); a taxonomy of named pre/post-processor classes (Sema folds the per-verb
 prompt-shaping into the primitive itself; processors are user functions);
-leaving validation as an exception with no feedback (SymbolicAI's gap — Sema
+leaving validation as an exception with no feedback (the usual gap — Sema
 reuses the §5.22 repair ladder so the loop actually closes).
 
 ## 5.31 Symbolic algebra in equations
 
-§5.28 equations evaluate numerically; §5.31 adds a symbolic layer so equations
-can *manipulate* expressions and return results in symbolic form — the CAS side
-of the SymbolicAI vision, now real (this resolves Q19's symbolic deferral for
-the univariate/elementary case). Inside an `equation`, a **string literal is a
-symbol** and arithmetic on a symbol builds a symbolic expression:
+§5.28 equations evaluate numerically; §5.31 adds a symbolic layer so equations can *manipulate*
+expressions and return results in symbolic form — computer-algebra manipulation in the
+[SymPy](https://doi.org/10.7717/peerj-cs.103) sense, native rather than shelled out to a
+library (this resolves Q19's symbolic deferral for the univariate/elementary case). Inside an
+`equation`, a **string literal is a symbol** and arithmetic on a symbol builds a symbolic
+expression:
 
 ```sema
 equation derivative() -> str:
@@ -3449,7 +3455,7 @@ mechanisms:
   a first-class, uniform runtime behaviour rather than per-harness glue.
 
 Token estimates deserve special care: a `chars/4` heuristic *under*-counts real
-tokenizers by ~28% on code/JSON (research/PRIOR-ART.md), and under-counting is
+tokenizers on code and JSON, and under-counting is
 the dangerous direction (it overflows). So the guidance the runtime encodes is
 **count with the real tokenizer when available, else use a conservative upper
 bound, and keep an 80–90% headroom ceiling** — over-shooting wastes a little
@@ -3482,9 +3488,9 @@ result = tools.run("what's the weather in Berlin?", [get_weather, add], max_step
   Provider-native formats (OpenAI `tools`/`tool_calls`, Anthropic `tool_use`/
   `tool_result`, local-model GGUF chat templates) are an **adapter behind the same
   surface** — the common denominator is `{name, description, json_schema}` +
-  `{call_id, name, args}` + `{result, is_error}` (research/PRIOR-ART.md), which the
+  `{call_id, name, args}` + `{result, is_error}` across provider tool-calling APIs, which the
   runtime normalizes per model.
-- **Guardrails (from the prior-art gap list):** bounded `max_steps`; unknown-tool
+- **Guardrails:** bounded `max_steps`; unknown-tool
   and tool-error recovery (logged, per §5.40); **same-tool-same-args loop
   detection** (stop spinning); and **tool-result truncation** with a marker so a
   huge result can't blow the context. MCP tools and Markdown skills fold into the

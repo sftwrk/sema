@@ -1,8 +1,8 @@
 //! Equivalence tests for the neurosymbolic port (examples/neurosymbolic-port).
 //!
-//! Each pattern has two implementations: the faithful stdlib Python reference
-//! under `reference/*.py` (the "old SymbolicAI / deep-research" side, run under
-//! the operator-named `SEMA_PYTHON` to produce `reference/golden/*.txt`), and the Sema port
+//! Each pattern has two implementations: the faithful stdlib-only Python
+//! reference oracle under `reference/*.py` (run under the operator-named
+//! `SEMA_PYTHON` to produce `reference/golden/*.txt`), and the Sema port
 //! whose `main()` emits the same `key=value` vector. These tests run the Sema
 //! project and assert its output matches the committed golden — proving the two
 //! are equivalent on the deterministic cores (belief math, usage accounting,
@@ -82,7 +82,7 @@ fn assert_equiv(project: &str, golden_file: &str) {
 
 #[test]
 fn equiv_belief() {
-    // ⑤ belief — Beta-Bernoulli posterior vs the reference BeliefTracker.
+    // ⑤ belief — Beta-Bernoulli posterior vs the reference confidence tracker.
     assert_equiv("belief", "belief.txt");
 }
 
@@ -94,37 +94,37 @@ fn equiv_provenance() {
 
 #[test]
 fn equiv_usage() {
-    // ① usage — RuntimeInfo accumulation + estimate_cost vs SymbolicAI.
+    // ① usage — usage-record accumulation + estimate_cost vs the reference.
     assert_equiv("usage", "usage.txt");
 }
 
 #[test]
 fn equiv_budget() {
-    // ② budget — deep-loop budget_consumed arithmetic vs the reference.
+    // ② budget — loop budget_consumed arithmetic vs the reference.
     assert_equiv("budget", "budget.txt");
 }
 
 #[test]
 fn equiv_cache() {
-    // ③ cache — memoize decorator vs SearchUtils.cache_or_load (results + misses).
+    // ③ cache — memoize decorator vs the reference pickle memo (results + misses).
     assert_equiv("cache", "cache.txt");
 }
 
 #[test]
 fn equiv_loop() {
-    // ④ loop — loop_until combinator + belief vs the reference _run_deep termination.
+    // ④ loop — loop_until combinator + belief vs the reference loop termination.
     assert_equiv("loop", "loop.txt");
 }
 
 #[test]
 fn equiv_document() {
-    // ⑦ typed document IR + deterministic render vs the reference _assemble_report.
+    // ⑦ typed document IR + deterministic render vs the reference report assembly.
     assert_equiv("document", "document.txt");
 }
 
 #[test]
 fn equiv_purify() {
-    // ⑧ purify — deterministic citation-union + renumber core of _purify_facts.
+    // ⑧ purify — deterministic citation-union + renumber core of the dedup routine.
     assert_equiv("purify", "purify.txt");
 }
 

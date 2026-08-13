@@ -122,8 +122,8 @@ replace a lot of hand-rolled code:
 
 - **`cluster` / `dedup`** group by `~=` similarity (single-linkage over the
   calibrated cosine, first-seen order preserved). `unique` is exact-match; `dedup`
-  is near-match. They collapse the common embed → cluster → merge pipeline (a
-  ~120-line `_purify_facts` in one ported codebase) to a single verb; the clustering
+  is near-match. They collapse the common embed → cluster → merge pipeline — the
+  hand-rolled dedup routine such codebases grow — to a single verb; the clustering
   backend is pluggable behind the same call.
 
 From the verified corpus, this is `dedup`/`cluster` behaving deterministically under

@@ -4,7 +4,7 @@ description: "Sema language specification — §3 Type system."
 sidebar:
   order: 30
 ---
-> Generated from `docs/LANGUAGE.md` §3. This is the normative specification; for a guided tour see the Language and Neurosymbolic sections.
+> Generated from `docs/LANGUAGE.md` §3. This is the normative specification; for a guided tour see the Language and Neurosymbolic sections. Citation keys like `05 §4.4` resolve on [Citations & Sources](/reference/citations/).
 
 ## 3.1 Base types, collections, and core expressions
 
@@ -149,24 +149,24 @@ reference, not this spec.
 ## 3.2 Semantic values and canonical flattening
 
 Every value of a type implementing the `Semantic` protocol carries a **lazily computed, cached
-embedding** alongside its exact representation (BRIEF §3.1; lineage: SymbolicAI's
-`Symbol.embedding`, [01 §9](./research/01-symbolicai.md)). `Semantic` is a *trait* (§3.9;
-this document previously called it a "protocol" — that word now exclusively means session
-types, §5.12). `str` implements it natively; Sema `struct`s and `enum`s derive it via
-**canonical flattening** unless the author explicitly opts out (enums flatten as descriptor
-+ variant name + flattened payload, so categorical values are comparable and monitorable):
-a deterministic, compiler-generated rendering `flatten(v) -> str` of descriptors, field names,
-and field values, stable across runs and recorded in the ABI so embeddings are comparable across
-builds. FFI/opaque values need adapters before they become `Semantic`.
+embedding** alongside its exact representation (BRIEF §3.1; values that carry their own
+embedding are established practice, [Reimers & Gurevych
+2019](https://doi.org/10.18653/v1/D19-1410)). `Semantic` is a *trait* (§3.9; this document
+previously called it a "protocol" — that word now exclusively means session types, §5.12).
+`str` implements it natively; Sema `struct`s and `enum`s derive it via **canonical flattening**
+unless the author explicitly opts out (enums flatten as descriptor + variant name + flattened
+payload, so categorical values are comparable and monitorable): a deterministic,
+compiler-generated rendering `flatten(v) -> str` of descriptors, field names, and field values,
+stable across runs and recorded in the ABI so embeddings are comparable across builds.
+FFI/opaque values need adapters before they become `Semantic`.
 
 - Embedding computation is **tiered**: default tier is an always-resident static-embedding
   model (~30 MB, hot-loop viable at ~40 µs/sentence CPU); escalation to a transformer embedder
-  is explicit or scheduler-driven ([06](./research/06-runtime-substrate.md)). The tier is part
+  is explicit or scheduler-driven ([06](/reference/citations/#digest-06)). The tier is part
   of the judge identity (§3.3).
 - Because `~=` sites are compiler-visible IR operations, the optimizer may hoist embeddings out
   of loops, batch cold misses, and pre-embed string literals into the binary
-  ([06](./research/06-runtime-substrate.md)) — an optimization no library can perform
-  ([01 §14.6](./research/01-symbolicai.md)).
+  ([06](/reference/citations/#digest-06)) — an optimization no library can perform.
 - Embeddings never change observable semantics except through the graded operators of §5.1.
 
 ```sema
@@ -206,7 +206,7 @@ graded value travels with its subject, the pair is written `(T, Sim)` — there 
 `Sim` is the single graded-truth substrate: `~=` scores, contract `check` results, and
 `semantics()` scores all inhabit it, so thresholding, evidence reporting, and the guarantee map
 treat them uniformly (BAML's `@check`-as-metadata generalized,
-[04 §2.2](./research/04-ai-native-languages.md)).
+[04 §2.2](/reference/citations/#digest-04)).
 
 **Coercion to control flow** is explicit or calibrated, never silent:
 
@@ -218,7 +218,7 @@ treat them uniformly (BAML's `@check`-as-metadata generalized,
 - `if (a ~= b).score > 0.9:` is always legal but the region types as `best_effort` unless the
   literal threshold is itself certified against a calibration set.
 - Uncalibrated judges compile with a warning and type as `best_effort`; they cannot guard
-  `proved` or `checked` regions ([05 §6.2](./research/05-pl-theory-guarantees.md)).
+  `proved` or `checked` regions ([05 §6.2](/reference/citations/#digest-05)).
 - The `if` rule generalizes to every **boolean coercion context** — `while` conditions,
   boolean operands, and a `bool`-returning position such as `return semantics(...)`: a
   calibrated verdict coerces with the enclosing region (and, through the signature's
@@ -235,7 +235,7 @@ calibration set is bound (package- or module-level binding). Corpus examples tha
 
 **Non-properties, stated in the spec:** `~=` is reflexive and symmetric by construction, but
 **not transitive** — it is similarity, not equivalence
-([05 §5 guarantee map](./research/05-pl-theory-guarantees.md)). Chained rewriting that assumes
+([05 §5 guarantee map](/reference/citations/#digest-05)). Chained rewriting that assumes
 transitivity is a compile-time error.
 
 *Rejected alternative:* full provenance-semiring propagation of graded truth through all
@@ -299,7 +299,7 @@ policy-sensitive `semantics(...)` sites, not harmless class-level traits.
 Every value carries a trust label from the lattice `untrusted < validated < trusted`
 (FIDES-style product of integrity with type,
 [arXiv:2505.23643](https://arxiv.org/abs/2505.23643);
-[08](./research/08-policy-governance.md)). Sources are language constructs, so labeling is
+[08](/reference/citations/#digest-08)). Sources are language constructs, so labeling is
 nearly annotation-free: `simulate` outputs, network/file reads, and FFI returns are born
 `untrusted`; string literals and pure computation over `trusted` inputs are `trusted`.
 Sinks (`code.exec`, `proc.spawn`, SQL identifiers/fragments, tool dispatch, `ported` splice-in) require `trusted`.
@@ -322,7 +322,7 @@ produces can ever run."
 
 Sema types **effects in rows** on function signatures, Koka-style
 ([Leijen, POPL 2017](https://dl.acm.org/doi/10.1145/3009837.3009872);
-[05 §3.3](./research/05-pl-theory-guarantees.md)). This list is the **one canonical effect
+[05 §3.3](/reference/citations/#digest-05)). This list is the **one canonical effect
 vocabulary** for the whole doc set (GOVERNANCE.md §3 mirrors it and defers here):
 
 ```
@@ -360,7 +360,7 @@ same gate as `fs.*`. `fs.copy` requires source `fs.read` plus destination
   stays `code.exec`-free even when invoked elsewhere.
 - The runtime is an effect-handler stack: record/replay, mocking, batching, and policy
   enforcement are all handlers over these operations
-  ([05 §3.3](./research/05-pl-theory-guarantees.md); Pyro Poutines precedent,
+  ([05 §3.3](/reference/citations/#digest-05); Pyro Poutines precedent,
   [arXiv:1810.09538](https://arxiv.org/abs/1810.09538)).
 
 **An omitted row is inferred, never a wildcard.** Writing no `!{...}` does not grant
@@ -685,11 +685,11 @@ conformal/e-process bound under exchangeability; `best_effort` = evaluated but u
 blame-carrying labels naming the generative call at fault (gradual verification lineage:
 [Bader/Aldrich/Tanter VMCAI 2018](http://www.cs.cmu.edu/~aldrich/papers/vmcai2018-gradual-verification.pdf),
 [Gradual C0, POPL 2024](https://dl.acm.org/doi/10.1145/3632927)). The `statistical(α)` point is
-new metatheory Sema must own ([05 §6.10](./research/05-pl-theory-guarantees.md)).
+new metatheory Sema must own ([05 §6.10](/reference/citations/#digest-05)).
 
 **Language rule:** a `statistical(α)` obligation requires an active `monitor` on its input
 stream; without one it decays to `best_effort` *at the type level*
-([05 §6.7](./research/05-pl-theory-guarantees.md)). The certificate is honest only while the
+([05 §6.7](/reference/citations/#digest-05)). The certificate is honest only while the
 deployment distribution matches calibration, and `monitor` is what guards that assumption.
 The rule applies **per calibrated decision site** — every calibrated `~=` branch and
 `semantics()` guard, not only `simulate` outputs. Where no explicit `monitor` declaration

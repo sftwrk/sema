@@ -154,8 +154,9 @@ LANGUAGE §3.3 now mirrors this axiom canonically: `JudgeId` carries the (model 
 prompt/template hash, decode + seed policy, metric + tier) tuple, and the decision site's
 static type carries `(calibration id, τ, α)`.
 
-This also settles SymbolicAI's unresolved fuzzy-boolean problem
-([research/01](./research/01-symbolicai.md): `ProbabilisticBooleanMode` word-matching "true"):
+This also settles the unresolved fuzzy-boolean problem of library implementations
+([research/04 §5](./research/04-ai-native-languages.md): booleans as fuzzy word-matches; a graded
+value is not a `bool` — [Zadeh 1965](https://doi.org/10.1016/S0019-9958%2865%2990241-X)):
 **no implicit coercion of graded truth to `bool` exists in Sema.** Every branch on a semantic
 score is a declared decision site naming `(J, τ, α)` or inheriting a module-level declared
 default — never a hidden cast.
@@ -178,7 +179,7 @@ def ingest(msg: str):
 
 `model.invoke`, `model.embed`, `fs.read`, `net.connect`, `proc.spawn`, `code.gen`,
 `code.exec`, `db.read`, `db.write`, and `db.schema` are **algebraic effect operations**
-([Plotkin & Pretnar](https://arxiv.org/abs/1312.1399); row-typed as in
+([Plotkin & Power 2003](https://doi.org/10.1023/A:1023064908962); handlers per [Plotkin & Pretnar](https://arxiv.org/abs/1312.1399); row-typed as in
 [Koka, POPL 2017](https://dl.acm.org/doi/10.1145/3009837.3009872)); `policy` is a handler stack
 fixed at a scope boundary, with reachability tracked by Scala-3-style capture checking
 ([Capturing Types, TOPLAS 2023](https://se.cs.uni-tuebingen.de/publications/boruch2023capturing.pdf)).
@@ -199,13 +200,13 @@ One mechanism discharges five requirements ([research/05 §3.3](./research/05-pl
    convention.
 4. **Session types govern multi-turn protocols**: in plan→critique→revise→verify circuits,
    message *content* is stochastic but message *structure* is not; typing each conversation
-   against a multiparty session type ([Honda et al., JACM 2016](https://dl.acm.org/doi/10.1145/2827695))
+   against a multiparty session type ([Honda 1993](https://doi.org/10.1007/3-540-57208-2_35); [Honda et al., POPL 2008](https://doi.org/10.1145/1328438.1328472), journal version [JACM 2016](https://dl.acm.org/doi/10.1145/2827695))
    makes protocol fidelity, progress, and deadlock freedom deterministic compile-time facts,
    subsuming MCP-style tool schemas as degenerate two-party sessions.
 5. **Blame boundaries fall out of handler scopes** (§6.4).
 
 **Rejected alternative:** monad-transformer stacks or ad-hoc middleware/interceptor chains
-(SymbolicAI's engine pipeline, [research/01](./research/01-symbolicai.md)) — neither yields
+([Liang et al. 1995](https://doi.org/10.1145/199448.199528); library-era interceptor pipelines) — neither yields
 static confinement, and Pyro's Poutines already prove handlers cover every interception need
 in a shipped probabilistic system.
 
@@ -215,7 +216,7 @@ in a shipped probabilistic system.
 provenance)`; where evidence travels with its subject the spec writes the pair `(T, Sim)`
 (LANGUAGE §3.3; previously written `Scored[T]`, canonicalized as `(T, Sim)`). Two published
 options existed for how scores flow: propagate them through the
-program algebraically (Scallop's provenance semirings,
+program algebraically (provenance semirings, [Green et al. 2007](https://doi.org/10.1145/1265530.1265535); as in Scallop,
 [PLDI 2023](https://arxiv.org/abs/2304.04812), the most principled published semantics per
 [research/04 §2.5](./research/04-ai-native-languages.md)), or force an explicit decision at every
 boolean coercion site.
@@ -230,7 +231,7 @@ presupposes fail for our score sources (§6.2); (c) auditability — every place
 control flow is greppable. Semiring propagation is retained as a **research track** for the
 analytics/query fragment where LOTUS-style relational plans make it meaningful.
 
-**Rejected alternatives:** implicit fuzzy booleans (SymbolicAI's failure mode); global
+**Rejected alternatives:** implicit fuzzy booleans (the library-era failure mode); global
 semiring propagation (uncalibratable, laws violated); per-callsite ad-hoc thresholds with no
 declared α (unauditable — exactly the "vibes" the brief exists to kill).
 
@@ -320,8 +321,8 @@ exchangeability of calibration and deployment data
 - **Conformal risk control / Learn-then-Test** ([arXiv:2208.02814](https://arxiv.org/abs/2208.02814),
   [arXiv:2110.01052](https://arxiv.org/abs/2110.01052)) to select `~=` thresholds τ and judge
   thresholds with a certificate "false-accept ≤ α on this calibration distribution" — this is
-  the answer to SymbolicAI's open threshold question
-  ([research/01](./research/01-symbolicai.md)).
+  the answer to the open question of where τ comes from
+  ([Vovk et al. 2005](https://doi.org/10.1007/b106715); [Papadopoulos et al. 2002](https://doi.org/10.1007/3-540-36755-1_29)).
 - **Conformal factuality-style back-off** ([Mohri & Hashimoto, ICML 2024](https://proceedings.mlr.press/v235/mohri24a.html))
   as the semantics of `simulate` abstention: trade specificity for correctness ≥ 1−α.
 - A **calibration certificate** as a first-class compiled artifact:
@@ -395,7 +396,8 @@ guarantee; they may exist as diagnostics, never as the construct's semantics.
 
 ### 5.1 The obligation lattice — gradual verification extended with a statistical point
 
-Sema's unifying metatheory is **gradual verification**
+Sema's unifying metatheory is **gradual verification** (gradual typing originates with
+[Siek & Taha 2006](https://jsiek.github.io/home/siek06gradual.pdf))
 ([Bader/Aldrich/Tanter, VMCAI 2018](http://www.cs.cmu.edu/~aldrich/papers/vmcai2018-gradual-verification.pdf);
 sound & practical in [Gradual C0, POPL 2024](https://dl.acm.org/doi/10.1145/3632927)), extended
 with new lattice points. The lattice below is **canonical and shared verbatim with
@@ -454,8 +456,9 @@ And the runtime counterpart:
 > runtime, the offending value is re-typed into a failure summand (`T | SemanticsViolation` —
 > a sum, not an exception convention), carrying `(property, judge/check id, score vs τ, blame
 > label, trace ref, counterexample)`. Failed values cannot flow into non-handling code — the
-> contract *blocks*, inverting SymbolicAI's advisory `@contract` that records failure but runs
-> anyway ([research/01](./research/01-symbolicai.md)).
+> contract *blocks*, inverting the advisory decorator-style contract that records failure but runs
+> anyway ([research/04 §5](./research/04-ai-native-languages.md)); the enforced original is
+> [Meyer 1992](https://doi.org/10.1109/2.161279), blame per [Findler & Felleisen 2002](https://doi.org/10.1145/583852.581484).
 
 LANGUAGE §5.2/§5.20 now state this re-typing canonically: the failure summand is what the
 generalized `expect`/`except` construct scrutinizes, with blame- and trust-preserving
@@ -640,13 +643,13 @@ truth-predicates → Axiom J (result 3); §3.4's "coverage-driven" → mutation 
 | T3 | **Axiom J**: `semantics()` = pinned judge `(model hash, prompt, τ, seed policy, calib id, α)`; judge identity in the static type; judge change = semver-major | Ill-posedness + hallucination inevitability (§1.4 of [research/05](./research/05-pl-theory-guarantees.md)) | NL predicates as truth-valued; runtime-configurable judges outside the type |
 | T4 | Denotational semantics: sub-probability kernels in the discrete Giry monad; dual (distributional + operational) semantics with adequacy; traces first-class | PPL lineage solved this ([Staton](https://arxiv.org/abs/1601.04943), [Gen](https://dl.acm.org/doi/10.1145/3314221.3314642)) | Inventing bespoke semantics; quasi-Borel machinery everywhere (only needed at two flagged points) |
 | T5 | Gradual verification extended with `statistical(α)`: canonical lattice `proved ⊐ checked ⊐ statistical(α) ⊐ best_effort ⊐ unchecked` (shared with LANGUAGE §3.7), blame-sound boundary insertion | Only published frame for mixed obligations ([Gradual C0](https://dl.acm.org/doi/10.1145/3632927)); the statistical point is Sema's PL contribution | Full dependent types (hostile to generated/partial code); pure dynamic contracts; two disconnected systems (static + ML-ops) |
-| T6 | Effects-and-handlers spine: model/exec/fs/net as effect operations; `policy` = handler stack + capture checking; record/replay/mock/batch as handlers; session types for multi-turn protocols | One mechanism ⊨ five brief requirements ([research/05 §3.3–3.4](./research/05-pl-theory-guarantees.md)); Pyro proves it in production | Middleware/interceptor chains (SymbolicAI's failure); monad transformer stacks; dynamic-only policy brokering |
+| T6 | Effects-and-handlers spine: model/exec/fs/net as effect operations; `policy` = handler stack + capture checking; record/replay/mock/batch as handlers; session types for multi-turn protocols | One mechanism ⊨ five brief requirements ([research/05 §3.3–3.4](./research/05-pl-theory-guarantees.md)); Pyro proves it in production | Middleware/interceptor chains (the library-era failure); monad transformer stacks; dynamic-only policy brokering |
 | T7 | Verifier-inheritance typing rule + no-laundering norm; typed retry budgets guarantee termination; E[retries] ≤ 4/δ demoted to a per-site cost model with journal-estimated, monitored δ | [research/05 §4.4](./research/05-pl-theory-guarantees.md); [4/δ](https://arxiv.org/abs/2512.02080) | Treating judge-approved outputs as verified; unbounded retry loops (DSPy `Assert` deprecation, [research/04 §2.3](./research/04-ai-native-languages.md)); presenting 4/δ with unknown δ as a termination guarantee |
-| T8 | Graded truth: threshold-at-decision with first-class `Sim` evidence (`(T, Sim)` pairing); declared `(J, τ, α)` at every boolean coercion; semiring propagation deferred to a research track | Conformal certificates live at decision points; similarity laws fail; auditability | Implicit fuzzy bool (SymbolicAI); Scallop-style global semiring propagation for v1 |
+| T8 | Graded truth: threshold-at-decision with first-class `Sim` evidence (`(T, Sim)` pairing); declared `(J, τ, α)` at every boolean coercion; semiring propagation deferred to a research track | Conformal certificates live at decision points; similarity laws fail; auditability | Implicit fuzzy bool (the library-era anti-pattern); Scallop-style global semiring propagation for v1 |
 | T9 | S(α) via conformal risk control / Learn-then-Test with first-class calibration certificates; uncertainty probes as an optional field on generative values | Finite-sample distribution-free bounds ([CRC](https://arxiv.org/abs/2208.02814)); on-device probes ([arXiv:2406.15927](https://arxiv.org/abs/2406.15927)) | Softmax-confidence heuristics; uncalibrated thresholds; cloud-scale ensembles as the default |
 | T10 | `monitor` = compile-time sketch profile + runtime conformal e-process; three-valued verdicts; **monitor-or-decay** coupling rule | Only anytime-valid tests give unbounded-horizon false-alarm ≤ α ([Ramdas](https://arxiv.org/abs/2210.01948)); LOTUS shows gold-relative bounds work in practice ([research/04 §2.4](./research/04-ai-native-languages.md)) | Windowed p-value drift tests as semantics; monitors as optional observability |
 | T11 | Default-on verification (`assure`; the brief's `testable` retired — LANGUAGE D6): properties+generators primary, mutation-adequacy-gated green, three-valued verdict, Assured-LLMSE filter invariant, contracts-in-the-type as cache firewalls | 50× mutant-kill density ([OOPSLA'25](https://dl.acm.org/doi/10.1145/3764068)); EvalPlus laundering; Salsa red-green ([research/09](./research/09-verification-testing.md)) | Coverage-gated green (brief's sketch — overridden by evidence); LLM-written unit tests as primary artifact |
-| T12 | Semantic type error + `SemanticsViolation` as a blocking sum type with blame; structured machine-consumable diagnostics | Contract-that-never-blocks failure mode ([research/01](./research/01-symbolicai.md)); correct blame ([POPL'11](https://www2.ccs.neu.edu/racket/pubs/popl11-dfff.pdf)) | Advisory contracts; string exceptions; blame-free checks |
+| T12 | Semantic type error + `SemanticsViolation` as a blocking sum type with blame; structured machine-consumable diagnostics | Contract-that-never-blocks failure mode ([research/04 §5](./research/04-ai-native-languages.md)); enforced contracts as originated ([Meyer 1992](https://doi.org/10.1109/2.161279); [Findler & Felleisen 2002](https://doi.org/10.1145/583852.581484)); correct blame ([POPL'11](https://www2.ccs.neu.edu/racket/pubs/popl11-dfff.pdf)) | Advisory contracts; string exceptions; blame-free checks |
 | T13 | Determinism envelope: pinned model_ids, dual regime (record/replay toolchain; seeded+journaled runtime), atomic gates, governed healing gauntlet | AION artifact discipline ([research/02](./research/02-aion-os.md)); self-repair evidence ([research/10](./research/10-self-healing-drift.md)) | On-the-fly compile-time codegen; floating model refs; heal-in-place without gates |
 
 ---
@@ -665,7 +668,7 @@ truth-predicates → Axiom J (result 3); §3.4's "coverage-driven" → mutation 
 - **Q3 — Nonconformity scores for `monitor` over structured/generative outputs.** Which score
   over embedding space (and which embedding model, versioned how) is right for compile-time
   distribution capture is an open design choice, not settled science; interacts with the
-  VERTEX reference-free problem ([research/01](./research/01-symbolicai.md)).
+  reference-free trajectory-evaluation problem.
 - **Q4 — Reasoning cost of constrained emission with 2026 models.** How much of the
   CRANE/format-restriction degradation persists under two-phase emission needs a fresh in-house
   benchmark before LANGUAGE.md freezes `simulate`'s default emission mode.

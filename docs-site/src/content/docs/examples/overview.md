@@ -108,9 +108,9 @@ Focused tours of the surface syntax and the native AI capabilities.
 
 ## The neurosymbolic port
 
-`examples/neurosymbolic-port/` is a special corpus: it ports patterns from the
-Python **SymbolicAI** framework and a deep-research agent to Sema
-and **proves the ports are equivalent** to the originals on their deterministic
+`examples/neurosymbolic-port/` is a special corpus: it reproduces in Sema the
+behaviour of the hand-rolled Python patterns it replaces, and **proves the
+reproductions are equivalent** to those patterns on their deterministic
 cores. Each pattern lives in its own subproject with a `src/main.sema` whose
 `main()` returns a vector compared against a golden emitted by the Python
 reference (`reference/<name>_ref.py`), asserted in
@@ -119,11 +119,11 @@ needed at test time.
 
 The subprojects (`belief/`, `provenance/`, `usage/`, `budget/`, `cache/`,
 `loop/`, `document/`, `meter/`, `dedup/`, `purify/`) each replace a chunk of
-hand-threaded Python — a `BeliefTracker`, a `MetadataTracker`, `(result, usage)`
-tuples, a ~300-line agentic while-loop — with a Sema standard-library construct or
-a native scope. Because the ports now `import` from `std.*`, the equivalence tests
-prove the **standard library itself** matches the reference Python. Each subproject
-is a runnable Sema project:
+hand-threaded Python — a Beta-Bernoulli confidence tracker, a heavyweight usage
+tracker, `(result, usage)` tuples, a long agentic search loop — with a Sema
+standard-library construct or a native scope. Because the ports now `import` from
+`std.*`, the equivalence tests prove the **standard library itself** matches the
+reference Python. Each subproject is a runnable Sema project:
 
 ```bash
 sema run examples/neurosymbolic-port/loop

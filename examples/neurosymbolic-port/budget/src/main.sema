@@ -1,9 +1,10 @@
 """Neurosymbolic port ② — budget consumption arithmetic.
 
-The reference deep loop recomputes `budget_consumed = min(1, max(iter_ratio,
-time_ratio))` by hand every iteration to drive its stop condition. The design
-note proposes a queryable `with budget(...)` scope so this becomes `b.spent_ratio`;
-this port matches the raw arithmetic, proven against `../reference/budget_ref.py`.
+A long hand-rolled agentic search loop recomputes `budget_consumed = min(1,
+max(iter_ratio, time_ratio))` on every iteration to drive its stop condition.
+The design note proposes a queryable `with budget(...)` scope so this becomes
+`b.spent_ratio`; this port matches the raw arithmetic, proven against
+`../reference/budget_ref.py`.
 """
 
 struct Case:

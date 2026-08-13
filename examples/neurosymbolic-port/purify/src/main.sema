@@ -1,12 +1,12 @@
 """Neurosymbolic port ⑧ — semantic dedup/purify (deterministic merge core).
 
-A hand-rolled `_purify_facts` (~120 lines) embeds facts, clusters them (HDBSCAN),
-LLM-merges each cluster, and rebuilds ids + a citation map. The clustering backend
-and the LLM merge are non-deterministic — in Sema the clustering is one verb,
-`semantic.cluster`/`semantic.dedup` (tested behaviorally). What must be *correct*
-regardless of backend is the citation-union + renumber logic, ported here and
-proven identical to `../reference/purify_ref.py` (`equiv_purify`) over the same
-fixed clustering.
+A hand-rolled embed-cluster-merge dedup routine embeds facts, clusters them
+(HDBSCAN), LLM-merges each cluster, and rebuilds ids + a citation map. The
+clustering backend and the LLM merge are non-deterministic — in Sema the
+clustering is one verb, `semantic.cluster`/`semantic.dedup` (tested behaviorally).
+What must be *correct* regardless of backend is the citation-union + renumber
+logic, expressed here and proven identical to `../reference/purify_ref.py`
+(`equiv_purify`) over the same fixed clustering.
 """
 
 from std.collections import dedup_ints, join_ints

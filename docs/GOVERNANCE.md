@@ -49,8 +49,8 @@ this document.
 
 *Rejected alternatives:* pure runtime policy engine (OPA-sidecar style — not analyzable, hot-path
 cost, check-shaped); pure static effects with no runtime broker (cannot govern dynamic
-resources, budgets, or FFI); retrofitting ocap onto a Python-hosted library (SymbolicAI's
-position — voided by a single reflection escape, see [08 §2.1](./research/08-policy-governance.md)).
+resources, budgets, or FFI); retrofitting ocap onto a Python-hosted library (voided
+by a single reflection escape, see [08 §2.1](./research/08-policy-governance.md)).
 
 ---
 
@@ -117,7 +117,9 @@ confinement, process-level blast radius", and this document makes the same claim
 ### 3.1 Capabilities: unforgeable, typed, deny-composed
 
 A **capability** is an unforgeable runtime value of built-in type `Cap[R]` for a resource
-class `R` drawn from a closed, language-defined effect vocabulary:
+class `R` drawn from a closed, language-defined effect vocabulary — capabilities as unforgeable
+authority originate with [Dennis & Van Horn 1966](https://doi.org/10.1145/365230.365252), least privilege with
+[Saltzer & Schroeder 1975](https://doi.org/10.1109/PROC.1975.9939):
 
 ```
 model.invoke  model.embed   model.load
@@ -389,7 +391,8 @@ boundary — [07 digest](./research/07-interop.md)); kernel-module/LSM as a requ
 
 ### 6.1 The lattice
 
-Every value carries an integrity label from a small product lattice, FIDES-style
+Every value carries an integrity label from a small product lattice (information-flow lattices
+originate with [Denning 1976](https://doi.org/10.1145/360051.360056)), FIDES-style
 (confidentiality × integrity × type-provenance,
 [arXiv:2505.23643](https://arxiv.org/abs/2505.23643)); for v1 the load-bearing axis is
 integrity, ordered by trust (`untrusted` is bottom):

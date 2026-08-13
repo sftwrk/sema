@@ -1,5 +1,5 @@
-# Semantic operations + processing pipeline (§5.30) — the SymbolicAI primitive
-# surface as first-party Sema: the `~` sigil, the `semantic` namespace, and a
+# Semantic operations + processing pipeline (§5.30) — the neurosymbolic verb
+# surface in Sema: the `~` sigil, the `semantic` namespace, and a
 # `with pipeline(...)` that pre/post-processes and self-repairs.
 
 struct Person:

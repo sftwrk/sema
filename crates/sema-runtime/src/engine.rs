@@ -199,8 +199,8 @@ pub fn simulate_call(interp: &mut Interp, ctx: &Ctx, def: &Rc<FnDef>) -> ExecRes
     // is rendered from the sem descriptor, the inputs, and the return schema, then
     // generated and decoded into the declared type. With no backend, `simulate`
     // fails loud (`SimulationUnavailable`) unless `[engine] deterministic` is set
-    // — then the byte-identical schema-fill runs so the neurosymbolic-port
-    // equivalence tests stay reproducible (§5.5, D-log). Never a silent mock.
+    // — then the byte-identical schema-fill runs so the stdlib equivalence
+    // tests stay reproducible (§5.5, D-log). Never a silent mock.
     let base = match agent_executor_generate(interp, ctx, def, &ret_name)? {
         Some(value) => value,
         None => match agent_tools_generate(interp, ctx, def, &ret_name)? {

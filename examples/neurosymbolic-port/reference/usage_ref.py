@@ -1,85 +1,80 @@
 #!/usr/bin/env python3
-"""Faithful, stdlib-only reference for SymbolicAI usage accounting.
+"""Reference implementation of token accounting and cost estimation, stdlib-only.
 
-Transcribed from `RuntimeInfo.__add__` (symbolicai/symai/utils.py) and the
-`estimate_cost` used in `tests/test_components.py`. This is the deterministic
-core that `MetadataTracker` (~470 lines of per-provider token math) exists to
-feed. In Sema this becomes a small struct + one cost function — and, ultimately,
-an ambient meter (see the design note); this port proves the arithmetic matches.
+Every model call comes back with a handful of counters — prompt, completion,
+reasoning and cached tokens, plus the call itself — so anything that wants to
+report what a run cost has to accumulate those field by field and then price the
+total. The accumulation is a record that adds field-wise; the pricing is one
+formula charging uncached input, cached input, output and per-call fees at their
+own rates.
+
+Equivalence oracle for `std.usage` (`../usage/src/main.sema`), which is the record
+the ambient meter scope accumulates into.
 
 Run via the operator-named interpreter:  "$SEMA_PYTHON" usage_ref.py
 """
 from __future__ import annotations
 
-
-class Usage:
-    """Mirrors RuntimeInfo's 8 accumulated fields."""
-
-    def __init__(self, prompt=0, completion=0, reasoning=0, cached=0, calls=0, total=0, cost=0.0):
-        self.prompt_tokens = prompt
-        self.completion_tokens = completion
-        self.reasoning_tokens = reasoning
-        self.cached_tokens = cached
-        self.total_calls = calls
-        self.total_tokens = total
-        self.cost_estimate = cost
-
-    def __add__(self, o: "Usage") -> "Usage":
-        return Usage(
-            self.prompt_tokens + o.prompt_tokens,
-            self.completion_tokens + o.completion_tokens,
-            self.reasoning_tokens + o.reasoning_tokens,
-            self.cached_tokens + o.cached_tokens,
-            self.total_calls + o.total_calls,
-            self.total_tokens + o.total_tokens,
-            self.cost_estimate + o.cost_estimate,
-        )
+from typing import NamedTuple
 
 
-def estimate_cost(u: Usage, pricing: dict) -> float:
-    """Exactly the test's cost model: (prompt-cached)*in + cached*cached_in +
-    completion*out + calls*call."""
-    input_cost = (u.prompt_tokens - u.cached_tokens) * pricing.get("input", 0)
-    cached_input_cost = u.cached_tokens * pricing.get("cached_input", 0)
-    output_cost = u.completion_tokens * pricing.get("output", 0)
-    call_cost = u.total_calls * pricing.get("calls", 0)
-    return input_cost + cached_input_cost + output_cost + call_cost
+class Usage(NamedTuple):
+    """One call's counters, or the field-wise total of several."""
+
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    reasoning_tokens: int = 0
+    cached_tokens: int = 0
+    total_calls: int = 0
+    total_tokens: int = 0
+    cost_estimate: float = 0.0
+
+    def __add__(self, other: "Usage") -> "Usage":
+        return Usage(*(mine + theirs for mine, theirs in zip(self, other)))
 
 
-# A fixed set of per-call usage records (as a MetadataTracker would surface),
-# and a pricing table (gpt-4.1-mini-ish, $/token).
+class Pricing(NamedTuple):
+    """Rates per token, or per call for `per_call`; a rate left out is free."""
+
+    uncached_input: float = 0.0
+    cached_input: float = 0.0
+    output: float = 0.0
+    per_call: float = 0.0
+
+
+def price(usage: Usage, rates: Pricing) -> float:
+    """Cached prompt tokens bill at the cached rate, the remaining prompt tokens at
+    the input rate; completions and calls are charged on top."""
+    uncached = usage.prompt_tokens - usage.cached_tokens
+    return (
+        uncached * rates.uncached_input
+        + usage.cached_tokens * rates.cached_input
+        + usage.completion_tokens * rates.output
+        + usage.total_calls * rates.per_call
+    )
+
+
 CALLS = [
-    Usage(prompt=1000, completion=200, reasoning=0, cached=100, calls=1, total=1200),
-    Usage(prompt=500, completion=800, reasoning=300, cached=0, calls=1, total=1300),
-    Usage(prompt=2000, completion=150, reasoning=0, cached=500, calls=1, total=2150),
+    Usage(prompt_tokens=1000, completion_tokens=200, cached_tokens=100, total_calls=1,
+          total_tokens=1200),
+    Usage(prompt_tokens=500, completion_tokens=800, reasoning_tokens=300, total_calls=1,
+          total_tokens=1300),
+    Usage(prompt_tokens=2000, completion_tokens=150, cached_tokens=500, total_calls=1,
+          total_tokens=2150),
 ]
-PRICING = {
-    "input": 0.40 / 1e6,
-    "cached_input": 0.10 / 1e6,
-    "output": 1.60 / 1e6,
-    "calls": 0.0,
-}
+RATES = Pricing(uncached_input=0.40 / 1e6, cached_input=0.10 / 1e6, output=1.60 / 1e6)
 
 
-def r6(x: float) -> float:
-    return round(x, 6)
+def field_value(value) -> str:
+    """Token counts print as integers; the cost is quantized to six decimals."""
+    return str(round(value, 6)) if isinstance(value, float) else str(value)
 
 
 def main() -> None:
-    total = Usage()
-    for c in CALLS:
-        total = total + c
-    total.cost_estimate = estimate_cost(total, PRICING)
-    lines = [
-        f"prompt_tokens={total.prompt_tokens}",
-        f"completion_tokens={total.completion_tokens}",
-        f"reasoning_tokens={total.reasoning_tokens}",
-        f"cached_tokens={total.cached_tokens}",
-        f"total_calls={total.total_calls}",
-        f"total_tokens={total.total_tokens}",
-        f"cost_estimate={r6(total.cost_estimate)}",
-    ]
-    print("\n".join(lines))
+    totals = sum(CALLS, Usage())
+    billed = totals._replace(cost_estimate=price(totals, RATES))
+    for name, value in zip(Usage._fields, billed):
+        print(f"{name}={field_value(value)}")
 
 
 if __name__ == "__main__":

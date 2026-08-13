@@ -1,9 +1,9 @@
 """std.usage — model usage accounting (design ①).
 
-Accumulate token usage across calls and price it. Replaces hand-rolled
-`(result, usage)` tuple threading and SymbolicAI's ~470-line MetadataTracker.
-`Pricing` is passed in by the caller — rates are never hardcoded. (For ambient,
-automatic accounting see the `with meter as u:` scope, §3.6.)
+Accumulate token usage across calls and price it. A `Usage` value threads through
+a run and adds compositionally; `Pricing` is passed in by the caller — rates are
+never hardcoded. (For ambient, automatic accounting see the `with meter as u:`
+scope, §3.6.)
 """
 
 pub struct Usage:

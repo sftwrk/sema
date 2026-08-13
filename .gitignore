@@ -35,3 +35,6 @@ examples/trial-safety/state/last-safety-batch.json
 crates/sema-py/target/
 crates/sema-node/target/
 experiments/interop/node/sema.node
+
+# review-tool scratch
+.rvtmp/

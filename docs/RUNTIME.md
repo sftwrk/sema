@@ -423,11 +423,12 @@ projection; internal model keys on symbol IDs + value hashes that join the SMG
 2. **Structured concurrency + supervision trees as language semantics.** Sema owns its
    actor/supervision semantics (they are language constructs, not an exposed library): OTP's
    restart strategies, permanent/transient/temporary child taxonomy, and restart-intensity
-   escalation transfer directly ([Erlang sup_princ](https://www.erlang.org/doc/system/sup_princ.html);
+   escalation transfer directly ([Armstrong 2003](https://erlang.org/download/armstrong_thesis_2003.pdf);
+   [Erlang sup_princ](https://www.erlang.org/doc/system/sup_princ.html);
    [./research/10-self-healing-drift.md](./research/10-self-healing-drift.md) §2). Implemented on
    the async runtime (ractor/kameo-style), not on BEAM.
-3. **Parallel-by-default circuits.** Independent branches of a computational circuit (SymbolicAI
-   lineage) execute in parallel by default; the compiler proves independence from the IR (effects +
+3. **Parallel-by-default circuits.** Independent branches of a computational circuit execute in
+   parallel by default; the compiler proves independence from the IR (effects +
    data deps are visible in the `sema` dialect), and the scheduler fuses parallel semantic ops into
    batches (§2.5). Sequential execution is what requires annotation, not parallelism.
 
@@ -528,7 +529,8 @@ extractors; the graph is true by construction
 
 **Decision (RT-13).** Every nondeterministic boundary event — model call, `simulate` I/O, semantic
 predicate evaluation, tap collector record, event emission (§6.1), policy decision, contract check, healing act, foreign call at the FFI seam —
-is a **hash-chained, content-addressed, seed-carrying event** appended to the journal. Schema v0 is
+is a **hash-chained, content-addressed, seed-carrying event** appended to the journal
+([Haber & Stornetta 1991](https://doi.org/10.1007/BF00196791); hash trees per [Merkle, CRYPTO 1989](https://doi.org/10.1007/0-387-34805-0_21)). Schema v0 is
 AION's `aion-eventlog` schema adopted verbatim (event = timestamp, principal, capability scope,
 kind, `model_id`, payload CID, prev-CID chain per session; 375 lines, tested, tamper-evident —
 [./research/02-aion-os.md](./research/02-aion-os.md) §4, §6.1), hardened with segmenting, fsync

@@ -17,7 +17,7 @@ pub def memoize(fn, args) -> any !{memory.read, memory.write}:
 
 # Cross-run memoization: persist the JSON-encoded result under
 # `.sema/cache/<hash>.json`, keyed by (callee, arguments). Survives process
-# restarts, replacing a hand-built `cache_or_load` pickle path.
+# restarts, so a later run reuses the stored result.
 pub def memoize_disk(fn, args) -> any !{fs.read, fs.write}:
     key = str(fn) + ":" + str(args)
     path = ".sema/cache/" + str(hash(key)) + ".json"

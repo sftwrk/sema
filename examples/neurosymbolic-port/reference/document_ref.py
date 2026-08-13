@@ -1,57 +1,70 @@
 #!/usr/bin/env python3
-"""Faithful, stdlib-only reference for report assembly.
+"""Reference implementation of deterministic report rendering, stdlib-only.
 
-Transcribed from a `WriteExecutor._assemble_report` routine: assemble a research report
-(title, context, confidence, takeaways, TOC, section bodies, conclusion) into
-markdown. This is the *render* half of pattern ⑦ (typed document IR): the model
-fills a typed structure and rendering is a deterministic, testable function — no
-regex repair of freeform LLM markdown (contrast `assemble_basic_answer`, which
-`re.sub`-patches list/bullet/spacing quirks precisely because the doc is a string).
+When a report is held as one long string, assembling it means gluing fragments
+together and then patching the result with regexes — repairing bullet spacing and
+stray blank lines after the fact. Holding it as a typed value instead makes
+rendering a single deterministic function: a model fills in the fields, and
+turning those fields into markdown is ordinary code with nothing left to repair.
 
-Newlines are represented as the two-char sequence \\n so the golden stays a single
-line for the key=value harness. The Sema port emits the same.
+Equivalence oracle for `std.document` — the `Report` value and its `render`, which
+the Sema port (`../document/src/main.sema`) mirrors. Line breaks are emitted as the
+two-character sequence \\n so the whole report stays on one line for the key=value
+harness; the Sema port does the same.
 
 Run via the operator-named interpreter:  "$SEMA_PYTHON" document_ref.py
 """
 from __future__ import annotations
 
-NL = "\\n"  # literal backslash-n; stands in for a newline in the single-line golden
+from dataclasses import dataclass
+
+BREAK = "\\n"
 
 
-def fmt1(x: float) -> str:
-    return f"{x:.1f}"
+@dataclass(frozen=True)
+class Report:
+    """Everything a rendered report needs, with no markdown in it yet."""
+
+    title: str
+    summary: str
+    takeaways: tuple[str, ...]
+    section_titles: tuple[str, ...]
+    sections: str
+    conclusion: str
+    confidence: float | None = None
+    rationale: str = ""
 
 
-def render(title, context, confidence, rationale, takeaways, section_titles, sections_text, conclusion):
-    parts = ["# " + title, "", "_" + context + "_", "", "---", ""]
-    if confidence is not None:
-        parts += ["Confidence: **" + fmt1(confidence * 100) + "%**", "", rationale, ""]
-    parts += ["## Key Takeaways", ""]
-    for t in takeaways:
-        parts.append("* " + t)
-    parts += ["", "## Table of Contents", ""]
-    for st in section_titles:
-        parts.append("- " + st)
-    parts += ["- Conclusion", "- References"]
-    parts += ["", "---", "", sections_text, "", "---", "", "## Conclusion", "", conclusion]
-    return NL.join(parts)
+def render(report: Report) -> str:
+    """Heading, framing summary, optional confidence, takeaways, table of contents,
+    the section bodies as given, then the conclusion."""
+    out = [f"# {report.title}", "", f"_{report.summary}_", "", "---", ""]
+    if report.confidence is not None:
+        percent = format(report.confidence * 100, ".1f")
+        out.extend([f"Confidence: **{percent}%**", "", report.rationale, ""])
+    out.extend(["## Key Takeaways", ""])
+    out.extend(f"* {point}" for point in report.takeaways)
+    out.extend(["", "## Table of Contents", ""])
+    out.extend(f"- {name}" for name in report.section_titles)
+    out.extend(["- Conclusion", "- References", "", "---", ""])
+    out.extend([report.sections, "", "---", "", "## Conclusion", "", report.conclusion])
+    return BREAK.join(out)
 
 
-TITLE = "Research Findings"
-CONTEXT = "A synthesized overview."
-CONFIDENCE = 0.87
-RATIONALE = "Grounded in multiple sources."
-TAKEAWAYS = ["First point.", "Second point."]
-SECTION_TITLES = ["Alpha", "Beta"]
-SECTIONS_TEXT = NL.join(["## Alpha", "", "Body A [1].", "", "## Beta", "", "Body B [2]."])
-CONCLUSION = "In summary, the evidence converges."
+FINDINGS = Report(
+    title="Research Findings",
+    summary="A synthesized overview.",
+    takeaways=("First point.", "Second point."),
+    section_titles=("Alpha", "Beta"),
+    sections=BREAK.join(["## Alpha", "", "Body A [1].", "", "## Beta", "", "Body B [2]."]),
+    conclusion="In summary, the evidence converges.",
+    confidence=0.87,
+    rationale="Grounded in multiple sources.",
+)
 
 
 def main() -> None:
-    report = render(
-        TITLE, CONTEXT, CONFIDENCE, RATIONALE, TAKEAWAYS, SECTION_TITLES, SECTIONS_TEXT, CONCLUSION
-    )
-    print("report=" + report)
+    print("report=" + render(FINDINGS))
 
 
 if __name__ == "__main__":

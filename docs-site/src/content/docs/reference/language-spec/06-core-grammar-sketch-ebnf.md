@@ -4,12 +4,12 @@ description: "Sema language specification — §6 Core grammar sketch (EBNF)."
 sidebar:
   order: 60
 ---
-> Generated from `docs/LANGUAGE.md` §6. This is the normative specification; for a guided tour see the Language and Neurosymbolic sections.
+> Generated from `docs/LANGUAGE.md` §6. This is the normative specification; for a guided tour see the Language and Neurosymbolic sections. Citation keys like `05 §4.4` resolve on [Citations & Sources](/reference/citations/).
 
 Illustrative excerpt of the reference PEG, restricted to the constructs above (full grammar is
 a toolchain artifact; the tree-sitter grammar and the constrained-decoding GBNF are
 co-maintained with a CI drift check against it — single-sourcing is not a commitment,
-TOOLCHAIN.md D8 — [12 §8](./research/12-syntax-dx.md)). Soft keywords marked `?`.
+TOOLCHAIN.md D8 — [12 §8](/reference/citations/#digest-12)). Soft keywords marked `?`.
 
 ```text
 file            = { statement } ;
@@ -440,7 +440,7 @@ format_spec     = { FORMAT_CHAR } ;
 The normative grammar is a PEG; the published machine-readable CFG/GBNF export
 **overapproximates** it, so grammar-constrained decoding raises the syntactic-validity rate
 of *generated* Sema but the reference parser's post-check remains the decider — masks alone
-are not the guarantee (THEORY.md T2; [05 §1.3](./research/05-pl-theory-guarantees.md);
+are not the guarantee (THEORY.md T2; [05 §1.3](/reference/citations/#digest-05);
 [grammar prompting, NeurIPS 2023](https://arxiv.org/abs/2305.19234)).
 
 ---

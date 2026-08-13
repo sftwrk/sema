@@ -19,8 +19,8 @@ from std.provenance import Cit, Doc, build_url_to_id, rewrite
 
 When you combine several model outputs, their per-document `[1]`, `[2]` markers
 collide and lose meaning. Reconciling them into one global bibliography is
-fiddly bookkeeping (typically a `_build_url_to_id_mapping` +
-`_rewrite_text_with_global_ids` pair). `std.provenance` standardizes it so
+fiddly bookkeeping (typically hand-rolled citation-id allocation paired with
+marker rewriting). `std.provenance` standardizes it so
 citations survive assembly — the traceability half of provenance. For the broader
 concept, see [Provenance](/governance/provenance/).
 

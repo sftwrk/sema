@@ -17,7 +17,7 @@ The review gate accepts the founder sketch as the baseline, with these evidence-
 | Compile/test distribution as runtime baseline | Compiled sketches are priors; production burn-in arms the runtime null before `degrade` or `heal` claims | [RUNTIME.md](./RUNTIME.md), [OPEN-QUESTIONS.md](./OPEN-QUESTIONS.md) OQ-01/OQ-04 |
 | One `native` construct for bind and translation | Split into `native` bind and `ported` translation with differential gates (keyword fixed as `ported`, LANGUAGE.md D9) | [INTEROP.md](./INTEROP.md) |
 | Self-healing means autonomous codebase growth | v0.x supports repair and descriptor-space adaptation; autonomous feature growth is future work behind human/policy widening | [LANGUAGE.md](./LANGUAGE.md), [RUNTIME.md](./RUNTIME.md) |
-| SymbolicAI-style overloaded operators | Promoted to typed `operator` / `simulate operator` declarations with effect rows, policies, contracts, and monitor obligations | [LANGUAGE.md](./LANGUAGE.md), [SYNTAX.md](./SYNTAX.md) |
+| Library-style overloaded semantic operators | Promoted to typed `operator` / `simulate operator` declarations with effect rows, policies, contracts, and monitor obligations | [LANGUAGE.md](./LANGUAGE.md), [SYNTAX.md](./SYNTAX.md) |
 | Pydantic-style field descriptions | Promoted to `sem` descriptors at field, struct, function, operator, and bridge boundaries, with refinements and boundary normalizers where needed | [LANGUAGE.md](./LANGUAGE.md), [SYNTAX.md](./SYNTAX.md) |
 | Inline Python/TS/C adoption path | Default to normal native files plus typed Sema `bridge` declarations; inline foreign blocks are small trusted glue, and generated/policy-critical foreign code is isolated | [INTEROP.md](./INTEROP.md), [SYNTAX.md](./SYNTAX.md) |
 | String/SQL interpolation and pattern matching | Native `f"..."`, `sql"..."`, `re"..."`, `match` cases, typed captures, and `validate` boundaries with semantic checks and policy-visible database effects | [LANGUAGE.md](./LANGUAGE.md), [SYNTAX.md](./SYNTAX.md) |
@@ -29,15 +29,48 @@ The review gate accepts the founder sketch as the baseline, with these evidence-
 | Hundreds/thousands of always-resident models | Thousands of named model values, backed by few resident bases, adapters, paging, and pinned artifacts | [RUNTIME.md](./RUNTIME.md) |
 | Python/TS feel native | Performance interop is first-class, but guarantee strength degrades at FFI boundaries; generated/untrusted foreign code is isolated | [INTEROP.md](./INTEROP.md), [GOVERNANCE.md](./GOVERNANCE.md) |
 
-## 1. Lineage & context
+## 1. Context
 
-The founder's prior work defines the trajectory this language completes:
+The prior work below defines the problem space this language addresses:
 
-- **SymbolicAI** ([ExtensityAI/symbolicai](https://github.com/ExtensityAI/symbolicai), paper [arXiv:2402.00854](https://arxiv.org/abs/2402.00854), benchmark [ExtensityAI/benchmark](https://github.com/ExtensityAI/benchmark)) — an early neuro-symbolic / agentic-workflow framework: everything-is-a-Symbol, operator overloading over generative calls, data contracts, templates and few-shot-guided operators, validators (syntactic *and* semantic), plan generation, engine/tool integrations (Wolfram Alpha, calculators, parsers), composition of generative + symbolic computation into long-horizon "computational circuits". Hosted in Python to inherit the ML ecosystem.
+- **Library-level neurosymbolic frameworks** — the Python-hosted generation of neuro-symbolic / agentic-workflow libraries: everything-is-a-wrapper-value, operator overloading over generative calls, data contracts, templates and few-shot-guided operators, validators (syntactic *and* semantic), plan generation, engine/tool integrations (Wolfram Alpha, calculators, parsers), composition of generative + symbolic computation into long-horizon "computational circuits". Hosted in Python to inherit the ML ecosystem.
 - **Cortex** (this workspace) — harness-level governance evolution: policies, hooks, verification gates, semantic validation, package/deploy governance, governed agent runtimes (`cortex code`, claude_govern), `.agents/` rules. Demonstrates that reliability today lives in the harness.
 - **Synapse** — agentic planning/validation library: plan → validate → execute → verify loops, adversarial self-verification, multi-phase patterns.
 - **AION** (`/Users/xpitfire/workspace/GitHub/aion`) — AI-native OS position paper + Rust reference scaffolding: kernel-adjacent embedding/language engines always resident in memory, semantic memory, event log, policy crate, on-device llama.cpp models, structured/validated LLM tool decisions.
 - **Research direction: dynamical/chaotic systems & robotics** — on-device intelligent systems that synthesize and evolve code at runtime (e.g., differential equations generated from sensor/actuator context, revised as the environment shifts), where prediction is only valid to a finite horizon and cloud round-trips are impossible. This is the forcing function: embedded, real-time, adaptive, **verified-at-generation** software.
+
+### 1.1 Where the patterns come from
+
+Sema does not invent the mechanisms it makes native; it moves published, well-understood
+patterns from libraries and harnesses into language semantics. Each pattern below is credited to
+its originating work; most are cited again at the construct that adopts them in
+[LANGUAGE.md](./LANGUAGE.md), [THEORY.md](./THEORY.md), [GOVERNANCE.md](./GOVERNANCE.md), and
+[RUNTIME.md](./RUNTIME.md).
+
+| Pattern Sema makes native | Origin |
+|---|---|
+| Contracts as pre/postconditions and invariants (`require`/`ensure`/`invariant`) | Meyer, *Applying 'design by contract'*, IEEE Computer 25(10), 1992 — [doi:10.1109/2.161279](https://doi.org/10.1109/2.161279) |
+| Contract enforcement across higher-order boundaries, with blame | Findler & Felleisen, *Contracts for higher-order functions*, ICFP 2002 — [doi:10.1145/583852.581484](https://doi.org/10.1145/583852.581484); blame correctness: Dimoulas et al., POPL 2011 — [doi:10.1145/1926385.1926410](https://doi.org/10.1145/1926385.1926410) |
+| Refinement predicates in types, SMT-discharged | Freeman & Pfenning, *Refinement types for ML*, PLDI 1991 — [doi:10.1145/113445.113468](https://doi.org/10.1145/113445.113468); Rondon et al., *Liquid types*, PLDI 2008 — [doi:10.1145/1375581.1375602](https://doi.org/10.1145/1375581.1375602) |
+| Mixing static proof with runtime checking on one lattice | Siek & Taha, *Gradual typing for functional languages*, Scheme Workshop 2006 — [PDF](https://jsiek.github.io/home/siek06gradual.pdf); Bader, Aldrich & Tanter, *Gradual program verification*, VMCAI 2018 — [doi:10.1007/978-3-319-73721-8_2](https://doi.org/10.1007/978-3-319-73721-8_2) |
+| Typed holes for incomplete programs (`todo`) | Omar et al., *Hazelnut*, POPL 2017 — [doi:10.1145/3009837.3009900](https://doi.org/10.1145/3009837.3009900) |
+| Effects as algebraic operations; `policy` as a handler stack | Plotkin & Power, *Algebraic operations and generic effects*, 2003 — [doi:10.1023/A:1023064908962](https://doi.org/10.1023/A:1023064908962); Plotkin & Pretnar, *Handlers of algebraic effects*, ESOP 2009 — [doi:10.1007/978-3-642-00590-9_7](https://doi.org/10.1007/978-3-642-00590-9_7) (rejected alternative: monad-transformer stacks, Liang, Hudak & Jones, POPL 1995 — [doi:10.1145/199448.199528](https://doi.org/10.1145/199448.199528)) |
+| Unforgeable capabilities; attenuation-only delegation | Dennis & Van Horn, *Programming semantics for multiprogrammed computations*, CACM 9(3), 1966 — [doi:10.1145/365230.365252](https://doi.org/10.1145/365230.365252); Miller, *Robust Composition*, PhD thesis, 2006 — [PDF](https://papers.agoric.com/assets/pdf/papers/robust-composition.pdf) |
+| Least privilege as a design rule for `policy` | Saltzer & Schroeder, *The protection of information in computer systems*, Proc. IEEE 63(9), 1975 — [doi:10.1109/PROC.1975.9939](https://doi.org/10.1109/PROC.1975.9939) |
+| `untrusted` labels and taint that cannot be laundered | Denning, *A lattice model of secure information flow*, CACM 19(5), 1976 — [doi:10.1145/360051.360056](https://doi.org/10.1145/360051.360056) |
+| Session-typed multi-turn protocols (`protocol`) | Honda, *Types for dyadic interaction*, CONCUR 1993 — [doi:10.1007/3-540-57208-2_35](https://doi.org/10.1007/3-540-57208-2_35); Honda, Yoshida & Carbone, *Multiparty asynchronous session types*, POPL 2008 — [doi:10.1145/1328438.1328472](https://doi.org/10.1145/1328438.1328472) (journal version: JACM 63(1), 2016 — [doi:10.1145/2827695](https://dl.acm.org/doi/10.1145/2827695)) |
+| Hash-chained, append-only execution journal | Haber & Stornetta, *How to time-stamp a digital document*, J. Cryptology 3(2), 1991 — [doi:10.1007/BF00196791](https://doi.org/10.1007/BF00196791); hash trees: Merkle, *A certified digital signature*, CRYPTO 1989 (LNCS 435) — [doi:10.1007/0-387-34805-0_21](https://doi.org/10.1007/0-387-34805-0_21) |
+| Content-addressed, reproducible build artifacts | Dolstra, de Jonge & Visser, *Nix: a safe and policy-free system for software deployment*, LISA 2004 — [USENIX](https://www.usenix.org/legacy/publications/library/proceedings/lisa04/tech/dolstra.html) |
+| Supervision trees, restart intensity, let-it-crash | Armstrong, *Making reliable distributed systems in the presence of software errors*, PhD thesis, 2003 — [PDF](https://erlang.org/download/armstrong_thesis_2003.pdf) |
+| Graded truth values (`Sim`, `statistical(α)`) — and why they are not `bool` | Zadeh, *Fuzzy sets*, Information and Control 8(3), 1965 — [doi:10.1016/S0019-9958(65)90241-X](https://doi.org/10.1016/S0019-9958%2865%2990241-X) |
+| Score propagation as a semiring (deferred to a research track) | Green, Karvounarakis & Tannen, *Provenance semirings*, PODS 2007 — [doi:10.1145/1265530.1265535](https://doi.org/10.1145/1265530.1265535) |
+| Distribution-free thresholds and calibration certificates | Vovk, Gammerman & Shafer, *Algorithmic Learning in a Random World*, 2005 — [doi:10.1007/b106715](https://doi.org/10.1007/b106715); split conformal: Papadopoulos et al., ECML 2002 — [doi:10.1007/3-540-36755-1_29](https://doi.org/10.1007/3-540-36755-1_29); risk control: [arXiv:2208.02814](https://arxiv.org/abs/2208.02814), [arXiv:2110.01052](https://arxiv.org/abs/2110.01052) |
+| Embeddings as comparable values (`~=`) | Mikolov et al., *Efficient estimation of word representations in vector space*, 2013 — [arXiv:1301.3781](https://arxiv.org/abs/1301.3781); Reimers & Gurevych, *Sentence-BERT*, EMNLP-IJCNLP 2019 — [doi:10.18653/v1/D19-1410](https://doi.org/10.18653/v1/D19-1410) |
+| `monitor`'s distribution comparison kernels | Gretton et al., *A kernel two-sample test*, JMLR 13, 2012 — [JMLR](https://www.jmlr.org/papers/v13/gretton12a.html); Fréchet-distance generative evaluation: Heusel et al., NeurIPS 2017 — [arXiv:1706.08500](https://arxiv.org/abs/1706.08500) |
+| Grammar-constrained emission in `simulate`/`decode` | Geng et al., *Grammar-constrained decoding for structured NLP tasks without finetuning*, EMNLP 2023 — [doi:10.18653/v1/2023.emnlp-main.674](https://doi.org/10.18653/v1/2023.emnlp-main.674) |
+| Budgeted repair from execution feedback (`heal`, repair ladder) | Chen et al., *Teaching large language models to self-debug*, ICLR 2024 — [arXiv:2304.05128](https://arxiv.org/abs/2304.05128); Madaan et al., *Self-Refine*, NeurIPS 2023 — [arXiv:2303.17651](https://arxiv.org/abs/2303.17651) |
+| Symbolic algebra inside `equation` | computer-algebra manipulation as in Meurer et al., *SymPy: symbolic computing in Python*, PeerJ CS 3:e103, 2017 — [doi:10.7717/peerj-cs.103](https://doi.org/10.7717/peerj-cs.103) |
+| `monitor` (the keyword) vs. the concurrency construct of the same name | Hoare, *Monitors: an operating system structuring concept*, CACM 17(10), 1974 — [doi:10.1145/355620.361161](https://doi.org/10.1145/355620.361161) |
 
 ## 2. Thesis
 
@@ -87,7 +120,7 @@ The founder's prior work defines the trajectory this language completes:
 ### 3.9 Semantic runtime memory
 - The runtime maintains an efficient **knowledge graph** linking code, calls, semantics, descriptors, and data: AST + call graph + embeddings + provenance. Not an LLM-powered afterthought — a compact native structure powering self-healing, refactoring, semantic debugging, and context assembly. Must be memory-efficient and always current.
 
-### 3.10 Contracts & validation (SymbolicAI lineage, natively)
+### 3.10 Contracts & validation (native and enforced)
 - Data contracts, type checks, value-range checks, **and semantic traits** as native declarations; validators run at compile time and runtime; outputs of generative constructs are contract-checked before they flow onward.
 - Semantic descriptors are native at multiple levels: field, struct/class, function, operator, and bridge-export meaning can be declared together with ranges/refinements and optional boundary normalizers so interface errors carry enough semantic context for validation and repair.
 - Interpolated strings and SQL templates can carry local validators and semantic checks; SQL interpolation binds parameters by default and exposes database read/write/schema effects to policy instead of hiding them as string operations.

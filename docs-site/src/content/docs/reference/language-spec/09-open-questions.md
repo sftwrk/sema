@@ -4,38 +4,38 @@ description: "Sema language specification — §9 Open questions."
 sidebar:
   order: 90
 ---
-> Generated from `docs/LANGUAGE.md` §9. This is the normative specification; for a guided tour see the Language and Neurosymbolic sections.
+> Generated from `docs/LANGUAGE.md` §9. This is the normative specification; for a guided tour see the Language and Neurosymbolic sections. Citation keys like `05 §4.4` resolve on [Citations & Sources](/reference/citations/).
 
 - **Q1 — Keyword user testing.** `simulate` (physics connotation for robotics users) and the
   D8 `monitor` retention both need validation with the actual target population before 0.1
-  freezes; `ported` vs `absorb` likewise ([12 open questions](./research/12-syntax-dx.md)).
+  freezes; `ported` vs `absorb` likewise ([12 open questions](/reference/citations/#digest-12)).
 - **Q2 — Graded truth beyond thresholds.** Threshold-at-branch is decided (D2); whether a
   `graded` region with provenance-semiring propagation (Scallop,
   [arXiv:2304.04812](https://arxiv.org/abs/2304.04812)) earns its complexity is a theory-track
   question shared with THEORY.md.
 - **Q3 — Statistical gradual verification metatheory.** No published soundness/blame theorems
   exist for a lattice with a `statistical(α)` point; candidate base Gradual C0 + conformal risk
-  control ([05 §6.10](./research/05-pl-theory-guarantees.md)). This is Sema's publishable PL
+  control ([05 §6.10](/reference/citations/#digest-05)). This is Sema's publishable PL
   contribution and its largest formal risk.
 - **Q4 — Conformal validity under feedback.** Self-healing and `degrade` actions shift the
   distribution their own monitors calibrated on; only nascent 2026 literature touches this
-  ([05 §6.10](./research/05-pl-theory-guarantees.md), [10](./research/10-self-healing-drift.md)).
+  ([05 §6.10](/reference/citations/#digest-05), [10](/reference/citations/#digest-10)).
 - **Q5 — `~=` calibration data.** No published head-to-head of static-embedding vs
   small-transformer agreement on *equality-style* judgments (vs MTEB retrieval); the default
-  judge's threshold certificates need an in-house eval ([06](./research/06-runtime-substrate.md)).
+  judge's threshold certificates need an in-house eval ([06](/reference/citations/#digest-06)).
 - **Q6 — Mutation-score thresholds per assure grade.** Google uses ~1 sampled mutant per
   covered line; the right green-gate threshold under compile-latency budgets is unset
-  ([09 open questions](./research/09-verification-testing.md)).
+  ([09 open questions](/reference/citations/#digest-09)).
 - **Q7 — Constrained decoding beyond syntax.** How far the GBNF/Earley artifact can extend
   into the type/contract layer for on-device generation of Sema is open research
-  ([12 §6](./research/12-syntax-dx.md); [04 §2.6](./research/04-ai-native-languages.md)).
+  ([12 §6](/reference/citations/#digest-12); [04 §2.6](/reference/citations/#digest-04)).
 - **Q8 — Reasoning-degradation freshness.** The format-restriction-hurts-reasoning result
   ([arXiv:2408.02442](https://arxiv.org/abs/2408.02442)) predates 2026 models; re-benchmark
   before hard-freezing `simulate`'s two-phase emission parameters
-  ([03 open questions](./research/03-harness-archaeology.md)).
+  ([03 open questions](/reference/citations/#digest-03)).
 - **Q9 — Effect vocabulary cross-check.** The LMPL/SPLASH 2025 algebraic-effects-for-LLMs
   paper could not be extracted; read it before freezing the §3.6 effect operation set
-  ([05 open questions](./research/05-pl-theory-guarantees.md)).
+  ([05 open questions](/reference/citations/#digest-05)).
 - **Q10 — Generators and `yield`.** *Resolved by D39 (§5.25).* The deferral's two
   objections are answered structurally: stream values are affine scoped resources, so no
   coroutine frame outlives its scope or escapes the journal's view; pulls are data-ordered

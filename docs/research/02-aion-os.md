@@ -1,6 +1,6 @@
 # AION — the AI-Native OS as Sema's Target Substrate
 
-> Research input for the Sema language design phase. Requirements context: [../BRIEF.md](../BRIEF.md) (§1 lineage, §3.11 models-as-values, §4 runtime).
+> Research input for the Sema language design phase. Requirements context: [../BRIEF.md](../BRIEF.md) (§1 context, §3.11 models-as-values, §4 runtime).
 > Primary source: the local repo `/Users/xpitfire/workspace/GitHub/aion` (read in full: `paper/main.tex` 1,729 lines; all six `docs/*.md`; every crate's `lib.rs`/entry file). File paths below prefixed `aion:` are relative to that repo's root. All external links were taken from the paper's own curated bibliography (`aion:paper/references.bib`) and are labeled accordingly.
 > Legend: **[verified]** = I read the cited source text/code. **[inference]** = my synthesis/judgment.
 
@@ -8,7 +8,7 @@
 
 ## 1. What AION is
 
-**[verified]** AION ("AION: An AI-Native Operating System for Context-Driven Multimodal Interaction and Semantic Memory", Marius-Constantin Dinu, ExtensityAI — `aion:paper/main.tex`) is a *technical position paper with an engineer-facing blueprint*, plus a Rust reference-implementation scaffold. Its thesis (abstract + §Introduction): mainstream OSes are built around files, windows, and manual navigation, which makes context acquisition high-latency, fragmented across app silos, and hard to reconstruct with provenance. AION inverts this: **perception, generation, and semantic memory become first-class OS primitives**. The OS captures multimodal interaction traces into an **append-only event log**, indexes derived artifacts into an on-device **semantic memory substrate (AION-V)**, and executes intent through **capability-scoped Context Apps** and a **generative UI engine (GenUI)** — all local-first, auditable, and policy-gated.
+**[verified]** AION ("AION: An AI-Native Operating System for Context-Driven Multimodal Interaction and Semantic Memory", Marius-Constantin Dinu — `aion:paper/main.tex`) is a *technical position paper with an engineer-facing blueprint*, plus a Rust reference-implementation scaffold. Its thesis (abstract + §Introduction): mainstream OSes are built around files, windows, and manual navigation, which makes context acquisition high-latency, fragmented across app silos, and hard to reconstruct with provenance. AION inverts this: **perception, generation, and semantic memory become first-class OS primitives**. The OS captures multimodal interaction traces into an **append-only event log**, indexes derived artifacts into an on-device **semantic memory substrate (AION-V)**, and executes intent through **capability-scoped Context Apps** and a **generative UI engine (GenUI)** — all local-first, auditable, and policy-gated.
 
 **[verified]** Crucially for Sema: AION is *not* a new kernel. It extends a stock Linux LTS kernel ("Relationship to Linux" paragraph), anchoring enforcement in existing mechanisms — namespaces/cgroups, seccomp/LSM hooks, eBPF, IOMMU. The novelty is the **OS-facing runtime and semantics layer**. `aion:paper/main_os.tex` is an earlier condensed two-column variant (458 lines) of the same paper; `main.tex` is canonical **[verified by diff of both files]**.
 
@@ -74,9 +74,9 @@ with named modules (interfaces, not implementations): Linux LTS kernel; **AION C
 
 ### 2.5 Context Apps, contracts, and the Semantic Operator ISA
 
-**[verified]** Context Apps are "typed, capability-scoped semantic pipelines" that (i) attach calibrated uncertainty, (ii) validate pre/postconditions, (iii) log provenance and capability decisions, (iv) support trace-based replay, (v) bind to GenUI. The programming model directly imports SymbolicAI ([arXiv:2402.00854](https://arxiv.org/abs/2402.00854)): a small stable algebra of semantic operators — **recall / measure / transform / act** — with LLMs as semantic parsers compiling intent into operator compositions, plus **expression-scoped context overrides** ("situation-specific grammar" — local redefinition of how symbols are normalized/compared).
+**[verified]** Context Apps are "typed, capability-scoped semantic pipelines" that (i) attach calibrated uncertainty, (ii) validate pre/postconditions, (iii) log provenance and capability decisions, (iv) support trace-based replay, (v) bind to GenUI. The programming model is a small stable algebra of semantic operators — **recall / measure / transform / act** — with LLMs as semantic parsers compiling intent into operator compositions, plus **expression-scoped context overrides** ("situation-specific grammar" — local redefinition of how symbols are normalized/compared).
 
-**[verified]** **Contracts as probabilistic program logic**: each step has precondition P and postcondition Q; because generation is stochastic, satisfaction is *empirical* — `P_succ(C;P,Q) ≈ (1/N) Σ 1[P ∧ Q]` measured on stored traces under controlled randomness. Violations trigger **bounded remediation** (retry with structured feedback, clarify, or safe fallback). Trajectory quality (recall→transform→act) is regression-gated using the SymbolicAI/VERTEX normalization `s̃ = clip((s−u)/(b−u), 0, 1)` against random and task baselines; **"system updates are accepted only if they preserve both latency budgets and trajectory-level quality on stored traces."**
+**[verified]** **Contracts as probabilistic program logic**: each step has precondition P and postcondition Q; because generation is stochastic, satisfaction is *empirical* — `P_succ(C;P,Q) ≈ (1/N) Σ 1[P ∧ Q]` measured on stored traces under controlled randomness. Violations trigger **bounded remediation** (retry with structured feedback, clarify, or safe fallback). Trajectory quality (recall→transform→act) is regression-gated using the published VERTEX normalization `s̃ = clip((s−u)/(b−u), 0, 1)` against random and task baselines; **"system updates are accepted only if they preserve both latency budgets and trajectory-level quality on stored traces."**
 
 **[verified]** §"Semantic operators as first-class syscalls" + Appendix "Semantic Operator ISA": the stable OS surface must include *semantic I/O*, where every operator returns `result + confidence + provenance + cost(latency/energy)`. The sketched ISA: `EMBED`, `CAPTION`, `OCR.DETECT/RECOG`, `EXTRACT_ENTITIES`, `STRUCTURE_TO_SCHEMA`, `ALIGN_TIMELINE`, `SUMMARIZE`, `DEDUP`, `MERGE_KG`, `RERANK`, `CLASSIFY_INTENT` — implementable by LLMs, specialist models, or classical code, and optionally hardware-accelerated by a **Semantic Transformation Engine (STE)** in the co-design appendix (alongside speech cores, a visual renderer, a coherent "context fabric", and ROM-resident base weights + signed LoRA adapters).
 
@@ -133,7 +133,7 @@ with named modules (interfaces, not implementations): Linux LTS kernel; **AION C
 
 ## 5. Which AION parts define REQUIREMENTS for Sema
 
-These are the elements where AION is not merely inspiration but a **substrate contract** Sema must be able to target (BRIEF §1 names AION as lineage; §3.11 imports its model-residency vision).
+These are the elements where AION is not merely inspiration but a **substrate contract** Sema must be able to target (BRIEF §1 names AION as prior work; §3.11 imports its model-residency vision).
 
 ### R-A. Always-resident model engines as runtime primitives
 **[verified basis]** AION treats model backends as native, in-process, content-addressed, signed, replay-gated OS components with residency SLOs, `warmup()` hooks, and mandatory rollback (`aion:docs/spec-v0.1.md` §10; paper §Model Lifecycle). **[inference → Sema requirement]** Sema's "models as native values" (BRIEF §3.11) must adopt the full `model_id = {backend_id, artifact_id, runtime_config}` identity discipline, not just a handle type: a Sema program's semantic behavior is only reproducible if every model reference is pinned, hashed, and admission-gated. The BRIEF's "hundreds to thousands of quantized, always-resident models" needs AION's residency classes (always-resident / pageable / lazy with cold-start metrics) and its KV-budget-per-context scheduling as the language runtime's process model.
@@ -215,7 +215,6 @@ These are the elements where AION is not merely inspiration but a **substrate co
 - AION code: `aion:crates/{aion-types,aion-eventlog,aion-v,aion-policy,aion-core,aion-models,aion-llm-llamacpp,aion-llm-openai,aion-ipc,aion-graph,aion-rl,aion-retry,aion-agent}/src/lib.rs`, `aion:apps/aiond/src/main.rs`, `aion:apps/aion/src/main.rs`, `aion:apps/aion-tui/src/` (structure + entry), `aion:Cargo.toml`
 
 **External (arXiv IDs/URLs taken from `aion:paper/references.bib`; key primary sources):**
-- SymbolicAI — Dinu et al.: https://arxiv.org/abs/2402.00854 ; framework: https://github.com/ExtensityAI/symbolicai
 - AIOS: LLM Agent Operating System — Mei et al.: https://arxiv.org/abs/2403.16971
 - LLM as OS, Agents as Apps — Ge et al.: https://arxiv.org/abs/2312.03815
 - MemGPT — Packer et al.: https://arxiv.org/abs/2310.08560

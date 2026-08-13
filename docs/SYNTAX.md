@@ -156,7 +156,7 @@ def transcribe(p: str) -> str !{proc.run, fs.read}:    # exactly these caps
 ## 4. Semantic Operators
 
 Sema supports operator definitions as typed declarations. They are the native
-successor to SymbolicAI's overloaded `Symbol` operators, but with compiler-visible
+successor to library-level overloaded operators on a wrapper value, but with compiler-visible
 effects, contracts, policy, monitors, and honest graded postconditions.
 
 Deterministic overload:

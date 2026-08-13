@@ -17,8 +17,8 @@ from std.cache import memoize, memoize_disk
 ## Why it exists
 
 Caching an expensive AI step is universal, and hand-rolled caches drift into
-bespoke pickle paths and ad-hoc keys (a typical hand-rolled `cache_or_load` pickle
-layer). `std.cache` standardizes it, and because it is written in Sema as an
+bespoke pickle paths and ad-hoc keys (the usual hand-rolled pickle memoization
+helper). `std.cache` standardizes it, and because it is written in Sema as an
 ordinary decorator, you can write your own variants (TTL, namespacing) the same
 way — no framework hooks required.
 

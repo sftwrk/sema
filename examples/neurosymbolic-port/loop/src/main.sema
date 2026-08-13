@@ -2,8 +2,9 @@
 
 Imports `loop_until` (`std.agent_loop`) and the belief type (`std.belief`), then
 composes them: `step`/`done` are pure lambdas over an immutable `LoopState`. Proves
-the stdlib combinator + belief match the reference `_run_deep` termination
-(including the IEEE-754 threshold edge — both stop at iteration 4).
+the stdlib combinator + belief match the termination behavior of a long
+hand-rolled agentic search loop (including the IEEE-754 threshold edge — both
+stop at iteration 4).
 """
 
 from std.agent_loop import loop_until

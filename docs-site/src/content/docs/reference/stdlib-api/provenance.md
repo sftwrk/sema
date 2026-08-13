@@ -11,8 +11,8 @@ sidebar:
 std.provenance — citation id mapping + rewrite (design ⑥).
 
 Assign each unique source URL a stable global id (first-seen order) and rewrite a
-result's local `[n]` citation markers to those global ids. Replaces a hand-rolled
-`_build_url_to_id_mapping` + `_rewrite_text_with_global_ids`.
+result's local `[n]` citation markers to those global ids. Ids are allocated once
+per URL, so the same source keeps one number across every document.
 
 # `struct Cit`
 

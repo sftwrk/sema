@@ -11,10 +11,10 @@ sidebar:
 std.agent_loop — the agentic loop as a reusable combinator (design ④).
 
 `loop_until(init, max_iters, step, done)` runs `step` (a pure state -&gt; state
-function) until `done(state)` or `max_iters`. Replaces the ~300-line hand-rolled
-`_run_deep` while loop; the termination policy is data. `step`/`done` are pure
-lambdas over an immutable state (Sema forbids a lambda mutating captured state,
-which keeps the loop parallel-safe).
+function) until `done(state)` or `max_iters`; the termination policy is data
+rather than control flow. `step`/`done` are pure lambdas over an immutable state
+(Sema forbids a lambda mutating captured state, which keeps the loop
+parallel-safe).
 
 # `def loop_until`
 

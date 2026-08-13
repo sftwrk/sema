@@ -1,7 +1,7 @@
 """Neurosymbolic port ① — usage, driving the Sema standard library (`std.usage`).
 
 Imports the Usage/Pricing types + estimate_cost from the stdlib; the equivalence
-test proves the stdlib matches SymbolicAI's RuntimeInfo + cost model.
+test proves the stdlib matches an accumulating usage record + cost model.
 """
 
 from std.usage import Usage, Pricing, zero, estimate_cost

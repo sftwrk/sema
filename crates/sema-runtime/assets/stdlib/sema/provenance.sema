@@ -1,8 +1,8 @@
 """std.provenance — citation id mapping + rewrite (design ⑥).
 
 Assign each unique source URL a stable global id (first-seen order) and rewrite a
-result's local `[n]` citation markers to those global ids. Replaces a hand-rolled
-`_build_url_to_id_mapping` + `_rewrite_text_with_global_ids`.
+result's local `[n]` citation markers to those global ids. Ids are allocated once
+per URL, so the same source keeps one number across every document.
 """
 
 from std.collections import join_str, dedup_ints
@@ -55,7 +55,7 @@ pub def rewrite(text: str, cits: list[Cit], ids: dict) -> str !{}:
 # Compact the citation ids actually used into a dense 1..N mapping (ascending,
 # unique) — for a final rendered artifact that numbers only the cited sources.
 # Completes the citation lifecycle: build_url_to_id (local→global) → rewrite →
-# dense_renumber (global→dense). Replaces a hand-rolled `renumber_sources`.
+# dense_renumber (global→dense).
 pub def dense_renumber(used_ids: list[int]):
     mut m = {}
     mut i = 1

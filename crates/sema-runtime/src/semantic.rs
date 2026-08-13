@@ -2,7 +2,7 @@
 //! and the `semantic` namespace lower to `semantic_op`, which runs the native
 //! pipeline: pre-processors transform the query → deterministic mock inference
 //! → post-processors transform/validate the output → bounded self-repair on a
-//! failed validation. This is the SymbolicAI primitive surface made first-party;
+//! failed validation. The neurosymbolic verbs are native language operations;
 //! the deterministic engine (explicit `[engine] deterministic` opt-in) stands in, so
 //! the *mechanics* (dispatch, hooks, validation-repair) are real and testable.
 
