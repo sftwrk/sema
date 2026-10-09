@@ -37,6 +37,32 @@ fn passes_valid_tests_and_properties() {
 }
 
 #[test]
+fn nested_project_module_short_imports_run_under_assurance() {
+    let root = project("");
+    let package = root
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap()
+        .replace('-', "_");
+    fs::create_dir_all(root.join("src/examples")).unwrap();
+    fs::write(
+        root.join("src/examples/value.sema"),
+        "pub def value() -> int !{}:\n    return 7\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/main.sema"),
+        format!(
+            "from {package}.value import value\n\ntest \"nested import\":\n    ensure value() == 7\n\ndef main() -> None !{{}}:\n    pass\n"
+        ),
+    )
+    .unwrap();
+
+    let report = sema_runtime::run_assure(&root, Some(sema_runtime::Grade::Silver)).unwrap();
+    assert!(report.pass);
+}
+
+#[test]
 fn falsifies_a_bad_property_with_counterexample() {
     let root = project(
         "def buggy(x: int) -> int !{}:\n    ensure buggy(x) >= x\n    return x - 1\n\ndef main() -> None !{}:\n    pass\n",

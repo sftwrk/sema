@@ -1,0 +1,92 @@
+"""std.inference — pure bounded request primitives for model runtimes.
+
+The module owns backend-independent sampling, generation limits, task admission,
+and prompt rendering. Runtime adapters keep artifact resolution, hardware selection,
+and model invocation at their effectful edges.
+"""
+
+pub struct SamplingOptions:
+    temperature: float
+    top_k: int
+    top_p: float
+    seed: int
+
+pub struct GenerationLimits:
+    max_tokens: int
+    context_tokens: int
+    threads: int
+
+pub struct InferenceTask:
+    kind: str
+    instruction: str
+    context: str
+
+pub def valid_sampling(options: SamplingOptions) -> bool !{}:
+    return (
+        0.0 <= options.temperature
+        and options.temperature <= 10.0
+        and 0 <= options.top_k
+        and 0.0 < options.top_p
+        and options.top_p <= 1.0
+        and 0 <= options.seed
+        and options.seed <= 9223372036854775807
+    )
+
+
+pub def greedy_sampling(seed: int) -> SamplingOptions !{}:
+    require 0 <= seed and seed <= 9223372036854775807
+    return SamplingOptions(temperature=0.0, top_k=0, top_p=1.0, seed=seed)
+
+
+pub def valid_generation_limits(limits: GenerationLimits) -> bool !{}:
+    return (
+        1 <= limits.max_tokens
+        and limits.max_tokens <= 65536
+        and limits.max_tokens <= limits.context_tokens
+        and limits.context_tokens <= 1048576
+        and 1 <= limits.threads
+        and limits.threads <= 1024
+    )
+
+
+pub def valid_task(task: InferenceTask) -> bool !{}:
+    return (
+        len(task.kind) > 0
+        and len(task.kind) <= 64
+        and len(task.instruction) > 0
+        and len(task.instruction) <= 65536
+        and len(task.context) <= 262144
+    )
+
+
+pub def render_task(task: InferenceTask) -> str !{}:
+    require valid_task(task)
+    rendered = "Task type: " + task.kind + "\nInstruction: " + task.instruction
+    if len(task.context) > 0:
+        return rendered + "\nContext:\n" + task.context
+    return rendered
+
+
+pub def strip_outer_fence(text: str) -> str !{}:
+    require len(text) <= 1048576
+    clean = text.strip()
+    if not clean.startswith("```") or not clean.endswith("```"):
+        return clean
+    lines = clean.split("\n")
+    if len(lines) < 3:
+        return clean
+    mut content = []
+    mut index = 1
+    while index < len(lines) - 1:
+        content.append(lines[index])
+        index = index + 1
+    return "\n".join(content).strip()
+
+
+pub def contains_all(text: str, required: list[str]) -> bool !{}:
+    require len(text) <= 1048576
+    require len(required) <= 256
+    for value in required:
+        if value not in text:
+            return false
+    return true

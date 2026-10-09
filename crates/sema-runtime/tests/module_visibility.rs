@@ -323,6 +323,9 @@ fn stdlib_public_surface_covers_what_it_documents() {
              from std.quantities import quantity, convert, display_value, meters, seconds\n\
              from std.quantities import same_dimension, multiply_dimensions, divide_dimensions\n\
              from std.quantities import derivative_compatible\n\
+             from std.inference import SamplingOptions, GenerationLimits, InferenceTask\n\
+             from std.inference import valid_sampling, greedy_sampling, valid_generation_limits\n\
+             from std.inference import valid_task, render_task, strip_outer_fence, contains_all\n\
              def main() -> None !{}:\n    return\n",
         )],
     ))

@@ -124,7 +124,7 @@
     "actual.modules": {"path": "crates/sema-runtime/tests/loader_confinement.rs", "contains": "fn valid_nested_project_and_installed_package_sources_run()"},
     "actual.package_lifecycle": {"path": "crates/sema-cli/tests/pkg_lifecycle.rs", "contains": "fn full_lifecycle_add_run_upgrade_rollback_remove_stale_import_fails()"},
     "service.runtime": {"path": "crates/sema-runtime/src/service.rs", "contains": "Typed service interfaces and the bounded `sema.service/v1` HTTP transport."},
-    "service.checker": {"path": "crates/sema-runtime/src/typecheck.rs", "contains": "DeclKind::Suite(service) if service.kw == \"service\" => {"},
+    "service.checker": {"path": "crates/sema-runtime/src/typecheck.rs", "contains": "DeclKind::Suite(service) if service.kw == SuiteKind::Service => {"},
     "actual.services": {"path": "crates/sema-runtime/tests/service_transport.rs", "contains": "fn typed_service_round_trips_once_per_call_and_handshakes_once_per_run()"},
     "actual.noop_guard": {"path": "crates/sema-runtime/tests/unrecognized_directive_check.rs", "contains": "parses but does nothing"},
     "actual.traits": {"path": "crates/sema-runtime/tests/traits.rs", "contains": "static conformance (`sema check`)"},

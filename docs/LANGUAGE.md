@@ -4697,9 +4697,11 @@ package module of the same name. **Verified:** a native package installed with
 **The standard library is written in Sema.** A `std` package ships embedded in the
 compiler (its source lives in `crates/sema-runtime/assets/stdlib/sema/*.sema`), available to every project
 with no installation: `from std.belief import Belief`, `from std.cache import
-memoize`, `from std.document import Report, render`, `from std.agent_loop import
-loop_until`, and more (belief, usage, provenance, collections, agent-loop,
-document, cache). These neurosymbolic components are expressed in Sema, not
+memoize`, `from std.document import Report, render`, `from std.inference import
+SamplingOptions, GenerationLimits, InferenceTask, render_task`, `from
+std.agent_loop import loop_until`, and more (belief, usage, provenance,
+collections, agent-loop, document, inference, cache). These neurosymbolic
+components are expressed in Sema, not
 hardcoded in Rust — so their parameters and logic are changeable in the language,
 and a user module of the same stem shadows the stdlib one. **Verified:** every
 `std` module is imported, compiled, and run (the `examples/neurosymbolic-port/*`

@@ -3,9 +3,9 @@
 //! into one `Interp`, wires module scopes, runs top-level statements, then calls
 //! `main()` in `main.sema`.
 //!
-//! Project module identity remains its globally unique file stem. Installed
-//! modules use package-qualified physical identities; `package.stem` is a
-//! compatibility alias only when it resolves to exactly one installed source.
+//! Project modules use relative physical identities; a unique file stem remains
+//! a compatibility import alias. Installed modules use package-qualified
+//! physical identities with the same unique-stem compatibility rule.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -489,7 +489,6 @@ fn is_link(metadata: &Metadata) -> bool {
 
 #[derive(Clone)]
 struct DiscoveredSource {
-    stem: String,
     module_id: String,
     short_import: Option<String>,
     path: PathBuf,
@@ -676,7 +675,6 @@ impl Discovery {
             self.module_count += 1;
             self.aggregate_bytes = aggregate_bytes;
             out.push(DiscoveredSource {
-                stem,
                 module_id,
                 short_import,
                 path: canonical,
@@ -1094,31 +1092,34 @@ type LoadedSources = (
     BTreeMap<String, String>,
 );
 
+fn short_module_aliases<'a>(module_ids: impl Iterator<Item = &'a str>) -> BTreeMap<String, String> {
+    let module_ids = module_ids.collect::<Vec<_>>();
+    let exact = module_ids.iter().copied().collect::<BTreeSet<_>>();
+    let mut candidates = BTreeMap::<&str, Vec<&str>>::new();
+    for module_id in &module_ids {
+        let stem = module_id.rsplit('.').next().unwrap_or(module_id);
+        if *module_id != stem {
+            candidates.entry(stem).or_default().push(module_id);
+        }
+    }
+    candidates
+        .into_iter()
+        .filter(|(stem, modules)| modules.len() == 1 && !exact.contains(stem))
+        .map(|(stem, modules)| (stem.to_string(), modules[0].to_string()))
+        .collect()
+}
+
 fn load_reachable_sources(root: &Path, project_package: &str) -> Result<LoadedSources, String> {
     let (project_sources, catalog) = discover_load_sources(root)?;
     let mut aggregate_bytes = 0;
     let mut parsed = Vec::new();
     let mut source_paths = BTreeMap::new();
-    let mut aliases = BTreeMap::new();
+    let mut aliases = short_module_aliases(
+        project_sources
+            .iter()
+            .map(|source| source.module_id.as_str()),
+    );
     let mut pending = BTreeSet::new();
-    let mut project_short = BTreeMap::<String, Vec<&DiscoveredSource>>::new();
-    for source in &project_sources {
-        if source.module_id != source.stem {
-            project_short
-                .entry(source.stem.clone())
-                .or_default()
-                .push(source);
-        }
-    }
-    for (stem, candidates) in project_short {
-        if candidates.len() == 1
-            && !project_sources
-                .iter()
-                .any(|source| source.module_id == stem)
-        {
-            aliases.insert(stem, candidates[0].module_id.clone());
-        }
-    }
 
     for source in &project_sources {
         let loaded = parse_discovered_source(source, &mut aggregate_bytes)?;
@@ -1267,13 +1268,14 @@ impl Interp {
         pkg: &str,
         parsed: Vec<(String, String, Module)>,
     ) -> Result<Interp, String> {
+        let module_aliases = short_module_aliases(parsed.iter().map(|(name, _, _)| name.as_str()));
         Self::build_from_modules_with_run_context(
             root,
             pkg,
             parsed,
             RunContext::default(),
             None,
-            BTreeMap::new(),
+            module_aliases,
             SourceCapture::Disabled,
             None,
             &[],

@@ -59,6 +59,10 @@ pub const STDLIB: &[(&str, &str)] = &[
         "completion",
         include_str!("../assets/stdlib/sema/completion.sema"),
     ),
+    (
+        "inference",
+        include_str!("../assets/stdlib/sema/inference.sema"),
+    ),
     ("web", include_str!("../assets/stdlib/sema/web.sema")),
     (
         "world_model",
